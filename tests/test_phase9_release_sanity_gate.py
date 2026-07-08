@@ -199,9 +199,12 @@ def test_release_sanity_gate_fails_when_cloud_client_wires_legacy_local_ui(monke
                     "def _v2_business_api_mode(self):",
                     "    return True",
                     "self._v2_pause_btn = QToolButton(self)",
+                    "def _v2_toggle_recompute_pause(self): pass",
                     'account_menu.addAction(_t("account.sync_conflicts"), self._v2_show_conflict_inbox)',
                 ]
             )
+        if path.name == "grid_controller.py":
+            return "if getattr(self, '_v2_recompute_paused', False): return"
         if path.name == "test_login_gate.py":
             return "def test_business_api_cloud_client_does_not_wire_legacy_local_ui(): pass"
         return ""
@@ -212,6 +215,8 @@ def test_release_sanity_gate_fails_when_cloud_client_wires_legacy_local_ui(monke
 
     assert check.status == "fail"
     assert "legacy local sync/rescue/restore/recompute UI wiring" in check.detail
+    assert "_v2_toggle_recompute_pause" in check.observed
+    assert "grid_controller.py:_v2_recompute_paused" in check.observed
 
 
 def test_release_sanity_gate_fails_when_desktop_cloud_authority_can_fallback_to_local(

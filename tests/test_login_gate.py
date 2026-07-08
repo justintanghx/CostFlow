@@ -95,7 +95,7 @@ def test_business_api_cloud_client_does_not_wire_legacy_local_ui(qapp, tmp_path,
         SettingsDAO(w._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "1")
         w.ensure_costflow()
 
-        assert w._v2_pause_btn is None
+        assert not hasattr(w, "_v2_pause_btn")
         assert w._v2_conflict_action is None
         assert w._v2_dead_action is None
         assert w._v2_local_rescue_action is None

@@ -158,14 +158,18 @@ recorded as approved exceptions.
 
 ## P0-4 Legacy Local UI Removal
 
-Status: complete for the production cloud-client UI wiring portion.
+Status: complete for the production cloud-client UI wiring and old
+pause-recompute runtime path.
 
 Implementation:
 
 - The normal `MainWindow` account menu no longer creates actions for legacy
   local sync conflicts, sync failures, local data rescue, local data restore, or
   local-vs-cloud reconcile.
-- The main toolbar no longer creates the `暂停重算` escape button.
+- The main toolbar no longer creates the `暂停重算` escape button, the cache
+  menu no longer exposes the old immediate-recompute escape action, and the
+  old pause state/methods/refresh short-circuit path has been removed instead
+  of only being hidden.
 - Business API mode now short-circuits the legacy local sync status snapshot to
   zero, so close/update/account-menu refresh paths do not surface old
   `sync_queue` / `conflict_log` state as if it were active cloud state.
@@ -178,7 +182,9 @@ Gate coverage:
 - `tests/test_login_gate.py` includes
   `test_business_api_cloud_client_does_not_wire_legacy_local_ui`.
 - `scripts/phase9_release_sanity_gate.py` includes check 14:
-  `legacy_local_ui_not_wired_in_cloud_client`.
+  `legacy_local_ui_not_wired_in_cloud_client`; it now fails on hidden
+  pause-recompute methods/state/menu strings in `main_window.py` and
+  `grid_controller.py`, not only on visible button wiring.
 
 Current residual risk:
 

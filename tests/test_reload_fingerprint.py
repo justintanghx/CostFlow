@@ -101,13 +101,13 @@ def test_no_double_refresh_when_source_also_reloads(main_window, monkeypatch):
     assert calls == []  # 源重导是超集刷新 → 不再重复 _v2_recalc_and_refresh
 
 
-def test_aux_refresh_skipped_when_paused(main_window, monkeypatch):
-    """暂停重算期间不补刷(数据已落库, 解除/切视角时自会算清)。"""
+def test_aux_refresh_is_not_blocked_by_removed_pause_state(main_window, monkeypatch):
+    """云端版已移除暂停重算逃生按钮; 即使旧属性残留也不应阻断补刷。"""
     win = main_window
     calls = _spy_recalc(win, monkeypatch)
     win._v2_recompute_paused = True
     try:
         win._v2_on_background_sync_finished({"pull": {"applied_entities": {"off_process_cost"}}})
-        assert calls == []
+        assert calls == [1]
     finally:
         win._v2_recompute_paused = False

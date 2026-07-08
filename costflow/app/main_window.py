@@ -137,10 +137,7 @@ class MainWindow(
         self.excel_path = ""
         self.all_records = []
         self.filtered_records = []
-        # 修#6(卡顿·用户逃生舱·2026-06-24): 「暂停重算」状态。暂停期间只停界面重算/重画,
-        # 编辑写库/入队/同步全照常(见 _v2_toggle_recompute_pause)。不持久化(重启默认 False,
-        # 防忘了关)。_v2_pending_refresh 记暂停期间是否积累过刷新, 恢复时一次性算清。
-        self._v2_recompute_paused = False
+        # 弹窗内批量编辑期间累积刷新, 全部相关弹窗关闭后一次性刷新。
         self._v2_pending_refresh = False
         # 修#11(卡顿·弹窗内自动批量编辑·2026-06-24): 「上级完整行」类弹窗打开期间, 编辑只写库+入队
         # 不重算, 全部弹窗关闭时一次性刷新。计数>0 即处于批量模式(见 _v2_enter/_exit_batch_edit_dialog)。
@@ -785,10 +782,6 @@ class MainWindow(
 
         Stage A 保守: 按变化的主数据类型沿其依赖链全量重识别(项目/供应商/科目→重识别未识别流程; 合同/预算/工人
         →重算聚合)。Stage C 再按具体变化点收窄受影响集。"""
-        # 修#6(bug#2): 暂停期间到点也不跑(防抖 timer 可能在暂停前已起)→ **保留** _v2_pending_master_propagation
-        # 不清, 解除暂停时由 _v2_unpause_recompute 补做。这是 schedule 处闸的安全网(覆盖"暂停前已起 timer")。
-        if getattr(self, "_v2_recompute_paused", False):
-            return
         types = set(getattr(self, "_v2_pending_master_propagation", None) or ())
         self._v2_pending_master_propagation = set()
         if not types:
@@ -920,17 +913,7 @@ class MainWindow(
                     master_changed = {et for et, fp in cur_m.items() if fp != prev_m.get(et)}
                     if master_changed:
                         self._v2_loaded_master_fingerprints = cur_m
-                        # 修#6(bug#2·暂停重算 escape hatch): 暂停期间**不调度**主数据传播(它会重识别/重对齐/
-                        # 重算 = owner 报"暂停也卡"的根)。仅累积待办类型、不起 timer; 解除暂停时由
-                        # _v2_unpause_recompute 一次性补做(复用 _v2_pending_master_propagation, 不丢变更)。
-                        if getattr(self, "_v2_recompute_paused", False):
-                            _p = getattr(self, "_v2_pending_master_propagation", None)
-                            if _p is None:
-                                _p = set()
-                                self._v2_pending_master_propagation = _p
-                            _p.update(master_changed)
-                        else:
-                            self._v2_schedule_master_propagation(master_changed)
+                        self._v2_schedule_master_propagation(master_changed)
             except Exception as e:  # noqa: BLE001 — 传播探测失败不连累角标
                 print(f"master propagation detect warning: {e}")
 
@@ -938,14 +921,13 @@ class MainWindow(
             # 这几张表既不在 _V2_MASTER_TABLES(不走主数据传播)、也非 source/split(不走整套重导)→ 别机改了
             # 这些、本机 pull 应用后, 科目/成本汇总/报告/付款的动态成本仍显旧值, 要手动切视角/重启才更新。
             # 轻量补刷(_v2_recalc_and_refresh: 纯聚合重算, **绝不重拆**)。仅当本 tick 不会因源数据变而走整套
-            # load_default_excel(那已是超集刷新)时才补, 避免双刷; 暂停重算期间不动(解除/切视角时自会算清)。
+            # load_default_excel(那已是超集刷新)时才补, 避免双刷。
             try:
                 aux_ents = set(pull.get("applied_entities") or ())
                 will_reload_source = bool(pull.get("source_applied") or pull.get("split_applied"))
                 if (
                     aux_ents & {"off_process_cost", "cost_code_override", "custom_cell_value"}
                     and not will_reload_source
-                    and not getattr(self, "_v2_recompute_paused", False)
                     and hasattr(self, "_v2_recalc_and_refresh")
                 ):
                     self._v2_recalc_and_refresh()
@@ -956,12 +938,6 @@ class MainWindow(
             # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
             # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
             applied = pull.get("source_applied") or pull.get("split_applied")
-            # 修#6(用户逃生舱): 主动「暂停重算」期间, 同步拉到的新源不立即重导(那是最重的
-            # load_default_excel, 整 UI 空白)。数据已落本地 DB, 只标记待办; 恢复(再点按钮 / 切视角 /
-            # 立即重算)时由 _v2_run_pending_source_reload 一次性补做, 不丢任何新数据。
-            if applied and getattr(self, "_v2_recompute_paused", False):
-                self._v2_source_reload_pending = True
-                return
             if applied and not getattr(self, "_v2_source_reload_in_progress", False):
                 # ★对抗审查(2026-06-23, 红线): 更新后强制完整重算未完成前, 不立即重导同步拉来的新源——
                 # 重导会替换拆分引擎、与重算 worker 半写 split_rows 打架, 还会经 _on_v2_loaded 起第二个
@@ -999,57 +975,6 @@ class MainWindow(
         except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新
             print(f"M4.3 源数据重载警告: {e}")
 
-    # ---- 修#6: 暂停重算 用户逃生舱 ----
-    def _v2_toggle_recompute_pause(self) -> None:
-        """切换「暂停重算」。暂停=只停界面重算/重画(_v2_refresh_grid / _v2_refresh_all_views /
-        同步重导 全短路); 编辑写库 + sync_queue 入队 + 推/拉云端 + 审计 全照常。恢复=一次性把
-        暂停期间积累的同步重导 + 视图刷新算清, 看到当前 DB 最新真实状态。数据 100% 安全(只暂停显示层)。"""
-        if getattr(self, "_v2_recompute_paused", False):
-            self._v2_unpause_recompute(do_refresh=True)
-        else:
-            self._v2_recompute_paused = True
-            self._v2_update_pause_ui()
-
-    def _v2_force_recompute_now(self) -> None:
-        """「立即重算」菜单: 解除暂停(若在暂停)并强制把当前数据完整算一遍刷新一次。
-        非暂停时也可用作「手动强制刷新」。"""
-        self._v2_unpause_recompute(do_refresh=True)
-
-    def _v2_unpause_recompute(self, do_refresh: bool = True) -> None:
-        """解除暂停的单一入口(供按钮 / 立即重算 / 切视角 共用)。
-
-        先补做暂停期间被推迟的「同步拉到新源」的重导(它内部会重拆 + 刷新, 不丢新数据),
-        再按需做一次完整视图刷新。``do_refresh=False`` 给「切视角」用——切换流程本身随后会刷新新视角,
-        不必在这里多刷一次。"""
-        self._v2_recompute_paused = False
-        self._v2_update_pause_ui()
-        # 修#6(bug#2): 补做暂停期间累积的主数据传播(重识别/重对齐/重算)。复用 schedule(起防抖 timer,
-        # 与正常路径同款 → 结果与从不暂停逐字节一致, 幂等)。源重导在下方另行补做; 两者皆 gen 守卫幂等。
-        try:
-            _pend_master = set(getattr(self, "_v2_pending_master_propagation", None) or ())
-            if _pend_master:
-                self._v2_schedule_master_propagation(_pend_master)
-        except Exception as e:  # noqa: BLE001 — 补传播失败不连累恢复
-            print(f"resume master propagation warning: {e}")
-        reloaded = False
-        try:
-            if getattr(self, "_v2_source_reload_pending", False) and hasattr(
-                self, "_v2_run_pending_source_reload"
-            ):
-                self._v2_run_pending_source_reload()  # 内部 load_default_excel → 重拆 + 刷新
-                reloaded = True
-        except Exception as e:  # noqa: BLE001 — 补重导失败不连累恢复
-            print(f"resume recompute reload warning: {e}")
-        pending = bool(getattr(self, "_v2_pending_refresh", False))
-        self._v2_pending_refresh = False
-        if do_refresh and not reloaded and pending:
-            try:
-                # 无参 = 与所有正常编辑路径同款(让 _v2_refresh_grid 用当前 v2 记录源重建);
-                # 不传 self.filtered_records(那是 v1 旧属性, v2 下为空 → 主网格会被清空)。
-                self._v2_refresh_all_views()
-            except Exception as e:  # noqa: BLE001
-                print(f"resume recompute refresh warning: {e}")
-
     # ---- 修#11: 「上级完整行」弹窗内自动批量编辑 ----
     def _v2_enter_batch_edit_dialog(self, dlg) -> None:
         """登记一个「上级完整行」类弹窗进入批量编辑模式。
@@ -1080,35 +1005,6 @@ class MainWindow(
                 self._v2_refresh_all_views()
             except Exception as e:  # noqa: BLE001 — 收尾刷新失败不连累关窗
                 print(f"batch-edit dialog flush refresh warning: {e}")
-
-    def _v2_update_pause_ui(self) -> None:
-        """同步「暂停重算」按钮外观 + 状态栏常驻提示。"""
-        paused = getattr(self, "_v2_recompute_paused", False)
-        btn = getattr(self, "_v2_pause_btn", None)
-        if btn is not None:
-            btn.setText("🟠 已暂停重算" if paused else "暂停重算")
-            btn.setStyleSheet(
-                "QToolButton{background:#F59E0B;color:white;font-weight:bold;"
-                "border-radius:4px;padding:2px 8px;}"
-                if paused
-                else ""
-            )
-            btn.setToolTip(
-                "已暂停界面重算 — 改动照常保存和同步, 视图停在暂停那一刻。点这里或切换视角即恢复并一次性算清。"
-                if paused
-                else "暂停界面重算/重画(数据照常保存和同步)。卡住时点一下界面立刻不卡; "
-                "再点一下或切换视角即恢复并把这期间的改动一次性算清。"
-            )
-        try:
-            if paused:
-                self.statusBar().showMessage(
-                    "🟠 已暂停重算 — 改动正常保存和同步, 视图是陈旧的; 点「已暂停重算」或切视角即重算"
-                )
-            elif getattr(self, "_v2_pause_status_active", False):
-                self.statusBar().clearMessage()
-        except Exception:
-            pass
-        self._v2_pause_status_active = paused
 
     def _v2_show_restore_preview(self) -> None:
         """§5.5 数据恢复: 选项目 + 时间点(本地快照)→ 预览会改哪些行 → 勾选 + 输项目名确认 → 执行恢复
@@ -2656,19 +2552,8 @@ class MainWindow(
             "数字由正确性裁判保证不变; 如遇异常可在此关闭回到同步。"
         )
         self._v2_fast_path_act.toggled.connect(self._v2_on_toggle_fast_path)
-        # 修#6: 「立即重算」—— 暂停期间(或任何时候)手动强制把当前数据完整算一遍并显示最新。
-        if os.environ.get("COSTFLOW_PAUSE_RECOMPUTE_BUTTON", "1") != "0":
-            _act_recompute = cache_menu.addAction("立即重算", self._v2_force_recompute_now)
-            _act_recompute.setToolTip(
-                "立刻把当前数据完整重算一遍并刷新视图(暂停期间用它一次性看最新)。"
-            )
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
-
-        # 修#6(卡顿·用户逃生舱): 「暂停重算」按钮 —— 即使所有提速修都失效, 用户也能一键跳出「被卡」
-        # 状态。点击=只暂停界面重算/重画, 编辑/同步照常; 再点或切视角即恢复并一次性算清。flag
-        # COSTFLOW_PAUSE_RECOMPUTE_BUTTON=0 时不出现(退回零按钮老行为)。
-        self._v2_pause_btn = None
 
         # Phase3b: 去掉这里的 stretch —— grid_bar 要与 toolbar 合并成一条左对齐工具条。
         # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录

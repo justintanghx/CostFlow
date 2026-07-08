@@ -517,13 +517,9 @@ class GridMixin:
         已关闭/销毁的窗口（PyQt 包装的 C++ 对象失效）用 RuntimeError 兜底跳过
         （参考 ribbon eventFilter 的兜底）。
         """
-        # 修#6(用户逃生舱)+修#11(弹窗内自动批量编辑): 「暂停重算」期间, 或「上级完整行」类弹窗
-        # 打开期间(计数>0), 停掉所有界面重算/重画(主网格 + 子窗口), 只记 pending。编辑写库/入队/同步
-        # 全不受影响(那些在别的路径)。修#6 由用户点按钮恢复; 修#11 在弹窗全关时自动一次性刷新。
-        if (
-            getattr(self, "_v2_recompute_paused", False)
-            or getattr(self, "_v2_batch_edit_dialog_count", 0) > 0
-        ):
+        # 「上级完整行」类弹窗打开期间(计数>0), 停掉所有界面重算/重画(主网格 + 子窗口),
+        # 只记 pending。编辑写库/入队/同步全不受影响; 弹窗全关时自动一次性刷新。
+        if getattr(self, "_v2_batch_edit_dialog_count", 0) > 0:
             self._v2_pending_refresh = True
             return
         self._v2_refresh_grid(records)
@@ -2374,11 +2370,6 @@ class GridMixin:
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
             return
-        # 修#6(用户逃生舱): 「暂停重算」期间不重建主网格(build_rows 是头号卡顿点), 只记 pending;
-        # 恢复时一次性算清。直接调本函数的路径(非经 _v2_refresh_all_views)也在此被拦。
-        if getattr(self, "_v2_recompute_paused", False):
-            self._v2_pending_refresh = True
-            return
         # Phase6: 指标卡条默认隐藏, 仅成本汇总在下方生成路径里重新显示。
         _strip = getattr(self, "_v2_metric_strip", None)
         if _strip is not None:
@@ -3600,12 +3591,6 @@ class GridMixin:
                 mode = cycle[(idx + 1) % len(cycle)]
             if mode == self._v2_view_mode:
                 return
-            # 修#6(用户逃生舱): 切换到别的视角自动解除「暂停重算」(新视角要正确数据)。先补做暂停期间
-            # 被推迟的同步重导(不丢新数据), do_refresh=False 因为下面切换流程本身会刷新新视角。
-            if getattr(self, "_v2_recompute_paused", False) and hasattr(
-                self, "_v2_unpause_recompute"
-            ):
-                self._v2_unpause_recompute(do_refresh=False)
             # 视角切换默认退出成本汇总钻取（_v2_open_cost_summary_project 流程会
             # 通过 _v2_suppress_project_default_view 抑制这里的清理）。
             if not getattr(self, "_v2_suppress_project_default_view", False):

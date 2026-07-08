@@ -392,6 +392,7 @@ def _check_legacy_sync_disabled_static() -> GateCheck:
 
 def _check_legacy_local_ui_not_wired_static() -> GateCheck:
     main_window = _read_text(ROOT / "costflow" / "app" / "main_window.py")
+    grid_controller = _read_text(ROOT / "costflow" / "app" / "controllers" / "grid_controller.py")
     tests = _read_text(ROOT / "tests" / "test_login_gate.py")
     forbidden = [
         "self._v2_pause_btn = QToolButton(self)",
@@ -402,7 +403,20 @@ def _check_legacy_local_ui_not_wired_static() -> GateCheck:
         '_lbl("数据对账…"), self._v2_show_reconcile',
         '_lbl("数据恢复…"), self._v2_show_restore_preview',
     ]
-    present = [needle for needle in forbidden if needle in main_window]
+    extra_forbidden = [
+        ("main_window.py", "_v2_toggle_recompute_pause", main_window),
+        ("main_window.py", "_v2_force_recompute_now", main_window),
+        ("main_window.py", "_v2_unpause_recompute", main_window),
+        ("main_window.py", "_v2_update_pause_ui", main_window),
+        ("main_window.py", "_v2_recompute_paused", main_window),
+        ("main_window.py", "COSTFLOW_PAUSE_RECOMPUTE_BUTTON", main_window),
+        ("main_window.py", "暂停重算", main_window),
+        ("main_window.py", "立即重算", main_window),
+        ("grid_controller.py", "_v2_recompute_paused", grid_controller),
+        ("grid_controller.py", "_v2_unpause_recompute", grid_controller),
+    ]
+    present = [f"main_window.py:{needle}" for needle in forbidden if needle in main_window]
+    present.extend(f"{name}:{needle}" for name, needle, text in extra_forbidden if needle in text)
     missing_required = []
     if "_v2_business_api_mode" not in main_window:
         missing_required.append("main_window.py:_v2_business_api_mode")
@@ -413,15 +427,26 @@ def _check_legacy_local_ui_not_wired_static() -> GateCheck:
             14,
             "legacy_local_ui_not_wired_in_cloud_client",
             "legacy local sync/rescue/restore/recompute UI wiring is still reachable",
-            evidence="costflow/app/main_window.py; tests/test_login_gate.py",
-            expected="no legacy local UI addAction/button wiring and regression test present",
+            evidence=(
+                "costflow/app/main_window.py; "
+                "costflow/app/controllers/grid_controller.py; "
+                "tests/test_login_gate.py"
+            ),
+            expected=(
+                "no legacy local UI addAction/button wiring, no pause-recompute runtime path, "
+                "and regression test present"
+            ),
             observed="; ".join([*present, *missing_required]),
         )
     return _pass(
         14,
         "legacy_local_ui_not_wired_in_cloud_client",
         "cloud client no longer wires legacy local sync/rescue/restore/recompute UI entries",
-        evidence="costflow/app/main_window.py; tests/test_login_gate.py",
+        evidence=(
+            "costflow/app/main_window.py; "
+            "costflow/app/controllers/grid_controller.py; "
+            "tests/test_login_gate.py"
+        ),
     )
 
 

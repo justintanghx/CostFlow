@@ -44,7 +44,6 @@ def _make_stub():
     """构造带真实 enter/exit/refresh_all_views 方法的轻量 stub。返回 (stub, calls)。"""
     calls = []
     stub = types.SimpleNamespace(
-        _v2_recompute_paused=False,
         _v2_batch_edit_dialog_count=0,
         _v2_pending_refresh=False,
         filtered_records=[1, 2, 3],
@@ -135,13 +134,3 @@ def test_flag_off_disables_batch_mode(monkeypatch):
     assert stub._v2_batch_edit_dialog_count == 0, "flag=0 时不进批量模式"
     stub._v2_refresh_all_views(stub.filtered_records)
     assert calls == [("grid", [1, 2, 3])], "flag=0 时编辑立即刷新"
-
-
-def test_pause_and_batch_independent(monkeypatch):
-    """修#6 暂停 与 修#11 批量 互不冲突: 暂停状态下即便 flag=0(批量关), refresh 仍被暂停拦。"""
-    monkeypatch.setenv("COSTFLOW_BATCH_EDIT_DIALOG_PAUSE", "0")
-    stub, calls = _make_stub()
-    stub._v2_recompute_paused = True
-    stub._v2_refresh_all_views(stub.filtered_records)
-    assert calls == [], "暂停态下不论批量开关, 都不重算"
-    assert stub._v2_pending_refresh is True
