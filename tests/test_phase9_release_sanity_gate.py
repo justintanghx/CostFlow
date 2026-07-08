@@ -48,6 +48,18 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
         artifacts / "phase9_cutover_packet_20260707T000000Z.json",
         {"packet_ready": False, "acceptance_ready": False},
     )
+    _write_json(
+        artifacts / "phase9_force_password_change_post_verify_20260708T000000Z.json",
+        {
+            "target_count": 0,
+            "status_summary": {
+                "total_users": 8,
+                "force_password_change_true": 6,
+                "current_password_policy_version": 8,
+                "legacy_clear_without_force_change": 0,
+            },
+        },
+    )
     (artifacts / "phase9_clean_vm_sandbox_hyperv_skip_decision_20260708T000000+0800.md").write_text(
         "waiver",
         encoding="utf-8",
@@ -93,6 +105,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[5].status == "pass"
     assert by_id[8].status == "pass"
     assert by_id[12].status == "waiver"
+    assert by_id[13].status == "pass"
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -108,3 +121,29 @@ def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: 
 
     assert check.status == "fail"
     assert "count incomplete" in check.detail
+
+
+def test_release_sanity_gate_fails_without_legacy_password_change_post_verify(
+    tmp_path: Path,
+) -> None:
+    check = mod._check_legacy_accounts_force_password_change(tmp_path)
+
+    assert check.status == "fail"
+    assert "post-verify evidence is missing" in check.detail
+
+
+def test_release_sanity_gate_fails_when_legacy_password_change_targets_remain(
+    tmp_path: Path,
+) -> None:
+    _write_json(
+        tmp_path / "phase9_force_password_change_post_verify_20260708T000000Z.json",
+        {
+            "target_count": 1,
+            "status_summary": {"legacy_clear_without_force_change": 1},
+        },
+    )
+
+    check = mod._check_legacy_accounts_force_password_change(tmp_path)
+
+    assert check.status == "fail"
+    assert "remain outside" in check.detail

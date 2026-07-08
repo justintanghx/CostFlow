@@ -606,6 +606,44 @@ def _check_waiver_not_counted_as_pass(artifact_dir: Path) -> GateCheck:
     )
 
 
+def _check_legacy_accounts_force_password_change(artifact_dir: Path) -> GateCheck:
+    path = _latest_file(artifact_dir, "phase9_force_password_change_post_verify_*.json")
+    if path is None:
+        return _fail(
+            13,
+            "legacy_accounts_force_password_change_verified",
+            "legacy-account forced password-change post-verify evidence is missing",
+            expected="phase9_force_password_change_post_verify_*.json",
+        )
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(
+            13,
+            "legacy_accounts_force_password_change_verified",
+            f"legacy-account forced password-change evidence is unreadable: {exc}",
+            evidence=str(path),
+        )
+    summary = payload.get("status_summary") if isinstance(payload.get("status_summary"), dict) else {}
+    target_count = payload.get("target_count")
+    legacy_clear = summary.get("legacy_clear_without_force_change")
+    if target_count == 0 and legacy_clear == 0:
+        return _pass(
+            13,
+            "legacy_accounts_force_password_change_verified",
+            "legacy accounts are covered by the current password policy or forced-change gate",
+            evidence=str(path),
+        )
+    return _fail(
+        13,
+        "legacy_accounts_force_password_change_verified",
+        "legacy accounts remain outside the forced password-change gate",
+        evidence=str(path),
+        expected="target_count=0 and legacy_clear_without_force_change=0",
+        observed=f"target_count={target_count} legacy_clear_without_force_change={legacy_clear}",
+    )
+
+
 def build_gate_report(
     *,
     plan_dir: Path,
@@ -631,6 +669,7 @@ def build_gate_report(
         _check_final_data_invariant(artifact_dir),
         _check_fixed_package_hash(artifact_dir),
         _check_waiver_not_counted_as_pass(artifact_dir),
+        _check_legacy_accounts_force_password_change(artifact_dir),
     ]
     blocking = tuple(f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail")
     return GateReport(

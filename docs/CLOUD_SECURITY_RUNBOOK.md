@@ -26,6 +26,26 @@ or an approved non-high-risk exception is recorded in the cutover packet.
 - New or reset accounts must carry `force_password_change=true` in user
   metadata so the desktop can enforce first-login password change in the next
   client gate slice.
+- Existing Auth users created before Phase 9A must also be marked for the same
+  password-change gate unless their metadata already carries the current
+  password policy version. Use the dedicated script so the stdout report is
+  redacted and the full Auth metadata backup stays in local, ignored evidence:
+
+```powershell
+python scripts/phase9_force_password_change.py `
+  --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_dry_run_<timestamp>.json
+
+python scripts/phase9_force_password_change.py `
+  --backup-json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_auth_backup_<timestamp>.json `
+  --apply `
+  --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_apply_<timestamp>.json
+
+python scripts/phase9_force_password_change.py `
+  --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_post_verify_<timestamp>.json
+```
+
+  The post-verify target count should be zero. The backup artifact must not be
+  committed or pasted into chat.
 - Desktop login must record the last successful online authentication time; if
   a remembered user enters offline after more than 7 days without an online
   re-login, the desktop must allow read-only only and block edits/imports until

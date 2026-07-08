@@ -1,0 +1,109 @@
+# Phase 9A Plan Compliance Repair
+
+Last updated: 2026-07-08
+
+## Current Truth Boundary
+
+CostFlow 2.2.0 has been operationally promoted to the official COS / Velopack
+feed, but Phase 9A is not a fully clean acceptance pass. The post-promote
+cutover packet remains `packet_ready=false` and `acceptance_ready=false`
+because the clean VM / Windows Sandbox / Hyper-V evidence is an explicit
+user-approved waiver, not a pass.
+
+The current source baseline is:
+
+```text
+84c521a2 Capture Phase 9 cloud cutover source baseline
+```
+
+That commit captures the Phase 9 cloud cutover source baseline after volatile
+planning artifacts and binary release outputs were excluded from Git.
+
+## P0-1 Reproducible Release Baseline
+
+Status: complete for the source-baseline portion.
+
+Evidence:
+
+- Git commit: `84c521a2 Capture Phase 9 cloud cutover source baseline`
+- Tag: `phase9a-cloud-cutover-source-baseline-20260708`
+- Ignored local evidence/release artifacts: `.planning/`, release output
+  folders, caches, logs, and binary build outputs.
+- Verification performed before the baseline commit:
+  - `python scripts/gen_docs.py --check`
+  - Phase 9 targeted pytest suites: `117 passed`
+  - `tests/test_login_gate.py`: test assertions passed, but the Windows process
+    exited with a native teardown access-violation code after reporting
+    `38 passed`; keep this as residual test-infrastructure risk rather than a
+    product assertion failure.
+
+## P0-2 Legacy Account Forced Password Change
+
+Status: complete for production metadata marking and release-gate coverage.
+
+Implementation:
+
+- Added `scripts/phase9_force_password_change.py`.
+- The script defaults to dry-run.
+- The normal report is redacted: it does not print full user IDs, full emails,
+  service keys, or Auth metadata.
+- Full Auth metadata backup is written only when `--backup-json-out` is
+  supplied, and the backup remains in ignored local evidence.
+- The script changes only Supabase Auth `user_metadata`:
+  - `force_password_change=true`
+  - `password_policy_version=phase9a-strong-v1`
+- It does not reset passwords, delete users, or alter roles.
+
+Production evidence:
+
+- Dry-run target count before apply: `6`
+- Apply target count: `6`
+- Post-verify target count: `0`
+- Post-verify summary:
+  - `total_users=8`
+  - `force_password_change_true=6`
+  - `current_password_policy_version=8`
+  - `legacy_clear_without_force_change=0`
+
+Latest relevant evidence artifacts:
+
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_dry_run_20260708T051027Z.json`
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_auth_backup_20260708T051109Z.json`
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_apply_20260708T051109Z.json`
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_post_verify_20260708T051247Z.json`
+
+Gate coverage:
+
+- `scripts/phase9_release_sanity_gate.py` now includes check 13:
+  `legacy_accounts_force_password_change_verified`.
+- Latest release sanity gate after this change: `ready=true`, 13 checks.
+- Check 12 remains `waiver` for clean-machine acceptance.
+- Check 13 is `pass` for legacy-account forced password-change coverage.
+
+Latest post-update packet:
+
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_cutover_packet_20260708T051600Z.json`
+- `release_ready=true`
+- `release_sanity_gate_ready=true`
+- `operator_gaps=[]`
+- `acceptance_ready=false`
+- `packet_ready=false`
+
+## Remaining P0 Repair Order
+
+Continue in this order:
+
+1. P0-3: prove and enforce desktop cloud authority for all installed/upgrade
+   paths.
+2. P0-4: remove old local sync, rescue, restore, and pause-recompute UI/runtime
+   paths from the production cloud client path.
+3. P0-5: implement full cloud diagnostics/log ingestion for version, API,
+   login, operation, error, security, and performance evidence.
+4. P0-6/P0-7: complete server-side auth/session/security closure, including
+   business-api login facade and step-up sensitive-operation verification.
+5. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
+   enforcement, and cloud job execution for long-running business work.
+
+Do not call Phase 9A fully complete until these P0 items and the remaining P1
+acceptance/documentation/backup-quality gates are either passed or explicitly
+recorded as approved exceptions.
