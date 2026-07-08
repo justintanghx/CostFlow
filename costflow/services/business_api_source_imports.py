@@ -57,6 +57,54 @@ class BusinessApiExternalCostImportAdapter:
         return response
 
 
+def import_external_cost_source_via_business_api(
+    mode: str,
+    value: str,
+    db,
+    cloud,
+    *,
+    source_key: str = "scope.dynamic_cost",
+    app_id: str = "",
+    app_secret: str = "",
+    valid_cost_codes=None,
+):
+    from costflow.services.data_sources import (
+        prepare_external_cost_import,
+        read_external_cost_feishu_rows,
+        read_external_cost_file_rows,
+    )
+
+    if str(mode or "").strip() == "file":
+        raw_rows = read_external_cost_file_rows(value)
+    elif str(mode or "").strip() == "feishu":
+        raw_rows = read_external_cost_feishu_rows(
+            value,
+            app_id=app_id,
+            app_secret=app_secret,
+        )
+    else:
+        raise RuntimeError(f"unknown data-source import mode: {mode}")
+
+    prepared = prepare_external_cost_import(
+        raw_rows,
+        source_key=source_key,
+        valid_cost_codes=valid_cost_codes,
+    )
+    report = prepared.report
+    if report.errors:
+        return report
+
+    BusinessApiExternalCostImportAdapter(db, cloud).import_rows(
+        source_key=source_key,
+        source_detail=value,
+        source_columns=list(report.source_columns),
+        matched_columns=dict(report.matched_columns),
+        rows=list(prepared.cleaned_rows),
+        rows_skipped=report.rows_skipped,
+    )
+    return report
+
+
 class BusinessApiFlowSourceImportAdapter:
     def __init__(self, db, cloud) -> None:
         self._db = db

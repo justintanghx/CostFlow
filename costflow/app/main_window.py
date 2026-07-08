@@ -256,8 +256,8 @@ class MainWindow(
         self._split_precompute_worker = None  # SplitPrecomputeWorker, if running
         self._split_progress_dialog = None  # QProgressDialog, if shown
         self._costflow_split_fingerprint = ""  # current workbook fingerprint for lazy cache writes
-        self._data_source_import_worker = None  # DataSourceImportWorker, if running
-        self._data_source_import_progress = None  # QProgressDialog, if shown
+        self._data_source_import_active = False
+        self._data_source_import_progress = None  # retained for old-session cleanup only
         self._translation_worker = None  # TranslationWorker, if running
         self._translation_progress = None  # QProgressDialog, if shown
         # Phase 7.2 — once-only flag for applying default combo conditions
@@ -1271,7 +1271,6 @@ class MainWindow(
             "recalculate_worker",
             "_costflow_load_worker",
             "_split_precompute_worker",
-            "_data_source_import_worker",
             "_translation_worker",
             "_v2_ai_cost_worker",
             "_v2_ai_cost_batch_worker",
@@ -1314,7 +1313,6 @@ class MainWindow(
             "ramp_refresh_worker",
             "recalculate_worker",
             "_costflow_load_worker",
-            "_data_source_import_worker",
             "_translation_worker",
             "_v2_ai_cost_worker",
             "_v2_ai_cost_batch_worker",

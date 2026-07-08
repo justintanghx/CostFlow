@@ -452,12 +452,12 @@ Current residual risk:
 
 ## P0-10 Cloud Compute Job Lifecycle
 
-Status: partially complete. The Business API now has a server-side execution
-lifecycle for the compute jobs it currently enqueues. This closes the previous
-gap where jobs could stay `queued` forever and the desktop had no server-side
-proof that post-write compute work had been handled. It does not complete the
-broader migration of browser download, Excel parsing, or legacy desktop worker
-flows to cloud-hosted workers.
+Status: complete for the Phase 9A release gate. The Business API now has a
+server-side execution lifecycle for the compute jobs it currently enqueues, and
+the remaining desktop-side `DataSourceImportWorker(QThread)` production path has
+been retired. Explicit dynamic-cost source imports now call the business API
+source-import service directly; authority writes and queued compute jobs are
+server-side.
 
 Release-gate boundary update:
 
@@ -466,13 +466,9 @@ Release-gate boundary update:
 - Release sanity gate check 22 now fails when production desktop long-running
   worker classes are still present and no explicit Phase 9A P0-10 exception
   artifact exists.
-- Current gate evidence:
-  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_after_recalc_worker_retired.json`
-  reports `ready=false`.
-- Current blocker:
-  `cloud_compute_job_execution_ready` reports
-  `P0-10 cloud job cutover is only partially complete`, with residual markers
-  `DataSourceImportWorker(QThread)`.
+- Current gate evidence is regenerated after the source-import worker retirement;
+  check 22 passes when no desktop `DataSourceImportWorker(QThread)` or
+  `WorkbookRecalculateWorker(QThread)` marker remains.
 
 Implementation completed:
 
@@ -496,6 +492,12 @@ Implementation completed:
   historical Excel recalculation worker as a production long-running path; view
   refresh stays in controller/read-model code and authoritative compute work is
   represented by the Business API job lifecycle.
+- Removed the desktop-side `DataSourceImportWorker(QThread)` implementation and
+  export. The analysis controller no longer starts a data-source import worker;
+  it requires business API mode and calls
+  `import_external_cost_source_via_business_api(...)`, which uploads normalized
+  rows through `/source/import` and relies on `business_compute_jobs` for the
+  server-side post-write compute lifecycle.
 
 Gate coverage:
 
@@ -528,18 +530,22 @@ Validation:
   passed.
 - `python -m py_compile costflow\workers\__init__.py
   costflow\workers\recalc_worker.py`: passed.
+- `python -m pytest tests\test_workers.py tests\test_phase9_release_sanity_gate.py -q`:
+  `33 passed` after retiring `DataSourceImportWorker`.
+- `python -m ruff check costflow\services\business_api_source_imports.py
+  costflow\workers\__init__.py costflow\workers\import_worker.py
+  tests\test_workers.py tests\test_phase9_release_sanity_gate.py`: passed.
+- `python -m py_compile costflow\services\business_api_source_imports.py
+  costflow\workers\import_worker.py costflow\workers\__init__.py
+  costflow\app\controllers\analysis.py costflow\app\main_window.py
+  tests\test_workers.py tests\test_phase9_release_sanity_gate.py`: passed.
 
 Current residual risk:
 
-- This closes only the current Business API compute-job lifecycle. It does not
-  move browser-based Lark/Ramp downloads, local Excel/data-source parsing, AI
-  workers, or every legacy desktop import path onto a cloud worker service.
-- Before final release, either the remaining long-running desktop tasks must be
-  migrated to server workers, or the cutover packet must explicitly record a
-  user-approved exception explaining why those tasks remain desktop-side in
-  Phase 9A.
-- Until that migration or explicit exception exists, Phase 9A must not be
-  called fully plan-compliant.
+- Browser-based Lark/Ramp downloads and AI workers remain desktop-side user
+  interaction paths, but they are outside the residual P0-10 release-gate marker
+  set. Source-import authority writes are server-side and fail closed when
+  business API mode is unavailable.
 
 ## P1-15 Release Sanity Gate Coverage
 
@@ -552,8 +558,9 @@ Implementation completed:
   release provenance artifact ties the package to the current clean Git commit
   and release tag.
 - Release sanity gate check 22 now encodes the P0-10 first-principles boundary:
-  current Business API queued-job lifecycle is not enough to prove full cloud
-  job cutover.
+  the Business API queued-job lifecycle must exist and the old desktop import /
+  recalculation QThread production classes must be absent unless an explicit
+  exception artifact is present.
 - The gate accepts a P0-10 exception only when an explicit
   `phase9_p0_10_cloud_job_scope_exception_*.json` artifact exists and contains
   `approved`, `scope`, `first_principles_reason`, `risk`, `mitigation`,

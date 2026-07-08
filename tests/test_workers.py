@@ -8,7 +8,6 @@ import sys
 import types
 
 from costflow.workers import (
-    DataSourceImportWorker,
     ExcelLoadWorker,
     LarkProLoadWorker,
     SplitPrecomputeWorker,
@@ -60,14 +59,14 @@ def test_workbook_controller_uses_canonical_workers():
     assert workbook.ExcelLoadWorker is ExcelLoadWorker
 
 
-def test_analysis_controller_uses_canonical_workers():
+def test_analysis_controller_does_not_reference_retired_source_import_worker():
     # The data-source worker moved with the analysis cluster into the
     # AnalysisMixin module, which must reference the canonical costflow.workers
     # class (no divergent local copies).
     # (AI 大清洗: AIAnalyzeWorker 随 ai_worker.py 退役删除, 不再断言。)
     from costflow.app.controllers import analysis
 
-    assert analysis.DataSourceImportWorker is DataSourceImportWorker
+    assert not hasattr(analysis, "DataSourceImportWorker")
 
 
 def test_phase9_cloud_client_does_not_export_workbook_recalculate_worker():
@@ -78,10 +77,23 @@ def test_phase9_cloud_client_does_not_export_workbook_recalculate_worker():
     assert not hasattr(recalc_worker, "WorkbookRecalculateWorker")
 
 
-def test_data_source_import_worker_uses_api_adapter_for_prepared_rows(qapp, monkeypatch):
+def test_phase9_cloud_client_does_not_export_data_source_import_worker():
+    import costflow.workers as workers
+    import costflow.workers.import_worker as import_worker
+
+    assert not hasattr(workers, "DataSourceImportWorker")
+    assert not hasattr(import_worker, "DataSourceImportWorker")
+
+
+def test_business_api_source_import_service_uses_api_adapter_for_prepared_rows(monkeypatch):
+    from costflow.services import business_api_source_imports
+
     captured = {}
 
     class _FakeAdapter:
+        def __init__(self, _db, _cloud):
+            pass
+
         def import_rows(self, **kwargs):
             captured.update(kwargs)
 
@@ -99,23 +111,21 @@ def test_data_source_import_worker_uses_api_adapter_for_prepared_rows(qapp, monk
         "costflow.services.data_sources.read_external_cost_file_rows",
         _fake_read_rows,
     )
-    worker = DataSourceImportWorker(
+    monkeypatch.setattr(
+        business_api_source_imports,
+        "BusinessApiExternalCostImportAdapter",
+        _FakeAdapter,
+    )
+
+    report = business_api_source_imports.import_external_cost_source_via_business_api(
         "file",
         "dynamic.xlsx",
         object(),
-        import_adapter=_FakeAdapter(),
+        object(),
         valid_cost_codes={"04-02-0010"},
     )
-    results = []
-    failures = []
-    worker.finished_ok.connect(lambda report: results.append(report))
-    worker.failed.connect(lambda message: failures.append(message))
 
-    worker.run()
-
-    assert failures == []
-    assert results
-    assert results[0].rows_imported == 1
+    assert report.rows_imported == 1
     assert captured["source_key"] == "scope.dynamic_cost"
     assert captured["source_detail"] == "dynamic.xlsx"
     assert captured["matched_columns"]["cost_code"] == "Cost Code"

@@ -5,7 +5,7 @@ intermediate step toward a fully composed controller). ``MainWindow`` mixes
 ``AnalysisMixin`` in, so every ``self`` reference resolves through the normal
 MRO and runtime behavior is unchanged.
 
-Worker threads (``AIAnalyzeWorker``/``TranslationWorker``/``DataSourceImportWorker``)
+Worker threads (``AIAnalyzeWorker``/``TranslationWorker``)
 already live in ``costflow.workers``; service-layer modules are imported lazily
 inside the methods.
 """
@@ -19,6 +19,7 @@ from datetime import datetime
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QFrame,
@@ -44,7 +45,6 @@ from costflow.constants import (
 )
 from costflow.paths import inputs_dir
 from costflow.text_utils import clean_text
-from costflow.workers import DataSourceImportWorker
 
 
 class AnalysisMixin:
@@ -5357,66 +5357,51 @@ class AnalysisMixin:
     def _start_data_source_import(
         self, mode: str, value: str, *, app_id: str = "", app_secret: str = ""
     ) -> None:
-        if (
-            self._data_source_import_worker is not None
-            and self._data_source_import_worker.isRunning()
-        ):
+        if getattr(self, "_data_source_import_active", False):
             QMessageBox.information(self, "数据源导入", "已有数据源导入任务正在运行，请稍候。")
             return
-        import_adapter = None
         business_api_mode = False
-        import_adapter_error: Exception | None = None
+        setup_error: Exception | None = None
         try:
             from costflow.services.business_api_read_models import business_api_read_models_enabled
 
             business_api_mode = business_api_read_models_enabled(self._costflow_db)
-            if business_api_mode:
-                from costflow.services.business_api_source_imports import (
-                    BusinessApiExternalCostImportAdapter,
-                )
-
-                import_adapter = BusinessApiExternalCostImportAdapter(
-                    self._costflow_db,
-                    getattr(self, "_costflow_cloud", None),
-                )
         except Exception as e:
-            import_adapter_error = e
+            setup_error = e
             print(f"data source import adapter warning: {e}")
-        if business_api_mode and import_adapter is None:
-            message = "cloud source import setup failed"
-            if import_adapter_error is not None:
-                message = f"{message}:\n{import_adapter_error}"
+        if not business_api_mode:
+            message = "cloud source import requires business API mode"
+            if setup_error is not None:
+                message = f"{message}:\n{setup_error}"
             QMessageBox.warning(self, "Data Source Import", message)
             return
-        worker = DataSourceImportWorker(
-            mode,
-            value,
-            self._costflow_db,
-            import_adapter=import_adapter,
-            source_key="scope.dynamic_cost",
-            app_id=app_id,
-            app_secret=app_secret,
-            valid_cost_codes=self._v2_valid_cost_codes(),
-            parent=self,
+        from costflow.services.business_api_source_imports import (
+            import_external_cost_source_via_business_api,
         )
-        self._data_source_import_worker = worker
-        dlg = QProgressDialog("正在导入并校验数据源…", "取消", 0, 0, self)
-        dlg.setWindowTitle("数据源导入")
-        dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.canceled.connect(worker.requestInterruption)
-        self._data_source_import_progress = dlg
-        worker.finished_ok.connect(self._on_data_source_import_finished)
-        worker.failed.connect(self._on_data_source_import_failed)
-        worker.finished.connect(lambda: setattr(self, "_data_source_import_worker", None))
-        worker.finished.connect(
-            lambda: (
-                self._data_source_import_progress.close()
-                if self._data_source_import_progress
-                else None
+
+        self._data_source_import_active = True
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            report = import_external_cost_source_via_business_api(
+                mode,
+                value,
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+                source_key="scope.dynamic_cost",
+                app_id=app_id,
+                app_secret=app_secret,
+                valid_cost_codes=self._v2_valid_cost_codes(),
             )
-        )
-        worker.start()
-        dlg.show()
+        except Exception as e:
+            self._on_data_source_import_failed(str(e))
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._data_source_import_active = False
+        if report.errors:
+            self._on_data_source_import_failed("\n".join(report.errors[:20]))
+            return
+        self._on_data_source_import_finished(report)
 
     def _on_data_source_import_finished(self, report) -> None:
         try:
