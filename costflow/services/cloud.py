@@ -311,6 +311,21 @@ class CloudClient:
                 print(f"default cloud config warning: {e}")
         else:
             self._configured = True
+        try:
+            from costflow.services.business_api_client import (
+                DEFAULT_BUSINESS_API_URL,
+                SETTING_BUSINESS_API_URL,
+            )
+            from costflow.services.business_api_read_models import (
+                SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK,
+                SETTING_BUSINESS_API_READ_MODELS,
+            )
+
+            self._save_setting(SETTING_BUSINESS_API_URL, DEFAULT_BUSINESS_API_URL)
+            self._save_setting(SETTING_BUSINESS_API_READ_MODELS, "1")
+            self._save_setting(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "0")
+        except Exception as e:
+            print(f"default business api authority config warning: {e}")
         return self._configured
 
     @property

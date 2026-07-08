@@ -34,8 +34,11 @@ if TYPE_CHECKING:
 
 
 SETTING_BUSINESS_API_READ_MODELS = "cloud.business_api_read_models"
+SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK = "cloud.business_api_allow_local_fallback"
 SETTING_READ_MODEL_CACHE_PREFIX = "business_api.read_model_cache."
 ENV_BUSINESS_API_READ_MODELS = "COSTFLOW_BUSINESS_API_READ_MODELS"
+ENV_BUSINESS_API_ALLOW_LOCAL_FALLBACK = "COSTFLOW_BUSINESS_API_ALLOW_LOCAL_FALLBACK"
+API_UNAVAILABLE_SOURCE = "api_unavailable"
 MASTER_DATA_AFFECTED_READ_MODELS = (
     "projects",
     "vendors",
@@ -89,6 +92,19 @@ def business_api_read_models_enabled(db) -> bool:
         return raw.casefold() in {"1", "true", "yes", "on"}
     try:
         stored = str(SettingsDAO(db).get(SETTING_BUSINESS_API_READ_MODELS, "0") or "0").strip()
+    except Exception:
+        stored = "0"
+    return stored.casefold() in {"1", "true", "yes", "on"}
+
+
+def business_api_local_fallback_allowed(db) -> bool:
+    raw = str(os.environ.get(ENV_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "") or "").strip()
+    if raw:
+        return raw.casefold() in {"1", "true", "yes", "on"}
+    try:
+        stored = str(
+            SettingsDAO(db).get(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "0") or "0"
+        ).strip()
     except Exception:
         stored = "0"
     return stored.casefold() in {"1", "true", "yes", "on"}
@@ -219,6 +235,12 @@ def load_master_indexes_for_desktop(
             },
         )
 
+    if not business_api_local_fallback_allowed(db):
+        return MasterIndexReadResult(
+            projects=ProjectIndex([]),
+            vendors=VendorIndex([]),
+            source=API_UNAVAILABLE_SOURCE,
+        )
     return MasterIndexReadResult(
         projects=_fallback_projects(db, fallback_projects),
         vendors=_fallback_vendors(db, fallback_vendors),
@@ -232,8 +254,12 @@ def load_project_info_view_for_desktop(
     *,
     fallback_view: PresentedView | None = None,
 ) -> ReadModelViewResult:
-    local_view = fallback_view or ProjectInfoPresenter(db).build_view()
-    if not business_api_read_models_enabled(db):
+    enabled = business_api_read_models_enabled(db)
+    local_fallback_allowed = business_api_local_fallback_allowed(db)
+    local_view = None
+    if not enabled or local_fallback_allowed:
+        local_view = fallback_view or ProjectInfoPresenter(db).build_view()
+    if not enabled:
         return ReadModelViewResult(view=local_view, source="local_db")
 
     try:
@@ -258,6 +284,11 @@ def load_project_info_view_for_desktop(
             source="api_cache",
             snapshot_version=str(cached.get("snapshot_version") or ""),
         )
+    if not local_fallback_allowed:
+        return ReadModelViewResult(
+            view=_empty_presented_view("project_info"),
+            source=API_UNAVAILABLE_SOURCE,
+        )
     return ReadModelViewResult(view=local_view, source="local_db")
 
 
@@ -272,21 +303,23 @@ def load_cost_summary_view_for_desktop(
     fallback_view: PresentedView | None = None,
 ) -> ReadModelViewResult:
     filters = filters or CostSummaryFilter.empty()
+    enabled = business_api_read_models_enabled(db)
+    local_fallback_allowed = business_api_local_fallback_allowed(db)
     local_view = fallback_view
-    if local_view is None and not cached_only:
+    if local_view is None and not cached_only and (not enabled or local_fallback_allowed):
         local_view = CostSummaryPresenter(db).build_view(
             filters=filters,
             user_id=user_id,
             include_unconfirmed=include_unconfirmed,
         )
-    if local_view is None and cached_only and not business_api_read_models_enabled(db):
+    if local_view is None and cached_only and not enabled:
         local_view = CostSummaryPresenter(db).build_view(
             filters=filters,
             user_id=user_id,
             include_unconfirmed=include_unconfirmed,
             cached_only=True,
         )
-    if not business_api_read_models_enabled(db):
+    if not enabled:
         return ReadModelViewResult(view=local_view, source="local_db")
 
     scope = _cost_summary_scope(
@@ -338,6 +371,11 @@ def load_cost_summary_view_for_desktop(
                 source="api_cache",
                 snapshot_version=str(cached.get("snapshot_version") or ""),
             )
+    if not local_fallback_allowed:
+        return ReadModelViewResult(
+            view=_empty_presented_view("cost_summary"),
+            source=API_UNAVAILABLE_SOURCE,
+        )
     return ReadModelViewResult(view=local_view, source="local_db")
 
 
@@ -348,12 +386,14 @@ def load_edit_business_permission_for_desktop(
     user_id: str,
     project_uid: str,
 ) -> EditBusinessPermissionResult:
-    fallback = _local_edit_business_permission(
-        db,
-        user_id=user_id,
-        project_uid=project_uid,
-    )
-    if not business_api_read_models_enabled(db):
+    enabled = business_api_read_models_enabled(db)
+    local_fallback_allowed = business_api_local_fallback_allowed(db)
+    if not enabled:
+        fallback = _local_edit_business_permission(
+            db,
+            user_id=user_id,
+            project_uid=project_uid,
+        )
         return fallback
 
     scope = {"user_id": str(user_id or ""), "project_uid": str(project_uid or "")}
@@ -381,6 +421,17 @@ def load_edit_business_permission_for_desktop(
         )
         if parsed is not None:
             return parsed
+    if not local_fallback_allowed:
+        return EditBusinessPermissionResult(
+            allowed=False,
+            reason="business API permission read is unavailable",
+            source=API_UNAVAILABLE_SOURCE,
+        )
+    fallback = _local_edit_business_permission(
+        db,
+        user_id=user_id,
+        project_uid=project_uid,
+    )
     return fallback
 
 
@@ -391,8 +442,10 @@ def load_external_costs_for_desktop(
     source_key: str = "scope.dynamic_cost",
 ) -> ExternalCostReadResult:
     clean_source_key = str(source_key or "").strip() or "scope.dynamic_cost"
-    local_fallback = _local_external_costs(db, clean_source_key)
-    if not business_api_read_models_enabled(db):
+    enabled = business_api_read_models_enabled(db)
+    local_fallback_allowed = business_api_local_fallback_allowed(db)
+    if not enabled:
+        local_fallback = _local_external_costs(db, clean_source_key)
         return ExternalCostReadResult(
             rows_by_cost_code=local_fallback[0],
             source_meta=local_fallback[1],
@@ -425,6 +478,19 @@ def load_external_costs_for_desktop(
         if parsed is not None:
             return parsed
 
+    if not local_fallback_allowed:
+        return ExternalCostReadResult(
+            rows_by_cost_code={},
+            source_meta={
+                "source_key": clean_source_key,
+                "updated_at": 0.0,
+                "status": API_UNAVAILABLE_SOURCE,
+                "detail": "business API external-cost read is unavailable",
+                "excel_path": "",
+            },
+            source=API_UNAVAILABLE_SOURCE,
+        )
+    local_fallback = _local_external_costs(db, clean_source_key)
     return ExternalCostReadResult(
         rows_by_cost_code=local_fallback[0],
         source_meta=local_fallback[1],
@@ -436,8 +502,10 @@ def load_off_process_costs_for_desktop(
     db,
     cloud: CloudClient | None,
 ) -> OffProcessCostReadResult:
-    local_fallback = _local_off_process_costs(db)
-    if not business_api_read_models_enabled(db):
+    enabled = business_api_read_models_enabled(db)
+    local_fallback_allowed = business_api_local_fallback_allowed(db)
+    if not enabled:
+        local_fallback = _local_off_process_costs(db)
         return OffProcessCostReadResult(
             rows=local_fallback,
             source="local_db",
@@ -468,6 +536,12 @@ def load_off_process_costs_for_desktop(
         if parsed is not None:
             return parsed
 
+    if not local_fallback_allowed:
+        return OffProcessCostReadResult(
+            rows=[],
+            source=API_UNAVAILABLE_SOURCE,
+        )
+    local_fallback = _local_off_process_costs(db)
     return OffProcessCostReadResult(
         rows=local_fallback,
         source="local_db",
@@ -600,6 +674,15 @@ def _presented_view_from_envelope(envelope: dict[str, Any]) -> PresentedView | N
     return _presented_view_from_payload(payload)
 
 
+def _empty_presented_view(view_key: str) -> PresentedView:
+    return PresentedView(
+        view_key=str(view_key or ""),
+        rows=(),
+        hidden_columns=(),
+        custom_columns=(),
+    )
+
+
 def _presented_view_from_payload(payload: dict[str, Any]) -> PresentedView:
     rows = []
     for row in payload.get("rows") or ():
@@ -664,7 +747,9 @@ def _external_costs_from_envelope(
         if str(cost_code or "").strip() and isinstance(value, dict)
     }
     source_meta = payload.get("source_meta")
-    clean_source_key = str(payload.get("source_key") or _scope_from_envelope(envelope).get("source_key") or "").strip()
+    clean_source_key = str(
+        payload.get("source_key") or _scope_from_envelope(envelope).get("source_key") or ""
+    ).strip()
     if not isinstance(source_meta, dict):
         source_meta = {
             "source_key": clean_source_key,

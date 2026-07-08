@@ -219,6 +219,100 @@ def test_load_master_indexes_for_desktop_uses_cached_api_envelopes(tmp_path, mon
     assert [vendor.display for vendor in result.vendors.all] == ["V-CACHED  Cached Vendor"]
 
 
+def test_business_api_read_models_fail_closed_without_local_master_fallback(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "0")
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+
+    result = read_models.load_master_indexes_for_desktop(
+        db,
+        object(),
+        fallback_projects=ProjectIndex([]),
+        fallback_vendors=VendorIndex([]),
+    )
+
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert list(result.projects.all) == []
+    assert list(result.vendors.all) == []
+
+
+def test_business_api_presented_views_fail_closed_without_local_fallback(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "0")
+    local_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key="LOCAL-1",
+                section="confirmed",
+                values={"project_name": "Local Project Must Not Render"},
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+
+    project_info = read_models.load_project_info_view_for_desktop(
+        db,
+        object(),
+        fallback_view=local_view,
+    )
+    cost_summary = read_models.load_cost_summary_view_for_desktop(
+        db,
+        object(),
+        fallback_view=local_view,
+    )
+
+    assert project_info.source == read_models.API_UNAVAILABLE_SOURCE
+    assert project_info.view is not None
+    assert project_info.view.rows == ()
+    assert cost_summary.source == read_models.API_UNAVAILABLE_SOURCE
+    assert cost_summary.view is not None
+    assert cost_summary.view.rows == ()
+
+
+def test_business_api_permission_and_auxiliary_reads_fail_closed_without_local_fallback(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "0")
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+
+    permission = read_models.load_edit_business_permission_for_desktop(
+        db,
+        object(),
+        user_id="test",
+        project_uid="P-1",
+    )
+    external = read_models.load_external_costs_for_desktop(db, object())
+    off_process = read_models.load_off_process_costs_for_desktop(db, object())
+
+    assert permission.source == read_models.API_UNAVAILABLE_SOURCE
+    assert permission.allowed is False
+    assert external.source == read_models.API_UNAVAILABLE_SOURCE
+    assert external.rows_by_cost_code == {}
+    assert off_process.source == read_models.API_UNAVAILABLE_SOURCE
+    assert off_process.rows == []
+
+
 def test_load_project_info_view_for_desktop_uses_live_then_cached_api(
     tmp_path, monkeypatch
 ) -> None:

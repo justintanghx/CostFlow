@@ -138,7 +138,7 @@ The first staged desktop write cut now sits on top of that read path:
 - the staged source-import bridge now adds `POST /source/import` plus
   `GET /read-models/external-costs`, a bridge-repository `external_costs`
   revision stream, and a desktop `load_external_costs_for_desktop(...)`
-  helper with live/cache/local fallback for `scope.dynamic_cost`
+  helper with live/cache/fail-closed behavior for `scope.dynamic_cost`
 - the same staged `POST /source/import` bridge now also accepts
   `source_kind="source_rows"` for Speed Lark / Payment Lark / Ramp flow-row
   imports, so the startup-dialog manual import path and the refresh workers can
@@ -147,7 +147,7 @@ The first staged desktop write cut now sits on top of that read path:
 - the staged read bridge now also adds `GET /read-models/off-process-costs`
   plus a desktop `load_off_process_costs_for_desktop(...)` helper, so the
   off-process table view, payment timeline supplement, and dynamic synthetic
-  injection can all share one API-live/cache/local read path
+  injection can all share one API-live/cache/fail-closed read path
 - the same staged flag now routes single-row off-process table saves,
   selected-row soft deletes, and the existing Excel-driven off-process import
   entry path through `POST /mutations`; the desktop keeps the current local

@@ -89,17 +89,50 @@ Latest post-update packet:
 - `acceptance_ready=false`
 - `packet_ready=false`
 
+## P0-3 Desktop Cloud Authority
+
+Status: complete for production default configuration and read-model fail-closed
+behavior.
+
+Implementation:
+
+- `CloudClient.ensure_default_config()` now persists the embedded
+  `business_api` URL, enables `cloud.business_api_read_models=1`, and resets
+  `cloud.business_api_allow_local_fallback=0` so old local settings cannot keep
+  a production 2.2.0 client in local-authority mode.
+- When business API read models are enabled, desktop read helpers use only live
+  API envelopes or cached API envelopes. If neither is available, they return an
+  `api_unavailable` empty/denied result instead of reading local SQLite business
+  data.
+- Local SQLite fallback remains available only when business API mode is
+  disabled, or when an explicit developer/operator fallback override is set for
+  a non-production recovery scenario.
+
+Gate coverage:
+
+- `tests/test_login_gate.py` includes
+  `test_ensure_default_config_enforces_business_api_cloud_authority`.
+- `tests/test_business_api_read_path.py` includes fail-closed read-model tests
+  for master indexes, presented views, permission decisions, external costs and
+  off-process costs.
+- `scripts/phase9_release_sanity_gate.py` includes check 15:
+  `desktop_cloud_authority_fail_closed`.
+
+Current residual risk:
+
+- This closes the code-level P0-3 gap. A fixed 2.2.0 package still must be
+  rebuilt, signed, promoted, and verified on an installed/upgrade path before
+  claiming end-user machines have received the fix.
+
 ## Remaining P0 Repair Order
 
 Continue in this order:
 
-1. P0-3: prove and enforce desktop cloud authority for all installed/upgrade
-   paths.
-2. P0-5: implement full cloud diagnostics/log ingestion for version, API,
+1. P0-5: implement full cloud diagnostics/log ingestion for version, API,
    login, operation, error, security, and performance evidence.
-3. P0-6/P0-7: complete server-side auth/session/security closure, including
+2. P0-6/P0-7: complete server-side auth/session/security closure, including
    business-api login facade and step-up sensitive-operation verification.
-4. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
+3. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
    enforcement, and cloud job execution for long-running business work.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1

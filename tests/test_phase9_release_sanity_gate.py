@@ -107,6 +107,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[12].status == "waiver"
     assert by_id[13].status == "pass"
     assert by_id[14].status == "pass"
+    assert by_id[15].status == "pass"
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -171,3 +172,30 @@ def test_release_sanity_gate_fails_when_cloud_client_wires_legacy_local_ui(monke
 
     assert check.status == "fail"
     assert "legacy local sync/rescue/restore/recompute UI wiring" in check.detail
+
+
+def test_release_sanity_gate_fails_when_desktop_cloud_authority_can_fallback_to_local(
+    monkeypatch,
+) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "cloud.py":
+            return "\n".join(
+                [
+                    "SETTING_BUSINESS_API_URL",
+                    'self._save_setting(SETTING_BUSINESS_API_READ_MODELS, "1")',
+                ]
+            )
+        if path.name == "business_api_read_models.py":
+            return "SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK = 'cloud.business_api_allow_local_fallback'"
+        if path.name == "test_login_gate.py":
+            return "def test_ensure_default_config_enforces_business_api_cloud_authority(): pass"
+        if path.name == "test_business_api_read_path.py":
+            return "def test_business_api_read_models_fail_closed_without_local_master_fallback(): pass"
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_desktop_cloud_authority_fail_closed_static()
+
+    assert check.status == "fail"
+    assert "desktop cloud authority" in check.detail

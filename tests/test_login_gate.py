@@ -1108,6 +1108,35 @@ def test_ensure_default_config_upgrades_changed_endpoint(tmp_path, monkeypatch):
     db.close()
 
 
+def test_ensure_default_config_enforces_business_api_cloud_authority(tmp_path, monkeypatch):
+    from costflow.db import SettingsDAO, open_db
+    from costflow.services import cloud as cloud_mod
+    from costflow.services.business_api_client import (
+        DEFAULT_BUSINESS_API_URL,
+        SETTING_BUSINESS_API_URL,
+    )
+    from costflow.services.business_api_read_models import (
+        SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK,
+        SETTING_BUSINESS_API_READ_MODELS,
+    )
+
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_URL", "https://server.invalid:8443")
+    monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_ANON_KEY", "anon-v2")
+    db = open_db(str(tmp_path / "t.db"))
+    dao = SettingsDAO(db)
+    dao.set(SETTING_BUSINESS_API_READ_MODELS, "0")
+    dao.set(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "1")
+    dao.set(SETTING_BUSINESS_API_URL, "http://old-local.invalid/business-api")
+
+    c = cloud_mod.CloudClient(db)
+    assert c.ensure_default_config() is True
+
+    assert dao.get(SETTING_BUSINESS_API_URL) == DEFAULT_BUSINESS_API_URL
+    assert dao.get(SETTING_BUSINESS_API_READ_MODELS) == "1"
+    assert dao.get(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK) == "0"
+    db.close()
+
+
 def test_change_password_reauths_then_updates(tmp_path):
     """change_password re-authenticates with the current password, then updates."""
     from costflow.db import open_db

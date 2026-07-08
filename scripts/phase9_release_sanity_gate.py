@@ -424,6 +424,75 @@ def _check_legacy_local_ui_not_wired_static() -> GateCheck:
     )
 
 
+def _check_desktop_cloud_authority_fail_closed_static() -> GateCheck:
+    cloud = _read_text(ROOT / "costflow" / "services" / "cloud.py")
+    read_models = _read_text(ROOT / "costflow" / "services" / "business_api_read_models.py")
+    login_tests = _read_text(ROOT / "tests" / "test_login_gate.py")
+    read_tests = _read_text(ROOT / "tests" / "test_business_api_read_path.py")
+    required = [
+        (
+            "cloud.py",
+            "SETTING_BUSINESS_API_URL",
+            cloud,
+        ),
+        (
+            "cloud.py",
+            'self._save_setting(SETTING_BUSINESS_API_READ_MODELS, "1")',
+            cloud,
+        ),
+        (
+            "cloud.py",
+            'self._save_setting(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "0")',
+            cloud,
+        ),
+        (
+            "business_api_read_models.py",
+            "SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK",
+            read_models,
+        ),
+        (
+            "business_api_read_models.py",
+            "API_UNAVAILABLE_SOURCE",
+            read_models,
+        ),
+        (
+            "business_api_read_models.py",
+            "_empty_presented_view",
+            read_models,
+        ),
+        (
+            "test_login_gate.py",
+            "test_ensure_default_config_enforces_business_api_cloud_authority",
+            login_tests,
+        ),
+        (
+            "test_business_api_read_path.py",
+            "test_business_api_read_models_fail_closed_without_local_master_fallback",
+            read_tests,
+        ),
+        (
+            "test_business_api_read_path.py",
+            "test_business_api_presented_views_fail_closed_without_local_fallback",
+            read_tests,
+        ),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            15,
+            "desktop_cloud_authority_fail_closed",
+            "desktop cloud authority is not fully enforced by config/read-model fallback/tests",
+            expected="default business API config, read-models enabled, local fallback disabled, fail-closed tests",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        15,
+        "desktop_cloud_authority_fail_closed",
+        "desktop production config enables business API authority and API/cache reads fail closed",
+        evidence="costflow/services/cloud.py; costflow/services/business_api_read_models.py; tests/test_login_gate.py; tests/test_business_api_read_path.py",
+    )
+
+
 def _check_docs_disabled(
     business_base_url: str,
     admin_base_url: str,
@@ -727,6 +796,7 @@ def build_gate_report(
         _check_waiver_not_counted_as_pass(artifact_dir),
         _check_legacy_accounts_force_password_change(artifact_dir),
         _check_legacy_local_ui_not_wired_static(),
+        _check_desktop_cloud_authority_fail_closed_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"
