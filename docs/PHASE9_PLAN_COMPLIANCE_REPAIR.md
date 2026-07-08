@@ -539,18 +539,35 @@ Current residual risk:
 
 ## P1-11 Final Business Data Invariants
 
-Status: incomplete.
+Status: incomplete; dry-run repair plan exists.
 
 Current evidence:
 
-- Latest data invariant artifact:
-  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_final_data_invariant_after_split_hash_repair_20260707T082848Z.json`.
-- The artifact proves several content-hash repairs, including
-  `cloud_contract_ledger`, `cloud_contract_ledger_lines`, `split_rows`, and
-  budget payload/meta hash equality.
-- It does not yet prove the full Phase 9A business-view invariant set required
-  by the plan: project costs, payments, indicators, budgets, contracts, and
+- New script: `scripts/phase9_final_data_invariants.py`.
+- New focused tests: `tests/test_phase9_final_data_invariants.py`.
+- Latest business-view invariant artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_final_data_invariant_after_split_hash_repair_20260708T_p1_11_business_views_business_only.json`.
+- The script compares local SQLite authority and production Postgres by
+  business view: project costs, payments, indicators, budgets, contracts and
   report snapshots.
+- The invariant intentionally excludes raw workbook/UI snapshot metadata from
+  the release-blocking hash. The Phase 9A standard here is business-result
+  consistency, not byte-for-byte equality of Excel styling or cached UI JSON.
+- Current result is `ready=false`. Indicators, budgets, contracts and report
+  snapshots pass under the business-result standard. The remaining production
+  drift is `split_rows`: 43,313 local rows and 43,313 production rows with equal
+  `split_amount` total, but four rows differ in authority fields:
+  - `1906609854603755742-L1`: `recognized_cost_code`
+  - `2373932786319191366-L3-3`: `recognized_cost_code`, `cost_code`
+  - `3796207282261791792-L1`: `cost_code`, `warning_flags`
+  - `5028285807825107163-L1`: `cost_code`, `warning_flags`
+- New dry-run repair script:
+  `scripts/phase9_repair_split_rows_from_local_authority.py`.
+- Dry-run evidence:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_split_rows_authority_repair_20260708T_p1_11_split_rows_authority_dry_run.json`.
+- The dry-run plans exactly four updates and does not write production data.
+  Apply mode requires `--apply` plus the explicit confirmation phrase
+  `apply-local-authority-split-rows`.
 
 Gate coverage:
 
@@ -562,9 +579,11 @@ Gate coverage:
 
 Required closure:
 
-- Generate a final invariant artifact that compares the local authoritative
-  export and production cloud state by business view, including monetary
-  totals, counts, content hashes, and known exceptions.
+- After explicit production-write confirmation, apply the four planned
+  split-row authority updates, then rerun
+  `scripts/phase9_final_data_invariants.py` and the release sanity gate.
+- Do not call P1-11 complete until the final business-view invariant artifact is
+  `ready=true` or an explicit exception artifact is recorded.
 
 ## P1-12 Real Multi-Machine Acceptance
 
