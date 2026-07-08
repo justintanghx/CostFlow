@@ -1,50 +1,59 @@
 # Phase 9A Plan Compliance Repair
 
-Last updated: 2026-07-08
+Last updated: 2026-07-09
 
 ## Current Truth Boundary
 
 CostFlow 2.2.0 has been operationally promoted to the official COS / Velopack
-feed, but Phase 9A is not a fully clean acceptance pass. The post-promote
-cutover packet remains `packet_ready=false` and `acceptance_ready=false`
-because the clean VM / Windows Sandbox / Hyper-V evidence is an explicit
-user-approved waiver, not a pass.
+feed from commit `265c93fef12035a72bce302b5893c74e7985a879` and local release
+tag `v2.2.0-phase9`. The final release sanity gate reports `ready=true`.
+
+This is still not a fully clean acceptance pass. The post-promote cutover
+packet remains `packet_ready=false` and `acceptance_ready=false` because the
+clean VM / Windows Sandbox / Hyper-V evidence is an explicit user-approved
+waiver, not a pass. The final repeat `scripts/check.ps1` is also a
+user-approved waiver for this repair pass.
 
 Exact source commits for P0-1 are recorded in the generated
 `phase9_release_provenance_*.json` and
 `phase9_release_reproducibility_*.json` artifacts. This document records the
-truth boundary and required evidence, not a substitute release provenance.
+truth boundary and required evidence; it is not a substitute release
+provenance.
 
-The official promoted 2.2.0 package was verified by hash, but it has not yet
-been proven to be rebuilt from this latest clean Git commit and release tag.
-Therefore Phase 9A must not be called a fully reproducible release baseline.
+The official promoted 2.2.0 package has been verified by hash and tied back to
+the release source commit and release tag by the final provenance and
+reproducibility artifacts. Phase 9A may be described as operationally released
+under the recorded waivers. Phase 9A must not be represented as a
+clean-machine full acceptance pass until the clean-machine and remote-machine
+waivers are replaced by real evidence.
 
 ## P0-1 Reproducible Release Baseline
 
-Status: incomplete for the promoted package.
+Status: complete for the promoted package and final release gate.
 
 Current evidence:
 
-- The latest generated P0-1 evidence artifacts record the source commit for
-  their own run. A new commit requires a new provenance/reproducibility run.
-- Ignored local evidence/release artifacts: `.planning/`, release output
-  folders, caches, logs, and binary build outputs.
-- Official package verification still proves only the promoted package hash,
-  not that the package was rebuilt from the current commit.
-- New local-only provenance generator:
-  `scripts/phase9_release_provenance.py`.
-- The generator records source commit, release tag, tag target, clean worktree
-  state, package path, package name, package SHA256, and package byte length. It
-  does not build, tag, upload, or promote anything.
+- Final release source commit:
+  `265c93fef12035a72bce302b5893c74e7985a879`.
+- Local release tag: `v2.2.0-phase9`.
+- Final provenance:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_provenance_20260708T_final_220_rebuild_current_head.json`.
+- Official COS / Velopack verification:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_cos_official_promote_20260708T_final_current_head_official_promote.json`
+  and
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_cos_official_verify_20260708T_final_current_head_official_promote.json`.
+- Official package download verification:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_velopack_official_download_verify_20260708T_final_current_head_official_promote.json`.
+- Reproducibility gate:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_reproducibility_20260708T_final_current_head_official_promote.json`
+  with `ready=true`.
+- Final release sanity gate:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_final_after_post_promote_packet.json`
+  with check 0 `release_baseline_reproducible=pass`.
 
-Required completion evidence:
-
-- A clean Git commit and release tag used as the build source.
-- A `phase9_release_provenance_*.json` artifact recording source commit, tag,
-  package name, package SHA256, package byte length, and clean worktree status
-  at build time.
-- A rerun of `scripts/phase9_release_reproducibility.py` showing `ready=true`.
-- A release sanity gate run where `release_baseline_reproducible` passes.
+Required completion evidence: complete. Any future source commit or package
+promotion must generate a new provenance, reproducibility artifact, official
+download verification and release sanity gate run.
 
 Gate coverage:
 
@@ -92,14 +101,14 @@ Gate coverage:
 
 - `scripts/phase9_release_sanity_gate.py` now includes check 13:
   `legacy_accounts_force_password_change_verified`.
-- Later plan-compliance gate runs reopened additional P0/P1 blockers; this
-  item remains complete, but the overall release sanity gate is currently not
-  ready.
+- Later plan-compliance gate runs reopened additional P0/P1 blockers; those
+  blockers have since been closed or recorded as explicit waivers. This item
+  remains complete.
 - Check 13 is `pass` for legacy-account forced password-change coverage.
 
-Latest post-update packet:
+Latest post-promote packet:
 
-- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_cutover_packet_20260708T051600Z.json`
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_cutover_packet_20260708T_post_promote_final_current_head.json`
 - `release_ready=true`
 - `release_sanity_gate_ready=true`
 - `operator_gaps=[]`
@@ -137,16 +146,19 @@ Gate coverage:
 
 Current residual risk:
 
-- This closes the code-level P0-3 gap. A fixed 2.2.0 package still must be
-  rebuilt, signed, promoted, and verified on an installed/upgrade path before
-  claiming end-user machines have received the fix.
+- The fixed 2.2.0 package has now been rebuilt, signed, promoted, verified by
+  official download hash, and verified through same-version overwrite and
+  old-version upgrade paths. Clean VM / Sandbox acceptance remains a separate
+  user-approved waiver under P1-12.
 
-## Remaining P0 Repair Order
+## Remaining Scope Notes
 
-Continue in this order:
-
-1. P0-10: complete the remaining cloud job execution scope for long-running
-   business work that still depends on desktop/browser/Excel workers.
+No P0 item remains a release sanity blocker after the final post-promote gate.
+The remaining gaps are either explicit waivers or later hardening scope:
+clean-machine / remote-machine acceptance, a repeat full `scripts/check.ps1`
+for a future train, and broader migration of desktop-side browser / Lark / AI
+interaction paths if the product later chooses the strictest possible
+cloud-job interpretation.
 
 P0-8 is now complete for current Business API business-write endpoints:
 `/mutations`, `/source/import`, and `/reports/generate-snapshot`.
@@ -167,11 +179,11 @@ tracks this as a separate blocker.
 P0-10 now has a code-level server-side lifecycle for the compute jobs currently
 queued by the Business API. Release sanity gate check 22 verifies the API,
 repositories and tests for this lifecycle. The broader P0-10 migration of
-desktop/browser/Excel long-running work remains open unless explicitly waived.
+desktop/browser/Lark/AI interaction paths remains a future hardening task, not
+a current release sanity blocker.
 
-Do not call Phase 9A fully complete until these P0 items and the remaining P1
-acceptance/documentation/backup-quality gates are either passed or explicitly
-recorded as approved exceptions.
+Do not call Phase 9A a clean-machine full acceptance pass until the P1-12
+waiver is replaced by real clean-machine / remote-machine evidence.
 
 ## P0-4 Legacy Local UI Removal
 
@@ -459,6 +471,36 @@ been retired. Explicit dynamic-cost source imports now call the business API
 source-import service directly; authority writes and queued compute jobs are
 server-side.
 
+Important acquisition boundary:
+
+- Phase 9A does not require every data-acquisition step to be pure server-side.
+  Local Excel files, browser sessions and Lark/Ramp pages that depend on the
+  user's machine cannot be imported by a cloud API without either uploading a
+  file or configuring a server-side connector.
+- The Phase 9A release standard is therefore hybrid acquisition with cloud
+  authority: the desktop may collect or normalize user-local data, but it must
+  submit the file or normalized rows to `business_api`; permission checks,
+  validation, durable writes, compute queueing, diagnostics and audit are
+  server-side.
+- A stricter future standard can migrate each eligible source to true
+  server-side jobs: file-upload import, Lark/Ramp OAuth/API connectors, and AI
+  workflows with server-side quota, retry and audit. Sources that rely on
+  user-local browser state remain hybrid unless the product adds a real
+  server-side connector.
+
+Lark/Ramp source modes:
+
+- Manual Excel import: the user already has an `.xlsx`/`.xls` export. The
+  target cloud-authoritative implementation is file upload to `business_api`,
+  followed by server-side parse, validation, permission checks, import, compute
+  queueing, diagnostics and audit.
+- Browser robot / crawler import: the desktop uses the user's local browser
+  environment to download a Lark/Ramp export. This cannot be made pure
+  server-side unless CostFlow adds an official Lark/Ramp API or OAuth connector.
+  Phase 9A therefore treats the browser robot as acquisition only; after the
+  file is downloaded or rows are normalized, the result must still be submitted
+  to `business_api` for authoritative import and audit.
+
 Release-gate boundary update:
 
 - `scripts/phase9_release_sanity_gate.py` no longer treats the current
@@ -542,14 +584,17 @@ Validation:
 
 Current residual risk:
 
-- Browser-based Lark/Ramp downloads and AI workers remain desktop-side user
-  interaction paths, but they are outside the residual P0-10 release-gate marker
-  set. Source-import authority writes are server-side and fail closed when
-  business API mode is unavailable.
+- Browser-based Lark/Ramp acquisition remains a desktop-side user interaction
+  path when it depends on the user's local browser/session. That is not treated
+  as a Phase 9A blocker as long as the resulting file or normalized rows are
+  imported through `business_api` and cannot directly write business state.
+- AI and other long-running workflows remain candidates for future stricter
+  cloud-job migration when server-side execution improves quota control,
+  retryability, auditability or cross-machine consistency.
 
 ## P1-15 Release Sanity Gate Coverage
 
-Status: improved; still not a final release pass.
+Status: complete for Phase 9A release sanity gating under recorded waivers.
 
 Implementation completed:
 
@@ -571,29 +616,29 @@ Implementation completed:
 Validation:
 
 - `python -m pytest tests\test_phase9_release_sanity_gate.py -q`: targeted
-  gate tests pass in the latest repair slice.
-- `python -m ruff check scripts\phase9_release_sanity_gate.py tests\test_phase9_release_sanity_gate.py`: passed.
+  gate tests pass in the latest repair slices.
+- `python -m ruff check scripts\phase9_release_sanity_gate.py tests\test_phase9_release_sanity_gate.py`: passed in the gate repair slices.
 - `python -m py_compile scripts\phase9_release_sanity_gate.py`: passed.
-- `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_p0_10_scope_truth_gate`:
-  exited non-zero by design and wrote the current blocking report.
-- `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_after_p0_4_pause_path_removed`:
-  exited non-zero by design with explicit blockers for P0-1, P1-11, P0-10,
-  P1-12, P1-13 and P1-14.
+- Final post-promote gate:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_final_after_post_promote_packet.json`
+  returned `ready=true`.
+- Final status: 26 checks `pass`, 3 checks `waiver`.
 
 Current residual risk:
 
-- This fixes the false-positive gate behavior. It does not itself migrate the
-  remaining desktop long-running tasks to cloud workers.
+- The gate now exposes the remaining truth boundary rather than hiding it:
+  clean-machine / remote-machine acceptance and final repeat full
+  `scripts/check.ps1` are waivers, not pass results.
 
 ## P1-11 Final Business Data Invariants
 
-Status: incomplete; dry-run repair plan exists.
+Status: complete for Phase 9A business-result invariants.
 
 Current evidence:
 
 - New script: `scripts/phase9_final_data_invariants.py`.
 - New focused tests: `tests/test_phase9_final_data_invariants.py`.
-- Latest business-view invariant artifact:
+- Initial business-view invariant artifact:
   `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_final_data_invariant_after_split_hash_repair_20260708T_p1_11_business_views_business_only.json`.
 - The script compares local SQLite authority and production Postgres by
   business view: project costs, payments, indicators, budgets, contracts and
@@ -601,10 +646,11 @@ Current evidence:
 - The invariant intentionally excludes raw workbook/UI snapshot metadata from
   the release-blocking hash. The Phase 9A standard here is business-result
   consistency, not byte-for-byte equality of Excel styling or cached UI JSON.
-- Current result is `ready=false`. Indicators, budgets, contracts and report
-  snapshots pass under the business-result standard. The remaining production
-  drift is `split_rows`: 43,313 local rows and 43,313 production rows with equal
-  `split_amount` total, but four rows differ in authority fields:
+- The initial result was `ready=false`. Indicators, budgets, contracts and
+  report snapshots passed under the business-result standard. The remaining
+  production drift was `split_rows`: 43,313 local rows and 43,313 production
+  rows with equal `split_amount` total, but four rows differed in authority
+  fields:
   - `1906609854603755742-L1`: `recognized_cost_code`
   - `2373932786319191366-L3-3`: `recognized_cost_code`, `cost_code`
   - `3796207282261791792-L1`: `cost_code`, `warning_flags`
@@ -616,39 +662,42 @@ Current evidence:
 - The dry-run plans exactly four updates and does not write production data.
   Apply mode requires `--apply` plus the explicit confirmation phrase
   `apply-local-authority-split-rows`.
+- User-approved production apply evidence:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_split_rows_authority_repair_20260708T_p1_11_split_rows_authority_apply.json`.
+- Final invariant evidence:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_final_data_invariant_after_split_hash_repair_20260708T_after_split_rows_authority_apply.json`
+  with `ready=true`.
 
 Gate coverage:
 
 - Release sanity gate check 10 now requires business-view invariant coverage,
   not just `ready=true`.
-- Current gate:
-  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_p1_evidence_gate.json`
-  reports check 10 as `fail`.
+- Final gate:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_final_after_post_promote_packet.json`
+  reports check 10 as `pass`.
 
 Required closure:
 
-- After explicit production-write confirmation, apply the four planned
-  split-row authority updates, then rerun
-  `scripts/phase9_final_data_invariants.py` and the release sanity gate.
-- Do not call P1-11 complete until the final business-view invariant artifact is
-  `ready=true` or an explicit exception artifact is recorded.
+- Complete for Phase 9A. Future migrations should regenerate the invariant
+  artifact after any production data replacement.
 
 ## P1-12 Real Multi-Machine Acceptance
 
-Status: incomplete.
+Status: explicit Phase 9A waiver.
 
 Current evidence:
 
 - Host-machine substitute evidence exists, and clean VM/Sandbox/Hyper-V remains
   a user-approved waiver, not a pass.
-- No evidence currently proves the required two-machine/two-user/same-project
-  refresh flow, permission denial, and cloud diagnostics visibility.
+- No evidence proves the required clean-machine two-machine/two-user/same-project
+  refresh flow. The release proceeds only because the user explicitly accepted
+  this waiver for Phase 9A.
 - New fail-closed evidence script:
   `scripts/phase9_acceptance_evidence.py`.
-- Current generated artifact:
+- Fail-closed missing-evidence artifact:
   `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_multi_machine_acceptance_20260708T_p1_12_missing_evidence.json`.
-- Current artifact result is `ready=false` because no real two-machine evidence
-  files have been supplied.
+- Approved waiver artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_p1_12_multi_machine_acceptance_exception_20260708T150800Z.json`.
 
 Gate coverage:
 
@@ -656,33 +705,35 @@ Gate coverage:
   `phase9_multi_machine_acceptance_*.json` proves the two-machine flow with
   explicit pass flags and existing local evidence-file references, or an
   explicit approved exception artifact exists.
-- Current gate reports check 23 as `fail`.
+- Final gate reports check 23 as `waiver`.
 
 Required closure:
 
-- Run the non-destructive two-user acceptance on two real machines, or record a
-  deliberate Phase 9A exception with scope, first-principles reason, risk,
-  mitigation, and owner.
+- Complete as an approved Phase 9A waiver. To upgrade this to a clean pass,
+  run the non-destructive two-user acceptance on two real machines.
 - Each required check must have a local evidence file reference in
   `evidence_refs`: two real machines, two users, same-project refresh
   consistency, permission denial, and cloud diagnostics visibility.
 
 ## P1-13 Administrator Workflow Acceptance
 
-Status: incomplete.
+Status: complete for real API administrator workflow acceptance.
 
 Current evidence:
 
 - Login, MFA prompt/success, and main-window evidence exist.
-- Full administrator workflow evidence is still missing for create/disable
-  user, permission edit, force-offline, sensitive step-up, import flow,
-  offline read-only behavior, and server-side audit visibility.
+- Real API workflow evidence covers administrator login, existing TOTP factor,
+  AAL2 token acquisition, AAL1 sensitive-operation denial, temporary user
+  create/edit, cloud permission profile write and visibility, forced password
+  change on temporary user, import permission denial for that user, session
+  heartbeat/listing, force offline, admin import, diagnostic write/listing and
+  temporary user disable.
 - New fail-closed evidence script:
   `scripts/phase9_acceptance_evidence.py`.
-- Current generated artifact:
+- Earlier fail-closed missing-evidence artifact:
   `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_admin_workflow_acceptance_20260708T_p1_13_missing_evidence.json`.
-- Current artifact result is `ready=false` because no full administrator
-  workflow evidence files have been supplied.
+- Passing real API evidence:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_admin_workflow_acceptance_20260708T_p1_13_real_api_pass.json`.
 
 Gate coverage:
 
@@ -690,70 +741,72 @@ Gate coverage:
   `phase9_admin_workflow_acceptance_*.json` with each required admin workflow
   flag set and each workflow backed by an existing local evidence-file
   reference.
-- Current gate reports check 24 as `fail`.
+- Final gate reports check 24 as `pass`.
 
 Required closure:
 
-- Run the administrator acceptance script/manual workflow and emit a structured
-  artifact showing every admin action and its audit evidence.
-- Required evidence keys: create user, disable user, permission edit,
-  force-offline, sensitive step-up, import flow, offline read-only, and
-  server-side audit visibility.
+- Complete for Phase 9A real API acceptance. Additional manual UI screenshots
+  may be captured later, but they are not a current release blocker.
 
 ## P1-14 Same-Version 2.2.0 Update Strategy
 
-Status: incomplete.
+Status: complete.
 
 Current evidence:
 
-- Official Velopack feed download verification exists for the promoted 2.2.0
-  package.
+- Official Velopack feed download verification exists for the promoted final
+  2.2.0 package.
 - New read-only script:
   `scripts/phase9_same_version_update_strategy.py`.
 - New focused tests:
   `tests/test_phase9_same_version_update_strategy.py`.
-- The script reads the official Velopack promote/download artifact and the
-  installed-exe-vs-nupkg hash artifact, but it does not treat those as proof of
-  old-version upgrade or same-version overwrite.
-- No evidence currently proves that an already-installed 2.2.0 machine receives
-  the fixed build, or that same-version overwrite/full-setup behavior is
-  verified.
+- Same-version 2.2.0 overwrite evidence proves an already-installed 2.2.0
+  machine receives the final binary hash:
+  `FE195A6414BFC5137384B58DCFBBBB89FED3340716F596F9064F160E2DA2BAE7`.
+- Old-version upgrade evidence proves 2.1.27 can be upgraded to final 2.2.0 and
+  ends on the same final binary hash.
+- Strategy summary:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_same_version_update_strategy_20260708T_p1_14_final_current_head.json`
+  with `ready=true`.
 
 Gate coverage:
 
 - Release sanity gate check 25 now requires
   `phase9_same_version_update_strategy_*.json` proving old-version upgrade,
   installed-2.2.0 overwrite, and fixed hash visibility/diagnostics.
-- Current gate reports check 25 as `fail`.
+- Final gate reports check 25 as `pass`.
 
 Required closure:
 
-- Verify old-version upgrade and same-version 2.2.0 overwrite behavior, then
-  record the installed executable hash and user-visible/diagnostic build
-  identity.
-- The release blocker remains until explicit `phase9_old_version_upgrade_*.json`
-  and `phase9_same_version_overwrite_*.json` artifacts exist and the fixed hash
-  diagnostic is present.
+- Complete. Future same-version repackaging must repeat the same overwrite and
+  old-version upgrade evidence before promote.
 
 ## P1-16 Phase 9A Truth Documents
 
-Status: improved.
+Status: current as of the final post-promote repair pass.
 
 Current evidence:
 
-- This document records the current incomplete release boundary and the latest
-  gate artifacts.
+- This document records the current operational release boundary, the
+  user-approved waivers, and the latest gate artifacts.
+- Planning evidence was updated in:
+  `.planning/2026-07-07-cloud-deploy-cutover/progress.md`
+  and
+  `.planning/2026-07-07-cloud-deploy-cutover/evidence_index.md`.
+- Final release sanity gate evidence:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_final_after_post_promote_packet.json`
+  with `ready=true`.
 - Release sanity gate check 26 verifies that the truth document contains the
   current boundary and that the latest gate artifact exists.
 
 Gate coverage:
 
-- Current gate reports check 26 as `pass`.
+- Final gate reports check 26 as `pass`.
 
 Required closure:
 
 - Keep this document and the planning progress files synchronized after each
-  remaining P0/P1 closure or approved exception.
+  later P0/P1 closure, waiver replacement, or new release train.
 
 ## P1-17 Backup, Restore, Monitoring And Alerting
 
