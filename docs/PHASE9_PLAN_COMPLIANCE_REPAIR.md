@@ -436,6 +436,21 @@ proof that post-write compute work had been handled. It does not complete the
 broader migration of browser download, Excel parsing, or legacy desktop worker
 flows to cloud-hosted workers.
 
+Release-gate boundary update:
+
+- `scripts/phase9_release_sanity_gate.py` no longer treats the current
+  Business API job runner as sufficient proof for P0-10.
+- Release sanity gate check 22 now fails when production desktop long-running
+  worker classes are still present and no explicit Phase 9A P0-10 exception
+  artifact exists.
+- Current gate evidence:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_p0_10_scope_truth_gate.json`
+  reports `ready=false`.
+- Current blocker:
+  `cloud_compute_job_execution_ready` reports
+  `P0-10 cloud job cutover is only partially complete`, with residual markers
+  `DataSourceImportWorker(QThread)` and `WorkbookRecalculateWorker(QThread)`.
+
 Implementation completed:
 
 - Added `business_api.jobs`, a server-side compute job execution policy for the
@@ -487,6 +502,37 @@ Current residual risk:
   migrated to server workers, or the cutover packet must explicitly record a
   user-approved exception explaining why those tasks remain desktop-side in
   Phase 9A.
+- Until that migration or explicit exception exists, Phase 9A must not be
+  called fully plan-compliant.
+
+## P1-15 Release Sanity Gate Coverage
+
+Status: improved; still not a final release pass.
+
+Implementation completed:
+
+- Release sanity gate check 22 now encodes the P0-10 first-principles boundary:
+  current Business API queued-job lifecycle is not enough to prove full cloud
+  job cutover.
+- The gate accepts a P0-10 exception only when an explicit
+  `phase9_p0_10_cloud_job_scope_exception_*.json` artifact exists and contains
+  `approved`, `scope`, `first_principles_reason`, `risk`, `mitigation`,
+  `owner`, and `follow_up_version`.
+- Without that artifact, residual desktop long-running job classes block the
+  gate.
+
+Validation:
+
+- `python -m pytest tests\test_phase9_release_sanity_gate.py -q`: `11 passed`.
+- `python -m ruff check scripts\phase9_release_sanity_gate.py tests\test_phase9_release_sanity_gate.py`: passed.
+- `python -m py_compile scripts\phase9_release_sanity_gate.py`: passed.
+- `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_p0_10_scope_truth_gate`:
+  exited non-zero by design and wrote the current blocking report.
+
+Current residual risk:
+
+- This fixes the false-positive gate behavior. It does not itself migrate the
+  remaining desktop long-running tasks to cloud workers.
 
 ## P0-8 Mutation And Source Import Write Contract
 

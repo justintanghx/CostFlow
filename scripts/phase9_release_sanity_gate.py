@@ -1139,7 +1139,34 @@ def _check_server_side_permission_model_static() -> GateCheck:
     )
 
 
-def _check_cloud_compute_job_execution_static() -> GateCheck:
+def _latest_cloud_job_scope_exception(artifact_dir: Path | None) -> Path | None:
+    if artifact_dir is None:
+        return None
+    return _latest_file(artifact_dir, "phase9_p0_10_cloud_job_scope_exception_*.json")
+
+
+def _cloud_job_scope_exception_is_valid(path: Path) -> tuple[bool, str]:
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return False, f"{path.name}: invalid JSON: {exc}"
+    if payload.get("approved") is not True:
+        return False, f"{path.name}: approved is not true"
+    required_fields = (
+        "scope",
+        "first_principles_reason",
+        "risk",
+        "mitigation",
+        "owner",
+        "follow_up_version",
+    )
+    missing = [field for field in required_fields if not str(payload.get(field) or "").strip()]
+    if missing:
+        return False, f"{path.name}: missing {', '.join(missing)}"
+    return True, path.name
+
+
+def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) -> GateCheck:
     jobs = _read_text(ROOT / "business_api" / "jobs.py")
     models = _read_text(ROOT / "business_api" / "models.py")
     app = _read_text(ROOT / "business_api" / "app.py")
@@ -1147,6 +1174,9 @@ def _check_cloud_compute_job_execution_static() -> GateCheck:
     sqlite = _read_text(ROOT / "business_api" / "sqlite_repository.py")
     postgres = _read_text(ROOT / "business_api" / "postgres_repository.py")
     tests = _read_text(ROOT / "tests" / "test_business_api_contracts.py")
+    desktop_workers = _read_text(ROOT / "costflow" / "workers" / "import_worker.py") + _read_text(
+        ROOT / "costflow" / "workers" / "recalc_worker.py"
+    )
     required = [
         ("jobs.py", "EXECUTABLE_QUERY_TIME_JOB_TYPES", jobs),
         ("jobs.py", "def execute_compute_job", jobs),
@@ -1178,10 +1208,51 @@ def _check_cloud_compute_job_execution_static() -> GateCheck:
             expected="server-side job runner, admin-only trigger, repository status updates and tests",
             observed=", ".join(missing),
         )
+    residual_local_job_markers = [
+        marker
+        for marker in (
+            "class DataSourceImportWorker(QThread)",
+            "class WorkbookRecalculateWorker(QThread)",
+        )
+        if marker in desktop_workers
+    ]
+    if residual_local_job_markers:
+        exception = _latest_cloud_job_scope_exception(artifact_dir)
+        if exception is not None:
+            valid, detail = _cloud_job_scope_exception_is_valid(exception)
+            if valid:
+                return _waiver(
+                    22,
+                    "cloud_compute_job_execution_ready",
+                    (
+                        "Business API queued jobs have a server-side runner, but broader "
+                        "desktop long-running job migration is explicitly approved as a "
+                        "Phase 9A exception"
+                    ),
+                    evidence=str(exception),
+                )
+            return _fail(
+                22,
+                "cloud_compute_job_execution_ready",
+                "P0-10 exception evidence is present but incomplete",
+                expected="approved exception with scope, reason, risk, mitigation, owner and follow-up version",
+                observed=detail,
+            )
+        return _fail(
+            22,
+            "cloud_compute_job_execution_ready",
+            "P0-10 cloud job cutover is only partially complete",
+            expected=(
+                "all import/refresh/report/recompute long-running production paths are "
+                "server-side cloud jobs, or an explicit approved Phase 9A exception exists"
+            ),
+            observed=", ".join(residual_local_job_markers),
+            evidence="costflow/workers/import_worker.py; costflow/workers/recalc_worker.py; business_api/jobs.py",
+        )
     return _pass(
         22,
         "cloud_compute_job_execution_ready",
-        "business API queued compute jobs have an admin-triggered server-side execution lifecycle",
+        "business API queued compute jobs and long-running production paths are cloud-job ready",
         evidence="business_api/jobs.py; business_api/app.py; business_api/*repository.py; tests/test_business_api_contracts.py",
     )
 
@@ -1309,7 +1380,7 @@ def build_gate_report(
         _check_mutation_write_contract_static(),
         _check_security_baseline_closure_static(),
         _check_server_side_permission_model_static(),
-        _check_cloud_compute_job_execution_static(),
+        _check_cloud_compute_job_execution_static(artifact_dir),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"

@@ -98,7 +98,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
 
     report = mod.build_gate_report(plan_dir=plan, env_path=env, ssl_context=None)
 
-    assert report.ready is True
+    assert report.ready is False
     by_id = {check.id: check for check in report.checks}
     assert by_id[1].status == "pass"
     assert by_id[2].status == "pass"
@@ -114,7 +114,8 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[19].status == "pass"
     assert by_id[20].status == "pass"
     assert by_id[21].status == "pass"
-    assert by_id[22].status == "pass"
+    assert by_id[22].status == "fail"
+    assert "P0-10 cloud job cutover is only partially complete" in by_id[22].detail
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -268,3 +269,55 @@ def test_release_sanity_gate_fails_when_cloud_compute_job_execution_is_missing(
     assert check.status == "fail"
     assert "cloud compute jobs" in check.detail
     assert "test_business_api_compute_job_run_once_marks_known_jobs_done" in check.observed
+
+
+def test_release_sanity_gate_waives_cloud_job_scope_only_with_explicit_exception(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.suffix == ".json":
+            return path.read_text(encoding="utf-8")
+        if path.name == "jobs.py":
+            return "EXECUTABLE_QUERY_TIME_JOB_TYPES\ndef execute_compute_job(): pass"
+        if path.name == "models.py":
+            return "class ComputeJobRunResponse: pass"
+        if path.name == "app.py":
+            return '@app.post("/jobs/run-once"\nfeature="compute job runner"'
+        if path.name == "repository.py":
+            return "async def run_queued_compute_jobs(): pass"
+        if path.name == "sqlite_repository.py":
+            return "async def run_queued_compute_jobs(): pass\nUPDATE business_compute_jobs"
+        if path.name == "postgres_repository.py":
+            return "async def run_queued_compute_jobs(): pass\nfor update skip locked"
+        if path.name == "test_business_api_contracts.py":
+            return "\n".join(
+                [
+                    "test_business_api_compute_job_run_once_requires_admin",
+                    "test_business_api_compute_job_run_once_marks_known_jobs_done",
+                ]
+            )
+        if path.name == "import_worker.py":
+            return "class DataSourceImportWorker(QThread): pass"
+        if path.name == "recalc_worker.py":
+            return "class WorkbookRecalculateWorker(QThread): pass"
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+    _write_json(
+        tmp_path / "phase9_p0_10_cloud_job_scope_exception_20260708T000000Z.json",
+        {
+            "approved": True,
+            "scope": "desktop-side parsing remains for Phase 9A",
+            "first_principles_reason": "authority writes and persisted jobs are server-side",
+            "risk": "not every long-running path is server-hosted",
+            "mitigation": "block local-authority writes and track follow-up",
+            "owner": "CostFlow",
+            "follow_up_version": "Phase 9B",
+        },
+    )
+
+    check = mod._check_cloud_compute_job_execution_static(tmp_path)
+
+    assert check.status == "waiver"
+    assert "explicitly approved" in check.detail
