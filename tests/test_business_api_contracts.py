@@ -2285,23 +2285,24 @@ def test_business_api_admin_lists_client_diagnostics_and_editor_is_denied() -> N
 def test_business_api_report_snapshot_roundtrip() -> None:
     client = _client()
 
-    create = client.post(
-        "/reports/generate-snapshot",
-        headers=_headers(),
-        json={
-            "report_type": "dynamic",
-            "title": "Project 1 Dynamic Report",
-            "scope_type": "project",
-            "scope_key": "project-1",
-            "project_ids": ["project-1"],
-            "generated_at": "2026-07-05 10:30",
-            "source_snapshot_versions": {"cost_snapshot:project-1:current": "snap-001"},
-            "payload": {"title": "Project 1 Dynamic Report", "projects": []},
-        },
-    )
+    payload = {
+        "report_type": "dynamic",
+        "title": "Project 1 Dynamic Report",
+        "client_snapshot_id": "report-snapshot-roundtrip-1",
+        "scope_type": "project",
+        "scope_key": "project-1",
+        "project_ids": ["project-1"],
+        "generated_at": "2026-07-05 10:30",
+        "source_snapshot_versions": {"cost_snapshot:project-1:current": "snap-001"},
+        "payload": {"title": "Project 1 Dynamic Report", "projects": []},
+    }
+    create = client.post("/reports/generate-snapshot", headers=_headers(), json=payload)
+    duplicate = client.post("/reports/generate-snapshot", headers=_headers(), json=payload)
 
     assert create.status_code == 200
+    assert duplicate.status_code == 200
     body = create.json()
+    assert duplicate.json()["report_id"] == body["report_id"]
     assert body["snapshot_version"].startswith("report_snapshot:")
     assert body["generated_by"] == "Tester"
 
@@ -2323,6 +2324,7 @@ def test_business_api_report_snapshot_list_supports_filters_and_paging() -> None
             json={
                 "report_type": report_type,
                 "title": f"Report {index}",
+                "client_snapshot_id": f"report-list-{index}",
                 "scope_type": "project",
                 "scope_key": "project-1",
                 "project_ids": ["project-1"],
@@ -2364,6 +2366,7 @@ def test_business_api_report_snapshot_enforces_project_access() -> None:
         json={
             "report_type": "dynamic",
             "title": "Denied Report",
+            "client_snapshot_id": "report-denied-1",
             "project_ids": ["project-2"],
             "payload": {"title": "Denied Report"},
         },
@@ -2771,6 +2774,9 @@ def test_business_api_phase1_sql_declares_required_tables() -> None:
 
     sql_report = Path("business_api/sql/002_report_snapshots.sql").read_text(encoding="utf-8")
     assert "create table if not exists business_report_snapshots" in sql_report
+    assert "client_snapshot_id text not null default ''" in sql_report
+    assert "actor_session_id text not null default ''" in sql_report
+    assert "idempotency_key text not null default ''" in sql_report
 
     sql_external_costs = Path("business_api/sql/003_external_cost_snapshots.sql").read_text(
         encoding="utf-8"
@@ -2800,3 +2806,9 @@ def test_business_api_phase1_sql_declares_required_tables() -> None:
     assert "add column if not exists client_mutation_id" in sql_write_contract
     assert "add column if not exists actor_session_id" in sql_write_contract
     assert "idx_business_mutations_idempotency_key" in sql_write_contract
+    sql_report_write_contract = Path(
+        "business_api/sql/011_report_snapshot_write_contract.sql"
+    ).read_text(encoding="utf-8")
+    assert "add column if not exists client_snapshot_id" in sql_report_write_contract
+    assert "add column if not exists actor_session_id" in sql_report_write_contract
+    assert "idx_business_report_snapshots_idempotency_key" in sql_report_write_contract

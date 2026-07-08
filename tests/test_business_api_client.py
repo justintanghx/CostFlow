@@ -570,10 +570,10 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
 
 
 def test_business_api_client_posts_and_reads_report_snapshots() -> None:
-    seen: list[tuple[str, str, bytes | None]] = []
+    seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
 
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
-        seen.append((method, url, body))
+        seen.append((method, url, headers, body))
         if method == "POST":
             return (
                 200,
@@ -634,7 +634,13 @@ def test_business_api_client_posts_and_reads_report_snapshots() -> None:
     assert fetched["snapshot_version"] == "report_snapshot:abc"
     assert seen[0][0] == "POST"
     assert seen[0][1].endswith("/reports/generate-snapshot")
-    assert json.loads((seen[0][2] or b"{}").decode("utf-8"))["title"] == "Dynamic Report"
+    report_body = json.loads((seen[0][3] or b"{}").decode("utf-8"))
+    assert report_body["title"] == "Dynamic Report"
+    assert report_body["actor_session_id"]
+    assert report_body["client_snapshot_id"].startswith("report-snapshot-")
+    assert report_body["idempotency_key"] == report_body["client_snapshot_id"]
+    assert seen[0][2]["Idempotency-Key"] == report_body["client_snapshot_id"]
+    assert seen[0][2]["X-CostFlow-Actor-Session-Id"] == report_body["actor_session_id"]
     assert seen[1][0] == "GET"
     assert seen[1][1].endswith("/reports/report-1")
 

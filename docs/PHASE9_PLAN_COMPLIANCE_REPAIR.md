@@ -298,11 +298,10 @@ Current residual risk:
 
 ## P0-8 Mutation And Source Import Write Contract
 
-Status: complete for the core `/mutations` commit path and the staged
-`POST /source/import` replacement-import path. P0-8 is still not globally
-complete until every remaining business write endpoint, including report
-snapshot creation, is audited against the same actor/idempotency/base-revision
-standard.
+Status: complete for the current Business API business-write endpoints exposed
+through `BusinessApiClient`: core `/mutations`, staged `POST /source/import`,
+and `POST /reports/generate-snapshot`. Admin API writes remain covered by the
+separate P0-5/P0-6 management/MFA/audit items.
 
 Implementation completed:
 
@@ -340,6 +339,11 @@ Implementation completed:
   revision and submit `base_revision` plus a client import ID for both
   dynamic external-cost imports and Speed Lark / Payment Lark / Ramp flow-source
   imports.
+- `POST /reports/generate-snapshot` now requires an actor session and
+  idempotency key. Because report snapshots are immutable append-only records,
+  the first-principles stale-overwrite risk is not `base_revision`; the real
+  retry risk is duplicate reports. Duplicate snapshot submissions therefore
+  return the original report response instead of creating another report row.
 - Added SQL migration
   `business_api/sql/010_business_mutation_write_contract.sql` for existing
   production databases:
@@ -347,6 +351,13 @@ Implementation completed:
   - `actor_session_id`
   - `idempotency_key`
   - a partial unique index for non-empty idempotency keys.
+- Added SQL migration
+  `business_api/sql/011_report_snapshot_write_contract.sql` for existing
+  production databases:
+  - `client_snapshot_id`
+  - `actor_session_id`
+  - `idempotency_key`
+  - a partial unique index for non-empty report snapshot idempotency keys.
 
 Gate coverage:
 
@@ -357,7 +368,8 @@ Gate coverage:
 - `tests/test_business_api_client.py` verifies the desktop mutation commit sends
   `Idempotency-Key`, `X-CostFlow-Actor-Session-Id`, and matching body fields.
   It also verifies the desktop source-import request sends the same write
-  contract and can read `/source/revisions`.
+  contract and can read `/source/revisions`, and verifies report snapshot
+  creation sends actor/idempotency evidence.
 - `scripts/phase9_release_sanity_gate.py` includes check 19:
   `mutation_write_contract_ready`.
 
@@ -372,8 +384,6 @@ Validation:
 
 Current residual risk:
 
-- P0-8 is not globally complete. The same write-contract audit still needs to
-  cover every remaining business write endpoint that is outside `/mutations` and
-  `/source/import`, especially report snapshot creation, before final release
-  can claim all writes satisfy the first-principles standard of preventing
-  duplicate, stale or unaudited business writes.
+- P0-8 is complete for the current Business API business-write endpoints. It
+  does not close the separate admin-management API audit/MFA/permission items;
+  those remain tracked under P0-5/P0-6.

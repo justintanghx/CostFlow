@@ -285,6 +285,13 @@ class BusinessApiClient:
                     clean_payload["client_import_id"] = client_import_id
                 clean_payload.setdefault("idempotency_key", client_import_id)
                 headers["Idempotency-Key"] = client_import_id
+            if path == "/reports/generate-snapshot":
+                client_snapshot_id = str(clean_payload.get("client_snapshot_id") or "").strip()
+                if not client_snapshot_id:
+                    client_snapshot_id = f"report-snapshot-{uuid.uuid4().hex}"
+                    clean_payload["client_snapshot_id"] = client_snapshot_id
+                clean_payload.setdefault("idempotency_key", client_snapshot_id)
+                headers["Idempotency-Key"] = client_snapshot_id
             headers["X-CostFlow-Actor-Session-Id"] = self._actor_session_id
         if auth_required and token:
             headers["Authorization"] = f"Bearer {token}"

@@ -237,6 +237,9 @@ class ComputeJobListResponse(BaseModel):
 class ReportSnapshotCreateRequest(BaseModel):
     report_type: Literal["dynamic", "post_eval"]
     title: str = Field(min_length=1)
+    client_snapshot_id: str = ""
+    actor_session_id: str = ""
+    idempotency_key: str = ""
     scope_type: str = "project"
     scope_key: str = ""
     project_ids: list[str] = Field(default_factory=list)

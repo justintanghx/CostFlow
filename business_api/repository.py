@@ -492,6 +492,7 @@ class InMemoryBusinessRepository:
         self.source_imports: dict[str, StoredSourceImport] = {}
         self._mutation_responses_by_idempotency_key: dict[str, MutationCommitResponse] = {}
         self._source_import_responses_by_idempotency_key: dict[str, SourceImportResponse] = {}
+        self._report_responses_by_idempotency_key: dict[str, ReportSnapshotResponse] = {}
 
     async def commit_mutation(
         self,
@@ -851,6 +852,7 @@ class InMemoryBusinessRepository:
         operation_id: str,
         diagnostics_id: str,
     ) -> ReportSnapshotResponse:
+        idempotency_key = str(body.idempotency_key or body.client_snapshot_id or "").strip()
         generated_by = str(user.display_name or user.user_id or "").strip() or user.user_id
         generated_at = _report_generated_at(body)
         snapshot_version = _report_snapshot_version(
@@ -874,8 +876,13 @@ class InMemoryBusinessRepository:
             payload=dict(body.payload or {}),
         )
         async with self._lock:
+            if idempotency_key and idempotency_key in self._report_responses_by_idempotency_key:
+                return self._report_responses_by_idempotency_key[idempotency_key]
             self.report_snapshots[stored.report_id] = stored
-        return _report_response(stored)
+            response = _report_response(stored)
+            if idempotency_key:
+                self._report_responses_by_idempotency_key[idempotency_key] = response
+            return response
 
     async def get_report_snapshot(
         self,

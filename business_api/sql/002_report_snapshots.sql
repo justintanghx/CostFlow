@@ -1,5 +1,8 @@
 create table if not exists business_report_snapshots (
   report_id text primary key,
+  client_snapshot_id text not null default '',
+  actor_session_id text not null default '',
+  idempotency_key text not null default '',
   report_type text not null,
   title text not null,
   scope_type text not null default 'project',

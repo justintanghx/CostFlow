@@ -476,14 +476,22 @@ class SQLiteBusinessRepository:
             generated_by=generated_by,
             generated_at=generated_at,
         )
+        idempotency_key = str(body.idempotency_key or body.client_snapshot_id or "").strip()
         report_id = uuid.uuid4().hex
         created_at = _utc_now()
         async with self._lock:
             with self.db.transaction(suppress_outbox=True):
+                if idempotency_key:
+                    existing = self._report_by_idempotency_key(idempotency_key)
+                    if existing is not None:
+                        return _report_response(_stored_report(existing))
                 self.db.execute(
                     """
                     INSERT INTO business_report_snapshots(
                         report_id,
+                        client_snapshot_id,
+                        actor_session_id,
+                        idempotency_key,
                         report_type,
                         title,
                         snapshot_version,
@@ -495,10 +503,13 @@ class SQLiteBusinessRepository:
                         source_snapshot_versions_json,
                         payload_json,
                         created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         report_id,
+                        str(body.client_snapshot_id or idempotency_key).strip(),
+                        str(body.actor_session_id or "").strip(),
+                        idempotency_key,
                         body.report_type,
                         body.title,
                         snapshot_version,
@@ -2008,6 +2019,19 @@ class SQLiteBusinessRepository:
             (str(report_id or "").strip(),),
         )
 
+    def _report_by_idempotency_key(self, idempotency_key: str):
+        clean_key = str(idempotency_key or "").strip()
+        if not clean_key:
+            return None
+        return self.db.fetchone(
+            """
+            SELECT *
+            FROM business_report_snapshots
+            WHERE idempotency_key=?
+            """,
+            (clean_key,),
+        )
+
     def _rename_project_row(self, *, project_uid: str, project_name: str) -> None:
         now = _sqlite_now()
         row = self.db.fetchone(
@@ -2750,6 +2774,9 @@ class SQLiteBusinessRepository:
             """
             CREATE TABLE IF NOT EXISTS business_report_snapshots(
                 report_id TEXT PRIMARY KEY,
+                client_snapshot_id TEXT NOT NULL DEFAULT '',
+                actor_session_id TEXT NOT NULL DEFAULT '',
+                idempotency_key TEXT NOT NULL DEFAULT '',
                 report_type TEXT NOT NULL,
                 title TEXT NOT NULL,
                 snapshot_version TEXT NOT NULL,
@@ -2773,6 +2800,10 @@ class SQLiteBusinessRepository:
         mutation_columns = {
             str(row["name"] or "").strip()
             for row in self.db.fetchall("PRAGMA table_info(business_mutations)")
+        }
+        report_columns = {
+            str(row["name"] or "").strip()
+            for row in self.db.fetchall("PRAGMA table_info(business_report_snapshots)")
         }
         if "guard_revisions_json" not in mutation_columns:
             self.db.execute(
@@ -2802,6 +2833,34 @@ class SQLiteBusinessRepository:
                 ADD COLUMN idempotency_key TEXT NOT NULL DEFAULT ''
                 """
             )
+        if "client_snapshot_id" not in report_columns:
+            self.db.execute(
+                """
+                ALTER TABLE business_report_snapshots
+                ADD COLUMN client_snapshot_id TEXT NOT NULL DEFAULT ''
+                """
+            )
+        if "actor_session_id" not in report_columns:
+            self.db.execute(
+                """
+                ALTER TABLE business_report_snapshots
+                ADD COLUMN actor_session_id TEXT NOT NULL DEFAULT ''
+                """
+            )
+        if "idempotency_key" not in report_columns:
+            self.db.execute(
+                """
+                ALTER TABLE business_report_snapshots
+                ADD COLUMN idempotency_key TEXT NOT NULL DEFAULT ''
+                """
+            )
+        self.db.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_business_report_snapshots_idempotency_key
+            ON business_report_snapshots(idempotency_key)
+            WHERE idempotency_key <> ''
+            """
+        )
         if "project_ids_json" not in columns:
             self.db.execute(
                 """

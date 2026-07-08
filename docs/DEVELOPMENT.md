@@ -204,18 +204,23 @@ uploads are kept in a short-term local JSONL queue. Admin users can query
 service keys, DSNs, PFX material and full local paths are redacted before
 upload.
 
-Phase 9A write-contract note: business API mutation commits and staged source
-imports now require an actor session and an idempotency key in addition to
-`base_revision`. `BusinessApiClient` sends `X-CostFlow-Actor-Session-Id` and
-`Idempotency-Key` for `/mutations` and `/source/import`, and the API stores the
+Phase 9A write-contract note: business API mutation commits, staged source
+imports and report-snapshot creation now require an actor session and an
+idempotency key. Mutation and source-import writes also carry `base_revision`;
+report snapshots are append-only, so their retry contract is duplicate
+prevention rather than stale-overwrite prevention. `BusinessApiClient` sends
+`X-CostFlow-Actor-Session-Id` and `Idempotency-Key` for `/mutations`,
+`/source/import` and `/reports/generate-snapshot`, and the API stores the
 cleaned actor/idempotency values before repository execution. Source-import
 adapters read `/source/revisions` immediately before uploading dynamic
 external-cost or Lark/Ramp flow-source rows; the server rejects stale
 replacement imports before deleting existing source rows. In-memory, SQLite and
-Postgres repositories return the original audit/revision or source-batch
-response for duplicate idempotency keys instead of incrementing revisions or
-enqueuing compute jobs again. Existing Postgres databases are upgraded by
-`business_api/sql/010_business_mutation_write_contract.sql`.
+Postgres repositories return the original audit/revision, source-batch or report
+snapshot response for duplicate idempotency keys instead of incrementing
+revisions, enqueuing compute jobs again or creating duplicate reports. Existing
+Postgres databases are upgraded by
+`business_api/sql/010_business_mutation_write_contract.sql` and
+`business_api/sql/011_report_snapshot_write_contract.sql`.
 
 ## 3. High-level architecture
 

@@ -212,6 +212,50 @@ def _apply_source_import_write_contract(
     body.idempotency_key = clean_idempotency_key
 
 
+def _apply_report_snapshot_write_contract(
+    body: ReportSnapshotCreateRequest,
+    *,
+    idempotency_key: str,
+    actor_session_id: str,
+) -> None:
+    body_actor_session_id = str(body.actor_session_id or "").strip()
+    header_actor_session_id = str(actor_session_id or "").strip()
+    clean_actor_session_id = body_actor_session_id or header_actor_session_id
+    if not clean_actor_session_id:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "actor_session_id_required",
+                "message": "actor_session_id is required for report snapshots",
+            },
+        )
+    body_idempotency_key = str(body.idempotency_key or body.client_snapshot_id or "").strip()
+    header_idempotency_key = str(idempotency_key or "").strip()
+    clean_idempotency_key = header_idempotency_key or body_idempotency_key
+    if not clean_idempotency_key:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "idempotency_key_required",
+                "message": "Idempotency-Key is required for report snapshots",
+            },
+        )
+    if (
+        header_idempotency_key
+        and body_idempotency_key
+        and header_idempotency_key != body_idempotency_key
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "idempotency_key_mismatch",
+                "message": "Idempotency-Key must match client_snapshot_id",
+            },
+        )
+    body.actor_session_id = clean_actor_session_id
+    body.idempotency_key = clean_idempotency_key
+
+
 async def _record_auth_diagnostic(
     request: Request,
     *,
@@ -947,11 +991,18 @@ def create_app(
     async def generate_report_snapshot(
         body: ReportSnapshotCreateRequest,
         request: Request,
+        idempotency_key: str = Header(default="", alias="Idempotency-Key"),
+        actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> ReportSnapshotResponse:
         repository: BusinessRepository = app.state.repository
         _require_project_access(body.project_ids, user)
         operation_id, diagnostics_id = _ids(request)
+        _apply_report_snapshot_write_contract(
+            body,
+            idempotency_key=idempotency_key,
+            actor_session_id=actor_session_id,
+        )
         return await repository.create_report_snapshot(
             body,
             user=user,

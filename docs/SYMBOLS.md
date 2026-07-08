@@ -2305,13 +2305,13 @@ _Desktop client for the CostFlow business API.._
 | method | `BusinessApiClient.list_client_diagnostics` | 217 |  |
 | method | `BusinessApiClient._token `(private)`` | 240 |  |
 | method | `BusinessApiClient._request `(private)`` | 246 |  |
-| method | `BusinessApiClient._raw_request `(private)`` | 321 |  |
-| method | `BusinessApiClient._handle `(private)`` | 352 |  |
-| method | `BusinessApiClient._record_api_event `(private)`` | 364 |  |
-| function | `build_business_api_client` | 407 |  |
-| function | `build_business_api_client_from_cloud` | 430 |  |
-| function | `_default_version `(private)`` | 452 |  |
-| function | `_detail_message `(private)`` | 461 |  |
+| method | `BusinessApiClient._raw_request `(private)`` | 328 |  |
+| method | `BusinessApiClient._handle `(private)`` | 359 |  |
+| method | `BusinessApiClient._record_api_event `(private)`` | 371 |  |
+| function | `build_business_api_client` | 414 |  |
+| function | `build_business_api_client_from_cloud` | 437 |  |
+| function | `_default_version `(private)`` | 459 |  |
+| function | `_detail_message `(private)`` | 468 |  |
 
 ### `costflow/services/business_api_master_mutations.py`
 

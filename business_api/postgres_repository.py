@@ -1075,6 +1075,49 @@ class PostgresBusinessRepository:
             has_more=len(window) > bounded_limit,
         )
 
+    async def _report_by_idempotency_key(self, cur, idempotency_key: str):
+        clean_key = str(idempotency_key or "").strip()
+        if not clean_key:
+            return None
+        await cur.execute(
+            """
+            select
+                report_id,
+                report_type,
+                title,
+                scope_type,
+                scope_key,
+                project_ids,
+                generated_by,
+                generated_at,
+                snapshot_version,
+                source_snapshot_versions,
+                payload
+            from business_report_snapshots
+            where idempotency_key = %s
+            """,
+            (clean_key,),
+        )
+        return await cur.fetchone()
+
+    def _report_snapshot_response_from_row(self, row) -> ReportSnapshotResponse:
+        return ReportSnapshotResponse(
+            report_id=str(row["report_id"]),
+            report_type=str(row["report_type"]),  # type: ignore[arg-type]
+            title=str(row["title"] or ""),
+            snapshot_version=str(row["snapshot_version"] or ""),
+            generated_at=str(row["generated_at"] or ""),
+            generated_by=str(row["generated_by"] or ""),
+            scope_type=str(row["scope_type"] or "project"),
+            scope_key=str(row["scope_key"] or ""),
+            project_ids=[str(pid) for pid in (row["project_ids"] or [])],
+            source_snapshot_versions={
+                str(key): str(value)
+                for key, value in dict(row["source_snapshot_versions"] or {}).items()
+            },
+            payload=dict(row["payload"] or {}),
+        )
+
     async def create_report_snapshot(
         self,
         body: ReportSnapshotCreateRequest,
@@ -1084,6 +1127,7 @@ class PostgresBusinessRepository:
         diagnostics_id: str,
     ) -> ReportSnapshotResponse:
         from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
         from psycopg.types.json import Jsonb
 
         generated_by = str(user.display_name or user.user_id or "").strip() or user.user_id
@@ -1093,14 +1137,21 @@ class PostgresBusinessRepository:
             generated_by=generated_by,
             generated_at=generated_at,
         )
+        idempotency_key = str(body.idempotency_key or body.client_snapshot_id or "").strip()
         report_id = uuid.uuid4().hex
-        conn = await AsyncConnection.connect(self._dsn)
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
         async with conn:
             async with conn.cursor() as cur:
+                existing = await self._report_by_idempotency_key(cur, idempotency_key)
+                if existing is not None:
+                    return self._report_snapshot_response_from_row(existing)
                 await cur.execute(
                     """
                     insert into business_report_snapshots(
                         report_id,
+                        client_snapshot_id,
+                        actor_session_id,
+                        idempotency_key,
                         report_type,
                         title,
                         scope_type,
@@ -1114,10 +1165,13 @@ class PostgresBusinessRepository:
                         operation_id,
                         diagnostics_id
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         report_id,
+                        str(body.client_snapshot_id or idempotency_key).strip(),
+                        str(body.actor_session_id or "").strip(),
+                        idempotency_key,
                         body.report_type,
                         body.title,
                         body.scope_type,
