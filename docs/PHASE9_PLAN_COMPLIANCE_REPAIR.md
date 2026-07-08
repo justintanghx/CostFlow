@@ -467,12 +467,12 @@ Release-gate boundary update:
   worker classes are still present and no explicit Phase 9A P0-10 exception
   artifact exists.
 - Current gate evidence:
-  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_p0_10_scope_truth_gate.json`
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_after_recalc_worker_retired.json`
   reports `ready=false`.
 - Current blocker:
   `cloud_compute_job_execution_ready` reports
   `P0-10 cloud job cutover is only partially complete`, with residual markers
-  `DataSourceImportWorker(QThread)` and `WorkbookRecalculateWorker(QThread)`.
+  `DataSourceImportWorker(QThread)`.
 
 Implementation completed:
 
@@ -491,6 +491,11 @@ Implementation completed:
 - Release sanity gate check 22,
   `cloud_compute_job_execution_ready`, verifies the server-side runner, admin
   route, repository status updates and regression tests.
+- Removed the unused desktop-side `WorkbookRecalculateWorker(QThread)`
+  implementation and export. The cloud-client codebase no longer carries this
+  historical Excel recalculation worker as a production long-running path; view
+  refresh stays in controller/read-model code and authoritative compute work is
+  represented by the Business API job lifecycle.
 
 Gate coverage:
 
@@ -515,12 +520,20 @@ Validation:
   business_api\app.py business_api\repository.py business_api\sqlite_repository.py
   business_api\postgres_repository.py scripts\phase9_release_sanity_gate.py`:
   passed.
+- `python -m pytest tests\test_workers.py tests\test_phase9_release_sanity_gate.py -q`:
+  `32 passed` after retiring `WorkbookRecalculateWorker`.
+- `python -m ruff check costflow\workers\__init__.py
+  costflow\workers\recalc_worker.py tests\test_workers.py
+  scripts\phase9_release_sanity_gate.py tests\test_phase9_release_sanity_gate.py`:
+  passed.
+- `python -m py_compile costflow\workers\__init__.py
+  costflow\workers\recalc_worker.py`: passed.
 
 Current residual risk:
 
 - This closes only the current Business API compute-job lifecycle. It does not
-  move browser-based Lark/Ramp downloads, local Excel parsing, AI workers, or
-  every legacy desktop recompute path onto a cloud worker service.
+  move browser-based Lark/Ramp downloads, local Excel/data-source parsing, AI
+  workers, or every legacy desktop import path onto a cloud worker service.
 - Before final release, either the remaining long-running desktop tasks must be
   migrated to server workers, or the cutover packet must explicitly record a
   user-approved exception explaining why those tasks remain desktop-side in

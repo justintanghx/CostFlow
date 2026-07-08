@@ -70,6 +70,14 @@ def test_analysis_controller_uses_canonical_workers():
     assert analysis.DataSourceImportWorker is DataSourceImportWorker
 
 
+def test_phase9_cloud_client_does_not_export_workbook_recalculate_worker():
+    import costflow.workers as workers
+    import costflow.workers.recalc_worker as recalc_worker
+
+    assert not hasattr(workers, "WorkbookRecalculateWorker")
+    assert not hasattr(recalc_worker, "WorkbookRecalculateWorker")
+
+
 def test_data_source_import_worker_uses_api_adapter_for_prepared_rows(qapp, monkeypatch):
     captured = {}
 
