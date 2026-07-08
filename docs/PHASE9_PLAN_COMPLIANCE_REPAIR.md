@@ -10,12 +10,10 @@ cutover packet remains `packet_ready=false` and `acceptance_ready=false`
 because the clean VM / Windows Sandbox / Hyper-V evidence is an explicit
 user-approved waiver, not a pass.
 
-The latest committed plan-compliance repair source baseline before this
-P1-12/P1-13 evidence-gate hardening slice is:
-
-```text
-ca18ab84 Gate Phase 9 release reproducibility
-```
+Exact source commits for P0-1 are recorded in the generated
+`phase9_release_provenance_*.json` and
+`phase9_release_reproducibility_*.json` artifacts. This document records the
+truth boundary and required evidence, not a substitute release provenance.
 
 The official promoted 2.2.0 package was verified by hash, but it has not yet
 been proven to be rebuilt from this latest clean Git commit and release tag.
@@ -27,8 +25,8 @@ Status: incomplete for the promoted package.
 
 Current evidence:
 
-- Current source commit at the latest P0-1 evidence run:
-  `ca18ab8429e919c36fd7b79f9926b0610b3db2cb`
+- The latest generated P0-1 evidence artifacts record the source commit for
+  their own run. A new commit requires a new provenance/reproducibility run.
 - Ignored local evidence/release artifacts: `.planning/`, release output
   folders, caches, logs, and binary build outputs.
 - Official package verification still proves only the promoted package hash,
