@@ -640,6 +640,13 @@ Current evidence:
 
 - Official Velopack feed download verification exists for the promoted 2.2.0
   package.
+- New read-only script:
+  `scripts/phase9_same_version_update_strategy.py`.
+- New focused tests:
+  `tests/test_phase9_same_version_update_strategy.py`.
+- The script reads the official Velopack promote/download artifact and the
+  installed-exe-vs-nupkg hash artifact, but it does not treat those as proof of
+  old-version upgrade or same-version overwrite.
 - No evidence currently proves that an already-installed 2.2.0 machine receives
   the fixed build, or that same-version overwrite/full-setup behavior is
   verified.
@@ -656,6 +663,9 @@ Required closure:
 - Verify old-version upgrade and same-version 2.2.0 overwrite behavior, then
   record the installed executable hash and user-visible/diagnostic build
   identity.
+- The release blocker remains until explicit `phase9_old_version_upgrade_*.json`
+  and `phase9_same_version_overwrite_*.json` artifacts exist and the fixed hash
+  diagnostic is present.
 
 ## P1-16 Phase 9A Truth Documents
 
@@ -736,26 +746,28 @@ Current residual risk:
 
 ## P1-18 Final Quality Gate
 
-Status: incomplete.
+Status: waived for this repair pass by explicit user exception.
 
 Current evidence:
 
 - Targeted tests and earlier quality runs exist.
-- No current final-commit artifact proves `scripts/check.ps1` passed on the
-  final release commit, and no explicit final quality-gate exception artifact
-  has been recorded.
+- The user explicitly declined another full `scripts/check.ps1` rerun for this
+  repair pass because a full gate had just been run and the rerun cost was high.
+- Exception artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_final_quality_gate_exception_20260708T_user_approved_skip_repeat_full_gate.json`.
 
 Gate coverage:
 
 - Release sanity gate check 28 now requires either
   `phase9_final_quality_gate_*.json` with `scripts_check_ps1_passed=true`, or
   an explicit approved `phase9_final_quality_gate_exception_*.json`.
-- Current gate reports check 28 as `fail`.
+- Current gate reports check 28 as `waiver`; it is no longer a release sanity
+  blocker, but the exception remains visible in the cutover evidence.
 
 Required closure:
 
-- Run one final `scripts/check.ps1` after the remaining P0/P1 fixes, or record
-  an explicit exception accepted by the user.
+- Rerun full `scripts/check.ps1` before the next release train or if later
+  changes touch high-risk runtime behavior outside targeted test coverage.
 
 ## P0-8 Mutation And Source Import Write Contract
 
