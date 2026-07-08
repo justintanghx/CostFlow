@@ -28,8 +28,11 @@ Deploy: see ``README.md`` in this folder (one short OrcaTerm session).
 
 from __future__ import annotations
 
+import base64
+import json
 import os
-from typing import Any, Optional
+import time
+from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -71,6 +74,9 @@ def _bool_env(name: str, default: bool) -> bool:
 
 ADMIN_API_ENABLE_DOCS = _bool_env("ADMIN_API_ENABLE_DOCS", False)
 ALLOW_PUBLIC_ACCOUNT_REQUESTS = _bool_env("ALLOW_PUBLIC_ACCOUNT_REQUESTS", False)
+SENSITIVE_OPERATION_MAX_AGE_SECONDS = int(
+    os.environ.get("SENSITIVE_OPERATION_MAX_AGE_SECONDS", "1800") or "1800"
+)
 
 
 app = FastAPI(title="CostFlow 管理助手", version="1.0")
@@ -172,7 +178,7 @@ def _simplify(user: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def require_admin(authorization: Optional[str] = Header(default=None)) -> dict:
+async def require_admin(authorization: str | None = Header(default=None)) -> dict:
     """Verify the caller's login token and require an admin role.
 
     Returns the caller's (simplified) record on success; raises 401/403 otherwise.
@@ -194,6 +200,45 @@ async def require_admin(authorization: Optional[str] = Header(default=None)) -> 
     is_admin = caller["user_id"] in ADMIN_USER_IDS or caller["role"] in ADMIN_ROLES
     if not is_admin:
         raise HTTPException(403, "需要管理员权限")
+    return caller
+
+
+def _bearer_token(authorization: str | None) -> str:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return ""
+    return authorization.split(" ", 1)[1].strip()
+
+
+def _jwt_payload(token: str) -> dict[str, Any]:
+    try:
+        payload = token.split(".", 2)[1]
+        padded = payload + "=" * (-len(payload) % 4)
+        data = base64.urlsafe_b64decode(padded.encode("ascii"))
+        decoded = json.loads(data.decode("utf-8"))
+    except Exception:
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
+
+def _validate_recent_aal2(authorization: str | None, *, now: float | None = None) -> None:
+    token = _bearer_token(authorization)
+    claims = _jwt_payload(token)
+    if claims.get("aal") != "aal2":
+        raise HTTPException(403, "recent MFA verification is required for this operation")
+    try:
+        issued_at = int(claims.get("iat") or 0)
+    except (TypeError, ValueError):
+        issued_at = 0
+    current = float(time.time() if now is None else now)
+    if issued_at <= 0 or current - issued_at > SENSITIVE_OPERATION_MAX_AGE_SECONDS:
+        raise HTTPException(403, "recent MFA verification has expired")
+
+
+async def require_sensitive_admin(
+    authorization: str | None = Header(default=None),
+) -> dict:
+    caller = await require_admin(authorization)
+    _validate_recent_aal2(authorization)
     return caller
 
 
@@ -270,7 +315,7 @@ async def _create_gotrue_user(
 
 
 @app.post("/admin/users")
-async def create_user(body: CreateUserBody, _: dict = Depends(require_admin)) -> dict:
+async def create_user(body: CreateUserBody, _: dict = Depends(require_sensitive_admin)) -> dict:
     return await _create_gotrue_user(
         body.username, body.password, body.display_name, body.department, body.role
     )
@@ -286,7 +331,7 @@ async def _update_user(user_id: str, attrs: dict[str, Any]) -> dict:
 
 @app.post("/admin/users/{user_id}/password")
 async def reset_password(
-    user_id: str, body: PasswordBody, _: dict = Depends(require_admin)
+    user_id: str, body: PasswordBody, _: dict = Depends(require_sensitive_admin)
 ) -> dict:
     async with httpx.AsyncClient(timeout=15.0) as cli:
         got = await cli.get(f"{GOTRUE}/admin/users/{user_id}", headers=_svc_headers())
@@ -305,7 +350,9 @@ async def reset_password(
 
 
 @app.post("/admin/users/{user_id}/role")
-async def set_role(user_id: str, body: RoleBody, caller: dict = Depends(require_admin)) -> dict:
+async def set_role(
+    user_id: str, body: RoleBody, caller: dict = Depends(require_sensitive_admin)
+) -> dict:
     if body.role not in ({"editor", "guest", "special_editor"} | ADMIN_ROLES):
         raise HTTPException(400, "未知角色")
     # Only a super_admin may grant/revoke admin-level roles.
@@ -315,7 +362,9 @@ async def set_role(user_id: str, body: RoleBody, caller: dict = Depends(require_
 
 
 @app.post("/admin/users/{user_id}/active")
-async def set_active(user_id: str, body: ActiveBody, _: dict = Depends(require_admin)) -> dict:
+async def set_active(
+    user_id: str, body: ActiveBody, _: dict = Depends(require_sensitive_admin)
+) -> dict:
     # Ban = disable login; empty ban duration = re-enable.
     ban = "none" if body.active else "876000h"  # ~100 years
     return await _update_user(user_id, {"ban_duration": ban})
@@ -329,7 +378,7 @@ class ProfileBody(BaseModel):
 
 @app.post("/admin/users/{user_id}/profile")
 async def update_profile(
-    user_id: str, body: ProfileBody, caller: dict = Depends(require_admin)
+    user_id: str, body: ProfileBody, caller: dict = Depends(require_sensitive_admin)
 ) -> dict:
     """Edit a user's name / department (and optionally role) in one go — what the
     double-click "编辑资料" dialog calls. Merges user_metadata so username is kept."""
@@ -433,7 +482,7 @@ async def _set_request_status(req_id: str, status: str, decided_by: str) -> dict
 
 @app.post("/account-requests/{req_id}/approve")
 async def approve_account_request(
-    req_id: str, body: ApproveBody, caller: dict = Depends(require_admin)
+    req_id: str, body: ApproveBody, caller: dict = Depends(require_sensitive_admin)
 ) -> dict:
     """ADMIN — approve: create the account with an initial password, mark approved."""
     if body.role in ADMIN_ROLES and caller["role"] != "super_admin":
@@ -462,7 +511,9 @@ async def approve_account_request(
 
 
 @app.post("/account-requests/{req_id}/reject")
-async def reject_account_request(req_id: str, caller: dict = Depends(require_admin)) -> dict:
+async def reject_account_request(
+    req_id: str, caller: dict = Depends(require_sensitive_admin)
+) -> dict:
     """ADMIN — reject a pending request."""
     await _set_request_status(req_id, "rejected", caller.get("username") or "")
     return {"ok": True}
@@ -476,12 +527,12 @@ SESSIONS_TABLE = "cloud_sessions"
 
 
 def _utcnow():
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime
 
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
-async def require_user(authorization: Optional[str] = Header(default=None)) -> dict:
+async def require_user(authorization: str | None = Header(default=None)) -> dict:
     """Verify the caller's login token (ANY active user, not only admins) — for
     heartbeat / ending one's own session."""
     if not SERVICE_ROLE_KEY:
@@ -597,7 +648,7 @@ async def list_sessions(_: dict = Depends(require_admin)) -> dict:
 
 
 @app.post("/sessions/{session_id}/force-offline")
-async def force_offline(session_id: str, _: dict = Depends(require_admin)) -> dict:
+async def force_offline(session_id: str, _: dict = Depends(require_sensitive_admin)) -> dict:
     """ADMIN — drop a session row (force it offline)."""
     async with httpx.AsyncClient(timeout=10.0) as cli:
         await cli.delete(

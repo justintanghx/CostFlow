@@ -254,3 +254,40 @@ Current residual risk:
   admin operations, full seven-day session-expiry evidence, and the complete
   IDOR/authorization/error-leakage security test matrix remain separate P0
   work.
+
+## P0-6 Security Baseline: Sensitive Admin Step-Up
+
+Status: complete for the sensitive-admin-operation step-up sub-item only.
+
+Implementation:
+
+- `admin_service` now defines `require_sensitive_admin()`.
+- The dependency first verifies the bearer token against GoTrue and requires an
+  admin role through the existing `require_admin()` path.
+- It then parses the already-verified JWT payload and requires:
+  - `aal=aal2`
+  - `iat` within `SENSITIVE_OPERATION_MAX_AGE_SECONDS`, default `1800`
+    seconds.
+- Sensitive admin write operations now use `Depends(require_sensitive_admin)`:
+  create user, reset password, role change, active/disable change, profile
+  update, account-request approve/reject, and force-offline session removal.
+- Desktop TOTP verification now stores the TOTP-upgraded access token in
+  `CloudClient._business_access_token`, so subsequent admin API calls carry the
+  recent `aal2` token rather than the original login token.
+
+Gate coverage:
+
+- `tests/test_admin_service_security.py` verifies recent `aal2` acceptance,
+  `aal1`/stale/missing-iat rejection, and route dependency coverage for
+  sensitive write endpoints.
+- `tests/test_login_gate.py` verifies TOTP verification updates the token used
+  by `_access_token()`.
+- `scripts/phase9_release_sanity_gate.py` includes check 18:
+  `sensitive_admin_operations_require_recent_mfa`.
+
+Current residual risk:
+
+- P0-6 is still not complete. Remaining P0-6 items are full seven-day session
+  expiry evidence, complete brute-force/rate-limit evidence, IDOR and
+  authorization matrix evidence across business read/write APIs, uniform
+  production error-leakage checks, and 180-day audit-retention proof.

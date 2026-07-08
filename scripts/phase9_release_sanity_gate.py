@@ -930,6 +930,55 @@ def _check_desktop_login_routes_through_business_api_static() -> GateCheck:
     )
 
 
+def _check_sensitive_admin_operations_require_recent_mfa_static() -> GateCheck:
+    admin_app = _read_text(ROOT / "admin_service" / "app.py")
+    login_tests = _read_text(ROOT / "tests" / "test_login_gate.py")
+    admin_tests = _read_text(ROOT / "tests" / "test_admin_service_security.py")
+    required = [
+        ("admin_service/app.py", "SENSITIVE_OPERATION_MAX_AGE_SECONDS", admin_app),
+        ("admin_service/app.py", "def _validate_recent_aal2", admin_app),
+        ("admin_service/app.py", "async def require_sensitive_admin", admin_app),
+        ("admin_service/app.py", 'claims.get("aal") != "aal2"', admin_app),
+        ("admin_service/app.py", "current - issued_at", admin_app),
+        (
+            "admin_service/app.py",
+            "Depends(require_sensitive_admin)",
+            admin_app,
+        ),
+        (
+            "test_admin_service_security.py",
+            "test_admin_service_sensitive_step_up_accepts_recent_aal2",
+            admin_tests,
+        ),
+        (
+            "test_admin_service_security.py",
+            "test_admin_service_sensitive_write_routes_require_recent_mfa",
+            admin_tests,
+        ),
+        (
+            "test_login_gate.py",
+            "test_mfa_verify_totp_code_updates_live_user_state",
+            login_tests,
+        ),
+        ("test_login_gate.py", 'client._access_token() == "token"', login_tests),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            18,
+            "sensitive_admin_operations_require_recent_mfa",
+            "sensitive admin operations are not fully protected by recent aal2 MFA evidence",
+            expected="server-side recent aal2 gate on admin write routes and client token refresh after TOTP",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        18,
+        "sensitive_admin_operations_require_recent_mfa",
+        "admin write routes require a recently issued aal2 token and the client keeps the TOTP-upgraded token",
+        evidence="admin_service/app.py; tests/test_admin_service_security.py; tests/test_login_gate.py",
+    )
+
+
 def build_gate_report(
     *,
     plan_dir: Path,
@@ -960,6 +1009,7 @@ def build_gate_report(
         _check_desktop_cloud_authority_fail_closed_static(),
         _check_cloud_diagnostics_ingestion_static(),
         _check_desktop_login_routes_through_business_api_static(),
+        _check_sensitive_admin_operations_require_recent_mfa_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"

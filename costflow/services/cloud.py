@@ -377,6 +377,14 @@ class CloudClient:
             return False
         self._business_access_token = access_token
         self._business_refresh_token = str(payload.get("refresh_token") or "")
+        if self._business_refresh_token:
+            try:
+                self._ensure_client().auth.set_session(
+                    access_token,
+                    self._business_refresh_token,
+                )
+            except Exception:
+                pass
         self._user_id = user_id
         self._user_email = str(
             payload.get("email") or username_to_email(username) or username or ""
@@ -686,10 +694,15 @@ class CloudClient:
                 "1" if self._user_force_password_change else "0",
             )
             self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
-        return {
+        tokens = {
             "access_token": str(getattr(rsp, "access_token", "") or ""),
             "refresh_token": str(getattr(rsp, "refresh_token", "") or ""),
         }
+        if tokens["access_token"]:
+            self._business_access_token = tokens["access_token"]
+        if tokens["refresh_token"]:
+            self._business_refresh_token = tokens["refresh_token"]
+        return tokens
 
     # ---- admin user management (Phase 2, via server-side admin helper) ----
     def admin_api_url(self) -> str:

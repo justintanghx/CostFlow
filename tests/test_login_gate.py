@@ -438,6 +438,7 @@ def test_mfa_verify_totp_code_updates_live_user_state(tmp_path):
     rsp = client.mfa_verify_totp_code("factor-1", "123 456")
 
     assert rsp["access_token"] == "token"
+    assert client._access_token() == "token"
     assert client.current_user_id() == "admin-1"
     assert client.current_role() == "super_admin"
     db.close()

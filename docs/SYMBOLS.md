@@ -2581,64 +2581,64 @@ _Supabase cloud sync + auth (item 13).._
 | method | `CloudClient.is_logged_in` | 339 |  |
 | method | `CloudClient._ensure_client `(private)`` | 342 |  |
 | method | `CloudClient._apply_business_auth_payload `(private)`` | 365 |  |
-| method | `CloudClient._business_api_auth_login `(private)`` | 408 |  |
-| method | `CloudClient.login` | 414 |  |
-| method | `CloudClient.login_with_username` | 424 | Log in through the Phase 9 business API auth facade. |
-| method | `CloudClient.logout` | 445 |  |
-| method | `CloudClient.clear_live_session` | 473 | Drop only the live auth state while preserving remembered identity. |
-| method | `CloudClient.restore_user_from_settings` | 489 |  |
-| method | `CloudClient.remembered_password` | 498 | Decrypted stored password for pre-fill, or ``None`` (记住密码). |
-| method | `CloudClient.current_username` | 510 | Login username of the current user (empty when unknown/logged out). |
-| method | `CloudClient.current_user_id` | 514 | User id of the logged-in user (empty string when logged out). |
-| method | `CloudClient.current_role` | 518 | Role from the login JWT (``app_metadata.role``), e.g. ``super_admin`` / ``special_editor`` |
-| method | `CloudClient.current_user_requires_password_change` | 523 |  |
-| method | `CloudClient.current_user_is_admin` | 526 |  |
-| method | `CloudClient.remembered_user_requires_password_change` | 529 |  |
-| method | `CloudClient.last_online_auth_ts` | 533 |  |
-| method | `CloudClient.offline_relogin_expired` | 539 |  |
-| method | `CloudClient.offline_relogin_readonly_reason` | 546 |  |
-| method | `CloudClient._reauthenticate_for_password_change `(private)`` | 551 |  |
-| method | `CloudClient.change_password` | 566 | Change the current user's OWN password (Phase 2 用户管理). |
-| method | `CloudClient._mfa_api `(private)`` | 597 |  |
-| method | `CloudClient._factor_to_dict `(private)`` | 605 |  |
-| method | `CloudClient.mfa_list_factors` | 613 |  |
-| method | `CloudClient.current_user_has_verified_totp` | 618 |  |
-| method | `CloudClient.current_user_needs_admin_mfa_enrollment` | 624 |  |
-| method | `CloudClient.mfa_prepare_totp_enrollment` | 629 |  |
-| method | `CloudClient.mfa_verify_totp_code` | 665 |  |
-| method | `CloudClient.admin_api_url` | 695 | Base URL of the server-side admin helper (admin_service/). |
-| method | `CloudClient._access_token `(private)`` | 699 | Current login access token (the caller's own JWT), or "" if offline. |
-| method | `CloudClient._admin_request `(private)`` | 717 | Call the admin helper with the caller's token; raise a friendly error. |
-| method | `CloudClient.admin_list_users` | 747 | List all accounts (admin only). Each row: user_id/username/display_name/ |
-| method | `CloudClient.admin_create_user` | 753 | Create a team account (admin only). Returns the new user's record. |
-| method | `CloudClient.admin_reset_password` | 775 | Set a new password for another user (admin only). |
-| method | `CloudClient.admin_set_role` | 781 | Change another user's role (admin only; admin roles need super_admin). |
-| method | `CloudClient.admin_update_user` | 785 | Edit a user's name / department (and optionally role) — the 编辑资料 dialog. |
-| method | `CloudClient.admin_set_active` | 802 | Enable / disable (ban) another user's login (admin only). |
-| method | `CloudClient._admin_public_request `(private)`` | 809 | Call the admin helper WITHOUT a login token (for the public submit path). |
-| method | `CloudClient.submit_account_request` | 837 | Public account requests are disabled for Phase 9A. |
-| method | `CloudClient.admin_list_account_requests` | 851 | List pending account requests (admin only). |
-| method | `CloudClient.admin_approve_request` | 856 | Approve a request → create the account with an initial password (admin only). |
-| method | `CloudClient.admin_reject_request` | 864 | Reject a pending account request (admin only). |
-| method | `CloudClient.machine_id` | 869 | Stable per-machine id (persisted), so the same computer is one device. |
-| method | `CloudClient.session_id` | 879 | Per-launch session id (one row per running app instance). |
-| method | `CloudClient.device_name` | 888 |  |
-| method | `CloudClient.app_version` | 897 |  |
-| method | `CloudClient.session_heartbeat` | 905 | Tell the server this instance is alive (every ~60s). Returns |
-| method | `CloudClient.session_end` | 919 | Drop this instance's session row (on logout / close). |
-| method | `CloudClient.admin_list_sessions` | 923 | List recent sessions with an online flag (admin only). |
-| method | `CloudClient.admin_force_offline` | 928 | Force a session offline (admin only). |
-| method | `CloudClient.remembered_user` | 932 | Cached identity for offline / auto re-login, or ``None``. |
-| method | `CloudClient.current_user_label` | 952 | 登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。 |
-| method | `CloudClient.push_local_changes` | 959 |  |
-| method | `CloudClient.pull_remote_changes` | 1017 |  |
-| method | `CloudClient.push_rows` | 1119 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
-| method | `CloudClient._mirror_key_cols `(private)`` | 1134 | 某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。 |
-| method | `CloudClient.any_changes_since` | 1146 | P1 空转预检: 一次 RPC ``cf_any_changes(wms)`` 问服务器「**任一**镜像表有没有 |
-| method | `CloudClient.pull_rows` | 1164 | 拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。 |
-| method | `CloudClient.pull_rows_columns` | 1180 | 同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。 |
-| method | `CloudClient.fetch_one` | 1220 | 按等值过滤取单行(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。 |
-| method | `CloudClient.remote_count` | 1238 | 服务器某表行数, 给「数据对账」比对本机用(硬化 C)。 |
+| method | `CloudClient._business_api_auth_login `(private)`` | 416 |  |
+| method | `CloudClient.login` | 422 |  |
+| method | `CloudClient.login_with_username` | 432 | Log in through the Phase 9 business API auth facade. |
+| method | `CloudClient.logout` | 453 |  |
+| method | `CloudClient.clear_live_session` | 481 | Drop only the live auth state while preserving remembered identity. |
+| method | `CloudClient.restore_user_from_settings` | 497 |  |
+| method | `CloudClient.remembered_password` | 506 | Decrypted stored password for pre-fill, or ``None`` (记住密码). |
+| method | `CloudClient.current_username` | 518 | Login username of the current user (empty when unknown/logged out). |
+| method | `CloudClient.current_user_id` | 522 | User id of the logged-in user (empty string when logged out). |
+| method | `CloudClient.current_role` | 526 | Role from the login JWT (``app_metadata.role``), e.g. ``super_admin`` / ``special_editor`` |
+| method | `CloudClient.current_user_requires_password_change` | 531 |  |
+| method | `CloudClient.current_user_is_admin` | 534 |  |
+| method | `CloudClient.remembered_user_requires_password_change` | 537 |  |
+| method | `CloudClient.last_online_auth_ts` | 541 |  |
+| method | `CloudClient.offline_relogin_expired` | 547 |  |
+| method | `CloudClient.offline_relogin_readonly_reason` | 554 |  |
+| method | `CloudClient._reauthenticate_for_password_change `(private)`` | 559 |  |
+| method | `CloudClient.change_password` | 574 | Change the current user's OWN password (Phase 2 用户管理). |
+| method | `CloudClient._mfa_api `(private)`` | 605 |  |
+| method | `CloudClient._factor_to_dict `(private)`` | 613 |  |
+| method | `CloudClient.mfa_list_factors` | 621 |  |
+| method | `CloudClient.current_user_has_verified_totp` | 626 |  |
+| method | `CloudClient.current_user_needs_admin_mfa_enrollment` | 632 |  |
+| method | `CloudClient.mfa_prepare_totp_enrollment` | 637 |  |
+| method | `CloudClient.mfa_verify_totp_code` | 673 |  |
+| method | `CloudClient.admin_api_url` | 708 | Base URL of the server-side admin helper (admin_service/). |
+| method | `CloudClient._access_token `(private)`` | 712 | Current login access token (the caller's own JWT), or "" if offline. |
+| method | `CloudClient._admin_request `(private)`` | 730 | Call the admin helper with the caller's token; raise a friendly error. |
+| method | `CloudClient.admin_list_users` | 760 | List all accounts (admin only). Each row: user_id/username/display_name/ |
+| method | `CloudClient.admin_create_user` | 766 | Create a team account (admin only). Returns the new user's record. |
+| method | `CloudClient.admin_reset_password` | 788 | Set a new password for another user (admin only). |
+| method | `CloudClient.admin_set_role` | 794 | Change another user's role (admin only; admin roles need super_admin). |
+| method | `CloudClient.admin_update_user` | 798 | Edit a user's name / department (and optionally role) — the 编辑资料 dialog. |
+| method | `CloudClient.admin_set_active` | 815 | Enable / disable (ban) another user's login (admin only). |
+| method | `CloudClient._admin_public_request `(private)`` | 822 | Call the admin helper WITHOUT a login token (for the public submit path). |
+| method | `CloudClient.submit_account_request` | 850 | Public account requests are disabled for Phase 9A. |
+| method | `CloudClient.admin_list_account_requests` | 864 | List pending account requests (admin only). |
+| method | `CloudClient.admin_approve_request` | 869 | Approve a request → create the account with an initial password (admin only). |
+| method | `CloudClient.admin_reject_request` | 877 | Reject a pending account request (admin only). |
+| method | `CloudClient.machine_id` | 882 | Stable per-machine id (persisted), so the same computer is one device. |
+| method | `CloudClient.session_id` | 892 | Per-launch session id (one row per running app instance). |
+| method | `CloudClient.device_name` | 901 |  |
+| method | `CloudClient.app_version` | 910 |  |
+| method | `CloudClient.session_heartbeat` | 918 | Tell the server this instance is alive (every ~60s). Returns |
+| method | `CloudClient.session_end` | 932 | Drop this instance's session row (on logout / close). |
+| method | `CloudClient.admin_list_sessions` | 936 | List recent sessions with an online flag (admin only). |
+| method | `CloudClient.admin_force_offline` | 941 | Force a session offline (admin only). |
+| method | `CloudClient.remembered_user` | 945 | Cached identity for offline / auto re-login, or ``None``. |
+| method | `CloudClient.current_user_label` | 965 | 登录用户的友好标识(邮箱优先, 其次 user_id); 未登录返回空串。供拍照人/编制人显示。 |
+| method | `CloudClient.push_local_changes` | 972 |  |
+| method | `CloudClient.pull_remote_changes` | 1030 |  |
+| method | `CloudClient.push_rows` | 1132 | Upsert mirror-table rows to Supabase via PostgREST (Phase 4 车道 B). |
+| method | `CloudClient._mirror_key_cols `(private)`` | 1147 | 某镜像表的主键列(构成全序, 供分页 ORDER BY)。查 MIRROR_ENTITIES 注册表; 未注册 → ()。 |
+| method | `CloudClient.any_changes_since` | 1159 | P1 空转预检: 一次 RPC ``cf_any_changes(wms)`` 问服务器「**任一**镜像表有没有 |
+| method | `CloudClient.pull_rows` | 1177 | 拉某镜像表里 ``updated_at >= since`` 的远端行(Phase 4 车道 B 下行)。 |
+| method | `CloudClient.pull_rows_columns` | 1193 | 同 :meth:`pull_rows` 但**只取指定列**(M4.3 源数据: 周期性只拉轻量元数据, 不拉大 blob)。 |
+| method | `CloudClient.fetch_one` | 1233 | 按等值过滤取单行(M4.3: 只对「内容变了」的那个源拉完整 payload)。仅登录时调用。 |
+| method | `CloudClient.remote_count` | 1251 | 服务器某表行数, 给「数据对账」比对本机用(硬化 C)。 |
 
 ### `costflow/services/cloud_ai.py`
 
