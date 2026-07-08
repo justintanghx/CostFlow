@@ -193,6 +193,9 @@ class StoredMutation:
     base_revision: int
     revision: int
     impact: ImpactRule
+    client_mutation_id: str = ""
+    actor_session_id: str = ""
+    idempotency_key: str = ""
     guard_revisions: tuple[tuple[str, int], ...] = field(default_factory=tuple)
 
 
@@ -484,6 +487,7 @@ class InMemoryBusinessRepository:
         self.jobs: list[StoredComputeJob] = []
         self.report_snapshots: dict[str, StoredReportSnapshot] = {}
         self.source_imports: dict[str, StoredSourceImport] = {}
+        self._mutation_responses_by_idempotency_key: dict[str, MutationCommitResponse] = {}
 
     async def commit_mutation(
         self,
@@ -498,7 +502,10 @@ class InMemoryBusinessRepository:
             raise UnknownImpact
         entity_key = _entity_key(body)
         expected_revisions = _expected_revisions(body, primary_entity_key=entity_key)
+        idempotency_key = str(body.idempotency_key or body.client_mutation_id or "").strip()
         async with self._lock:
+            if idempotency_key and idempotency_key in self._mutation_responses_by_idempotency_key:
+                return self._mutation_responses_by_idempotency_key[idempotency_key]
             current_revisions: dict[str, int] = {}
             for revision_key, expected_revision in expected_revisions:
                 current_revision = self.revisions.get(revision_key, 0)
@@ -554,6 +561,9 @@ class InMemoryBusinessRepository:
                     entity_key=entity_key,
                     base_revision=body.base_revision,
                     revision=next_revision,
+                    client_mutation_id=str(body.client_mutation_id or "").strip(),
+                    actor_session_id=str(body.actor_session_id or "").strip(),
+                    idempotency_key=idempotency_key,
                     guard_revisions=tuple(
                         (revision_key, expected_revision)
                         for revision_key, expected_revision in expected_revisions
@@ -562,14 +572,17 @@ class InMemoryBusinessRepository:
                     impact=impact,
                 )
             )
-        return MutationCommitResponse(
-            revision=next_revision,
-            audit_id=audit_id,
-            operation_id=operation_id,
-            diagnostics_id=diagnostics_id,
-            impacted=impact,
-            queued_jobs=queued_jobs,
-        )
+            response = MutationCommitResponse(
+                revision=next_revision,
+                audit_id=audit_id,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+                impacted=impact,
+                queued_jobs=queued_jobs,
+            )
+            if idempotency_key:
+                self._mutation_responses_by_idempotency_key[idempotency_key] = response
+        return response
 
     async def record_client_diagnostic(
         self,

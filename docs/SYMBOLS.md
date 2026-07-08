@@ -2272,45 +2272,45 @@ _Desktop client for the CostFlow business API.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `BusinessApiError` | 23 | Base error for business API requests. |
-| class | `BusinessApiUnavailable` | 27 | Raised when the business API cannot be reached. |
-| class | `BusinessApiAuthError` | 31 | Raised when the caller is unauthenticated or the token expired. |
-| class | `BusinessApiClientVersionError` | 35 | Raised when the desktop client is older than the API minimum version. |
-| function | `load_business_api_url` | 39 |  |
-| class | `BusinessApiClient` | 49 |  |
-| method | `BusinessApiClient.__init__ `(private)`` | 50 |  |
-| method | `BusinessApiClient.is_available` | 73 |  |
-| method | `BusinessApiClient.health` | 76 |  |
-| method | `BusinessApiClient.meta_version` | 79 |  |
-| method | `BusinessApiClient.auth_login` | 82 |  |
-| method | `BusinessApiClient.auth_me` | 90 |  |
-| method | `BusinessApiClient.auth_logout` | 93 |  |
-| method | `BusinessApiClient.read_projects` | 96 |  |
-| method | `BusinessApiClient.read_vendors` | 99 |  |
-| method | `BusinessApiClient.read_self_permissions` | 102 |  |
-| method | `BusinessApiClient.read_project_info` | 106 |  |
-| method | `BusinessApiClient.read_cost_summary` | 109 |  |
-| method | `BusinessApiClient.read_external_costs` | 126 |  |
-| method | `BusinessApiClient.read_off_process_costs` | 130 |  |
-| method | `BusinessApiClient.validate_mutation` | 133 |  |
-| method | `BusinessApiClient.commit_mutation` | 136 |  |
-| method | `BusinessApiClient.import_source` | 139 |  |
-| method | `BusinessApiClient.list_jobs` | 142 |  |
-| method | `BusinessApiClient.read_job` | 167 |  |
-| method | `BusinessApiClient.generate_report_snapshot` | 171 |  |
-| method | `BusinessApiClient.list_report_snapshots` | 174 |  |
-| method | `BusinessApiClient.read_report_snapshot` | 196 |  |
-| method | `BusinessApiClient.record_client_diagnostic` | 200 |  |
-| method | `BusinessApiClient.list_client_diagnostics` | 203 |  |
-| method | `BusinessApiClient._token `(private)`` | 226 |  |
-| method | `BusinessApiClient._request `(private)`` | 232 |  |
-| method | `BusinessApiClient._raw_request `(private)`` | 286 |  |
-| method | `BusinessApiClient._handle `(private)`` | 317 |  |
-| method | `BusinessApiClient._record_api_event `(private)`` | 329 |  |
-| function | `build_business_api_client` | 372 |  |
-| function | `build_business_api_client_from_cloud` | 395 |  |
-| function | `_default_version `(private)`` | 417 |  |
-| function | `_detail_message `(private)`` | 426 |  |
+| class | `BusinessApiError` | 28 | Base error for business API requests. |
+| class | `BusinessApiUnavailable` | 32 | Raised when the business API cannot be reached. |
+| class | `BusinessApiAuthError` | 36 | Raised when the caller is unauthenticated or the token expired. |
+| class | `BusinessApiClientVersionError` | 40 | Raised when the desktop client is older than the API minimum version. |
+| function | `load_business_api_url` | 44 |  |
+| class | `BusinessApiClient` | 54 |  |
+| method | `BusinessApiClient.__init__ `(private)`` | 55 |  |
+| method | `BusinessApiClient.is_available` | 79 |  |
+| method | `BusinessApiClient.health` | 82 |  |
+| method | `BusinessApiClient.meta_version` | 85 |  |
+| method | `BusinessApiClient.auth_login` | 88 |  |
+| method | `BusinessApiClient.auth_me` | 96 |  |
+| method | `BusinessApiClient.auth_logout` | 99 |  |
+| method | `BusinessApiClient.read_projects` | 102 |  |
+| method | `BusinessApiClient.read_vendors` | 105 |  |
+| method | `BusinessApiClient.read_self_permissions` | 108 |  |
+| method | `BusinessApiClient.read_project_info` | 112 |  |
+| method | `BusinessApiClient.read_cost_summary` | 115 |  |
+| method | `BusinessApiClient.read_external_costs` | 132 |  |
+| method | `BusinessApiClient.read_off_process_costs` | 136 |  |
+| method | `BusinessApiClient.validate_mutation` | 139 |  |
+| method | `BusinessApiClient.commit_mutation` | 142 |  |
+| method | `BusinessApiClient.import_source` | 145 |  |
+| method | `BusinessApiClient.list_jobs` | 148 |  |
+| method | `BusinessApiClient.read_job` | 173 |  |
+| method | `BusinessApiClient.generate_report_snapshot` | 177 |  |
+| method | `BusinessApiClient.list_report_snapshots` | 180 |  |
+| method | `BusinessApiClient.read_report_snapshot` | 202 |  |
+| method | `BusinessApiClient.record_client_diagnostic` | 206 |  |
+| method | `BusinessApiClient.list_client_diagnostics` | 209 |  |
+| method | `BusinessApiClient._token `(private)`` | 232 |  |
+| method | `BusinessApiClient._request `(private)`` | 238 |  |
+| method | `BusinessApiClient._raw_request `(private)`` | 306 |  |
+| method | `BusinessApiClient._handle `(private)`` | 337 |  |
+| method | `BusinessApiClient._record_api_event `(private)`` | 349 |  |
+| function | `build_business_api_client` | 392 |  |
+| function | `build_business_api_client_from_cloud` | 415 |  |
+| function | `_default_version `(private)`` | 437 |  |
+| function | `_detail_message `(private)`` | 446 |  |
 
 ### `costflow/services/business_api_master_mutations.py`
 

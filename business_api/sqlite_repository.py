@@ -100,8 +100,12 @@ class SQLiteBusinessRepository:
             raise UnknownImpact
         entity_key = _entity_key(body)
         expected_revisions = _expected_revisions(body, primary_entity_key=entity_key)
+        idempotency_key = str(body.idempotency_key or body.client_mutation_id or "").strip()
         async with self._lock:
             with self.db.transaction(suppress_outbox=True):
+                existing = self._mutation_by_idempotency_key(idempotency_key)
+                if existing is not None:
+                    return self._mutation_response_from_row(existing)
                 current_revisions: dict[str, int] = {}
                 for revision_key, expected_revision in expected_revisions:
                     current_revision = self._revision(revision_key)
@@ -1769,6 +1773,9 @@ class SQLiteBusinessRepository:
                 diagnostics_id,
                 user_id,
                 entity_key,
+                client_mutation_id,
+                actor_session_id,
+                idempotency_key,
                 operation,
                 entity_type,
                 entity_id,
@@ -1778,7 +1785,7 @@ class SQLiteBusinessRepository:
                 payload_json,
                 impact_json,
                 created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 audit_id,
@@ -1786,6 +1793,9 @@ class SQLiteBusinessRepository:
                 diagnostics_id,
                 user.user_id,
                 entity_key,
+                str(body.client_mutation_id or "").strip(),
+                str(body.actor_session_id or "").strip(),
+                str(body.idempotency_key or body.client_mutation_id or "").strip(),
                 body.operation,
                 body.entity_type,
                 body.entity_id or "",
@@ -1847,6 +1857,50 @@ class SQLiteBusinessRepository:
                 ),
             )
         return queued_jobs
+
+    def _mutation_by_idempotency_key(self, idempotency_key: str):
+        clean_key = str(idempotency_key or "").strip()
+        if not clean_key:
+            return None
+        return self.db.fetchone(
+            """
+            SELECT *
+            FROM business_mutations
+            WHERE idempotency_key=?
+            """,
+            (clean_key,),
+        )
+
+    def _mutation_response_from_row(self, row) -> MutationCommitResponse:
+        audit_id = str(row["audit_id"] or "")
+        job_rows = self.db.fetchall(
+            """
+            SELECT *
+            FROM business_compute_jobs
+            WHERE audit_id=?
+            ORDER BY created_at, job_id
+            """,
+            (audit_id,),
+        )
+        return MutationCommitResponse(
+            revision=int(row["revision"] or 0),
+            audit_id=audit_id,
+            operation_id=str(row["operation_id"] or ""),
+            diagnostics_id=str(row["diagnostics_id"] or ""),
+            impacted=ImpactRule(**_json_loads(row["impact_json"], default={})),
+            queued_jobs=[
+                QueuedJob(
+                    job_id=str(job["job_id"] or ""),
+                    job_type=str(job["job_type"] or ""),
+                    status=str(job["status"] or "queued"),  # type: ignore[arg-type]
+                    cache_scopes=_json_loads(job["cache_scopes_json"], default=[]),
+                    project_ids=_json_loads(job["project_ids_json"], default=[]),
+                    source_key=str(job["source_key"] or ""),
+                    source_batch_id=str(job["source_batch_id"] or ""),
+                )
+                for job in job_rows
+            ],
+        )
 
     def _revision(self, entity_key: str) -> int:
         row = self.db.fetchone(
@@ -2559,6 +2613,9 @@ class SQLiteBusinessRepository:
                 diagnostics_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
                 entity_key TEXT NOT NULL,
+                client_mutation_id TEXT NOT NULL DEFAULT '',
+                actor_session_id TEXT NOT NULL DEFAULT '',
+                idempotency_key TEXT NOT NULL DEFAULT '',
                 operation TEXT NOT NULL,
                 entity_type TEXT NOT NULL,
                 entity_id TEXT NOT NULL DEFAULT '',
@@ -2633,6 +2690,27 @@ class SQLiteBusinessRepository:
                 """
                 ALTER TABLE business_mutations
                 ADD COLUMN guard_revisions_json TEXT NOT NULL DEFAULT '{}'
+                """
+            )
+        if "client_mutation_id" not in mutation_columns:
+            self.db.execute(
+                """
+                ALTER TABLE business_mutations
+                ADD COLUMN client_mutation_id TEXT NOT NULL DEFAULT ''
+                """
+            )
+        if "actor_session_id" not in mutation_columns:
+            self.db.execute(
+                """
+                ALTER TABLE business_mutations
+                ADD COLUMN actor_session_id TEXT NOT NULL DEFAULT ''
+                """
+            )
+        if "idempotency_key" not in mutation_columns:
+            self.db.execute(
+                """
+                ALTER TABLE business_mutations
+                ADD COLUMN idempotency_key TEXT NOT NULL DEFAULT ''
                 """
             )
         if "project_ids_json" not in columns:

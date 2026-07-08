@@ -296,10 +296,10 @@ def test_business_api_client_reads_off_process_costs() -> None:
 
 
 def test_business_api_client_posts_mutations() -> None:
-    seen: list[tuple[str, str, bytes | None]] = []
+    seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
 
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
-        seen.append((method, url, body))
+        seen.append((method, url, dict(headers), body))
         if url.endswith("/mutations/validate"):
             return (
                 200,
@@ -366,9 +366,17 @@ def test_business_api_client_posts_mutations() -> None:
     assert committed["audit_id"] == "audit-1"
     assert seen[0][0] == "POST"
     assert seen[0][1].endswith("/mutations/validate")
-    assert json.loads((seen[0][2] or b"{}").decode("utf-8"))["entity_type"] == "project_master"
+    validate_body = json.loads((seen[0][3] or b"{}").decode("utf-8"))
+    assert validate_body["entity_type"] == "project_master"
+    assert "actor_session_id" not in validate_body
+    assert "X-CostFlow-Actor-Session-Id" not in seen[0][2]
     assert seen[1][0] == "POST"
     assert seen[1][1].endswith("/mutations")
+    commit_body = json.loads((seen[1][3] or b"{}").decode("utf-8"))
+    assert commit_body["actor_session_id"]
+    assert commit_body["idempotency_key"] == "client-1"
+    assert seen[1][2]["Idempotency-Key"] == "client-1"
+    assert seen[1][2]["X-CostFlow-Actor-Session-Id"] == commit_body["actor_session_id"]
 
 
 def test_business_api_client_posts_source_import_payload() -> None:

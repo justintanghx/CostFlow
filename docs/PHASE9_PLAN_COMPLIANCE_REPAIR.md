@@ -129,10 +129,14 @@ Current residual risk:
 Continue in this order:
 
 1. P0-6: complete server-side auth/session/security closure, including
-   step-up sensitive-operation verification, complete session expiry evidence,
+   complete session expiry evidence, brute-force/rate-limit evidence,
    IDOR/authorization security evidence and unified error leakage checks.
-2. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
-   enforcement, and cloud job execution for long-running business work.
+2. P0-8: finish the remaining source-import/report write-contract slice.
+   Mutation commits now have actor/idempotency enforcement, but source imports
+   still need a client-supplied base revision before this entire item can be
+   called complete.
+3. P0-9/P0-10: complete server-side permission enforcement and cloud job
+   execution for long-running business work.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1
 acceptance/documentation/backup-quality gates are either passed or explicitly
@@ -291,3 +295,66 @@ Current residual risk:
   expiry evidence, complete brute-force/rate-limit evidence, IDOR and
   authorization matrix evidence across business read/write APIs, uniform
   production error-leakage checks, and 180-day audit-retention proof.
+
+## P0-8 Mutation Write Contract
+
+Status: complete for the core `/mutations` commit path; incomplete for the
+full P0-8 item because `POST /source/import` still needs client-supplied
+`base_revision` / idempotency enforcement before source replacement imports
+meet the same overwrite-prevention standard.
+
+Implementation completed:
+
+- `MutationDryRunRequest` now carries `actor_session_id` and
+  `idempotency_key` fields.
+- `POST /mutations` applies a server-side write-contract gate:
+  - `actor_session_id` is required from the body or
+    `X-CostFlow-Actor-Session-Id`.
+  - `Idempotency-Key` must match `client_mutation_id` when both are present.
+  - the cleaned actor/idempotency values are stored on the mutation request
+    before repository execution.
+- `BusinessApiClient` generates one actor session per client instance, sends it
+  on business write calls, and sends `Idempotency-Key` for mutation commits.
+  `/auth/login` is intentionally excluded from this business write contract.
+- In-memory, SQLite and Postgres repositories now preserve mutation
+  idempotency:
+  - duplicate mutation submissions return the original audit/revision response;
+  - duplicate submissions do not increment revisions again;
+  - duplicate submissions do not enqueue duplicate compute jobs.
+- The production Postgres repository methods that were accidentally nested
+  under `_flow_raw_json_payload()` are restored onto `PostgresBusinessRepository`.
+  This closes a production-only class-shape defect for queue and report methods.
+- Added SQL migration
+  `business_api/sql/010_business_mutation_write_contract.sql` for existing
+  production databases:
+  - `client_mutation_id`
+  - `actor_session_id`
+  - `idempotency_key`
+  - a partial unique index for non-empty idempotency keys.
+
+Gate coverage:
+
+- `tests/test_business_api_contracts.py` verifies missing actor rejection,
+  idempotency-key mismatch rejection, duplicate-submit idempotency, production
+  Postgres repository method coverage and SQL migration coverage.
+- `tests/test_business_api_client.py` verifies the desktop mutation commit sends
+  `Idempotency-Key`, `X-CostFlow-Actor-Session-Id`, and matching body fields.
+- `scripts/phase9_release_sanity_gate.py` includes check 19:
+  `mutation_write_contract_ready`.
+
+Validation:
+
+- `python -m pytest tests\test_business_api_client.py
+  tests\test_business_api_contracts.py tests\test_phase9_release_sanity_gate.py
+  -q`: `70 passed`.
+- `python -m ruff check` on touched business API/client/gate/tests: passed.
+- `python scripts\phase9_release_sanity_gate.py --timestamp
+  20260708T_p0_8_mutation_contract_gate_after_format`: passed.
+
+Current residual risk:
+
+- P0-8 is not globally complete. `POST /source/import` still replaces a source
+  snapshot based on the current server revision and does not require the client
+  to supply the base revision it observed before upload. That remaining work is
+  required before daily source imports fully satisfy the first-principles
+  standard of preventing duplicate, stale or unaudited business writes.

@@ -111,6 +111,12 @@ class PostgresBusinessRepository:
         conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
         async with conn:
             async with conn.cursor() as cur:
+                existing = await self._mutation_by_idempotency_key(
+                    cur,
+                    str(body.idempotency_key or body.client_mutation_id or "").strip(),
+                )
+                if existing is not None:
+                    return await self._mutation_response_from_row(cur, existing)
                 for revision_key in sorted(expected_revisions):
                     await cur.execute(
                         """
@@ -160,6 +166,9 @@ class PostgresBusinessRepository:
                         diagnostics_id,
                         user_id,
                         entity_key,
+                        client_mutation_id,
+                        actor_session_id,
+                        idempotency_key,
                         operation,
                         entity_type,
                         entity_id,
@@ -169,7 +178,7 @@ class PostgresBusinessRepository:
                         payload,
                         impact
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         audit_id,
@@ -177,6 +186,9 @@ class PostgresBusinessRepository:
                         diagnostics_id,
                         user.user_id,
                         entity_key,
+                        str(body.client_mutation_id or "").strip(),
+                        str(body.actor_session_id or "").strip(),
+                        str(body.idempotency_key or body.client_mutation_id or "").strip(),
                         body.operation,
                         body.entity_type,
                         body.entity_id,
@@ -242,6 +254,70 @@ class PostgresBusinessRepository:
             diagnostics_id=diagnostics_id,
             impacted=impact,
             queued_jobs=queued_jobs,
+        )
+
+    async def _mutation_by_idempotency_key(self, cur, idempotency_key: str):
+        clean_key = str(idempotency_key or "").strip()
+        if not clean_key:
+            return None
+        await cur.execute(
+            """
+            select *
+            from business_mutations
+            where idempotency_key = %s
+            """,
+            (clean_key,),
+        )
+        return await cur.fetchone()
+
+    async def _mutation_response_from_row(self, cur, row) -> MutationCommitResponse:
+        audit_id = str(row["audit_id"] or "")
+        await cur.execute(
+            """
+            select
+                job_id,
+                audit_id,
+                operation_id,
+                diagnostics_id,
+                job_type,
+                cache_scopes,
+                project_ids,
+                source_key,
+                source_batch_id,
+                source_detail,
+                rows_imported,
+                rows_skipped,
+                status,
+                created_at
+            from business_compute_jobs
+            where audit_id = %s
+            order by created_at, job_id
+            """,
+            (audit_id,),
+        )
+        job_rows = await cur.fetchall()
+        return MutationCommitResponse(
+            revision=int(row["revision"] or 0),
+            audit_id=audit_id,
+            operation_id=str(row["operation_id"] or ""),
+            diagnostics_id=str(row["diagnostics_id"] or ""),
+            impacted=ImpactRule(**dict(row["impact"] or {})),
+            queued_jobs=[
+                QueuedJob(
+                    job_id=str(job["job_id"] or ""),
+                    job_type=str(job["job_type"] or ""),
+                    status=str(job["status"] or "queued"),  # type: ignore[arg-type]
+                    cache_scopes=[
+                        str(item) for item in (job["cache_scopes"] or []) if str(item).strip()
+                    ],
+                    project_ids=[
+                        str(item) for item in (job["project_ids"] or []) if str(item).strip()
+                    ],
+                    source_key=str(job["source_key"] or ""),
+                    source_batch_id=str(job["source_batch_id"] or ""),
+                )
+                for job in job_rows
+            ],
         )
 
     async def record_client_diagnostic(
@@ -717,40 +793,6 @@ class PostgresBusinessRepository:
             queued_jobs=queued_jobs,
         )
 
-
-def _flow_text(value: object) -> str:
-    return str(value or "").strip()
-
-
-def _flow_int(value: object) -> int | None:
-    if value in (None, ""):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _flow_float(value: object, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return float(default)
-
-
-def _flow_raw_json_payload(raw_json: object, fallback_row: dict[str, object]) -> dict[str, object]:
-    if isinstance(raw_json, dict):
-        return dict(raw_json)
-    if isinstance(raw_json, str) and raw_json.strip():
-        try:
-            data = json.loads(raw_json)
-        except json.JSONDecodeError:
-            return {"raw_text": raw_json}
-        if isinstance(data, dict):
-            return data
-        return {"raw_value": data}
-    return dict(fallback_row)
-
     async def queue_counts(self) -> QueueCounts:
         from psycopg import AsyncConnection
         from psycopg.rows import dict_row
@@ -1113,6 +1155,40 @@ def _flow_raw_json_payload(raw_json: object, fallback_row: dict[str, object]) ->
             offset=bounded_offset,
             has_more=len(rows) > bounded_limit,
         )
+
+
+def _flow_text(value: object) -> str:
+    return str(value or "").strip()
+
+
+def _flow_int(value: object) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _flow_float(value: object, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _flow_raw_json_payload(raw_json: object, fallback_row: dict[str, object]) -> dict[str, object]:
+    if isinstance(raw_json, dict):
+        return dict(raw_json)
+    if isinstance(raw_json, str) and raw_json.strip():
+        try:
+            data = json.loads(raw_json)
+        except json.JSONDecodeError:
+            return {"raw_text": raw_json}
+        if isinstance(data, dict):
+            return data
+        return {"raw_value": data}
+    return dict(fallback_row)
 
 
 def _compute_job_summary(row) -> ComputeJobSummary:

@@ -16,6 +16,11 @@ from .cloud import CloudClient, _cloud_tls_ca_pem
 
 SETTING_BUSINESS_API_URL = "cloud.business_api_url"
 DEFAULT_BUSINESS_API_URL = "https://124.223.205.189:8443/business-api"
+WRITE_CONTRACT_PATHS = {
+    "/mutations",
+    "/source/import",
+    "/reports/generate-snapshot",
+}
 
 Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, str]]
 
@@ -69,6 +74,7 @@ class BusinessApiClient:
         self._diagnostics_enabled = (
             transport is None if diagnostics_enabled is None else diagnostics_enabled
         )
+        self._actor_session_id = uuid.uuid4().hex
 
     def is_available(self) -> bool:
         return bool(self._base_url and self._token())
@@ -247,16 +253,30 @@ class BusinessApiClient:
         if params:
             query = urllib.parse.urlencode(params, doseq=True)
             url = f"{url}?{query}"
+        clean_payload = dict(payload) if isinstance(payload, dict) else payload
         headers = {
             "X-CostFlow-Client-Version": self._version_provider(),
             "X-CostFlow-Operation-Id": uuid.uuid4().hex,
             "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
             "Content-Type": "application/json",
         }
+        if (
+            path in WRITE_CONTRACT_PATHS
+            and method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+            and isinstance(clean_payload, dict)
+        ):
+            clean_payload.setdefault("actor_session_id", self._actor_session_id)
+            client_mutation_id = str(clean_payload.get("client_mutation_id") or "").strip()
+            if path == "/mutations" and client_mutation_id:
+                clean_payload.setdefault("idempotency_key", client_mutation_id)
+                headers["Idempotency-Key"] = client_mutation_id
+            headers["X-CostFlow-Actor-Session-Id"] = self._actor_session_id
         if auth_required and token:
             headers["Authorization"] = f"Bearer {token}"
         body = (
-            json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+            json.dumps(clean_payload, ensure_ascii=False).encode("utf-8")
+            if clean_payload is not None
+            else None
         )
         started = time.perf_counter()
         status = 0

@@ -204,6 +204,16 @@ uploads are kept in a short-term local JSONL queue. Admin users can query
 service keys, DSNs, PFX material and full local paths are redacted before
 upload.
 
+Phase 9A mutation-contract note: business API mutation commits now require an
+actor session and an idempotency key in addition to `base_revision`.
+`BusinessApiClient` sends `X-CostFlow-Actor-Session-Id` and `Idempotency-Key`
+for `/mutations`, and the API stores the cleaned actor/idempotency values before
+repository execution. In-memory, SQLite and Postgres repositories return the
+original audit/revision response for duplicate idempotency keys instead of
+incrementing revisions or enqueuing compute jobs again. Existing Postgres
+databases are upgraded by
+`business_api/sql/010_business_mutation_write_contract.sql`.
+
 ## 3. High-level architecture
 
 ```mermaid

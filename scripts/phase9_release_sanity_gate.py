@@ -979,6 +979,58 @@ def _check_sensitive_admin_operations_require_recent_mfa_static() -> GateCheck:
     )
 
 
+def _check_mutation_write_contract_static() -> GateCheck:
+    app = _read_text(ROOT / "business_api" / "app.py")
+    models = _read_text(ROOT / "business_api" / "models.py")
+    repository = _read_text(ROOT / "business_api" / "repository.py")
+    postgres = _read_text(ROOT / "business_api" / "postgres_repository.py")
+    sqlite = _read_text(ROOT / "business_api" / "sqlite_repository.py")
+    client = _read_text(ROOT / "costflow" / "services" / "business_api_client.py")
+    sql = _read_text(ROOT / "business_api" / "sql" / "010_business_mutation_write_contract.sql")
+    tests = _read_text(ROOT / "tests" / "test_business_api_contracts.py")
+    client_tests = _read_text(ROOT / "tests" / "test_business_api_client.py")
+    required = [
+        ("models.py", "actor_session_id", models),
+        ("models.py", "idempotency_key", models),
+        ("app.py", "def _apply_mutation_write_contract", app),
+        ("app.py", "Idempotency-Key", app),
+        ("app.py", "X-CostFlow-Actor-Session-Id", app),
+        ("repository.py", "_mutation_responses_by_idempotency_key", repository),
+        ("postgres_repository.py", "async def _mutation_by_idempotency_key", postgres),
+        ("postgres_repository.py", "async def queue_counts", postgres),
+        ("sqlite_repository.py", "def _mutation_by_idempotency_key", sqlite),
+        ("business_api_client.py", 'headers["Idempotency-Key"]', client),
+        ("business_api_client.py", "self._actor_session_id", client),
+        ("010_business_mutation_write_contract.sql", "idx_business_mutations_idempotency_key", sql),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_commit_mutation_is_idempotent_for_duplicate_submit",
+            tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_postgres_business_repository_implements_production_contract_methods",
+            tests,
+        ),
+        ("test_business_api_client.py", 'seen[1][2]["Idempotency-Key"]', client_tests),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            19,
+            "mutation_write_contract_ready",
+            "business mutation write contract is not fully enforced or covered",
+            expected="actor_session_id, Idempotency-Key, repository idempotency, Postgres methods, SQL migration, tests",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        19,
+        "mutation_write_contract_ready",
+        "business mutations require actor/idempotency contract and repositories preserve idempotent writes",
+        evidence="business_api/app.py; business_api/*repository.py; business_api/sql/010_business_mutation_write_contract.sql; tests/test_business_api_contracts.py",
+    )
+
+
 def build_gate_report(
     *,
     plan_dir: Path,
@@ -1010,6 +1062,7 @@ def build_gate_report(
         _check_cloud_diagnostics_ingestion_static(),
         _check_desktop_login_routes_through_business_api_static(),
         _check_sensitive_admin_operations_require_recent_mfa_static(),
+        _check_mutation_write_contract_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"

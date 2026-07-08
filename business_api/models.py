@@ -78,6 +78,8 @@ class MutationDryRunRequest(BaseModel):
     guard_revisions: dict[str, NonNegativeInt] = Field(default_factory=dict)
     payload: dict[str, Any] = Field(default_factory=dict)
     client_mutation_id: str = Field(min_length=1)
+    actor_session_id: str = ""
+    idempotency_key: str = ""
 
 
 class MutationDryRunResponse(BaseModel):

@@ -85,6 +85,7 @@ def _headers(version: str = "2.2.0") -> dict[str, str]:
         "X-CostFlow-Client-Version": version,
         "X-CostFlow-Operation-Id": "op-test",
         "X-CostFlow-Diagnostics-Id": "diag-test",
+        "X-CostFlow-Actor-Session-Id": "actor-session-test",
     }
 
 
@@ -94,6 +95,7 @@ def _admin_headers(version: str = "2.2.0") -> dict[str, str]:
         "X-CostFlow-Client-Version": version,
         "X-CostFlow-Operation-Id": "op-test",
         "X-CostFlow-Diagnostics-Id": "diag-test",
+        "X-CostFlow-Actor-Session-Id": "actor-session-admin",
     }
 
 
@@ -320,6 +322,75 @@ def test_business_api_commit_mutation_increments_revision_and_queues_jobs() -> N
     assert job.status_code == 200
     assert job.json()["job_id"] == job_id
     assert job.json()["operation_id"] == "op-test"
+
+
+def test_business_api_commit_mutation_requires_actor_session_id() -> None:
+    client = _client()
+    headers = dict(_admin_headers())
+    headers.pop("X-CostFlow-Actor-Session-Id")
+
+    response = client.post(
+        "/mutations",
+        headers=headers,
+        json={
+            "operation": "upsert",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"field_key": "project_info_project_name", "new_value": "Alpha"},
+            "client_mutation_id": "client-missing-actor",
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "actor_session_id_required"
+
+
+def test_business_api_commit_mutation_rejects_mismatched_idempotency_key() -> None:
+    client = _client()
+    headers = _admin_headers() | {"Idempotency-Key": "different-key"}
+
+    response = client.post(
+        "/mutations",
+        headers=headers,
+        json={
+            "operation": "upsert",
+            "entity_type": "project_master",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"field_key": "project_info_project_name", "new_value": "Alpha"},
+            "client_mutation_id": "client-idempotency-key",
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "idempotency_key_mismatch"
+
+
+def test_business_api_commit_mutation_is_idempotent_for_duplicate_submit() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    client = TestClient(app)
+    payload = {
+        "operation": "upsert",
+        "entity_type": "project_master",
+        "entity_id": "project-1",
+        "base_revision": 0,
+        "payload": {"field_key": "project_info_project_name", "new_value": "Alpha"},
+        "client_mutation_id": "client-idempotent-1",
+    }
+    headers = _admin_headers() | {"Idempotency-Key": "client-idempotent-1"}
+
+    first = client.post("/mutations", headers=headers, json=payload)
+    second = client.post("/mutations", headers=headers, json=payload)
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert second.json()["audit_id"] == first.json()["audit_id"]
+    assert second.json()["revision"] == first.json()["revision"] == 1
+    assert len(repo.mutations) == 1
+    assert repo.mutations[0].actor_session_id == "actor-session-admin"
+    assert repo.mutations[0].idempotency_key == "client-idempotent-1"
 
 
 def test_business_api_job_detail_returns_404_for_unknown_job() -> None:
@@ -2335,6 +2406,22 @@ def test_business_api_repository_selection_respects_config(tmp_path) -> None:
     assert postgres_app.state.repository.__class__.__name__ == "PostgresBusinessRepository"
 
 
+def test_postgres_business_repository_implements_production_contract_methods() -> None:
+    from business_api.postgres_repository import PostgresBusinessRepository
+
+    for name in (
+        "commit_mutation",
+        "import_source",
+        "queue_counts",
+        "get_compute_job",
+        "list_compute_jobs",
+        "create_report_snapshot",
+        "get_report_snapshot",
+        "list_report_snapshots",
+    ):
+        assert callable(getattr(PostgresBusinessRepository, name, None)), name
+
+
 def test_business_api_source_import_requires_admin_access() -> None:
     client = _client()
 
@@ -2617,6 +2704,9 @@ def test_business_api_phase1_sql_declares_required_tables() -> None:
     ):
         assert f"create table if not exists {table}" in sql
     assert "project_ids jsonb not null default '[]'::jsonb" in sql
+    assert "client_mutation_id text not null default ''" in sql
+    assert "actor_session_id text not null default ''" in sql
+    assert "idempotency_key text not null default ''" in sql
 
     sql_report = Path("business_api/sql/002_report_snapshots.sql").read_text(encoding="utf-8")
     assert "create table if not exists business_report_snapshots" in sql_report
@@ -2643,3 +2733,9 @@ def test_business_api_phase1_sql_declares_required_tables() -> None:
     )
     assert "create table if not exists source_import_batches" in sql_source_rows
     assert "create table if not exists source_transactions" in sql_source_rows
+    sql_write_contract = Path(
+        "business_api/sql/010_business_mutation_write_contract.sql"
+    ).read_text(encoding="utf-8")
+    assert "add column if not exists client_mutation_id" in sql_write_contract
+    assert "add column if not exists actor_session_id" in sql_write_contract
+    assert "idx_business_mutations_idempotency_key" in sql_write_contract

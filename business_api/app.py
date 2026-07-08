@@ -123,6 +123,50 @@ def _require_admin_access(user: UserContext, *, feature: str) -> None:
     )
 
 
+def _apply_mutation_write_contract(
+    body: MutationDryRunRequest,
+    *,
+    idempotency_key: str,
+    actor_session_id: str,
+) -> None:
+    body_actor_session_id = str(body.actor_session_id or "").strip()
+    header_actor_session_id = str(actor_session_id or "").strip()
+    clean_actor_session_id = body_actor_session_id or header_actor_session_id
+    if not clean_actor_session_id:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "actor_session_id_required",
+                "message": "actor_session_id is required for business mutations",
+            },
+        )
+    body_idempotency_key = str(body.idempotency_key or body.client_mutation_id or "").strip()
+    header_idempotency_key = str(idempotency_key or "").strip()
+    clean_idempotency_key = header_idempotency_key or body_idempotency_key
+    if not clean_idempotency_key:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "idempotency_key_required",
+                "message": "Idempotency-Key is required for business mutations",
+            },
+        )
+    if (
+        header_idempotency_key
+        and body_idempotency_key
+        and header_idempotency_key != body_idempotency_key
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "idempotency_key_mismatch",
+                "message": "Idempotency-Key must match client_mutation_id",
+            },
+        )
+    body.actor_session_id = clean_actor_session_id
+    body.idempotency_key = clean_idempotency_key
+
+
 async def _record_auth_diagnostic(
     request: Request,
     *,
@@ -476,8 +520,15 @@ def create_app(
     async def commit_mutation(
         body: MutationDryRunRequest,
         request: Request,
+        idempotency_key: str = Header(default="", alias="Idempotency-Key"),
+        actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> MutationCommitResponse:
+        _apply_mutation_write_contract(
+            body,
+            idempotency_key=idempotency_key,
+            actor_session_id=actor_session_id,
+        )
         active_graph: ImpactGraph = app.state.impact_graph
         repository: BusinessRepository = app.state.repository
         impacted = active_graph.resolve(body.operation, body.entity_type)
