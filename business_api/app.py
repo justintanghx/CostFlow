@@ -39,6 +39,7 @@ from .models import (
     UserContext,
     VersionInfo,
 )
+from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission, mutation_action
 from .read_models import (
     ReadModelProvider,
     ReadModelUnavailable,
@@ -121,6 +122,30 @@ def _require_admin_access(user: UserContext, *, feature: str) -> None:
         detail={
             "code": "admin_access_required",
             "message": f"{feature} currently requires admin access",
+        },
+    )
+
+
+async def _require_business_permission(
+    repository: BusinessRepository,
+    user: UserContext,
+    *,
+    action: str,
+    project_ids: list[str],
+) -> None:
+    decision = await check_business_permission(
+        repository,
+        user,
+        action=action,
+        project_ids=project_ids,
+    )
+    if decision.allowed:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail={
+            "code": "business_permission_denied",
+            "message": decision.reason,
         },
     )
 
@@ -604,7 +629,15 @@ def create_app(
         request: Request,
         user: UserContext = Depends(_require_user),
     ) -> MutationDryRunResponse:
-        _require_project_access(list(_job_project_ids(body)), user)
+        project_ids = list(_job_project_ids(body))
+        _require_project_access(project_ids, user)
+        repository: BusinessRepository = app.state.repository
+        await _require_business_permission(
+            repository,
+            user,
+            action=mutation_action(body.operation, body.entity_type),
+            project_ids=project_ids,
+        )
         active_graph: ImpactGraph = app.state.impact_graph
         impacted = active_graph.resolve(body.operation, body.entity_type)
         operation_id, diagnostics_id = _ids(request)
@@ -630,9 +663,16 @@ def create_app(
             idempotency_key=idempotency_key,
             actor_session_id=actor_session_id,
         )
-        _require_project_access(list(_job_project_ids(body)), user)
+        project_ids = list(_job_project_ids(body))
+        _require_project_access(project_ids, user)
         active_graph: ImpactGraph = app.state.impact_graph
         repository: BusinessRepository = app.state.repository
+        await _require_business_permission(
+            repository,
+            user,
+            action=mutation_action(body.operation, body.entity_type),
+            project_ids=project_ids,
+        )
         impacted = active_graph.resolve(body.operation, body.entity_type)
         operation_id, diagnostics_id = _ids(request)
         try:
@@ -913,7 +953,13 @@ def create_app(
         source_key: str,
         user: UserContext = Depends(_require_user),
     ) -> SourceRevisionResponse:
-        _require_admin_access(user, feature="source revision")
+        repository: BusinessRepository = app.state.repository
+        await _require_business_permission(
+            repository,
+            user,
+            action=ACTION_IMPORT_SOURCE_DATA,
+            project_ids=[],
+        )
         clean_source_kind = str(source_kind or "").strip()
         if clean_source_kind not in {"external_costs", "source_rows"}:
             raise HTTPException(
@@ -932,7 +978,6 @@ def create_app(
                     "message": "source_key is required",
                 },
             )
-        repository: BusinessRepository = app.state.repository
         revision = await repository.source_revision(
             source_kind=clean_source_kind,
             source_key=clean_source_key,
@@ -951,9 +996,14 @@ def create_app(
         actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> SourceImportResponse:
-        _require_admin_access(user, feature="source import")
         active_graph: ImpactGraph = app.state.impact_graph
         repository: BusinessRepository = app.state.repository
+        await _require_business_permission(
+            repository,
+            user,
+            action=ACTION_IMPORT_SOURCE_DATA,
+            project_ids=[],
+        )
         impacted = active_graph.resolve("import", body.source_kind)
         operation_id, diagnostics_id = _ids(request)
         _apply_source_import_write_contract(

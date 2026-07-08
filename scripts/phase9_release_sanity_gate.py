@@ -991,7 +991,8 @@ def _check_security_baseline_closure_static() -> GateCheck:
         ("business_api/app.py", "@app.exception_handler(Exception)", app),
         ("business_api/app.py", 'code="internal_error"', app),
         ("business_api/app.py", "message=\"internal server error\"", app),
-        ("business_api/app.py", "_require_project_access(list(_job_project_ids(body)), user)", app),
+        ("business_api/app.py", "project_ids = list(_job_project_ids(body))", app),
+        ("business_api/app.py", "_require_project_access(project_ids, user)", app),
         ("business_api/config.py", "audit_retention_days: int = 3650", config),
         ("business_api/config.py", "enable_docs: bool = False", config),
         ("business_api/config.py", "login_failure_limit: int = 5", config),
@@ -1059,6 +1060,82 @@ def _check_security_baseline_closure_static() -> GateCheck:
         "phase9s_security_baseline_closure",
         "Phase 9S release-blocking security baseline has code-level gates and regression coverage",
         evidence="business_api/app.py; business_api/config.py; business_api/security.py; tests/test_login_gate.py; tests/test_business_api_contracts.py; tests/test_admin_service_security.py",
+    )
+
+
+def _check_server_side_permission_model_static() -> GateCheck:
+    permissions = _read_text(ROOT / "business_api" / "permissions.py")
+    app = _read_text(ROOT / "business_api" / "app.py")
+    repository = _read_text(ROOT / "business_api" / "repository.py")
+    sqlite = _read_text(ROOT / "business_api" / "sqlite_repository.py")
+    postgres = _read_text(ROOT / "business_api" / "postgres_repository.py")
+    tests = _read_text(ROOT / "tests" / "test_business_api_contracts.py")
+    required = [
+        ("permissions.py", "ACTION_EDIT_SCOPE", permissions),
+        ("permissions.py", "ACTION_IMPORT_SOURCE_DATA", permissions),
+        ("permissions.py", "async def check_business_permission", permissions),
+        ("permissions.py", "def mutation_action", permissions),
+        ("permissions.py", "SCOPED_EDIT_ACTIONS", permissions),
+        ("permissions.py", "IMPORT_ACTIONS", permissions),
+        ("permissions.py", "project_cost_owner", permissions),
+        ("permissions.py", 'row.scope_type == "cost_owner"', permissions),
+        ("app.py", "async def _require_business_permission", app),
+        ("app.py", "mutation_action(body.operation, body.entity_type)", app),
+        ("app.py", "ACTION_IMPORT_SOURCE_DATA", app),
+        ("repository.py", "async def permission_rules", repository),
+        ("repository.py", "async def project_type", repository),
+        ("repository.py", "async def project_cost_owner", repository),
+        ("sqlite_repository.py", "async def permission_rules", sqlite),
+        ("sqlite_repository.py", "async def project_type", sqlite),
+        ("sqlite_repository.py", "async def project_cost_owner", sqlite),
+        ("postgres_repository.py", "async def permission_rules", postgres),
+        ("postgres_repository.py", "async def project_type", postgres),
+        ("postgres_repository.py", "async def project_cost_owner", postgres),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_commit_mutation_respects_editor_edit_scope",
+            tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_commit_mutation_respects_project_type_edit_scope_allow",
+            tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_commit_mutation_respects_cost_owner_edit_scope_allow",
+            tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_permission_model_denies_editor_management_actions",
+            tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_source_import_respects_import_deny_rule",
+            tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_source_import_allows_editor_by_default",
+            tests,
+        ),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            21,
+            "server_side_permission_model_ready",
+            "server-side permission model is not fully enforced or covered",
+            expected="roles, edit_scope, project_type scope, import deny, repository rules and API route gates",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        21,
+        "server_side_permission_model_ready",
+        "business API enforces role/edit_scope/import-deny permission semantics server-side",
+        evidence="business_api/permissions.py; business_api/app.py; business_api/*repository.py; tests/test_business_api_contracts.py",
     )
 
 
@@ -1184,6 +1261,7 @@ def build_gate_report(
         _check_sensitive_admin_operations_require_recent_mfa_static(),
         _check_mutation_write_contract_static(),
         _check_security_baseline_closure_static(),
+        _check_server_side_permission_model_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"

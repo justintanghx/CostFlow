@@ -33,6 +33,7 @@ from .models import (
     SourceMetaRecord,
     UserContext,
 )
+from .permissions import PermissionRule
 from .repository import (
     ComputeJobNotFound,
     ReportSnapshotNotFound,
@@ -931,6 +932,77 @@ class PostgresBusinessRepository:
                 )
                 row = await cur.fetchone()
         return int(row["revision"]) if row else 0
+
+    async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select action, effect, coalesce(scope_type, 'global') as scope_type,
+                           coalesce(scope_value, '') as scope_value
+                    from cloud_permission_rules
+                    where org_id = 'local'
+                      and subject_type = 'user'
+                      and subject_id = %s
+                      and action = %s
+                      and coalesce(is_deleted, 0) = 0
+                    """,
+                    (str(user_id or "").strip(), str(action or "").strip()),
+                )
+                rows = await cur.fetchall()
+        return [
+            PermissionRule(
+                action=str(row["action"] or ""),
+                effect=str(row["effect"] or "allow"),
+                scope_type=str(row["scope_type"] or "global"),
+                scope_value=str(row["scope_value"] or ""),
+            )
+            for row in rows
+        ]
+
+    async def project_type(self, *, project_id: str) -> str:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select project_type
+                    from cloud_project_profile
+                    where org_id = 'local'
+                      and project_id = %s
+                      and coalesce(is_deleted, 0) = 0
+                    """,
+                    (str(project_id or "").strip(),),
+                )
+                row = await cur.fetchone()
+        return str(row["project_type"] or "") if row else ""
+
+    async def project_cost_owner(self, *, project_id: str) -> str:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select cost_owner
+                    from cloud_project_profile
+                    where org_id = 'local'
+                      and project_id = %s
+                      and coalesce(is_deleted, 0) = 0
+                    """,
+                    (str(project_id or "").strip(),),
+                )
+                row = await cur.fetchone()
+        return str(row["cost_owner"] or "") if row else ""
 
     async def queue_counts(self) -> QueueCounts:
         from psycopg import AsyncConnection

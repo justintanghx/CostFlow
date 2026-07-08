@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from business_api import create_app
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
+from business_api.permissions import PermissionRule, check_business_permission
 from business_api.repository import InMemoryBusinessRepository
 from business_api.security import LoginLockoutStore
 from costflow.db import MasterDataMirrorDAO, open_db
@@ -446,6 +448,116 @@ def test_business_api_commit_mutation_rejects_forbidden_project_idor() -> None:
 
     assert response.status_code == 403
     assert response.json()["code"] == "project_access_denied"
+
+
+def test_business_api_commit_mutation_respects_editor_edit_scope() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    repo.user_permission_rules[("user-1", "edit_scope")] = [
+        PermissionRule(
+            action="edit_scope", effect="allow", scope_type="project", scope_value="project-2"
+        )
+    ]
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"latest_progress": "should not write"},
+            "client_mutation_id": "client-edit-scope-denied",
+        },
+    )
+
+    assert response.status_code == 403
+    body = response.json()
+    assert body["code"] == "business_permission_denied"
+    assert "outside" in body["message"]
+
+
+def test_business_api_commit_mutation_respects_project_type_edit_scope_allow() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    repo.user_permission_rules[("user-1", "edit_scope")] = [
+        PermissionRule(
+            action="edit_scope", effect="allow", scope_type="project_type", scope_value="Spec"
+        )
+    ]
+    repo.project_types["project-1"] = "Spec"
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"latest_progress": "allowed by type"},
+            "client_mutation_id": "client-edit-scope-type-allow",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+
+def test_business_api_commit_mutation_respects_cost_owner_edit_scope_allow() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    repo.user_permission_rules[("user-1", "edit_scope")] = [
+        PermissionRule(
+            action="edit_scope",
+            effect="allow",
+            scope_type="cost_owner",
+            scope_value="Owner A",
+        )
+    ]
+    repo.project_cost_owners["project-1"] = "Owner A"
+    client = TestClient(app)
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"latest_progress": "allowed by owner"},
+            "client_mutation_id": "client-edit-scope-owner-allow",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+
+def test_business_api_permission_model_denies_editor_management_actions() -> None:
+    repo = InMemoryBusinessRepository()
+    user = UserContext(
+        user_id="user-1",
+        role="editor",
+        display_name="Tester",
+        project_ids=["project-1"],
+    )
+
+    decision = asyncio.run(
+        check_business_permission(
+            repo,
+            user,
+            action="manage_users",
+            project_ids=[],
+        )
+    )
+
+    assert decision.allowed is False
+    assert "management actions" in decision.reason
 
 
 def test_business_api_commit_mutation_is_idempotent_for_duplicate_submit() -> None:
@@ -2496,6 +2608,9 @@ def test_postgres_business_repository_implements_production_contract_methods() -
     for name in (
         "commit_mutation",
         "import_source",
+        "permission_rules",
+        "project_type",
+        "project_cost_owner",
         "queue_counts",
         "get_compute_job",
         "list_compute_jobs",
@@ -2506,8 +2621,9 @@ def test_postgres_business_repository_implements_production_contract_methods() -
         assert callable(getattr(PostgresBusinessRepository, name, None)), name
 
 
-def test_business_api_source_import_requires_admin_access() -> None:
-    client = _client()
+def test_business_api_source_import_allows_editor_by_default() -> None:
+    app = _app()
+    client = TestClient(app)
 
     response = client.post(
         "/source/import",
@@ -2525,8 +2641,36 @@ def test_business_api_source_import_requires_admin_access() -> None:
         },
     )
 
+    assert response.status_code == 200
+    assert response.json()["revision"] == 1
+
+
+def test_business_api_source_import_respects_import_deny_rule() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    repo.user_permission_rules[("user-1", "import_source_data")] = [
+        PermissionRule(action="import_source_data", effect="deny")
+    ]
+    client = TestClient(app)
+
+    response = client.post(
+        "/source/import",
+        headers=_headers(),
+        json={
+            "source_kind": "external_costs",
+            "source_key": "scope.dynamic_cost",
+            "base_revision": 0,
+            "client_import_id": "deny-rule-import-1",
+            "source_detail": "dynamic.xlsx",
+            "source_columns": ["Cost Code"],
+            "matched_columns": {"cost_code": "Cost Code"},
+            "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
+            "rows_skipped": 0,
+        },
+    )
+
     assert response.status_code == 403
-    assert response.json()["code"] == "admin_access_required"
+    assert response.json()["code"] == "business_permission_denied"
 
 
 def test_business_api_source_import_requires_fresh_revision_and_is_idempotent() -> None:

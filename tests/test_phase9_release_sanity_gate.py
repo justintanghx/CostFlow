@@ -113,6 +113,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[18].status == "pass"
     assert by_id[19].status == "pass"
     assert by_id[20].status == "pass"
+    assert by_id[21].status == "pass"
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -242,3 +243,15 @@ def test_release_sanity_gate_fails_when_phase9s_security_baseline_is_missing(
     assert check.status == "fail"
     assert "Phase 9S security baseline" in check.detail
     assert "test_business_api_login_lockout_escalates_repeated_failures" in check.observed
+
+
+def test_release_sanity_gate_fails_when_server_side_permission_model_is_missing(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(mod, "_read_text", lambda path: "")
+
+    check = mod._check_server_side_permission_model_static()
+
+    assert check.status == "fail"
+    assert "server-side permission model" in check.detail
+    assert "test_business_api_source_import_respects_import_deny_rule" in check.observed

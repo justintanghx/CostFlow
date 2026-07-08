@@ -32,6 +32,7 @@ from .models import (
     SourceMetaRecord,
     UserContext,
 )
+from .permissions import PermissionRule
 
 
 class RevisionConflict(Exception):
@@ -128,6 +129,15 @@ class BusinessRepository(Protocol):
 
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
         """Return the current authoritative revision for one source scope."""
+
+    async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
+        """Return active user permission rules for one business action."""
+
+    async def project_type(self, *, project_id: str) -> str:
+        """Return the project type for a project id, or an empty string."""
+
+    async def project_cost_owner(self, *, project_id: str) -> str:
+        """Return the cost owner for a project id, or an empty string."""
 
     async def queue_counts(self) -> QueueCounts:
         """Return compute queue counts by status."""
@@ -493,6 +503,9 @@ class InMemoryBusinessRepository:
         self._mutation_responses_by_idempotency_key: dict[str, MutationCommitResponse] = {}
         self._source_import_responses_by_idempotency_key: dict[str, SourceImportResponse] = {}
         self._report_responses_by_idempotency_key: dict[str, ReportSnapshotResponse] = {}
+        self.user_permission_rules: dict[tuple[str, str], list[PermissionRule]] = {}
+        self.project_types: dict[str, str] = {}
+        self.project_cost_owners: dict[str, str] = {}
 
     async def commit_mutation(
         self,
@@ -774,6 +787,15 @@ class InMemoryBusinessRepository:
         entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
         async with self._lock:
             return int(self.revisions.get(entity_key, 0))
+
+    async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
+        return list(self.user_permission_rules.get((str(user_id), str(action)), ()))
+
+    async def project_type(self, *, project_id: str) -> str:
+        return str(self.project_types.get(str(project_id), ""))
+
+    async def project_cost_owner(self, *, project_id: str) -> str:
+        return str(self.project_cost_owners.get(str(project_id), ""))
 
     async def queue_counts(self) -> QueueCounts:
         counts = QueueCounts()

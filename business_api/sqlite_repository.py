@@ -54,6 +54,7 @@ from .models import (
     SourceMetaRecord,
     UserContext,
 )
+from .permissions import PermissionRule
 from .repository import (
     ComputeJobNotFound,
     MutationRejected,
@@ -358,6 +359,48 @@ class SQLiteBusinessRepository:
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
         entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
         return self._revision(entity_key)
+
+    async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
+        rows = self.db.fetchall(
+            """
+            SELECT action, effect, scope_type, scope_value
+            FROM cloud_permission_rules
+            WHERE org_id=? AND subject_type='user' AND subject_id=? AND action=?
+              AND COALESCE(is_deleted,0)=0
+            """,
+            (self.org_id, str(user_id or "").strip(), str(action or "").strip()),
+        )
+        return [
+            PermissionRule(
+                action=str(row["action"] or ""),
+                effect=str(row["effect"] or "allow"),
+                scope_type=str(row["scope_type"] or "global"),
+                scope_value=str(row["scope_value"] or ""),
+            )
+            for row in rows
+        ]
+
+    async def project_type(self, *, project_id: str) -> str:
+        row = self.db.fetchone(
+            """
+            SELECT project_type
+            FROM cloud_project_profile
+            WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0
+            """,
+            (self.org_id, str(project_id or "").strip()),
+        )
+        return str(row["project_type"] or "") if row else ""
+
+    async def project_cost_owner(self, *, project_id: str) -> str:
+        row = self.db.fetchone(
+            """
+            SELECT cost_owner
+            FROM cloud_project_profile
+            WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0
+            """,
+            (self.org_id, str(project_id or "").strip()),
+        )
+        return str(row["cost_owner"] or "") if row else ""
 
     async def queue_counts(self) -> QueueCounts:
         counts = QueueCounts()

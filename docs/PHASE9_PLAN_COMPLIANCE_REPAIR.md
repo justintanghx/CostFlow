@@ -128,8 +128,7 @@ Current residual risk:
 
 Continue in this order:
 
-1. P0-9/P0-10: complete server-side permission enforcement and cloud job
-   execution for long-running business work.
+1. P0-10: complete cloud job execution for long-running business work.
 
 P0-8 is now complete for current Business API business-write endpoints:
 `/mutations`, `/source/import`, and `/reports/generate-snapshot`.
@@ -140,6 +139,12 @@ sensitive admin step-up, business mutation IDOR rejection, report project
 access rejection, production docs closure, uniform redacted unhandled errors
 and audit-retention configuration are covered by implementation, regression
 tests and release sanity gate check 20.
+
+P0-9 is now complete for the current Business API server-side permission model
+enforcement points: mutation dry-run/commit and source revision/import enforce
+role, `edit_scope`, project, project type, cost owner, `import_*` deny, and
+management-default-deny semantics server-side. Release sanity gate check 21
+tracks this as a separate blocker.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1
 acceptance/documentation/backup-quality gates are either passed or explicitly
@@ -336,9 +341,85 @@ Current residual risk:
 
 - This is code-level automated security baseline closure. It is not a live
   penetration test or proof that every future endpoint is correctly scoped.
-  P0-9 remains responsible for completing the full server-side fine-grained
-  permission model, and P0-10 remains responsible for moving long-running
-  business work to cloud jobs.
+  P0-10 remains responsible for moving long-running business work to cloud
+  jobs.
+
+## P0-9 Server-Side Permission Model
+
+Status: complete for the current Business API business-write enforcement
+points. This closes the code-level gap where desktop UI constraints could be
+bypassed by calling the API directly. It does not by itself prove the currently
+deployed production container has been rebuilt/reloaded with this commit.
+
+Implementation completed:
+
+- Added `business_api.permissions`, a server-side permission evaluator that
+  mirrors the existing `PermissionService` role matrix for the cloud API:
+  - `super_admin` has all permissions;
+  - `admin` has operational business/import/report permissions, while
+    super-admin-only management actions stay denied;
+  - `editor` and `special_editor` default to import/report permission and
+    scoped edit permission;
+  - `guest` remains read-only;
+  - management actions are denied by default for non-admin roles.
+- The evaluator enforces per-user `cloud_permission_rules`:
+  - explicit `deny` wins over role defaults;
+  - explicit `allow` can elevate only actions in the approved overridable
+    business-action set;
+  - `edit_scope` allow rules can scope edits by project, project type, or cost
+    owner;
+  - `import_*` actions, including `import_source_data`, can be individually
+    denied.
+- In-memory, SQLite bridge and Postgres production repositories now implement
+  `permission_rules()`, `project_type()`, and `project_cost_owner()` so the API
+  evaluates permissions from the authoritative data store rather than from
+  desktop UI state.
+- `POST /mutations/validate` and `POST /mutations` now enforce both layers:
+  project-access IDOR checks first, then fine-grained business permission
+  checks.
+- `GET /source/revisions` and `POST /source/import` now use the
+  `import_source_data` permission instead of requiring blanket admin access,
+  matching the existing plan that project users can import when not explicitly
+  denied.
+- Release sanity gate check 21,
+  `server_side_permission_model_ready`, verifies that the server-side
+  permission evaluator, repository rule lookups, API route gates, and regression
+  tests are present.
+
+Gate coverage:
+
+- `tests/test_business_api_contracts.py` verifies:
+  - direct mutation IDOR is rejected before repository execution;
+  - editor `edit_scope` project allow-list denies out-of-scope writes;
+  - project-type `edit_scope` allow-list permits matching projects;
+  - cost-owner `edit_scope` allow-list permits matching projects;
+  - editor management actions are denied by the server-side permission model;
+  - source import is allowed for an editor by default;
+  - source import is denied when an `import_source_data` deny rule exists.
+- `tests/test_phase9_release_sanity_gate.py` verifies release sanity gate check
+  21 fails closed when this server-side permission model wiring is missing.
+
+Validation:
+
+- `python -m pytest tests\test_business_api_contracts.py
+  tests\test_phase9_release_sanity_gate.py -q`: `66 passed`.
+- `python -m ruff check business_api\permissions.py business_api\app.py
+  business_api\repository.py business_api\sqlite_repository.py
+  business_api\postgres_repository.py tests\test_business_api_contracts.py
+  scripts\phase9_release_sanity_gate.py
+  tests\test_phase9_release_sanity_gate.py`: passed.
+- `python -m py_compile business_api\permissions.py business_api\app.py
+  business_api\repository.py business_api\sqlite_repository.py
+  business_api\postgres_repository.py scripts\phase9_release_sanity_gate.py`:
+  passed.
+
+Current residual risk:
+
+- This is a code-level permission closure for the current Business API write
+  and import surfaces. It still requires production rebuild/reload and smoke
+  evidence before claiming the live server is enforcing the new checks.
+- Future endpoints must call `_require_business_permission()` or an equivalent
+  server-side authorization guard before becoming release eligible.
 
 ## P0-8 Mutation And Source Import Write Contract
 
