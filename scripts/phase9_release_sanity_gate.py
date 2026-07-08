@@ -26,6 +26,7 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+from phase9_release_reproducibility import collect_reproducibility_evidence  # noqa: E402
 
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 
@@ -266,6 +267,34 @@ def _check_login_has_no_registration_entry() -> GateCheck:
         "client_login_no_registration_entry",
         "client login code has no registration/account request UI wiring",
         evidence=str(path),
+    )
+
+
+def _check_release_baseline_reproducible(artifact_dir: Path) -> GateCheck:
+    try:
+        payload = collect_reproducibility_evidence(artifact_dir)
+    except Exception as exc:  # noqa: BLE001 - release gate must fail closed on evidence errors.
+        return _fail(
+            0,
+            "release_baseline_reproducible",
+            f"release reproducibility evidence could not be evaluated: {exc}",
+            expected="clean Git commit, release tag, provenance artifact and official package hash match",
+        )
+    if payload.get("ready") is True:
+        provenance = payload.get("provenance") or {}
+        return _pass(
+            0,
+            "release_baseline_reproducible",
+            "official release package is tied to a clean Git commit, tag and matching package hash",
+            evidence=str(provenance.get("path") or ""),
+        )
+    return _fail(
+        0,
+        "release_baseline_reproducible",
+        "official release package is not reproducibly tied to the current Git baseline",
+        expected="clean Git commit, release tag, provenance artifact and official package hash match",
+        observed=", ".join(payload.get("blocking_failures") or []),
+        evidence=str((payload.get("provenance") or {}).get("path") or ""),
     )
 
 
@@ -1702,6 +1731,7 @@ def build_gate_report(
     business_base = _business_api_base(values, business_base_url)
     admin_base = _admin_api_base(values, admin_base_url)
     checks = [
+        _check_release_baseline_reproducible(artifact_dir),
         _check_login_has_no_registration_entry(),
         _check_public_account_requests_default_closed(admin_base, ssl_context),
         _check_business_api_mode_static(),

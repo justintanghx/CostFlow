@@ -10,32 +10,42 @@ cutover packet remains `packet_ready=false` and `acceptance_ready=false`
 because the clean VM / Windows Sandbox / Hyper-V evidence is an explicit
 user-approved waiver, not a pass.
 
-The P0-1 reproducible source baseline is:
+The latest plan-compliance repair source baseline is:
 
 ```text
-84c521a2 Capture Phase 9 cloud cutover source baseline
+c488d972 Remove legacy recompute pause path
 ```
 
-That commit captures the Phase 9 cloud cutover source baseline after volatile
-planning artifacts and binary release outputs were excluded from Git.
+The official promoted 2.2.0 package was verified by hash, but it has not yet
+been proven to be rebuilt from this latest clean Git commit and release tag.
+Therefore Phase 9A must not be called a fully reproducible release baseline.
 
 ## P0-1 Reproducible Release Baseline
 
-Status: complete for the source-baseline portion.
+Status: incomplete for the promoted package.
 
-Evidence:
+Current evidence:
 
-- Git commit: `84c521a2 Capture Phase 9 cloud cutover source baseline`
-- Tag: `phase9a-cloud-cutover-source-baseline-20260708`
+- Current source commit: `c488d972 Remove legacy recompute pause path`
 - Ignored local evidence/release artifacts: `.planning/`, release output
   folders, caches, logs, and binary build outputs.
-- Verification performed before the baseline commit:
-  - `python scripts/gen_docs.py --check`
-  - Phase 9 targeted pytest suites: `117 passed`
-  - `tests/test_login_gate.py`: test assertions passed, but the Windows process
-    exited with a native teardown access-violation code after reporting
-    `38 passed`; keep this as residual test-infrastructure risk rather than a
-    product assertion failure.
+- Official package verification still proves only the promoted package hash,
+  not that the package was rebuilt from the current commit.
+
+Required completion evidence:
+
+- A clean Git commit and release tag used as the build source.
+- A `phase9_release_provenance_*.json` artifact recording source commit, tag,
+  package name, package SHA256, and clean worktree status at build time.
+- A rerun of `scripts/phase9_release_reproducibility.py` showing `ready=true`.
+- A release sanity gate run where `release_baseline_reproducible` passes.
+
+Gate coverage:
+
+- `scripts/phase9_release_reproducibility.py` performs the fail-closed
+  provenance/hash/tag check.
+- `scripts/phase9_release_sanity_gate.py` includes check 0:
+  `release_baseline_reproducible`.
 
 ## P0-2 Legacy Account Forced Password Change
 
@@ -76,8 +86,9 @@ Gate coverage:
 
 - `scripts/phase9_release_sanity_gate.py` now includes check 13:
   `legacy_accounts_force_password_change_verified`.
-- Latest release sanity gate after this change: `ready=true`, 13 checks.
-- Check 12 remains `waiver` for clean-machine acceptance.
+- Later plan-compliance gate runs reopened additional P0/P1 blockers; this
+  item remains complete, but the overall release sanity gate is currently not
+  ready.
 - Check 13 is `pass` for legacy-account forced password-change coverage.
 
 Latest post-update packet:
@@ -517,6 +528,10 @@ Status: improved; still not a final release pass.
 
 Implementation completed:
 
+- Release sanity gate check 0 now encodes P0-1 release-baseline
+  reproducibility: official package hash evidence is insufficient unless a
+  release provenance artifact ties the package to the current clean Git commit
+  and release tag.
 - Release sanity gate check 22 now encodes the P0-10 first-principles boundary:
   current Business API queued-job lifecycle is not enough to prove full cloud
   job cutover.
@@ -529,14 +544,15 @@ Implementation completed:
 
 Validation:
 
-- `python -m pytest tests\test_phase9_release_sanity_gate.py -q`: `11 passed`.
+- `python -m pytest tests\test_phase9_release_sanity_gate.py -q`: targeted
+  gate tests pass in the latest repair slice.
 - `python -m ruff check scripts\phase9_release_sanity_gate.py tests\test_phase9_release_sanity_gate.py`: passed.
 - `python -m py_compile scripts\phase9_release_sanity_gate.py`: passed.
 - `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_p0_10_scope_truth_gate`:
   exited non-zero by design and wrote the current blocking report.
-- `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_p1_evidence_gate`:
-  exited non-zero by design with 28 checks and explicit blockers for P1-11,
-  P0-10, P1-12, P1-13, P1-14, P1-17 and P1-18.
+- `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_after_p0_4_pause_path_removed`:
+  exited non-zero by design with explicit blockers for P0-1, P1-11, P0-10,
+  P1-12, P1-13 and P1-14.
 
 Current residual risk:
 

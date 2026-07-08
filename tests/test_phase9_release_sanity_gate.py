@@ -150,6 +150,48 @@ def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: 
     assert "count incomplete" in check.detail
 
 
+def test_release_sanity_gate_fails_when_release_baseline_is_not_reproducible(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        mod,
+        "collect_reproducibility_evidence",
+        lambda artifact_dir: {
+            "ready": False,
+            "blocking_failures": ["release provenance artifact is missing"],
+            "provenance": {"path": None},
+        },
+    )
+
+    check = mod._check_release_baseline_reproducible(tmp_path)
+
+    assert check.status == "fail"
+    assert "not reproducibly tied" in check.detail
+    assert "release provenance artifact is missing" in check.observed
+
+
+def test_release_sanity_gate_passes_when_release_baseline_is_reproducible(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    provenance = tmp_path / "phase9_release_provenance_20260708T000000Z.json"
+    monkeypatch.setattr(
+        mod,
+        "collect_reproducibility_evidence",
+        lambda artifact_dir: {
+            "ready": True,
+            "blocking_failures": [],
+            "provenance": {"path": str(provenance)},
+        },
+    )
+
+    check = mod._check_release_baseline_reproducible(tmp_path)
+
+    assert check.status == "pass"
+    assert str(provenance) in check.evidence
+
+
 def test_release_sanity_gate_fails_without_legacy_password_change_post_verify(
     tmp_path: Path,
 ) -> None:
