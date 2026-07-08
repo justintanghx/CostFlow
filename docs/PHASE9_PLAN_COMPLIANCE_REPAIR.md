@@ -131,12 +131,11 @@ Continue in this order:
 1. P0-6: complete server-side auth/session/security closure, including
    complete session expiry evidence, brute-force/rate-limit evidence,
    IDOR/authorization security evidence and unified error leakage checks.
-2. P0-8: finish the remaining source-import/report write-contract slice.
-   Mutation commits now have actor/idempotency enforcement, but source imports
-   still need a client-supplied base revision before this entire item can be
-   called complete.
-3. P0-9/P0-10: complete server-side permission enforcement and cloud job
+2. P0-9/P0-10: complete server-side permission enforcement and cloud job
    execution for long-running business work.
+
+P0-8 is now complete for current Business API business-write endpoints:
+`/mutations`, `/source/import`, and `/reports/generate-snapshot`.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1
 acceptance/documentation/backup-quality gates are either passed or explicitly
