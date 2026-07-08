@@ -56,11 +56,27 @@ class SupabaseAuthBackend:
         if response.status_code != 200:
             raise AuthError(f"login rejected ({response.status_code})")
         data = response.json() or {}
+        user = data.get("user") if isinstance(data.get("user"), dict) else {}
+        metadata = user.get("user_metadata") if isinstance(user, dict) else {}
+        metadata = metadata if isinstance(metadata, dict) else {}
+        app_metadata = user.get("app_metadata") if isinstance(user, dict) else {}
+        app_metadata = app_metadata if isinstance(app_metadata, dict) else {}
+        raw_projects = app_metadata.get("project_ids") or []
+        project_ids = (
+            [str(value) for value in raw_projects] if isinstance(raw_projects, list) else []
+        )
         return TokenResponse(
             access_token=str(data.get("access_token") or ""),
             refresh_token=str(data.get("refresh_token") or ""),
             expires_in=int(data.get("expires_in") or 0),
             token_type=str(data.get("token_type") or "bearer"),
+            user_id=str(user.get("id") or ""),
+            username=str(username or "").strip(),
+            role=str(app_metadata.get("role") or "editor"),
+            display_name=str(metadata.get("display_name") or ""),
+            project_ids=project_ids,
+            force_password_change=bool(metadata.get("force_password_change")),
+            password_policy_version=str(metadata.get("password_policy_version") or ""),
         )
 
     async def user_from_bearer(self, token: str) -> UserContext:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import ssl
 import sys
 import urllib.error
@@ -863,6 +864,72 @@ def _check_cloud_diagnostics_ingestion_static() -> GateCheck:
     )
 
 
+def _check_desktop_login_routes_through_business_api_static() -> GateCheck:
+    cloud = _read_text(ROOT / "costflow" / "services" / "cloud.py")
+    login_view = _read_text(ROOT / "costflow" / "views" / "cloud_login_dialog.py")
+    client = _read_text(ROOT / "costflow" / "services" / "business_api_client.py")
+    login_tests = _read_text(ROOT / "tests" / "test_login_gate.py")
+    api_tests = _read_text(ROOT / "tests" / "test_business_api_contracts.py")
+    client_tests = _read_text(ROOT / "tests" / "test_business_api_client.py")
+
+    missing: list[str] = []
+    required = [
+        ("cloud.py", "def _business_api_auth_login", cloud),
+        ("cloud.py", "client.auth_login(username, password)", cloud),
+        ("cloud.py", "def login_with_username", cloud),
+        ("business_api_client.py", "def auth_login", client),
+        ("business_api_client.py", "def auth_logout", client),
+        ("cloud_login_dialog.py", "login_with_username", login_view),
+        ("test_login_gate.py", "_patch_business_api_login", login_tests),
+        (
+            "test_login_gate.py",
+            "test_login_with_username_maps_and_remembers",
+            login_tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_login_uses_injected_auth_backend",
+            api_tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_logout_records_auth_diagnostic",
+            api_tests,
+        ),
+        (
+            "test_business_api_client.py",
+            "test_business_api_client_auth_facade_uses_public_login_and_token_logout",
+            client_tests,
+        ),
+    ]
+    missing.extend(f"{name}:{needle}" for name, needle, text in required if needle not in text)
+    login_body = re.search(
+        r"(?s)def login\(self, email: str, password: str\) -> bool:.*?"
+        r"\n    def login_with_username",
+        cloud,
+    )
+    if login_body is None:
+        missing.append("cloud.py:def login body")
+    elif "sign_in_with_password" in login_body.group(0):
+        missing.append("cloud.py:def login still calls GoTrue")
+    if "self._client.login(" in login_view:
+        missing.append("cloud_login_dialog.py:self._client.login(")
+    if missing:
+        return _fail(
+            17,
+            "desktop_login_routes_through_business_api",
+            "desktop login is not fully routed through the business API auth facade",
+            expected="UI login -> CloudClient.login_with_username -> BusinessApiClient.auth_login",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        17,
+        "desktop_login_routes_through_business_api",
+        "desktop login entrypoints route through the business API auth facade with regression coverage",
+        evidence="costflow/services/cloud.py; costflow/views/cloud_login_dialog.py; tests/test_login_gate.py; tests/test_business_api_contracts.py",
+    )
+
+
 def build_gate_report(
     *,
     plan_dir: Path,
@@ -892,6 +959,7 @@ def build_gate_report(
         _check_legacy_local_ui_not_wired_static(),
         _check_desktop_cloud_authority_fail_closed_static(),
         _check_cloud_diagnostics_ingestion_static(),
+        _check_desktop_login_routes_through_business_api_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"

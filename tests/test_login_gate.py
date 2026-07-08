@@ -209,10 +209,30 @@ def test_username_to_email_mapping():
     assert username_to_email("   ") == ""
 
 
+def _patch_business_api_login(client, seen=None, **overrides):
+    payload = {
+        "access_token": "token-1",
+        "refresh_token": "refresh-1",
+        "user_id": "uid-1",
+        "email": "zhangsan@costflow.local",
+        "role": "editor",
+        "force_password_change": False,
+        "password_policy_version": "phase9a-strong-v1",
+    }
+    payload.update(overrides)
+
+    def fake_login(username, password):
+        if seen is not None:
+            seen["username"] = username
+            seen["password"] = password
+        return dict(payload)
+
+    client._business_api_auth_login = fake_login
+
+
 def test_login_with_username_maps_and_remembers(tmp_path):
-    """login_with_username maps username→internal email, calls GoTrue, and (on
-    success) persists username + remember flag so the gate can re-admit offline.
-    The password is never persisted."""
+    """login_with_username calls the business API auth facade and persists
+    remembered identity for the offline gate. The password is never persisted."""
     from costflow.db import open_db
     from costflow.services.cloud import CloudClient
 
@@ -221,29 +241,13 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     client.configure("http://example.invalid", "anon-key")
 
     seen = {}
-
-    class _User:
-        id = "uid-1"
-        email = "zhangsan@costflow.local"
-
-    class _Resp:
-        user = _User()
-
-    class _Auth:
-        def sign_in_with_password(self, creds):
-            seen.update(creds)
-            return _Resp()
-
-    class _FakeClient:
-        auth = _Auth()
-
-    client._client = _FakeClient()  # _ensure_client returns this (no network)
+    _patch_business_api_login(client, seen)
 
     assert client.remembered_user() is None
     ok = client.login_with_username("ZhangSan", "secret", remember=True)
     assert ok is True
-    assert seen["email"] == "zhangsan@costflow.local"  # mapped + lower-cased
-    assert seen["password"] == "secret"
+    assert seen == {"username": "ZhangSan", "password": "secret"}
+    assert client._access_token() == "token-1"
     assert client.is_logged_in
     assert client.current_username() == "ZhangSan"
 
@@ -260,7 +264,7 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     assert client2.current_username() == "ZhangSan"
     assert client2.remembered_user()["user_id"] == "uid-1"
 
-    # Logout clears the remember flag → no offline auto-admit next launch.
+    # Logout clears the remember flag; no offline auto-admit next launch.
     client2.logout()
     assert client2.remembered_user() is None
 
@@ -274,23 +278,7 @@ def test_login_with_username_persists_force_password_change(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
     client.configure("http://example.invalid", "anon-key")
-
-    class _User:
-        id = "uid-1"
-        email = "zhangsan@costflow.local"
-        user_metadata = {"force_password_change": True}
-
-    class _Resp:
-        user = _User()
-
-    class _Auth:
-        def sign_in_with_password(self, creds):
-            return _Resp()
-
-    class _FakeClient:
-        auth = _Auth()
-
-    client._client = _FakeClient()
+    _patch_business_api_login(client, force_password_change=True)
 
     assert client.login_with_username("ZhangSan", "Secret1!", remember=True) is True
     assert client.current_user_requires_password_change() is True
@@ -315,22 +303,7 @@ def test_login_with_username_records_online_relogin_timestamp(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
     client.configure("http://example.invalid", "anon-key")
-
-    class _User:
-        id = "uid-1"
-        email = "zhangsan@costflow.local"
-
-    class _Resp:
-        user = _User()
-
-    class _Auth:
-        def sign_in_with_password(self, creds):
-            return _Resp()
-
-    class _FakeClient:
-        auth = _Auth()
-
-    client._client = _FakeClient()
+    _patch_business_api_login(client)
 
     assert client.login_with_username("ZhangSan", "Secret1!", remember=True) is True
     last = float(client._setting(CONFIG_KEYS["last_online_auth_ts"]) or 0.0)
@@ -492,7 +465,7 @@ def test_cloud_tls_helpers_return_pinned_context():
 
 
 def test_login_remember_password_stores_and_clears(tmp_path):
-    """remember_password=True stores the (encrypted) password for pre-fill; a plain
+    """remember_password=True stores the encrypted password for pre-fill; a plain
     remember does not; logout clears it."""
     from costflow.db import open_db
     from costflow.services.cloud import CONFIG_KEYS, CloudClient
@@ -500,29 +473,14 @@ def test_login_remember_password_stores_and_clears(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
     client.configure("http://example.invalid", "anon-key")
+    _patch_business_api_login(client, email="justin@costflow.local")
 
-    class _User:
-        id = "uid-1"
-        email = "justin@costflow.local"
-
-    class _Resp:
-        user = _User()
-
-    class _Auth:
-        def sign_in_with_password(self, creds):
-            return _Resp()
-
-    class _FakeClient:
-        auth = _Auth()
-
-    client._client = _FakeClient()
-
-    # Opt into 记住密码 → password is recoverable but never stored in clear.
+    # Opt into remember-password: password is recoverable but never stored in clear.
     assert client.login_with_username("justin", "s3cret!", remember_password=True)
     assert client.remembered_password() == "s3cret!"
     assert "s3cret!" not in (client._setting(CONFIG_KEYS["password_enc"]) or "")
 
-    # A login without 记住密码 clears the stored password.
+    # A login without remember-password clears the stored password.
     assert client.login_with_username("justin", "s3cret!", remember=True)
     assert client.remembered_password() is None
 

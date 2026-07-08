@@ -128,8 +128,9 @@ Current residual risk:
 
 Continue in this order:
 
-1. P0-6/P0-7: complete server-side auth/session/security closure, including
-   business-api login facade and step-up sensitive-operation verification.
+1. P0-6: complete server-side auth/session/security closure, including
+   step-up sensitive-operation verification, complete session expiry evidence,
+   IDOR/authorization security evidence and unified error leakage checks.
 2. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
    enforcement, and cloud job execution for long-running business work.
 
@@ -208,7 +209,48 @@ Current residual risk:
 - This is a structured cloud diagnostics path, not a raw full-file log upload.
   That is intentional for Phase 9A: it gives administrators user/machine/version
   and request/error/performance facts without uploading secrets, local database
-  files or broad business data. P0-7 still needs to finish routing the desktop
-  login itself through `business_api`; until then, server-side login diagnostics
-  are complete for `/auth/login`, while the desktop login path still has a
-  historical direct-Auth route to be removed in P0-7.
+  files or broad business data.
+
+## P0-7 Desktop Login Routed Through Business API
+
+Status: complete for desktop login entrypoint routing and release-gate coverage.
+
+Implementation:
+
+- `BusinessApiClient` now exposes `auth_login()`, `auth_me()` and
+  `auth_logout()`.
+- `auth_login()` calls `POST /auth/login` without sending any stale
+  `Authorization` header.
+- `CloudClient.login()` and `CloudClient.login_with_username()` now call the
+  business API auth facade instead of directly using Supabase GoTrue as the
+  desktop login entrypoint.
+- `CloudClient` stores the access token returned by the business API and uses
+  it for subsequent authenticated business/admin requests.
+- The legacy cloud-login dialog and the current login form both call
+  `login_with_username()`, so UI login entrypoints share the same facade.
+- `CloudClient.logout()` calls `POST /auth/logout` on a best-effort basis and
+  clears the business API token.
+- Password change still performs a direct GoTrue re-authentication inside a
+  dedicated `_reauthenticate_for_password_change()` helper because Supabase
+  password update requires a live user Auth session. That is a sensitive-action
+  implementation detail, not a desktop login entrypoint.
+
+Gate coverage:
+
+- `tests/test_login_gate.py` verifies username login, forced-password-change
+  propagation, seven-day online re-login timestamp behavior and remembered
+  password handling through a business API auth payload.
+- `tests/test_business_api_client.py` verifies public login and token-auth logout
+  request behavior.
+- `tests/test_business_api_contracts.py` verifies `/auth/login` returns user
+  policy metadata and `/auth/logout` records an auth diagnostic.
+- `scripts/phase9_release_sanity_gate.py` includes check 17:
+  `desktop_login_routes_through_business_api`.
+
+Current residual risk:
+
+- P0-7 closes desktop login routing. It does not complete the broader P0-6
+  security baseline items: server-side step-up verification for all sensitive
+  admin operations, full seven-day session-expiry evidence, and the complete
+  IDOR/authorization/error-leakage security test matrix remain separate P0
+  work.

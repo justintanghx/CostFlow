@@ -41,6 +41,13 @@ class TokenResponse(BaseModel):
     refresh_token: str = ""
     expires_in: int = 0
     token_type: str = "bearer"
+    user_id: str = ""
+    username: str = ""
+    role: str = "editor"
+    display_name: str = ""
+    project_ids: list[str] = Field(default_factory=list)
+    force_password_change: bool = False
+    password_policy_version: str = ""
 
 
 class UserContext(BaseModel):

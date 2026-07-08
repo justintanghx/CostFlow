@@ -150,7 +150,7 @@ class CloudLoginDialog(QDialog):
             return
 
         try:
-            ok = self._client.login(email, pwd)
+            ok = self._client.login_with_username(email, pwd)
         except Exception as e:
             QMessageBox.warning(self, "登录失败", str(e))
             return

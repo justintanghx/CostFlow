@@ -79,6 +79,20 @@ class BusinessApiClient:
     def meta_version(self) -> dict[str, Any]:
         return self._request("GET", "/meta/version", auth_required=False)
 
+    def auth_login(self, username: str, password: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/auth/login",
+            payload={"username": username, "password": password},
+            auth_required=False,
+        )
+
+    def auth_me(self) -> dict[str, Any]:
+        return self._request("GET", "/auth/me")
+
+    def auth_logout(self) -> dict[str, Any]:
+        return self._request("POST", "/auth/logout")
+
     def read_projects(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/projects")
 
@@ -239,7 +253,7 @@ class BusinessApiClient:
             "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
             "Content-Type": "application/json",
         }
-        if token:
+        if auth_required and token:
             headers["Authorization"] = f"Bearer {token}"
         body = (
             json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
@@ -323,7 +337,7 @@ class BusinessApiClient:
         diagnostics_id: str,
         error: str = "",
     ) -> None:
-        if path.startswith("/diagnostics/"):
+        if path.startswith("/diagnostics/") or path == "/auth/login":
             return
         if not self._diagnostics_enabled:
             return

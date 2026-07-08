@@ -20,7 +20,8 @@ Sync algorithm:
   3. Conflicts default to cloud display. A local draft only overwrites cloud
      after the user explicitly chooses that action in the conflict inbox.
 
-Login uses Supabase email/password (``supabase.auth.sign_in_with_password``).
+Login goes through the business API auth facade, which calls Supabase GoTrue
+server-side and returns the caller token plus user policy metadata.
 """
 
 from __future__ import annotations
@@ -265,6 +266,8 @@ class CloudClient:
         self._user_force_password_change = False
         self._user_metadata: dict[str, Any] = {}
         self._user_role: Optional[str] = None  # 从登录 JWT app_metadata.role 取(Phase 5 角色传播)
+        self._business_access_token = ""
+        self._business_refresh_token = ""
         self._configured = False
         self._load_config()
 
@@ -351,9 +354,7 @@ class CloudClient:
                 import httpx
                 from supabase.lib.client_options import SyncClientOptions
 
-                options = SyncClientOptions(
-                    httpx_client=httpx.Client(verify=_httpx_verify_value())
-                )
+                options = SyncClientOptions(httpx_client=httpx.Client(verify=_httpx_verify_value()))
             except Exception as e:
                 print(f"cloud TLS option warning: {e}")
                 options = None
@@ -361,28 +362,64 @@ class CloudClient:
         return self._client
 
     # ---- auth ----
+    def _apply_business_auth_payload(
+        self,
+        payload: dict[str, Any],
+        *,
+        username: str,
+        remember: bool,
+        remember_password: bool,
+        password: str,
+    ) -> bool:
+        access_token = str(payload.get("access_token") or "").strip()
+        user_id = str(payload.get("user_id") or "").strip()
+        if not access_token or not user_id:
+            return False
+        self._business_access_token = access_token
+        self._business_refresh_token = str(payload.get("refresh_token") or "")
+        self._user_id = user_id
+        self._user_email = str(
+            payload.get("email") or username_to_email(username) or username or ""
+        )
+        self._user_role = str(payload.get("role") or "editor")
+        self._user_metadata = {
+            "force_password_change": bool(payload.get("force_password_change")),
+            "password_policy_version": str(payload.get("password_policy_version") or ""),
+        }
+        self._user_force_password_change = bool(payload.get("force_password_change"))
+        self._save_setting(CONFIG_KEYS["user_id"], user_id)
+        self._save_setting(CONFIG_KEYS["user_email"], self._user_email)
+        self._save_setting(
+            CONFIG_KEYS["force_password_change"],
+            "1" if self._user_force_password_change else "0",
+        )
+        self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
+        self._username = (username or "").strip()
+        self._save_setting(CONFIG_KEYS["username"], self._username)
+        self._save_setting(CONFIG_KEYS["remember"], "1" if (remember or remember_password) else "0")
+        if remember_password:
+            self._save_setting(CONFIG_KEYS["password_enc"], _protect_secret(password))
+            self._save_setting(CONFIG_KEYS["remember_pw"], "1")
+        else:
+            self._save_setting(CONFIG_KEYS["password_enc"], "")
+            self._save_setting(CONFIG_KEYS["remember_pw"], "0")
+        return True
+
+    def _business_api_auth_login(self, username: str, password: str) -> dict[str, Any]:
+        from .business_api_client import build_business_api_client
+
+        client = build_business_api_client(self.db, lambda: "")
+        return client.auth_login(username, password)
+
     def login(self, email: str, password: str) -> bool:
-        c = self._ensure_client()
-        rsp = c.auth.sign_in_with_password({"email": email, "password": password})
-        user = getattr(rsp, "user", None)
-        if user and getattr(user, "id", None):
-            self._user_id = user.id
-            self._user_email = str(getattr(user, "email", "") or email or "")
-            # 角色由管理员经 GoTrue app_metadata.role 设定, 随登录 JWT 下发 → 客户端据此判权。
-            self._user_role = str((getattr(user, "app_metadata", None) or {}).get("role") or "")
-            self._user_metadata = dict(getattr(user, "user_metadata", None) or {})
-            self._user_force_password_change = bool(
-                self._user_metadata.get("force_password_change")
-            )
-            self._save_setting(CONFIG_KEYS["user_id"], user.id)
-            self._save_setting(CONFIG_KEYS["user_email"], self._user_email)
-            self._save_setting(
-                CONFIG_KEYS["force_password_change"],
-                "1" if self._user_force_password_change else "0",
-            )
-            self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
-            return True
-        return False
+        payload = self._business_api_auth_login(email, password)
+        return self._apply_business_auth_payload(
+            payload,
+            username=email,
+            remember=True,
+            remember_password=False,
+            password=password,
+        )
 
     def login_with_username(
         self,
@@ -392,37 +429,36 @@ class CloudClient:
         remember: bool = True,
         remember_password: bool = False,
     ) -> bool:
-        """Username → internal email → GoTrue login (Phase 1 登录).
-
-        On success persists the username + a *remember* flag so the gate can pre-fill
-        next launch. When ``remember_password`` is set, the password is also stored —
-        encrypted at rest (DPAPI, see :func:`_protect_secret`); otherwise any
-        previously-stored password is cleared.
-        """
-        email = username_to_email(username)
-        if not email or not password:
+        """Log in through the Phase 9 business API auth facade."""
+        username = (username or "").strip()
+        if not username or not password:
             return False
-        ok = self.login(email, password)
-        if ok:
-            self._username = (username or "").strip()
-            self._save_setting(CONFIG_KEYS["username"], self._username)
-            self._save_setting(
-                CONFIG_KEYS["remember"], "1" if (remember or remember_password) else "0"
-            )
-            if remember_password:
-                self._save_setting(CONFIG_KEYS["password_enc"], _protect_secret(password))
-                self._save_setting(CONFIG_KEYS["remember_pw"], "1")
-            else:
-                self._save_setting(CONFIG_KEYS["password_enc"], "")
-                self._save_setting(CONFIG_KEYS["remember_pw"], "0")
-        return ok
+        payload = self._business_api_auth_login(username, password)
+        return self._apply_business_auth_payload(
+            payload,
+            username=username,
+            remember=remember,
+            remember_password=remember_password,
+            password=password,
+        )
 
     def logout(self) -> None:
+        if self._business_access_token:
+            try:
+                from .business_api_client import build_business_api_client
+
+                build_business_api_client(
+                    self.db, lambda: self._business_access_token
+                ).auth_logout()
+            except Exception:
+                pass
         if self._client:
             try:
                 self._client.auth.sign_out()
             except Exception:
                 pass
+        self._business_access_token = ""
+        self._business_refresh_token = ""
         self._user_id = None
         self._user_email = None
         self._username = None
@@ -436,6 +472,8 @@ class CloudClient:
 
     def clear_live_session(self) -> None:
         """Drop only the live auth state while preserving remembered identity."""
+        self._business_access_token = ""
+        self._business_refresh_token = ""
         if self._client:
             try:
                 self._client.auth.sign_out()
@@ -510,6 +548,21 @@ class CloudClient:
             return ""
         return "已超过 7 天未在线重新登录，本次离线进入仅允许只读。请联网登录一次后继续编辑。"
 
+    def _reauthenticate_for_password_change(self, email: str, current_password: str) -> bool:
+        c = self._ensure_client()
+        rsp = c.auth.sign_in_with_password({"email": email, "password": current_password})
+        user = getattr(rsp, "user", None)
+        if not (user and getattr(user, "id", None)):
+            return False
+        self._user_id = str(getattr(user, "id", "") or self._user_id or "")
+        self._user_email = str(getattr(user, "email", "") or email or "")
+        self._user_role = str((getattr(user, "app_metadata", None) or {}).get("role") or "")
+        self._user_metadata = dict(
+            getattr(user, "user_metadata", None) or self._user_metadata or {}
+        )
+        self._user_force_password_change = bool(self._user_metadata.get("force_password_change"))
+        return True
+
     def change_password(self, current_password: str, new_password: str) -> bool:
         """Change the current user's OWN password (Phase 2 用户管理).
 
@@ -523,7 +576,7 @@ class CloudClient:
         if validate_password_policy(self._username or "", new_password):
             return False
         try:
-            if not self.login(email, current_password):
+            if not self._reauthenticate_for_password_change(email, current_password):
                 return False
         except Exception:
             return False  # current password wrong / re-auth failed
@@ -650,6 +703,8 @@ class CloudClient:
         caller is an admin. There is no live session after an offline "remember
         me" launch — callers should surface a "please log in online" message.
         """
+        if self._business_access_token:
+            return self._business_access_token
         c = self._client
         if c is None:
             return ""
@@ -1011,9 +1066,8 @@ class CloudClient:
                 if remote_ts <= server_seen:
                     continue  # already saw this cloud version; do not roll local drafts back
                 if (
-                    (int(local["sync_dirty"] or 0) or str(local["source"] or "") == "user")
-                    and local_val != remote_val
-                ):
+                    int(local["sync_dirty"] or 0) or str(local["source"] or "") == "user"
+                ) and local_val != remote_val:
                     conflicts.append(
                         SyncConflict(
                             record_id=rid,

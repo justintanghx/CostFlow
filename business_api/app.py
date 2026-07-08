@@ -435,6 +435,20 @@ def create_app(
     async def me(user: UserContext = Depends(_require_user)) -> UserContext:
         return user
 
+    @app.post("/auth/logout")
+    async def logout(
+        request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> dict[str, bool]:
+        await _record_auth_diagnostic(
+            request,
+            username=user.display_name or user.user_id,
+            outcome="logout",
+            severity="info",
+            message="logout",
+        )
+        return {"ok": True}
+
     @app.get("/impact/manifest", response_model=ImpactManifest)
     async def impact_manifest(_: UserContext = Depends(_require_user)) -> ImpactManifest:
         active_graph: ImpactGraph = app.state.impact_graph

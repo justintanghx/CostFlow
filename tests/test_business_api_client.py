@@ -53,6 +53,47 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     assert seen["headers"]["X-CostFlow-Diagnostics-Id"]
 
 
+def test_business_api_client_auth_facade_uses_public_login_and_token_logout() -> None:
+    seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.append((method, url, headers, body))
+        if url.endswith("/auth/login"):
+            return (
+                200,
+                json.dumps(
+                    {
+                        "access_token": "token-1",
+                        "refresh_token": "refresh-1",
+                        "user_id": "uid-1",
+                        "role": "editor",
+                        "force_password_change": True,
+                    }
+                ),
+            )
+        return (200, '{"ok":true}')
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        version_provider=lambda: "2.2.0",
+        transport=transport,
+    )
+
+    login = client.auth_login("ZhangSan", "secret")
+    logout = client.auth_logout()
+
+    assert login["access_token"] == "token-1"
+    assert login["force_password_change"] is True
+    assert logout == {"ok": True}
+    login_method, login_url, login_headers, login_body = seen[0]
+    assert (login_method, login_url) == ("POST", "https://example.test/business-api/auth/login")
+    assert "Authorization" not in login_headers
+    assert json.loads(login_body or b"{}") == {"username": "ZhangSan", "password": "secret"}
+    assert seen[1][0:2] == ("POST", "https://example.test/business-api/auth/logout")
+    assert seen[1][2]["Authorization"] == "Bearer token-1"
+
+
 def test_business_api_client_uploads_api_request_diagnostics(monkeypatch) -> None:
     events: list[dict[str, object]] = []
 

@@ -18,7 +18,17 @@ class FakeAuthBackend:
             from business_api.auth import AuthError
 
             raise AuthError("bad credentials")
-        return TokenResponse(access_token=f"token-{username}", refresh_token="refresh")
+        return TokenResponse(
+            access_token=f"token-{username}",
+            refresh_token="refresh",
+            user_id=f"user-{username}",
+            username=username,
+            role="editor",
+            display_name=f"Display {username}",
+            project_ids=["project-1"],
+            force_password_change=username == "legacy",
+            password_policy_version="phase9a-strong-v1",
+        )
 
     async def user_from_bearer(self, token: str) -> UserContext:
         if token == "admin-token":
@@ -165,7 +175,28 @@ def test_business_api_login_uses_injected_auth_backend() -> None:
     )
 
     assert response.status_code == 200
-    assert response.json()["access_token"] == "token-alice"
+    body = response.json()
+    assert body["access_token"] == "token-alice"
+    assert body["user_id"] == "user-alice"
+    assert body["username"] == "alice"
+    assert body["role"] == "editor"
+    assert body["project_ids"] == ["project-1"]
+    assert body["force_password_change"] is False
+    assert body["password_policy_version"] == "phase9a-strong-v1"
+
+
+def test_business_api_logout_records_auth_diagnostic() -> None:
+    app = _app()
+    repo: InMemoryBusinessRepository = app.state.repository
+    client = TestClient(app)
+
+    response = client.post("/auth/logout", headers=_headers())
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    event = repo.diagnostics[0]
+    assert event.component == "auth.login"
+    assert event.context["outcome"] == "logout"
 
 
 def test_business_api_login_failures_are_generic_and_temporarily_locked() -> None:
