@@ -387,6 +387,47 @@ def test_business_api_commit_mutation_increments_revision_and_queues_jobs() -> N
     assert job.json()["operation_id"] == "op-test"
 
 
+def test_business_api_compute_job_run_once_requires_admin() -> None:
+    client = _client()
+
+    response = client.post("/jobs/run-once", headers=_headers())
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "admin_access_required"
+
+
+def test_business_api_compute_job_run_once_marks_known_jobs_done() -> None:
+    client = _client()
+    create = client.post(
+        "/mutations",
+        headers=_admin_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-1",
+            "base_revision": 0,
+            "payload": {"latest_progress": "framing"},
+            "client_mutation_id": "client-run-job-1",
+        },
+    )
+    assert create.status_code == 200
+    job_id = create.json()["queued_jobs"][0]["job_id"]
+
+    run = client.post("/jobs/run-once", headers=_admin_headers())
+    status = client.get("/compute/queue/status", headers=_admin_headers())
+    job = client.get(f"/jobs/{job_id}", headers=_admin_headers())
+
+    assert run.status_code == 200
+    assert run.json()["attempted"] == 1
+    assert run.json()["completed"] == 1
+    assert run.json()["items"][0]["status"] == "done"
+    assert status.status_code == 200
+    assert status.json()["counts"]["queued"] == 0
+    assert status.json()["counts"]["done"] == 1
+    assert job.status_code == 200
+    assert job.json()["status"] == "done"
+
+
 def test_business_api_commit_mutation_requires_actor_session_id() -> None:
     client = _client()
     headers = dict(_admin_headers())
@@ -2611,6 +2652,7 @@ def test_postgres_business_repository_implements_production_contract_methods() -
         "permission_rules",
         "project_type",
         "project_cost_owner",
+        "run_queued_compute_jobs",
         "queue_counts",
         "get_compute_job",
         "list_compute_jobs",

@@ -128,7 +128,8 @@ Current residual risk:
 
 Continue in this order:
 
-1. P0-10: complete cloud job execution for long-running business work.
+1. P0-10: complete the remaining cloud job execution scope for long-running
+   business work that still depends on desktop/browser/Excel workers.
 
 P0-8 is now complete for current Business API business-write endpoints:
 `/mutations`, `/source/import`, and `/reports/generate-snapshot`.
@@ -145,6 +146,11 @@ enforcement points: mutation dry-run/commit and source revision/import enforce
 role, `edit_scope`, project, project type, cost owner, `import_*` deny, and
 management-default-deny semantics server-side. Release sanity gate check 21
 tracks this as a separate blocker.
+
+P0-10 now has a code-level server-side lifecycle for the compute jobs currently
+queued by the Business API. Release sanity gate check 22 verifies the API,
+repositories and tests for this lifecycle. The broader P0-10 migration of
+desktop/browser/Excel long-running work remains open unless explicitly waived.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1
 acceptance/documentation/backup-quality gates are either passed or explicitly
@@ -420,6 +426,67 @@ Current residual risk:
   evidence before claiming the live server is enforcing the new checks.
 - Future endpoints must call `_require_business_permission()` or an equivalent
   server-side authorization guard before becoming release eligible.
+
+## P0-10 Cloud Compute Job Lifecycle
+
+Status: partially complete. The Business API now has a server-side execution
+lifecycle for the compute jobs it currently enqueues. This closes the previous
+gap where jobs could stay `queued` forever and the desktop had no server-side
+proof that post-write compute work had been handled. It does not complete the
+broader migration of browser download, Excel parsing, or legacy desktop worker
+flows to cloud-hosted workers.
+
+Implementation completed:
+
+- Added `business_api.jobs`, a server-side compute job execution policy for the
+  current query-time read-model architecture.
+- Added `ComputeJobRunResponse` and `ComputeJobRunItem` models.
+- In-memory, SQLite bridge and Postgres production repositories now implement
+  `run_queued_compute_jobs(max_jobs=...)`:
+  - known query-time/read-model jobs are marked `done`;
+  - unsupported job types fail closed with a diagnostic detail;
+  - SQLite/Postgres update `business_compute_jobs.status`, attempts,
+    `locked_at`, `finished_at`, and `last_error`.
+- Added admin-only `POST /jobs/run-once`, intended for server automation
+  such as Tencent automation assistant, cron/systemd timer, or manual
+  operations during cutover.
+- Release sanity gate check 22,
+  `cloud_compute_job_execution_ready`, verifies the server-side runner, admin
+  route, repository status updates and regression tests.
+
+Gate coverage:
+
+- `tests/test_business_api_contracts.py` verifies ordinary users cannot trigger
+  the job runner.
+- `tests/test_business_api_contracts.py` verifies an admin can create a
+  queued job through a real mutation, run the server-side job lifecycle, and
+  then observe queue counts and job detail change from `queued` to `done`.
+- `tests/test_phase9_release_sanity_gate.py` verifies release sanity gate check
+  22 fails closed when cloud compute job execution wiring is missing.
+
+Validation:
+
+- `python -m pytest tests\test_business_api_contracts.py
+  tests\test_phase9_release_sanity_gate.py -q`: `69 passed`.
+- `python -m ruff check business_api\jobs.py business_api\models.py
+  business_api\app.py business_api\repository.py business_api\sqlite_repository.py
+  business_api\postgres_repository.py tests\test_business_api_contracts.py
+  scripts\phase9_release_sanity_gate.py
+  tests\test_phase9_release_sanity_gate.py`: passed.
+- `python -m py_compile business_api\jobs.py business_api\models.py
+  business_api\app.py business_api\repository.py business_api\sqlite_repository.py
+  business_api\postgres_repository.py scripts\phase9_release_sanity_gate.py`:
+  passed.
+
+Current residual risk:
+
+- This closes only the current Business API compute-job lifecycle. It does not
+  move browser-based Lark/Ramp downloads, local Excel parsing, AI workers, or
+  every legacy desktop recompute path onto a cloud worker service.
+- Before final release, either the remaining long-running desktop tasks must be
+  migrated to server workers, or the cutover packet must explicitly record a
+  user-approved exception explaining why those tasks remain desktop-side in
+  Phase 9A.
 
 ## P0-8 Mutation And Source Import Write Contract
 

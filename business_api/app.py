@@ -21,6 +21,7 @@ from .models import (
     ClientDiagnosticResponse,
     ComputeJobListResponse,
     ComputeJobResponse,
+    ComputeJobRunResponse,
     HealthInfo,
     ImpactManifest,
     LoginRequest,
@@ -932,6 +933,15 @@ def create_app(
             limit=limit,
             offset=offset,
         )
+
+    @app.post("/jobs/run-once", response_model=ComputeJobRunResponse)
+    async def run_compute_jobs_once(
+        user: UserContext = Depends(_require_user),
+        max_jobs: int = Query(default=50, ge=1, le=200),
+    ) -> ComputeJobRunResponse:
+        _require_admin_access(user, feature="compute job runner")
+        repository: BusinessRepository = app.state.repository
+        return await repository.run_queued_compute_jobs(max_jobs=max_jobs)
 
     @app.get("/jobs/{job_id}", response_model=ComputeJobResponse)
     async def read_compute_job(

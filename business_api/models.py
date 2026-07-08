@@ -234,6 +234,21 @@ class ComputeJobListResponse(BaseModel):
     has_more: bool = False
 
 
+class ComputeJobRunItem(BaseModel):
+    job_id: str
+    job_type: str
+    status: Literal["failed", "done"]
+    detail: str = ""
+
+
+class ComputeJobRunResponse(BaseModel):
+    ok: Literal[True] = True
+    attempted: int = 0
+    completed: int = 0
+    failed: int = 0
+    items: list[ComputeJobRunItem] = Field(default_factory=list)
+
+
 class ReportSnapshotCreateRequest(BaseModel):
     report_type: Literal["dynamic", "post_eval"]
     title: str = Field(min_length=1)

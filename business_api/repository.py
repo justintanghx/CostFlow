@@ -6,10 +6,11 @@ import asyncio
 import hashlib
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
+from .jobs import execute_compute_job
 from .models import (
     ClientDiagnosticItem,
     ClientDiagnosticListResponse,
@@ -17,6 +18,8 @@ from .models import (
     ClientDiagnosticResponse,
     ComputeJobListResponse,
     ComputeJobResponse,
+    ComputeJobRunItem,
+    ComputeJobRunResponse,
     ComputeJobSummary,
     ImpactRule,
     MutationCommitResponse,
@@ -163,6 +166,9 @@ class BusinessRepository(Protocol):
         offset: int = 0,
     ) -> ComputeJobListResponse:
         """List compute jobs visible to the caller."""
+
+    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
+        """Execute a bounded batch of queued server-side compute jobs."""
 
     async def create_report_snapshot(
         self,
@@ -864,6 +870,32 @@ class InMemoryBusinessRepository:
             limit=bounded_limit,
             offset=bounded_offset,
             has_more=len(window) > bounded_limit,
+        )
+
+    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
+        bounded_limit = max(1, min(int(max_jobs or 50), 200))
+        run_items: list[ComputeJobRunItem] = []
+        async with self._lock:
+            queued_indexes = [
+                index for index, job in enumerate(self.jobs) if str(job.status or "") == "queued"
+            ][:bounded_limit]
+            for index in queued_indexes:
+                job = self.jobs[index]
+                result = execute_compute_job(job.job_type)
+                self.jobs[index] = replace(job, status=result.status)
+                run_items.append(
+                    ComputeJobRunItem(
+                        job_id=job.job_id,
+                        job_type=job.job_type,
+                        status=result.status,  # type: ignore[arg-type]
+                        detail=result.detail,
+                    )
+                )
+        return ComputeJobRunResponse(
+            attempted=len(run_items),
+            completed=sum(1 for item in run_items if item.status == "done"),
+            failed=sum(1 for item in run_items if item.status == "failed"),
+            items=run_items,
         )
 
     async def create_report_snapshot(

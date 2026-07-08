@@ -33,6 +33,7 @@ from costflow.services.repository_adapters import (
     SQLiteVendorRepositoryAdapter,
 )
 
+from .jobs import execute_compute_job
 from .models import (
     ClientDiagnosticItem,
     ClientDiagnosticListResponse,
@@ -40,6 +41,8 @@ from .models import (
     ClientDiagnosticResponse,
     ComputeJobListResponse,
     ComputeJobResponse,
+    ComputeJobRunItem,
+    ComputeJobRunResponse,
     ComputeJobSummary,
     ImpactRule,
     MutationCommitResponse,
@@ -494,6 +497,52 @@ class SQLiteBusinessRepository:
             limit=bounded_limit,
             offset=bounded_offset,
             has_more=len(window) > bounded_limit,
+        )
+
+    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
+        bounded_limit = max(1, min(int(max_jobs or 50), 200))
+        rows = self.db.fetchall(
+            """
+            SELECT job_id, job_type
+            FROM business_compute_jobs
+            WHERE status='queued'
+            ORDER BY created_at, job_id
+            LIMIT ?
+            """,
+            (bounded_limit,),
+        )
+        items: list[ComputeJobRunItem] = []
+        with self.db.transaction(suppress_outbox=True):
+            for row in rows:
+                result = execute_compute_job(str(row["job_type"] or ""))
+                job_id = str(row["job_id"] or "")
+                self.db.execute(
+                    """
+                    UPDATE business_compute_jobs
+                    SET status=?, attempts=attempts+1, locked_at=?, finished_at=?, last_error=?
+                    WHERE job_id=? AND status='queued'
+                    """,
+                    (
+                        result.status,
+                        _utc_now(),
+                        _utc_now(),
+                        "" if result.status == "done" else result.detail,
+                        job_id,
+                    ),
+                )
+                items.append(
+                    ComputeJobRunItem(
+                        job_id=job_id,
+                        job_type=str(row["job_type"] or ""),
+                        status=result.status,  # type: ignore[arg-type]
+                        detail=result.detail,
+                    )
+                )
+        return ComputeJobRunResponse(
+            attempted=len(items),
+            completed=sum(1 for item in items if item.status == "done"),
+            failed=sum(1 for item in items if item.status == "failed"),
+            items=items,
         )
 
     async def create_report_snapshot(

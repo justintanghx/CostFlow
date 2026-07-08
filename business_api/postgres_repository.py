@@ -11,6 +11,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 
+from .jobs import execute_compute_job
 from .models import (
     ClientDiagnosticItem,
     ClientDiagnosticListResponse,
@@ -18,6 +19,8 @@ from .models import (
     ClientDiagnosticResponse,
     ComputeJobListResponse,
     ComputeJobResponse,
+    ComputeJobRunItem,
+    ComputeJobRunResponse,
     ComputeJobSummary,
     ImpactRule,
     MutationCommitResponse,
@@ -1145,6 +1148,61 @@ class PostgresBusinessRepository:
             limit=bounded_limit,
             offset=bounded_offset,
             has_more=len(window) > bounded_limit,
+        )
+
+    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        bounded_limit = max(1, min(int(max_jobs or 50), 200))
+        items: list[ComputeJobRunItem] = []
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select job_id, job_type
+                    from business_compute_jobs
+                    where status = 'queued'
+                    order by created_at, job_id
+                    limit %s
+                    for update skip locked
+                    """,
+                    (bounded_limit,),
+                )
+                rows = await cur.fetchall()
+                for row in rows:
+                    result = execute_compute_job(str(row["job_type"] or ""))
+                    job_id = str(row["job_id"] or "")
+                    await cur.execute(
+                        """
+                        update business_compute_jobs
+                        set status = %s,
+                            attempts = attempts + 1,
+                            locked_at = now(),
+                            finished_at = now(),
+                            last_error = %s
+                        where job_id = %s and status = 'queued'
+                        """,
+                        (
+                            result.status,
+                            "" if result.status == "done" else result.detail,
+                            job_id,
+                        ),
+                    )
+                    items.append(
+                        ComputeJobRunItem(
+                            job_id=job_id,
+                            job_type=str(row["job_type"] or ""),
+                            status=result.status,  # type: ignore[arg-type]
+                            detail=result.detail,
+                        )
+                    )
+        return ComputeJobRunResponse(
+            attempted=len(items),
+            completed=sum(1 for item in items if item.status == "done"),
+            failed=sum(1 for item in items if item.status == "failed"),
+            items=items,
         )
 
     async def _report_by_idempotency_key(self, cur, idempotency_key: str):

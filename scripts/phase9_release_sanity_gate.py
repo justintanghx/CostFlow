@@ -1139,6 +1139,53 @@ def _check_server_side_permission_model_static() -> GateCheck:
     )
 
 
+def _check_cloud_compute_job_execution_static() -> GateCheck:
+    jobs = _read_text(ROOT / "business_api" / "jobs.py")
+    models = _read_text(ROOT / "business_api" / "models.py")
+    app = _read_text(ROOT / "business_api" / "app.py")
+    repository = _read_text(ROOT / "business_api" / "repository.py")
+    sqlite = _read_text(ROOT / "business_api" / "sqlite_repository.py")
+    postgres = _read_text(ROOT / "business_api" / "postgres_repository.py")
+    tests = _read_text(ROOT / "tests" / "test_business_api_contracts.py")
+    required = [
+        ("jobs.py", "EXECUTABLE_QUERY_TIME_JOB_TYPES", jobs),
+        ("jobs.py", "def execute_compute_job", jobs),
+        ("models.py", "class ComputeJobRunResponse", models),
+        ("app.py", '@app.post("/jobs/run-once"', app),
+        ("app.py", 'feature="compute job runner"', app),
+        ("repository.py", "async def run_queued_compute_jobs", repository),
+        ("sqlite_repository.py", "async def run_queued_compute_jobs", sqlite),
+        ("sqlite_repository.py", "UPDATE business_compute_jobs", sqlite),
+        ("postgres_repository.py", "async def run_queued_compute_jobs", postgres),
+        ("postgres_repository.py", "for update skip locked", postgres),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_compute_job_run_once_requires_admin",
+            tests,
+        ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_compute_job_run_once_marks_known_jobs_done",
+            tests,
+        ),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            22,
+            "cloud_compute_job_execution_ready",
+            "cloud compute jobs do not have a server-side execution lifecycle",
+            expected="server-side job runner, admin-only trigger, repository status updates and tests",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        22,
+        "cloud_compute_job_execution_ready",
+        "business API queued compute jobs have an admin-triggered server-side execution lifecycle",
+        evidence="business_api/jobs.py; business_api/app.py; business_api/*repository.py; tests/test_business_api_contracts.py",
+    )
+
+
 def _check_mutation_write_contract_static() -> GateCheck:
     app = _read_text(ROOT / "business_api" / "app.py")
     models = _read_text(ROOT / "business_api" / "models.py")
@@ -1262,6 +1309,7 @@ def build_gate_report(
         _check_mutation_write_contract_static(),
         _check_security_baseline_closure_static(),
         _check_server_side_permission_model_static(),
+        _check_cloud_compute_job_execution_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"
