@@ -1268,6 +1268,39 @@ def _latest_approved_exception(artifact_dir: Path, pattern: str) -> tuple[Path |
     return path, ""
 
 
+def _resolve_acceptance_evidence_ref(ref: str, *, artifact_path: Path) -> Path:
+    path = Path(ref)
+    if path.is_absolute():
+        return path
+    direct = path
+    if direct.exists():
+        return direct
+    return artifact_path.parent / path
+
+
+def _missing_acceptance_evidence_refs(
+    payload: dict[str, Any], *, artifact_path: Path, required: tuple[str, ...]
+) -> list[str]:
+    refs = payload.get("evidence_refs")
+    if not isinstance(refs, dict):
+        return [f"{key}:missing evidence_refs" for key in required]
+    missing: list[str] = []
+    for key in required:
+        raw_items = refs.get(key)
+        if not isinstance(raw_items, list) or not raw_items:
+            missing.append(f"{key}:missing evidence file")
+            continue
+        for raw in raw_items:
+            ref = str(raw or "").strip()
+            if not ref:
+                missing.append(f"{key}:blank evidence file")
+                continue
+            resolved = _resolve_acceptance_evidence_ref(ref, artifact_path=artifact_path)
+            if not resolved.is_file():
+                missing.append(f"{key}:{resolved}")
+    return missing
+
+
 def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) -> GateCheck:
     jobs = _read_text(ROOT / "business_api" / "jobs.py")
     models = _read_text(ROOT / "business_api" / "models.py")
@@ -1379,7 +1412,10 @@ def _check_multi_machine_acceptance(artifact_dir: Path) -> GateCheck:
             "cloud_diagnostics_visible",
         )
         missing = [key for key in required if payload.get(key) is not True]
-        if payload.get("ready") is True and not missing:
+        missing_evidence = _missing_acceptance_evidence_refs(
+            payload, artifact_path=path, required=required
+        )
+        if payload.get("ready") is True and not missing and not missing_evidence:
             return _pass(
                 23,
                 "real_multi_machine_acceptance_ready",
@@ -1391,8 +1427,14 @@ def _check_multi_machine_acceptance(artifact_dir: Path) -> GateCheck:
             "real_multi_machine_acceptance_ready",
             "multi-machine acceptance evidence is incomplete",
             evidence=str(path),
-            expected="ready=true and two machines/users/same project/permission/diagnostics checks true",
-            observed=f"ready={payload.get('ready')} missing={', '.join(missing)}",
+            expected=(
+                "ready=true, all multi-machine checks true, and each check has "
+                "an existing evidence file reference"
+            ),
+            observed=(
+                f"ready={payload.get('ready')} missing={', '.join(missing)} "
+                f"missing_evidence={'; '.join(missing_evidence)}"
+            ),
         )
     exception, reason = _latest_approved_exception(
         artifact_dir, "phase9_p1_12_multi_machine_acceptance_exception_*.json"
@@ -1442,7 +1484,10 @@ def _check_admin_workflow_acceptance(artifact_dir: Path) -> GateCheck:
         "server_audit_visible",
     )
     missing = [key for key in required if payload.get(key) is not True]
-    if payload.get("ready") is True and not missing:
+    missing_evidence = _missing_acceptance_evidence_refs(
+        payload, artifact_path=path, required=required
+    )
+    if payload.get("ready") is True and not missing and not missing_evidence:
         return _pass(
             24,
             "admin_workflow_acceptance_ready",
@@ -1454,8 +1499,14 @@ def _check_admin_workflow_acceptance(artifact_dir: Path) -> GateCheck:
         "admin_workflow_acceptance_ready",
         "administrator workflow acceptance evidence is incomplete",
         evidence=str(path),
-        expected=", ".join(required),
-        observed=f"ready={payload.get('ready')} missing={', '.join(missing)}",
+        expected=(
+            "ready=true, all admin workflow checks true, and each check has "
+            "an existing evidence file reference"
+        ),
+        observed=(
+            f"ready={payload.get('ready')} missing={', '.join(missing)} "
+            f"missing_evidence={'; '.join(missing_evidence)}"
+        ),
     )
 
 

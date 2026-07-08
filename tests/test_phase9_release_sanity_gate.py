@@ -439,3 +439,109 @@ def test_release_sanity_gate_accepts_complete_same_version_update_evidence(
     check = mod._check_same_version_update_strategy(tmp_path)
 
     assert check.status == "pass"
+
+
+def test_release_sanity_gate_rejects_multi_machine_booleans_without_evidence_refs(
+    tmp_path: Path,
+) -> None:
+    _write_json(
+        tmp_path / "phase9_multi_machine_acceptance_20260708T000000Z.json",
+        {
+            "ready": True,
+            "two_real_machines": True,
+            "two_users": True,
+            "same_project_refresh_consistent": True,
+            "permission_denial_verified": True,
+            "cloud_diagnostics_visible": True,
+        },
+    )
+
+    check = mod._check_multi_machine_acceptance(tmp_path)
+
+    assert check.status == "fail"
+    assert "missing_evidence" in check.observed
+    assert "two_real_machines:missing evidence_refs" in check.observed
+
+
+def test_release_sanity_gate_accepts_multi_machine_with_existing_evidence_refs(
+    tmp_path: Path,
+) -> None:
+    evidence_refs = {}
+    for key in (
+        "two_real_machines",
+        "two_users",
+        "same_project_refresh_consistent",
+        "permission_denial_verified",
+        "cloud_diagnostics_visible",
+    ):
+        path = tmp_path / f"{key}.png"
+        path.write_bytes(b"proof")
+        evidence_refs[key] = [path.name]
+    _write_json(
+        tmp_path / "phase9_multi_machine_acceptance_20260708T000000Z.json",
+        {
+            "ready": True,
+            "two_real_machines": True,
+            "two_users": True,
+            "same_project_refresh_consistent": True,
+            "permission_denial_verified": True,
+            "cloud_diagnostics_visible": True,
+            "evidence_refs": evidence_refs,
+        },
+    )
+
+    check = mod._check_multi_machine_acceptance(tmp_path)
+
+    assert check.status == "pass"
+
+
+def test_release_sanity_gate_rejects_admin_workflow_booleans_without_evidence_refs(
+    tmp_path: Path,
+) -> None:
+    _write_json(
+        tmp_path / "phase9_admin_workflow_acceptance_20260708T000000Z.json",
+        {
+            "ready": True,
+            "create_user": True,
+            "disable_user": True,
+            "edit_permissions": True,
+            "force_offline": True,
+            "sensitive_step_up": True,
+            "import_flow": True,
+            "offline_readonly": True,
+            "server_audit_visible": True,
+        },
+    )
+
+    check = mod._check_admin_workflow_acceptance(tmp_path)
+
+    assert check.status == "fail"
+    assert "missing_evidence" in check.observed
+    assert "create_user:missing evidence_refs" in check.observed
+
+
+def test_release_sanity_gate_accepts_admin_workflow_with_existing_evidence_refs(
+    tmp_path: Path,
+) -> None:
+    evidence_refs = {}
+    payload = {"ready": True}
+    for key in (
+        "create_user",
+        "disable_user",
+        "edit_permissions",
+        "force_offline",
+        "sensitive_step_up",
+        "import_flow",
+        "offline_readonly",
+        "server_audit_visible",
+    ):
+        path = tmp_path / f"{key}.json"
+        path.write_text('{"ok": true}', encoding="utf-8")
+        payload[key] = True
+        evidence_refs[key] = [path.name]
+    payload["evidence_refs"] = evidence_refs
+    _write_json(tmp_path / "phase9_admin_workflow_acceptance_20260708T000000Z.json", payload)
+
+    check = mod._check_admin_workflow_acceptance(tmp_path)
+
+    assert check.status == "pass"

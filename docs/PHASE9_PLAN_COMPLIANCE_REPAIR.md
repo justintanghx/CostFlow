@@ -10,10 +10,11 @@ cutover packet remains `packet_ready=false` and `acceptance_ready=false`
 because the clean VM / Windows Sandbox / Hyper-V evidence is an explicit
 user-approved waiver, not a pass.
 
-The latest plan-compliance repair source baseline is:
+The latest committed plan-compliance repair source baseline before this
+P1-12/P1-13 evidence-gate hardening slice is:
 
 ```text
-c488d972 Remove legacy recompute pause path
+ca18ab84 Gate Phase 9 release reproducibility
 ```
 
 The official promoted 2.2.0 package was verified by hash, but it has not yet
@@ -26,7 +27,8 @@ Status: incomplete for the promoted package.
 
 Current evidence:
 
-- Current source commit: `c488d972 Remove legacy recompute pause path`
+- Current source commit at the latest P0-1 evidence run:
+  `ca18ab8429e919c36fd7b79f9926b0610b3db2cb`
 - Ignored local evidence/release artifacts: `.planning/`, release output
   folders, caches, logs, and binary build outputs.
 - Official package verification still proves only the promoted package hash,
@@ -617,11 +619,18 @@ Current evidence:
   a user-approved waiver, not a pass.
 - No evidence currently proves the required two-machine/two-user/same-project
   refresh flow, permission denial, and cloud diagnostics visibility.
+- New fail-closed evidence script:
+  `scripts/phase9_acceptance_evidence.py`.
+- Current generated artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_multi_machine_acceptance_20260708T_p1_12_missing_evidence.json`.
+- Current artifact result is `ready=false` because no real two-machine evidence
+  files have been supplied.
 
 Gate coverage:
 
 - Release sanity gate check 23 now fails unless
-  `phase9_multi_machine_acceptance_*.json` proves the two-machine flow, or an
+  `phase9_multi_machine_acceptance_*.json` proves the two-machine flow with
+  explicit pass flags and existing local evidence-file references, or an
   explicit approved exception artifact exists.
 - Current gate reports check 23 as `fail`.
 
@@ -630,6 +639,9 @@ Required closure:
 - Run the non-destructive two-user acceptance on two real machines, or record a
   deliberate Phase 9A exception with scope, first-principles reason, risk,
   mitigation, and owner.
+- Each required check must have a local evidence file reference in
+  `evidence_refs`: two real machines, two users, same-project refresh
+  consistency, permission denial, and cloud diagnostics visibility.
 
 ## P1-13 Administrator Workflow Acceptance
 
@@ -641,18 +653,28 @@ Current evidence:
 - Full administrator workflow evidence is still missing for create/disable
   user, permission edit, force-offline, sensitive step-up, import flow,
   offline read-only behavior, and server-side audit visibility.
+- New fail-closed evidence script:
+  `scripts/phase9_acceptance_evidence.py`.
+- Current generated artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_admin_workflow_acceptance_20260708T_p1_13_missing_evidence.json`.
+- Current artifact result is `ready=false` because no full administrator
+  workflow evidence files have been supplied.
 
 Gate coverage:
 
 - Release sanity gate check 24 now requires
   `phase9_admin_workflow_acceptance_*.json` with each required admin workflow
-  flag set.
+  flag set and each workflow backed by an existing local evidence-file
+  reference.
 - Current gate reports check 24 as `fail`.
 
 Required closure:
 
 - Run the administrator acceptance script/manual workflow and emit a structured
   artifact showing every admin action and its audit evidence.
+- Required evidence keys: create user, disable user, permission edit,
+  force-offline, sensitive step-up, import flow, offline read-only, and
+  server-side audit visibility.
 
 ## P1-14 Same-Version 2.2.0 Update Strategy
 
