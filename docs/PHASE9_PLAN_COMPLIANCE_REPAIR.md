@@ -528,11 +528,181 @@ Validation:
 - `python -m py_compile scripts\phase9_release_sanity_gate.py`: passed.
 - `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_p0_10_scope_truth_gate`:
   exited non-zero by design and wrote the current blocking report.
+- `python scripts\phase9_release_sanity_gate.py --timestamp 20260708T_p1_evidence_gate`:
+  exited non-zero by design with 28 checks and explicit blockers for P1-11,
+  P0-10, P1-12, P1-13, P1-14, P1-17 and P1-18.
 
 Current residual risk:
 
 - This fixes the false-positive gate behavior. It does not itself migrate the
   remaining desktop long-running tasks to cloud workers.
+
+## P1-11 Final Business Data Invariants
+
+Status: incomplete.
+
+Current evidence:
+
+- Latest data invariant artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_final_data_invariant_after_split_hash_repair_20260707T082848Z.json`.
+- The artifact proves several content-hash repairs, including
+  `cloud_contract_ledger`, `cloud_contract_ledger_lines`, `split_rows`, and
+  budget payload/meta hash equality.
+- It does not yet prove the full Phase 9A business-view invariant set required
+  by the plan: project costs, payments, indicators, budgets, contracts, and
+  report snapshots.
+
+Gate coverage:
+
+- Release sanity gate check 10 now requires business-view invariant coverage,
+  not just `ready=true`.
+- Current gate:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_release_sanity_gate_20260708T_p1_evidence_gate.json`
+  reports check 10 as `fail`.
+
+Required closure:
+
+- Generate a final invariant artifact that compares the local authoritative
+  export and production cloud state by business view, including monetary
+  totals, counts, content hashes, and known exceptions.
+
+## P1-12 Real Multi-Machine Acceptance
+
+Status: incomplete.
+
+Current evidence:
+
+- Host-machine substitute evidence exists, and clean VM/Sandbox/Hyper-V remains
+  a user-approved waiver, not a pass.
+- No evidence currently proves the required two-machine/two-user/same-project
+  refresh flow, permission denial, and cloud diagnostics visibility.
+
+Gate coverage:
+
+- Release sanity gate check 23 now fails unless
+  `phase9_multi_machine_acceptance_*.json` proves the two-machine flow, or an
+  explicit approved exception artifact exists.
+- Current gate reports check 23 as `fail`.
+
+Required closure:
+
+- Run the non-destructive two-user acceptance on two real machines, or record a
+  deliberate Phase 9A exception with scope, first-principles reason, risk,
+  mitigation, and owner.
+
+## P1-13 Administrator Workflow Acceptance
+
+Status: incomplete.
+
+Current evidence:
+
+- Login, MFA prompt/success, and main-window evidence exist.
+- Full administrator workflow evidence is still missing for create/disable
+  user, permission edit, force-offline, sensitive step-up, import flow,
+  offline read-only behavior, and server-side audit visibility.
+
+Gate coverage:
+
+- Release sanity gate check 24 now requires
+  `phase9_admin_workflow_acceptance_*.json` with each required admin workflow
+  flag set.
+- Current gate reports check 24 as `fail`.
+
+Required closure:
+
+- Run the administrator acceptance script/manual workflow and emit a structured
+  artifact showing every admin action and its audit evidence.
+
+## P1-14 Same-Version 2.2.0 Update Strategy
+
+Status: incomplete.
+
+Current evidence:
+
+- Official Velopack feed download verification exists for the promoted 2.2.0
+  package.
+- No evidence currently proves that an already-installed 2.2.0 machine receives
+  the fixed build, or that same-version overwrite/full-setup behavior is
+  verified.
+
+Gate coverage:
+
+- Release sanity gate check 25 now requires
+  `phase9_same_version_update_strategy_*.json` proving old-version upgrade,
+  installed-2.2.0 overwrite, and fixed hash visibility/diagnostics.
+- Current gate reports check 25 as `fail`.
+
+Required closure:
+
+- Verify old-version upgrade and same-version 2.2.0 overwrite behavior, then
+  record the installed executable hash and user-visible/diagnostic build
+  identity.
+
+## P1-16 Phase 9A Truth Documents
+
+Status: improved.
+
+Current evidence:
+
+- This document records the current incomplete release boundary and the latest
+  gate artifacts.
+- Release sanity gate check 26 verifies that the truth document contains the
+  current boundary and that the latest gate artifact exists.
+
+Gate coverage:
+
+- Current gate reports check 26 as `pass`.
+
+Required closure:
+
+- Keep this document and the planning progress files synchronized after each
+  remaining P0/P1 closure or approved exception.
+
+## P1-17 Backup, Restore, Monitoring And Alerting
+
+Status: incomplete.
+
+Current evidence:
+
+- Cutover backups and backup references exist.
+- No current artifact proves a restore drill, health monitors, alerting, and
+  180-day audit retention as an operational acceptance set.
+
+Gate coverage:
+
+- Release sanity gate check 27 now requires
+  `phase9_ops_backup_restore_monitoring_*.json` proving backup schedule,
+  restore drill, business API/Postgres health monitoring, alerting, and audit
+  retention.
+- Current gate reports check 27 as `fail`.
+
+Required closure:
+
+- Configure or verify the operational controls, run a restore drill, and emit a
+  structured evidence artifact.
+
+## P1-18 Final Quality Gate
+
+Status: incomplete.
+
+Current evidence:
+
+- Targeted tests and earlier quality runs exist.
+- No current final-commit artifact proves `scripts/check.ps1` passed on the
+  final release commit, and no explicit final quality-gate exception artifact
+  has been recorded.
+
+Gate coverage:
+
+- Release sanity gate check 28 now requires either
+  `phase9_final_quality_gate_*.json` with `scripts_check_ps1_passed=true`, or
+  an explicit approved `phase9_final_quality_gate_exception_*.json`.
+- Current gate reports check 28 as `fail`.
+
+Required closure:
+
+- Run one final `scripts/check.ps1` after the remaining P0/P1 fixes, or record
+  an explicit exception accepted by the user.
 
 ## P0-8 Mutation And Source Import Write Contract
 

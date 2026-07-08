@@ -35,7 +35,17 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     )
     _write_json(
         artifacts / "phase9_final_data_invariant_after_split_hash_repair_20260707T000000Z.json",
-        {"ready": True},
+        {
+            "ready": True,
+            "business_view_invariants": {
+                "project_costs": True,
+                "payments": True,
+                "indicators": True,
+                "budgets": True,
+                "contracts": True,
+                "report_snapshots": True,
+            },
+        },
     )
     _write_json(
         artifacts / "phase9_local_fixed_220_installed_hash_vs_nupkg_20260707T000000Z.json",
@@ -60,6 +70,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
             },
         },
     )
+    _write_json(artifacts / "phase9_release_sanity_gate_latest.json", {"ready": False})
     (artifacts / "phase9_clean_vm_sandbox_hyperv_skip_decision_20260708T000000+0800.md").write_text(
         "waiver",
         encoding="utf-8",
@@ -116,6 +127,12 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[21].status == "pass"
     assert by_id[22].status == "fail"
     assert "P0-10 cloud job cutover is only partially complete" in by_id[22].detail
+    assert by_id[23].status == "fail"
+    assert by_id[24].status == "fail"
+    assert by_id[25].status == "fail"
+    assert by_id[26].status == "pass"
+    assert by_id[27].status == "fail"
+    assert by_id[28].status == "fail"
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -140,6 +157,21 @@ def test_release_sanity_gate_fails_without_legacy_password_change_post_verify(
 
     assert check.status == "fail"
     assert "post-verify evidence is missing" in check.detail
+
+
+def test_release_sanity_gate_fails_when_final_data_invariant_is_too_narrow(
+    tmp_path: Path,
+) -> None:
+    _write_json(
+        tmp_path / "phase9_final_data_invariant_after_split_hash_repair_20260707T000000Z.json",
+        {"ready": True, "content_hash_sets": []},
+    )
+
+    check = mod._check_final_data_invariant(tmp_path)
+
+    assert check.status == "fail"
+    assert "too narrow" in check.detail
+    assert "project_costs" in check.observed
 
 
 def test_release_sanity_gate_fails_when_legacy_password_change_targets_remain(
@@ -321,3 +353,42 @@ def test_release_sanity_gate_waives_cloud_job_scope_only_with_explicit_exception
 
     assert check.status == "waiver"
     assert "explicitly approved" in check.detail
+
+
+def test_release_sanity_gate_waives_final_quality_gate_only_with_explicit_exception(
+    tmp_path: Path,
+) -> None:
+    _write_json(
+        tmp_path / "phase9_final_quality_gate_exception_20260708T000000Z.json",
+        {
+            "approved": True,
+            "scope": "skip repeat full scripts/check.ps1 rerun",
+            "first_principles_reason": "targeted gate already covers current release blocker",
+            "risk": "full suite was not rerun at final commit",
+            "mitigation": "record exception and rerun before next release train",
+            "owner": "CostFlow",
+        },
+    )
+
+    check = mod._check_final_quality_gate(tmp_path)
+
+    assert check.status == "waiver"
+    assert "explicitly waived" in check.detail
+
+
+def test_release_sanity_gate_accepts_complete_same_version_update_evidence(
+    tmp_path: Path,
+) -> None:
+    _write_json(
+        tmp_path / "phase9_same_version_update_strategy_20260708T000000Z.json",
+        {
+            "ready": True,
+            "old_version_upgrade_verified": True,
+            "same_version_overwrite_verified": True,
+            "fixed_hash_visible_or_diagnostic": True,
+        },
+    )
+
+    check = mod._check_same_version_update_strategy(tmp_path)
+
+    assert check.status == "pass"

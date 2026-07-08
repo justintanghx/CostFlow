@@ -639,12 +639,40 @@ def _check_final_data_invariant(artifact_dir: Path) -> GateCheck:
             f"final data invariant evidence is unreadable: {exc}",
             evidence=str(path),
         )
-    if payload.get("ready") is True:
+    required_views = (
+        "project_costs",
+        "payments",
+        "indicators",
+        "budgets",
+        "contracts",
+        "report_snapshots",
+    )
+    business_view_invariants = payload.get("business_view_invariants")
+    coverage = payload.get("coverage")
+    covered: set[str] = set()
+    if isinstance(business_view_invariants, dict):
+        for key in required_views:
+            value = business_view_invariants.get(key)
+            if value is True or (isinstance(value, dict) and value.get("ok") is True):
+                covered.add(key)
+    if isinstance(coverage, list):
+        covered.update(str(item) for item in coverage)
+    missing_views = [key for key in required_views if key not in covered]
+    if payload.get("ready") is True and not missing_views:
         return _pass(
             10,
             "final_data_invariant_ready",
-            "final data invariant evidence is ready",
+            "final data invariant evidence covers the required business views",
             evidence=str(path),
+        )
+    if missing_views:
+        return _fail(
+            10,
+            "final_data_invariant_ready",
+            "final data invariant evidence is too narrow for Phase 9A",
+            evidence=str(path),
+            expected="business-view invariants for project costs, payments, indicators, budgets, contracts and report snapshots",
+            observed=f"missing={', '.join(missing_views)} ready={payload.get('ready')}",
         )
     return _fail(
         10,
@@ -1166,6 +1194,26 @@ def _cloud_job_scope_exception_is_valid(path: Path) -> tuple[bool, str]:
     return True, path.name
 
 
+def _latest_approved_exception(artifact_dir: Path, pattern: str) -> tuple[Path | None, str]:
+    path = _latest_file(artifact_dir, pattern)
+    if path is None:
+        return None, "missing"
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return path, f"invalid JSON: {exc}"
+    if payload.get("approved") is not True:
+        return path, "approved is not true"
+    missing = [
+        field
+        for field in ("scope", "first_principles_reason", "risk", "mitigation", "owner")
+        if not str(payload.get(field) or "").strip()
+    ]
+    if missing:
+        return path, f"missing {', '.join(missing)}"
+    return path, ""
+
+
 def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) -> GateCheck:
     jobs = _read_text(ROOT / "business_api" / "jobs.py")
     models = _read_text(ROOT / "business_api" / "models.py")
@@ -1254,6 +1302,276 @@ def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) 
         "cloud_compute_job_execution_ready",
         "business API queued compute jobs and long-running production paths are cloud-job ready",
         evidence="business_api/jobs.py; business_api/app.py; business_api/*repository.py; tests/test_business_api_contracts.py",
+    )
+
+
+def _check_multi_machine_acceptance(artifact_dir: Path) -> GateCheck:
+    path = _latest_file(artifact_dir, "phase9_multi_machine_acceptance_*.json")
+    if path is not None:
+        try:
+            payload = _read_json(path)
+        except (OSError, json.JSONDecodeError) as exc:
+            return _fail(
+                23,
+                "real_multi_machine_acceptance_ready",
+                f"multi-machine acceptance evidence is unreadable: {exc}",
+                evidence=str(path),
+            )
+        required = (
+            "two_real_machines",
+            "two_users",
+            "same_project_refresh_consistent",
+            "permission_denial_verified",
+            "cloud_diagnostics_visible",
+        )
+        missing = [key for key in required if payload.get(key) is not True]
+        if payload.get("ready") is True and not missing:
+            return _pass(
+                23,
+                "real_multi_machine_acceptance_ready",
+                "real multi-machine acceptance evidence is ready",
+                evidence=str(path),
+            )
+        return _fail(
+            23,
+            "real_multi_machine_acceptance_ready",
+            "multi-machine acceptance evidence is incomplete",
+            evidence=str(path),
+            expected="ready=true and two machines/users/same project/permission/diagnostics checks true",
+            observed=f"ready={payload.get('ready')} missing={', '.join(missing)}",
+        )
+    exception, reason = _latest_approved_exception(
+        artifact_dir, "phase9_p1_12_multi_machine_acceptance_exception_*.json"
+    )
+    if exception is not None and not reason:
+        return _waiver(
+            23,
+            "real_multi_machine_acceptance_ready",
+            "real multi-machine acceptance is explicitly waived for Phase 9A",
+            evidence=str(exception),
+        )
+    return _fail(
+        23,
+        "real_multi_machine_acceptance_ready",
+        "real two-machine/two-user acceptance evidence is missing",
+        expected="phase9_multi_machine_acceptance_*.json ready=true or approved exception",
+        observed=reason if exception is not None else "missing",
+    )
+
+
+def _check_admin_workflow_acceptance(artifact_dir: Path) -> GateCheck:
+    path = _latest_file(artifact_dir, "phase9_admin_workflow_acceptance_*.json")
+    if path is None:
+        return _fail(
+            24,
+            "admin_workflow_acceptance_ready",
+            "administrator workflow acceptance evidence is missing",
+            expected="create/disable user, permission edit, force-offline, step-up, import and offline read-only evidence",
+        )
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(
+            24,
+            "admin_workflow_acceptance_ready",
+            f"administrator workflow evidence is unreadable: {exc}",
+            evidence=str(path),
+        )
+    required = (
+        "create_user",
+        "disable_user",
+        "edit_permissions",
+        "force_offline",
+        "sensitive_step_up",
+        "import_flow",
+        "offline_readonly",
+        "server_audit_visible",
+    )
+    missing = [key for key in required if payload.get(key) is not True]
+    if payload.get("ready") is True and not missing:
+        return _pass(
+            24,
+            "admin_workflow_acceptance_ready",
+            "administrator workflow acceptance evidence is ready",
+            evidence=str(path),
+        )
+    return _fail(
+        24,
+        "admin_workflow_acceptance_ready",
+        "administrator workflow acceptance evidence is incomplete",
+        evidence=str(path),
+        expected=", ".join(required),
+        observed=f"ready={payload.get('ready')} missing={', '.join(missing)}",
+    )
+
+
+def _check_same_version_update_strategy(artifact_dir: Path) -> GateCheck:
+    path = _latest_file(artifact_dir, "phase9_same_version_update_strategy_*.json")
+    if path is None:
+        return _fail(
+            25,
+            "same_version_update_strategy_verified",
+            "same-version 2.2.0 update/overwrite strategy evidence is missing",
+            expected="old-version upgrade and installed-2.2.0 overwrite hash verification",
+        )
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(
+            25,
+            "same_version_update_strategy_verified",
+            f"same-version update strategy evidence is unreadable: {exc}",
+            evidence=str(path),
+        )
+    required = (
+        "old_version_upgrade_verified",
+        "same_version_overwrite_verified",
+        "fixed_hash_visible_or_diagnostic",
+    )
+    missing = [key for key in required if payload.get(key) is not True]
+    if payload.get("ready") is True and not missing:
+        return _pass(
+            25,
+            "same_version_update_strategy_verified",
+            "same-version update/overwrite strategy is verified",
+            evidence=str(path),
+        )
+    return _fail(
+        25,
+        "same_version_update_strategy_verified",
+        "same-version update/overwrite strategy evidence is incomplete",
+        evidence=str(path),
+        expected=", ".join(required),
+        observed=f"ready={payload.get('ready')} missing={', '.join(missing)}",
+    )
+
+
+def _check_phase9_truth_documents_current(artifact_dir: Path) -> GateCheck:
+    doc = ROOT / "docs" / "PHASE9_PLAN_COMPLIANCE_REPAIR.md"
+    text = _read_text(doc)
+    latest_gate = _latest_file(artifact_dir, "phase9_release_sanity_gate_latest.json")
+    required = (
+        "Current Truth Boundary",
+        "P0-10 Cloud Compute Job Lifecycle",
+        "P1-15 Release Sanity Gate Coverage",
+        "Phase 9A must not be",
+    )
+    missing = [item for item in required if item not in text]
+    if latest_gate is None:
+        missing.append("phase9_release_sanity_gate_latest.json")
+    if missing:
+        return _fail(
+            26,
+            "phase9_truth_documents_current",
+            "Phase 9A truth documentation is not current enough for handoff",
+            evidence=str(doc),
+            expected="truth boundary, P0-10/P1-15 status, latest gate reference",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        26,
+        "phase9_truth_documents_current",
+        "Phase 9A truth documentation records the current incomplete boundary",
+        evidence=f"{doc}; {latest_gate}",
+    )
+
+
+def _check_ops_backup_restore_monitoring(artifact_dir: Path) -> GateCheck:
+    path = _latest_file(artifact_dir, "phase9_ops_backup_restore_monitoring_*.json")
+    if path is None:
+        return _fail(
+            27,
+            "ops_backup_restore_monitoring_ready",
+            "backup/restore/monitoring acceptance evidence is missing",
+            expected="backup schedule, restore drill, health monitor, alerting and audit-retention evidence",
+        )
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(
+            27,
+            "ops_backup_restore_monitoring_ready",
+            f"backup/restore/monitoring evidence is unreadable: {exc}",
+            evidence=str(path),
+        )
+    required = (
+        "backup_schedule_configured",
+        "restore_drill_passed",
+        "business_api_health_monitor",
+        "postgres_health_monitor",
+        "alerting_configured",
+        "audit_retention_180_days",
+    )
+    missing = [key for key in required if payload.get(key) is not True]
+    if payload.get("ready") is True and not missing:
+        return _pass(
+            27,
+            "ops_backup_restore_monitoring_ready",
+            "backup/restore/monitoring acceptance evidence is ready",
+            evidence=str(path),
+        )
+    return _fail(
+        27,
+        "ops_backup_restore_monitoring_ready",
+        "backup/restore/monitoring evidence is incomplete",
+        evidence=str(path),
+        expected=", ".join(required),
+        observed=f"ready={payload.get('ready')} missing={', '.join(missing)}",
+    )
+
+
+def _check_final_quality_gate(artifact_dir: Path) -> GateCheck:
+    result_files = [
+        item
+        for item in sorted(
+            artifact_dir.glob("phase9_final_quality_gate_*.json"),
+            key=lambda candidate: candidate.stat().st_mtime,
+            reverse=True,
+        )
+        if "_exception_" not in item.name
+    ]
+    path = result_files[0] if result_files else None
+    if path is not None:
+        try:
+            payload = _read_json(path)
+        except (OSError, json.JSONDecodeError) as exc:
+            return _fail(
+                28,
+                "final_quality_gate_ready",
+                f"final quality gate evidence is unreadable: {exc}",
+                evidence=str(path),
+            )
+        if payload.get("ready") is True and payload.get("scripts_check_ps1_passed") is True:
+            return _pass(
+                28,
+                "final_quality_gate_ready",
+                "final quality gate evidence is ready",
+                evidence=str(path),
+            )
+        return _fail(
+            28,
+            "final_quality_gate_ready",
+            "final quality gate evidence is incomplete",
+            evidence=str(path),
+            expected="ready=true and scripts_check_ps1_passed=true",
+            observed=f"ready={payload.get('ready')} scripts_check_ps1_passed={payload.get('scripts_check_ps1_passed')}",
+        )
+    exception, reason = _latest_approved_exception(
+        artifact_dir, "phase9_final_quality_gate_exception_*.json"
+    )
+    if exception is not None and not reason:
+        return _waiver(
+            28,
+            "final_quality_gate_ready",
+            "final scripts/check.ps1 rerun is explicitly waived with risk acceptance",
+            evidence=str(exception),
+        )
+    return _fail(
+        28,
+        "final_quality_gate_ready",
+        "final scripts/check.ps1 quality gate evidence is missing",
+        expected="phase9_final_quality_gate_*.json ready=true or approved exception",
+        observed=reason if exception is not None else "missing",
     )
 
 
@@ -1381,6 +1699,12 @@ def build_gate_report(
         _check_security_baseline_closure_static(),
         _check_server_side_permission_model_static(),
         _check_cloud_compute_job_execution_static(artifact_dir),
+        _check_multi_machine_acceptance(artifact_dir),
+        _check_admin_workflow_acceptance(artifact_dir),
+        _check_same_version_update_strategy(artifact_dir),
+        _check_phase9_truth_documents_current(artifact_dir),
+        _check_ops_backup_restore_monitoring(artifact_dir),
+        _check_final_quality_gate(artifact_dir),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"
