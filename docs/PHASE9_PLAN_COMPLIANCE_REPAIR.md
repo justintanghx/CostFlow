@@ -128,14 +128,18 @@ Current residual risk:
 
 Continue in this order:
 
-1. P0-6: complete server-side auth/session/security closure, including
-   complete session expiry evidence, brute-force/rate-limit evidence,
-   IDOR/authorization security evidence and unified error leakage checks.
-2. P0-9/P0-10: complete server-side permission enforcement and cloud job
+1. P0-9/P0-10: complete server-side permission enforcement and cloud job
    execution for long-running business work.
 
 P0-8 is now complete for current Business API business-write endpoints:
 `/mutations`, `/source/import`, and `/reports/generate-snapshot`.
+
+P0-6 is now complete for the code-level Phase 9S release-blocking security
+baseline: session expiry evidence, login brute-force lockout escalation,
+sensitive admin step-up, business mutation IDOR rejection, report project
+access rejection, production docs closure, uniform redacted unhandled errors
+and audit-retention configuration are covered by implementation, regression
+tests and release sanity gate check 20.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1
 acceptance/documentation/backup-quality gates are either passed or explicitly
@@ -258,9 +262,11 @@ Current residual risk:
   IDOR/authorization/error-leakage security test matrix remain separate P0
   work.
 
-## P0-6 Security Baseline: Sensitive Admin Step-Up
+## P0-6 Security Baseline
 
-Status: complete for the sensitive-admin-operation step-up sub-item only.
+Status: complete for the code-level Phase 9S release-blocking security
+baseline. This does not make Phase 9A complete; P0-9/P0-10 and remaining P1
+acceptance/ops gates still apply.
 
 Implementation:
 
@@ -277,6 +283,23 @@ Implementation:
 - Desktop TOTP verification now stores the TOTP-upgraded access token in
   `CloudClient._business_access_token`, so subsequent admin API calls carry the
   recent `aal2` token rather than the original login token.
+- Seven-day offline session expiry is enforced by the desktop login gate: after
+  the grace period, explicit offline entry marks the session read-only until an
+  online login clears the read-only reason.
+- `/auth/login` applies server-side username/IP lockout with the Phase 9S
+  defaults: 5 failures, 15-minute temporary lock, repeated lockouts escalating
+  to 1 hour. Login failures remain generic and are recorded as redacted auth
+  diagnostics.
+- `/mutations` now performs an API-layer project access check before repository
+  execution using the mutation's project scope. Ordinary users cannot bypass
+  the UI by submitting a mutation for another project.
+- Report snapshot create/list/read paths reject project filters or stored
+  snapshots outside the caller's allowed project scope.
+- The Business API now has a catch-all production exception handler that returns
+  a uniform `internal_error` payload with operation and diagnostics IDs, without
+  stack traces, service keys or local paths.
+- Business API docs/OpenAPI remain disabled by default, request bodies have a
+  bounded size, and audit retention defaults to more than 180 days.
 
 Gate coverage:
 
@@ -284,16 +307,38 @@ Gate coverage:
   `aal1`/stale/missing-iat rejection, and route dependency coverage for
   sensitive write endpoints.
 - `tests/test_login_gate.py` verifies TOTP verification updates the token used
-  by `_access_token()`.
+  by `_access_token()`, and verifies expired offline sessions become read-only
+  while successful online login clears that state.
+- `tests/test_business_api_contracts.py` verifies generic login failure
+  responses, temporary lockout, 1-hour escalation on repeated lockouts,
+  mutation project-IDOR rejection, report project access rejection, production
+  docs closure and redacted unhandled-error responses.
 - `scripts/phase9_release_sanity_gate.py` includes check 18:
   `sensitive_admin_operations_require_recent_mfa`.
+- `scripts/phase9_release_sanity_gate.py` includes check 20:
+  `phase9s_security_baseline_closure`.
+
+Validation:
+
+- `python -m pytest tests\test_business_api_contracts.py
+  tests\test_admin_service_security.py tests\test_phase9_release_sanity_gate.py
+  -q`: `73 passed`.
+- `python -m pytest tests\test_business_api_contracts.py
+  tests\test_admin_service_security.py tests\test_login_gate.py
+  tests\test_phase9_release_sanity_gate.py -q`: reported `113 passed`, then
+  exited non-zero in the Windows/PyQt teardown path already tracked as a
+  test-infrastructure residual risk.
+- `python -m ruff check business_api\app.py tests\test_business_api_contracts.py
+  scripts\phase9_release_sanity_gate.py tests\test_phase9_release_sanity_gate.py`:
+  passed.
 
 Current residual risk:
 
-- P0-6 is still not complete. Remaining P0-6 items are full seven-day session
-  expiry evidence, complete brute-force/rate-limit evidence, IDOR and
-  authorization matrix evidence across business read/write APIs, uniform
-  production error-leakage checks, and 180-day audit-retention proof.
+- This is code-level automated security baseline closure. It is not a live
+  penetration test or proof that every future endpoint is correctly scoped.
+  P0-9 remains responsible for completing the full server-side fine-grained
+  permission model, and P0-10 remains responsible for moving long-running
+  business work to cloud jobs.
 
 ## P0-8 Mutation And Source Import Write Contract
 

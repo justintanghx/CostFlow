@@ -9,6 +9,7 @@ from business_api import create_app
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
 from business_api.repository import InMemoryBusinessRepository
+from business_api.security import LoginLockoutStore
 from costflow.db import MasterDataMirrorDAO, open_db
 
 
@@ -131,6 +132,30 @@ def test_business_api_docs_can_be_enabled_for_local_debug_only() -> None:
     assert openapi.status_code == 200
 
 
+def test_business_api_unhandled_errors_use_uniform_redacted_response() -> None:
+    app = _app()
+
+    @app.get("/phase9-test-unhandled-error")
+    async def _phase9_test_unhandled_error():
+        raise RuntimeError("SERVICE_ROLE_KEY leaked from C:\\secret\\internal.py")
+
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.get("/phase9-test-unhandled-error", headers=_headers())
+
+    assert response.status_code == 500
+    body = response.json()
+    assert body["code"] == "internal_error"
+    assert body["message"] == "internal server error"
+    assert body["retryable"] is True
+    assert body["operation_id"] == "op-test"
+    assert body["diagnostics_id"] == "diag-test"
+    leaked = json.dumps(body)
+    assert "SERVICE_ROLE_KEY" not in leaked
+    assert "C:\\secret" not in leaked
+    assert "RuntimeError" not in leaked
+
+
 def test_business_api_rejects_large_request_body_before_auth() -> None:
     client = TestClient(_app(max_request_body_bytes=64))
 
@@ -232,6 +257,42 @@ def test_business_api_login_failures_are_generic_and_temporarily_locked() -> Non
     assert second.json()["code"] == "login_temporarily_locked"
     assert second.headers["Retry-After"] == "900"
     assert locked.status_code == 429
+
+
+def test_business_api_login_lockout_escalates_repeated_failures() -> None:
+    app = _app(
+        login_failure_limit=1,
+        login_lockout_seconds=900,
+        login_lockout_escalation_seconds=3600,
+        login_lockout_escalation_after_locks=2,
+    )
+    now = 1000.0
+    app.state.login_lockout = LoginLockoutStore(
+        failure_limit=1,
+        lockout_seconds=900,
+        escalation_seconds=3600,
+        escalation_after_locks=2,
+        window_seconds=900,
+        clock=lambda: now,
+    )
+    client = TestClient(app)
+
+    first = client.post(
+        "/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json={"username": "alice", "password": "bad"},
+    )
+    now += 901
+    second = client.post(
+        "/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json={"username": "alice", "password": "bad"},
+    )
+
+    assert first.status_code == 429
+    assert first.headers["Retry-After"] == "900"
+    assert second.status_code == 429
+    assert second.headers["Retry-After"] == "3600"
 
 
 def test_business_api_impact_manifest_and_mutation_dry_run() -> None:
@@ -365,6 +426,26 @@ def test_business_api_commit_mutation_rejects_mismatched_idempotency_key() -> No
 
     assert response.status_code == 400
     assert response.json()["code"] == "idempotency_key_mismatch"
+
+
+def test_business_api_commit_mutation_rejects_forbidden_project_idor() -> None:
+    client = _client()
+
+    response = client.post(
+        "/mutations",
+        headers=_headers(),
+        json={
+            "operation": "upsert",
+            "entity_type": "project_profile",
+            "entity_id": "project-2",
+            "base_revision": 0,
+            "payload": {"latest_progress": "should not write"},
+            "client_mutation_id": "client-forbidden-project",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "project_access_denied"
 
 
 def test_business_api_commit_mutation_is_idempotent_for_duplicate_submit() -> None:
@@ -2134,7 +2215,7 @@ def test_business_api_sqlite_bridge_project_budget_rename_rejects_stale_target_g
 
     stale = client.post(
         "/mutations",
-        headers=_headers(),
+        headers=_admin_headers(),
         json={
             "operation": "rename",
             "entity_type": "project_budget_version",

@@ -53,6 +53,7 @@ from .repository import (
     ReportSnapshotNotFound,
     RevisionConflict,
     UnknownImpact,
+    _job_project_ids,
 )
 from .security import LoginLockoutStore
 
@@ -478,6 +479,16 @@ def create_app(
             request, 422, code="validation_error", message="request validation failed"
         )
 
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+        return _json_error(
+            request,
+            500,
+            code="internal_error",
+            message="internal server error",
+            retryable=True,
+        )
+
     @app.get("/health", response_model=HealthInfo)
     async def health() -> HealthInfo:
         return HealthInfo(
@@ -591,8 +602,9 @@ def create_app(
     async def validate_mutation(
         body: MutationDryRunRequest,
         request: Request,
-        _: UserContext = Depends(_require_user),
+        user: UserContext = Depends(_require_user),
     ) -> MutationDryRunResponse:
+        _require_project_access(list(_job_project_ids(body)), user)
         active_graph: ImpactGraph = app.state.impact_graph
         impacted = active_graph.resolve(body.operation, body.entity_type)
         operation_id, diagnostics_id = _ids(request)
@@ -618,6 +630,7 @@ def create_app(
             idempotency_key=idempotency_key,
             actor_session_id=actor_session_id,
         )
+        _require_project_access(list(_job_project_ids(body)), user)
         active_graph: ImpactGraph = app.state.impact_graph
         repository: BusinessRepository = app.state.repository
         impacted = active_graph.resolve(body.operation, body.entity_type)

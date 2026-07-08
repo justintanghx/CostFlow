@@ -979,6 +979,89 @@ def _check_sensitive_admin_operations_require_recent_mfa_static() -> GateCheck:
     )
 
 
+def _check_security_baseline_closure_static() -> GateCheck:
+    app = _read_text(ROOT / "business_api" / "app.py")
+    config = _read_text(ROOT / "business_api" / "config.py")
+    security = _read_text(ROOT / "business_api" / "security.py")
+    login_tests = _read_text(ROOT / "tests" / "test_login_gate.py")
+    api_tests = _read_text(ROOT / "tests" / "test_business_api_contracts.py")
+    admin_tests = _read_text(ROOT / "tests" / "test_admin_service_security.py")
+
+    required = [
+        ("business_api/app.py", "@app.exception_handler(Exception)", app),
+        ("business_api/app.py", 'code="internal_error"', app),
+        ("business_api/app.py", "message=\"internal server error\"", app),
+        ("business_api/app.py", "_require_project_access(list(_job_project_ids(body)), user)", app),
+        ("business_api/config.py", "audit_retention_days: int = 3650", config),
+        ("business_api/config.py", "enable_docs: bool = False", config),
+        ("business_api/config.py", "login_failure_limit: int = 5", config),
+        ("business_api/config.py", "login_lockout_seconds: int = 15 * 60", config),
+        ("business_api/config.py", "login_lockout_escalation_seconds: int = 60 * 60", config),
+        ("business_api/security.py", "class LoginLockoutStore", security),
+        ("business_api/security.py", "self._escalation_seconds", security),
+        (
+            "tests/test_login_gate.py",
+            "test_login_gate_offline_expired_sets_session_readonly",
+            login_tests,
+        ),
+        (
+            "tests/test_login_gate.py",
+            "test_login_gate_online_clears_session_readonly",
+            login_tests,
+        ),
+        (
+            "tests/test_admin_service_security.py",
+            "test_admin_service_sensitive_step_up_accepts_recent_aal2",
+            admin_tests,
+        ),
+        (
+            "tests/test_business_api_contracts.py",
+            "test_business_api_login_failures_are_generic_and_temporarily_locked",
+            api_tests,
+        ),
+        (
+            "tests/test_business_api_contracts.py",
+            "test_business_api_login_lockout_escalates_repeated_failures",
+            api_tests,
+        ),
+        (
+            "tests/test_business_api_contracts.py",
+            "test_business_api_commit_mutation_rejects_forbidden_project_idor",
+            api_tests,
+        ),
+        (
+            "tests/test_business_api_contracts.py",
+            "test_business_api_report_snapshot_enforces_project_access",
+            api_tests,
+        ),
+        (
+            "tests/test_business_api_contracts.py",
+            "test_business_api_unhandled_errors_use_uniform_redacted_response",
+            api_tests,
+        ),
+        (
+            "tests/test_business_api_contracts.py",
+            "test_business_api_docs_are_disabled_by_default",
+            api_tests,
+        ),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            20,
+            "phase9s_security_baseline_closure",
+            "Phase 9S security baseline release blockers are not fully mapped to code/tests",
+            expected="session expiry, recent MFA, login lockout escalation, IDOR, uniform redacted errors, docs disabled and audit retention evidence",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        20,
+        "phase9s_security_baseline_closure",
+        "Phase 9S release-blocking security baseline has code-level gates and regression coverage",
+        evidence="business_api/app.py; business_api/config.py; business_api/security.py; tests/test_login_gate.py; tests/test_business_api_contracts.py; tests/test_admin_service_security.py",
+    )
+
+
 def _check_mutation_write_contract_static() -> GateCheck:
     app = _read_text(ROOT / "business_api" / "app.py")
     models = _read_text(ROOT / "business_api" / "models.py")
@@ -1100,6 +1183,7 @@ def build_gate_report(
         _check_desktop_login_routes_through_business_api_static(),
         _check_sensitive_admin_operations_require_recent_mfa_static(),
         _check_mutation_write_contract_static(),
+        _check_security_baseline_closure_static(),
     ]
     blocking = tuple(
         f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"
