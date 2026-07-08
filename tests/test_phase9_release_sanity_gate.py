@@ -106,6 +106,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[8].status == "pass"
     assert by_id[12].status == "waiver"
     assert by_id[13].status == "pass"
+    assert by_id[14].status == "pass"
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -147,3 +148,26 @@ def test_release_sanity_gate_fails_when_legacy_password_change_targets_remain(
 
     assert check.status == "fail"
     assert "remain outside" in check.detail
+
+
+def test_release_sanity_gate_fails_when_cloud_client_wires_legacy_local_ui(monkeypatch) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "main_window.py":
+            return "\n".join(
+                [
+                    "def _v2_business_api_mode(self):",
+                    "    return True",
+                    "self._v2_pause_btn = QToolButton(self)",
+                    'account_menu.addAction(_t("account.sync_conflicts"), self._v2_show_conflict_inbox)',
+                ]
+            )
+        if path.name == "test_login_gate.py":
+            return "def test_business_api_cloud_client_does_not_wire_legacy_local_ui(): pass"
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_legacy_local_ui_not_wired_static()
+
+    assert check.status == "fail"
+    assert "legacy local sync/rescue/restore/recompute UI wiring" in check.detail

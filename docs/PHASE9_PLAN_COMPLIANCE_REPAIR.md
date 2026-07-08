@@ -95,15 +95,43 @@ Continue in this order:
 
 1. P0-3: prove and enforce desktop cloud authority for all installed/upgrade
    paths.
-2. P0-4: remove old local sync, rescue, restore, and pause-recompute UI/runtime
-   paths from the production cloud client path.
-3. P0-5: implement full cloud diagnostics/log ingestion for version, API,
+2. P0-5: implement full cloud diagnostics/log ingestion for version, API,
    login, operation, error, security, and performance evidence.
-4. P0-6/P0-7: complete server-side auth/session/security closure, including
+3. P0-6/P0-7: complete server-side auth/session/security closure, including
    business-api login facade and step-up sensitive-operation verification.
-5. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
+4. P0-8/P0-9/P0-10: complete mutation contracts, server-side permission
    enforcement, and cloud job execution for long-running business work.
 
 Do not call Phase 9A fully complete until these P0 items and the remaining P1
 acceptance/documentation/backup-quality gates are either passed or explicitly
 recorded as approved exceptions.
+
+## P0-4 Legacy Local UI Removal
+
+Status: complete for the production cloud-client UI wiring portion.
+
+Implementation:
+
+- The normal `MainWindow` account menu no longer creates actions for legacy
+  local sync conflicts, sync failures, local data rescue, local data restore, or
+  local-vs-cloud reconcile.
+- The main toolbar no longer creates the `暂停重算` escape button.
+- Business API mode now short-circuits the legacy local sync status snapshot to
+  zero, so close/update/account-menu refresh paths do not surface old
+  `sync_queue` / `conflict_log` state as if it were active cloud state.
+- The lower-level legacy dialog/service modules remain for migration,
+  rollback, and focused legacy tests, but they are not wired into the normal
+  production cloud client UI.
+
+Gate coverage:
+
+- `tests/test_login_gate.py` includes
+  `test_business_api_cloud_client_does_not_wire_legacy_local_ui`.
+- `scripts/phase9_release_sanity_gate.py` includes check 14:
+  `legacy_local_ui_not_wired_in_cloud_client`.
+
+Current residual risk:
+
+- This closes the user-visible P0-4 regression shown in the screenshot. It does
+  not complete P0-10 cloud job execution for every long-running local compute
+  path; that remains a separate P0 item.

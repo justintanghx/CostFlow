@@ -203,7 +203,9 @@ def _login(
                 "ordinary_user_admin_api_denied",
                 "ordinary user login failed, so admin API denial could not be verified",
                 expected="login 200",
-                observed=str(result.status_code) if result.status_code is not None else result.error,
+                observed=str(result.status_code)
+                if result.status_code is not None
+                else result.error,
             ),
             "",
         )
@@ -272,7 +274,10 @@ def _check_public_account_requests_default_closed(
 ) -> GateCheck:
     app_path = ROOT / "admin_service" / "app.py"
     text = _read_text(app_path)
-    if 'ALLOW_PUBLIC_ACCOUNT_REQUESTS = _bool_env("ALLOW_PUBLIC_ACCOUNT_REQUESTS", False)' not in text:
+    if (
+        'ALLOW_PUBLIC_ACCOUNT_REQUESTS = _bool_env("ALLOW_PUBLIC_ACCOUNT_REQUESTS", False)'
+        not in text
+    ):
         return _fail(
             2,
             "public_account_requests_default_closed",
@@ -355,8 +360,16 @@ def _check_legacy_sync_disabled_static() -> GateCheck:
         ("workbook.py", "business_api_read_models_enabled", workbook),
         ("workbook.py", "set_outbox_enabled(False)", workbook),
         ("workbook.py", "_costflow_sync_driver = None", workbook),
-        ("persistence.py", "Business API mode is enabled; legacy mirror sync is disabled.", persistence),
-        ("test_login_gate.py", "test_ensure_costflow_business_api_mode_disables_legacy_sync", tests),
+        (
+            "persistence.py",
+            "Business API mode is enabled; legacy mirror sync is disabled.",
+            persistence,
+        ),
+        (
+            "test_login_gate.py",
+            "test_ensure_costflow_business_api_mode_disables_legacy_sync",
+            tests,
+        ),
         ("test_login_gate.py", "test_manual_cloud_sync_business_api_mode_is_noop", tests),
     ]
     missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
@@ -373,6 +386,41 @@ def _check_legacy_sync_disabled_static() -> GateCheck:
         "legacy_sync_outbox_disabled_in_business_api_mode",
         "business API mode disables legacy sync driver/outbox and has regression tests",
         evidence="costflow/app/controllers/workbook.py; costflow/app/controllers/persistence.py; tests/test_login_gate.py",
+    )
+
+
+def _check_legacy_local_ui_not_wired_static() -> GateCheck:
+    main_window = _read_text(ROOT / "costflow" / "app" / "main_window.py")
+    tests = _read_text(ROOT / "tests" / "test_login_gate.py")
+    forbidden = [
+        "self._v2_pause_btn = QToolButton(self)",
+        "self._v2_pause_btn.clicked.connect",
+        '_t("account.sync_conflicts"), self._v2_show_conflict_inbox',
+        '_t("account.sync_failed"), self._v2_show_dead_queue',
+        '_lbl("本地数据救援…"), self._v2_show_local_rescue',
+        '_lbl("数据对账…"), self._v2_show_reconcile',
+        '_lbl("数据恢复…"), self._v2_show_restore_preview',
+    ]
+    present = [needle for needle in forbidden if needle in main_window]
+    missing_required = []
+    if "_v2_business_api_mode" not in main_window:
+        missing_required.append("main_window.py:_v2_business_api_mode")
+    if "test_business_api_cloud_client_does_not_wire_legacy_local_ui" not in tests:
+        missing_required.append("test_login_gate.py:cloud legacy UI regression")
+    if present or missing_required:
+        return _fail(
+            14,
+            "legacy_local_ui_not_wired_in_cloud_client",
+            "legacy local sync/rescue/restore/recompute UI wiring is still reachable",
+            evidence="costflow/app/main_window.py; tests/test_login_gate.py",
+            expected="no legacy local UI addAction/button wiring and regression test present",
+            observed="; ".join([*present, *missing_required]),
+        )
+    return _pass(
+        14,
+        "legacy_local_ui_not_wired_in_cloud_client",
+        "cloud client no longer wires legacy local sync/rescue/restore/recompute UI entries",
+        evidence="costflow/app/main_window.py; tests/test_login_gate.py",
     )
 
 
@@ -418,7 +466,9 @@ def _check_missing_client_version_426(
     ssl_context: ssl.SSLContext | None,
 ) -> GateCheck:
     if not business_base_url:
-        return _fail(6, "business_api_missing_client_version_rejected", "business API URL is missing")
+        return _fail(
+            6, "business_api_missing_client_version_rejected", "business API URL is missing"
+        )
     result = _request("GET", f"{business_base_url}/version", ssl_context=ssl_context)
     return _status_check(
         6,
@@ -483,8 +533,12 @@ def _check_ordinary_user_admin_api_fails(
 
 
 def _check_admin_mfa_evidence(artifact_dir: Path) -> GateCheck:
-    prompt = _latest_file(artifact_dir, "phase9_local_fixed_220_admin_mfa_bind_prompt_redacted_*.png")
-    success = _latest_file(artifact_dir, "phase9_local_fixed_220_admin_after_mfa_bind_redacted_*.png")
+    prompt = _latest_file(
+        artifact_dir, "phase9_local_fixed_220_admin_mfa_bind_prompt_redacted_*.png"
+    )
+    success = _latest_file(
+        artifact_dir, "phase9_local_fixed_220_admin_after_mfa_bind_redacted_*.png"
+    )
     if prompt is None or success is None:
         return _fail(
             9,
@@ -624,7 +678,9 @@ def _check_legacy_accounts_force_password_change(artifact_dir: Path) -> GateChec
             f"legacy-account forced password-change evidence is unreadable: {exc}",
             evidence=str(path),
         )
-    summary = payload.get("status_summary") if isinstance(payload.get("status_summary"), dict) else {}
+    summary = (
+        payload.get("status_summary") if isinstance(payload.get("status_summary"), dict) else {}
+    )
     target_count = payload.get("target_count")
     legacy_clear = summary.get("legacy_clear_without_force_change")
     if target_count == 0 and legacy_clear == 0:
@@ -670,8 +726,11 @@ def build_gate_report(
         _check_fixed_package_hash(artifact_dir),
         _check_waiver_not_counted_as_pass(artifact_dir),
         _check_legacy_accounts_force_password_change(artifact_dir),
+        _check_legacy_local_ui_not_wired_static(),
     ]
-    blocking = tuple(f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail")
+    blocking = tuple(
+        f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail"
+    )
     return GateReport(
         generated_at=_utc_now().isoformat(),
         plan_dir=str(plan_dir),
@@ -709,12 +768,16 @@ def render_markdown(report: GateReport) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_report(report: GateReport, *, output_dir: Path, timestamp: str | None = None) -> tuple[Path, Path]:
+def write_report(
+    report: GateReport, *, output_dir: Path, timestamp: str | None = None
+) -> tuple[Path, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     stamp = timestamp or _utc_now().strftime("%Y%m%dT%H%M%SZ")
     json_path = output_dir / f"phase9_release_sanity_gate_{stamp}.json"
     md_path = output_dir / f"phase9_release_sanity_gate_{stamp}.md"
-    json_path.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    json_path.write_text(
+        json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     md_path.write_text(render_markdown(report), encoding="utf-8")
     latest_json = output_dir / "phase9_release_sanity_gate_latest.json"
     latest_md = output_dir / "phase9_release_sanity_gate_latest.md"

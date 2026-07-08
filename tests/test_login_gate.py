@@ -83,6 +83,39 @@ def test_ensure_costflow_business_api_mode_disables_legacy_sync(qapp, tmp_path, 
         w.close()
 
 
+def test_business_api_cloud_client_does_not_wire_legacy_local_ui(qapp, tmp_path, monkeypatch):
+    import CostFlow
+    from costflow.db import SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    w = CostFlow.MainWindow()
+    try:
+        w.ensure_db_only()
+        SettingsDAO(w._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "1")
+        w.ensure_costflow()
+
+        assert w._v2_pause_btn is None
+        assert w._v2_conflict_action is None
+        assert w._v2_dead_action is None
+        assert w._v2_local_rescue_action is None
+        assert w._v2_reconcile_action is None
+        assert w._v2_restore_action is None
+
+        account_texts = [
+            action.text() for action in w._v2_account_btn.menu().actions() if action.text()
+        ]
+        forbidden = ("同步冲突", "同步失败", "本地数据救援", "数据恢复", "数据对账")
+        assert not any(label in text for text in account_texts for label in forbidden)
+        assert w._v2_sync_status_snapshot() == {
+            "pending_count": 0,
+            "dead_count": 0,
+            "conflict_count": 0,
+        }
+    finally:
+        w.close()
+
+
 def test_manual_cloud_sync_business_api_mode_is_noop(qapp, tmp_path, monkeypatch):
     import CostFlow
     from costflow.db import SettingsDAO

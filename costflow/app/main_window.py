@@ -292,6 +292,18 @@ class MainWindow(
             sess = None
         return sess.user_id if (sess is not None and getattr(sess, "user_id", "")) else "local"
 
+    def _v2_business_api_mode(self) -> bool:
+        """Return whether this desktop session is using the business API as authority."""
+        db = self.__dict__.get("_costflow_db")
+        if db is None:
+            return False
+        try:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            return bool(business_api_read_models_enabled(db))
+        except Exception:
+            return False
+
     def _v2_guard_edit(self, title: str, *, scope=None) -> bool:
         """粗粒度编辑权限闸 (Phase 1.5 权限闸) —— 改业务数据前先问一句「你有权改吗」。
 
@@ -507,7 +519,9 @@ class MainWindow(
         self._v2_refresh_conflict_badge()
 
     def _v2_conflict_count(self) -> int:
-        """未处理同步冲突条数(读本地 conflict_log; 出错/无库时为 0)。"""
+        """Return unresolved legacy sync conflicts for non-business-API mode."""
+        if self._v2_business_api_mode():
+            return 0
         try:
             db = getattr(self, "_costflow_db", None)
             if db is None:
@@ -519,7 +533,9 @@ class MainWindow(
             return 0
 
     def _v2_dead_count(self) -> int:
-        """卡死(同步失败)的改动条数(读本地 sync_queue status='dead'; 出错/无库时为 0)。S4。"""
+        """Return dead legacy sync rows for non-business-API mode."""
+        if self._v2_business_api_mode():
+            return 0
         try:
             db = getattr(self, "_costflow_db", None)
             if db is None:
@@ -1933,6 +1949,8 @@ class MainWindow(
         label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
 
     def _v2_sync_status_snapshot(self) -> dict:
+        if self._v2_business_api_mode():
+            return {"pending_count": 0, "dead_count": 0, "conflict_count": 0}
         try:
             db = getattr(self, "_costflow_db", None)
             if db is None:
@@ -2651,15 +2669,6 @@ class MainWindow(
         # 状态。点击=只暂停界面重算/重画, 编辑/同步照常; 再点或切视角即恢复并一次性算清。flag
         # COSTFLOW_PAUSE_RECOMPUTE_BUTTON=0 时不出现(退回零按钮老行为)。
         self._v2_pause_btn = None
-        if os.environ.get("COSTFLOW_PAUSE_RECOMPUTE_BUTTON", "1") != "0":
-            self._v2_pause_btn = QToolButton(self)
-            self._v2_pause_btn.setText("暂停重算")
-            self._v2_pause_btn.setToolTip(
-                "暂停界面重算/重画(数据照常保存和同步)。卡住时点一下界面立刻不卡; "
-                "再点一下或切换视角即恢复并把这期间的改动一次性算清。"
-            )
-            self._v2_pause_btn.clicked.connect(self._v2_toggle_recompute_pause)
-            grid_bar.addWidget(self._v2_pause_btn)
 
         # Phase3b: 去掉这里的 stretch —— grid_bar 要与 toolbar 合并成一条左对齐工具条。
         # Phase 2 账户菜单(右上角): 修改密码 / 用户管理(仅管理员) / 退出登录
@@ -2702,29 +2711,18 @@ class MainWindow(
         )
         account_menu.addSeparator()
         # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。
-        self._v2_conflict_action = account_menu.addAction(
-            _t("account.sync_conflicts"), self._v2_show_conflict_inbox
-        )
+        self._v2_conflict_action = None
         # S4(审计 H1): 同步失败(死队列)面板 —— 列出推送失败卡死的改动+真因+重试全部。默认隐藏, 有 dead 才显。
-        self._v2_dead_action = account_menu.addAction(
-            _t("account.sync_failed"), self._v2_show_dead_queue
-        )
-        self._v2_dead_action.setVisible(False)
+        self._v2_dead_action = None
         self._v2_cloud_jobs_action = account_menu.addAction(
             _t("account.cloud_jobs"), self._v2_show_cloud_jobs
         )
         self._v2_cloud_jobs_action.setVisible(False)
-        self._v2_local_rescue_action = account_menu.addAction(
-            _lbl("本地数据救援…"), self._v2_show_local_rescue
-        )
+        self._v2_local_rescue_action = None
         # C 数据对账: 本机 vs 云端逐表行数体检(仅管理员, 在 aboutToShow 里按角色显隐)。
-        self._v2_reconcile_action = account_menu.addAction(
-            _lbl("数据对账…"), self._v2_show_reconcile
-        )
+        self._v2_reconcile_action = None
         # §5.5 数据恢复·只读预览: 选项目+时间点看会改哪些行(仅管理员; 写回待 owner 5 决策)。
-        self._v2_restore_action = account_menu.addAction(
-            _lbl("数据恢复…"), self._v2_show_restore_preview
-        )
+        self._v2_restore_action = None
         account_menu.addSeparator()
         self._v2_logout_action = account_menu.addAction(_lbl("退出登录"), self._v2_logout)
         account_menu.aboutToShow.connect(self._v2_refresh_account_menu)
