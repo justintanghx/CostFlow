@@ -296,12 +296,13 @@ Current residual risk:
   authorization matrix evidence across business read/write APIs, uniform
   production error-leakage checks, and 180-day audit-retention proof.
 
-## P0-8 Mutation Write Contract
+## P0-8 Mutation And Source Import Write Contract
 
-Status: complete for the core `/mutations` commit path; incomplete for the
-full P0-8 item because `POST /source/import` still needs client-supplied
-`base_revision` / idempotency enforcement before source replacement imports
-meet the same overwrite-prevention standard.
+Status: complete for the core `/mutations` commit path and the staged
+`POST /source/import` replacement-import path. P0-8 is still not globally
+complete until every remaining business write endpoint, including report
+snapshot creation, is audited against the same actor/idempotency/base-revision
+standard.
 
 Implementation completed:
 
@@ -324,6 +325,21 @@ Implementation completed:
 - The production Postgres repository methods that were accidentally nested
   under `_flow_raw_json_payload()` are restored onto `PostgresBusinessRepository`.
   This closes a production-only class-shape defect for queue and report methods.
+- `POST /source/import` now applies the same first-principles write contract for
+  full-source replacement imports:
+  - clients must provide the `base_revision` they observed before upload;
+  - clients must provide an actor session and idempotency key;
+  - stale imports are rejected with `revision_conflict` before deleting or
+    replacing source rows;
+  - duplicate imports with the same idempotency key return the original
+    revision/source batch response and do not enqueue duplicate jobs.
+- `GET /source/revisions` exposes the current authoritative source revision so
+  desktop import adapters can fetch the server revision immediately before
+  submitting an import.
+- The staged desktop source-import adapters now fetch the current source
+  revision and submit `base_revision` plus a client import ID for both
+  dynamic external-cost imports and Speed Lark / Payment Lark / Ramp flow-source
+  imports.
 - Added SQL migration
   `business_api/sql/010_business_mutation_write_contract.sql` for existing
   production databases:
@@ -336,9 +352,12 @@ Gate coverage:
 
 - `tests/test_business_api_contracts.py` verifies missing actor rejection,
   idempotency-key mismatch rejection, duplicate-submit idempotency, production
-  Postgres repository method coverage and SQL migration coverage.
+  Postgres repository method coverage, source-import fresh-revision/idempotency
+  behavior and SQL migration coverage.
 - `tests/test_business_api_client.py` verifies the desktop mutation commit sends
   `Idempotency-Key`, `X-CostFlow-Actor-Session-Id`, and matching body fields.
+  It also verifies the desktop source-import request sends the same write
+  contract and can read `/source/revisions`.
 - `scripts/phase9_release_sanity_gate.py` includes check 19:
   `mutation_write_contract_ready`.
 
@@ -353,8 +372,8 @@ Validation:
 
 Current residual risk:
 
-- P0-8 is not globally complete. `POST /source/import` still replaces a source
-  snapshot based on the current server revision and does not require the client
-  to supply the base revision it observed before upload. That remaining work is
-  required before daily source imports fully satisfy the first-principles
-  standard of preventing duplicate, stale or unaudited business writes.
+- P0-8 is not globally complete. The same write-contract audit still needs to
+  cover every remaining business write endpoint that is outside `/mutations` and
+  `/source/import`, especially report snapshot creation, before final release
+  can claim all writes satisfy the first-principles standard of preventing
+  duplicate, stale or unaudited business writes.

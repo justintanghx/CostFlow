@@ -34,6 +34,7 @@ from .models import (
     ReportSnapshotResponse,
     SourceImportRequest,
     SourceImportResponse,
+    SourceRevisionResponse,
     TokenResponse,
     UserContext,
     VersionInfo,
@@ -161,6 +162,50 @@ def _apply_mutation_write_contract(
             detail={
                 "code": "idempotency_key_mismatch",
                 "message": "Idempotency-Key must match client_mutation_id",
+            },
+        )
+    body.actor_session_id = clean_actor_session_id
+    body.idempotency_key = clean_idempotency_key
+
+
+def _apply_source_import_write_contract(
+    body: SourceImportRequest,
+    *,
+    idempotency_key: str,
+    actor_session_id: str,
+) -> None:
+    body_actor_session_id = str(body.actor_session_id or "").strip()
+    header_actor_session_id = str(actor_session_id or "").strip()
+    clean_actor_session_id = body_actor_session_id or header_actor_session_id
+    if not clean_actor_session_id:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "actor_session_id_required",
+                "message": "actor_session_id is required for source imports",
+            },
+        )
+    body_idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
+    header_idempotency_key = str(idempotency_key or "").strip()
+    clean_idempotency_key = header_idempotency_key or body_idempotency_key
+    if not clean_idempotency_key:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "idempotency_key_required",
+                "message": "Idempotency-Key is required for source imports",
+            },
+        )
+    if (
+        header_idempotency_key
+        and body_idempotency_key
+        and header_idempotency_key != body_idempotency_key
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "idempotency_key_mismatch",
+                "message": "Idempotency-Key must match client_import_id",
             },
         )
     body.actor_session_id = clean_actor_session_id
@@ -805,10 +850,48 @@ def create_app(
                 detail={"code": "compute_job_not_found", "message": str(exc)},
             ) from exc
 
+    @app.get("/source/revisions", response_model=SourceRevisionResponse)
+    async def read_source_revision(
+        source_kind: str,
+        source_key: str,
+        user: UserContext = Depends(_require_user),
+    ) -> SourceRevisionResponse:
+        _require_admin_access(user, feature="source revision")
+        clean_source_kind = str(source_kind or "").strip()
+        if clean_source_kind not in {"external_costs", "source_rows"}:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "unknown_source_kind",
+                    "message": "source_kind must be external_costs or source_rows",
+                },
+            )
+        clean_source_key = str(source_key or "").strip()
+        if not clean_source_key:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "source_key_required",
+                    "message": "source_key is required",
+                },
+            )
+        repository: BusinessRepository = app.state.repository
+        revision = await repository.source_revision(
+            source_kind=clean_source_kind,
+            source_key=clean_source_key,
+        )
+        return SourceRevisionResponse(
+            source_kind=clean_source_kind,
+            source_key=clean_source_key,
+            revision=revision,
+        )
+
     @app.post("/source/import", response_model=SourceImportResponse)
     async def import_source(
         body: SourceImportRequest,
         request: Request,
+        idempotency_key: str = Header(default="", alias="Idempotency-Key"),
+        actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> SourceImportResponse:
         _require_admin_access(user, feature="source import")
@@ -816,6 +899,11 @@ def create_app(
         repository: BusinessRepository = app.state.repository
         impacted = active_graph.resolve("import", body.source_kind)
         operation_id, diagnostics_id = _ids(request)
+        _apply_source_import_write_contract(
+            body,
+            idempotency_key=idempotency_key,
+            actor_session_id=actor_session_id,
+        )
         try:
             return await repository.import_source(
                 body,
@@ -830,6 +918,28 @@ def create_app(
                 detail={
                     "code": "unknown_impact_rule",
                     "message": "source import has no approved impact rule",
+                },
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "invalid_source_import_request",
+                    "message": str(exc),
+                },
+            ) from exc
+        except RevisionConflict as exc:
+            expected_revision = (
+                exc.expected_revision if exc.expected_revision is not None else body.base_revision
+            )
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "revision_conflict",
+                    "message": (
+                        f"base_revision {expected_revision} for {exc.entity_key} is stale; "
+                        f"current revision is {exc.current_revision}"
+                    ),
                 },
             ) from exc
 

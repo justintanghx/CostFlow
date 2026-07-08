@@ -51,6 +51,7 @@ from .models import (
     ReportSnapshotResponse,
     SourceImportRequest,
     SourceImportResponse,
+    SourceMetaRecord,
     UserContext,
 )
 from .repository import (
@@ -267,10 +268,21 @@ class SQLiteBusinessRepository:
         if source_kind not in {"external_costs", "source_rows"}:
             raise UnknownImpact
         entity_key = f"{source_kind}:{source_key}"
+        idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
         source_batch_id = uuid.uuid4().hex
         async with self._lock:
             with self.db.transaction(suppress_outbox=True) as conn:
+                if idempotency_key:
+                    existing = self._mutation_by_idempotency_key(idempotency_key)
+                    if existing is not None:
+                        return self._source_import_response_from_row(existing)
                 current_revision = self._revision(entity_key)
+                if int(body.base_revision) != current_revision:
+                    raise RevisionConflict(
+                        current_revision,
+                        entity_key=entity_key,
+                        expected_revision=int(body.base_revision),
+                    )
                 if source_kind == "external_costs":
                     rows_imported = self._replace_external_cost_source(source_key, body.rows)
                 else:
@@ -283,9 +295,11 @@ class SQLiteBusinessRepository:
                     operation="import",
                     entity_type=source_kind,
                     entity_id=source_key,
-                    base_revision=current_revision,
+                    base_revision=body.base_revision,
                     payload=payload,
-                    client_mutation_id=operation_id,
+                    client_mutation_id=body.client_import_id or idempotency_key,
+                    actor_session_id=body.actor_session_id,
+                    idempotency_key=idempotency_key,
                 )
                 queued_jobs = self._insert_mutation_metadata(
                     body=mutation_body,
@@ -340,6 +354,10 @@ class SQLiteBusinessRepository:
             impacted=impact,
             queued_jobs=queued_jobs,
         )
+
+    async def source_revision(self, *, source_kind: str, source_key: str) -> int:
+        entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
+        return self._revision(entity_key)
 
     async def queue_counts(self) -> QueueCounts:
         counts = QueueCounts()
@@ -1888,6 +1906,77 @@ class SQLiteBusinessRepository:
             operation_id=str(row["operation_id"] or ""),
             diagnostics_id=str(row["diagnostics_id"] or ""),
             impacted=ImpactRule(**_json_loads(row["impact_json"], default={})),
+            queued_jobs=[
+                QueuedJob(
+                    job_id=str(job["job_id"] or ""),
+                    job_type=str(job["job_type"] or ""),
+                    status=str(job["status"] or "queued"),  # type: ignore[arg-type]
+                    cache_scopes=_json_loads(job["cache_scopes_json"], default=[]),
+                    project_ids=_json_loads(job["project_ids_json"], default=[]),
+                    source_key=str(job["source_key"] or ""),
+                    source_batch_id=str(job["source_batch_id"] or ""),
+                )
+                for job in job_rows
+            ],
+        )
+
+    def _source_import_response_from_row(self, row) -> SourceImportResponse:
+        audit_id = str(row["audit_id"] or "")
+        payload = _json_loads(row["payload_json"], default={})
+        impact = ImpactRule(**_json_loads(row["impact_json"], default={}))
+        source_kind = str(row["entity_type"] or "")
+        source_key = str(row["entity_id"] or "")
+        source_batch_id = str(payload.get("source_batch_id") or "")
+        job_rows = self.db.fetchall(
+            """
+            SELECT *
+            FROM business_compute_jobs
+            WHERE audit_id=?
+            ORDER BY created_at, job_id
+            """,
+            (audit_id,),
+        )
+        rows_imported = 0
+        rows_skipped = max(0, int(payload.get("rows_skipped") or 0))
+        if job_rows:
+            rows_imported = max(int(job["rows_imported"] or 0) for job in job_rows)
+            rows_skipped = max(int(job["rows_skipped"] or 0) for job in job_rows)
+        source_meta_row = self.db.fetchone(
+            """
+            SELECT source_key, updated_at, status, detail, excel_path
+            FROM data_source_meta
+            WHERE source_key=?
+            """,
+            (source_key,),
+        )
+        source_meta = (
+            SourceMetaRecord(
+                source_key=str(source_meta_row["source_key"] or ""),
+                updated_at=float(source_meta_row["updated_at"] or 0.0),
+                status=str(source_meta_row["status"] or ""),
+                detail=str(source_meta_row["detail"] or ""),
+                excel_path=str(source_meta_row["excel_path"] or ""),
+            )
+            if source_meta_row is not None
+            else _source_meta_record(
+                source_key=source_key,
+                source_detail=str(payload.get("source_detail") or ""),
+                rows_imported=rows_imported,
+                updated_at=0.0,
+                source_kind=source_kind,
+            )
+        )
+        return SourceImportResponse(
+            revision=int(row["revision"] or 0),
+            source_kind=source_kind,  # type: ignore[arg-type]
+            source_key=source_key,
+            source_batch_id=source_batch_id,
+            rows_imported=rows_imported,
+            rows_skipped=rows_skipped,
+            source_meta=source_meta,
+            operation_id=str(row["operation_id"] or ""),
+            diagnostics_id=str(row["diagnostics_id"] or ""),
+            impacted=impact,
             queued_jobs=[
                 QueuedJob(
                     job_id=str(job["job_id"] or ""),

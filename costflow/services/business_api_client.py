@@ -145,6 +145,14 @@ class BusinessApiClient:
     def import_source(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/source/import", payload=payload)
 
+    def source_revision(self, *, source_kind: str, source_key: str) -> int:
+        params = {
+            "source_kind": str(source_kind or "").strip(),
+            "source_key": str(source_key or "").strip(),
+        }
+        response = self._request("GET", "/source/revisions", params=params)
+        return int(response.get("revision") or 0)
+
     def list_jobs(
         self,
         *,
@@ -270,6 +278,13 @@ class BusinessApiClient:
             if path == "/mutations" and client_mutation_id:
                 clean_payload.setdefault("idempotency_key", client_mutation_id)
                 headers["Idempotency-Key"] = client_mutation_id
+            if path == "/source/import":
+                client_import_id = str(clean_payload.get("client_import_id") or "").strip()
+                if not client_import_id:
+                    client_import_id = f"source-import-{uuid.uuid4().hex}"
+                    clean_payload["client_import_id"] = client_import_id
+                clean_payload.setdefault("idempotency_key", client_import_id)
+                headers["Idempotency-Key"] = client_import_id
             headers["X-CostFlow-Actor-Session-Id"] = self._actor_session_id
         if auth_required and token:
             headers["Authorization"] = f"Bearer {token}"

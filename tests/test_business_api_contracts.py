@@ -2431,6 +2431,8 @@ def test_business_api_source_import_requires_admin_access() -> None:
         json={
             "source_kind": "external_costs",
             "source_key": "scope.dynamic_cost",
+            "base_revision": 0,
+            "client_import_id": "requires-admin-import-1",
             "source_detail": "dynamic.xlsx",
             "source_columns": ["Cost Code"],
             "matched_columns": {"cost_code": "Cost Code"},
@@ -2441,6 +2443,57 @@ def test_business_api_source_import_requires_admin_access() -> None:
 
     assert response.status_code == 403
     assert response.json()["code"] == "admin_access_required"
+
+
+def test_business_api_source_import_requires_fresh_revision_and_is_idempotent() -> None:
+    client = _client()
+
+    before = client.get(
+        "/source/revisions?source_kind=external_costs&source_key=scope.dynamic_cost",
+        headers=_admin_headers(),
+    )
+    assert before.status_code == 200
+    assert before.json()["revision"] == 0
+
+    payload = {
+        "source_kind": "external_costs",
+        "source_key": "scope.dynamic_cost",
+        "base_revision": 0,
+        "client_import_id": "source-import-idempotent-1",
+        "source_detail": "dynamic.xlsx",
+        "source_columns": ["Cost Code"],
+        "matched_columns": {"cost_code": "Cost Code"},
+        "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
+        "rows_skipped": 0,
+    }
+    first = client.post("/source/import", headers=_admin_headers(), json=payload)
+    duplicate = client.post("/source/import", headers=_admin_headers(), json=payload)
+
+    assert first.status_code == 200
+    assert duplicate.status_code == 200
+    assert duplicate.json()["revision"] == first.json()["revision"]
+    assert duplicate.json()["source_batch_id"] == first.json()["source_batch_id"]
+    repository = client.app.state.repository
+    assert len(repository.jobs) == len(first.json()["queued_jobs"])
+
+    after = client.get(
+        "/source/revisions?source_kind=external_costs&source_key=scope.dynamic_cost",
+        headers=_admin_headers(),
+    )
+    assert after.status_code == 200
+    assert after.json()["revision"] == 1
+
+    stale = client.post(
+        "/source/import",
+        headers=_admin_headers(),
+        json={
+            **payload,
+            "client_import_id": "source-import-stale-1",
+            "rows": [{"cost_code": "05-00-0001", "dynamic_cost": 6.0}],
+        },
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "revision_conflict"
 
 
 def test_business_api_sqlite_bridge_source_import_updates_external_cost_read_model(
@@ -2464,6 +2517,8 @@ def test_business_api_sqlite_bridge_source_import_updates_external_cost_read_mod
         json={
             "source_kind": "external_costs",
             "source_key": "scope.dynamic_cost",
+            "base_revision": 0,
+            "client_import_id": "external-import-1",
             "source_detail": "dynamic.xlsx",
             "source_columns": ["Cost Code", "Dynamic Cost"],
             "matched_columns": {"cost_code": "Cost Code", "dynamic_cost": "Dynamic Cost"},
@@ -2546,6 +2601,8 @@ def test_business_api_sqlite_bridge_source_import_updates_external_cost_read_mod
         json={
             "source_kind": "external_costs",
             "source_key": "scope.dynamic_cost",
+            "base_revision": 1,
+            "client_import_id": "external-import-2",
             "source_detail": "dynamic-v2.xlsx",
             "source_columns": ["Cost Code", "Dynamic Cost"],
             "matched_columns": {"cost_code": "Cost Code", "dynamic_cost": "Dynamic Cost"},
@@ -2602,6 +2659,8 @@ def test_business_api_sqlite_bridge_source_import_replaces_flow_transactions(
         json={
             "source_kind": "source_rows",
             "source_key": "speed_lark",
+            "base_revision": 0,
+            "client_import_id": "source-rows-import-1",
             "source_detail": "speed.xlsx",
             "rows": [
                 {
@@ -2662,6 +2721,8 @@ def test_business_api_sqlite_bridge_source_import_replaces_flow_transactions(
         json={
             "source_kind": "source_rows",
             "source_key": "speed_lark",
+            "base_revision": 1,
+            "client_import_id": "source-rows-import-2",
             "source_detail": "speed-v2.xlsx",
             "rows": [
                 {

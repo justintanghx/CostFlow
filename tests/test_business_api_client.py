@@ -380,10 +380,10 @@ def test_business_api_client_posts_mutations() -> None:
 
 
 def test_business_api_client_posts_source_import_payload() -> None:
-    seen: list[tuple[str, str, bytes | None]] = []
+    seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
 
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
-        seen.append((method, url, body))
+        seen.append((method, url, headers, body))
         return (
             200,
             json.dumps(
@@ -426,6 +426,8 @@ def test_business_api_client_posts_source_import_payload() -> None:
     payload = {
         "source_kind": "external_costs",
         "source_key": "scope.dynamic_cost",
+        "base_revision": 0,
+        "client_import_id": "source-import-1",
         "source_detail": "dynamic.xlsx",
         "source_columns": ["Cost Code"],
         "matched_columns": {"cost_code": "Cost Code"},
@@ -438,7 +440,41 @@ def test_business_api_client_posts_source_import_payload() -> None:
     assert response["source_batch_id"] == "batch-1"
     assert seen[0][0] == "POST"
     assert seen[0][1].endswith("/source/import")
-    assert json.loads((seen[0][2] or b"{}").decode("utf-8"))["source_key"] == "scope.dynamic_cost"
+    import_body = json.loads((seen[0][3] or b"{}").decode("utf-8"))
+    assert import_body["source_key"] == "scope.dynamic_cost"
+    assert import_body["actor_session_id"]
+    assert import_body["idempotency_key"] == "source-import-1"
+    assert seen[0][2]["Idempotency-Key"] == "source-import-1"
+    assert seen[0][2]["X-CostFlow-Actor-Session-Id"] == import_body["actor_session_id"]
+
+
+def test_business_api_client_reads_source_revision() -> None:
+    seen: dict[str, str] = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen["method"] = method
+        seen["url"] = url
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "source_kind": "source_rows",
+                    "source_key": "speed_lark",
+                    "revision": 7,
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    assert client.source_revision(source_kind="source_rows", source_key="speed_lark") == 7
+    assert seen["method"] == "GET"
+    assert seen["url"].endswith("/source/revisions?source_kind=source_rows&source_key=speed_lark")
 
 
 def test_business_api_client_lists_and_reads_jobs() -> None:

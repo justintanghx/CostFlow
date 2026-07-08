@@ -46,6 +46,7 @@ from .repository import (
     _report_generated_at,
     _report_snapshot_version,
     _report_summary,
+    _source_meta_record,
     _user_can_access_compute_job,
     _user_can_access_report,
 )
@@ -320,6 +321,109 @@ class PostgresBusinessRepository:
             ],
         )
 
+    async def _source_import_response_from_row(self, cur, row) -> SourceImportResponse:
+        audit_id = str(row["audit_id"] or "")
+        payload_raw = row["payload"] or {}
+        payload = (
+            dict(payload_raw)
+            if isinstance(payload_raw, dict)
+            else json.loads(str(payload_raw or "{}"))
+        )
+        impact_raw = row["impact"] or {}
+        impact = ImpactRule(
+            **(
+                dict(impact_raw)
+                if isinstance(impact_raw, dict)
+                else json.loads(str(impact_raw or "{}"))
+            )
+        )
+        source_kind = str(row["entity_type"] or "")
+        source_key = str(row["entity_id"] or "")
+        source_batch_id = str(payload.get("source_batch_id") or "")
+        await cur.execute(
+            """
+            select
+                job_id,
+                audit_id,
+                operation_id,
+                diagnostics_id,
+                job_type,
+                cache_scopes,
+                project_ids,
+                source_key,
+                source_batch_id,
+                source_detail,
+                rows_imported,
+                rows_skipped,
+                status,
+                created_at
+            from business_compute_jobs
+            where audit_id = %s
+            order by created_at, job_id
+            """,
+            (audit_id,),
+        )
+        job_rows = await cur.fetchall()
+        rows_imported = 0
+        rows_skipped = max(0, int(payload.get("rows_skipped") or 0))
+        if job_rows:
+            rows_imported = max(int(job["rows_imported"] or 0) for job in job_rows)
+            rows_skipped = max(int(job["rows_skipped"] or 0) for job in job_rows)
+        await cur.execute(
+            """
+            select source_key, updated_at, status, detail, excel_path
+            from data_source_meta
+            where source_key = %s
+            """,
+            (source_key,),
+        )
+        source_meta_row = await cur.fetchone()
+        source_meta = (
+            SourceMetaRecord(
+                source_key=str(source_meta_row["source_key"] or ""),
+                updated_at=float(source_meta_row["updated_at"] or 0.0),
+                status=str(source_meta_row["status"] or ""),
+                detail=str(source_meta_row["detail"] or ""),
+                excel_path=str(source_meta_row["excel_path"] or ""),
+            )
+            if source_meta_row is not None
+            else _source_meta_record(
+                source_key=source_key,
+                source_detail=str(payload.get("source_detail") or ""),
+                rows_imported=rows_imported,
+                updated_at=0.0,
+                source_kind=source_kind,
+            )
+        )
+        return SourceImportResponse(
+            revision=int(row["revision"] or 0),
+            source_kind=source_kind,  # type: ignore[arg-type]
+            source_key=source_key,
+            source_batch_id=source_batch_id,
+            rows_imported=rows_imported,
+            rows_skipped=rows_skipped,
+            source_meta=source_meta,
+            operation_id=str(row["operation_id"] or ""),
+            diagnostics_id=str(row["diagnostics_id"] or ""),
+            impacted=impact,
+            queued_jobs=[
+                QueuedJob(
+                    job_id=str(job["job_id"] or ""),
+                    job_type=str(job["job_type"] or ""),
+                    status=str(job["status"] or "queued"),  # type: ignore[arg-type]
+                    cache_scopes=[
+                        str(item) for item in (job["cache_scopes"] or []) if str(item).strip()
+                    ],
+                    project_ids=[
+                        str(item) for item in (job["project_ids"] or []) if str(item).strip()
+                    ],
+                    source_key=str(job["source_key"] or ""),
+                    source_batch_id=str(job["source_batch_id"] or ""),
+                )
+                for job in job_rows
+            ],
+        )
+
     async def record_client_diagnostic(
         self,
         body: ClientDiagnosticRequest,
@@ -453,6 +557,7 @@ class PostgresBusinessRepository:
         if source_kind not in {"external_costs", "source_rows"}:
             raise UnknownImpact
         entity_key = f"{source_kind}:{source_key}"
+        idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
         source_batch_id = uuid.uuid4().hex
         payload = body.model_dump(mode="python")
         payload["source_batch_id"] = source_batch_id
@@ -460,6 +565,9 @@ class PostgresBusinessRepository:
         conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
         async with conn:
             async with conn.cursor() as cur:
+                existing = await self._mutation_by_idempotency_key(cur, idempotency_key)
+                if existing is not None:
+                    return await self._source_import_response_from_row(cur, existing)
                 await cur.execute(
                     """
                     insert into business_revisions(entity_key, revision)
@@ -479,6 +587,12 @@ class PostgresBusinessRepository:
                 )
                 row = await cur.fetchone()
                 current_revision = int(row["revision"]) if row else 0
+                if int(body.base_revision) != current_revision:
+                    raise RevisionConflict(
+                        current_revision,
+                        entity_key=entity_key,
+                        expected_revision=int(body.base_revision),
+                    )
                 next_revision = current_revision + 1
                 audit_id = uuid.uuid4().hex
                 await cur.execute(
@@ -497,6 +611,9 @@ class PostgresBusinessRepository:
                         diagnostics_id,
                         user_id,
                         entity_key,
+                        client_mutation_id,
+                        actor_session_id,
+                        idempotency_key,
                         operation,
                         entity_type,
                         entity_id,
@@ -505,7 +622,7 @@ class PostgresBusinessRepository:
                         payload,
                         impact
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         audit_id,
@@ -513,10 +630,13 @@ class PostgresBusinessRepository:
                         diagnostics_id,
                         user.user_id,
                         entity_key,
+                        str(body.client_import_id or idempotency_key).strip(),
+                        str(body.actor_session_id or "").strip(),
+                        idempotency_key,
                         "import",
                         source_kind,
                         source_key,
-                        current_revision,
+                        body.base_revision,
                         next_revision,
                         Jsonb(payload),
                         Jsonb(impact.model_dump()),
@@ -792,6 +912,25 @@ class PostgresBusinessRepository:
             impacted=impact,
             queued_jobs=queued_jobs,
         )
+
+    async def source_revision(self, *, source_kind: str, source_key: str) -> int:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select revision
+                    from business_revisions
+                    where entity_key = %s
+                    """,
+                    (entity_key,),
+                )
+                row = await cur.fetchone()
+        return int(row["revision"]) if row else 0
 
     async def queue_counts(self) -> QueueCounts:
         from psycopg import AsyncConnection

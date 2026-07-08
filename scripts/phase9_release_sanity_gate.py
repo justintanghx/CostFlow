@@ -993,13 +993,22 @@ def _check_mutation_write_contract_static() -> GateCheck:
         ("models.py", "actor_session_id", models),
         ("models.py", "idempotency_key", models),
         ("app.py", "def _apply_mutation_write_contract", app),
+        ("app.py", "def _apply_source_import_write_contract", app),
+        ("app.py", '@app.get("/source/revisions"', app),
         ("app.py", "Idempotency-Key", app),
         ("app.py", "X-CostFlow-Actor-Session-Id", app),
         ("repository.py", "_mutation_responses_by_idempotency_key", repository),
+        ("repository.py", "_source_import_responses_by_idempotency_key", repository),
+        ("repository.py", "async def source_revision", repository),
         ("postgres_repository.py", "async def _mutation_by_idempotency_key", postgres),
+        ("postgres_repository.py", "async def _source_import_response_from_row", postgres),
+        ("postgres_repository.py", "async def source_revision", postgres),
         ("postgres_repository.py", "async def queue_counts", postgres),
         ("sqlite_repository.py", "def _mutation_by_idempotency_key", sqlite),
+        ("sqlite_repository.py", "def _source_import_response_from_row", sqlite),
+        ("sqlite_repository.py", "async def source_revision", sqlite),
         ("business_api_client.py", 'headers["Idempotency-Key"]', client),
+        ("business_api_client.py", "def source_revision", client),
         ("business_api_client.py", "self._actor_session_id", client),
         ("010_business_mutation_write_contract.sql", "idx_business_mutations_idempotency_key", sql),
         (
@@ -1012,22 +1021,28 @@ def _check_mutation_write_contract_static() -> GateCheck:
             "test_postgres_business_repository_implements_production_contract_methods",
             tests,
         ),
+        (
+            "test_business_api_contracts.py",
+            "test_business_api_source_import_requires_fresh_revision_and_is_idempotent",
+            tests,
+        ),
         ("test_business_api_client.py", 'seen[1][2]["Idempotency-Key"]', client_tests),
+        ("test_business_api_client.py", "test_business_api_client_reads_source_revision", client_tests),
     ]
     missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
     if missing:
         return _fail(
             19,
             "mutation_write_contract_ready",
-            "business mutation write contract is not fully enforced or covered",
-            expected="actor_session_id, Idempotency-Key, repository idempotency, Postgres methods, SQL migration, tests",
+            "business mutation/source-import write contract is not fully enforced or covered",
+            expected="actor_session_id, Idempotency-Key, source base_revision, repository idempotency, Postgres methods, SQL migration, tests",
             observed=", ".join(missing),
         )
     return _pass(
         19,
         "mutation_write_contract_ready",
-        "business mutations require actor/idempotency contract and repositories preserve idempotent writes",
-        evidence="business_api/app.py; business_api/*repository.py; business_api/sql/010_business_mutation_write_contract.sql; tests/test_business_api_contracts.py",
+        "business mutations and source imports require actor/idempotency contract and repositories preserve idempotent writes",
+        evidence="business_api/app.py; business_api/*repository.py; costflow/services/business_api_source_imports.py; business_api/sql/010_business_mutation_write_contract.sql; tests/test_business_api_contracts.py",
     )
 
 

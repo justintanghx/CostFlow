@@ -115,11 +115,22 @@ class MutationCommitResponse(BaseModel):
 class SourceImportRequest(BaseModel):
     source_kind: Literal["external_costs", "source_rows"]
     source_key: str = Field(min_length=1)
+    base_revision: int = Field(ge=0)
+    client_import_id: str = ""
+    actor_session_id: str = ""
+    idempotency_key: str = ""
     source_detail: str = ""
     source_columns: list[str] = Field(default_factory=list)
     matched_columns: dict[str, str] = Field(default_factory=dict)
     rows: list[dict[str, Any]] = Field(default_factory=list, min_length=1)
     rows_skipped: int = Field(default=0, ge=0)
+
+
+class SourceRevisionResponse(BaseModel):
+    ok: Literal[True] = True
+    source_kind: Literal["external_costs", "source_rows"]
+    source_key: str
+    revision: int
 
 
 class SourceMetaRecord(BaseModel):

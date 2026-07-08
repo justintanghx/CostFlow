@@ -126,6 +126,9 @@ class BusinessRepository(Protocol):
     ) -> SourceImportResponse:
         """Persist one source-import payload and enqueue follow-up compute work."""
 
+    async def source_revision(self, *, source_kind: str, source_key: str) -> int:
+        """Return the current authoritative revision for one source scope."""
+
     async def queue_counts(self) -> QueueCounts:
         """Return compute queue counts by status."""
 
@@ -488,6 +491,7 @@ class InMemoryBusinessRepository:
         self.report_snapshots: dict[str, StoredReportSnapshot] = {}
         self.source_imports: dict[str, StoredSourceImport] = {}
         self._mutation_responses_by_idempotency_key: dict[str, MutationCommitResponse] = {}
+        self._source_import_responses_by_idempotency_key: dict[str, SourceImportResponse] = {}
 
     async def commit_mutation(
         self,
@@ -671,6 +675,7 @@ class InMemoryBusinessRepository:
         source_kind = str(body.source_kind or "").strip()
         entity_key = f"{source_kind}:{source_key}"
         source_batch_id = uuid.uuid4().hex
+        idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
         rows_by_cost_code: dict[str, dict[str, object]] = {}
         rows_by_record_key: dict[str, dict[str, object]] = {}
         if source_kind == "external_costs":
@@ -688,7 +693,15 @@ class InMemoryBusinessRepository:
                 rows_by_record_key[record_key] = dict(row)
             rows_imported = len(rows_by_record_key)
         async with self._lock:
+            if idempotency_key and idempotency_key in self._source_import_responses_by_idempotency_key:
+                return self._source_import_responses_by_idempotency_key[idempotency_key]
             current_revision = self.revisions.get(entity_key, 0)
+            if int(body.base_revision) != current_revision:
+                raise RevisionConflict(
+                    current_revision,
+                    entity_key=entity_key,
+                    expected_revision=int(body.base_revision),
+                )
             next_revision = current_revision + 1
             self.revisions[entity_key] = next_revision
             audit_id = uuid.uuid4().hex
@@ -739,19 +752,27 @@ class InMemoryBusinessRepository:
                 rows_by_record_key=rows_by_record_key,
                 source_meta=source_meta,
             )
-        return SourceImportResponse(
-            revision=next_revision,
-            source_kind=body.source_kind,
-            source_key=source_key,
-            source_batch_id=source_batch_id,
-            rows_imported=rows_imported,
-            rows_skipped=body.rows_skipped,
-            source_meta=source_meta,
-            operation_id=operation_id,
-            diagnostics_id=diagnostics_id,
-            impacted=impact,
-            queued_jobs=queued_jobs,
-        )
+            response = SourceImportResponse(
+                revision=next_revision,
+                source_kind=body.source_kind,
+                source_key=source_key,
+                source_batch_id=source_batch_id,
+                rows_imported=rows_imported,
+                rows_skipped=body.rows_skipped,
+                source_meta=source_meta,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+                impacted=impact,
+                queued_jobs=queued_jobs,
+            )
+            if idempotency_key:
+                self._source_import_responses_by_idempotency_key[idempotency_key] = response
+            return response
+
+    async def source_revision(self, *, source_kind: str, source_key: str) -> int:
+        entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
+        async with self._lock:
+            return int(self.revisions.get(entity_key, 0))
 
     async def queue_counts(self) -> QueueCounts:
         counts = QueueCounts()
