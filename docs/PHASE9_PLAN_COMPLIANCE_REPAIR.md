@@ -679,13 +679,31 @@ Required closure:
 
 ## P1-17 Backup, Restore, Monitoring And Alerting
 
-Status: incomplete.
+Status: complete for the Phase 9A minimum operational closure.
 
 Current evidence:
 
-- Cutover backups and backup references exist.
-- No current artifact proves a restore drill, health monitors, alerting, and
-  180-day audit retention as an operational acceptance set.
+- Backup schedule is installed on the production server:
+  `/opt/costflow/backup.sh` plus `/etc/cron.d/costflow-backup`.
+- Latest backup evidence includes both hourly and daily dump references.
+- Restore drill now restores the latest daily dump into a temporary Postgres
+  database, verifies public tables exist, and drops the temporary database.
+- Production health monitoring is installed as
+  `/opt/costflow/health-monitor.sh` plus `/etc/cron.d/costflow-monitor`.
+  The monitor probes `/business-api/health` through local Kong and Postgres
+  readiness through the Docker Compose `db` service.
+- Alerting is configured as local server alert evidence:
+  `/opt/costflow/alerts.log` plus `logger -t costflow-monitor` when either
+  probe fails. This is an operational Phase 9A alert record, not an external
+  push-notification channel.
+- Audit retention is explicitly configured as `AUDIT_RETENTION_DAYS=3650`,
+  which exceeds the 180-day Phase 9S requirement.
+
+Latest evidence artifacts:
+
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_business_api_deploy_retention_20260708T_p1_17.json`
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_business_api_deploy_retention_compose_20260708T_p1_17.json`
+- `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_ops_backup_restore_monitoring_20260708T_p1_17_ops_ready_candidate.json`
 
 Gate coverage:
 
@@ -693,12 +711,28 @@ Gate coverage:
   `phase9_ops_backup_restore_monitoring_*.json` proving backup schedule,
   restore drill, business API/Postgres health monitoring, alerting, and audit
   retention.
-- Current gate reports check 27 as `fail`.
+- Current gate reports check 27 as `pass`.
 
-Required closure:
+Validation:
 
-- Configure or verify the operational controls, run a restore drill, and emit a
-  structured evidence artifact.
+- `python -m pytest tests\test_phase9_business_api_deploy.py
+  tests\test_phase9_ops_backup_restore_monitoring.py -q`: `13 passed`.
+- `python -m ruff check scripts\phase9_business_api_deploy.py
+  scripts\phase9_ops_backup_restore_monitoring.py
+  tests\test_phase9_business_api_deploy.py
+  tests\test_phase9_ops_backup_restore_monitoring.py`: passed.
+- `python -m py_compile scripts\phase9_business_api_deploy.py
+  scripts\phase9_ops_backup_restore_monitoring.py`: passed.
+- `python scripts\phase9_release_sanity_gate.py --timestamp
+  20260708T_after_p1_17_ops_ready`: failed by design, but P1-17 was removed
+  from the blocking failure list.
+
+Current residual risk:
+
+- This closes Phase 9A's minimum server-local monitoring and alerting evidence.
+  A human-notification channel such as email, SMS, webhook or cloud monitor
+  alarm remains a later operations hardening task unless the user explicitly
+  provides a notification target.
 
 ## P1-18 Final Quality Gate
 

@@ -35,6 +35,22 @@ services:
     assert patched.count("  business_api:\n") == 1
 
 
+def test_compose_patch_updates_existing_business_api_retention_env():
+    original = """
+services:
+  business_api:
+    environment:
+      BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS: "${BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS:-3600}"
+""".lstrip()
+
+    patched = _compose_patched(original)
+
+    assert "  business_api:\n" in patched
+    assert 'DIAGNOSTICS_RETENTION_DAYS: "${DIAGNOSTICS_RETENTION_DAYS:-180}"' in patched
+    assert 'AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-3650}"' in patched
+    assert patched.count("  business_api:\n") == 1
+
+
 def test_kong_patch_inserts_business_api_before_open_auth_routes():
     original = """
 _format_version: '2.1'
@@ -116,6 +132,8 @@ def test_deploy_env_updates_pick_prod_dsn_and_defaults():
     assert updates["BUSINESS_DB_DSN"] == "postgresql://prod"
     assert updates["MIN_CLIENT_VERSION"] == "2.2.0"
     assert updates["BUSINESS_API_ENABLE_DOCS"] == "0"
+    assert updates["DIAGNOSTICS_RETENTION_DAYS"] == "180"
+    assert updates["AUDIT_RETENTION_DAYS"] == "3650"
 
 
 def test_deploy_env_updates_skip_blank_business_db_dsn():

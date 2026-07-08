@@ -13,13 +13,12 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import os
 import re
 import shlex
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +36,8 @@ BUSINESS_API_ENV_DEFAULTS = {
     "BUSINESS_API_LOGIN_FAILURE_LIMIT": "5",
     "BUSINESS_API_LOGIN_LOCKOUT_SECONDS": "900",
     "BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS": "3600",
+    "DIAGNOSTICS_RETENTION_DAYS": "180",
+    "AUDIT_RETENTION_DAYS": "3650",
 }
 
 
@@ -210,6 +211,16 @@ def _inject_before_marker(text: str, snippet: str, *, marker: str) -> str:
 def _compose_patched(text: str) -> str:
     snippet = COMPOSE_SNIPPET.read_text(encoding="utf-8").rstrip() + "\n"
     if "  business_api:" in text:
+        marker = (
+            '      BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS: '
+            '"${BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS:-3600}"'
+        )
+        additions = (
+            '\n      DIAGNOSTICS_RETENTION_DAYS: "${DIAGNOSTICS_RETENTION_DAYS:-180}"'
+            '\n      AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-3650}"'
+        )
+        if "DIAGNOSTICS_RETENTION_DAYS:" not in text and marker in text:
+            text = text.replace(marker, marker + additions, 1)
         return text
     return _inject_before_marker(text, snippet, marker="\n  studio:")
 
@@ -334,7 +345,7 @@ def apply_plan(values: dict[str, str], plan: dict[str, Any]) -> list[StepResult]
     env_path = str(plan["env_path"])
     compose_path = str(plan["compose_path"])
     kong_path = str(plan["kong_path"])
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     env_backup = f"{env_path}.bak-{timestamp}"
     compose_backup = f"{compose_path}.bak-{timestamp}"
     kong_backup = f"{kong_path}.bak-{timestamp}"
@@ -409,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
         steps.append(_step("apply", "skip", "dry-run only; no remote files were changed"))
 
     report = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "mode": "apply" if args.apply else "dry-run",
         "target": args.target,
         "steps": [asdict(step) for step in steps],
