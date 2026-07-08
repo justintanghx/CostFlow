@@ -33,19 +33,25 @@ Current evidence:
   folders, caches, logs, and binary build outputs.
 - Official package verification still proves only the promoted package hash,
   not that the package was rebuilt from the current commit.
+- New local-only provenance generator:
+  `scripts/phase9_release_provenance.py`.
+- The generator records source commit, release tag, tag target, clean worktree
+  state, package path, package name, package SHA256, and package byte length. It
+  does not build, tag, upload, or promote anything.
 
 Required completion evidence:
 
 - A clean Git commit and release tag used as the build source.
 - A `phase9_release_provenance_*.json` artifact recording source commit, tag,
-  package name, package SHA256, and clean worktree status at build time.
+  package name, package SHA256, package byte length, and clean worktree status
+  at build time.
 - A rerun of `scripts/phase9_release_reproducibility.py` showing `ready=true`.
 - A release sanity gate run where `release_baseline_reproducible` passes.
 
 Gate coverage:
 
 - `scripts/phase9_release_reproducibility.py` performs the fail-closed
-  provenance/hash/tag check.
+  provenance/hash/length/tag check.
 - `scripts/phase9_release_sanity_gate.py` includes check 0:
   `release_baseline_reproducible`.
 

@@ -108,6 +108,7 @@ def collect_reproducibility_evidence(artifact_dir: Path) -> dict[str, Any]:
     release_tag = str(provenance_payload.get("release_tag") or "").strip()
     package_sha256 = str(provenance_payload.get("package_sha256") or "").upper()
     package_name = str(provenance_payload.get("package_name") or "")
+    package_length = provenance_payload.get("package_length")
     provenance_clean = provenance_payload.get("git_status_clean") is True
     tag_commit = _tag_commit(release_tag)
 
@@ -122,6 +123,9 @@ def collect_reproducibility_evidence(artifact_dir: Path) -> dict[str, Any]:
         ),
         "provenance_package_name_matches_official": bool(
             package_name and package_name == official.get("name")
+        ),
+        "provenance_package_length_matches_official": bool(
+            package_length and package_length == official.get("length")
         ),
         "release_tag_points_to_commit": bool(release_tag and tag_commit == source_commit),
     }
@@ -141,6 +145,8 @@ def collect_reproducibility_evidence(artifact_dir: Path) -> dict[str, Any]:
         blocking_failures.append("release provenance package hash does not match official package")
     if provenance["present"] and not checks["provenance_package_name_matches_official"]:
         blocking_failures.append("release provenance package name does not match official package")
+    if provenance["present"] and not checks["provenance_package_length_matches_official"]:
+        blocking_failures.append("release provenance package length does not match official package")
     if provenance["present"] and not checks["release_tag_points_to_commit"]:
         blocking_failures.append("release tag is missing or does not point to the provenance commit")
 

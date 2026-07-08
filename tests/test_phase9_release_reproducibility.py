@@ -62,6 +62,7 @@ def test_reproducibility_passes_when_commit_tag_and_package_match(
             "release_tag": "v2.2.0-phase9",
             "package_name": "CostFlow-2.2.0-full.nupkg",
             "package_sha256": "ABC",
+            "package_length": 123,
             "git_status_clean": True,
         },
     )
@@ -90,6 +91,7 @@ def test_reproducibility_fails_when_provenance_commit_is_not_current_head(
             "release_tag": "v2.2.0-phase9",
             "package_name": "CostFlow-2.2.0-full.nupkg",
             "package_sha256": "ABC",
+            "package_length": 123,
             "git_status_clean": True,
         },
     )
@@ -104,3 +106,34 @@ def test_reproducibility_fails_when_provenance_commit_is_not_current_head(
 
     assert payload["ready"] is False
     assert "release provenance commit does not match current HEAD" in payload["blocking_failures"]
+
+
+def test_reproducibility_fails_when_provenance_length_is_missing(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    _write_official(tmp_path)
+    _write_json(
+        tmp_path / "phase9_release_provenance_20260708T000000Z.json",
+        {
+            "source_commit": "commit-a",
+            "release_tag": "v2.2.0-phase9",
+            "package_name": "CostFlow-2.2.0-full.nupkg",
+            "package_sha256": "ABC",
+            "git_status_clean": True,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_current_git_state",
+        lambda: {"head": "commit-a", "status_short_tracked": "", "tracked_clean": True},
+    )
+    monkeypatch.setattr(mod, "_tag_commit", lambda tag: "commit-a")
+
+    payload = mod.collect_reproducibility_evidence(tmp_path)
+
+    assert payload["ready"] is False
+    assert (
+        "release provenance package length does not match official package"
+        in payload["blocking_failures"]
+    )
