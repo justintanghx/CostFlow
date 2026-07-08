@@ -10,13 +10,21 @@ the Supabase library isn't installed.
 
 from __future__ import annotations
 
-from typing import Optional
-
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
-    QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QStackedWidget, QVBoxLayout,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -64,10 +72,6 @@ class CloudLoginDialog(QDialog):
         self.chk_remember.setChecked(True)
         remember_row.addWidget(self.chk_remember)
         remember_row.addStretch(1)
-        self.btn_signup = QPushButton(_lbl("注册账号…"), self)
-        self.btn_signup.setFlat(True)
-        self.btn_signup.clicked.connect(self._signup_stub)
-        remember_row.addWidget(self.btn_signup)
         remember_wrap = QWidget(self)
         remember_wrap.setLayout(remember_row)
         form.addRow("", remember_wrap)
@@ -114,7 +118,7 @@ class CloudLoginDialog(QDialog):
         except Exception:
             pass
 
-    def _signup_stub(self) -> None:
+    def _account_creation_disabled_notice(self) -> None:
         QMessageBox.information(
             self, "注册",
             "注册功能将在后续版本接入。当前请联系管理员开通 Supabase 账号。",
@@ -187,13 +191,13 @@ QCheckBox::indicator:checked { background: #16A34A; border-color: #16A34A; }
 
 
 class LoginForm(QWidget):
-    """可复用的 登录 ⇄ 注册 表单 (Phase 1 登录) —— 现代 pill 卡片。
+    """可复用的 Phase 9A 登录表单 —— 现代 pill 卡片。
 
     Apple / Windows-11-flavoured: rounded pill inputs, a clean primary button and
-    a 登录/注册 toggle. The server URL + anon key are **never** shown — they are
-    baked into the build (see :meth:`CloudClient.ensure_default_config`). 登录
-    defers to ``CloudClient.login_with_username``; 注册 files an account request to
-    the server (``CloudClient.submit_account_request``) for admin approval.
+    no public sign-up/account-request entry. The server URL + anon key are
+    **never** shown — they are baked into the build (see
+    :meth:`CloudClient.ensure_default_config`). Login defers to
+    ``CloudClient.login_with_username``.
 
     抽成独立 ``QWidget`` 让旧的小弹窗 :class:`LoginGateDialog` 与新的整屏分栏
     :class:`costflow.views.shell.login_window.LoginWindow` 复用同一套认证逻辑。
@@ -205,14 +209,12 @@ class LoginForm(QWidget):
     def __init__(self, client, parent=None):
         super().__init__(parent)
         self._client = client
-        self._signup = False
         self.offline_login = False  # set True when the user picks "离线进入"
         self.setObjectName("Gate")
         self.setStyleSheet(_GATE_QSS)
         self.setMinimumWidth(360)
         self.setMaximumWidth(460)
         self._build_ui()
-        self._set_mode(False)
 
     def _pill(self, icon: str, placeholder: str, *, password: bool = False):
         frame = QFrame(self)
@@ -237,7 +239,7 @@ class LoginForm(QWidget):
         outer.setContentsMargins(30, 26, 30, 26)
         outer.setSpacing(14)
 
-        # Header: logo + brand (left), mode-switch link (right).
+        # Header: logo + brand.
         header = QHBoxLayout()
         header.setSpacing(8)
         try:
@@ -256,17 +258,12 @@ class LoginForm(QWidget):
         brand.setObjectName("Brand")
         header.addWidget(brand)
         header.addStretch(1)
-        self.btn_mode = QPushButton("注册", self)
-        self.btn_mode.setObjectName("ModeLink")
-        self.btn_mode.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_mode.clicked.connect(lambda: self._set_mode(not self._signup))
-        header.addWidget(self.btn_mode)
         outer.addLayout(header)
 
         self.lbl_heading = QLabel("登录", self)
         self.lbl_heading.setObjectName("Heading")
         outer.addWidget(self.lbl_heading)
-        self.lbl_sub = QLabel("", self)
+        self.lbl_sub = QLabel("欢迎回来，请登录你的账号。", self)
         self.lbl_sub.setObjectName("Subtitle")
         self.lbl_sub.setWordWrap(True)
         outer.addWidget(self.lbl_sub)
@@ -274,7 +271,6 @@ class LoginForm(QWidget):
         outer.addSpacing(4)
         self.stack = QStackedWidget(self)
         self.stack.addWidget(self._build_signin_page())
-        self.stack.addWidget(self._build_signup_page())
         outer.addWidget(self.stack)
 
         self.lbl_error = QLabel("", self)
@@ -299,7 +295,12 @@ class LoginForm(QWidget):
         self.edt_username.setText(name)
         self.edt_password.setFocus()
         self.btn_offline.setText(f"离线进入（上次账号：{name}）")
-        self.btn_offline.setVisible(True)
+        requires_password_change = bool((rem or {}).get("force_password_change"))
+        self.btn_offline.setVisible(not requires_password_change)
+        if requires_password_change:
+            from costflow.services.i18n import t
+
+            self._error(t("login.force_password_change.required"))
         # 记住密码: pre-fill the (decrypted) password so the user just clicks 登录.
         try:
             pw = self._client.remembered_password()
@@ -312,6 +313,14 @@ class LoginForm(QWidget):
 
     def _on_offline(self) -> None:
         """Enter offline as the remembered identity (explicit click, no password)."""
+        try:
+            if self._client.remembered_user_requires_password_change():
+                from costflow.services.i18n import t
+
+                self._error(t("login.force_password_change.required"))
+                return
+        except Exception:
+            pass
         self.offline_login = True
         self.submitted.emit()
 
@@ -368,46 +377,6 @@ class LoginForm(QWidget):
         v.addWidget(self.btn_offline, alignment=Qt.AlignmentFlag.AlignHCenter)
         return page
 
-    def _build_signup_page(self) -> QWidget:
-        page = QWidget(self)
-        v = QVBoxLayout(page)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(12)
-
-        pill_n, self.edt_su_name = self._pill("🪪", "姓名")
-        v.addWidget(pill_n)
-        pill_u, self.edt_su_user = self._pill("👤", "用户名（登录用，英文 / 数字）")
-        v.addWidget(pill_u)
-        pill_d, self.edt_su_dept = self._pill("🏢", "部门（选填）")
-        v.addWidget(pill_d)
-
-        v.addSpacing(2)
-        self.btn_signup = QPushButton("提交注册申请", page)
-        self.btn_signup.setObjectName("Primary")
-        self.btn_signup.setFixedHeight(46)
-        self.btn_signup.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_signup.clicked.connect(self._on_signup)
-        v.addWidget(self.btn_signup)
-
-        hint = QLabel(
-            "提交后需管理员审核开通，开通后用「用户名 + 初始密码」登录。", page
-        )
-        hint.setObjectName("Hint")
-        hint.setWordWrap(True)
-        v.addWidget(hint)
-        return page
-
-    def _set_mode(self, signup: bool) -> None:
-        self._signup = signup
-        self.stack.setCurrentIndex(1 if signup else 0)
-        self.lbl_heading.setText("注册" if signup else "登录")
-        self.lbl_sub.setText(
-            "填写信息提交注册申请。" if signup else "欢迎回来，请登录你的账号。"
-        )
-        self.btn_mode.setText("返回登录" if signup else "注册")
-        self.lbl_error.setVisible(False)
-        self.adjustSize()
-
     def _forgot_stub(self) -> None:
         QMessageBox.information(self, "忘记密码", "请联系管理员重置你的密码。")
 
@@ -443,32 +412,6 @@ class LoginForm(QWidget):
             self.submitted.emit()
         else:
             self._error("用户名或密码不正确。")
-
-    def _on_signup(self) -> None:
-        name = self.edt_su_name.text().strip()
-        username = self.edt_su_user.text().strip()
-        dept = self.edt_su_dept.text().strip()
-        if not name or not username:
-            self._error("请至少填写姓名和用户名。")
-            return
-        self.btn_signup.setEnabled(False)
-        try:
-            # Goes to the server so an admin on any machine can review + approve.
-            self._client.submit_account_request(
-                username, display_name=name, department=dept
-            )
-        except Exception as e:
-            self.btn_signup.setEnabled(True)
-            self._error(f"提交失败：{e}")
-            return
-        self.btn_signup.setEnabled(True)
-        QMessageBox.information(
-            self,
-            "注册申请已提交",
-            "你的账号申请已提交，请等待管理员审核开通。\n开通后用「用户名 + 初始密码」登录。",
-        )
-        self._set_mode(False)
-
 
 class LoginGateDialog(QDialog):
     """登录小弹窗 —— 现在只包一层 :class:`LoginForm`（逻辑全在 form 里）。
@@ -565,6 +508,14 @@ def _seed_local_identity(window, user_id: str, username: str, *, offline: bool) 
         print(f"seed local identity warning: {e}")
 
 
+def _apply_session_readonly_reason(window, reason: str) -> None:
+    """Attach or clear the Phase 9S offline-relogin read-only reason on the window."""
+    try:
+        window._costflow_session_readonly_reason = reason or None
+    except Exception as e:
+        print(f"session readonly reason warning: {e}")
+
+
 def run_login_gate(window) -> bool:
     """Startup login gate (Phase 1 登录). Return ``True`` to proceed, ``False`` to exit.
 
@@ -596,7 +547,46 @@ def run_login_gate(window) -> bool:
             rem = cloud.remembered_user() or {}
         except Exception:
             rem = {}
+        if rem.get("force_password_change"):
+            return False
         _apply_session(window, rem.get("user_id", ""), rem.get("username", ""), offline=True)
+        try:
+            _apply_session_readonly_reason(window, cloud.offline_relogin_readonly_reason())
+        except Exception:
+            _apply_session_readonly_reason(window, "")
     else:
+        _apply_session_readonly_reason(window, "")
+        if cloud.current_user_requires_password_change():
+            from costflow.views.account_dialogs import ChangePasswordDialog
+
+            if ChangePasswordDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
+                clear_live_session = getattr(cloud, "clear_live_session", None)
+                if callable(clear_live_session):
+                    clear_live_session()
+                return False
+        try:
+            needs_admin_mfa = bool(
+                getattr(cloud, "current_user_needs_admin_mfa_enrollment", lambda: False)()
+            )
+        except Exception as e:
+            from costflow.services.i18n import t
+
+            QMessageBox.warning(
+                window,
+                t("dlg.account.admin_mfa.title"),
+                t("dlg.account.admin_mfa.err_check").format(error=e),
+            )
+            clear_live_session = getattr(cloud, "clear_live_session", None)
+            if callable(clear_live_session):
+                clear_live_session()
+            return False
+        if needs_admin_mfa:
+            from costflow.views.account_dialogs import AdminMfaEnrollmentDialog
+
+            if AdminMfaEnrollmentDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
+                clear_live_session = getattr(cloud, "clear_live_session", None)
+                if callable(clear_live_session):
+                    clear_live_session()
+                return False
         _apply_session(window, cloud.current_user_id(), cloud.current_username(), offline=False)
     return True

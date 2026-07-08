@@ -106,7 +106,22 @@ class WorkbookMixin:
             # (单机/离线/未登录/测试不起 → 不联网、不积压)。
             try:
                 cloud = getattr(self, "_costflow_cloud", None)
-                if (
+                business_api_mode = False
+                try:
+                    from costflow.services.business_api_read_models import (
+                        business_api_read_models_enabled,
+                    )
+
+                    business_api_mode = business_api_read_models_enabled(self._costflow_db)
+                except Exception:
+                    business_api_mode = False
+                if business_api_mode:
+                    try:
+                        self._costflow_db.set_outbox_enabled(False)
+                    except Exception:
+                        pass
+                    self._costflow_sync_driver = None
+                elif (
                     cloud is not None
                     and getattr(cloud, "is_configured", False)
                     and getattr(cloud, "is_logged_in", False)

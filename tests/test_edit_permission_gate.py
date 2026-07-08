@@ -75,6 +75,14 @@ def test_readonly_version_gate_blocks_even_local(loaded_window):
     assert window._v2_guard_edit("编辑") is True  # 解除后恢复
 
 
+def test_session_readonly_gate_blocks_edit_import_and_admin(loaded_window):
+    window = loaded_window
+    window._costflow_session_readonly_reason = "已超过 7 天未在线重新登录。"
+    assert window._v2_guard_edit("编辑") is False
+    assert window._v2_guard_import("import_project_master", "导入") is False
+    assert window._v2_is_admin_user() is False
+
+
 def test_guest_cannot_edit_flow_amount_through_cell_edit(loaded_window):
     window = loaded_window
     _select_projects(window, ["100 Main St"])

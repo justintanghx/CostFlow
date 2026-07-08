@@ -1,6 +1,6 @@
 """整屏左右分栏登录窗（大改造 Part1 Phase2）。
 
-左 = 复用的 :class:`costflow.views.cloud_login_dialog.LoginForm`（登录/注册表单，
+左 = 复用的 :class:`costflow.views.cloud_login_dialog.LoginForm`（登录表单，
 认证逻辑全在 form 里）；右 = :class:`SimulatedDashboardPanel`（仿真看板 + 轻动效）。
 
 是一个 ``QDialog``，由 :func:`costflow.views.cloud_login_dialog.run_login_gate`

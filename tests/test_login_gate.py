@@ -10,6 +10,10 @@ fixtures never call) and every gate path honours ``PYTEST_CURRENT_TEST``.
 
 from __future__ import annotations
 
+import ssl
+import sys
+import types
+
 
 def test_ensure_db_only_is_lightweight_and_composable(qapp, tmp_path, monkeypatch):
     """``ensure_db_only`` opens the DB + cloud client but skips the heavy warm-up;
@@ -54,6 +58,59 @@ def test_ensure_costflow_standalone_still_full_inits(qapp, tmp_path, monkeypatch
         w.ensure_costflow()
         assert w._costflow_db is not None
         assert w._costflow_cache is not None
+    finally:
+        w.close()
+
+
+def test_ensure_costflow_business_api_mode_disables_legacy_sync(qapp, tmp_path, monkeypatch):
+    import CostFlow
+    from costflow.db import SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    w = CostFlow.MainWindow()
+    try:
+        w.ensure_db_only()
+        SettingsDAO(w._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "1")
+        w._costflow_db.set_outbox_enabled(True)
+
+        w.ensure_costflow()
+
+        assert w._costflow_cache is not None
+        assert w._costflow_sync_driver is None
+        assert w._costflow_db.is_outbox_enabled() is False
+    finally:
+        w.close()
+
+
+def test_manual_cloud_sync_business_api_mode_is_noop(qapp, tmp_path, monkeypatch):
+    import CostFlow
+    from costflow.db import SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+    monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
+    w = CostFlow.MainWindow()
+    messages: list[tuple[str, str]] = []
+    try:
+        w.ensure_db_only()
+        SettingsDAO(w._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "1")
+        w._costflow_db.set_outbox_enabled(True)
+
+        monkeypatch.setattr(
+            "costflow.app.controllers.persistence.QMessageBox.information",
+            lambda _parent, title, message: messages.append((title, message)),
+        )
+        monkeypatch.setattr(
+            "costflow.services.cloud.CloudClient",
+            lambda _db: (_ for _ in ()).throw(AssertionError("legacy CloudClient used")),
+        )
+
+        w._cloud_sync_action(direction="upload")
+
+        assert messages == [
+            ("Cloud sync", "Business API mode is enabled; legacy mirror sync is disabled.")
+        ]
+        assert w._costflow_db.is_outbox_enabled() is False
     finally:
         w.close()
 
@@ -177,6 +234,209 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     db.close()
 
 
+def test_login_with_username_persists_force_password_change(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://example.invalid", "anon-key")
+
+    class _User:
+        id = "uid-1"
+        email = "zhangsan@costflow.local"
+        user_metadata = {"force_password_change": True}
+
+    class _Resp:
+        user = _User()
+
+    class _Auth:
+        def sign_in_with_password(self, creds):
+            return _Resp()
+
+    class _FakeClient:
+        auth = _Auth()
+
+    client._client = _FakeClient()
+
+    assert client.login_with_username("ZhangSan", "Secret1!", remember=True) is True
+    assert client.current_user_requires_password_change() is True
+    remembered = client.remembered_user()
+    assert remembered is not None
+    assert remembered["force_password_change"] is True
+
+    client2 = CloudClient(db)
+    client2.restore_user_from_settings()
+    assert client2.remembered_user_requires_password_change() is True
+    db.close()
+
+
+def test_login_with_username_records_online_relogin_timestamp(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import (
+        CONFIG_KEYS,
+        OFFLINE_RELOGIN_GRACE_SECONDS,
+        CloudClient,
+    )
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://example.invalid", "anon-key")
+
+    class _User:
+        id = "uid-1"
+        email = "zhangsan@costflow.local"
+
+    class _Resp:
+        user = _User()
+
+    class _Auth:
+        def sign_in_with_password(self, creds):
+            return _Resp()
+
+    class _FakeClient:
+        auth = _Auth()
+
+    client._client = _FakeClient()
+
+    assert client.login_with_username("ZhangSan", "Secret1!", remember=True) is True
+    last = float(client._setting(CONFIG_KEYS["last_online_auth_ts"]) or 0.0)
+    assert last > 0.0
+    assert client.offline_relogin_expired(now=last + OFFLINE_RELOGIN_GRACE_SECONDS - 1) is False
+    assert client.offline_relogin_expired(now=last + OFFLINE_RELOGIN_GRACE_SECONDS + 1) is True
+    db.close()
+
+
+def test_admin_mfa_enrollment_required_only_for_admin_without_verified_totp(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://example.invalid", "anon-key")
+    client._user_role = "super_admin"
+    client._client = types.SimpleNamespace(
+        auth=types.SimpleNamespace(
+            mfa=types.SimpleNamespace(
+                list_factors=lambda: types.SimpleNamespace(
+                    all=[
+                        types.SimpleNamespace(
+                            id="f1",
+                            factor_type="totp",
+                            status="unverified",
+                            friendly_name="PC-1",
+                        )
+                    ]
+                )
+            )
+        )
+    )
+
+    assert client.current_user_needs_admin_mfa_enrollment() is True
+
+    client._client.auth.mfa = types.SimpleNamespace(
+        list_factors=lambda: types.SimpleNamespace(
+            all=[
+                types.SimpleNamespace(
+                    id="f1",
+                    factor_type="totp",
+                    status="verified",
+                    friendly_name="PC-1",
+                )
+            ]
+        )
+    )
+    assert client.current_user_needs_admin_mfa_enrollment() is False
+
+    client._user_role = "editor"
+    client._client.auth.mfa = types.SimpleNamespace(
+        list_factors=lambda: (_ for _ in ()).throw(AssertionError)
+    )
+    assert client.current_user_needs_admin_mfa_enrollment() is False
+    db.close()
+
+
+def test_mfa_prepare_totp_enrollment_replaces_unverified_factor(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://example.invalid", "anon-key")
+    seen = {"unenroll": []}
+
+    class _Mfa:
+        def list_factors(self):
+            return types.SimpleNamespace(
+                all=[
+                    types.SimpleNamespace(
+                        id="old-factor",
+                        factor_type="totp",
+                        status="unverified",
+                        friendly_name="old",
+                    )
+                ]
+            )
+
+        def unenroll(self, params):
+            seen["unenroll"].append(params["factor_id"])
+
+        def enroll(self, params):
+            seen["enroll"] = params
+            return types.SimpleNamespace(
+                id="new-factor",
+                friendly_name=params["friendly_name"],
+                totp=types.SimpleNamespace(
+                    qr_code="data:image/svg+xml;utf-8,<svg></svg>",
+                    secret="SECRET123",
+                    uri="otpauth://totp/CostFlow",
+                ),
+            )
+
+    client._client = types.SimpleNamespace(auth=types.SimpleNamespace(mfa=_Mfa()))
+
+    payload = client.mfa_prepare_totp_enrollment()
+
+    assert seen["unenroll"] == ["old-factor"]
+    assert seen["enroll"]["factor_type"] == "totp"
+    assert payload["factor_id"] == "new-factor"
+    assert payload["secret"] == "SECRET123"
+    db.close()
+
+
+def test_mfa_verify_totp_code_updates_live_user_state(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://example.invalid", "anon-key")
+
+    class _User:
+        id = "admin-1"
+        email = "admin@costflow.local"
+        app_metadata = {"role": "super_admin"}
+        user_metadata = {"force_password_change": False}
+
+    class _Mfa:
+        def challenge_and_verify(self, params):
+            assert params == {"factor_id": "factor-1", "code": "123456"}
+            return types.SimpleNamespace(
+                access_token="token",
+                refresh_token="refresh",
+                user=_User(),
+            )
+
+    client._client = types.SimpleNamespace(auth=types.SimpleNamespace(mfa=_Mfa()))
+
+    rsp = client.mfa_verify_totp_code("factor-1", "123 456")
+
+    assert rsp["access_token"] == "token"
+    assert client.current_user_id() == "admin-1"
+    assert client.current_role() == "super_admin"
+    db.close()
+
+
 def test_secret_protect_roundtrip():
     """The stored password survives encrypt→decrypt; ciphertext isn't the plaintext."""
     from costflow.services.cloud import _protect_secret, _unprotect_secret
@@ -186,6 +446,16 @@ def test_secret_protect_roundtrip():
     assert _unprotect_secret(blob) == "hunter2!"
     assert _unprotect_secret("") == ""
     assert _unprotect_secret("garbage") == ""
+
+
+def test_cloud_tls_helpers_return_pinned_context():
+    from costflow.services.cloud import _cloud_ssl_context, _cloud_tls_ca_pem, _httpx_verify_value
+
+    assert "BEGIN CERTIFICATE" in (_cloud_tls_ca_pem() or "")
+    context = _cloud_ssl_context()
+    assert isinstance(context, ssl.SSLContext)
+    assert context.check_hostname is False
+    assert isinstance(_httpx_verify_value(), ssl.SSLContext)
 
 
 def test_login_remember_password_stores_and_clears(tmp_path):
@@ -231,6 +501,50 @@ def test_login_remember_password_stores_and_clears(tmp_path):
     db.close()
 
 
+def test_cloud_client_builds_supabase_httpx_client_with_pinned_ca(tmp_path, monkeypatch):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("https://example.invalid:8443", "anon-key")
+    seen = {}
+
+    class _FakeHttpxClient:
+        def __init__(self, *, verify=None):
+            seen["verify"] = verify
+
+    class _FakeOptions:
+        def __init__(self, httpx_client=None):
+            seen["httpx_client"] = httpx_client
+
+    def _fake_create_client(url, key, options=None):
+        seen["url"] = url
+        seen["key"] = key
+        seen["options"] = options
+        return object()
+
+    monkeypatch.setitem(sys.modules, "httpx", types.SimpleNamespace(Client=_FakeHttpxClient))
+    monkeypatch.setitem(
+        sys.modules,
+        "supabase",
+        types.SimpleNamespace(create_client=_fake_create_client),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "supabase.lib.client_options",
+        types.SimpleNamespace(SyncClientOptions=_FakeOptions),
+    )
+
+    client._ensure_client()
+
+    assert seen["url"] == "https://example.invalid:8443"
+    assert seen["key"] == "anon-key"
+    assert isinstance(seen["verify"], ssl.SSLContext)
+    assert seen["verify"].check_hostname is False
+    db.close()
+
+
 def test_login_gate_dialog_prefills_password_when_remembered(qapp):
     from costflow.views.cloud_login_dialog import LoginGateDialog
 
@@ -250,6 +564,28 @@ def test_login_gate_dialog_prefills_password_when_remembered(qapp):
         assert dlg.chk_remember_pw.isChecked()
     finally:
         dlg.close()
+
+
+def test_login_form_has_no_phase9a_registration_entry(qapp):
+    from costflow.views.cloud_login_dialog import LoginForm
+
+    class _Cli:
+        is_configured = True
+
+        def remembered_user(self):
+            return None
+
+        def remembered_password(self):
+            return None
+
+    form = LoginForm(_Cli())
+    try:
+        assert form.stack.count() == 1
+        assert not hasattr(form, "btn_mode")
+        assert not hasattr(form, "btn_signup")
+        assert not hasattr(form, "edt_su_user")
+    finally:
+        form.close()
 
 
 def test_run_login_gate_bypasses_when_not_configured(qapp, tmp_path, monkeypatch):
@@ -322,6 +658,121 @@ def test_login_gate_dialog_prefills_remembered_and_offers_offline(qapp):
         dlg.close()
 
 
+def test_login_gate_dialog_hides_offline_when_password_change_required(qapp):
+    from costflow.views.cloud_login_dialog import LoginGateDialog
+
+    class _Cli:
+        is_configured = True
+
+        def remembered_user(self):
+            return {
+                "user_id": "uid-9",
+                "username": "lucy",
+                "force_password_change": True,
+            }
+
+        def remembered_password(self):
+            return None
+
+        def remembered_user_requires_password_change(self):
+            return True
+
+    dlg = LoginGateDialog(_Cli())
+    try:
+        assert dlg.edt_username.text() == "lucy"
+        assert dlg.btn_offline.isHidden()
+        assert dlg.form.lbl_error.text()
+    finally:
+        dlg.close()
+
+
+def test_login_gate_offline_expired_sets_session_readonly(qapp, monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+    from costflow.services.session import SessionContext
+
+    class _Cloud:
+        is_configured = True
+
+        def remembered_user(self):
+            return {"user_id": "u-off", "username": "lucy"}
+
+        def offline_relogin_readonly_reason(self):
+            return "已超过 7 天未在线重新登录，本次离线进入仅允许只读。"
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+        session = SessionContext()
+        _costflow_db = None
+        _costflow_session_readonly_reason = None
+
+    class _LoginWindow:
+        offline_login = True
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+
+    window = _Window()
+    assert gate_mod.run_login_gate(window) is True
+    assert window.session.user_id == "u-off"
+    assert window.session.is_offline is True
+    assert window._costflow_session_readonly_reason
+
+
+def test_login_gate_online_clears_session_readonly(qapp, monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+    from costflow.services.session import SessionContext
+
+    class _Cloud:
+        is_configured = True
+
+        def current_user_requires_password_change(self):
+            return False
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_username(self):
+            return "justin"
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+        session = SessionContext()
+        _costflow_db = None
+        _costflow_session_readonly_reason = "readonly"
+
+    class _LoginWindow:
+        offline_login = False
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+
+    window = _Window()
+    assert gate_mod.run_login_gate(window) is True
+    assert window.session.user_id == "u1"
+    assert window.session.is_offline is False
+    assert window._costflow_session_readonly_reason is None
+
+
 def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monkeypatch):
     """Configured + not remembered → modal gate shown; conftest makes exec()
     Rejected → gate returns False (main() would exit), session untouched."""
@@ -338,6 +789,245 @@ def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monk
         assert w.session.is_local
     finally:
         w.close()
+
+
+def test_run_login_gate_requires_password_change_before_session_apply(qapp, monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.account_dialogs as account_mod
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+
+    applied = []
+
+    class _Cloud:
+        is_configured = True
+
+        def current_user_requires_password_change(self):
+            return True
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_username(self):
+            return "justin"
+
+        def clear_live_session(self):
+            applied.append(("cleared", "", False))
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+
+    class _LoginWindow:
+        offline_login = False
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    class _ChangePasswordDialog:
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+    monkeypatch.setattr(account_mod, "ChangePasswordDialog", _ChangePasswordDialog)
+    monkeypatch.setattr(
+        gate_mod,
+        "_apply_session",
+        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+    )
+
+    assert gate_mod.run_login_gate(_Window()) is True
+    assert applied == [("u1", "justin", False)]
+
+
+def test_run_login_gate_requires_admin_mfa_enrollment_before_session_apply(qapp, monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.account_dialogs as account_mod
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+
+    applied = []
+
+    class _Cloud:
+        is_configured = True
+
+        def current_user_requires_password_change(self):
+            return False
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            return True
+
+        def current_user_id(self):
+            return "admin-1"
+
+        def current_username(self):
+            return "admin"
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+
+    class _LoginWindow:
+        offline_login = False
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    class _AdminMfaEnrollmentDialog:
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+    monkeypatch.setattr(account_mod, "AdminMfaEnrollmentDialog", _AdminMfaEnrollmentDialog)
+    monkeypatch.setattr(
+        gate_mod,
+        "_apply_session",
+        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+    )
+
+    assert gate_mod.run_login_gate(_Window()) is True
+    assert applied == [("admin-1", "admin", False)]
+
+
+def test_run_login_gate_returns_false_when_admin_mfa_cancelled(qapp, monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.account_dialogs as account_mod
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+
+    cleared = {"count": 0}
+
+    class _Cloud:
+        is_configured = True
+
+        def current_user_requires_password_change(self):
+            return False
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            return True
+
+        def current_user_id(self):
+            return "admin-1"
+
+        def current_username(self):
+            return "admin"
+
+        def clear_live_session(self):
+            cleared["count"] += 1
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+
+    class _LoginWindow:
+        offline_login = False
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    class _AdminMfaEnrollmentDialog:
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    applied = []
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+    monkeypatch.setattr(account_mod, "AdminMfaEnrollmentDialog", _AdminMfaEnrollmentDialog)
+    monkeypatch.setattr(
+        gate_mod,
+        "_apply_session",
+        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+    )
+
+    assert gate_mod.run_login_gate(_Window()) is False
+    assert cleared["count"] == 1
+    assert applied == []
+
+
+def test_run_login_gate_returns_false_when_forced_password_change_cancelled(qapp, monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.account_dialogs as account_mod
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+
+    cleared = {"count": 0}
+
+    class _Cloud:
+        is_configured = True
+
+        def current_user_requires_password_change(self):
+            return True
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_username(self):
+            return "justin"
+
+        def clear_live_session(self):
+            cleared["count"] += 1
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+
+    class _LoginWindow:
+        offline_login = False
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    class _ChangePasswordDialog:
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Rejected
+
+    applied = []
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+    monkeypatch.setattr(account_mod, "ChangePasswordDialog", _ChangePasswordDialog)
+    monkeypatch.setattr(
+        gate_mod,
+        "_apply_session",
+        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+    )
+
+    assert gate_mod.run_login_gate(_Window()) is False
+    assert cleared["count"] == 1
+    assert applied == []
 
 
 def test_ensure_default_config_embeds_server_without_ui(tmp_path, monkeypatch):
@@ -388,7 +1078,7 @@ def test_ensure_default_config_upgrades_changed_endpoint(tmp_path, monkeypatch):
 def test_change_password_reauths_then_updates(tmp_path):
     """change_password re-authenticates with the current password, then updates."""
     from costflow.db import open_db
-    from costflow.services.cloud import CloudClient
+    from costflow.services.cloud import CONFIG_KEYS, CloudClient
 
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
@@ -399,6 +1089,7 @@ def test_change_password_reauths_then_updates(tmp_path):
     class _User:
         id = "u1"
         email = "justin@costflow.local"
+        user_metadata = {"force_password_change": True}
 
     class _Resp:
         user = _User()
@@ -420,11 +1111,50 @@ def test_change_password_reauths_then_updates(tmp_path):
     client._user_email = "justin@costflow.local"
     client._username = "justin"
 
-    ok = client.change_password("oldpw", "newpw123")
+    ok = client.change_password("oldpw", "Newpw123!")
     assert ok is True
     assert seen["login"]["password"] == "oldpw"  # re-auth with the current pw
     assert seen["login"]["email"] == "justin@costflow.local"
-    assert seen["update"]["password"] == "newpw123"  # then update to the new pw
+    assert seen["update"]["password"] == "Newpw123!"  # then update to the new pw
+    assert seen["update"]["data"]["force_password_change"] is False
+    assert seen["update"]["data"]["password_policy_version"] == "phase9a-strong-v1"
+    assert client.current_user_requires_password_change() is False
+    assert client._setting(CONFIG_KEYS["force_password_change"]) == "0"
+    db.close()
+
+
+def test_change_password_rejects_weak_password_before_reauth(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client.configure("http://x", "anon")
+
+    seen = {"login": 0}
+
+    class _User:
+        id = "u1"
+        email = "justin@costflow.local"
+
+    class _Resp:
+        user = _User()
+
+    class _Auth:
+        def sign_in_with_password(self, creds):
+            seen["login"] += 1
+            return _Resp()
+
+    class _Fake:
+        auth = _Auth()
+
+    client._client = _Fake()
+    client._user_id = "u1"
+    client._user_email = "justin@costflow.local"
+    client._username = "justin"
+
+    assert client.change_password("oldpw", "newpw123") is False
+    assert seen["login"] == 0
     db.close()
 
 

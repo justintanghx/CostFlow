@@ -44,6 +44,14 @@ class Settings:
     max_worker_count: int = 2
     max_inline_compute_ms: int = 1500
     default_queue_timeout_seconds: int = 30
+    enable_docs: bool = False
+    max_request_body_bytes: int = 1024 * 1024
+    login_lockout_enabled: bool = True
+    login_failure_limit: int = 5
+    login_lockout_seconds: int = 15 * 60
+    login_lockout_escalation_seconds: int = 60 * 60
+    login_lockout_escalation_after_locks: int = 2
+    login_failure_window_seconds: int = 15 * 60
     features: tuple[str, ...] = field(
         default_factory=lambda: (
             "cloud_authoritative_writes",
@@ -77,6 +85,40 @@ class Settings:
             ),
             default_queue_timeout_seconds=max(
                 1, _int("DEFAULT_QUEUE_TIMEOUT_SECONDS", cls.default_queue_timeout_seconds)
+            ),
+            enable_docs=_bool("BUSINESS_API_ENABLE_DOCS", cls.enable_docs),
+            max_request_body_bytes=max(
+                1024, _int("BUSINESS_API_MAX_REQUEST_BODY_BYTES", cls.max_request_body_bytes)
+            ),
+            login_lockout_enabled=_bool(
+                "BUSINESS_API_LOGIN_LOCKOUT_ENABLED", cls.login_lockout_enabled
+            ),
+            login_failure_limit=max(
+                1, _int("BUSINESS_API_LOGIN_FAILURE_LIMIT", cls.login_failure_limit)
+            ),
+            login_lockout_seconds=max(
+                1, _int("BUSINESS_API_LOGIN_LOCKOUT_SECONDS", cls.login_lockout_seconds)
+            ),
+            login_lockout_escalation_seconds=max(
+                1,
+                _int(
+                    "BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS",
+                    cls.login_lockout_escalation_seconds,
+                ),
+            ),
+            login_lockout_escalation_after_locks=max(
+                1,
+                _int(
+                    "BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_AFTER_LOCKS",
+                    cls.login_lockout_escalation_after_locks,
+                ),
+            ),
+            login_failure_window_seconds=max(
+                1,
+                _int(
+                    "BUSINESS_API_LOGIN_FAILURE_WINDOW_SECONDS",
+                    cls.login_failure_window_seconds,
+                ),
             ),
         )
 

@@ -33,14 +33,12 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
-    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -195,6 +193,7 @@ class MainWindow(
         )
         # 硬化 A4: 非空字符串 = 因软件版本过旧进入只读(只能看不能改); None = 正常可编辑。
         self._costflow_readonly_reason = None
+        self._costflow_session_readonly_reason = None
         self._costflow_update_notified = False  # 「发现新版」只提醒一次
         # Phase 1 登录: 全应用「当前操作者」单一真相源(默认 local=离线超管, 兼容测试/单机/离线)
         self.session = SessionContext()
@@ -316,6 +315,12 @@ class MainWindow(
                 self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再编辑。"
             )
             return False
+        session_ro = self.__dict__.get("_costflow_session_readonly_reason")
+        if session_ro:
+            QMessageBox.warning(
+                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再编辑。"
+            )
+            return False
         if getattr(self, "_costflow_db", None) is None:
             return True
         try:
@@ -344,6 +349,12 @@ class MainWindow(
         if ro:
             QMessageBox.warning(
                 self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再导入。"
+            )
+            return False
+        session_ro = self.__dict__.get("_costflow_session_readonly_reason")
+        if session_ro:
+            QMessageBox.warning(
+                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再导入。"
             )
             return False
         if getattr(self, "_costflow_db", None) is None:
@@ -1312,7 +1323,15 @@ class MainWindow(
             driver = getattr(self, "_costflow_sync_driver", None)
             if driver is not None:
                 driver.stop()
-                driver.push_now_bounded()
+                from costflow.services.business_api_read_models import (
+                    business_api_read_models_enabled,
+                )
+
+                if not (
+                    self._costflow_db is not None
+                    and business_api_read_models_enabled(self._costflow_db)
+                ):
+                    driver.push_now_bounded()
         except Exception as e:  # noqa: BLE001
             self._v2_log_update_apply_shutdown(f"update_shutdown sync_failed {type(e).__name__}: {e}")
         try:
@@ -1970,7 +1989,15 @@ class MainWindow(
             driver = getattr(self, "_costflow_sync_driver", None)
             if driver is not None:
                 driver.stop()
-                driver.push_now_bounded()
+                from costflow.services.business_api_read_models import (
+                    business_api_read_models_enabled,
+                )
+
+                if not (
+                    self._costflow_db is not None
+                    and business_api_read_models_enabled(self._costflow_db)
+                ):
+                    driver.push_now_bounded()
         except Exception:
             pass
         try:
@@ -3725,12 +3752,8 @@ class MainWindow(
         try:
             import time as _t_mod  # Wave7 instrument A: 合同匹配 4 段计时(仅缓存失效=真算时)
 
-            from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
-            from costflow.services.contract_matching import (
-                LeafKey,
-                LedgerContract,
-                match_contracts,
-            )
+            from costflow.db import ContractRowOverrideDAO
+            from costflow.services.contract_matching import LeafKey, match_contracts
 
             _t0 = _t_mod.perf_counter()
             rec_by_id = {r.record_id: r for r in (self._costflow_records or [])}
@@ -5187,6 +5210,8 @@ class MainWindow(
         super_admin(见 permissions.user_context)→ 行为零变化; 登录后按真实角色判定,
         让 guest/editor 看不到管理员菜单、网格回到只读。无 db / 异常时回退 True(本地兜底)。
         """
+        if self.__dict__.get("_costflow_session_readonly_reason"):
+            return False
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return True

@@ -61,6 +61,16 @@ class UnknownImpact(Exception):
     """Raised when a mutation has no approved impact rule."""
 
 
+class MutationRejected(Exception):
+    """Raised when a mutation is structurally valid but not allowed."""
+
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = int(status_code)
+        self.code = str(code)
+        self.message = str(message)
+
+
 class ReportSnapshotNotFound(Exception):
     """Raised when a requested report snapshot does not exist."""
 

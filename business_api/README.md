@@ -14,6 +14,9 @@ which only brokers AI calls.
 - reject stale `base_revision` values before any write is accepted
 - record redacted client diagnostics for later troubleshooting
 - expose compute queue status and server-side queue limits
+- keep FastAPI docs/OpenAPI disabled by default for production
+- reject oversized request bodies before auth or routing
+- temporarily lock login attempts by username/IP after repeated failures
 
 ## Server environment
 
@@ -29,7 +32,24 @@ AUDIT_RETENTION_DAYS=3650
 MAX_WORKER_COUNT=2
 MAX_INLINE_COMPUTE_MS=1500
 DEFAULT_QUEUE_TIMEOUT_SECONDS=30
+BUSINESS_API_ENABLE_DOCS=0
+BUSINESS_API_MAX_REQUEST_BODY_BYTES=1048576
+BUSINESS_API_LOGIN_LOCKOUT_ENABLED=1
+BUSINESS_API_LOGIN_FAILURE_LIMIT=5
+BUSINESS_API_LOGIN_LOCKOUT_SECONDS=900
+BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS=3600
+BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_AFTER_LOCKS=2
+BUSINESS_API_LOGIN_FAILURE_WINDOW_SECONDS=900
 ```
+
+`BUSINESS_API_ENABLE_DOCS=1` is for local debugging only. Production and
+staging cutover checks must expect `/docs`, `/redoc`, and `/openapi.json` to
+return 404.
+
+Login lockout is intentionally temporary. A username or source IP is locked for
+15 minutes after 5 failures in the default window; repeated lockouts escalate to
+1 hour. The API returns generic login failures so backend details, stack traces,
+paths, and keys are not exposed to callers.
 
 ## Local run
 

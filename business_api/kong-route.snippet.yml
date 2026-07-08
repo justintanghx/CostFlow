@@ -1,0 +1,15 @@
+# Append under `services:` in Supabase's volumes/api/kong.yml, then restart
+# Kong (`docker compose restart kong`). This publishes the business API at
+# https://<server>:8443/business-api/... sharing Kong's existing TLS.
+#
+# The route strips `/business-api`, so `/business-api/health` maps to
+# `/health` inside the FastAPI service. Authentication stays inside
+# `business_api` itself; Kong only proxies this path.
+
+  - name: costflow-business-api
+    url: http://business_api:8080/
+    routes:
+      - name: costflow-business-api-route
+        strip_path: true
+        paths:
+          - /business-api

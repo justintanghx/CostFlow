@@ -1077,6 +1077,61 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "zh": "密码已修改。下次登录请用新密码。",
         "en": "Password changed. Use the new password next time you sign in.",
     },
+    "dlg.account.change_password.placeholder_strong": {
+        "zh": "至少 8 位，且需满足强密码要求",
+        "en": "At least 8 characters and a strong password",
+    },
+    "dlg.account.admin_mfa.title": {"zh": "管理员安全验证", "en": "Admin Security Verification"},
+    "dlg.account.admin_mfa.intro": {
+        "zh": "管理员账号首次进入云端环境前必须绑定 TOTP 动态口令。请使用 Google Authenticator 或兼容应用扫码，然后输入 6 位验证码完成绑定。",
+        "en": "Admin accounts must bind a TOTP authenticator before entering the cloud environment. Scan the QR code with Google Authenticator or a compatible app, then enter the 6-digit code to finish setup.",
+    },
+    "dlg.account.admin_mfa.device": {
+        "zh": "本次绑定设备: {name}",
+        "en": "Authenticator device label: {name}",
+    },
+    "dlg.account.admin_mfa.secret": {"zh": "手动密钥:", "en": "Manual secret:"},
+    "dlg.account.admin_mfa.uri": {"zh": "绑定 URI:", "en": "Provisioning URI:"},
+    "dlg.account.admin_mfa.code": {"zh": "动态验证码:", "en": "Authenticator code:"},
+    "dlg.account.admin_mfa.code_placeholder": {"zh": "输入 6 位验证码", "en": "Enter the 6-digit code"},
+    "dlg.account.admin_mfa.submit": {"zh": "完成绑定", "en": "Finish Setup"},
+    "dlg.account.admin_mfa.err_check": {
+        "zh": "无法确认管理员 MFA 状态：{error}",
+        "en": "Could not confirm the admin MFA state: {error}",
+    },
+    "dlg.account.admin_mfa.err_prepare": {
+        "zh": "无法生成 TOTP 绑定信息：{error}",
+        "en": "Could not prepare the TOTP setup details: {error}",
+    },
+    "dlg.account.admin_mfa.err_code_required": {
+        "zh": "请输入 6 位动态验证码。",
+        "en": "Enter the 6-digit authenticator code.",
+    },
+    "dlg.account.admin_mfa.err_verify": {
+        "zh": "验证失败：{error}",
+        "en": "Verification failed: {error}",
+    },
+    "dlg.account.admin_mfa.success_title": {"zh": "成功", "en": "Success"},
+    "dlg.account.admin_mfa.success": {
+        "zh": "管理员 TOTP 已绑定完成，当前会话已升级到安全模式。",
+        "en": "Admin TOTP setup is complete and the current session is now secured.",
+    },
+    "login.force_password_change.required": {
+        "zh": "该账号首次登录必须先在线修改初始密码，暂不支持离线进入。",
+        "en": "This account must change its initial password online before offline access is allowed.",
+    },
+    "password.policy.strong": {
+        "zh": "新密码至少 8 位，且需包含大写/小写/数字/符号中的至少 3 类。",
+        "en": "New password must be at least 8 characters and include at least 3 of: uppercase, lowercase, number, symbol.",
+    },
+    "password.policy.username": {
+        "zh": "新密码不能包含用户名。",
+        "en": "New password must not contain the username.",
+    },
+    "password.policy.weak": {
+        "zh": "密码过于简单，请更换更强的密码。",
+        "en": "Password is too weak. Choose a stronger password.",
+    },
     # Export flow
     "export.projects.all_title": {"zh": "导出所有项目", "en": "Export All Projects"},
     "export.projects.none": {"zh": "没有可导出的项目。", "en": "No projects available to export."},
@@ -1483,8 +1538,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     "dlg.user_mgmt.create.submit": {"zh": "创建", "en": "Create"},
     "dlg.user_mgmt.create.err_username": {"zh": "请填写用户名。", "en": "Please enter a username."},
     "dlg.user_mgmt.create.err_password": {
-        "zh": "初始密码至少 6 位。",
-        "en": "Initial password must be at least 6 characters.",
+        "zh": "初始密码至少 8 位，且需包含大写/小写/数字/符号中的至少 3 类。",
+        "en": "Initial password must be at least 8 characters and include at least 3 of: uppercase, lowercase, number, symbol.",
     },
     "dlg.user_mgmt.create_failed": {"zh": "创建失败：{error}", "en": "Creation failed: {error}"},
     "dlg.user_mgmt.create_success": {
@@ -1505,8 +1560,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
     },
     "dlg.user_mgmt.password.submit": {"zh": "保存密码", "en": "Save Password"},
     "dlg.user_mgmt.password.err_short": {
-        "zh": "新密码至少 6 位。",
-        "en": "New password must be at least 6 characters.",
+        "zh": "新密码至少 8 位，且需包含大写/小写/数字/符号中的至少 3 类。",
+        "en": "New password must be at least 8 characters and include at least 3 of: uppercase, lowercase, number, symbol.",
     },
     "dlg.user_mgmt.password.err_mismatch": {
         "zh": "两次输入的新密码不一致。",
@@ -1536,12 +1591,12 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Name (optional)",
     },
     "dlg.user_mgmt.placeholder.initial_password": {
-        "zh": "初始密码，至少 6 位",
-        "en": "Initial password, at least 6 characters",
+        "zh": "初始密码，至少 8 位且需满足强密码要求",
+        "en": "Initial password, at least 8 characters and strong",
     },
     "dlg.user_mgmt.placeholder.new_password_short": {
-        "zh": "新密码，至少 6 位",
-        "en": "New password, at least 6 characters",
+        "zh": "新密码，至少 8 位且需满足强密码要求",
+        "en": "New password, at least 8 characters and strong",
     },
     "dlg.user_mgmt.no_local_db": {
         "zh": "本地数据库不可用，无法配置个性化权限。",
@@ -1603,8 +1658,8 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Approve and Create Account",
     },
     "dlg.account_requests.approve_dialog.err_password": {
-        "zh": "初始密码至少 6 位。",
-        "en": "Initial password must be at least 6 characters.",
+        "zh": "初始密码至少 8 位，且需包含大写/小写/数字/符号中的至少 3 类。",
+        "en": "Initial password must be at least 8 characters and include at least 3 of: uppercase, lowercase, number, symbol.",
     },
     "dlg.account_requests.approve_failed": {
         "zh": "批准申请失败：{error}",

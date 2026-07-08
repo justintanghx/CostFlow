@@ -26,6 +26,8 @@ Login uses Supabase email/password (``supabase.auth.sign_in_with_password``).
 from __future__ import annotations
 
 import logging
+import ssl
+import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -44,9 +46,11 @@ CONFIG_KEYS = {
     "user_id": "cloud.user_id",
     "user_email": "cloud.user_email",
     "username": "cloud.username",
+    "force_password_change": "cloud.force_password_change",
     "remember": "cloud.remember",
     "remember_pw": "cloud.remember_pw",
     "password_enc": "cloud.password_enc",
+    "last_online_auth_ts": "cloud.last_online_auth_ts",
     "machine_id": "cloud.machine_id",
     "admin_api": "cloud.admin_api_url",
     "last_push": "cloud.last_push_ts",
@@ -57,6 +61,19 @@ CONFIG_KEYS = {
 # Users log in with a short username; GoTrue needs an email, so we map the
 # username deterministically to an internal address in this reserved domain.
 INTERNAL_EMAIL_DOMAIN = "costflow.local"
+PASSWORD_POLICY_VERSION = "phase9a-strong-v1"
+OFFLINE_RELOGIN_GRACE_SECONDS = 7 * 24 * 60 * 60
+COMMON_WEAK_PASSWORDS = {
+    "12345678",
+    "123456789",
+    "1234567890",
+    "abc123456",
+    "admin123",
+    "password",
+    "password1",
+    "password123",
+    "qwerty123",
+}
 
 
 def _protect_secret(text: str) -> str:
@@ -141,24 +158,70 @@ def username_to_email(username: str) -> str:
     return f"{u.lower()}@{INTERNAL_EMAIL_DOMAIN}"
 
 
+def validate_password_policy(username: str, password: str) -> Optional[str]:
+    """Return a translation key when the password violates the Phase 9A policy."""
+    text = password or ""
+    if len(text) < 8:
+        return "password.policy.strong"
+    classes = 0
+    classes += any(ch.islower() for ch in text)
+    classes += any(ch.isupper() for ch in text)
+    classes += any(ch.isdigit() for ch in text)
+    classes += any(not ch.isalnum() for ch in text)
+    if classes < 3:
+        return "password.policy.strong"
+    lowered = text.casefold()
+    normalized_username = (username or "").strip().casefold()
+    if normalized_username and normalized_username in lowered:
+        return "password.policy.username"
+    if lowered in COMMON_WEAK_PASSWORDS:
+        return "password.policy.weak"
+    return None
+
+
 # Embedded server endpoint, baked into the build so users never see/enter server
 # settings. The anon key is semi-public (designed to ship in clients). Empty anon
 # key => stay unconfigured (offline single-machine) and the login gate auto-passes.
 #
-# HTTPS over the server's Kong TLS port. Interim posture: the connection is
-# ENCRYPTED (password/JWT no longer travel in clear text), but the IP-based
-# self-signed certificate is NOT verified (VERIFY_TLS=False) — this defeats
-# passive eavesdropping. Full certificate verification arrives with the filed
-# domain + a trusted cert (备案); set VERIFY_TLS=True then.
+# HTTPS over the server's Kong TLS port. Phase 9A keeps the temporary IP-based
+# rollout but now pins the embedded Kong certificate PEM instead of skipping
+# verification. Hostname checking stays off because the self-signed cert CN is
+# `localhost` rather than the public IP; trust is narrowed to the pinned cert.
 DEFAULT_SUPABASE_URL = "https://124.223.205.189:8443"
 DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNDI1MDQzLCJleHAiOjIwOTY3ODUwNDN9.EjeVZ8LENNhu1zkxpRx7W4WAyBnRlT9UyNKXhs56KPI"
-VERIFY_TLS = False
+VERIFY_TLS = True
 
 # Server-side admin helper (admin_service/) — holds the master key, gates privileged
 # user-management (create / reset password / role / disable). Shares Kong's TLS port
 # via the /admin-api route. The master key never reaches the client; we only send the
 # caller's own login token. Change this when the server moves to a filed domain.
 DEFAULT_ADMIN_API_URL = "https://124.223.205.189:8443/admin-api"
+
+
+def _cloud_tls_ca_pem() -> Optional[str]:
+    """Pinned Kong TLS certificate PEM for the temporary IP-based rollout."""
+    try:
+        from .gateway_ca import GATEWAY_CA_PEM
+
+        return GATEWAY_CA_PEM or None
+    except Exception:
+        return None
+
+
+def _cloud_ssl_context() -> ssl.SSLContext | None:
+    pem = _cloud_tls_ca_pem()
+    if not pem:
+        return None
+    context = ssl.create_default_context(cadata=pem)
+    context.check_hostname = False
+    return context
+
+
+def _httpx_verify_value(*, verify_tls: bool = VERIFY_TLS) -> ssl.SSLContext | bool:
+    context = _cloud_ssl_context()
+    if context is not None:
+        return context
+    return bool(verify_tls)
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +262,8 @@ class CloudClient:
         self._user_id: Optional[str] = None
         self._user_email: Optional[str] = None
         self._username: Optional[str] = None
+        self._user_force_password_change = False
+        self._user_metadata: dict[str, Any] = {}
         self._user_role: Optional[str] = None  # 从登录 JWT app_metadata.role 取(Phase 5 角色传播)
         self._configured = False
         self._load_config()
@@ -266,14 +331,14 @@ class CloudClient:
         url = self._setting(CONFIG_KEYS["url"])
         key = self._setting(CONFIG_KEYS["anon_key"])
         options = None
-        if not VERIFY_TLS:
-            # Interim TLS: encrypt over the self-hosted server's HTTPS port without
-            # verifying its IP-based self-signed cert (see DEFAULT_SUPABASE_URL).
+        if str(url or "").lower().startswith("https"):
             try:
                 import httpx
                 from supabase.lib.client_options import SyncClientOptions
 
-                options = SyncClientOptions(httpx_client=httpx.Client(verify=False))
+                options = SyncClientOptions(
+                    httpx_client=httpx.Client(verify=_httpx_verify_value())
+                )
             except Exception as e:
                 print(f"cloud TLS option warning: {e}")
                 options = None
@@ -290,8 +355,17 @@ class CloudClient:
             self._user_email = str(getattr(user, "email", "") or email or "")
             # 角色由管理员经 GoTrue app_metadata.role 设定, 随登录 JWT 下发 → 客户端据此判权。
             self._user_role = str((getattr(user, "app_metadata", None) or {}).get("role") or "")
+            self._user_metadata = dict(getattr(user, "user_metadata", None) or {})
+            self._user_force_password_change = bool(
+                self._user_metadata.get("force_password_change")
+            )
             self._save_setting(CONFIG_KEYS["user_id"], user.id)
             self._save_setting(CONFIG_KEYS["user_email"], self._user_email)
+            self._save_setting(
+                CONFIG_KEYS["force_password_change"],
+                "1" if self._user_force_password_change else "0",
+            )
+            self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
             return True
         return False
 
@@ -337,14 +411,35 @@ class CloudClient:
         self._user_id = None
         self._user_email = None
         self._username = None
+        self._user_role = None
+        self._user_force_password_change = False
+        self._user_metadata = {}
         self._save_setting(CONFIG_KEYS["remember"], "0")
         self._save_setting(CONFIG_KEYS["remember_pw"], "0")
         self._save_setting(CONFIG_KEYS["password_enc"], "")
+        self._save_setting(CONFIG_KEYS["force_password_change"], "0")
+
+    def clear_live_session(self) -> None:
+        """Drop only the live auth state while preserving remembered identity."""
+        if self._client:
+            try:
+                self._client.auth.sign_out()
+            except Exception:
+                pass
+        self._user_id = None
+        self._user_email = None
+        self._username = None
+        self._user_role = None
+        self._user_force_password_change = False
+        self._user_metadata = {}
 
     def restore_user_from_settings(self) -> Optional[str]:
         self._user_id = self._setting(CONFIG_KEYS["user_id"])
         self._user_email = self._setting(CONFIG_KEYS["user_email"])
         self._username = self._setting(CONFIG_KEYS["username"])
+        self._user_force_password_change = (
+            self._setting(CONFIG_KEYS["force_password_change"]) == "1"
+        )
         return self._user_id
 
     def remembered_password(self) -> Optional[str]:
@@ -372,6 +467,34 @@ class CloudClient:
         / ``guest``. Empty when logged out / offline / no role assigned (Phase 5 角色传播)。"""
         return str(self._user_role or "")
 
+    def current_user_requires_password_change(self) -> bool:
+        return bool(self._user_force_password_change)
+
+    def current_user_is_admin(self) -> bool:
+        return self.current_role() in {"super_admin", "admin"}
+
+    def remembered_user_requires_password_change(self) -> bool:
+        remembered = self.remembered_user() or {}
+        return bool(remembered.get("force_password_change"))
+
+    def last_online_auth_ts(self) -> float:
+        try:
+            return float(self._setting(CONFIG_KEYS["last_online_auth_ts"]) or 0.0)
+        except Exception:
+            return 0.0
+
+    def offline_relogin_expired(self, *, now: float | None = None) -> bool:
+        last = self.last_online_auth_ts()
+        if last <= 0:
+            return True
+        current = float(time.time() if now is None else now)
+        return (current - last) >= OFFLINE_RELOGIN_GRACE_SECONDS
+
+    def offline_relogin_readonly_reason(self, *, now: float | None = None) -> str:
+        if not self.offline_relogin_expired(now=now):
+            return ""
+        return "已超过 7 天未在线重新登录，本次离线进入仅允许只读。请联网登录一次后继续编辑。"
+
     def change_password(self, current_password: str, new_password: str) -> bool:
         """Change the current user's OWN password (Phase 2 用户管理).
 
@@ -382,15 +505,123 @@ class CloudClient:
         email = self._user_email or username_to_email(self._username or "")
         if not email or not current_password or not new_password:
             return False
+        if validate_password_policy(self._username or "", new_password):
+            return False
         try:
             if not self.login(email, current_password):
                 return False
         except Exception:
             return False  # current password wrong / re-auth failed
         c = self._ensure_client()
-        rsp = c.auth.update_user({"password": new_password})
+        updated_metadata = dict(self._user_metadata or {})
+        updated_metadata["force_password_change"] = False
+        updated_metadata["password_policy_version"] = PASSWORD_POLICY_VERSION
+        rsp = c.auth.update_user({"password": new_password, "data": updated_metadata})
         user = getattr(rsp, "user", None)
-        return bool(user and getattr(user, "id", None))
+        ok = bool(user and getattr(user, "id", None))
+        if ok:
+            self._user_metadata = updated_metadata
+            self._user_force_password_change = False
+            self._save_setting(CONFIG_KEYS["force_password_change"], "0")
+        return ok
+
+    # ---- self-service MFA (Phase 9S admin TOTP baseline) ----
+    def _mfa_api(self):
+        c = self._ensure_client()
+        mfa = getattr(getattr(c, "auth", None), "mfa", None)
+        if mfa is None:
+            raise RuntimeError("当前服务器未启用 TOTP 多因素认证，无法完成管理员安全基线。")
+        return mfa
+
+    @staticmethod
+    def _factor_to_dict(factor: Any) -> dict[str, str]:
+        return {
+            "id": str(getattr(factor, "id", "") or ""),
+            "factor_type": str(getattr(factor, "factor_type", "") or ""),
+            "status": str(getattr(factor, "status", "") or ""),
+            "friendly_name": str(getattr(factor, "friendly_name", "") or ""),
+        }
+
+    def mfa_list_factors(self) -> list[dict[str, str]]:
+        rsp = self._mfa_api().list_factors()
+        factors = getattr(rsp, "all", None) or []
+        return [self._factor_to_dict(factor) for factor in factors]
+
+    def current_user_has_verified_totp(self) -> bool:
+        return any(
+            factor.get("factor_type") == "totp" and factor.get("status") == "verified"
+            for factor in self.mfa_list_factors()
+        )
+
+    def current_user_needs_admin_mfa_enrollment(self) -> bool:
+        if not self.current_user_is_admin():
+            return False
+        return not self.current_user_has_verified_totp()
+
+    def mfa_prepare_totp_enrollment(
+        self,
+        *,
+        friendly_name: str = "",
+        issuer: str = "CostFlow",
+    ) -> dict[str, str]:
+        mfa = self._mfa_api()
+        for factor in self.mfa_list_factors():
+            if factor.get("factor_type") == "totp" and factor.get("status") != "verified":
+                factor_id = factor.get("id") or ""
+                if factor_id:
+                    try:
+                        mfa.unenroll({"factor_id": factor_id})
+                    except Exception:
+                        pass
+        device_name = self.device_name()
+        display_name = friendly_name.strip() if friendly_name else f"CostFlow {device_name}"
+        rsp = mfa.enroll(
+            {
+                "factor_type": "totp",
+                "friendly_name": display_name,
+                "issuer": issuer,
+            }
+        )
+        factor_id = str(getattr(rsp, "id", "") or "")
+        totp = getattr(rsp, "totp", None)
+        if not factor_id or totp is None:
+            raise RuntimeError("服务器未返回可用的 TOTP 绑定信息。")
+        return {
+            "factor_id": factor_id,
+            "friendly_name": str(getattr(rsp, "friendly_name", "") or display_name),
+            "qr_code": str(getattr(totp, "qr_code", "") or ""),
+            "secret": str(getattr(totp, "secret", "") or ""),
+            "uri": str(getattr(totp, "uri", "") or ""),
+        }
+
+    def mfa_verify_totp_code(self, factor_id: str, code: str) -> dict[str, str]:
+        factor_id = str(factor_id or "").strip()
+        normalized_code = "".join(ch for ch in str(code or "") if ch.isdigit())
+        if not factor_id or not normalized_code:
+            raise RuntimeError("请输入 6 位动态验证码。")
+        rsp = self._mfa_api().challenge_and_verify(
+            {"factor_id": factor_id, "code": normalized_code}
+        )
+        user = getattr(rsp, "user", None)
+        if user and getattr(user, "id", None):
+            self._user_id = user.id
+            self._user_email = str(getattr(user, "email", "") or self._user_email or "")
+            self._user_role = str((getattr(user, "app_metadata", None) or {}).get("role") or "")
+            self._user_metadata = dict(getattr(user, "user_metadata", None) or {})
+            self._user_force_password_change = bool(
+                self._user_metadata.get("force_password_change")
+            )
+            self._save_setting(CONFIG_KEYS["user_id"], self._user_id)
+            self._save_setting(CONFIG_KEYS["user_email"], self._user_email or "")
+            self._save_setting(
+                CONFIG_KEYS["force_password_change"],
+                "1" if self._user_force_password_change else "0",
+            )
+            self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
+        return {
+            "access_token": str(getattr(rsp, "access_token", "") or ""),
+            "refresh_token": str(getattr(rsp, "refresh_token", "") or ""),
+        }
 
     # ---- admin user management (Phase 2, via server-side admin helper) ----
     def admin_api_url(self) -> str:
@@ -427,7 +658,7 @@ class CloudClient:
         url = f"{self.admin_api_url()}{path}"
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         try:
-            with httpx.Client(verify=VERIFY_TLS, timeout=20.0) as cli:
+            with httpx.Client(verify=_httpx_verify_value(), timeout=20.0) as cli:
                 rsp = cli.request(method, url, headers=headers, json=payload)
         except Exception as e:
             raise RuntimeError(f"连接管理服务失败：{e}") from e
@@ -504,7 +735,7 @@ class CloudClient:
             "POST", f"/admin/users/{user_id}/active", {"active": bool(active)}
         )
 
-    # ---- account requests (注册申请) ----
+    # ---- account requests (admin-managed only for Phase 9A) ----
     def _admin_public_request(self, method: str, path: str, payload: Optional[dict] = None) -> Any:
         """Call the admin helper WITHOUT a login token (for the public submit path).
 
@@ -515,7 +746,7 @@ class CloudClient:
 
         url = f"{self.admin_api_url()}{path}"
         try:
-            with httpx.Client(verify=VERIFY_TLS, timeout=20.0) as cli:
+            with httpx.Client(verify=_httpx_verify_value(), timeout=20.0) as cli:
                 rsp = cli.request(
                     method, url, headers={"Content-Type": "application/json"}, json=payload
                 )
@@ -536,23 +767,16 @@ class CloudClient:
     def submit_account_request(
         self, username: str, *, display_name: str = "", department: str = "", note: str = ""
     ) -> bool:
-        """File an account request from the login page (no login required).
+        """Public account requests are disabled for Phase 9A.
 
-        Goes to the server so an admin on any machine can review it.
+        Accounts must be created by an administrator. The server endpoint is
+        also expected to return 404 unless a later phase explicitly reopens it.
         """
         if not (username or "").strip():
             return False
-        self._admin_public_request(
-            "POST",
-            "/account-requests",
-            {
-                "username": username.strip(),
-                "display_name": display_name.strip(),
-                "department": department.strip(),
-                "note": note.strip(),
-            },
+        raise RuntimeError(
+            "account requests are disabled for Phase 9A; ask an administrator to create the account"
         )
-        return True
 
     def admin_list_account_requests(self) -> List[dict]:
         """List pending account requests (admin only)."""
@@ -651,6 +875,8 @@ class CloudClient:
             "user_id": uid,
             "username": self._setting(CONFIG_KEYS["username"]) or "",
             "email": self._setting(CONFIG_KEYS["user_email"]) or "",
+            "force_password_change": self._setting(CONFIG_KEYS["force_password_change"]) == "1",
+            "offline_relogin_expired": self.offline_relogin_expired(),
         }
 
     def current_user_label(self) -> str:

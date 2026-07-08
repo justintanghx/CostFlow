@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..services.cloud import validate_password_policy
 from ..services.i18n import t
 
 ROLE_LABEL_KEYS = {
@@ -107,11 +108,13 @@ class _CreateUserDialog(QDialog):
         outer.addLayout(row)
 
     def _validate(self) -> None:
-        if not self.edt_username.text().strip():
+        username = self.edt_username.text().strip()
+        if not username:
             self._error(t("dlg.user_mgmt.create.err_username"))
             return
-        if len(self.edt_password.text()) < 6:
-            self._error(t("dlg.user_mgmt.create.err_password"))
+        policy_error = validate_password_policy(username, self.edt_password.text())
+        if policy_error:
+            self._error(t(policy_error))
             return
         self.accept()
 
@@ -187,6 +190,7 @@ class _EditUserDialog(QDialog):
 class _PasswordDialog(QDialog):
     def __init__(self, username: str, parent=None):
         super().__init__(parent)
+        self._username = username
         self.setWindowTitle(t("dlg.user_mgmt.password.title"))
         self.setMinimumWidth(340)
 
@@ -226,8 +230,9 @@ class _PasswordDialog(QDialog):
         outer.addLayout(row)
 
     def _validate(self) -> None:
-        if len(self.edt_new.text()) < 6:
-            self.lbl_error.setText(t("dlg.user_mgmt.password.err_short"))
+        policy_error = validate_password_policy(self._username, self.edt_new.text())
+        if policy_error:
+            self.lbl_error.setText(t(policy_error))
             self.lbl_error.setVisible(True)
             return
         if self.edt_new.text() != self.edt_confirm.text():
@@ -243,6 +248,7 @@ class _PasswordDialog(QDialog):
 class _ApproveRequestDialog(QDialog):
     def __init__(self, username: str, parent=None):
         super().__init__(parent)
+        self._username = username
         self.setWindowTitle(t("dlg.account_requests.approve_dialog.title"))
         self.setMinimumWidth(360)
 
@@ -283,8 +289,9 @@ class _ApproveRequestDialog(QDialog):
         outer.addLayout(row)
 
     def _validate(self) -> None:
-        if len(self.edt_password.text()) < 6:
-            self.lbl_error.setText(t("dlg.account_requests.approve_dialog.err_password"))
+        policy_error = validate_password_policy(self._username, self.edt_password.text())
+        if policy_error:
+            self.lbl_error.setText(t(policy_error))
             self.lbl_error.setVisible(True)
             return
         self.accept()

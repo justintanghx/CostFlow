@@ -117,7 +117,7 @@ def write_cloud_migration_export_bundle(
         file_path = os.path.join(tables_dir, file_name)
         digest = hashlib.sha256()
         written_rows = 0
-        with open(file_path, "w", encoding="utf-8") as handle:
+        with open(file_path, "w", encoding="utf-8", newline="\n") as handle:
             for row in db.fetchall_ro(f"select * from {_ident(table.table_name)}"):
                 payload = json.dumps(_row_to_dict(row), ensure_ascii=False, sort_keys=True)
                 line = payload + "\n"

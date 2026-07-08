@@ -1,0 +1,652 @@
+"""Postgres-backed read-model provider for cloud deployment."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from .models import UserContext
+
+QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
+
+ORG_ID = "local"
+YES_VALUE = "是"
+NO_VALUE = "否"
+SUB_ROW_NUMBER_RE = re.compile(r"^S\d+-([1-9]\d*)$", re.IGNORECASE)
+
+PROFILE_NUMERIC_FIELDS = (
+    "floor_count",
+    "plot_area",
+    "main_living_area",
+    "main_floor_1_area",
+    "main_floor_2_area",
+    "main_floor_3_area",
+    "main_garage_area",
+    "main_porch_area",
+    "main_balcony_deck_area",
+    "main_exterior_wall_area",
+    "main_roof_area",
+    "adu_living_area",
+    "adu_garage_area",
+    "adu_porch_area",
+    "adu_balcony_deck_area",
+    "adu_exterior_wall_area",
+    "adu_roof_area",
+)
+
+
+class PostgresReadModelProvider:
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        org_id: str = ORG_ID,
+        query_runner: QueryRunner | None = None,
+    ) -> None:
+        self._dsn = dsn
+        self._org_id = org_id
+        self._query_runner = query_runner
+
+    def project_master(self) -> list[dict[str, Any]]:
+        rows = self._fetchall(
+            """
+            select
+                p.project_id as project_uid,
+                coalesce(nullif(p.project_number, ''), p.project_id) as project_number,
+                p.project_name,
+                '' as explicit_parent_uid,
+                coalesce(r.revision, p.revision, 0) as revision
+            from cloud_project_master p
+            left join business_revisions r
+              on r.entity_key = 'project_master:' || p.project_id
+            where p.org_id = %s and coalesce(p.is_deleted, 0) = 0
+            order by coalesce(nullif(p.project_number, ''), p.project_id), p.project_name
+            """,
+            (self._org_id,),
+        )
+        return [
+            {
+                "project_uid": _text(row.get("project_uid")),
+                "project_number": _text(row.get("project_number") or row.get("project_uid")),
+                "project_name": _text(row.get("project_name")),
+                "explicit_parent_uid": _text(row.get("explicit_parent_uid")),
+                "revision": _int(row.get("revision")),
+            }
+            for row in rows
+        ]
+
+    def vendor_master(self) -> list[dict[str, Any]]:
+        rows = self._fetchall(
+            """
+            select
+                v.vendor_id as vendor_uid,
+                coalesce(nullif(v.vendor_number, ''), v.vendor_id) as vendor_number,
+                v.vendor_name,
+                v.vendor_name as payee_name,
+                coalesce(v.scope_of_work, '') as scope_of_work,
+                coalesce(r.revision, v.revision, 0) as revision
+            from cloud_vendor_master v
+            left join business_revisions r
+              on r.entity_key = 'vendor_master:' || v.vendor_id
+            where v.org_id = %s and coalesce(v.is_deleted, 0) = 0
+            order by coalesce(nullif(v.vendor_number, ''), v.vendor_id), v.vendor_name
+            """,
+            (self._org_id,),
+        )
+        return [
+            {
+                "vendor_uid": _text(row.get("vendor_uid")),
+                "vendor_number": _text(row.get("vendor_number") or row.get("vendor_uid")),
+                "vendor_name": _text(row.get("vendor_name")),
+                "payee_name": _text(row.get("payee_name") or row.get("vendor_name")),
+                "scope_of_work": _text(row.get("scope_of_work")),
+                "revision": _int(row.get("revision")),
+            }
+            for row in rows
+        ]
+
+    def permission_self(self, *, user: UserContext, project_uid: str = "") -> dict[str, Any]:
+        clean_project_uid = _text(project_uid)
+        role = _text(user.role)
+        allowed = role in {"super_admin", "admin", "editor"} and (
+            not clean_project_uid
+            or role in {"super_admin", "admin"}
+            or clean_project_uid in {_text(project_id) for project_id in user.project_ids}
+        )
+        return {
+            "user_id": user.user_id,
+            "role": user.role,
+            "display_name": user.display_name,
+            "project_ids": list(user.project_ids),
+            "project_uid": clean_project_uid,
+            "actions": {
+                "edit_business": {
+                    "allowed": allowed,
+                    "reason": "auth_metadata",
+                }
+            },
+        }
+
+    def project_info(self) -> dict[str, Any]:
+        project_rows = self._project_rows(include_sub_rows=True)
+        active_custom_columns = self._custom_columns("project_info")
+        all_custom_columns = self._custom_columns("project_info", include_deleted=True)
+        rows: list[dict[str, Any]] = []
+        entity_revisions: dict[str, int] = {}
+        custom_column_keys = [
+            _text(item.get("column_key")) for item in active_custom_columns if item.get("column_key")
+        ]
+        custom_revision_keys: list[str] = []
+        for row in project_rows:
+            project_id = _text(row.get("project_id"))
+            values = _project_info_values(row)
+            rows.append(
+                {
+                    "row_key": project_id,
+                    "section": "confirmed",
+                    "values": values,
+                    "lineage": {},
+                }
+            )
+            entity_revisions[project_id] = _int(row.get("profile_revision"))
+            for column_key in custom_column_keys:
+                custom_revision_keys.append(f"custom_cell_value:project_info:{project_id}:{column_key}")
+        for entity_key, revision in self._revision_map(custom_revision_keys).items():
+            entity_revisions[entity_key.removeprefix("custom_cell_value:")] = revision
+        return {
+            "view_key": "project_info",
+            "rows": rows,
+            "hidden_columns": self._hidden_columns("local", "project_info"),
+            "custom_columns": active_custom_columns,
+            "all_custom_columns": all_custom_columns,
+            "entity_revisions": entity_revisions,
+        }
+
+    def cost_summary(
+        self,
+        *,
+        user: UserContext,
+        project_ids: tuple[str, ...] = (),
+        project_types: tuple[str, ...] = (),
+        cost_owners: tuple[str, ...] = (),
+        include_unconfirmed: bool = True,
+        cached_only: bool = False,
+    ) -> dict[str, Any]:
+        del include_unconfirmed
+        projects = self._project_rows(include_sub_rows=False)
+        paid_by_project = self._paid_amounts_by_project()
+        budget_by_project = self._budget_amounts_by_project()
+        dynamic_by_project = self._dynamic_costs_by_project()
+        active_custom_columns = self._custom_columns("cost_summary")
+        all_custom_columns = self._custom_columns("cost_summary", include_deleted=True)
+        rows: list[dict[str, Any]] = []
+        entity_revisions: dict[str, int] = {}
+        requested_project_ids = {_text(item) for item in project_ids if _text(item)}
+        requested_project_types = {_text(item) for item in project_types if _text(item)}
+        requested_cost_owners = {_text(item) for item in cost_owners if _text(item)}
+        custom_column_keys = [
+            _text(item.get("column_key")) for item in active_custom_columns if item.get("column_key")
+        ]
+        custom_revision_keys: list[str] = []
+        for row in projects:
+            project_id = _text(row.get("project_id"))
+            info = _project_info_values(row)
+            if _effective_show_in_cost_summary(row) != YES_VALUE:
+                continue
+            values = _summary_values(
+                row,
+                info=info,
+                budget_amount=budget_by_project.get(project_id, 0.0),
+                paid_amount=paid_by_project.get(project_id, 0.0),
+                dynamic_cost=dynamic_by_project.get(project_id, 0.0),
+            )
+            if requested_project_ids and project_id not in requested_project_ids:
+                continue
+            if requested_project_types and values["summary_project_type"] not in requested_project_types:
+                continue
+            if requested_cost_owners and values["summary_cost_owner"] not in requested_cost_owners:
+                continue
+            rows.append(
+                {
+                    "row_key": project_id,
+                    "section": "confirmed",
+                    "values": values,
+                    "lineage": {},
+                }
+            )
+            entity_revisions[f"{project_id}:override_pending_cost"] = _int(
+                row.get("override_pending_cost_revision")
+            )
+            entity_revisions[f"{project_id}:override_pending_cost_note"] = _int(
+                row.get("override_pending_cost_note_revision")
+            )
+            for column_key in custom_column_keys:
+                custom_revision_keys.append(f"custom_cell_value:cost_summary:{project_id}:{column_key}")
+        for entity_key, revision in self._revision_map(custom_revision_keys).items():
+            entity_revisions[entity_key.removeprefix("custom_cell_value:")] = revision
+        return {
+            "view_key": "cost_summary",
+            "rows": rows,
+            "hidden_columns": self._hidden_columns(user.user_id, "cost_summary"),
+            "custom_columns": active_custom_columns,
+            "all_custom_columns": all_custom_columns,
+            "cached_only": cached_only,
+            "cache_hit": True,
+            "entity_revisions": entity_revisions,
+        }
+
+    def external_costs(self, *, source_key: str) -> dict[str, Any]:
+        clean_source_key = _text(source_key) or "scope.dynamic_cost"
+        meta_rows = self._fetchall_optional(
+            """
+            select source_key, updated_at, status, detail, excel_path
+            from data_source_meta
+            where source_key = %s
+            """,
+            (clean_source_key,),
+        )
+        source_meta = (
+            _row_dict(meta_rows[0])
+            if meta_rows
+            else {
+                "source_key": clean_source_key,
+                "updated_at": 0.0,
+                "status": "",
+                "detail": "",
+                "excel_path": "",
+            }
+        )
+        rows = self._fetchall_optional(
+            """
+            select
+                source_key,
+                cost_code,
+                incurred_cost,
+                pending_cost,
+                dynamic_cost,
+                source_record_id,
+                request_no,
+                updated_at,
+                imported_at,
+                raw_json
+            from external_cost_snapshots
+            where source_key = %s
+            order by cost_code
+            """,
+            (clean_source_key,),
+        )
+        rows_by_cost_code = {
+            _text(row.get("cost_code")): _row_dict(row)
+            for row in rows
+            if _text(row.get("cost_code"))
+        }
+        return {
+            "source_key": clean_source_key,
+            "source_meta": source_meta,
+            "rows_by_cost_code": rows_by_cost_code,
+        }
+
+    def off_process_costs(self) -> dict[str, Any]:
+        rows = self._fetchall_optional(
+            """
+            select
+                id,
+                org_id,
+                project_name,
+                cost_code,
+                amount,
+                cost_item,
+                cost_desc,
+                vendor_id,
+                payee,
+                pay_date,
+                include_in_dynamic,
+                project_id,
+                created_at,
+                updated_at,
+                revision,
+                is_deleted,
+                deleted_at,
+                raw_json
+            from cloud_off_process_cost
+            where org_id = %s and coalesce(is_deleted, 0) = 0
+            order by pay_date, id
+            """,
+            (self._org_id,),
+        )
+        return {"rows": [_row_dict(row) for row in rows]}
+
+    def _project_rows(self, *, include_sub_rows: bool) -> list[dict[str, Any]]:
+        rows = self._fetchall(
+            """
+            select
+                p.project_id,
+                coalesce(nullif(p.project_number, ''), p.project_id) as project_number,
+                p.project_name,
+                p.raw_json as project_raw_json,
+                coalesce(pm_rev.revision, p.revision, 0) as project_revision,
+                pp.project_type,
+                pp.cost_owner,
+                pp.latest_progress,
+                pp.area_type,
+                pp.house_type,
+                pp.floor_count,
+                pp.construction_type,
+                pp.zone,
+                pp.occupancy_group,
+                pp.plot_area,
+                pp.main_living_area,
+                pp.main_floor_1_area,
+                pp.main_floor_2_area,
+                pp.main_floor_3_area,
+                pp.main_garage_area,
+                pp.main_porch_area,
+                pp.main_balcony_deck_area,
+                pp.main_exterior_wall_area,
+                pp.main_roof_area,
+                pp.adu_living_area,
+                pp.adu_garage_area,
+                pp.adu_porch_area,
+                pp.adu_balcony_deck_area,
+                pp.adu_exterior_wall_area,
+                pp.adu_roof_area,
+                pp.show_in_cost_summary,
+                coalesce(profile_rev.revision, pp.revision, 0) as profile_revision,
+                coalesce(pending_rev.revision, 0) as override_pending_cost_revision,
+                coalesce(pending_note_rev.revision, 0) as override_pending_cost_note_revision
+            from cloud_project_master p
+            left join cloud_project_profile pp
+              on pp.org_id = p.org_id
+             and pp.project_id = p.project_id
+             and coalesce(pp.is_deleted, 0) = 0
+            left join business_revisions pm_rev
+              on pm_rev.entity_key = 'project_master:' || p.project_id
+            left join business_revisions profile_rev
+              on profile_rev.entity_key = 'project_profile:' || p.project_id
+            left join business_revisions pending_rev
+              on pending_rev.entity_key = 'project_cost_override:' || p.project_id || ':override_pending_cost'
+            left join business_revisions pending_note_rev
+              on pending_note_rev.entity_key = 'project_cost_override:' || p.project_id || ':override_pending_cost_note'
+            where p.org_id = %s and coalesce(p.is_deleted, 0) = 0
+            order by coalesce(nullif(p.project_number, ''), p.project_id), p.project_name
+            """,
+            (self._org_id,),
+        )
+        normalized = [_row_dict(row) for row in rows]
+        if include_sub_rows:
+            return normalized
+        return [row for row in normalized if not _project_is_sub_row(row)]
+
+    def _custom_columns(self, view_key: str, *, include_deleted: bool = False) -> list[dict[str, Any]]:
+        deleted_filter = "" if include_deleted else "and coalesce(is_deleted, 0) = 0"
+        return [
+            _row_dict(row)
+            for row in self._fetchall_optional(
+                f"""
+                select *
+                from cloud_custom_columns
+                where org_id = %s and view_key = %s {deleted_filter}
+                order by order_index asc, column_key asc
+                """,
+                (self._org_id, _text(view_key)),
+            )
+        ]
+
+    def _hidden_columns(self, user_id: str, view_key: str) -> list[str]:
+        rows = self._fetchall_optional(
+            """
+            select preferences_json
+            from cloud_user_column_preferences
+            where org_id = %s and user_id = %s and view_key = %s
+              and coalesce(is_deleted, 0) = 0
+            order by updated_at desc
+            limit 1
+            """,
+            (self._org_id, _text(user_id) or "local", _text(view_key)),
+        )
+        if not rows:
+            return []
+        payload = _json_dict(rows[0].get("preferences_json"))
+        return [_text(item) for item in payload.get("hidden_columns") or () if _text(item)]
+
+    def _paid_amounts_by_project(self) -> dict[str, float]:
+        rows = self._fetchall_optional(
+            """
+            select recognized_project_id as project_id, sum(split_amount) as paid_amount
+            from split_rows
+            where org_id = %s
+              and coalesce(is_deleted, 0) = 0
+              and coalesce(recognized_project_id, '') <> ''
+            group by recognized_project_id
+            """,
+            (self._org_id,),
+        )
+        return {_text(row.get("project_id")): _to_float(row.get("paid_amount")) for row in rows}
+
+    def _budget_amounts_by_project(self) -> dict[str, float]:
+        rows = self._fetchall_optional(
+            """
+            select project_id, max(budget_amount) as budget_amount
+            from cloud_project_budget_versions
+            where org_id = %s and coalesce(is_deleted, 0) = 0
+            group by project_id
+            """,
+            (self._org_id,),
+        )
+        return {_text(row.get("project_id")): _to_float(row.get("budget_amount")) for row in rows}
+
+    def _dynamic_costs_by_project(self) -> dict[str, float]:
+        rows = self._fetchall_optional(
+            """
+            select project_id, sum(total_dynamic) as dynamic_cost
+            from cloud_cost_snapshots
+            where org_id = %s and coalesce(is_deleted, 0) = 0
+            group by project_id
+            """,
+            (self._org_id,),
+        )
+        return {_text(row.get("project_id")): _to_float(row.get("dynamic_cost")) for row in rows}
+
+    def _revision_map(self, entity_keys: Sequence[str]) -> dict[str, int]:
+        clean_keys = tuple(dict.fromkeys(_text(key) for key in entity_keys if _text(key)))
+        if not clean_keys:
+            return {}
+        rows = self._fetchall(
+            """
+            select entity_key, revision
+            from business_revisions
+            where entity_key = any(%s)
+            """,
+            (list(clean_keys),),
+        )
+        return {_text(row.get("entity_key")): _int(row.get("revision")) for row in rows}
+
+    def _fetchall(self, query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        if self._query_runner is not None:
+            return [_row_dict(row) for row in self._query_runner(query, params)]
+        from psycopg import Connection
+        from psycopg.rows import dict_row
+
+        conn = Connection.connect(self._dsn, row_factory=dict_row)
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(query, params)
+                return [_row_dict(row) for row in cur.fetchall()]
+
+    def _fetchall_optional(self, query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        try:
+            return self._fetchall(query, params)
+        except Exception as exc:
+            if _is_undefined_table(exc):
+                return []
+            raise
+
+
+def _project_info_values(row: Mapping[str, Any]) -> dict[str, Any]:
+    values = {
+        "project_id": _text(row.get("project_id")),
+        "project_number": _text(row.get("project_number") or row.get("project_id")),
+        "project_name": _text(row.get("project_name")),
+        "project_type": _text(row.get("project_type")),
+        "project_cost_owner": _text(row.get("cost_owner")),
+        "project_latest_progress": _text(row.get("latest_progress")),
+        "area_type": _area_type_label(row.get("area_type") or "building_area"),
+        "house_type": _text(row.get("house_type")),
+        "construction_type": _text(row.get("construction_type")),
+        "zone": _text(row.get("zone")),
+        "occupancy_group": _text(row.get("occupancy_group")),
+        "show_in_cost_summary": _effective_show_in_cost_summary(row),
+        "is_sub_row": "子行" if _project_is_sub_row(row) else "",
+    }
+    for key in PROFILE_NUMERIC_FIELDS:
+        values[key] = _number_or_none(row.get(key)) if key == "floor_count" else _to_float(row.get(key))
+    values["main_building_area"] = values["main_living_area"] + values["main_garage_area"]
+    values["adu_building_area"] = values["adu_living_area"] + values["adu_garage_area"]
+    values["building_area"] = values["main_building_area"] + values["adu_building_area"]
+    values["living_area"] = values["main_living_area"] + values["adu_living_area"]
+    values["garage_area"] = values["main_garage_area"] + values["adu_garage_area"]
+    values["porch_balcony_deck_area"] = (
+        values["main_porch_area"]
+        + values["main_balcony_deck_area"]
+        + values["adu_porch_area"]
+        + values["adu_balcony_deck_area"]
+    )
+    values["exterior_wall_area"] = values["main_exterior_wall_area"] + values["adu_exterior_wall_area"]
+    values["roof_area"] = values["main_roof_area"] + values["adu_roof_area"]
+    return values
+
+
+def _summary_values(
+    row: Mapping[str, Any],
+    *,
+    info: Mapping[str, Any],
+    budget_amount: float,
+    paid_amount: float,
+    dynamic_cost: float,
+) -> dict[str, Any]:
+    area_type = _normalize_area_type(row.get("area_type") or "building_area")
+    area = _to_float(info.get(area_type))
+    pending_cost = max(0.0, float(budget_amount) - float(paid_amount))
+    remaining_payment = max(0.0, float(dynamic_cost) - float(paid_amount))
+    return {
+        "summary_project_id": _text(row.get("project_id")),
+        "summary_project_name": _text(row.get("project_name")),
+        "summary_project_type": _text(row.get("project_type")),
+        "summary_cost_owner": _text(row.get("cost_owner")),
+        "summary_latest_progress": _text(row.get("latest_progress")),
+        "summary_area_type": _area_type_label(row.get("area_type") or "building_area"),
+        "summary_area": area,
+        "summary_budget_amount": float(budget_amount),
+        "summary_budget_unit_metric": _metric_or_none(float(budget_amount), area),
+        "summary_incurred_cost": float(paid_amount),
+        "summary_pending_cost": pending_cost,
+        "summary_pending_cost_note": "",
+        "summary_dynamic_cost": float(dynamic_cost),
+        "summary_dynamic_unit_metric": _metric_or_none(float(dynamic_cost), area),
+        "summary_budget_overrun": max(0.0, float(paid_amount) - float(budget_amount)),
+        "summary_paid_amount": float(paid_amount),
+        "summary_paid_dynamic_ratio": None if dynamic_cost <= 0 else float(paid_amount) / float(dynamic_cost),
+        "summary_remaining_payment": remaining_payment,
+    }
+
+
+def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
+    raw = _json_dict(row.get("project_raw_json"))
+    if "parent_id" in raw:
+        return bool(_text(raw.get("parent_id")))
+    number = _text(row.get("project_number") or row.get("project_id"))
+    return bool(SUB_ROW_NUMBER_RE.match(number))
+
+
+def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:
+    text = _text(row.get("show_in_cost_summary"))
+    if text in {YES_VALUE, NO_VALUE}:
+        return text
+    folded = text.casefold()
+    if folded in {"yes", "y", "true", "1"}:
+        return YES_VALUE
+    if folded in {"no", "n", "false", "0"}:
+        return NO_VALUE
+    return YES_VALUE if _text(row.get("cost_owner")) else NO_VALUE
+
+
+def _normalize_area_type(value: Any) -> str:
+    text = _text(value)
+    if text in {"生活面积", "living", "living_area"}:
+        return "living_area"
+    if text in {"建筑面积", "总建筑面积", "building", "building_area", ""}:
+        return "building_area"
+    return text
+
+
+def _area_type_label(value: Any) -> str:
+    return "生活面积" if _normalize_area_type(value) == "living_area" else "建筑面积"
+
+
+def _metric_or_none(amount: float, area: float) -> float | None:
+    if area == 0:
+        return None
+    return round(float(amount) / float(area), 2)
+
+
+def _row_dict(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {str(key): _json_value(value) for key, value in dict(row).items()}
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{") or text.startswith("["):
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError:
+                return value
+    return value
+
+
+def _json_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _is_undefined_table(exc: Exception) -> bool:
+    return exc.__class__.__name__ == "UndefinedTable" or getattr(exc, "sqlstate", "") == "42P01"
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _to_float(value: Any) -> float:
+    text = _text(value).replace(",", "").replace("$", "")
+    if not text:
+        return 0.0
+    neg = text.startswith("(") and text.endswith(")")
+    text = text.strip("()")
+    try:
+        parsed = float(text)
+    except (TypeError, ValueError):
+        return 0.0
+    return -parsed if neg else parsed
+
+
+def _number_or_none(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    return _to_float(value)
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0

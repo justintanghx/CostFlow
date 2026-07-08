@@ -53,6 +53,7 @@ from .models import (
 )
 from .repository import (
     ComputeJobNotFound,
+    MutationRejected,
     ReportSnapshotNotFound,
     RevisionConflict,
     UnknownImpact,
@@ -73,16 +74,6 @@ from .repository import (
 _PROJECT_HIDDEN_UID_FIELDS = {"project_uid", "hidden_project_uid", "project_hidden_uid"}
 _VENDOR_HIDDEN_UID_FIELDS = {"vendor_uid", "hidden_vendor_uid", "vendor_hidden_uid"}
 _SUB_ROW_LABEL = "\u5b50\u884c"
-
-
-class MutationRejected(Exception):
-    """Raised when a mutation is structurally valid but not allowed."""
-
-    def __init__(self, status_code: int, code: str, message: str) -> None:
-        super().__init__(message)
-        self.status_code = int(status_code)
-        self.code = str(code)
-        self.message = str(message)
 
 
 class SQLiteBusinessRepository:

@@ -45,18 +45,48 @@ SERVICE_ROLE_KEY = os.environ.get("SERVICE_ROLE_KEY", "")
 INTERNAL_EMAIL_DOMAIN = os.environ.get("INTERNAL_EMAIL_DOMAIN", "costflow.local")
 # Bootstrap admins: comma-separated GoTrue user ids that are always treated as
 # admin even before any role is written (the first super_admin).
-ADMIN_USER_IDS = {
-    s.strip() for s in os.environ.get("ADMIN_USER_IDS", "").split(",") if s.strip()
-}
+ADMIN_USER_IDS = {s.strip() for s in os.environ.get("ADMIN_USER_IDS", "").split(",") if s.strip()}
 
 ADMIN_ROLES = {"admin", "super_admin"}
 ASSIGNABLE_ROLES = {"editor", "guest", "special_editor"} | ADMIN_ROLES
 GOTRUE = f"{SUPABASE_URL}/auth/v1"
 REST = f"{SUPABASE_URL}/rest/v1"
 REQUESTS_TABLE = "cloud_account_requests"
+COMMON_WEAK_PASSWORDS = {
+    "12345678",
+    "password",
+    "password1",
+    "qwerty123",
+    "admin123",
+    "costflow",
+    "costflow123",
+    "letmein123",
+}
+
+
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "1" if default else "0").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+ADMIN_API_ENABLE_DOCS = _bool_env("ADMIN_API_ENABLE_DOCS", False)
+ALLOW_PUBLIC_ACCOUNT_REQUESTS = _bool_env("ALLOW_PUBLIC_ACCOUNT_REQUESTS", False)
 
 
 app = FastAPI(title="CostFlow 管理助手", version="1.0")
+
+
+def _disable_fastapi_docs() -> None:
+    if ADMIN_API_ENABLE_DOCS:
+        return
+    blocked = {"/docs", "/redoc", "/openapi.json"}
+    app.routes[:] = [route for route in app.routes if getattr(route, "path", "") not in blocked]
+    app.openapi_url = None
+    app.docs_url = None
+    app.redoc_url = None
+
+
+_disable_fastapi_docs()
 
 
 def _svc_headers() -> dict[str, str]:
@@ -84,6 +114,39 @@ def username_to_email(username: str) -> str:
     if "@" in u:
         return u.lower()
     return f"{u.lower()}@{INTERNAL_EMAIL_DOMAIN}"
+
+
+def validate_password_policy(username: str, password: str) -> None:
+    value = str(password or "")
+    lowered = value.lower()
+    normalized_username = str(username or "").strip().lower()
+    if len(value) < 8:
+        raise HTTPException(400, "password must be at least 8 characters")
+    categories = sum(
+        bool(check(value))
+        for check in (
+            lambda text: any(ch.islower() for ch in text),
+            lambda text: any(ch.isupper() for ch in text),
+            lambda text: any(ch.isdigit() for ch in text),
+            lambda text: any(not ch.isalnum() for ch in text),
+        )
+    )
+    if categories < 3:
+        raise HTTPException(
+            400,
+            "password must include at least 3 of: lowercase, uppercase, digits, symbols",
+        )
+    if lowered in COMMON_WEAK_PASSWORDS:
+        raise HTTPException(400, "password is too common")
+    if normalized_username and normalized_username in lowered:
+        raise HTTPException(400, "password must not contain the username")
+
+
+def _force_password_change_metadata(meta: dict[str, Any] | None) -> dict[str, Any]:
+    updated = dict(meta or {})
+    updated["force_password_change"] = True
+    updated["password_policy_version"] = "phase9a-strong-v1"
+    return updated
 
 
 def _simplify(user: dict[str, Any]) -> dict[str, Any]:
@@ -136,16 +199,17 @@ async def require_admin(authorization: Optional[str] = Header(default=None)) -> 
 
 # --- request bodies ----------------------------------------------------------
 
+
 class CreateUserBody(BaseModel):
     username: str
-    password: str = Field(min_length=6)
+    password: str = Field(min_length=8)
     display_name: str = ""
     department: str = ""
     role: str = "editor"
 
 
 class PasswordBody(BaseModel):
-    new_password: str = Field(min_length=6)
+    new_password: str = Field(min_length=8)
 
 
 class RoleBody(BaseModel):
@@ -157,6 +221,7 @@ class ActiveBody(BaseModel):
 
 
 # --- endpoints ---------------------------------------------------------------
+
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
@@ -181,23 +246,24 @@ async def _create_gotrue_user(
     email = username_to_email(username)
     if not email:
         raise HTTPException(400, "用户名不能为空")
+    validate_password_policy(username, password)
     if role not in ASSIGNABLE_ROLES:
         raise HTTPException(400, "未知角色")
     payload = {
         "email": email,
         "password": password,
         "email_confirm": True,  # internal email, no real inbox to confirm
-        "user_metadata": {
-            "username": (username or "").strip(),
-            "display_name": (display_name or "").strip(),
-            "department": (department or "").strip(),
-        },
+        "user_metadata": _force_password_change_metadata(
+            {
+                "username": (username or "").strip(),
+                "display_name": (display_name or "").strip(),
+                "department": (department or "").strip(),
+            }
+        ),
         "app_metadata": {"role": role},
     }
     async with httpx.AsyncClient(timeout=15.0) as cli:
-        rsp = await cli.post(
-            f"{GOTRUE}/admin/users", headers=_svc_headers(), json=payload
-        )
+        rsp = await cli.post(f"{GOTRUE}/admin/users", headers=_svc_headers(), json=payload)
     if rsp.status_code not in (200, 201):
         raise HTTPException(rsp.status_code, f"建号失败: {rsp.text}")
     return _simplify(rsp.json())
@@ -212,9 +278,7 @@ async def create_user(body: CreateUserBody, _: dict = Depends(require_admin)) ->
 
 async def _update_user(user_id: str, attrs: dict[str, Any]) -> dict:
     async with httpx.AsyncClient(timeout=15.0) as cli:
-        rsp = await cli.put(
-            f"{GOTRUE}/admin/users/{user_id}", headers=_svc_headers(), json=attrs
-        )
+        rsp = await cli.put(f"{GOTRUE}/admin/users/{user_id}", headers=_svc_headers(), json=attrs)
     if rsp.status_code != 200:
         raise HTTPException(rsp.status_code, f"更新失败: {rsp.text}")
     return _simplify(rsp.json())
@@ -224,13 +288,24 @@ async def _update_user(user_id: str, attrs: dict[str, Any]) -> dict:
 async def reset_password(
     user_id: str, body: PasswordBody, _: dict = Depends(require_admin)
 ) -> dict:
-    return await _update_user(user_id, {"password": body.new_password})
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        got = await cli.get(f"{GOTRUE}/admin/users/{user_id}", headers=_svc_headers())
+    if got.status_code != 200:
+        raise HTTPException(got.status_code, f"鎵句笉鍒扮敤鎴? {got.text}")
+    user = got.json()
+    username = str((user.get("user_metadata") or {}).get("username") or "")
+    validate_password_policy(username, body.new_password)
+    return await _update_user(
+        user_id,
+        {
+            "password": body.new_password,
+            "user_metadata": _force_password_change_metadata(user.get("user_metadata") or {}),
+        },
+    )
 
 
 @app.post("/admin/users/{user_id}/role")
-async def set_role(
-    user_id: str, body: RoleBody, caller: dict = Depends(require_admin)
-) -> dict:
+async def set_role(user_id: str, body: RoleBody, caller: dict = Depends(require_admin)) -> dict:
     if body.role not in ({"editor", "guest", "special_editor"} | ADMIN_ROLES):
         raise HTTPException(400, "未知角色")
     # Only a super_admin may grant/revoke admin-level roles.
@@ -240,9 +315,7 @@ async def set_role(
 
 
 @app.post("/admin/users/{user_id}/active")
-async def set_active(
-    user_id: str, body: ActiveBody, _: dict = Depends(require_admin)
-) -> dict:
+async def set_active(user_id: str, body: ActiveBody, _: dict = Depends(require_admin)) -> dict:
     # Ban = disable login; empty ban duration = re-enable.
     ban = "none" if body.active else "876000h"  # ~100 years
     return await _update_user(user_id, {"ban_duration": ban})
@@ -280,6 +353,7 @@ async def update_profile(
 
 # --- account requests (注册申请: public submit + admin approve/reject) -------
 
+
 class AccountRequestBody(BaseModel):
     username: str
     display_name: str = ""
@@ -288,7 +362,7 @@ class AccountRequestBody(BaseModel):
 
 
 class ApproveBody(BaseModel):
-    password: str = Field(min_length=6)
+    password: str = Field(min_length=8)
     role: str = "editor"
 
 
@@ -297,6 +371,8 @@ async def submit_account_request(body: AccountRequestBody) -> dict:
     """PUBLIC — an un-logged-in person asks for an account. Stored server-side so
     the admin (on any machine) can review it. No auth (the caller has no account
     yet); validated + de-duplicated against pending rows."""
+    if not ALLOW_PUBLIC_ACCOUNT_REQUESTS:
+        raise HTTPException(404, "account requests are disabled for Phase 9A")
     username = (body.username or "").strip()
     if not username:
         raise HTTPException(400, "请填写用户名")
@@ -375,17 +451,18 @@ async def approve_account_request(
     if req.get("status") != "pending":
         raise HTTPException(409, "该申请已被处理")
     user = await _create_gotrue_user(
-        req["username"], body.password,
-        req.get("display_name") or "", req.get("department") or "", body.role,
+        req["username"],
+        body.password,
+        req.get("display_name") or "",
+        req.get("department") or "",
+        body.role,
     )
     await _set_request_status(req_id, "approved", caller.get("username") or "")
     return {"ok": True, "user": user}
 
 
 @app.post("/account-requests/{req_id}/reject")
-async def reject_account_request(
-    req_id: str, caller: dict = Depends(require_admin)
-) -> dict:
+async def reject_account_request(req_id: str, caller: dict = Depends(require_admin)) -> dict:
     """ADMIN — reject a pending request."""
     await _set_request_status(req_id, "rejected", caller.get("username") or "")
     return {"ok": True}

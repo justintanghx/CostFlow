@@ -44,14 +44,29 @@ def _client() -> TestClient:
     return TestClient(_app())
 
 
-def _app():
-    settings = Settings(
+def _settings(**overrides):
+    values = {
+        "api_version": "0.1.0",
+        "min_client_version": "2.2.0",
+        "supabase_url": "http://kong:8000",
+        "supabase_anon_key": "anon",
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def _app(**settings_overrides):
+    settings = _settings(**settings_overrides)
+    return create_app(settings, auth_backend=FakeAuthBackend())
+
+
+def _legacy_settings():
+    return Settings(
         api_version="0.1.0",
         min_client_version="2.2.0",
         supabase_url="http://kong:8000",
         supabase_anon_key="anon",
     )
-    return create_app(settings, auth_backend=FakeAuthBackend())
 
 
 def _headers(version: str = "2.2.0") -> dict[str, str]:
@@ -82,6 +97,39 @@ def test_business_api_health_and_version_are_public() -> None:
     assert health.json()["ok"] is True
     assert version.status_code == 200
     assert version.json()["min_client_version"] == "2.2.0"
+
+
+def test_business_api_docs_are_disabled_by_default() -> None:
+    client = _client()
+
+    docs = client.get("/docs")
+    openapi = client.get("/openapi.json")
+
+    assert docs.status_code == 404
+    assert openapi.status_code == 404
+
+
+def test_business_api_docs_can_be_enabled_for_local_debug_only() -> None:
+    client = TestClient(_app(enable_docs=True))
+
+    docs = client.get("/docs")
+    openapi = client.get("/openapi.json")
+
+    assert docs.status_code == 200
+    assert openapi.status_code == 200
+
+
+def test_business_api_rejects_large_request_body_before_auth() -> None:
+    client = TestClient(_app(max_request_body_bytes=64))
+
+    response = client.post(
+        "/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json={"username": "alice", "password": "x" * 256},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["code"] == "request_body_too_large"
 
 
 def test_business_api_rejects_missing_or_old_client_version() -> None:
@@ -118,6 +166,39 @@ def test_business_api_login_uses_injected_auth_backend() -> None:
 
     assert response.status_code == 200
     assert response.json()["access_token"] == "token-alice"
+
+
+def test_business_api_login_failures_are_generic_and_temporarily_locked() -> None:
+    client = TestClient(
+        _app(
+            login_failure_limit=2,
+            login_lockout_seconds=900,
+            login_lockout_escalation_seconds=3600,
+        )
+    )
+
+    first = client.post(
+        "/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json={"username": "alice", "password": "bad"},
+    )
+    second = client.post(
+        "/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json={"username": "alice", "password": "bad"},
+    )
+    locked = client.post(
+        "/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json={"username": "alice", "password": "secret"},
+    )
+
+    assert first.status_code == 401
+    assert first.json()["message"] == "username or password is incorrect"
+    assert second.status_code == 429
+    assert second.json()["code"] == "login_temporarily_locked"
+    assert second.headers["Retry-After"] == "900"
+    assert locked.status_code == 429
 
 
 def test_business_api_impact_manifest_and_mutation_dry_run() -> None:

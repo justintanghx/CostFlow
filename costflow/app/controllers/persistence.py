@@ -657,6 +657,24 @@ class PersistenceMixin:
         login dialog — if the user isn't already logged in, just skip silently.
         Only the explicit toolbar sync buttons should ever prompt for login.
         """
+        try:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            if self._costflow_db is not None and business_api_read_models_enabled(self._costflow_db):
+                try:
+                    self._costflow_db.set_outbox_enabled(False)
+                except Exception:
+                    pass
+                if not silent_if_logged_out:
+                    QMessageBox.information(
+                        self,
+                        "Cloud sync",
+                        "Business API mode is enabled; legacy mirror sync is disabled.",
+                    )
+                return
+        except Exception:
+            pass
+
         client = None
         try:
             from costflow.services.cloud import CloudClient

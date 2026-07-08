@@ -522,3 +522,260 @@ def test_sqlite_read_model_provider_cost_summary_keeps_custom_columns_when_view_
         "custom_note",
         "custom_deleted",
     ]
+
+
+def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        del params
+        lowered = " ".join(query.casefold().split())
+        if (
+            "from cloud_project_master p" in lowered
+            and "left join cloud_project_profile" not in lowered
+        ):
+            return [
+                {
+                    "project_uid": "project-1",
+                    "project_number": "P-001",
+                    "project_name": "Alpha",
+                    "explicit_parent_uid": "",
+                    "revision": 7,
+                }
+            ]
+        if "from cloud_vendor_master" in lowered:
+            return [
+                {
+                    "vendor_uid": "vendor-1",
+                    "vendor_number": "V-001",
+                    "vendor_name": "Vendor A",
+                    "payee_name": "Vendor A",
+                    "scope_of_work": "Framing",
+                    "revision": 4,
+                }
+            ]
+        if "from data_source_meta" in lowered:
+            return [
+                {
+                    "source_key": "scope.dynamic_cost",
+                    "updated_at": 1000.0,
+                    "status": "success",
+                    "detail": "imported 1 external cost rows",
+                    "excel_path": "dynamic.xlsx",
+                }
+            ]
+        if "from external_cost_snapshots" in lowered:
+            return [
+                {
+                    "source_key": "scope.dynamic_cost",
+                    "cost_code": "04-02-0010",
+                    "incurred_cost": 100.0,
+                    "pending_cost": 25.0,
+                    "dynamic_cost": 125.0,
+                    "source_record_id": "row-1",
+                    "request_no": "REQ-1",
+                    "updated_at": 1000.0,
+                    "imported_at": 1000.0,
+                    "raw_json": {"Cost Code": "04-02-0010"},
+                }
+            ]
+        if "from cloud_off_process_cost" in lowered:
+            return [
+                {
+                    "id": "opc-1",
+                    "org_id": "local",
+                    "project_id": "project-1",
+                    "project_name": "Alpha",
+                    "cost_code": "06-11-0010",
+                    "amount": "125.0",
+                    "cost_item": "Permit",
+                    "cost_desc": "City permit",
+                    "vendor_id": "vendor-1",
+                    "payee": "Vendor A",
+                    "pay_date": "20260701",
+                    "include_in_dynamic": "yes",
+                    "revision": 2,
+                    "is_deleted": 0,
+                }
+            ]
+        return []
+
+    provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
+
+    assert provider.project_master()[0]["project_name"] == "Alpha"
+    assert provider.project_master()[0]["revision"] == 7
+    assert provider.vendor_master()[0]["scope_of_work"] == "Framing"
+    external = provider.external_costs(source_key="scope.dynamic_cost")
+    assert external["source_meta"]["status"] == "success"
+    assert external["rows_by_cost_code"]["04-02-0010"]["dynamic_cost"] == 125.0
+    off_process = provider.off_process_costs()
+    assert off_process["rows"][0]["id"] == "opc-1"
+
+
+def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    observed_queries: list[str] = []
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        observed_queries.append(query.casefold())
+        lowered = " ".join(query.casefold().split())
+        if (
+            "from cloud_project_master p" in lowered
+            and "left join cloud_project_profile" in lowered
+        ):
+            return [
+                {
+                    "project_id": "project-1",
+                    "project_number": "P-001",
+                    "project_name": "Alpha",
+                    "project_raw_json": "{}",
+                    "project_type": "Spec",
+                    "cost_owner": "Owner A",
+                    "latest_progress": "Framing",
+                    "area_type": "building_area",
+                    "main_living_area": 1000.0,
+                    "main_garage_area": 200.0,
+                    "adu_living_area": 300.0,
+                    "adu_garage_area": 0.0,
+                    "show_in_cost_summary": "yes",
+                    "profile_revision": 4,
+                    "override_pending_cost_revision": 5,
+                    "override_pending_cost_note_revision": 6,
+                }
+            ]
+        if "from cloud_custom_columns" in lowered and "project_info" in params:
+            return [
+                {
+                    "org_id": "local",
+                    "view_key": "project_info",
+                    "column_key": "custom_note",
+                    "label": "Note",
+                    "value_type": "text",
+                    "order_index": 1,
+                    "revision": 3,
+                    "is_deleted": 0,
+                }
+            ]
+        if "from cloud_custom_columns" in lowered and "cost_summary" in params:
+            return [
+                {
+                    "org_id": "local",
+                    "view_key": "cost_summary",
+                    "column_key": "custom_note",
+                    "label": "Note",
+                    "value_type": "text",
+                    "order_index": 1,
+                    "revision": 3,
+                    "is_deleted": 0,
+                }
+            ]
+        if "from business_revisions" in lowered:
+            requested = set(params[0])
+            rows = []
+            for key, revision in {
+                "custom_cell_value:project_info:project-1:custom_note": 2,
+                "custom_cell_value:cost_summary:project-1:custom_note": 7,
+            }.items():
+                if key in requested:
+                    rows.append({"entity_key": key, "revision": revision})
+            return rows
+        if "from split_rows" in lowered:
+            return [{"project_id": "project-1", "paid_amount": 120.0}]
+        if "from cloud_project_budget_versions" in lowered:
+            return [{"project_id": "project-1", "budget_amount": 1000.0}]
+        if "from cloud_cost_snapshots" in lowered:
+            return [{"project_id": "project-1", "dynamic_cost": 250.0}]
+        if "from cloud_user_column_preferences" in lowered:
+            return [{"preferences_json": {"hidden_columns": ["summary_budget_overrun"]}}]
+        return []
+
+    provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
+    user = UserContext(
+        user_id="user-1",
+        role="editor",
+        display_name="Tester",
+        project_ids=["project-1"],
+    )
+
+    project_info = provider.project_info()
+    cost_summary = provider.cost_summary(user=user)
+
+    assert project_info["rows"][0]["values"]["project_name"] == "Alpha"
+    assert project_info["rows"][0]["values"]["building_area"] == 1500.0
+    assert project_info["entity_revisions"] == {
+        "project-1": 4,
+        "project_info:project-1:custom_note": 2,
+    }
+    assert cost_summary["rows"][0]["values"]["summary_project_name"] == "Alpha"
+    assert cost_summary["rows"][0]["values"]["summary_paid_amount"] == 120.0
+    assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 1000.0
+    assert any("sum(total_dynamic)" in query for query in observed_queries)
+    assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
+    assert cost_summary["entity_revisions"] == {
+        "project-1:override_pending_cost": 5,
+        "project-1:override_pending_cost_note": 6,
+        "cost_summary:project-1:custom_note": 7,
+    }
+
+
+def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    class UndefinedTable(Exception):
+        sqlstate = "42P01"
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        del params
+        lowered = " ".join(query.casefold().split())
+        if (
+            "from cloud_project_master p" in lowered
+            and "left join cloud_project_profile" in lowered
+        ):
+            return [
+                {
+                    "project_id": "project-1",
+                    "project_number": "P-001",
+                    "project_name": "Alpha",
+                    "project_raw_json": "{}",
+                    "cost_owner": "Owner A",
+                    "show_in_cost_summary": "yes",
+                    "profile_revision": 1,
+                }
+            ]
+        if any(
+            table_name in lowered
+            for table_name in (
+                "cloud_custom_columns",
+                "cloud_user_column_preferences",
+                "split_rows",
+                "cloud_project_budget_versions",
+                "cloud_cost_snapshots",
+                "data_source_meta",
+                "external_cost_snapshots",
+                "cloud_off_process_cost",
+            )
+        ):
+            raise UndefinedTable()
+        if "from business_revisions" in lowered:
+            return []
+        return []
+
+    provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
+    user = UserContext(
+        user_id="user-1",
+        role="editor",
+        display_name="Tester",
+        project_ids=["project-1"],
+    )
+
+    project_info = provider.project_info()
+    cost_summary = provider.cost_summary(user=user)
+    external = provider.external_costs(source_key="scope.dynamic_cost")
+    off_process = provider.off_process_costs()
+
+    assert project_info["custom_columns"] == []
+    assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 0.0
+    assert cost_summary["rows"][0]["values"]["summary_dynamic_cost"] == 0.0
+    assert external["rows_by_cost_code"] == {}
+    assert off_process["rows"] == []

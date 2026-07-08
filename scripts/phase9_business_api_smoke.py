@@ -1,0 +1,700 @@
+"""Run Phase 9 business_api smoke checks against the current deployment route.
+
+This script is intentionally safe by default:
+
+- it never mutates business rows
+- the only default write smoke is a redacted diagnostics POST
+- login lockout checks use a synthetic invalid username
+- optional admin dry-run mutation validation exercises auth + routing without
+  committing any business mutation
+"""
+
+# ruff: noqa: E402, I001
+
+from __future__ import annotations
+
+import argparse
+import json
+import ssl
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
+from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+
+DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
+DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
+
+
+@dataclass(frozen=True)
+class SmokeCheck:
+    name: str
+    status: str
+    detail: str
+    status_code: int | None = None
+    expected: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class SmokeReport:
+    generated_at: str
+    target: str
+    base_url: str
+    checks: tuple[SmokeCheck, ...]
+    blocking_failures: tuple[str, ...]
+    ready: bool
+    admin_username: str
+    editor_username: str
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["checks"] = [item.to_dict() for item in self.checks]
+        return payload
+
+
+@dataclass(frozen=True)
+class HttpResult:
+    status_code: int | None
+    body: str
+    headers: dict[str, str]
+    error: str = ""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _request(
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    json_body: dict[str, Any] | None = None,
+    ssl_context: ssl.SSLContext | None = None,
+    timeout: int = 15,
+) -> HttpResult:
+    payload = None
+    request_headers = dict(headers or {})
+    if json_body is not None:
+        payload = json.dumps(json_body).encode("utf-8")
+        request_headers.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(url, data=payload, headers=request_headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(request, context=ssl_context, timeout=timeout) as response:
+            return HttpResult(
+                status_code=response.status,
+                body=response.read().decode("utf-8", errors="replace"),
+                headers=dict(response.headers.items()),
+            )
+    except urllib.error.HTTPError as exc:
+        return HttpResult(
+            status_code=exc.code,
+            body=exc.read().decode("utf-8", errors="replace"),
+            headers=dict(exc.headers.items()),
+            error=f"HTTP {exc.code}",
+        )
+    except (urllib.error.URLError, TimeoutError, ssl.SSLError, OSError) as exc:
+        return HttpResult(status_code=None, body="", headers={}, error=str(exc))
+
+
+def _check(
+    name: str,
+    result: HttpResult,
+    *,
+    expect_status: int | tuple[int, ...],
+    detail_ok: str,
+    detail_fail: str,
+) -> SmokeCheck:
+    allowed = (expect_status,) if isinstance(expect_status, int) else expect_status
+    ok = result.status_code in allowed
+    detail = detail_ok if ok else f"{detail_fail}: observed {result.status_code or result.error}"
+    return SmokeCheck(
+        name=name,
+        status="pass" if ok else "fail",
+        detail=detail,
+        status_code=result.status_code,
+        expected="/".join(str(item) for item in allowed),
+    )
+
+
+def _skip(name: str, detail: str) -> SmokeCheck:
+    return SmokeCheck(name=name, status="skip", detail=detail)
+
+
+def _read_model_check(name: str, result: HttpResult, *, expected_read_model: str) -> SmokeCheck:
+    if result.status_code != 200:
+        return SmokeCheck(
+            name=name,
+            status="fail",
+            detail=f"read model failed: observed {result.status_code or result.error}",
+            status_code=result.status_code,
+            expected="200",
+        )
+    try:
+        payload = json.loads(result.body)
+    except json.JSONDecodeError:
+        return SmokeCheck(
+            name=name,
+            status="fail",
+            detail="read model returned non-JSON body",
+            status_code=result.status_code,
+            expected="JSON envelope",
+        )
+    observed = str(payload.get("read_model") or "").strip()
+    if observed != expected_read_model:
+        return SmokeCheck(
+            name=name,
+            status="fail",
+            detail=f"read model envelope mismatch: observed {observed or '<missing>'}",
+            status_code=result.status_code,
+            expected=expected_read_model,
+        )
+    if "payload" not in payload:
+        return SmokeCheck(
+            name=name,
+            status="fail",
+            detail="read model envelope is missing payload",
+            status_code=result.status_code,
+            expected="payload",
+        )
+    return SmokeCheck(
+        name=name,
+        status="pass",
+        detail=f"{expected_read_model} read succeeded",
+        status_code=result.status_code,
+        expected=expected_read_model,
+    )
+
+
+def _base_url(values: dict[str, str], explicit_base_url: str) -> str:
+    if explicit_base_url.strip():
+        return explicit_base_url.strip().rstrip("/")
+    supabase_url = str(values.get("PHASE9_SUPABASE_URL") or "").strip().rstrip("/")
+    if not supabase_url:
+        raise RuntimeError("PHASE9_SUPABASE_URL is missing and --base-url was not provided")
+    return f"{supabase_url}/business-api"
+
+
+def _version_headers(version: str, *, token: str = "") -> dict[str, str]:
+    headers = {"X-CostFlow-Client-Version": version}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _login(
+    base_url: str,
+    *,
+    username: str,
+    password: str,
+    version: str,
+    ssl_context: ssl.SSLContext | None,
+) -> tuple[SmokeCheck, str]:
+    result = _request(
+        "POST",
+        f"{base_url}/auth/login",
+        headers=_version_headers(version),
+        json_body={"username": username, "password": password},
+        ssl_context=ssl_context,
+    )
+    if result.status_code != 200:
+        return (
+            SmokeCheck(
+                name=f"login:{username}",
+                status="fail",
+                detail=f"login failed: observed {result.status_code or result.error}",
+                status_code=result.status_code,
+                expected="200",
+            ),
+            "",
+        )
+    try:
+        payload = json.loads(result.body)
+    except json.JSONDecodeError:
+        return (
+            SmokeCheck(
+                name=f"login:{username}",
+                status="fail",
+                detail="login returned non-JSON body",
+                status_code=result.status_code,
+                expected="200",
+            ),
+            "",
+        )
+    token = str(payload.get("access_token") or "").strip()
+    if not token:
+        return (
+            SmokeCheck(
+                name=f"login:{username}",
+                status="fail",
+                detail="login response missing access_token",
+                status_code=result.status_code,
+                expected="200",
+            ),
+            "",
+        )
+    return (
+        SmokeCheck(
+            name=f"login:{username}",
+            status="pass",
+            detail="login succeeded",
+            status_code=200,
+            expected="200",
+        ),
+        token,
+    )
+
+
+def build_smoke_report(
+    *,
+    base_url: str,
+    target: str,
+    admin_username: str,
+    admin_password: str,
+    editor_username: str,
+    editor_password: str,
+    client_version: str,
+    invalid_login_limit: int,
+    ssl_context: ssl.SSLContext | None = None,
+    skip_credentialed: bool = False,
+    skip_lockout_check: bool = False,
+) -> SmokeReport:
+    checks: list[SmokeCheck] = []
+
+    checks.append(
+        _check(
+            "public:health",
+            _request("GET", f"{base_url}/health", ssl_context=ssl_context),
+            expect_status=200,
+            detail_ok="health endpoint is public",
+            detail_fail="health endpoint is not public",
+        )
+    )
+    checks.append(
+        _check(
+            "public:version",
+            _request("GET", f"{base_url}/meta/version", ssl_context=ssl_context),
+            expect_status=200,
+            detail_ok="version endpoint is public",
+            detail_fail="version endpoint is not public",
+        )
+    )
+    checks.append(
+        _check(
+            "security:docs_disabled",
+            _request("GET", f"{base_url}/docs", ssl_context=ssl_context),
+            expect_status=404,
+            detail_ok="docs endpoint is disabled",
+            detail_fail="docs endpoint is unexpectedly exposed",
+        )
+    )
+    checks.append(
+        _check(
+            "security:openapi_disabled",
+            _request("GET", f"{base_url}/openapi.json", ssl_context=ssl_context),
+            expect_status=404,
+            detail_ok="openapi endpoint is disabled",
+            detail_fail="openapi endpoint is unexpectedly exposed",
+        )
+    )
+    checks.append(
+        _check(
+            "security:old_client_rejected",
+            _request(
+                "GET",
+                f"{base_url}/impact/manifest",
+                headers=_version_headers("2.1.99"),
+                ssl_context=ssl_context,
+            ),
+            expect_status=426,
+            detail_ok="old client version is rejected",
+            detail_fail="old client version gate did not trigger",
+        )
+    )
+    checks.append(
+        _check(
+            "security:missing_version_rejected",
+            _request("GET", f"{base_url}/impact/manifest", ssl_context=ssl_context),
+            expect_status=426,
+            detail_ok="missing client version is rejected",
+            detail_fail="missing client version gate did not trigger",
+        )
+    )
+    checks.append(
+        _check(
+            "security:missing_bearer_rejected",
+            _request(
+                "GET",
+                f"{base_url}/auth/me",
+                headers=_version_headers(client_version),
+                ssl_context=ssl_context,
+            ),
+            expect_status=401,
+            detail_ok="protected endpoint rejects missing bearer token",
+            detail_fail="protected endpoint did not reject missing bearer token",
+        )
+    )
+
+    if skip_lockout_check:
+        checks.append(_skip("security:invalid_login_lockout", "lockout check skipped by request"))
+    else:
+        invalid_username = f"phase9-smoke-invalid-{target}"
+        invalid_password = "bad-password"
+        lock_observed = False
+        invalid_attempts = max(1, invalid_login_limit) + 2
+        for attempt in range(1, invalid_attempts + 1):
+            result = _request(
+                "POST",
+                f"{base_url}/auth/login",
+                headers=_version_headers(client_version),
+                json_body={"username": invalid_username, "password": invalid_password},
+                ssl_context=ssl_context,
+            )
+            if result.status_code == 429:
+                lock_observed = True
+                checks.append(
+                    SmokeCheck(
+                        name=f"security:invalid_login_attempt_{attempt}",
+                        status="pass",
+                        detail=f"login lockout observed on attempt {attempt}",
+                        status_code=result.status_code,
+                        expected=f"429 within {invalid_attempts} attempts",
+                    )
+                )
+                break
+            checks.append(
+                _check(
+                    f"security:invalid_login_attempt_{attempt}",
+                    result,
+                    expect_status=401,
+                    detail_ok=f"invalid login attempt {attempt} returned pre-lock rejection",
+                    detail_fail=f"invalid login attempt {attempt} returned unexpected status",
+                )
+            )
+        if not lock_observed:
+            checks.append(
+                SmokeCheck(
+                    name="security:invalid_login_lockout",
+                    status="fail",
+                    detail=f"lockout was not observed within {invalid_attempts} invalid attempts",
+                    expected=f"429 within {invalid_attempts} attempts",
+                )
+            )
+
+    admin_token = ""
+    if skip_credentialed:
+        checks.extend(
+            [
+                _skip("login:admin", "credentialed checks skipped by request"),
+                _skip("auth:admin_me", "credentialed checks skipped by request"),
+                _skip("read:impact_manifest", "credentialed checks skipped by request"),
+                _skip("write:mutation_validate", "credentialed checks skipped by request"),
+            ]
+        )
+    elif admin_username and admin_password:
+        login_check, admin_token = _login(
+            base_url,
+            username=admin_username,
+            password=admin_password,
+            version=client_version,
+            ssl_context=ssl_context,
+        )
+        checks.append(login_check)
+        if admin_token:
+            checks.append(
+                _check(
+                    "auth:admin_me",
+                    _request(
+                        "GET",
+                        f"{base_url}/auth/me",
+                        headers=_version_headers(client_version, token=admin_token),
+                        ssl_context=ssl_context,
+                    ),
+                    expect_status=200,
+                    detail_ok="admin /auth/me succeeded",
+                    detail_fail="admin /auth/me failed",
+                )
+            )
+            checks.append(
+                _check(
+                    "read:impact_manifest",
+                    _request(
+                        "GET",
+                        f"{base_url}/impact/manifest",
+                        headers=_version_headers(client_version, token=admin_token),
+                        ssl_context=ssl_context,
+                    ),
+                    expect_status=200,
+                    detail_ok="impact manifest is readable with admin token",
+                    detail_fail="impact manifest read failed",
+                )
+            )
+            checks.append(
+                _check(
+                    "write:mutation_validate",
+                    _request(
+                        "POST",
+                        f"{base_url}/mutations/validate",
+                        headers=_version_headers(client_version, token=admin_token),
+                        json_body={
+                            "operation": "delete",
+                            "entity_type": "unknown",
+                            "base_revision": 0,
+                            "payload": {},
+                            "client_mutation_id": "phase9-smoke-unknown",
+                        },
+                        ssl_context=ssl_context,
+                    ),
+                    expect_status=200,
+                    detail_ok="mutation validate route is reachable with admin token",
+                    detail_fail="mutation validate route failed",
+                )
+            )
+        else:
+            checks.extend(
+                [
+                    _skip("auth:admin_me", "admin login did not succeed"),
+                    _skip("read:impact_manifest", "admin login did not succeed"),
+                    _skip("write:mutation_validate", "admin login did not succeed"),
+                ]
+            )
+    else:
+        checks.extend(
+            [
+                _skip("login:admin", "admin credentials are missing"),
+                _skip("auth:admin_me", "admin credentials are missing"),
+                _skip("read:impact_manifest", "admin credentials are missing"),
+                _skip("write:mutation_validate", "admin credentials are missing"),
+            ]
+        )
+
+    editor_token = ""
+    if skip_credentialed:
+        checks.extend(
+            [
+                _skip("login:editor", "credentialed checks skipped by request"),
+                _skip("auth:editor_me", "credentialed checks skipped by request"),
+                _skip("read:permissions_self", "credentialed checks skipped by request"),
+                _skip("read:projects", "credentialed checks skipped by request"),
+                _skip("read:vendors", "credentialed checks skipped by request"),
+                _skip("read:project_info", "credentialed checks skipped by request"),
+                _skip("read:cost_summary", "credentialed checks skipped by request"),
+                _skip("read:external_costs", "credentialed checks skipped by request"),
+                _skip("read:off_process_costs", "credentialed checks skipped by request"),
+                _skip("write:diagnostics", "credentialed checks skipped by request"),
+            ]
+        )
+    elif editor_username and editor_password:
+        login_check, editor_token = _login(
+            base_url,
+            username=editor_username,
+            password=editor_password,
+            version=client_version,
+            ssl_context=ssl_context,
+        )
+        checks.append(login_check)
+        if editor_token:
+            checks.append(
+                _check(
+                    "auth:editor_me",
+                    _request(
+                        "GET",
+                        f"{base_url}/auth/me",
+                        headers=_version_headers(client_version, token=editor_token),
+                        ssl_context=ssl_context,
+                    ),
+                    expect_status=200,
+                    detail_ok="editor /auth/me succeeded",
+                    detail_fail="editor /auth/me failed",
+                )
+            )
+            checks.append(
+                _read_model_check(
+                    "read:permissions_self",
+                    _request(
+                        "GET",
+                        f"{base_url}/read-models/permissions/self",
+                        headers=_version_headers(client_version, token=editor_token),
+                        ssl_context=ssl_context,
+                    ),
+                    expected_read_model="permission_self",
+                )
+            )
+            read_model_endpoints = (
+                ("read:projects", "/read-models/projects", "project_master"),
+                ("read:vendors", "/read-models/vendors", "vendor_master"),
+                ("read:project_info", "/read-models/project-info", "project_info"),
+                ("read:cost_summary", "/read-models/cost-summary", "cost_summary"),
+                (
+                    "read:external_costs",
+                    "/read-models/external-costs?source_key=scope.dynamic_cost",
+                    "external_costs",
+                ),
+                ("read:off_process_costs", "/read-models/off-process-costs", "off_process_costs"),
+            )
+            for check_name, path, expected_read_model in read_model_endpoints:
+                checks.append(
+                    _read_model_check(
+                        check_name,
+                        _request(
+                            "GET",
+                            f"{base_url}{path}",
+                            headers=_version_headers(client_version, token=editor_token),
+                            ssl_context=ssl_context,
+                        ),
+                        expected_read_model=expected_read_model,
+                    )
+                )
+            checks.append(
+                _check(
+                    "write:diagnostics",
+                    _request(
+                        "POST",
+                        f"{base_url}/diagnostics/client-errors",
+                        headers=_version_headers(client_version, token=editor_token),
+                        json_body={
+                            "severity": "info",
+                            "component": "phase9-smoke",
+                            "message": "phase9 smoke diagnostics write",
+                            "context": {"surface": "phase9_business_api_smoke.py"},
+                            "redacted": True,
+                        },
+                        ssl_context=ssl_context,
+                    ),
+                    expect_status=200,
+                    detail_ok="diagnostics write succeeded",
+                    detail_fail="diagnostics write failed",
+                )
+            )
+        else:
+            checks.extend(
+                [
+                    _skip("auth:editor_me", "editor login did not succeed"),
+                    _skip("read:permissions_self", "editor login did not succeed"),
+                    _skip("read:projects", "editor login did not succeed"),
+                    _skip("read:vendors", "editor login did not succeed"),
+                    _skip("read:project_info", "editor login did not succeed"),
+                    _skip("read:cost_summary", "editor login did not succeed"),
+                    _skip("read:external_costs", "editor login did not succeed"),
+                    _skip("read:off_process_costs", "editor login did not succeed"),
+                    _skip("write:diagnostics", "editor login did not succeed"),
+                ]
+            )
+    else:
+        checks.extend(
+            [
+                _skip("login:editor", "editor credentials are missing"),
+                _skip("auth:editor_me", "editor credentials are missing"),
+                _skip("read:permissions_self", "editor credentials are missing"),
+                _skip("read:projects", "editor credentials are missing"),
+                _skip("read:vendors", "editor credentials are missing"),
+                _skip("read:project_info", "editor credentials are missing"),
+                _skip("read:cost_summary", "editor credentials are missing"),
+                _skip("read:external_costs", "editor credentials are missing"),
+                _skip("read:off_process_costs", "editor credentials are missing"),
+                _skip("write:diagnostics", "editor credentials are missing"),
+            ]
+        )
+
+    blocking = tuple(check.name for check in checks if check.status == "fail")
+    return SmokeReport(
+        generated_at=_utc_now().isoformat(),
+        target=target,
+        base_url=base_url,
+        checks=tuple(checks),
+        blocking_failures=blocking,
+        ready=not blocking,
+        admin_username=admin_username,
+        editor_username=editor_username,
+    )
+
+
+def write_report(report: SmokeReport, *, output_path: Path) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    return output_path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run safe smoke checks against business_api.")
+    parser.add_argument("--target", default="current", help="Label for the current route under test.")
+    parser.add_argument("--base-url", default="", help="Explicit business_api base URL.")
+    parser.add_argument(
+        "--env-file",
+        default=str(DEFAULT_ENV_PATH),
+        help="Local env file used to resolve default usernames/passwords and base URL.",
+    )
+    parser.add_argument(
+        "--client-version",
+        default="2.2.0",
+        help="Client version header used for smoke requests.",
+    )
+    parser.add_argument(
+        "--invalid-login-limit",
+        type=int,
+        default=5,
+        help="Expected login failure limit before the synthetic invalid user is locked.",
+    )
+    parser.add_argument("--admin-username", default="", help="Override admin username.")
+    parser.add_argument("--admin-password", default="", help="Override admin password.")
+    parser.add_argument("--editor-username", default="", help="Override editor username.")
+    parser.add_argument("--editor-password", default="", help="Override editor password.")
+    parser.add_argument(
+        "--skip-credentialed",
+        action="store_true",
+        help="Skip real admin/editor login checks and run public/security checks only.",
+    )
+    parser.add_argument(
+        "--skip-lockout-check",
+        action="store_true",
+        help="Skip synthetic invalid-login lockout checks.",
+    )
+    parser.add_argument(
+        "--json-out",
+        default="",
+        help="Optional JSON output path. Defaults to the active plan artifacts directory.",
+    )
+    args = parser.parse_args()
+
+    env_values = _parse_env(Path(args.env_file))
+    base_url = _base_url(env_values, args.base_url)
+    report = build_smoke_report(
+        base_url=base_url,
+        target=args.target,
+        admin_username=args.admin_username or str(env_values.get("PHASE9_ADMIN_USERNAME") or "").strip(),
+        admin_password=args.admin_password or str(env_values.get("PHASE9_ADMIN_RESET_PASSWORD") or "").strip(),
+        editor_username=args.editor_username or str(env_values.get("PHASE9_TEST_EDITOR_USERNAME") or "").strip(),
+        editor_password=args.editor_password or str(env_values.get("PHASE9_TEST_EDITOR_PASSWORD") or "").strip(),
+        client_version=args.client_version,
+        invalid_login_limit=args.invalid_login_limit,
+        ssl_context=_cloud_ssl_context(),
+        skip_credentialed=args.skip_credentialed,
+        skip_lockout_check=args.skip_lockout_check,
+    )
+    stamp = _utc_now().strftime("%Y%m%dT%H%M%SZ")
+    output_path = (
+        Path(args.json_out)
+        if args.json_out
+        else DEFAULT_ARTIFACT_DIR / f"phase9_business_api_smoke_{args.target}_{stamp}.json"
+    )
+    write_report(report, output_path=output_path)
+    print(output_path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

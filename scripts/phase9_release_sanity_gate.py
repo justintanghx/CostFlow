@@ -1,0 +1,715 @@
+"""Phase 9A final pre-release sanity gate.
+
+This is intentionally small. It is not a full security scan; it checks only the
+Phase 9A release-blocking constraints and evidence boundaries agreed for the
+cloud cutover.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import ssl
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+
+from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
+
+DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
+DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
+
+
+@dataclass(frozen=True)
+class GateCheck:
+    id: int
+    name: str
+    status: str
+    detail: str
+    evidence: str = ""
+    expected: str = ""
+    observed: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class GateReport:
+    generated_at: str
+    plan_dir: str
+    business_api_base_url: str
+    admin_api_base_url: str
+    checks: tuple[GateCheck, ...]
+    blocking_failures: tuple[str, ...]
+    ready: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["checks"] = [check.to_dict() for check in self.checks]
+        return payload
+
+
+@dataclass(frozen=True)
+class HttpResult:
+    status_code: int | None
+    body: str = ""
+    error: str = ""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _read_text(path: Path) -> str:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        text = path.read_text(encoding="utf-8-sig")
+    return text.lstrip("\ufeff")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return json.loads(_read_text(path))
+
+
+def _latest_file(artifact_dir: Path, pattern: str) -> Path | None:
+    files = sorted(artifact_dir.glob(pattern), key=lambda item: item.stat().st_mtime, reverse=True)
+    return files[0] if files else None
+
+
+def _request(
+    method: str,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    json_body: dict[str, Any] | None = None,
+    ssl_context: ssl.SSLContext | None = None,
+    timeout: int = 15,
+) -> HttpResult:
+    payload = None
+    request_headers = dict(headers or {})
+    if json_body is not None:
+        payload = json.dumps(json_body).encode("utf-8")
+        request_headers.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(url, data=payload, headers=request_headers, method=method)
+    try:
+        with urllib.request.urlopen(request, context=ssl_context, timeout=timeout) as response:
+            return HttpResult(
+                status_code=getattr(response, "status", 200),
+                body=response.read().decode("utf-8", errors="replace"),
+            )
+    except urllib.error.HTTPError as exc:
+        return HttpResult(
+            status_code=exc.code,
+            body=exc.read().decode("utf-8", errors="replace"),
+            error=f"HTTP {exc.code}",
+        )
+    except (urllib.error.URLError, TimeoutError, ssl.SSLError, OSError) as exc:
+        return HttpResult(status_code=None, error=str(exc))
+
+
+def _pass(check_id: int, name: str, detail: str, *, evidence: str = "") -> GateCheck:
+    return GateCheck(check_id, name, "pass", detail, evidence=evidence)
+
+
+def _fail(
+    check_id: int,
+    name: str,
+    detail: str,
+    *,
+    evidence: str = "",
+    expected: str = "",
+    observed: str = "",
+) -> GateCheck:
+    return GateCheck(
+        check_id,
+        name,
+        "fail",
+        detail,
+        evidence=evidence,
+        expected=expected,
+        observed=observed,
+    )
+
+
+def _waiver(check_id: int, name: str, detail: str, *, evidence: str = "") -> GateCheck:
+    return GateCheck(check_id, name, "waiver", detail, evidence=evidence)
+
+
+def _status_check(
+    check_id: int,
+    name: str,
+    result: HttpResult,
+    *,
+    allowed: tuple[int, ...],
+    detail_ok: str,
+    detail_fail: str,
+    evidence: str = "",
+) -> GateCheck:
+    if result.status_code in allowed:
+        return _pass(check_id, name, detail_ok, evidence=evidence)
+    observed = str(result.status_code) if result.status_code is not None else result.error
+    return _fail(
+        check_id,
+        name,
+        detail_fail,
+        evidence=evidence,
+        expected="/".join(str(item) for item in allowed),
+        observed=observed,
+    )
+
+
+def _login(
+    base_url: str,
+    *,
+    username: str,
+    password: str,
+    ssl_context: ssl.SSLContext | None,
+) -> tuple[GateCheck | None, str]:
+    if not username or not password:
+        return (
+            _fail(
+                8,
+                "ordinary_user_admin_api_denied",
+                "ordinary-user credentials are missing from the local secret env",
+                expected="PHASE9_TEST_EDITOR_USERNAME and PHASE9_TEST_EDITOR_PASSWORD",
+            ),
+            "",
+        )
+    result = _request(
+        "POST",
+        f"{base_url}/auth/login",
+        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        json_body={"username": username, "password": password},
+        ssl_context=ssl_context,
+    )
+    if result.status_code != 200:
+        return (
+            _fail(
+                8,
+                "ordinary_user_admin_api_denied",
+                "ordinary user login failed, so admin API denial could not be verified",
+                expected="login 200",
+                observed=str(result.status_code) if result.status_code is not None else result.error,
+            ),
+            "",
+        )
+    try:
+        token = str(json.loads(result.body).get("access_token") or "").strip()
+    except json.JSONDecodeError:
+        token = ""
+    if not token:
+        return (
+            _fail(
+                8,
+                "ordinary_user_admin_api_denied",
+                "ordinary user login did not return an access token",
+                expected="access_token",
+            ),
+            "",
+        )
+    return None, token
+
+
+def _business_api_base(values: dict[str, str], explicit: str) -> str:
+    if explicit.strip():
+        return explicit.strip().rstrip("/")
+    supabase_url = str(values.get("PHASE9_SUPABASE_URL") or "").strip().rstrip("/")
+    return f"{supabase_url}/business-api" if supabase_url else ""
+
+
+def _admin_api_base(values: dict[str, str], explicit: str) -> str:
+    if explicit.strip():
+        return explicit.strip().rstrip("/")
+    supabase_url = str(values.get("PHASE9_SUPABASE_URL") or "").strip().rstrip("/")
+    return f"{supabase_url}/admin-api" if supabase_url else ""
+
+
+def _check_login_has_no_registration_entry() -> GateCheck:
+    path = ROOT / "costflow" / "views" / "cloud_login_dialog.py"
+    text = _read_text(path)
+    forbidden = [
+        "btn_signup",
+        "_signup_stub",
+        "_build_signup_page",
+        "_on_signup",
+        "submit_account_request(",
+    ]
+    hits = [item for item in forbidden if item in text]
+    if hits:
+        return _fail(
+            1,
+            "client_login_no_registration_entry",
+            "client login code still exposes or wires a registration/account request path",
+            evidence=str(path),
+            expected="no login-page registration/account-request entry",
+            observed=", ".join(hits),
+        )
+    return _pass(
+        1,
+        "client_login_no_registration_entry",
+        "client login code has no registration/account request UI wiring",
+        evidence=str(path),
+    )
+
+
+def _check_public_account_requests_default_closed(
+    admin_base_url: str,
+    ssl_context: ssl.SSLContext | None,
+) -> GateCheck:
+    app_path = ROOT / "admin_service" / "app.py"
+    text = _read_text(app_path)
+    if 'ALLOW_PUBLIC_ACCOUNT_REQUESTS = _bool_env("ALLOW_PUBLIC_ACCOUNT_REQUESTS", False)' not in text:
+        return _fail(
+            2,
+            "public_account_requests_default_closed",
+            "server default for public account requests is not visibly closed",
+            evidence=str(app_path),
+            expected="ALLOW_PUBLIC_ACCOUNT_REQUESTS default False",
+        )
+    if not admin_base_url:
+        return _fail(
+            2,
+            "public_account_requests_default_closed",
+            "admin API base URL is missing, runtime 404/disabled check could not run",
+            evidence=str(app_path),
+            expected="PHASE9_SUPABASE_URL or --admin-base-url",
+        )
+    result = _request(
+        "POST",
+        f"{admin_base_url}/account-requests",
+        json_body={"username": "phase9-release-gate"},
+        ssl_context=ssl_context,
+    )
+    return _status_check(
+        2,
+        "public_account_requests_default_closed",
+        result,
+        allowed=(404,),
+        detail_ok="public account request submit is disabled by default",
+        detail_fail="public account request submit is not disabled",
+        evidence=f"{app_path}; {admin_base_url}/account-requests",
+    )
+
+
+def _check_business_api_mode_static() -> GateCheck:
+    required = {
+        "costflow/services/business_api_client.py": [
+            "DEFAULT_BUSINESS_API_URL",
+            "X-CostFlow-Client-Version",
+            "Authorization",
+        ],
+        "costflow/services/business_api_master_mutations.py": [
+            "build_business_api_client_from_cloud",
+            "commit_mutation",
+        ],
+        "costflow/services/business_api_source_imports.py": [
+            "build_business_api_client_from_cloud",
+            "import_source",
+        ],
+        "costflow/services/business_api_read_models.py": [
+            "business_api_read_models_enabled",
+            "build_business_api_client_from_cloud",
+        ],
+    }
+    missing: list[str] = []
+    for rel, needles in required.items():
+        text = _read_text(ROOT / rel)
+        for needle in needles:
+            if needle not in text:
+                missing.append(f"{rel}:{needle}")
+    if missing:
+        return _fail(
+            3,
+            "business_reads_writes_route_through_business_api",
+            "business API client/read/mutation adapters are not visibly wired",
+            expected="business API read/write adapters present",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        3,
+        "business_reads_writes_route_through_business_api",
+        "business API client/read/mutation/import adapters are present",
+        evidence="costflow/services/business_api_*",
+    )
+
+
+def _check_legacy_sync_disabled_static() -> GateCheck:
+    workbook = _read_text(ROOT / "costflow" / "app" / "controllers" / "workbook.py")
+    persistence = _read_text(ROOT / "costflow" / "app" / "controllers" / "persistence.py")
+    tests = _read_text(ROOT / "tests" / "test_login_gate.py")
+    required = [
+        ("workbook.py", "business_api_read_models_enabled", workbook),
+        ("workbook.py", "set_outbox_enabled(False)", workbook),
+        ("workbook.py", "_costflow_sync_driver = None", workbook),
+        ("persistence.py", "Business API mode is enabled; legacy mirror sync is disabled.", persistence),
+        ("test_login_gate.py", "test_ensure_costflow_business_api_mode_disables_legacy_sync", tests),
+        ("test_login_gate.py", "test_manual_cloud_sync_business_api_mode_is_noop", tests),
+    ]
+    missing = [f"{name}:{needle}" for name, needle, text in required if needle not in text]
+    if missing:
+        return _fail(
+            4,
+            "legacy_sync_outbox_disabled_in_business_api_mode",
+            "legacy sync/outbox disablement is not fully evidenced in code/tests",
+            expected="disable sync driver, disable outbox, manual sync noop, tests",
+            observed=", ".join(missing),
+        )
+    return _pass(
+        4,
+        "legacy_sync_outbox_disabled_in_business_api_mode",
+        "business API mode disables legacy sync driver/outbox and has regression tests",
+        evidence="costflow/app/controllers/workbook.py; costflow/app/controllers/persistence.py; tests/test_login_gate.py",
+    )
+
+
+def _check_docs_disabled(
+    business_base_url: str,
+    admin_base_url: str,
+    ssl_context: ssl.SSLContext | None,
+) -> GateCheck:
+    if not business_base_url:
+        return _fail(5, "production_docs_openapi_unavailable", "business API URL is missing")
+    urls = [
+        f"{business_base_url}/docs",
+        f"{business_base_url}/openapi.json",
+    ]
+    if admin_base_url:
+        urls.extend([f"{admin_base_url}/docs", f"{admin_base_url}/openapi.json"])
+    observed: list[str] = []
+    exposed: list[str] = []
+    for url in urls:
+        result = _request("GET", url, ssl_context=ssl_context)
+        status = result.status_code
+        observed.append(f"{url}={status if status is not None else result.error}")
+        if status == 200:
+            exposed.append(url)
+    if exposed:
+        return _fail(
+            5,
+            "production_docs_openapi_unavailable",
+            "production docs/openapi endpoint is exposed",
+            expected="not 200",
+            observed="; ".join(observed),
+        )
+    return _pass(
+        5,
+        "production_docs_openapi_unavailable",
+        "production docs/openapi endpoints are unavailable",
+        evidence="; ".join(observed),
+    )
+
+
+def _check_missing_client_version_426(
+    business_base_url: str,
+    ssl_context: ssl.SSLContext | None,
+) -> GateCheck:
+    if not business_base_url:
+        return _fail(6, "business_api_missing_client_version_rejected", "business API URL is missing")
+    result = _request("GET", f"{business_base_url}/version", ssl_context=ssl_context)
+    return _status_check(
+        6,
+        "business_api_missing_client_version_rejected",
+        result,
+        allowed=(426,),
+        detail_ok="missing client version header is rejected before route handling",
+        detail_fail="missing client version header was not rejected",
+        evidence=f"{business_base_url}/version",
+    )
+
+
+def _check_unauth_admin_api_fails(
+    admin_base_url: str,
+    ssl_context: ssl.SSLContext | None,
+) -> GateCheck:
+    if not admin_base_url:
+        return _fail(7, "unauth_admin_api_denied", "admin API URL is missing")
+    result = _request("GET", f"{admin_base_url}/admin/users", ssl_context=ssl_context)
+    return _status_check(
+        7,
+        "unauth_admin_api_denied",
+        result,
+        allowed=(401, 403),
+        detail_ok="admin API rejects unauthenticated access",
+        detail_fail="admin API did not reject unauthenticated access",
+        evidence=f"{admin_base_url}/admin/users",
+    )
+
+
+def _check_ordinary_user_admin_api_fails(
+    business_base_url: str,
+    admin_base_url: str,
+    values: dict[str, str],
+    ssl_context: ssl.SSLContext | None,
+) -> GateCheck:
+    if not business_base_url or not admin_base_url:
+        return _fail(8, "ordinary_user_admin_api_denied", "business/admin API URL is missing")
+    login_check, token = _login(
+        business_base_url,
+        username=str(values.get("PHASE9_TEST_EDITOR_USERNAME") or "").strip(),
+        password=str(values.get("PHASE9_TEST_EDITOR_PASSWORD") or "").strip(),
+        ssl_context=ssl_context,
+    )
+    if login_check is not None:
+        return login_check
+    result = _request(
+        "GET",
+        f"{admin_base_url}/admin/users",
+        headers={"Authorization": f"Bearer {token}"},
+        ssl_context=ssl_context,
+    )
+    return _status_check(
+        8,
+        "ordinary_user_admin_api_denied",
+        result,
+        allowed=(403,),
+        detail_ok="ordinary user token is denied by admin API",
+        detail_fail="ordinary user token was not denied by admin API",
+        evidence=f"{admin_base_url}/admin/users",
+    )
+
+
+def _check_admin_mfa_evidence(artifact_dir: Path) -> GateCheck:
+    prompt = _latest_file(artifact_dir, "phase9_local_fixed_220_admin_mfa_bind_prompt_redacted_*.png")
+    success = _latest_file(artifact_dir, "phase9_local_fixed_220_admin_after_mfa_bind_redacted_*.png")
+    if prompt is None or success is None:
+        return _fail(
+            9,
+            "admin_mfa_evidence_exists",
+            "admin MFA evidence is missing",
+            expected="redacted MFA prompt and success evidence",
+            observed=f"prompt={bool(prompt)} success={bool(success)}",
+        )
+    matches = [prompt, success]
+    return _pass(
+        9,
+        "admin_mfa_evidence_exists",
+        "admin MFA evidence exists and is redacted",
+        evidence="; ".join(str(path) for path in matches),
+    )
+
+
+def _check_final_data_invariant(artifact_dir: Path) -> GateCheck:
+    path = _latest_file(artifact_dir, "phase9_final_data_invariant_after_split_hash_repair_*.json")
+    if path is None:
+        return _fail(10, "final_data_invariant_ready", "final data invariant evidence is missing")
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(
+            10,
+            "final_data_invariant_ready",
+            f"final data invariant evidence is unreadable: {exc}",
+            evidence=str(path),
+        )
+    if payload.get("ready") is True:
+        return _pass(
+            10,
+            "final_data_invariant_ready",
+            "final data invariant evidence is ready",
+            evidence=str(path),
+        )
+    return _fail(
+        10,
+        "final_data_invariant_ready",
+        "final data invariant evidence is not ready",
+        evidence=str(path),
+        expected="ready=true",
+        observed=str(payload.get("ready")),
+    )
+
+
+def _check_fixed_package_hash(artifact_dir: Path) -> GateCheck:
+    path = _latest_file(artifact_dir, "phase9_local_fixed_220_installed_hash_vs_nupkg_*.json")
+    if path is None:
+        return _fail(11, "fixed_staging_hash_matches_installed_exe", "hash evidence is missing")
+    try:
+        payload = _read_json(path)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(
+            11,
+            "fixed_staging_hash_matches_installed_exe",
+            f"hash evidence is unreadable: {exc}",
+            evidence=str(path),
+        )
+    installed = str(payload.get("installed_sha256") or "").strip().upper()
+    nupkg_hashes = [
+        str(item.get("sha256") or "").strip().upper()
+        for item in payload.get("nupkg_costflow_exe", [])
+        if isinstance(item, dict)
+    ]
+    if installed and installed in nupkg_hashes:
+        return _pass(
+            11,
+            "fixed_staging_hash_matches_installed_exe",
+            "installed executable hash matches the fixed staging nupkg executable",
+            evidence=str(path),
+        )
+    return _fail(
+        11,
+        "fixed_staging_hash_matches_installed_exe",
+        "installed executable hash does not match fixed staging nupkg evidence",
+        evidence=str(path),
+        expected="installed_sha256 in nupkg_costflow_exe[*].sha256",
+        observed=f"installed={installed or '<missing>'}",
+    )
+
+
+def _check_waiver_not_counted_as_pass(artifact_dir: Path) -> GateCheck:
+    packet = _latest_file(artifact_dir, "phase9_cutover_packet_*.json")
+    waiver_file = _latest_file(artifact_dir, "phase9_clean_vm_sandbox_hyperv_skip_decision_*.md")
+    if packet is None:
+        return _fail(12, "cutover_packet_waiver_not_pass", "cutover packet is missing")
+    try:
+        payload = _read_json(packet)
+    except (OSError, json.JSONDecodeError) as exc:
+        return _fail(
+            12,
+            "cutover_packet_waiver_not_pass",
+            f"cutover packet is unreadable: {exc}",
+            evidence=str(packet),
+        )
+    if waiver_file is None:
+        return _fail(
+            12,
+            "cutover_packet_waiver_not_pass",
+            "Sandbox/Hyper-V waiver artifact is missing",
+            evidence=str(packet),
+        )
+    if payload.get("packet_ready") is True or payload.get("acceptance_ready") is True:
+        return _fail(
+            12,
+            "cutover_packet_waiver_not_pass",
+            "cutover packet appears to count incomplete clean-machine/acceptance evidence as ready",
+            evidence=f"{packet}; {waiver_file}",
+            expected="packet_ready=false and acceptance_ready=false while waiver is active",
+            observed=f"packet_ready={payload.get('packet_ready')} acceptance_ready={payload.get('acceptance_ready')}",
+        )
+    return _waiver(
+        12,
+        "cutover_packet_waiver_not_pass",
+        "clean VM/Sandbox/Hyper-V is recorded as an explicit waiver and packet is not ready",
+        evidence=f"{packet}; {waiver_file}",
+    )
+
+
+def build_gate_report(
+    *,
+    plan_dir: Path,
+    env_path: Path,
+    business_base_url: str = "",
+    admin_base_url: str = "",
+    ssl_context: ssl.SSLContext | None = None,
+) -> GateReport:
+    artifact_dir = plan_dir / "artifacts"
+    values = _parse_env(env_path)
+    business_base = _business_api_base(values, business_base_url)
+    admin_base = _admin_api_base(values, admin_base_url)
+    checks = [
+        _check_login_has_no_registration_entry(),
+        _check_public_account_requests_default_closed(admin_base, ssl_context),
+        _check_business_api_mode_static(),
+        _check_legacy_sync_disabled_static(),
+        _check_docs_disabled(business_base, admin_base, ssl_context),
+        _check_missing_client_version_426(business_base, ssl_context),
+        _check_unauth_admin_api_fails(admin_base, ssl_context),
+        _check_ordinary_user_admin_api_fails(business_base, admin_base, values, ssl_context),
+        _check_admin_mfa_evidence(artifact_dir),
+        _check_final_data_invariant(artifact_dir),
+        _check_fixed_package_hash(artifact_dir),
+        _check_waiver_not_counted_as_pass(artifact_dir),
+    ]
+    blocking = tuple(f"{check.id}. {check.name}: {check.detail}" for check in checks if check.status == "fail")
+    return GateReport(
+        generated_at=_utc_now().isoformat(),
+        plan_dir=str(plan_dir),
+        business_api_base_url=business_base,
+        admin_api_base_url=admin_base,
+        checks=tuple(checks),
+        blocking_failures=blocking,
+        ready=not blocking,
+    )
+
+
+def render_markdown(report: GateReport) -> str:
+    lines = [
+        "# Phase 9A Release Sanity Gate",
+        "",
+        f"- Generated at: `{report.generated_at}`",
+        f"- Ready: `{'yes' if report.ready else 'no'}`",
+        f"- Business API: `{report.business_api_base_url or '-'}`",
+        f"- Admin API: `{report.admin_api_base_url or '-'}`",
+        "",
+        "## Checks",
+        "",
+        "| ID | Status | Name | Detail | Evidence |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for check in report.checks:
+        detail = check.detail.replace("|", "\\|")
+        evidence = (check.evidence or "-").replace("|", "\\|")
+        lines.append(
+            f"| {check.id} | `{check.status}` | `{check.name}` | {detail} | `{evidence}` |"
+        )
+    if report.blocking_failures:
+        lines.extend(["", "## Blocking Failures", ""])
+        lines.extend(f"- {item}" for item in report.blocking_failures)
+    return "\n".join(lines) + "\n"
+
+
+def write_report(report: GateReport, *, output_dir: Path, timestamp: str | None = None) -> tuple[Path, Path]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    stamp = timestamp or _utc_now().strftime("%Y%m%dT%H%M%SZ")
+    json_path = output_dir / f"phase9_release_sanity_gate_{stamp}.json"
+    md_path = output_dir / f"phase9_release_sanity_gate_{stamp}.md"
+    json_path.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    md_path.write_text(render_markdown(report), encoding="utf-8")
+    latest_json = output_dir / "phase9_release_sanity_gate_latest.json"
+    latest_md = output_dir / "phase9_release_sanity_gate_latest.md"
+    latest_json.write_text(json_path.read_text(encoding="utf-8"), encoding="utf-8")
+    latest_md.write_text(md_path.read_text(encoding="utf-8"), encoding="utf-8")
+    return json_path, md_path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan-dir", type=Path, default=DEFAULT_PLAN_DIR)
+    parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_PATH)
+    parser.add_argument("--business-base-url", default="")
+    parser.add_argument("--admin-base-url", default="")
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_ARTIFACT_DIR)
+    parser.add_argument("--timestamp", default="")
+    args = parser.parse_args(argv)
+
+    report = build_gate_report(
+        plan_dir=args.plan_dir,
+        env_path=args.env_file,
+        business_base_url=args.business_base_url,
+        admin_base_url=args.admin_base_url,
+        ssl_context=_cloud_ssl_context(),
+    )
+    json_path, md_path = write_report(
+        report,
+        output_dir=args.output_dir,
+        timestamp=args.timestamp or None,
+    )
+    print(json_path)
+    print(md_path)
+    return 0 if report.ready else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

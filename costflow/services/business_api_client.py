@@ -10,7 +10,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from .cloud import CloudClient
+from .cloud import CloudClient, _cloud_tls_ca_pem
 
 SETTING_BUSINESS_API_URL = "cloud.business_api_url"
 DEFAULT_BUSINESS_API_URL = "https://124.223.205.189:8443/business-api"
@@ -267,6 +267,8 @@ def build_business_api_client(
     verify_tls: bool = True,
     ca_cert: str | None = None,
 ) -> BusinessApiClient:
+    if ca_cert is None:
+        ca_cert = _cloud_tls_ca_pem()
     return BusinessApiClient(
         base_url=load_business_api_url(db),
         token_provider=token_provider,

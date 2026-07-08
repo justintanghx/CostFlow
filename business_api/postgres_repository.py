@@ -11,8 +11,6 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-from costflow.db import FlowTransactionDAO
-
 from .models import (
     ClientDiagnosticRequest,
     ClientDiagnosticResponse,
@@ -48,6 +46,41 @@ from .repository import (
     _report_summary,
     _user_can_access_compute_job,
     _user_can_access_report,
+)
+
+FLOW_TRANSACTION_COLUMNS = (
+    "record_key",
+    "source_key",
+    "flow_type",
+    "request_no",
+    "status",
+    "desc_project",
+    "has_attachment",
+    "url",
+    "attachment_count",
+    "desc_reason",
+    "desc_details",
+    "desc_cost_code",
+    "sw_cost_code",
+    "payer",
+    "payee",
+    "amount",
+    "flow_split_amount",
+    "sw_split_amount",
+    "d_door_numbers",
+    "fg_door_numbers",
+    "desc_project_addr",
+    "sw_project_addr",
+    "split_row_type",
+    "split_basis",
+    "remark",
+    "source_artifact_path",
+    "source_sheet",
+    "source_row",
+    "source_record_id",
+    "imported_at",
+    "updated_at",
+    "raw_json",
 )
 
 
@@ -392,7 +425,7 @@ class PostgresBusinessRepository:
                         if not record_key:
                             continue
                         normalized = {
-                            name: import_row.get(name) for name in FlowTransactionDAO.COLUMNS
+                            name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS
                         }
                         normalized["record_key"] = record_key
                         normalized["source_key"] = source_key

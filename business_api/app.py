@@ -47,13 +47,14 @@ from .repository import (
     BusinessRepository,
     ComputeJobNotFound,
     InMemoryBusinessRepository,
+    MutationRejected,
     ReportSnapshotNotFound,
     RevisionConflict,
     UnknownImpact,
 )
-from .sqlite_repository import MutationRejected
+from .security import LoginLockoutStore
 
-VERSION_EXEMPT_PATHS = {"/health", "/meta/version", "/docs", "/openapi.json"}
+VERSION_EXEMPT_PATHS = {"/health", "/meta/version", "/docs", "/redoc", "/openapi.json"}
 VERSION_RE = re.compile(r"\d+")
 
 
@@ -78,6 +79,14 @@ def _ids(request: Request) -> tuple[str, str]:
     operation_id = getattr(request.state, "operation_id", "")
     diagnostics_id = getattr(request.state, "diagnostics_id", "")
     return operation_id, diagnostics_id
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
+    if forwarded:
+        return forwarded
+    client = request.client
+    return str(client.host) if client is not None else ""
 
 
 def _require_project_access(project_ids: list[str], user: UserContext) -> None:
@@ -137,11 +146,15 @@ def _json_error(
     code: str,
     message: str,
     retryable: bool = False,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
-    return JSONResponse(
+    response = JSONResponse(
         status_code=status_code,
         content=_error_payload(request, code=code, message=message, retryable=retryable),
     )
+    for key, value in (headers or {}).items():
+        response.headers[key] = value
+    return response
 
 
 def _default_repository(settings: Settings) -> BusinessRepository:
@@ -157,6 +170,10 @@ def _default_repository(settings: Settings) -> BusinessRepository:
 
 
 def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
+    if settings.business_db_dsn:
+        from .postgres_read_models import PostgresReadModelProvider
+
+        return PostgresReadModelProvider(settings.business_db_dsn)
     if settings.business_read_db_path:
         from .sqlite_read_models import SQLiteReadModelProvider
 
@@ -191,12 +208,29 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     graph = impact_graph or ImpactGraph()
-    app = FastAPI(title="CostFlow Business API", version=settings.api_version)
+    app = FastAPI(
+        title="CostFlow Business API",
+        version=settings.api_version,
+        docs_url="/docs" if settings.enable_docs else None,
+        redoc_url="/redoc" if settings.enable_docs else None,
+        openapi_url="/openapi.json" if settings.enable_docs else None,
+    )
     app.state.settings = settings
     app.state.auth_backend = auth_backend or SupabaseAuthBackend(settings)
     app.state.impact_graph = graph
     app.state.repository = repository or _default_repository(settings)
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
+    app.state.login_lockout = (
+        LoginLockoutStore(
+            failure_limit=settings.login_failure_limit,
+            lockout_seconds=settings.login_lockout_seconds,
+            escalation_seconds=settings.login_lockout_escalation_seconds,
+            escalation_after_locks=settings.login_lockout_escalation_after_locks,
+            window_seconds=settings.login_failure_window_seconds,
+        )
+        if settings.login_lockout_enabled
+        else None
+    )
 
     @app.middleware("http")
     async def request_context(
@@ -205,7 +239,26 @@ def create_app(
     ) -> Any:
         request.state.operation_id = _request_id(request.headers.get("x-costflow-operation-id"))
         request.state.diagnostics_id = _request_id(request.headers.get("x-costflow-diagnostics-id"))
-        if request.url.path not in VERSION_EXEMPT_PATHS:
+        body = await request.body()
+        if settings.max_request_body_bytes and len(body) > settings.max_request_body_bytes:
+            response = _json_error(
+                request,
+                413,
+                code="request_body_too_large",
+                message="request body exceeds configured limit",
+            )
+        else:
+            delivered = False
+
+            async def receive() -> dict[str, Any]:
+                nonlocal delivered
+                if delivered:
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            request = Request(request.scope, receive)
+        if "response" not in locals() and request.url.path not in VERSION_EXEMPT_PATHS:
             client_version = request.headers.get("x-costflow-client-version", "")
             if not client_version:
                 response = _json_error(
@@ -223,7 +276,7 @@ def create_app(
                 )
             else:
                 response = await call_next(request)
-        else:
+        elif "response" not in locals():
             response = await call_next(request)
         response.headers["X-CostFlow-Operation-Id"] = request.state.operation_id
         response.headers["X-CostFlow-Diagnostics-Id"] = request.state.diagnostics_id
@@ -238,11 +291,19 @@ def create_app(
         else:
             code = "http_error"
             message = str(detail)
-        return _json_error(request, exc.status_code, code=code, message=message)
+        return _json_error(
+            request,
+            exc.status_code,
+            code=code,
+            message=message,
+            headers=getattr(exc, "headers", None),
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        return _json_error(request, 422, code="validation_error", message=str(exc))
+        return _json_error(
+            request, 422, code="validation_error", message="request validation failed"
+        )
 
     @app.get("/health", response_model=HealthInfo)
     async def health() -> HealthInfo:
@@ -265,13 +326,40 @@ def create_app(
     @app.post("/auth/login", response_model=TokenResponse)
     async def login(body: LoginRequest, request: Request) -> TokenResponse:
         backend: AuthBackend = request.app.state.auth_backend
+        lockout: LoginLockoutStore | None = request.app.state.login_lockout
+        ip_address = _client_ip(request)
+        if lockout is not None:
+            decision = lockout.check(username=body.username, ip_address=ip_address)
+            if decision.locked:
+                raise HTTPException(
+                    status_code=429,
+                    detail={
+                        "code": "login_temporarily_locked",
+                        "message": "too many failed login attempts; retry later",
+                    },
+                    headers={"Retry-After": str(decision.retry_after_seconds)},
+                )
         try:
-            return await backend.sign_in(body.username, body.password)
+            token = await backend.sign_in(body.username, body.password)
         except AuthError as exc:
+            if lockout is not None:
+                decision = lockout.record_failure(username=body.username, ip_address=ip_address)
+                if decision.locked:
+                    raise HTTPException(
+                        status_code=429,
+                        detail={
+                            "code": "login_temporarily_locked",
+                            "message": "too many failed login attempts; retry later",
+                        },
+                        headers={"Retry-After": str(decision.retry_after_seconds)},
+                    ) from exc
             raise HTTPException(
                 status_code=401,
-                detail={"code": "login_rejected", "message": str(exc)},
+                detail={"code": "login_rejected", "message": "username or password is incorrect"},
             ) from exc
+        if lockout is not None:
+            lockout.record_success(username=body.username, ip_address=ip_address)
+        return token
 
     @app.get("/auth/me", response_model=UserContext)
     async def me(user: UserContext = Depends(_require_user)) -> UserContext:
@@ -337,7 +425,9 @@ def create_app(
         except RevisionConflict as exc:
             if exc.entity_key:
                 expected_revision = (
-                    exc.expected_revision if exc.expected_revision is not None else body.base_revision
+                    exc.expected_revision
+                    if exc.expected_revision is not None
+                    else body.base_revision
                 )
                 message = (
                     f"base_revision {expected_revision} for {exc.entity_key} is stale; "

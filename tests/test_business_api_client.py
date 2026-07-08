@@ -4,11 +4,13 @@ import json
 
 import pytest
 
+from costflow.db import open_db
 from costflow.services.business_api_client import (
     BusinessApiAuthError,
     BusinessApiClient,
     BusinessApiClientVersionError,
     BusinessApiUnavailable,
+    build_business_api_client,
 )
 
 
@@ -47,6 +49,15 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     assert seen["url"] == "https://example.test/business-api/read-models/projects"
     assert seen["headers"]["Authorization"] == "Bearer token-1"
     assert seen["headers"]["X-CostFlow-Client-Version"] == "2.2.0"
+
+
+def test_build_business_api_client_defaults_to_pinned_ca(tmp_path) -> None:
+    db = open_db(str(tmp_path / "t.db"))
+    try:
+        client = build_business_api_client(db, lambda: "token-1")
+        assert "BEGIN CERTIFICATE" in (client._ca_cert or "")
+    finally:
+        db.close()
 
 
 def test_business_api_client_builds_query_string_for_cost_summary() -> None:

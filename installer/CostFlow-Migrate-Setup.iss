@@ -131,13 +131,17 @@ var
   rc: Integer;
 begin
   if not Exec(Cmd, Params, '', SW_HIDE, ewWaitUntilTerminated, rc) then begin
-    MsgBox('安装步骤无法启动: ' + StepName + #13#10#13#10 +
-           '请关闭杀毒软件后重试, 或联系管理员。安装已中止。', mbCriticalError, MB_OK);
+    Log('Install step could not start: ' + StepName);
+    if not WizardSilent then
+      MsgBox('安装步骤无法启动: ' + StepName + #13#10#13#10 +
+             '请关闭杀毒软件后重试, 或联系管理员。安装已中止。', mbCriticalError, MB_OK);
     Abort;
   end;
   if rc <> 0 then begin
-    MsgBox('安装步骤失败: ' + StepName + ' (错误码 ' + IntToStr(rc) + ')' + #13#10#13#10 +
-           '为避免装出不可用的版本, 安装已中止。请重试或联系管理员。', mbCriticalError, MB_OK);
+    Log('Install step failed: ' + StepName + ' rc=' + IntToStr(rc));
+    if not WizardSilent then
+      MsgBox('安装步骤失败: ' + StepName + ' (错误码 ' + IntToStr(rc) + ')' + #13#10#13#10 +
+             '为避免装出不可用的版本, 安装已中止。请重试或联系管理员。', mbCriticalError, MB_OK);
     Abort;
   end;
 end;
@@ -171,7 +175,8 @@ procedure InstallCA();
 begin
   RunOrAbort('powershell.exe',
     '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\InstallCert.ps1') +
-    '" "' + ExpandConstant('{tmp}\costflow_ca.cer') + '"',
+    '" "' + ExpandConstant('{tmp}\costflow_ca.cer') +
+    '" "' + ExpandConstant('{userappdata}\CostFlow\install-cert.log') + '"',
     '安装 CostFlow CA 证书');
 end;
 

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from costflow.db import MasterDataMirrorDAO, open_db
+from costflow.services.cloud_migration_bundle_verify import verify_cloud_migration_bundle
 from costflow.services.cloud_migration_export import write_cloud_migration_export_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,7 @@ def test_cloud_migration_export_writes_manifest_and_jsonl(tmp_path) -> None:
     row = json.loads(table_path.read_text(encoding="utf-8").splitlines()[0])
     assert row["project_id"] == "proj-1"
     assert row["project_number"] == "P-001"
+    assert verify_cloud_migration_bundle(bundle.manifest_path).ok is True
 
 
 def test_cloud_migration_export_skips_do_not_migrate_tables(tmp_path) -> None:

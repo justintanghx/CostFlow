@@ -66,3 +66,9 @@ code_audit_report.txt
 .claude/scheduled_tasks.lock
 release_clean/
 dist_full/
+
+# Local planning/execution evidence. Source, scripts, SQL, tests, installer
+# config, and durable docs belong in Git; volatile cutover packets, screenshots,
+# DB exports, local diagnostics, and binary release outputs stay outside the
+# reproducible source baseline.
+.planning/

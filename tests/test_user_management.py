@@ -11,6 +11,8 @@ no network/server is needed, and guard that:
 
 from __future__ import annotations
 
+import ssl
+
 import httpx
 import pytest
 
@@ -89,8 +91,10 @@ def test_admin_list_users_sends_caller_token_not_master_key(tmp_path, monkeypatc
     assert sent["url"].endswith("/admin/users")
     # Caller's own token, never the master key.
     assert sent["headers"]["Authorization"] == "Bearer tok-123"
-    # verify flag is threaded through (interim encrypt-only posture).
+    # verify flag is threaded through via the pinned Kong certificate context.
     assert "verify" in sent["init"]
+    assert isinstance(sent["init"]["verify"], ssl.SSLContext)
+    assert sent["init"]["verify"].check_hostname is False
     db.close()
 
 
@@ -178,25 +182,18 @@ def test_user_management_dialog_renders_rows(qapp, tmp_path):
 # --- account requests (注册申请) -------------------------------------------
 
 
-def test_submit_account_request_is_public_no_token(tmp_path, monkeypatch):
-    """The login-page submit needs no login token (applicant has no account)."""
+def test_submit_account_request_is_disabled_for_phase9a(tmp_path, monkeypatch):
+    """Phase 9A allows only administrator-created accounts."""
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)  # never logged in
+    _FakeHttpx.last = {}
     _patch_httpx(monkeypatch, _FakeResp(201, {"ok": True}))
 
-    assert client.submit_account_request(
-        "zhangsan", display_name="张三", department="工程", note="新同事"
-    )
-    sent = _FakeHttpx.last
-    assert sent["method"] == "POST"
-    assert sent["url"].endswith("/account-requests")
-    assert "Authorization" not in sent["headers"]  # public — no token, no key
-    assert sent["json"] == {
-        "username": "zhangsan",
-        "display_name": "张三",
-        "department": "工程",
-        "note": "新同事",
-    }
+    with pytest.raises(RuntimeError, match="disabled for Phase 9A"):
+        client.submit_account_request(
+            "zhangsan", display_name="张三", department="工程", note="新同事"
+        )
+    assert "method" not in _FakeHttpx.last
     db.close()
 
 
@@ -277,6 +274,53 @@ def test_edit_user_dialog_prefills_and_returns_values(qapp):
         assert v == {"display_name": "贾斯汀", "department": "管理", "role": "super_admin"}
     finally:
         dlg.close()
+
+
+def test_user_management_password_dialogs_enforce_strong_policy(qapp):
+    from PyQt6.QtWidgets import QDialog
+
+    from costflow.views.user_management_dialog import (
+        _ApproveRequestDialog,
+        _CreateUserDialog,
+        _PasswordDialog,
+    )
+
+    create = _CreateUserDialog()
+    try:
+        create.edt_username.setText("justin")
+        create.edt_password.setText("newpass")
+        create._validate()
+        assert create.result() != QDialog.DialogCode.Accepted
+        assert create.lbl_error.text()
+    finally:
+        create.close()
+
+    create_ok = _CreateUserDialog()
+    try:
+        create_ok.edt_username.setText("justin")
+        create_ok.edt_password.setText("NewPass1!")
+        create_ok._validate()
+        assert create_ok.result() == QDialog.DialogCode.Accepted
+    finally:
+        create_ok.close()
+
+    reset = _PasswordDialog("justin")
+    try:
+        reset.edt_new.setText("newpass")
+        reset.edt_confirm.setText("newpass")
+        reset._validate()
+        assert reset.result() != QDialog.DialogCode.Accepted
+        assert reset.lbl_error.text()
+    finally:
+        reset.close()
+
+    approve = _ApproveRequestDialog("justin")
+    try:
+        approve.edt_password.setText("NewPass1!")
+        approve._validate()
+        assert approve.result() == QDialog.DialogCode.Accepted
+    finally:
+        approve.close()
 
 
 # --- online sessions / device tracking (Phase 3) ---------------------------

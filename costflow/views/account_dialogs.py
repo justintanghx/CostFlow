@@ -7,6 +7,10 @@ server-side admin helper, since those operations need the master key.
 
 from __future__ import annotations
 
+from urllib.parse import unquote_to_bytes
+
+from PyQt6.QtCore import QByteArray, Qt
+from PyQt6.QtSvgWidgets import QSvgWidget
 from PyQt6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -18,7 +22,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from costflow.services.i18n import label, t
+from costflow.services.cloud import validate_password_policy
+from costflow.services.i18n import t
 
 
 class ChangePasswordDialog(QDialog):
@@ -44,7 +49,7 @@ class ChangePasswordDialog(QDialog):
         form.addRow(t("dlg.account.change_password.current"), self.edt_current)
         self.edt_new = QLineEdit(self)
         self.edt_new.setEchoMode(QLineEdit.EchoMode.Password)
-        self.edt_new.setPlaceholderText(label("至少 6 位"))
+        self.edt_new.setPlaceholderText(t("dlg.account.change_password.placeholder_strong"))
         form.addRow(t("dlg.account.change_password.new"), self.edt_new)
         self.edt_confirm = QLineEdit(self)
         self.edt_confirm.setEchoMode(QLineEdit.EchoMode.Password)
@@ -79,8 +84,14 @@ class ChangePasswordDialog(QDialog):
         if not cur or not new:
             self._error(t("dlg.account.change_password.err_missing"))
             return
-        if len(new) < 6:
-            self._error(label("新密码至少 6 位。"))
+        username = ""
+        try:
+            username = getattr(self._client, "current_username", lambda: "")() or ""
+        except Exception:
+            username = ""
+        policy_error = validate_password_policy(username, new)
+        if policy_error:
+            self._error(t(policy_error))
             return
         if new != conf:
             self._error(t("dlg.account.change_password.err_mismatch"))
@@ -102,3 +113,130 @@ class ChangePasswordDialog(QDialog):
             self.accept()
         else:
             self._error(t("dlg.account.change_password.err_bad_current"))
+
+
+def _svg_text_from_data_uri(value: str) -> str:
+    text = str(value or "")
+    if not text:
+        return ""
+    marker = "data:image/svg+xml;utf-8,"
+    if text.startswith(marker):
+        try:
+            return unquote_to_bytes(text[len(marker) :]).decode("utf-8")
+        except Exception:
+            return text[len(marker) :]
+    return text
+
+
+class AdminMfaEnrollmentDialog(QDialog):
+    """Force an admin to bind a verified TOTP factor before entering the app."""
+
+    def __init__(self, client, parent=None):
+        super().__init__(parent)
+        self._client = client
+        self._factor_id = ""
+        self.setWindowTitle(t("dlg.account.admin_mfa.title"))
+        self.setMinimumWidth(480)
+        self._build_ui()
+        self._prepare_enrollment()
+
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+
+        intro = QLabel(t("dlg.account.admin_mfa.intro"), self)
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color:#5f6368;")
+        outer.addWidget(intro)
+
+        self.lbl_device = QLabel("", self)
+        self.lbl_device.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        outer.addWidget(self.lbl_device)
+
+        self.svg_qr = QSvgWidget(self)
+        self.svg_qr.setFixedSize(220, 220)
+        outer.addWidget(self.svg_qr, alignment=Qt.AlignmentFlag.AlignHCenter)
+
+        form = QFormLayout()
+        self.lbl_secret = QLabel("", self)
+        self.lbl_secret.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.lbl_secret.setWordWrap(True)
+        form.addRow(t("dlg.account.admin_mfa.secret"), self.lbl_secret)
+
+        self.lbl_uri = QLabel("", self)
+        self.lbl_uri.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_uri.setWordWrap(True)
+        form.addRow(t("dlg.account.admin_mfa.uri"), self.lbl_uri)
+
+        self.edt_code = QLineEdit(self)
+        self.edt_code.setPlaceholderText(t("dlg.account.admin_mfa.code_placeholder"))
+        self.edt_code.setMaxLength(8)
+        form.addRow(t("dlg.account.admin_mfa.code"), self.edt_code)
+        outer.addLayout(form)
+
+        self.lbl_error = QLabel("", self)
+        self.lbl_error.setStyleSheet("color:#d93025;")
+        self.lbl_error.setWordWrap(True)
+        self.lbl_error.setVisible(False)
+        outer.addWidget(self.lbl_error)
+
+        row = QHBoxLayout()
+        row.addStretch(1)
+        btn_cancel = QPushButton(t("common.cancel"), self)
+        btn_cancel.clicked.connect(self.reject)
+        row.addWidget(btn_cancel)
+        self.btn_ok = QPushButton(t("dlg.account.admin_mfa.submit"), self)
+        self.btn_ok.setDefault(True)
+        self.btn_ok.clicked.connect(self._on_submit)
+        row.addWidget(self.btn_ok)
+        outer.addLayout(row)
+
+    def _error(self, msg: str) -> None:
+        self.lbl_error.setText(msg)
+        self.lbl_error.setVisible(True)
+
+    def _prepare_enrollment(self) -> None:
+        self.btn_ok.setEnabled(False)
+        try:
+            payload = self._client.mfa_prepare_totp_enrollment()
+        except Exception as e:
+            self._error(t("dlg.account.admin_mfa.err_prepare").format(error=e))
+            return
+        self._factor_id = str(payload.get("factor_id") or "")
+        self.lbl_device.setText(
+            t("dlg.account.admin_mfa.device").format(
+                name=payload.get("friendly_name") or self._client.device_name()
+            )
+        )
+        self.lbl_secret.setText(payload.get("secret") or "-")
+        self.lbl_uri.setText(payload.get("uri") or "-")
+        svg_text = _svg_text_from_data_uri(payload.get("qr_code") or "")
+        if svg_text:
+            self.svg_qr.load(QByteArray(svg_text.encode("utf-8")))
+            self.svg_qr.setVisible(True)
+        else:
+            self.svg_qr.setVisible(False)
+        self.btn_ok.setEnabled(bool(self._factor_id))
+        self.edt_code.setFocus()
+
+    def _on_submit(self) -> None:
+        code = self.edt_code.text().strip()
+        if not code:
+            self._error(t("dlg.account.admin_mfa.err_code_required"))
+            return
+        self.btn_ok.setEnabled(False)
+        try:
+            self._client.mfa_verify_totp_code(self._factor_id, code)
+        except Exception as e:
+            self.btn_ok.setEnabled(True)
+            self._error(t("dlg.account.admin_mfa.err_verify").format(error=e))
+            return
+        QMessageBox.information(
+            self,
+            t("dlg.account.admin_mfa.success_title"),
+            t("dlg.account.admin_mfa.success"),
+        )
+        self.accept()

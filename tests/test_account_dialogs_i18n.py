@@ -5,7 +5,7 @@ import re
 from PyQt6.QtWidgets import QLabel, QLineEdit, QMessageBox, QPushButton
 
 from costflow.services.i18n import set_language
-from costflow.views.account_dialogs import ChangePasswordDialog
+from costflow.views.account_dialogs import AdminMfaEnrollmentDialog, ChangePasswordDialog
 from costflow.views.online_sessions_dialog import OnlineSessionsDialog
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -20,6 +20,9 @@ class _PasswordClient:
     def __init__(self, *, result=True):
         self.result = result
         self.calls: list[tuple[str, str]] = []
+
+    def current_username(self) -> str:
+        return "justin"
 
     def change_password(self, current: str, new: str) -> bool:
         self.calls.append((current, new))
@@ -57,6 +60,28 @@ class _SessionsClient:
         return {"ok": True}
 
 
+class _MfaClient:
+    def __init__(self):
+        self.calls: list[tuple[str, str]] = []
+
+    @staticmethod
+    def device_name() -> str:
+        return "PC-1"
+
+    def mfa_prepare_totp_enrollment(self):
+        return {
+            "factor_id": "factor-1",
+            "friendly_name": "CostFlow PC-1",
+            "qr_code": "data:image/svg+xml;utf-8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'></svg>",
+            "secret": "ABC123",
+            "uri": "otpauth://totp/CostFlow",
+        }
+
+    def mfa_verify_totp_code(self, factor_id: str, code: str):
+        self.calls.append((factor_id, code))
+        return {"ok": True}
+
+
 def test_change_password_dialog_is_english_in_english_mode(qapp, monkeypatch):
     infos: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -79,8 +104,8 @@ def test_change_password_dialog_is_english_in_english_mode(qapp, monkeypatch):
         _assert_no_cjk(texts, where="change password dialog")
 
         dlg.edt_current.setText("old")
-        dlg.edt_new.setText("newpass")
-        dlg.edt_confirm.setText("newpass")
+        dlg.edt_new.setText("NewPass1!")
+        dlg.edt_confirm.setText("NewPass1!")
         dlg._on_submit()
     finally:
         set_language("zh")
@@ -129,3 +154,42 @@ def test_online_sessions_dialog_is_english_in_english_mode(qapp, monkeypatch):
         [value for pair in infos + questions for value in pair],
         where="online sessions prompts",
     )
+
+
+def test_admin_mfa_dialog_is_english_in_english_mode(qapp, monkeypatch):
+    infos: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: infos.append((title, text))),
+    )
+
+    client = _MfaClient()
+    set_language("en")
+    try:
+        dlg = AdminMfaEnrollmentDialog(client)
+        texts = [
+            dlg.windowTitle(),
+            dlg.lbl_device.text(),
+            dlg.lbl_secret.text(),
+            dlg.lbl_uri.text(),
+        ]
+        for widget in dlg.findChildren((QLabel, QLineEdit, QPushButton)):
+            text = getattr(widget, "text", lambda: "")()
+            if text:
+                texts.append(text)
+            placeholder = getattr(widget, "placeholderText", lambda: "")()
+            if placeholder:
+                texts.append(placeholder)
+        _assert_no_cjk(texts, where="admin mfa dialog")
+
+        dlg.edt_code.setText("123456")
+        dlg._on_submit()
+    finally:
+        set_language("zh")
+        dlg.deleteLater()
+
+    assert client.calls == [("factor-1", "123456")]
+    assert infos == [
+        ("Success", "Admin TOTP setup is complete and the current session is now secured.")
+    ]

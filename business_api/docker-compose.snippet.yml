@@ -1,0 +1,33 @@
+# Add this service to the Supabase docker-compose.yml (under `services:`), then
+# `docker compose up -d --build business_api`. It joins the same network so it
+# can reach Kong at http://kong:8000 and Postgres at db:5432. Clients reach it
+# through Kong's TLS at /business-api/ (see kong-route.snippet.yml).
+#
+# Required remote env:
+#   BUSINESS_DB_DSN                         authoritative Postgres DSN
+# Optional remote env / literals:
+#   MIN_CLIENT_VERSION                      defaults to 2.2.0
+#   BUSINESS_API_ENABLE_DOCS                defaults to 0
+#   BUSINESS_API_MAX_REQUEST_BODY_BYTES     defaults to 1048576
+#   BUSINESS_API_LOGIN_FAILURE_LIMIT        defaults to 5
+#   BUSINESS_API_LOGIN_LOCKOUT_SECONDS      defaults to 900
+#   BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS defaults to 3600
+
+  business_api:
+    build:
+      context: .
+      dockerfile: business_api/Dockerfile
+    container_name: costflow-business-api
+    restart: always
+    environment:
+      SUPABASE_URL: "http://kong:8000"
+      SUPABASE_ANON_KEY: "${ANON_KEY}"
+      BUSINESS_DB_DSN: "${BUSINESS_DB_DSN}"
+      MIN_CLIENT_VERSION: "${MIN_CLIENT_VERSION:-2.2.0}"
+      BUSINESS_API_ENABLE_DOCS: "${BUSINESS_API_ENABLE_DOCS:-0}"
+      BUSINESS_API_MAX_REQUEST_BODY_BYTES: "${BUSINESS_API_MAX_REQUEST_BODY_BYTES:-1048576}"
+      BUSINESS_API_LOGIN_FAILURE_LIMIT: "${BUSINESS_API_LOGIN_FAILURE_LIMIT:-5}"
+      BUSINESS_API_LOGIN_LOCKOUT_SECONDS: "${BUSINESS_API_LOGIN_LOCKOUT_SECONDS:-900}"
+      BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS: "${BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS:-3600}"
+    expose:
+      - "8080"

@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import phase9_release_sanity_gate as mod  # noqa: E402
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    plan = tmp_path / "plan"
+    artifacts = plan / "artifacts"
+    artifacts.mkdir(parents=True)
+    env = tmp_path / "phase9.env"
+    env.write_text(
+        "\n".join(
+            [
+                "PHASE9_SUPABASE_URL=https://srv",
+                "PHASE9_TEST_EDITOR_USERNAME=test",
+                "PHASE9_TEST_EDITOR_PASSWORD=Secret1!",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    _write_json(
+        artifacts / "phase9_final_data_invariant_after_split_hash_repair_20260707T000000Z.json",
+        {"ready": True},
+    )
+    _write_json(
+        artifacts / "phase9_local_fixed_220_installed_hash_vs_nupkg_20260707T000000Z.json",
+        {
+            "installed_sha256": "ABC",
+            "nupkg_costflow_exe": [{"sha256": "ABC"}],
+        },
+    )
+    _write_json(
+        artifacts / "phase9_cutover_packet_20260707T000000Z.json",
+        {"packet_ready": False, "acceptance_ready": False},
+    )
+    (artifacts / "phase9_clean_vm_sandbox_hyperv_skip_decision_20260708T000000+0800.md").write_text(
+        "waiver",
+        encoding="utf-8",
+    )
+    (
+        artifacts / "phase9_local_fixed_220_admin_mfa_bind_prompt_redacted_20260707T000000Z.png"
+    ).write_bytes(b"png")
+    (
+        artifacts / "phase9_local_fixed_220_admin_after_mfa_bind_redacted_20260707T000000Z.png"
+    ).write_bytes(b"png")
+
+    responses = {
+        ("POST", "https://srv/admin-api/account-requests"): mod.HttpResult(404),
+        ("GET", "https://srv/business-api/docs"): mod.HttpResult(404),
+        ("GET", "https://srv/business-api/openapi.json"): mod.HttpResult(404),
+        ("GET", "https://srv/admin-api/docs"): mod.HttpResult(404),
+        ("GET", "https://srv/admin-api/openapi.json"): mod.HttpResult(404),
+        ("GET", "https://srv/business-api/version"): mod.HttpResult(426),
+        ("GET", "https://srv/admin-api/admin/users"): [
+            mod.HttpResult(401),
+            mod.HttpResult(403),
+        ],
+        ("POST", "https://srv/business-api/auth/login"): mod.HttpResult(
+            200,
+            '{"access_token":"editor-token"}',
+        ),
+    }
+
+    def fake_request(method: str, url: str, **kwargs):
+        value = responses[(method, url)]
+        if isinstance(value, list):
+            return value.pop(0)
+        return value
+
+    monkeypatch.setattr(mod, "_request", fake_request)
+
+    report = mod.build_gate_report(plan_dir=plan, env_path=env, ssl_context=None)
+
+    assert report.ready is True
+    by_id = {check.id: check for check in report.checks}
+    assert by_id[1].status == "pass"
+    assert by_id[2].status == "pass"
+    assert by_id[5].status == "pass"
+    assert by_id[8].status == "pass"
+    assert by_id[12].status == "waiver"
+
+
+def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir(parents=True)
+    _write_json(artifacts / "phase9_cutover_packet_20260707T000000Z.json", {"packet_ready": True})
+    (artifacts / "phase9_clean_vm_sandbox_hyperv_skip_decision_20260708T000000+0800.md").write_text(
+        "waiver",
+        encoding="utf-8",
+    )
+
+    check = mod._check_waiver_not_counted_as_pass(artifacts)
+
+    assert check.status == "fail"
+    assert "count incomplete" in check.detail
