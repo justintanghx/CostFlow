@@ -32,6 +32,8 @@ import base64
 import json
 import os
 import time
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -64,6 +66,18 @@ COMMON_WEAK_PASSWORDS = {
     "costflow",
     "costflow123",
     "letmein123",
+}
+EDIT_SCOPE_ACTION = "edit_scope"
+IMPORT_PERMISSION_ACTIONS = {
+    "import_source_data",
+    "import_cost_code_dict",
+    "import_project_master",
+    "import_vendor_master",
+    "import_project_area",
+    "import_contract_scope",
+    "import_contract_ledger",
+    "import_worker_roster",
+    "import_budget",
 }
 
 
@@ -376,6 +390,12 @@ class ProfileBody(BaseModel):
     role: str = ""  # empty = leave role unchanged
 
 
+class PermissionProfileBody(BaseModel):
+    edit_scope_project_ids: list[str] = Field(default_factory=list)
+    edit_scope_project_types: list[str] = Field(default_factory=list)
+    import_denies: list[str] = Field(default_factory=list)
+
+
 @app.post("/admin/users/{user_id}/profile")
 async def update_profile(
     user_id: str, body: ProfileBody, caller: dict = Depends(require_sensitive_admin)
@@ -398,6 +418,152 @@ async def update_profile(
             raise HTTPException(403, "只有超级管理员可以设置管理员角色")
         attrs["app_metadata"] = {"role": role}
     return await _update_user(user_id, attrs)
+
+
+def _utc_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _clean_values(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for value in values or []:
+        clean = str(value or "").strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+    return out
+
+
+def _permission_rule_row(
+    *,
+    user_id: str,
+    action: str,
+    effect: str,
+    scope_type: str = "global",
+    scope_value: str = "",
+) -> dict[str, Any]:
+    now = _utc_iso()
+    return {
+        "id": str(uuid.uuid4()),
+        "org_id": "local",
+        "subject_type": "user",
+        "subject_id": str(user_id or "").strip(),
+        "scope_type": str(scope_type or "global").strip() or "global",
+        "scope_value": str(scope_value or "").strip(),
+        "action": str(action or "").strip(),
+        "effect": str(effect or "allow").strip() or "allow",
+        "created_at": now,
+        "updated_at": now,
+        "revision": 1,
+        "is_deleted": 0,
+        "deleted_at": None,
+    }
+
+
+async def _permission_rows_for_user(user_id: str) -> list[dict[str, Any]]:
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        rsp = await cli.get(
+            f"{REST}/cloud_permission_rules",
+            headers=_rest_headers(),
+            params={
+                "select": "id,action,effect,scope_type,scope_value,updated_at",
+                "org_id": "eq.local",
+                "subject_type": "eq.user",
+                "subject_id": f"eq.{user_id}",
+                "is_deleted": "eq.0",
+                "order": "action.asc,scope_type.asc,scope_value.asc",
+            },
+        )
+    if rsp.status_code != 200:
+        raise HTTPException(rsp.status_code, f"璇诲彇鏉冮檺瑙勫垯澶辫触: {rsp.text}")
+    rows = rsp.json()
+    return rows if isinstance(rows, list) else []
+
+
+@app.get("/admin/users/{user_id}/permission-rules")
+async def list_permission_rules(user_id: str, _: dict = Depends(require_admin)) -> dict[str, Any]:
+    return {"rules": await _permission_rows_for_user(user_id)}
+
+
+@app.post("/admin/users/{user_id}/permission-profile")
+async def replace_permission_profile(
+    user_id: str,
+    body: PermissionProfileBody,
+    _: dict = Depends(require_sensitive_admin),
+) -> dict[str, Any]:
+    user_id = str(user_id or "").strip()
+    if not user_id:
+        raise HTTPException(400, "user_id is required")
+    project_ids = _clean_values(body.edit_scope_project_ids)
+    project_types = _clean_values(body.edit_scope_project_types)
+    import_denies = _clean_values(body.import_denies)
+    unknown_imports = sorted(set(import_denies) - IMPORT_PERMISSION_ACTIONS)
+    if unknown_imports:
+        raise HTTPException(400, f"unknown import permission action: {', '.join(unknown_imports)}")
+
+    actions = sorted({EDIT_SCOPE_ACTION, *IMPORT_PERMISSION_ACTIONS})
+    now = _utc_iso()
+    async with httpx.AsyncClient(timeout=15.0) as cli:
+        deleted = await cli.patch(
+            f"{REST}/cloud_permission_rules",
+            headers=_rest_headers(prefer="return=minimal"),
+            params={
+                "org_id": "eq.local",
+                "subject_type": "eq.user",
+                "subject_id": f"eq.{user_id}",
+                "action": "in.(" + ",".join(actions) + ")",
+                "is_deleted": "eq.0",
+            },
+            json={"is_deleted": 1, "deleted_at": now, "updated_at": now},
+        )
+        if deleted.status_code not in (200, 204):
+            raise HTTPException(deleted.status_code, f"鏇存柊鏉冮檺瑙勫垯澶辫触: {deleted.text}")
+
+        rows: list[dict[str, Any]] = []
+        rows.extend(
+            _permission_rule_row(
+                user_id=user_id,
+                action=EDIT_SCOPE_ACTION,
+                effect="allow",
+                scope_type="project",
+                scope_value=project_id,
+            )
+            for project_id in project_ids
+        )
+        rows.extend(
+            _permission_rule_row(
+                user_id=user_id,
+                action=EDIT_SCOPE_ACTION,
+                effect="allow",
+                scope_type="project_type",
+                scope_value=project_type,
+            )
+            for project_type in project_types
+        )
+        rows.extend(
+            _permission_rule_row(user_id=user_id, action=action, effect="deny")
+            for action in import_denies
+        )
+        if rows:
+            inserted = await cli.post(
+                f"{REST}/cloud_permission_rules",
+                headers=_rest_headers(prefer="return=representation"),
+                json=rows,
+            )
+            if inserted.status_code not in (200, 201):
+                raise HTTPException(
+                    inserted.status_code,
+                    f"鍐欏叆鏉冮檺瑙勫垯澶辫触: {inserted.text}",
+                )
+            inserted_rows = inserted.json()
+        else:
+            inserted_rows = []
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "rules": inserted_rows if isinstance(inserted_rows, list) else rows,
+    }
 
 
 # --- account requests (注册申请: public submit + admin approve/reject) -------

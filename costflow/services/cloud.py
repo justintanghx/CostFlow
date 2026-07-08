@@ -31,6 +31,7 @@ import ssl
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import quote
 
 from ..db import Database
 
@@ -816,6 +817,32 @@ class CloudClient:
         """Enable / disable (ban) another user's login (admin only)."""
         return self._admin_request(
             "POST", f"/admin/users/{user_id}/active", {"active": bool(active)}
+        )
+
+    def admin_list_permission_rules(self, user_id: str) -> list[dict]:
+        """List active cloud permission rules for a user (admin only)."""
+        encoded = quote(str(user_id or "").strip(), safe="")
+        data = self._admin_request("GET", f"/admin/users/{encoded}/permission-rules")
+        return list(data.get("rules", []))
+
+    def admin_replace_permission_profile(
+        self,
+        user_id: str,
+        *,
+        edit_scope_project_ids: list[str] | None = None,
+        edit_scope_project_types: list[str] | None = None,
+        import_denies: list[str] | None = None,
+    ) -> dict:
+        """Replace a user's cloud edit-scope and import-deny profile (admin only)."""
+        encoded = quote(str(user_id or "").strip(), safe="")
+        return self._admin_request(
+            "POST",
+            f"/admin/users/{encoded}/permission-profile",
+            {
+                "edit_scope_project_ids": list(edit_scope_project_ids or []),
+                "edit_scope_project_types": list(edit_scope_project_types or []),
+                "import_denies": list(import_denies or []),
+            },
         )
 
     # ---- account requests (admin-managed only for Phase 9A) ----

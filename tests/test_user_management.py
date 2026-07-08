@@ -136,6 +136,46 @@ def test_admin_reset_and_role_and_active_paths(tmp_path, monkeypatch):
     db.close()
 
 
+def test_admin_permission_profile_paths(tmp_path, monkeypatch):
+    client, db = _client_with_token(tmp_path)
+
+    _patch_httpx(
+        monkeypatch,
+        _FakeResp(
+            200,
+            {
+                "rules": [
+                    {
+                        "action": "edit_scope",
+                        "effect": "allow",
+                        "scope_type": "project",
+                        "scope_value": "p1",
+                    }
+                ]
+            },
+        ),
+    )
+    rules = client.admin_list_permission_rules("u9")
+    assert rules[0]["scope_value"] == "p1"
+    assert _FakeHttpx.last["url"].endswith("/admin/users/u9/permission-rules")
+    assert _FakeHttpx.last["headers"]["Authorization"] == "Bearer tok-123"
+
+    _patch_httpx(monkeypatch, _FakeResp(200, {"ok": True}))
+    client.admin_replace_permission_profile(
+        "u9",
+        edit_scope_project_ids=["p1"],
+        edit_scope_project_types=["type-a"],
+        import_denies=["import_source_data"],
+    )
+    assert _FakeHttpx.last["url"].endswith("/admin/users/u9/permission-profile")
+    assert _FakeHttpx.last["json"] == {
+        "edit_scope_project_ids": ["p1"],
+        "edit_scope_project_types": ["type-a"],
+        "import_denies": ["import_source_data"],
+    }
+    db.close()
+
+
 def test_admin_request_refuses_when_offline(tmp_path):
     """No live session (offline 'remember me' launch) → clear, not a crash."""
     client, db = _client_with_token(tmp_path, token="")  # get_session() → None
@@ -177,6 +217,66 @@ def test_user_management_dialog_renders_rows(qapp, tmp_path):
         assert dlg.table.item(1, 0).text() == "bob"
     finally:
         dlg.close()
+
+
+def test_permission_customize_dialog_uses_cloud_admin_api(qapp, tmp_path):
+    from costflow.db import open_db
+    from costflow.views.user_management_dialog import PermissionCustomizeDialog
+
+    db = open_db(str(tmp_path / "t.db"))
+    db.execute(
+        "INSERT INTO cloud_project_master(project_id, project_name, org_id) VALUES(?,?,?)",
+        ("p1", "Project One", "local"),
+    )
+    db.execute(
+        "INSERT INTO cloud_project_profile(project_id, org_id, project_type) VALUES(?,?,?)",
+        ("p1", "local", "type-a"),
+    )
+
+    class _PermissionClient:
+        def __init__(self):
+            self.replaced = None
+
+        def admin_list_permission_rules(self, user_id):
+            assert user_id == "u9"
+            return [
+                {
+                    "action": "edit_scope",
+                    "effect": "allow",
+                    "scope_type": "project",
+                    "scope_value": "p1",
+                },
+                {
+                    "action": "import_source_data",
+                    "effect": "deny",
+                    "scope_type": "global",
+                    "scope_value": "",
+                },
+            ]
+
+        def admin_replace_permission_profile(self, user_id, **payload):
+            self.replaced = {"user_id": user_id, **payload}
+
+    permission_client = _PermissionClient()
+    dlg = PermissionCustomizeDialog(
+        "u9",
+        "tester",
+        db,
+        permission_client=permission_client,
+    )
+    try:
+        assert dlg.lst_projects.item(0).checkState().name == "Checked"
+        assert dlg._import_checks["import_source_data"].isChecked() is False
+        dlg._save()
+        assert permission_client.replaced == {
+            "user_id": "u9",
+            "edit_scope_project_ids": ["p1"],
+            "edit_scope_project_types": [],
+            "import_denies": ["import_source_data"],
+        }
+    finally:
+        dlg.close()
+        db.close()
 
 
 # --- account requests (注册申请) -------------------------------------------

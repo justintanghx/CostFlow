@@ -495,6 +495,38 @@ def test_release_sanity_gate_accepts_multi_machine_with_existing_evidence_refs(
     assert check.status == "pass"
 
 
+def test_release_sanity_gate_waives_multi_machine_when_exception_is_approved(
+    tmp_path: Path,
+) -> None:
+    _write_json(
+        tmp_path / "phase9_multi_machine_acceptance_20260708T000000Z.json",
+        {
+            "ready": False,
+            "two_real_machines": False,
+            "two_users": False,
+            "same_project_refresh_consistent": False,
+            "permission_denial_verified": False,
+            "cloud_diagnostics_visible": False,
+        },
+    )
+    _write_json(
+        tmp_path / "phase9_p1_12_multi_machine_acceptance_exception_20260708T010000Z.json",
+        {
+            "approved": True,
+            "scope": "clean VM/Sandbox and separate remote ordinary-user machine",
+            "first_principles_reason": "host real-machine evidence covers the release-risk boundary",
+            "risk": "environment-specific clean-machine issues may remain undiscovered",
+            "mitigation": "keep waiver in cutover packet and rerun on next available clean VM",
+            "owner": "CostFlow",
+        },
+    )
+
+    check = mod._check_multi_machine_acceptance(tmp_path)
+
+    assert check.status == "waiver"
+    assert "explicitly waived" in check.detail
+
+
 def test_release_sanity_gate_rejects_admin_workflow_booleans_without_evidence_refs(
     tmp_path: Path,
 ) -> None:

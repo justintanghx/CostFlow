@@ -442,7 +442,7 @@ class AccountRequestsDialog(QDialog):
 
 
 class PermissionCustomizeDialog(QDialog):
-    def __init__(self, user_id: str, username: str, db, parent=None):
+    def __init__(self, user_id: str, username: str, db, parent=None, *, permission_client=None):
         super().__init__(parent)
         from costflow.services.permissions import (
             PermissionService,
@@ -453,6 +453,7 @@ class PermissionCustomizeDialog(QDialog):
         self.user_id = user_id
         self._username = username
         self.svc = PermissionService(db)
+        self._permission_client = permission_client
         self._projects = distinct_projects(db)
         self._types = distinct_project_types(db)
         self._project_items: list[tuple[str, QListWidgetItem]] = []
@@ -530,7 +531,32 @@ class PermissionCustomizeDialog(QDialog):
         outer.addLayout(button_row)
 
     def _load(self) -> None:
-        scope = self.svc.list_edit_scope(self.user_id)
+        if self._permission_client is not None:
+            rules = [
+                dict(row)
+                for row in self._permission_client.admin_list_permission_rules(self.user_id)
+            ]
+            scope = {
+                "projects": sorted(
+                    str(row.get("scope_value") or "")
+                    for row in rules
+                    if row.get("action") == "edit_scope"
+                    and row.get("effect") == "allow"
+                    and row.get("scope_type") == "project"
+                    and row.get("scope_value")
+                ),
+                "types": sorted(
+                    str(row.get("scope_value") or "")
+                    for row in rules
+                    if row.get("action") == "edit_scope"
+                    and row.get("effect") == "allow"
+                    and row.get("scope_type") == "project_type"
+                    and row.get("scope_value")
+                ),
+            }
+        else:
+            rules = [dict(row) for row in self.svc.list_permission_rules(self.user_id)]
+            scope = self.svc.list_edit_scope(self.user_id)
         project_ids = set(scope["projects"])
         project_types = set(scope["types"])
         for pid, item in self._project_items:
@@ -543,8 +569,8 @@ class PermissionCustomizeDialog(QDialog):
             )
         rules = {
             row["action"]: row["effect"]
-            for row in self.svc.list_permission_rules(self.user_id)
-            if row["scope_type"] == "global"
+            for row in rules
+            if row.get("scope_type") == "global"
         }
         for action, chk in self._import_checks.items():
             chk.setChecked(rules.get(action) != "deny")
@@ -561,20 +587,30 @@ class PermissionCustomizeDialog(QDialog):
                 for project_type, item in self._type_items
                 if item.checkState() == Qt.CheckState.Checked
             ]
-            self.svc.set_edit_scope(
-                self.user_id,
-                project_ids=projects,
-                project_types=project_types,
-            )
-            for action, chk in self._import_checks.items():
-                if chk.isChecked():
-                    self.svc.clear_permission_rule(subject_id=self.user_id, action=action)
-                else:
-                    self.svc.set_permission_rule(
-                        subject_id=self.user_id,
-                        action=action,
-                        effect="deny",
-                    )
+            if self._permission_client is not None:
+                self._permission_client.admin_replace_permission_profile(
+                    self.user_id,
+                    edit_scope_project_ids=projects,
+                    edit_scope_project_types=project_types,
+                    import_denies=[
+                        action for action, chk in self._import_checks.items() if not chk.isChecked()
+                    ],
+                )
+            else:
+                self.svc.set_edit_scope(
+                    self.user_id,
+                    project_ids=projects,
+                    project_types=project_types,
+                )
+                for action, chk in self._import_checks.items():
+                    if chk.isChecked():
+                        self.svc.clear_permission_rule(subject_id=self.user_id, action=action)
+                    else:
+                        self.svc.set_permission_rule(
+                            subject_id=self.user_id,
+                            action=action,
+                            effect="deny",
+                        )
         except Exception as exc:
             QMessageBox.warning(
                 self,
@@ -792,6 +828,7 @@ class UserManagementDialog(QDialog):
             row.get("username") or row["user_id"],
             db,
             self,
+            permission_client=self._client,
         )
         dlg.exec()
 

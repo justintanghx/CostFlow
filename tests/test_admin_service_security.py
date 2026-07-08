@@ -106,6 +106,7 @@ def test_admin_service_sensitive_write_routes_require_recent_mfa() -> None:
         ("/admin/users/{user_id}/role", "POST"),
         ("/admin/users/{user_id}/active", "POST"),
         ("/admin/users/{user_id}/profile", "POST"),
+        ("/admin/users/{user_id}/permission-profile", "POST"),
         ("/account-requests/{req_id}/approve", "POST"),
         ("/account-requests/{req_id}/reject", "POST"),
         ("/sessions/{session_id}/force-offline", "POST"),

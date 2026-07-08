@@ -1394,48 +1394,38 @@ def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) 
 
 def _check_multi_machine_acceptance(artifact_dir: Path) -> GateCheck:
     path = _latest_file(artifact_dir, "phase9_multi_machine_acceptance_*.json")
+    incomplete_detail = ""
+    incomplete_observed = ""
     if path is not None:
         try:
             payload = _read_json(path)
         except (OSError, json.JSONDecodeError) as exc:
-            return _fail(
-                23,
-                "real_multi_machine_acceptance_ready",
-                f"multi-machine acceptance evidence is unreadable: {exc}",
-                evidence=str(path),
+            incomplete_detail = f"multi-machine acceptance evidence is unreadable: {exc}"
+            incomplete_observed = f"unreadable={path.name}"
+        else:
+            required = (
+                "two_real_machines",
+                "two_users",
+                "same_project_refresh_consistent",
+                "permission_denial_verified",
+                "cloud_diagnostics_visible",
             )
-        required = (
-            "two_real_machines",
-            "two_users",
-            "same_project_refresh_consistent",
-            "permission_denial_verified",
-            "cloud_diagnostics_visible",
-        )
-        missing = [key for key in required if payload.get(key) is not True]
-        missing_evidence = _missing_acceptance_evidence_refs(
-            payload, artifact_path=path, required=required
-        )
-        if payload.get("ready") is True and not missing and not missing_evidence:
-            return _pass(
-                23,
-                "real_multi_machine_acceptance_ready",
-                "real multi-machine acceptance evidence is ready",
-                evidence=str(path),
+            missing = [key for key in required if payload.get(key) is not True]
+            missing_evidence = _missing_acceptance_evidence_refs(
+                payload, artifact_path=path, required=required
             )
-        return _fail(
-            23,
-            "real_multi_machine_acceptance_ready",
-            "multi-machine acceptance evidence is incomplete",
-            evidence=str(path),
-            expected=(
-                "ready=true, all multi-machine checks true, and each check has "
-                "an existing evidence file reference"
-            ),
-            observed=(
+            if payload.get("ready") is True and not missing and not missing_evidence:
+                return _pass(
+                    23,
+                    "real_multi_machine_acceptance_ready",
+                    "real multi-machine acceptance evidence is ready",
+                    evidence=str(path),
+                )
+            incomplete_detail = "multi-machine acceptance evidence is incomplete"
+            incomplete_observed = (
                 f"ready={payload.get('ready')} missing={', '.join(missing)} "
                 f"missing_evidence={'; '.join(missing_evidence)}"
-            ),
-        )
+            )
     exception, reason = _latest_approved_exception(
         artifact_dir, "phase9_p1_12_multi_machine_acceptance_exception_*.json"
     )
@@ -1445,6 +1435,18 @@ def _check_multi_machine_acceptance(artifact_dir: Path) -> GateCheck:
             "real_multi_machine_acceptance_ready",
             "real multi-machine acceptance is explicitly waived for Phase 9A",
             evidence=str(exception),
+        )
+    if path is not None:
+        return _fail(
+            23,
+            "real_multi_machine_acceptance_ready",
+            incomplete_detail,
+            evidence=str(path),
+            expected=(
+                "ready=true, all multi-machine checks true, and each check has "
+                "an existing evidence file reference"
+            ),
+            observed=incomplete_observed,
         )
     return _fail(
         23,
