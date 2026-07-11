@@ -1,0 +1,225 @@
+"""Authorization-first file import service for the cloud API boundary."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tempfile
+import uuid
+from collections.abc import AsyncIterable, Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from io import BytesIO
+from typing import Any, BinaryIO
+
+from .file_imports import MAX_IMPORT_FILE_BYTES, PARSER_VERSION, ParsedImportFile, parse_import_path
+from .models import UserContext
+from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission
+
+IMPORT_ACTIONS = {
+    "contract_ledger": "import_contract_ledger",
+    "cost_code_dict": "import_cost_code_dict",
+    "off_process_cost": "import_off_process_cost",
+    "project_area": "import_project_area",
+    "project_budget": "import_budget",
+    "project_master": "import_project_master",
+    "vendor_master": "import_vendor_master",
+    "worker_roster": "import_worker_roster",
+}
+
+
+class ImportAuthorizationError(PermissionError):
+    """Raised before a request is allowed to consume any upload bytes."""
+
+
+class ImportConflictError(ValueError):
+    """Raised for duplicate keys with different content or stale base revisions."""
+
+
+@dataclass(frozen=True)
+class ImportRequest:
+    import_type: str
+    filename: str
+    org_id: str
+    project_ids: tuple[str, ...] = ()
+    actor_session_id: str = ""
+    idempotency_key: str = ""
+    base_revision: int = 0
+
+
+@dataclass
+class ImportRun:
+    run_id: str
+    user_id: str
+    request: ImportRequest
+    parser_version: str
+    status: str = "uploaded"
+    file_hash: str = ""
+    bytes_received: int = 0
+    result: dict[str, Any] | None = None
+    error: str = ""
+    created_at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class InMemoryImportRunStore:
+    """Local contract store; migration 020 provides the durable production schema."""
+
+    def __init__(self) -> None:
+        self.runs: dict[str, ImportRun] = {}
+        self._keys: dict[tuple[str, str, str, str], str] = {}
+
+    def start(self, *, user_id: str, request: ImportRequest, file_hash: str, byte_count: int) -> ImportRun:
+        key = (request.org_id, user_id, request.import_type, request.idempotency_key)
+        existing_id = self._keys.get(key)
+        if existing_id:
+            existing = self.runs[existing_id]
+            if existing.file_hash != file_hash:
+                raise ImportConflictError("idempotency key was already used for different file content")
+            return existing
+        run = ImportRun(
+            run_id=uuid.uuid4().hex,
+            user_id=user_id,
+            request=request,
+            parser_version=PARSER_VERSION,
+            file_hash=file_hash,
+            bytes_received=byte_count,
+            status="validating",
+        )
+        self.runs[run.run_id] = run
+        self._keys[key] = run.run_id
+        return run
+
+
+class SecureImportService:
+    def __init__(
+        self,
+        *,
+        repository: Any,
+        org_id: str,
+        run_store: InMemoryImportRunStore | None = None,
+        current_revision: Callable[[ImportRequest], Awaitable[int]] | None = None,
+        max_bytes: int = MAX_IMPORT_FILE_BYTES,
+    ) -> None:
+        self._repository = repository
+        self._org_id = str(org_id).strip()
+        self._runs = run_store or InMemoryImportRunStore()
+        self._current_revision = current_revision
+        self._max_bytes = int(max_bytes)
+
+    async def authorize(self, *, user: UserContext, request: ImportRequest) -> None:
+        if not str(user.user_id or "").strip() or not str(request.actor_session_id or "").strip():
+            raise ImportAuthorizationError("actor and actor_session_id are required before upload")
+        if not self._org_id or request.org_id != self._org_id:
+            raise ImportAuthorizationError("import org is not authorized")
+        if not request.import_type or not request.idempotency_key:
+            raise ImportAuthorizationError("import_type and idempotency_key are required before upload")
+        if request.project_ids and user.role not in {"admin", "super_admin"}:
+            if not set(request.project_ids).issubset(set(user.project_ids)):
+                raise ImportAuthorizationError("import project scope is not authorized")
+        action = IMPORT_ACTIONS.get(request.import_type, ACTION_IMPORT_SOURCE_DATA)
+        decision = await check_business_permission(
+            self._repository, user, action=action, project_ids=list(request.project_ids)
+        )
+        if not decision.allowed:
+            raise ImportAuthorizationError(decision.reason)
+        if self._current_revision is not None:
+            revision = await self._current_revision(request)
+            if request.base_revision != revision:
+                raise ImportConflictError(f"base_revision {request.base_revision} is stale; current revision is {revision}")
+
+    async def process(
+        self,
+        *,
+        user: UserContext,
+        request: ImportRequest,
+        stream: BinaryIO,
+        apply: Callable[[ParsedImportFile, ImportRun], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        await self.authorize(user=user, request=request)
+        with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
+            staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
+            file_hash, byte_count = _stage_and_hash(stream, staged, max_bytes=self._max_bytes)
+            run = self._runs.start(user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count)
+            if run.status == "succeeded" and run.result is not None:
+                return dict(run.result)
+            try:
+                parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
+                run.status = "awaiting_confirmation"
+                result = await apply(parsed, run)
+                run.status = "succeeded"
+                run.result = dict(result)
+                return dict(result)
+            except Exception as exc:
+                run.status = "failed"
+                run.error = str(exc)
+                raise
+
+    async def process_bytes(
+        self,
+        *,
+        user: UserContext,
+        request: ImportRequest,
+        data: bytes,
+        apply: Callable[[ParsedImportFile, ImportRun], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        return await self.process(user=user, request=request, stream=BytesIO(data), apply=apply)
+
+    async def process_async_stream(
+        self,
+        *,
+        user: UserContext,
+        request: ImportRequest,
+        stream: AsyncIterable[bytes],
+        apply: Callable[[ParsedImportFile, ImportRun], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        await self.authorize(user=user, request=request)
+        with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
+            staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
+            file_hash, byte_count = await _stage_async_and_hash(stream, staged, max_bytes=self._max_bytes)
+            run = self._runs.start(user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count)
+            if run.status == "succeeded" and run.result is not None:
+                return dict(run.result)
+            try:
+                parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
+                run.status = "awaiting_confirmation"
+                result = await apply(parsed, run)
+                run.status = "succeeded"
+                run.result = dict(result)
+                return dict(result)
+            except Exception as exc:
+                run.status = "failed"
+                run.error = str(exc)
+                raise
+
+
+def _stage_and_hash(stream: BinaryIO, path: str, *, max_bytes: int = MAX_IMPORT_FILE_BYTES) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    total = 0
+    with open(path, "wb") as target:
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("uploaded import file exceeds 50 MB")
+            digest.update(chunk)
+            target.write(chunk)
+    return digest.hexdigest(), total
+
+
+async def _stage_async_and_hash(
+    stream: AsyncIterable[bytes], path: str, *, max_bytes: int = MAX_IMPORT_FILE_BYTES
+) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    total = 0
+    with open(path, "wb") as target:
+        async for chunk in stream:
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("uploaded import file exceeds 50 MB")
+            digest.update(chunk)
+            target.write(chunk)
+    return digest.hexdigest(), total

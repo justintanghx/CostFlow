@@ -12,7 +12,8 @@ import os
 import re
 import tempfile
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
 
@@ -21,6 +22,7 @@ from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LA
 from .models import ImpactRule, QueuedJob, UserContext
 
 MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
+PARSER_VERSION = "2026-07-11.1"
 ORG_ID = "local"
 
 SOURCE_IMPORT_TYPES = {
@@ -48,11 +50,11 @@ class ParsedImportFile:
     source_kind: str = ""
     source_key: str = ""
     source_detail: str = ""
-    source_columns: list[str] = field(default_factory=list)
-    matched_columns: dict[str, str] = field(default_factory=dict)
-    rows: list[dict[str, Any]] = field(default_factory=list)
+    source_columns: list[str] = dataclass_field(default_factory=list)
+    matched_columns: dict[str, str] = dataclass_field(default_factory=dict)
+    rows: list[dict[str, Any]] = dataclass_field(default_factory=list)
     rows_skipped: int = 0
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[str] = dataclass_field(default_factory=list)
 
 
 def parse_import_file(
@@ -68,11 +70,18 @@ def parse_import_file(
     with tempfile.TemporaryDirectory(prefix="costflow_import_") as tmp_dir:
         upload_path = os.path.join(tmp_dir, f"upload{suffix}")
         _write_upload(stream, upload_path, max_bytes=max_bytes)
-        if clean_type in SOURCE_IMPORT_TYPES:
-            return _parse_source_import(clean_type, safe_name, upload_path)
-        if clean_type not in BUSINESS_IMPORT_ENTITY_TYPES:
-            raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
-        return _parse_business_import(clean_type, safe_name, upload_path)
+        return parse_import_path(import_type=clean_type, filename=safe_name, upload_path=upload_path)
+
+
+def parse_import_path(*, import_type: str, filename: str, upload_path: str) -> ParsedImportFile:
+    """Parse an already-authorized, staged upload without rereading its source stream."""
+    clean_type = str(import_type or "").strip()
+    safe_name = os.path.basename(str(filename or "upload.bin").strip()) or "upload.bin"
+    if clean_type in SOURCE_IMPORT_TYPES:
+        return _parse_source_import(clean_type, safe_name, upload_path)
+    if clean_type not in BUSINESS_IMPORT_ENTITY_TYPES:
+        raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
+    return _parse_business_import(clean_type, safe_name, upload_path)
 
 
 def _write_upload(stream: BinaryIO, upload_path: str, *, max_bytes: int) -> None:
