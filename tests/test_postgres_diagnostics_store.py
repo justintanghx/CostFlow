@@ -4,6 +4,7 @@ import asyncio
 from datetime import UTC, datetime
 
 from business_api.diagnostics_events import sanitize_event
+from business_api.diagnostics_retention_scheduler import RetentionRunResult
 from business_api.postgres_diagnostics_store import (
     DiagnosticsRetentionWorker,
     PostgresDiagnosticsEventStore,
@@ -50,3 +51,158 @@ async def _retention():
 
 async def _conn(c):
     return Conn(c)
+
+
+class LockedCursor:
+    def __init__(self, *, ready=True, acquired=True, deleted=3):
+        self.ready = ready
+        self.acquired = acquired
+        self.deleted = deleted
+        self.calls = []
+        self.last_sql = ""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def execute(self, sql, params):
+        self.last_sql = sql
+        self.calls.append((sql, params))
+
+    async def fetchone(self):
+        lowered = self.last_sql.lower()
+        if "to_regclass" in lowered:
+            return {"ready": self.ready}
+        if "pg_try_advisory_lock" in lowered:
+            return {"acquired": self.acquired}
+        if "pg_advisory_unlock" in lowered:
+            return {"released": True}
+        return {"deleted": self.deleted}
+
+
+def test_locked_retention_checks_migration_takes_one_lock_and_calls_prune_once():
+    asyncio.run(_locked_retention_apply())
+
+
+async def _locked_retention_apply():
+    cursor = LockedCursor(deleted=4)
+    worker = DiagnosticsRetentionWorker(lambda: _conn(cursor))
+    now = datetime(2026, 7, 11, tzinfo=UTC)
+
+    result = await worker.run_locked(
+        now=now,
+        dry_run=False,
+        retention_days=180,
+        advisory_lock_key=1234,
+        statement_timeout_ms=55_000,
+    )
+
+    assert result.status == "succeeded"
+    assert result.deleted == 4
+    sql = [call[0].lower() for call in cursor.calls]
+    assert sum("pg_try_advisory_lock" in item for item in sql) == 1
+    assert sum("select public.prune_business_diagnostics_events" in item for item in sql) == 1
+    assert sum("pg_advisory_unlock" in item for item in sql) == 1
+    assert sum("set_config" in item and "statement_timeout" in item for item in sql) == 1
+    prune_call = next(
+        call
+        for call in cursor.calls
+        if "select public.prune_business_diagnostics_events" in call[0]
+    )
+    assert prune_call[1] == (now,)
+
+
+def test_locked_retention_concurrent_skip_never_calls_prune():
+    asyncio.run(_locked_retention_concurrent_skip())
+
+
+async def _locked_retention_concurrent_skip():
+    cursor = LockedCursor(acquired=False)
+    worker = DiagnosticsRetentionWorker(lambda: _conn(cursor))
+
+    result = await worker.run_locked(
+        now=datetime(2026, 7, 11, tzinfo=UTC),
+        dry_run=False,
+        retention_days=180,
+        advisory_lock_key=1234,
+        statement_timeout_ms=55_000,
+    )
+
+    assert result.status == "concurrent_skip"
+    assert not any(
+        "select public.prune_business_diagnostics_events" in call[0]
+        for call in cursor.calls
+    )
+
+
+def test_locked_retention_dry_run_uses_strict_180_day_boundary_without_delete():
+    asyncio.run(_locked_retention_dry_run_boundary())
+
+
+async def _locked_retention_dry_run_boundary():
+    cursor = LockedCursor(deleted=2)
+    worker = DiagnosticsRetentionWorker(lambda: _conn(cursor))
+
+    result = await worker.run_locked(
+        now=datetime(2026, 7, 11, tzinfo=UTC),
+        dry_run=True,
+        retention_days=180,
+        advisory_lock_key=1234,
+        statement_timeout_ms=55_000,
+    )
+
+    assert result.status == "succeeded"
+    count_sql = next(call[0].lower() for call in cursor.calls if "count(*)" in call[0].lower())
+    assert "created_at < %s - interval '180 days'" in count_sql
+    assert "prune_business_diagnostics_events" not in count_sql
+
+
+def test_locked_retention_fails_closed_when_migration_021_is_not_ready():
+    asyncio.run(_locked_retention_migration_not_ready())
+
+
+async def _locked_retention_migration_not_ready():
+    cursor = LockedCursor(ready=False)
+    worker = DiagnosticsRetentionWorker(lambda: _conn(cursor))
+
+    result = await worker.run_locked(
+        now=datetime(2026, 7, 11, tzinfo=UTC),
+        dry_run=False,
+        retention_days=180,
+        advisory_lock_key=1234,
+        statement_timeout_ms=55_000,
+    )
+
+    assert result.status == "migration_not_ready"
+    assert not any("pg_try_advisory_lock" in call[0] for call in cursor.calls)
+
+
+def test_scheduler_result_audit_uses_fixed_sanitized_fields():
+    asyncio.run(_scheduler_result_audit())
+
+
+async def _scheduler_result_audit():
+    cursor = Cursor()
+    worker = DiagnosticsRetentionWorker(lambda: _conn(cursor))
+    now = datetime(2026, 7, 11, tzinfo=UTC)
+    result = RetentionRunResult(
+        status="failed",
+        deleted=0,
+        retention_days=180,
+        dry_run=False,
+        started_at=now,
+        finished_at=now,
+        next_run_at=now,
+        error_code="retention_execution_failed",
+    )
+
+    await worker.record_scheduler_result(result)
+
+    insert_call = cursor.calls[-1]
+    assert "insert into business_diagnostics_events" in insert_call[0]
+    rendered = str(insert_call[1]).lower()
+    assert "retention_execution_failed" in rendered
+    assert "password" not in rendered
+    assert "postgresql://" not in rendered
