@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 
 import pytest
@@ -10,6 +11,7 @@ from costflow.services.business_api_client import (
     BusinessApiClient,
     BusinessApiClientVersionError,
     BusinessApiUnavailable,
+    _decode_http_body,
     build_business_api_client,
 )
 
@@ -314,6 +316,40 @@ def test_business_api_client_reads_source_transactions_with_page_scope() -> None
         "/read-models/source-transactions?source_keys=speed_lark&limit=100&offset=200"
     )
     assert seen["headers"]["X-CostFlow-Actor-Session-Id"]
+
+
+def test_business_api_client_supports_cursor_and_conditional_gzip_read_models() -> None:
+    seen = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.append((method, url, dict(headers)))
+        if headers.get("If-None-Match"):
+            return 304, "", {"ETag": "etag-current"}
+        return 200, json.dumps({"snapshot_version": "projects:1", "payload": []}), {"ETag": "etag-1"}
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    client.read_source_transactions(cursor="next-page")
+    fresh = client.read_model_conditional("/read-models/projects")
+    not_modified = client.read_model_conditional("/read-models/projects", etag=fresh.etag)
+
+    assert "cursor=next-page" in seen[0][1]
+    assert seen[1][2]["Accept-Encoding"] == "gzip"
+    assert fresh.envelope == {"snapshot_version": "projects:1", "payload": []}
+    assert fresh.etag == "etag-1"
+    assert not_modified.not_modified is True
+    assert not_modified.status == 304
+    assert seen[2][2]["If-None-Match"] == "etag-1"
+
+
+def test_business_api_client_decodes_gzip_response_payload() -> None:
+    compressed = gzip.compress(b'{"payload":{"rows":[]}}')
+
+    assert _decode_http_body(compressed, {"content-encoding": "gzip"}) == '{"payload":{"rows":[]}}'
 
 
 def test_business_api_client_posts_mutations() -> None:
