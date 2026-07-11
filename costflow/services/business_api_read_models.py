@@ -7,8 +7,6 @@ the API read-model mode off; API failures never opt into that override.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -33,6 +31,7 @@ from costflow.services.project_views import (
 )
 
 from .business_api_client import BusinessApiError, build_business_api_client_from_cloud
+from .business_api_read_cache import BusinessApiReadCache, ReadCacheKey
 
 if TYPE_CHECKING:
     from .cloud import CloudClient
@@ -40,7 +39,6 @@ if TYPE_CHECKING:
 
 SETTING_BUSINESS_API_READ_MODELS = "cloud.business_api_read_models"
 SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK = "cloud.business_api_allow_local_fallback"
-SETTING_READ_MODEL_CACHE_PREFIX = "business_api.read_model_cache."
 ENV_BUSINESS_API_READ_MODELS = "COSTFLOW_BUSINESS_API_READ_MODELS"
 ENV_BUSINESS_API_ALLOW_LOCAL_FALLBACK = "COSTFLOW_BUSINESS_API_ALLOW_LOCAL_FALLBACK"
 API_UNAVAILABLE_SOURCE = "api_unavailable"
@@ -51,6 +49,7 @@ MASTER_DATA_AFFECTED_READ_MODELS = (
     "cost_summary",
     "permissions_self",
 )
+_READ_CACHES: dict[str, BusinessApiReadCache] = {}
 
 
 @dataclass(frozen=True)
@@ -90,6 +89,36 @@ class SourceTransactionsReadResult:
     snapshot_version: str = ""
 
 
+def read_model_cache_for_desktop(db) -> BusinessApiReadCache:
+    """Return the isolated encrypted cache backing desktop read models."""
+    return _read_cache_for(db)
+
+
+def source_transactions_cache_key_for_desktop(
+    cloud: CloudClient | None,
+    *,
+    source_keys: tuple[str, ...] = (),
+    page_size: int = 500,
+    cursor: str = "",
+) -> ReadCacheKey:
+    return _read_cache_key(
+        "source_transactions",
+        scope=_source_transactions_scope(
+            source_keys=source_keys,
+            page_size=page_size,
+            cursor=cursor,
+        ),
+        account_id=_cloud_account_id(cloud),
+        org_id="local",
+    )
+
+
+def source_transactions_result_from_envelope(
+    envelope: dict[str, Any], *, source: str
+) -> SourceTransactionsReadResult | None:
+    return _source_transactions_from_envelope(envelope, source=source)
+
+
 def business_api_read_models_enabled(db) -> bool:
     raw = str(os.environ.get(ENV_BUSINESS_API_READ_MODELS, "") or "").strip()
     if raw:
@@ -120,11 +149,16 @@ def cache_read_model_envelope(
     envelope: dict[str, Any],
     *,
     scope: dict[str, Any] | None = None,
+    account_id: str = "local",
+    org_id: str = "local",
 ) -> None:
-    SettingsDAO(db).set(
-        _cache_key(read_model, scope=scope or _scope_from_envelope(envelope)),
-        json.dumps(dict(envelope or {}), ensure_ascii=False, sort_keys=True),
+    key = _read_cache_key(
+        read_model,
+        scope=scope or _scope_from_envelope(envelope),
+        account_id=account_id,
+        org_id=org_id,
     )
+    _read_cache_for(db).put(key, dict(envelope or {}))
 
 
 def load_cached_read_model_envelope(
@@ -132,18 +166,16 @@ def load_cached_read_model_envelope(
     read_model: str,
     *,
     scope: dict[str, Any] | None = None,
+    account_id: str = "local",
+    org_id: str = "local",
 ) -> dict[str, Any] | None:
     try:
-        raw = str(SettingsDAO(db).get(_cache_key(read_model, scope=scope), "") or "").strip()
+        entry = _read_cache_for(db).get(
+            _read_cache_key(read_model, scope=scope, account_id=account_id, org_id=org_id)
+        )
     except Exception:
         return None
-    if not raw:
-        return None
-    try:
-        payload = json.loads(raw)
-    except Exception:
-        return None
-    return payload if isinstance(payload, dict) else None
+    return dict(entry.envelope) if entry is not None else None
 
 
 def invalidate_read_model_cache(
@@ -151,26 +183,20 @@ def invalidate_read_model_cache(
     read_model: str,
     *,
     scope: dict[str, Any] | None = None,
+    account_id: str = "local",
+    org_id: str = "local",
 ) -> None:
-    key_prefix = f"{SETTING_READ_MODEL_CACHE_PREFIX}{str(read_model or '').strip()}"
-    normalized_scope = _normalize_scope(scope)
-    if normalized_scope:
-        db.execute(
-            "DELETE FROM settings WHERE key=?",
-            (_cache_key(read_model, scope=normalized_scope),),
+    cache = _read_cache_for(db)
+    if scope:
+        cache.clear(
+            _read_cache_key(read_model, scope=scope, account_id=account_id, org_id=org_id)
         )
         return
-    db.execute(
-        "DELETE FROM settings WHERE key=? OR key LIKE ?",
-        (key_prefix, f"{key_prefix}.%"),
-    )
+    cache.clear_all()
 
 
 def invalidate_all_read_model_caches(db) -> None:
-    db.execute(
-        "DELETE FROM settings WHERE key LIKE ?",
-        (f"{SETTING_READ_MODEL_CACHE_PREFIX}%",),
-    )
+    _read_cache_for(db).clear_all()
 
 
 def invalidate_read_model_caches_for_refresh_hint(
@@ -198,6 +224,7 @@ def load_master_indexes_for_desktop(
     fallback_projects: ProjectIndex | None = None,
     fallback_vendors: VendorIndex | None = None,
 ) -> MasterIndexReadResult:
+    account_id = _cloud_account_id(cloud)
     if not business_api_read_models_enabled(db):
         return MasterIndexReadResult(
             projects=_fallback_projects(db, fallback_projects),
@@ -210,8 +237,8 @@ def load_master_indexes_for_desktop(
         if client.is_available():
             project_envelope = client.read_projects()
             vendor_envelope = client.read_vendors()
-            cache_read_model_envelope(db, "projects", project_envelope)
-            cache_read_model_envelope(db, "vendors", vendor_envelope)
+            cache_read_model_envelope(db, "projects", project_envelope, account_id=account_id)
+            cache_read_model_envelope(db, "vendors", vendor_envelope, account_id=account_id)
             return MasterIndexReadResult(
                 projects=_projects_from_envelope(project_envelope),
                 vendors=_vendors_from_envelope(vendor_envelope),
@@ -226,8 +253,8 @@ def load_master_indexes_for_desktop(
     except Exception as exc:
         print(f"business api master-index unexpected warning: {exc}")
 
-    project_envelope = load_cached_read_model_envelope(db, "projects")
-    vendor_envelope = load_cached_read_model_envelope(db, "vendors")
+    project_envelope = load_cached_read_model_envelope(db, "projects", account_id=account_id)
+    vendor_envelope = load_cached_read_model_envelope(db, "vendors", account_id=account_id)
     if project_envelope and vendor_envelope:
         return MasterIndexReadResult(
             projects=_projects_from_envelope(project_envelope),
@@ -258,6 +285,7 @@ def load_project_info_view_for_desktop(
     *,
     fallback_view: PresentedView | None = None,
 ) -> ReadModelViewResult:
+    account_id = _cloud_account_id(cloud)
     enabled = business_api_read_models_enabled(db)
     local_fallback_allowed = business_api_local_fallback_allowed(db)
     local_view = None
@@ -270,7 +298,7 @@ def load_project_info_view_for_desktop(
         client = build_business_api_client_from_cloud(db, cloud)
         if client.is_available():
             envelope = client.read_project_info()
-            cache_read_model_envelope(db, "project_info", envelope)
+            cache_read_model_envelope(db, "project_info", envelope, account_id=account_id)
             return ReadModelViewResult(
                 view=_presented_view_from_envelope(envelope),
                 source="api_live",
@@ -281,7 +309,7 @@ def load_project_info_view_for_desktop(
     except Exception as exc:
         print(f"business api project-info unexpected warning: {exc}")
 
-    cached = load_cached_read_model_envelope(db, "project_info")
+    cached = load_cached_read_model_envelope(db, "project_info", account_id=account_id)
     if cached:
         return ReadModelViewResult(
             view=_presented_view_from_envelope(cached),
@@ -309,6 +337,7 @@ def load_cost_summary_view_for_desktop(
     filters = filters or CostSummaryFilter.empty()
     enabled = business_api_read_models_enabled(db)
     local_fallback_allowed = business_api_local_fallback_allowed(db)
+    account_id = _cloud_account_id(cloud)
     local_view = fallback_view
     if local_view is None and not cached_only and (not enabled or local_fallback_allowed):
         local_view = CostSummaryPresenter(db).build_view(
@@ -342,7 +371,9 @@ def load_cost_summary_view_for_desktop(
                 include_unconfirmed=include_unconfirmed,
                 cached_only=cached_only,
             )
-            cache_read_model_envelope(db, "cost_summary", envelope, scope=scope)
+            cache_read_model_envelope(
+                db, "cost_summary", envelope, scope=scope, account_id=account_id
+            )
             view = _presented_view_from_envelope(envelope)
             if view is None and cached_only:
                 return ReadModelViewResult(
@@ -360,7 +391,9 @@ def load_cost_summary_view_for_desktop(
     except Exception as exc:
         print(f"business api cost-summary unexpected warning: {exc}")
 
-    cached = load_cached_read_model_envelope(db, "cost_summary", scope=scope)
+    cached = load_cached_read_model_envelope(
+        db, "cost_summary", scope=scope, account_id=account_id
+    )
     if cached:
         view = _presented_view_from_envelope(cached)
         if view is not None:
@@ -392,6 +425,7 @@ def load_edit_business_permission_for_desktop(
 ) -> EditBusinessPermissionResult:
     enabled = business_api_read_models_enabled(db)
     local_fallback_allowed = business_api_local_fallback_allowed(db)
+    account_id = _cloud_account_id(cloud)
     if not enabled:
         fallback = _local_edit_business_permission(
             db,
@@ -405,7 +439,9 @@ def load_edit_business_permission_for_desktop(
         client = build_business_api_client_from_cloud(db, cloud)
         if client.is_available():
             envelope = client.read_self_permissions(project_uid=project_uid)
-            cache_read_model_envelope(db, "permissions_self", envelope, scope=scope)
+            cache_read_model_envelope(
+                db, "permissions_self", envelope, scope=scope, account_id=account_id
+            )
             parsed = _edit_business_permission_from_envelope(
                 envelope,
                 source="api_live",
@@ -417,7 +453,9 @@ def load_edit_business_permission_for_desktop(
     except Exception as exc:
         print(f"business api permission unexpected warning: {exc}")
 
-    cached = load_cached_read_model_envelope(db, "permissions_self", scope=scope)
+    cached = load_cached_read_model_envelope(
+        db, "permissions_self", scope=scope, account_id=account_id
+    )
     if cached:
         parsed = _edit_business_permission_from_envelope(
             cached,
@@ -445,6 +483,7 @@ def load_off_process_costs_for_desktop(
 ) -> OffProcessCostReadResult:
     enabled = business_api_read_models_enabled(db)
     local_fallback_allowed = business_api_local_fallback_allowed(db)
+    account_id = _cloud_account_id(cloud)
     if not enabled:
         local_fallback = _local_off_process_costs(db)
         return OffProcessCostReadResult(
@@ -456,7 +495,7 @@ def load_off_process_costs_for_desktop(
         client = build_business_api_client_from_cloud(db, cloud)
         if client.is_available():
             envelope = client.read_off_process_costs()
-            cache_read_model_envelope(db, "off_process_costs", envelope)
+            cache_read_model_envelope(db, "off_process_costs", envelope, account_id=account_id)
             parsed = _off_process_costs_from_envelope(
                 envelope,
                 source="api_live",
@@ -468,7 +507,7 @@ def load_off_process_costs_for_desktop(
     except Exception as exc:
         print(f"business api off-process unexpected warning: {exc}")
 
-    cached = load_cached_read_model_envelope(db, "off_process_costs")
+    cached = load_cached_read_model_envelope(db, "off_process_costs", account_id=account_id)
     if cached:
         parsed = _off_process_costs_from_envelope(
             cached,
@@ -503,7 +542,9 @@ def load_source_transactions_for_desktop(
             source=API_UNAVAILABLE_SOURCE,
         )
 
-    scope = _source_transactions_scope(source_keys=source_keys)
+    account_id = _cloud_account_id(cloud)
+
+    scope = _source_transactions_scope(source_keys=source_keys, page_size=page_size)
     try:
         client = build_business_api_client_from_cloud(db, cloud)
         if client.is_available():
@@ -531,7 +572,9 @@ def load_source_transactions_for_desktop(
                 rows=rows,
                 scope=scope,
             )
-            cache_read_model_envelope(db, "source_transactions", combined, scope=scope)
+            cache_read_model_envelope(
+                db, "source_transactions", combined, scope=scope, account_id=account_id
+            )
             return SourceTransactionsReadResult(
                 records=_records_from_source_transaction_rows(rows),
                 source="api_live",
@@ -542,7 +585,9 @@ def load_source_transactions_for_desktop(
     except Exception as exc:
         print(f"business api source-transactions unexpected warning: {exc}")
 
-    cached = load_cached_read_model_envelope(db, "source_transactions", scope=scope)
+    cached = load_cached_read_model_envelope(
+        db, "source_transactions", scope=scope, account_id=account_id
+    )
     if cached:
         parsed = _source_transactions_from_envelope(cached, source="api_cache")
         if parsed is not None:
@@ -567,16 +612,40 @@ def _local_off_process_costs(db) -> list[dict[str, Any]]:
     return OffProcessCostDAO(db).list("local")
 
 
-def _cache_key(read_model: str, *, scope: dict[str, Any] | None = None) -> str:
-    read_model = str(read_model or "").strip()
-    normalized_scope = _normalize_scope(scope)
-    if not normalized_scope:
-        return f"{SETTING_READ_MODEL_CACHE_PREFIX}{read_model}"
-    canonical = json.dumps(
-        normalized_scope, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+def _read_cache_for(db) -> BusinessApiReadCache:
+    """Use a sidecar database so read payloads never enter the business DB."""
+    db_path = str(getattr(db, "path", "") or "")
+    cache_path = f"{db_path}.business_api_read_cache.sqlite" if db_path else None
+    key = cache_path or "default"
+    cache = _READ_CACHES.get(key)
+    if cache is None:
+        cache = BusinessApiReadCache(cache_path)
+        _READ_CACHES[key] = cache
+    return cache
+
+
+def _read_cache_key(
+    read_model: str,
+    *,
+    scope: dict[str, Any] | None,
+    account_id: str,
+    org_id: str,
+) -> ReadCacheKey:
+    return ReadCacheKey(
+        account_id=str(account_id or "local"),
+        org_id=str(org_id or "local"),
+        read_model=str(read_model or "").strip(),
+        scope=_normalize_scope(scope),
     )
-    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
-    return f"{SETTING_READ_MODEL_CACHE_PREFIX}{read_model}.{digest}"
+
+
+def _cloud_account_id(cloud: CloudClient | None) -> str:
+    if cloud is None:
+        return "local"
+    try:
+        return str(cloud.current_user_id() or "local")
+    except Exception:
+        return "local"
 
 
 def _projects_from_envelope(envelope: dict[str, Any]) -> ProjectIndex:
@@ -738,8 +807,17 @@ def _off_process_costs_from_envelope(
     )
 
 
-def _source_transactions_scope(*, source_keys: tuple[str, ...]) -> dict[str, Any]:
-    return {"source_keys": tuple(str(item or "").strip() for item in source_keys if str(item or "").strip())}
+def _source_transactions_scope(
+    *,
+    source_keys: tuple[str, ...],
+    page_size: int = 500,
+    cursor: str = "",
+) -> dict[str, Any]:
+    return {
+        "source_keys": tuple(str(item or "").strip() for item in source_keys if str(item or "").strip()),
+        "page_size": max(1, min(int(page_size or 500), 1000)),
+        "cursor": str(cursor or ""),
+    }
 
 
 def _source_transactions_envelope_from_pages(

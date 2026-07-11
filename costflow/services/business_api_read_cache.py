@@ -257,6 +257,14 @@ class BusinessApiReadCache:
             cursor = conn.execute("DELETE FROM read_cache WHERE account_key=?", (_digest(account_id),))
             return max(0, int(cursor.rowcount))
 
+    def clear(self, key: ReadCacheKey) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM read_cache WHERE cache_key=?", (key.digest,))
+
+    def clear_all(self) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM read_cache")
+
     def count(self) -> int:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT COUNT(*) AS n FROM read_cache").fetchone()

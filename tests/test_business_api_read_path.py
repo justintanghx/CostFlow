@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -7,6 +10,7 @@ import pytest
 from costflow.db import SettingsDAO, open_db
 from costflow.project_map import ProjectIndex, VendorIndex
 from costflow.services import business_api_read_models as read_models
+from costflow.services.business_api_client import BusinessApiUnavailable, ConditionalReadResult
 from costflow.services.project_views import CostSummaryFilter, PresentedRow, PresentedView
 from costflow.views.grid_columns import ViewMode
 
@@ -66,9 +70,34 @@ class _FakeClient:
             },
         }
 
+    def read_model_conditional(self, path, *, params=None, etag=""):
+        assert path == "/read-models/source-transactions"
+        if not self._available:
+            raise BusinessApiUnavailable("test API unavailable")
+        envelope = self.read_source_transactions(
+            **{key: value for key, value in (params or []) if key in {"limit", "offset"}}
+        )
+        return ConditionalReadResult(
+            envelope,
+            200,
+            str(envelope.get("etag") or "test-etag"),
+            False,
+        )
+
 
 def _open_test_db(tmp_path: Path):
     return open_db(str(tmp_path / "costflow-test.db"))
+
+
+def _wait_until(qapp, predicate, timeout: float = 2) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.005)
+    qapp.processEvents()
+    return bool(predicate())
 
 
 def test_invalidate_all_read_model_caches_clears_scoped_envelopes(tmp_path) -> None:
@@ -175,8 +204,9 @@ def test_load_master_indexes_for_desktop_prefers_live_api_and_caches(tmp_path, m
     }
     assert [project.display for project in result.projects.all] == ["P-001  Project Via API"]
     assert [vendor.display for vendor in result.vendors.all] == ["V-001  Vendor Via API"]
-    assert SettingsDAO(db).get("business_api.read_model_cache.projects")
-    assert SettingsDAO(db).get("business_api.read_model_cache.vendors")
+    assert read_models.load_cached_read_model_envelope(db, "projects") is not None
+    assert read_models.load_cached_read_model_envelope(db, "vendors") is not None
+    assert SettingsDAO(db).get("business_api.read_model_cache.projects") is None
 
 
 def test_load_master_indexes_for_desktop_uses_cached_api_envelopes(tmp_path, monkeypatch) -> None:
@@ -642,7 +672,7 @@ def test_load_source_transactions_for_desktop_uses_cached_api_without_local_fall
 ) -> None:
     db = _open_test_db(tmp_path)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
-    scope = {"source_keys": ("speed_lark",)}
+    scope = {"source_keys": ("speed_lark",), "page_size": 1, "cursor": ""}
     read_models.cache_read_model_envelope(
         db,
         "source_transactions",
@@ -692,7 +722,7 @@ def test_load_source_transactions_for_desktop_uses_cached_api_without_local_fall
 
 
 def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
-    main_window, monkeypatch
+    main_window, monkeypatch, qapp
 ) -> None:
     window = main_window
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
@@ -763,19 +793,21 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
 
     window.load_default_excel(startup=True)
 
+    assert _wait_until(qapp, lambda: bool(window._costflow_records))
+
     assert [record.record_key for record in window._costflow_records] == ["speed-live-1"]
     assert window.excel_path == "business-api://source-transactions"
     assert window.all_records[0]["record_key"] == "speed-live-1"
-    assert client.source_transaction_calls == [{"source_keys": (), "limit": 500, "offset": 0}]
+    assert client.source_transaction_calls == [{"limit": "500", "offset": "0"}]
 
 
 def test_load_default_excel_uses_validated_cache_without_local_source_authority(
-    main_window, monkeypatch
+    main_window, monkeypatch, qapp
 ) -> None:
     window = main_window
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     window._costflow_split_cache = None
-    scope = {"source_keys": ()}
+    scope = {"source_keys": (), "page_size": 500, "cursor": ""}
     read_models.cache_read_model_envelope(
         window._costflow_db,
         "source_transactions",
@@ -820,12 +852,160 @@ def test_load_default_excel_uses_validated_cache_without_local_source_authority(
 
     window.load_default_excel(startup=True)
 
+    assert _wait_until(qapp, lambda: bool(window._costflow_records))
+
     assert [record.record_key for record in window._costflow_records] == [
         "speed-cache-window-1"
     ]
     assert window._business_api_source_runtime_state == "api_cache"
-    assert window._business_api_source_read_only is True
+    assert window._business_api_source_read_only is False
     assert "cached source rows loaded" in window.lbl_excel_status.text()
+
+
+def test_workbook_renders_stale_cache_then_repaints_after_background_recovery(
+    main_window, monkeypatch, qapp
+) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window._costflow_split_cache = None
+    old_envelope = {
+        "read_model": "source_transactions",
+        "snapshot_version": "source:old",
+        "payload": {
+            "rows": [
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "stale-record",
+                    "flow_type": "Speed Request",
+                    "request_no": "STALE-1",
+                    "source_row": 1,
+                }
+            ]
+        },
+    }
+    cache = read_models.read_model_cache_for_desktop(window._costflow_db)
+    key = read_models.source_transactions_cache_key_for_desktop(window._costflow_cloud)
+    cache.put(key, old_envelope)
+    with sqlite3.connect(cache.path) as conn:
+        conn.execute("UPDATE read_cache SET validated_at=0")
+    started = threading.Event()
+    release = threading.Event()
+
+    class _SlowClient(_FakeClient):
+        def read_model_conditional(self, path, *, params=None, etag=""):
+            started.set()
+            release.wait(1)
+            return ConditionalReadResult(
+                {
+                    "read_model": "source_transactions",
+                    "snapshot_version": "source:new",
+                    "payload": {
+                        "rows": [
+                            {
+                                "source_key": "speed_lark",
+                                "record_key": "fresh-record",
+                                "flow_type": "Speed Request",
+                                "request_no": "FRESH-1",
+                                "source_row": 1,
+                            }
+                        ]
+                    },
+                },
+                200,
+                "fresh-etag",
+                False,
+            )
+
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _SlowClient(),
+    )
+    monkeypatch.setattr(
+        "costflow.db.FlowTransactionDAO.all_rows",
+        lambda self: (_ for _ in ()).throw(AssertionError("controller must not read local flow")),
+    )
+    heartbeat = []
+    from PyQt6.QtCore import QTimer
+
+    QTimer.singleShot(10, lambda: heartbeat.append(True))
+    window.load_default_excel(startup=True)
+
+    assert [record.record_key for record in window._costflow_records] == ["stale-record"]
+    assert window._business_api_source_runtime_state == "api_cache_stale"
+    assert window._business_api_source_read_only is True
+    assert all(
+        not row.editable_override for row in window._v2_dyn_grid.grid_model().rows()
+    )
+    assert _wait_until(qapp, started.is_set)
+    assert _wait_until(qapp, lambda: bool(heartbeat))
+    release.set()
+    assert _wait_until(
+        qapp,
+        lambda: [record.record_key for record in window._costflow_records] == ["fresh-record"],
+    )
+    assert window._business_api_source_runtime_state == "api_live"
+    assert window._business_api_source_read_only is False
+
+
+def test_workbook_discards_old_background_source_generation(main_window, monkeypatch, qapp) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window._costflow_split_cache = None
+    old_started = threading.Event()
+    release_old = threading.Event()
+
+    class _OldClient(_FakeClient):
+        def read_model_conditional(self, path, *, params=None, etag=""):
+            old_started.set()
+            release_old.wait(1)
+            return ConditionalReadResult(
+                {
+                    "payload": {
+                        "rows": [{"record_key": "old-record", "request_no": "OLD-1", "source_row": 1}]
+                    }
+                },
+                200,
+                "old-etag",
+                False,
+            )
+
+    class _NewClient(_FakeClient):
+        def read_model_conditional(self, path, *, params=None, etag=""):
+            return ConditionalReadResult(
+                {
+                    "payload": {
+                        "rows": [{"record_key": "new-record", "request_no": "NEW-1", "source_row": 1}]
+                    }
+                },
+                200,
+                "new-etag",
+                False,
+            )
+
+    clients = [_OldClient(), _NewClient()]
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: clients.pop(0) if clients else _FakeClient(),
+    )
+    old_key = read_models.source_transactions_cache_key_for_desktop(
+        window._costflow_cloud, source_keys=("old",)
+    )
+    new_key = read_models.source_transactions_cache_key_for_desktop(
+        window._costflow_cloud, source_keys=("new",)
+    )
+    window._start_business_api_source_refresh(old_key)
+    assert _wait_until(qapp, old_started.is_set)
+    window._start_business_api_source_refresh(new_key)
+    assert _wait_until(
+        qapp,
+        lambda: [record.record_key for record in window._costflow_records] == ["new-record"],
+    )
+    release_old.set()
+    assert _wait_until(qapp, lambda: not window._business_api_source_read_worker.isRunning())
+
+    assert [record.record_key for record in window._costflow_records] == ["new-record"]
 
 
 def test_load_default_excel_unavailable_is_observable_and_never_refreshes_local_source(
