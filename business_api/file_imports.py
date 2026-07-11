@@ -416,7 +416,7 @@ async def apply_business_file_import(
 ) -> dict[str, Any]:
     dsn = str(getattr(repository, "_dsn", "") or "").strip()
     if not dsn:
-        return _memory_file_import_response(parsed, impact, operation_id, diagnostics_id)
+        return _memory_file_import_response(repository, parsed, impact, operation_id, diagnostics_id)
 
     from psycopg import AsyncConnection
     from psycopg.rows import dict_row
@@ -516,23 +516,51 @@ async def apply_business_file_import(
 
 
 def _memory_file_import_response(
+    repository: Any,
     parsed: ParsedImportFile,
     impact: ImpactRule,
     operation_id: str,
     diagnostics_id: str,
 ) -> dict[str, Any]:
+    entity_key = f"file_import:{parsed.import_type}"
+    revisions = getattr(repository, "file_import_revisions", None)
+    if revisions is None:
+        revisions = {}
+        repository.file_import_revisions = revisions
+    revision = int(revisions.get(entity_key, 0)) + 1
+    revisions[entity_key] = revision
+    records = getattr(repository, "file_import_records", None)
+    if records is None:
+        records = {}
+        repository.file_import_records = records
+    records[entity_key] = [dict(row) for row in parsed.rows]
+    audit_id = uuid.uuid4().hex
+    audits = getattr(repository, "file_import_audits", None)
+    if audits is None:
+        audits = []
+        repository.file_import_audits = audits
+    audits.append(
+        {
+            "audit_id": audit_id,
+            "entity_key": entity_key,
+            "operation_id": operation_id,
+            "diagnostics_id": diagnostics_id,
+            "rows_imported": len(parsed.rows),
+        }
+    )
     return {
         "ok": True,
         "import_type": parsed.import_type,
         "entity_type": parsed.entity_type,
-        "revision": 1,
+        "revision": revision,
+        "audit_id": audit_id,
         "rows_imported": len(parsed.rows),
         "rows_skipped": parsed.rows_skipped,
         "operation_id": operation_id,
         "diagnostics_id": diagnostics_id,
         "impacted": impact.model_dump(),
         "queued_jobs": [],
-        "warnings": ["in_memory_repository_did_not_write_business_tables"],
+        "warnings": list(parsed.warnings),
     }
 
 
