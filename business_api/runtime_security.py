@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,10 @@ import yaml
 APP_PORTS = {8000, 5432}
 SAFE_RESTART = {"unless-stopped", "always", "on-failure"}
 SECRET_MARKERS = ("password=", "secret=", "token=", "apikey=", "api_key=", "postgresql://")
+SECRET_FLAGS = {"password", "secret", "token", "apikey", "api_key", "dsn"}
+VARIABLE_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+MEMORY_VALUE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([mMgG]?)")
+DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ns|us|ms|s|m|h)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -84,9 +90,31 @@ def _swap_findings(runtime: dict[str, Any]) -> list[Finding]:
     required = runtime.get("min_swap_mb")
     actual = runtime.get("host_swap_mb")
     if required is None or actual is None:
-        return [Finding("host_swap_missing", "runtime.host_swap_mb", "run host swap preflight and provide measured swap MB")]
-    if int(actual) < int(required):
-        return [Finding("host_swap_low", "runtime.host_swap_mb", "provision measured swap to configured minimum")]
+        return [
+            Finding(
+                "host_swap_missing",
+                "runtime.host_swap_mb",
+                "run host swap preflight and provide measured swap MB",
+            )
+        ]
+    required_mb = _finite_positive(required)
+    actual_mb = _finite_positive(actual)
+    if required_mb is None or actual_mb is None:
+        return [
+            Finding(
+                "host_swap_invalid",
+                "runtime.host_swap_mb",
+                "provide positive numeric min_swap_mb and measured host_swap_mb values",
+            )
+        ]
+    if actual_mb < required_mb:
+        return [
+            Finding(
+                "host_swap_low",
+                "runtime.host_swap_mb",
+                "provision measured swap to configured minimum",
+            )
+        ]
     return []
 
 
@@ -94,27 +122,125 @@ def _resource_findings(name: str, service: dict[str, Any]) -> list[Finding]:
     limits = (((service.get("deploy") or {}).get("resources") or {}).get("limits") or {})
     findings = []
     if _memory_mb(limits.get("memory")) <= 0:
-        findings.append(Finding("limit_memory", f"services.{name}.deploy.resources.limits.memory", "set positive bounded memory"))
-    if _positive(limits.get("cpus")) <= 0:
-        findings.append(Finding("limit_cpus", f"services.{name}.deploy.resources.limits.cpus", "set positive bounded cpus"))
-    if int(limits.get("pids") or 0) <= 0:
-        findings.append(Finding("limit_pids", f"services.{name}.deploy.resources.limits.pids", "set positive pids limit"))
+        findings.append(
+            Finding(
+                "limit_memory",
+                f"services.{name}.deploy.resources.limits.memory",
+                "set positive bounded memory with M or G units",
+            )
+        )
+    if _finite_positive(limits.get("cpus")) is None:
+        findings.append(
+            Finding(
+                "limit_cpus",
+                f"services.{name}.deploy.resources.limits.cpus",
+                "set positive finite bounded cpus",
+            )
+        )
+    if _positive_integer(limits.get("pids")) is None:
+        findings.append(
+            Finding(
+                "limit_pids",
+                f"services.{name}.deploy.resources.limits.pids",
+                "set positive integer pids limit",
+            )
+        )
     if service.get("restart") not in SAFE_RESTART:
         findings.append(Finding("restart_policy", f"services.{name}.restart", "use approved restart policy"))
-    health = service.get("healthcheck") or {}
-    if not health.get("test") or not health.get("timeout") or not health.get("retries") or not health.get("start_period"):
-        findings.append(Finding("healthcheck", f"services.{name}.healthcheck", "set command, timeout, retries, and start_period"))
+    if not _valid_healthcheck(service.get("healthcheck")):
+        findings.append(
+            Finding(
+                "healthcheck",
+                f"services.{name}.healthcheck",
+                "set an enabled command with positive interval, timeout, start_period, and retries",
+            )
+        )
     return findings
 
 
 def _secret_findings(name: str, service: dict[str, Any]) -> list[Finding]:
     findings = []
-    for field in ("environment", "labels", "command"):
-        value = service.get(field)
-        for index, text in enumerate(_texts(value)):
-            if any(marker in text.casefold() for marker in SECRET_MARKERS):
-                findings.append(Finding("compose_secret", f"services.{name}.{field}[{index}]", "move literal secret from compose structure to external secret store"))
+    environment = service.get("environment")
+    if isinstance(environment, dict):
+        for index, (key, value) in enumerate(environment.items()):
+            if _sensitive_environment_value(key, value):
+                findings.append(_secret_finding(name, "environment", index))
+    else:
+        for index, text in enumerate(_texts(environment)):
+            if _contains_literal_secret(text):
+                findings.append(_secret_finding(name, "environment", index))
+
+    for index, text in enumerate(_texts(service.get("labels"))):
+        if _contains_literal_secret(text):
+            findings.append(_secret_finding(name, "labels", index))
+
+    command = service.get("command")
+    tokens = _command_tokens(command)
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        normalized_flag = token.casefold().lstrip("-").replace("-", "_")
+        if normalized_flag in SECRET_FLAGS:
+            if index + 1 < len(tokens) and not _is_external_reference(tokens[index + 1]):
+                findings.append(_secret_finding(name, "command", index))
+            index += 2
+            continue
+        if _contains_literal_secret(token):
+            findings.append(_secret_finding(name, "command", index))
+        index += 1
     return findings
+
+
+def _secret_finding(name: str, field: str, index: int) -> Finding:
+    return Finding(
+        "compose_secret",
+        f"services.{name}.{field}[{index}]",
+        "move literal secret from compose structure to external secret store",
+    )
+
+
+def _sensitive_environment_value(key: Any, value: Any) -> bool:
+    normalized = str(key).casefold().replace("-", "_")
+    if normalized.endswith("_file") and _is_external_reference(value):
+        return False
+    key_is_sensitive = any(part in normalized for part in SECRET_FLAGS)
+    if key_is_sensitive:
+        return not _is_external_reference(value) and str(value or "") != ""
+    return _contains_literal_secret(f"{key}={value}")
+
+
+def _contains_literal_secret(value: Any) -> bool:
+    text = str(value or "").strip()
+    lowered = text.casefold()
+    for marker in SECRET_MARKERS:
+        position = lowered.find(marker)
+        if position < 0:
+            continue
+        candidate = text[position + len(marker) :].strip()
+        if marker == "postgresql://":
+            return not _is_external_reference(text)
+        return bool(candidate) and not _is_external_reference(candidate)
+    return False
+
+
+def _is_external_reference(value: Any) -> bool:
+    text = str(value or "").strip()
+    return bool(
+        VARIABLE_REFERENCE.fullmatch(text)
+        or text.startswith("/run/secrets/")
+        or text.startswith("file:/run/secrets/")
+    )
+
+
+def _command_tokens(value: Any) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value]
+    if isinstance(value, str):
+        try:
+            return shlex.split(value)
+        except ValueError:
+            return [value]
+    return []
 
 
 def _texts(value: Any) -> list[str]:
@@ -125,15 +251,76 @@ def _texts(value: Any) -> list[str]:
     return [str(value)] if value is not None else []
 
 
-def _positive(value: Any) -> float:
+def _finite_positive(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError):
-        return 0
+        return None
+    return parsed if math.isfinite(parsed) and parsed > 0 else None
+
+
+def _positive_integer(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return parsed if parsed > 0 else None
 
 
 def _memory_mb(value: Any) -> float:
-    match = re.fullmatch(r"([0-9.]+)\s*([mMgG]?)", str(value or ""))
+    match = MEMORY_VALUE.fullmatch(str(value or "").strip())
     if not match:
         return 0
-    return float(match.group(1)) * (1024 if match.group(2).casefold() == "g" else 1)
+    parsed = _finite_positive(match.group(1))
+    if parsed is None:
+        return 0
+    return parsed * (1024 if match.group(2).casefold() == "g" else 1)
+
+
+def _valid_healthcheck(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if "disable" in value and value.get("disable") is not False:
+        return False
+    test = value.get("test")
+    if isinstance(test, str):
+        valid_test = bool(test.strip()) and test.strip().casefold() != "none"
+    elif isinstance(test, (list, tuple)):
+        valid_test = (
+            len(test) >= 2
+            and str(test[0]).casefold() in {"cmd", "cmd-shell"}
+            and all(str(part).strip() for part in test[1:])
+        )
+    else:
+        valid_test = False
+    return bool(
+        valid_test
+        and _duration_seconds(value.get("interval")) > 0
+        and _duration_seconds(value.get("timeout")) > 0
+        and _duration_seconds(value.get("start_period")) > 0
+        and _positive_integer(value.get("retries")) is not None
+    )
+
+
+def _duration_seconds(value: Any) -> float:
+    text = str(value or "").strip()
+    if not text:
+        return 0
+    scales = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1, "m": 60, "h": 3600}
+    position = 0
+    total = 0.0
+    for match in DURATION_PART.finditer(text):
+        if match.start() != position:
+            return 0
+        amount = _finite_positive(match.group(1))
+        if amount is None:
+            return 0
+        total += amount * scales[match.group(2).casefold()]
+        position = match.end()
+    return total if position == len(text) and math.isfinite(total) else 0
