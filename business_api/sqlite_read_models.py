@@ -213,6 +213,19 @@ class SQLiteReadModelProvider:
             "flow projection requires migration 019 and the PostgreSQL read-model provider"
         )
 
+    def analysis_projection(
+        self,
+        *,
+        view_key: str,
+        project_ids: tuple[str, ...],
+        limit: int = 100,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        del view_key, project_ids, limit, cursor
+        raise ReadModelUnavailable(
+            "analysis projections require migrations 019/026 and the PostgreSQL provider"
+        )
+
     def _custom_columns(
         self, view_key: str, *, include_deleted: bool = False
     ) -> list[dict[str, Any]]:
