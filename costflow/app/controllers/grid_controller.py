@@ -3450,6 +3450,7 @@ class GridMixin:
             rows = rows0
         self._v2_base_grid_rows = list(rows)
         filtered = self._v2_apply_header_filters_to_rows(rows)
+        self._v2_apply_business_api_source_read_only(filtered)
         # 缓存锚值给「仅列状态变更」快速路径(_v2_apply_grid_column_state_only)复用——该路径不改
         # 数据/范围/筛选, 锚值不变; 否则它退回逐码求和致合计与状态栏漂移(owner 报「时对时错」根因)。
         mode_key0 = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
@@ -4209,6 +4210,17 @@ class GridMixin:
 
             traceback.print_exc()
             print(f"_v2_open_column_dialog error: {e}")
+
+    def _v2_apply_business_api_source_read_only(self, rows) -> None:
+        """Prevent edits while the rendered source snapshot is stale."""
+        if not getattr(self, "_business_api_source_read_only", False):
+            return
+        for row in rows:
+            row.editable_override.clear()
+            row.tooltips.setdefault(
+                "record_key",
+                "Business API source snapshot is stale; refresh validation is still running.",
+            )
 
     def _v2_apply_cost_summary_ui_permissions(self, rows) -> None:
         """Disable cost-summary edits in the PyQt grid when permissions deny them."""

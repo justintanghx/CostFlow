@@ -327,57 +327,129 @@ class WorkbookMixin:
         if db is None:
             return False
         try:
-            from costflow.cost_code import CostCodeIndex
-            from costflow.project_map import ProjectIndex, VendorIndex
             from costflow.services.business_api_read_models import (
-                API_UNAVAILABLE_SOURCE,
                 business_api_read_models_enabled,
-                load_source_transactions_for_desktop,
+                read_model_cache_for_desktop,
+                source_transactions_cache_key_for_desktop,
+                source_transactions_result_from_envelope,
             )
 
             if not business_api_read_models_enabled(db):
                 return False
-            result = load_source_transactions_for_desktop(
-                db,
-                getattr(self, "_costflow_cloud", None),
-            )
-            if result.source == API_UNAVAILABLE_SOURCE:
+            cloud = getattr(self, "_costflow_cloud", None)
+            cache_key = source_transactions_cache_key_for_desktop(cloud)
+            entry = read_model_cache_for_desktop(db).get(cache_key)
+            self._start_business_api_source_refresh(cache_key)
+            if entry is None:
                 return False
-            cost_codes = getattr(self, "_costflow_cost_codes", None) or CostCodeIndex([])
-            self._on_v2_loaded(
-                "business-api://source-transactions",
-                result.records,
-                cost_codes,
-                ProjectIndex([]),
-                VendorIndex([]),
-                [],
-                split_engine=None,
-                silent=True,
-                invalidate_read_model_caches=False,
-                start_split_precompute=False,
-            )
-            if result.source == "api_cache":
-                self._business_api_source_runtime_state = "api_cache"
-                self._business_api_source_read_only = True
-                self.lbl_excel_status.setText(
-                    f"Business API cached source rows loaded: {len(result.records)} (read-only)"
-                )
-                self.lbl_excel_status.setStyleSheet("color: #b06000; font-weight: bold;")
-                self.lbl_excel_status.setToolTip(
-                    "Displaying a validated cached Business API snapshot while the API is unavailable."
-                )
-            else:
-                self._business_api_source_runtime_state = "api_live"
-                self._business_api_source_read_only = False
-                self.lbl_excel_status.setText(
-                    f"Business API cloud source rows refreshed: {len(result.records)}"
-                )
-                self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
-                self.lbl_excel_status.setToolTip("")
+            result = source_transactions_result_from_envelope(entry.envelope, source="api_cache")
+            if result is None:
+                return False
+            self._apply_business_api_source_result(result, cache_state=entry.state)
             return True
         except Exception as e:
             print(f"business api source snapshot load warning: {e}")
             return False
+
+    def _start_business_api_source_refresh(self, cache_key) -> None:
+        """Validate the current source scope off the UI thread."""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        from costflow.services.business_api_read_models import (
+            build_business_api_client_from_cloud,
+            read_model_cache_for_desktop,
+        )
+        from costflow.workers.business_api_read_worker import (
+            BusinessApiReadWorker,
+            ReadGenerationGuard,
+        )
+
+        guard = getattr(self, "_business_api_source_read_guard", None)
+        if guard is None:
+            guard = ReadGenerationGuard()
+            self._business_api_source_read_guard = guard
+        generation = guard.begin()
+        client = build_business_api_client_from_cloud(db, getattr(self, "_costflow_cloud", None))
+        worker = BusinessApiReadWorker(
+            cache=read_model_cache_for_desktop(db),
+            key=cache_key,
+            generation=generation,
+            guard=guard,
+            fetch=lambda etag: client.read_model_conditional(
+                "/read-models/source-transactions",
+                params=[("limit", "500"), ("offset", "0")],
+                etag=etag,
+            ),
+            parent=self,
+        )
+        worker.loaded.connect(self._on_business_api_source_read_loaded)
+        worker.failed.connect(self._on_business_api_source_read_failed)
+        self._business_api_source_read_worker = worker
+        worker.start()
+
+    def _on_business_api_source_read_loaded(self, generation: int, entry) -> None:
+        guard = getattr(self, "_business_api_source_read_guard", None)
+        if guard is None or not guard.is_current(generation):
+            return
+        try:
+            from costflow.services.business_api_read_models import (
+                source_transactions_result_from_envelope,
+            )
+
+            result = source_transactions_result_from_envelope(entry.envelope, source="api_live")
+            if result is None:
+                raise ValueError("Business API returned an invalid source snapshot")
+            self._apply_business_api_source_result(result, cache_state="current")
+            if hasattr(self, "_v2_refresh_all_views"):
+                self._v2_refresh_all_views()
+        except Exception as exc:
+            self._on_business_api_source_read_failed(generation, str(exc))
+
+    def _on_business_api_source_read_failed(self, generation: int, error: str) -> None:
+        guard = getattr(self, "_business_api_source_read_guard", None)
+        if guard is None or not guard.is_current(generation):
+            return
+        self._business_api_source_read_error = str(error or "Business API validation failed")
+        if str(getattr(self, "_business_api_source_runtime_state", "")).startswith("api_cache"):
+            self.lbl_excel_status.setToolTip(self._business_api_source_read_error)
+            return
+        self._set_business_api_source_unavailable()
+        self.lbl_excel_status.setToolTip(self._business_api_source_read_error)
+
+    def _apply_business_api_source_result(self, result, *, cache_state: str) -> None:
+        from costflow.cost_code import CostCodeIndex
+        from costflow.project_map import ProjectIndex, VendorIndex
+
+        cost_codes = getattr(self, "_costflow_cost_codes", None) or CostCodeIndex([])
+        self._on_v2_loaded(
+            "business-api://source-transactions",
+            result.records,
+            cost_codes,
+            ProjectIndex([]),
+            VendorIndex([]),
+            [],
+            split_engine=None,
+            silent=True,
+            invalidate_read_model_caches=False,
+            start_split_precompute=False,
+        )
+        if result.source == "api_cache":
+            stale = cache_state == "stale"
+            self._business_api_source_runtime_state = "api_cache_stale" if stale else "api_cache"
+            self._business_api_source_read_only = stale
+            suffix = " (stale, read-only)" if stale else " (validated cache)"
+            self.lbl_excel_status.setText(
+                f"Business API cached source rows loaded: {len(result.records)}{suffix}"
+            )
+            self.lbl_excel_status.setStyleSheet("color: #b06000; font-weight: bold;")
+            self.lbl_excel_status.setToolTip("Business API cache is being validated in the background.")
+            return
+        self._business_api_source_runtime_state = "api_live"
+        self._business_api_source_read_only = False
+        self.lbl_excel_status.setText(f"Business API cloud source rows refreshed: {len(result.records)}")
+        self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+        self.lbl_excel_status.setToolTip("")
 
     def set_loading_state(self, loading, text=None):
         busy = loading
