@@ -135,11 +135,7 @@ class AnalysisMixin:
         from costflow.services.i18n import is_english, t
 
         # 中文界面显示目标语言 EN；英文界面显示目标语言 Chinese，避免英语模式里残留中文。
-        target = (
-            t("common.lang_toggle_to_zh")
-            if is_english()
-            else t("common.lang_toggle_to_en")
-        )
+        target = t("common.lang_toggle_to_zh") if is_english() else t("common.lang_toggle_to_en")
         setter = getattr(type(btn).setText, "_i18n_orig", None)
         prop = getattr(type(btn).setText, "_i18n_prop", None)
         if prop:
@@ -1582,7 +1578,6 @@ class AnalysisMixin:
             )
             return
 
-
         # --- 导出 ---
         if action_id.startswith("export."):
             mode = "excel" if action_id.endswith(".xlsx") else "csv"
@@ -1712,7 +1707,6 @@ class AnalysisMixin:
             self._v2_translate_selected_cells()
             return
 
-
         print(f"unknown toolbar action: {action_id} payload={payload}")
 
     def _v2_reload_master_indexes(self) -> None:
@@ -1800,9 +1794,7 @@ class AnalysisMixin:
         return value if value in {"cost_code", "fee_category", "metrics"} else ""
 
     def _v2_stop_business_api_analysis_projection(self) -> None:
-        for worker in list(
-            getattr(self, "_business_api_analysis_projection_workers", ()) or ()
-        ):
+        for worker in list(getattr(self, "_business_api_analysis_projection_workers", ()) or ()):
             if worker.isRunning():
                 worker.cancel()
         guard = getattr(self, "_business_api_analysis_projection_guard", None)
@@ -1821,9 +1813,7 @@ class AnalysisMixin:
         if not view_key:
             self._v2_stop_business_api_analysis_projection()
             return False
-        cloud_source = str(getattr(self, "excel_path", "") or "").startswith(
-            "business-api://"
-        )
+        cloud_source = str(getattr(self, "excel_path", "") or "").startswith("business-api://")
         if not cloud_source:
             self._v2_stop_business_api_analysis_projection()
             return False
@@ -1881,9 +1871,7 @@ class AnalysisMixin:
                 sorted(
                     {
                         str(project_id or "").strip()
-                        for project_id in (
-                            getattr(self, "_v2_metrics_scope_pids", None) or ()
-                        )
+                        for project_id in (getattr(self, "_v2_metrics_scope_pids", None) or ())
                         if str(project_id or "").strip()
                     }
                 )
@@ -2648,7 +2636,9 @@ class AnalysisMixin:
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
         if getattr(self, "_v2_business_import_batch_active", False):
-            QMessageBox.information(self, title, "A cloud file import preview is already in progress.")
+            QMessageBox.information(
+                self, title, "A cloud file import preview is already in progress."
+            )
             return
 
         if allow_multiple:
@@ -2686,21 +2676,20 @@ class AnalysisMixin:
                     confirmed += 1
                     response = payload if isinstance(payload, dict) else {}
                     imported += int(
-                        response.get("rows_imported")
-                        or response.get("records_imported")
-                        or 0
+                        response.get("rows_imported") or response.get("records_imported") or 0
                     )
                     skipped += int(response.get("rows_skipped") or 0)
                 elif status == "cancelled":
                     cancelled += 1
                 else:
                     failed += 1
-                    error = payload if isinstance(payload, Exception) else RuntimeError(str(payload))
+                    error = (
+                        payload if isinstance(payload, Exception) else RuntimeError(str(payload))
+                    )
                     QMessageBox.warning(
                         self,
                         title,
-                        f"{os.path.basename(file_path)}\n"
-                        + format_source_import_failure(error),
+                        f"{os.path.basename(file_path)}\n" + format_source_import_failure(error),
                     )
         finally:
             self._v2_business_import_batch_active = False
@@ -2750,11 +2739,29 @@ class AnalysisMixin:
             RuntimeError("business import worker finished without a terminal result"),
         )
         self._v2_business_import_terminal = False
-        worker.preview_ready.connect(self._v2_on_business_import_preview)
-        worker.confirmed.connect(self._v2_on_business_import_confirmed)
-        worker.cancelled.connect(self._v2_on_business_import_cancelled)
-        worker.failed.connect(self._v2_on_business_import_failed)
-        worker.finished.connect(self._v2_on_business_import_worker_finished)
+        worker.preview_ready.connect(
+            lambda preview, active_worker=worker: self._v2_on_business_import_preview(
+                active_worker, preview
+            )
+        )
+        worker.confirmed.connect(
+            lambda response, active_worker=worker: self._v2_on_business_import_confirmed(
+                active_worker, response
+            )
+        )
+        worker.cancelled.connect(
+            lambda response, active_worker=worker: self._v2_on_business_import_cancelled(
+                active_worker, response
+            )
+        )
+        worker.failed.connect(
+            lambda error, active_worker=worker: self._v2_on_business_import_failed(
+                active_worker, error
+            )
+        )
+        worker.finished.connect(
+            lambda active_worker=worker: self._v2_on_business_import_worker_finished(active_worker)
+        )
         try:
             worker.start()
             loop.exec()
@@ -2765,11 +2772,10 @@ class AnalysisMixin:
             self._v2_business_import_worker = None
             worker.deleteLater()
 
-    def _v2_on_business_import_preview(self, preview: dict) -> None:
+    def _v2_on_business_import_preview(self, worker, preview: dict) -> None:
         from costflow.app.controllers.refresh import format_source_import_preview
 
-        worker = getattr(self, "_v2_business_import_worker", None)
-        if worker is None:
+        if worker is not getattr(self, "_v2_business_import_worker", None):
             return
         try:
             decision = QMessageBox.question(
@@ -2789,27 +2795,34 @@ class AnalysisMixin:
         else:
             worker.cancel_preview()
 
-    def _v2_on_business_import_confirmed(self, response: dict) -> None:
+    def _v2_on_business_import_confirmed(self, worker, response: dict) -> None:
+        if worker is not getattr(self, "_v2_business_import_worker", None):
+            return
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("confirmed", response)
         self._v2_quit_business_import_loop()
 
-    def _v2_on_business_import_cancelled(self, response: dict) -> None:
+    def _v2_on_business_import_cancelled(self, worker, response: dict) -> None:
+        if worker is not getattr(self, "_v2_business_import_worker", None):
+            return
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("cancelled", response)
         self._v2_quit_business_import_loop()
 
-    def _v2_on_business_import_failed(self, error: Exception) -> None:
+    def _v2_on_business_import_failed(self, worker, error: Exception) -> None:
+        if worker is not getattr(self, "_v2_business_import_worker", None):
+            return
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("failed", error)
         self._v2_quit_business_import_loop()
 
-    def _v2_on_business_import_worker_finished(self) -> None:
+    def _v2_on_business_import_worker_finished(self, worker) -> None:
+        if worker is not getattr(self, "_v2_business_import_worker", None):
+            return
         if not getattr(self, "_v2_business_import_terminal", False):
-            worker = getattr(self, "_v2_business_import_worker", None)
             failure = getattr(worker, "failure", None)
             if failure is not None:
-                self._v2_on_business_import_failed(failure)
+                self._v2_on_business_import_failed(worker, failure)
             else:
                 self._v2_quit_business_import_loop()
 
@@ -2923,6 +2936,7 @@ class AnalysisMixin:
                 title="Import project budget",
                 allow_multiple=True,
             )
+
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""
         if self._costflow_db is None or self._v2_dyn_grid is None:

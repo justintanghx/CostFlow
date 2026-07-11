@@ -52,6 +52,19 @@ class _Lifecycle:
         self.calls.append(("cancel_upload", threading.get_ident()))
 
 
+def test_business_import_lifecycle_ignores_stale_worker_terminal_signal(loaded_window) -> None:
+    window = loaded_window
+    active_worker = object()
+    window._v2_business_import_worker = active_worker
+    window._v2_business_import_terminal = False
+    window._v2_business_import_result = ("failed", RuntimeError("pending"))
+
+    window._v2_on_business_import_worker_finished(object())
+
+    assert window._v2_business_import_terminal is False
+    assert window._v2_business_import_result[1].args == ("pending",)
+
+
 def test_business_import_ui_entries_share_explicit_background_lifecycle(
     loaded_window, qapp, tmp_path, monkeypatch
 ) -> None:
@@ -246,10 +259,7 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
         "confirm",
     ]
     for file_path in selected_multi["paths"]:
-        assert all(
-            thread_id != ui_thread
-            for _name, thread_id in lifecycles[file_path].calls
-        )
+        assert all(thread_id != ui_thread for _name, thread_id in lifecycles[file_path].calls)
     assert refreshes == [("recalc", ui_thread)]
     assert "selected=3" in information[-1]
     assert "confirmed=2" in information[-1]
