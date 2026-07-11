@@ -41,6 +41,7 @@ class ReadGenerationGuard:
 
 
 FetchRead = Callable[[str], ConditionalReadResult]
+LoadProjection = Callable[[], object]
 
 
 class BusinessApiReadWorker(QThread):
@@ -115,6 +116,42 @@ class BusinessApiReadWorker(QThread):
             ),
             canonical_hash=str(response.envelope.get("canonical_hash") or ""),
         )
+
+    def _may_publish(self) -> bool:
+        return not self._cancelled.is_set() and self._guard.is_current(self._generation)
+
+
+class FlowProjectionReadWorker(QThread):
+    """Run the complete B5a projection loader without blocking the Qt thread."""
+
+    loaded = pyqtSignal(int, object)
+    failed = pyqtSignal(int, str)
+
+    def __init__(
+        self,
+        *,
+        generation: int,
+        guard: ReadGenerationGuard,
+        load: LoadProjection,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._generation = int(generation)
+        self._guard = guard
+        self._load = load
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def run(self) -> None:
+        try:
+            result = self._load()
+            if self._may_publish():
+                self.loaded.emit(self._generation, result)
+        except Exception as exc:  # noqa: BLE001 - worker exposes loader failures to the UI
+            if self._may_publish():
+                self.failed.emit(self._generation, str(exc))
 
     def _may_publish(self) -> bool:
         return not self._cancelled.is_set() and self._guard.is_current(self._generation)

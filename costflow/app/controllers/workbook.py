@@ -302,7 +302,9 @@ class WorkbookMixin:
 
     def load_default_excel(self, startup=False, allow_during_refresh=False):
         self.ensure_costflow()
-        if self._load_business_api_default_source_snapshot():
+        source_started = self._load_business_api_default_source_snapshot()
+        self._load_business_api_flow_projection_snapshot()
+        if source_started:
             return
         self._set_business_api_source_unavailable()
         if not startup:
@@ -321,6 +323,140 @@ class WorkbookMixin:
         self.lbl_excel_status.setToolTip(
             "No validated Business API source snapshot is available. Local source data is not used."
         )
+
+    def _load_business_api_flow_projection_snapshot(self) -> bool:
+        """Paint a complete cached projection, then validate it off the UI thread."""
+        if getattr(getattr(self, "_v2_view_mode", None), "value", "") != "flow":
+            return False
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return False
+        try:
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
+                flow_projection_cache_key_for_desktop,
+                flow_projection_result_from_entry,
+                read_model_cache_for_desktop,
+            )
+
+            if not business_api_read_models_enabled(db):
+                return False
+            cloud = getattr(self, "_costflow_cloud", None)
+            cache_key = flow_projection_cache_key_for_desktop(cloud)
+            entry = read_model_cache_for_desktop(db).get(cache_key)
+            if entry is not None:
+                source = "api_cache" if entry.fresh else "api_cache_stale"
+                self._apply_business_api_flow_projection_result(
+                    flow_projection_result_from_entry(entry, source=source)
+                )
+            else:
+                self._business_api_flow_projection_state = "loading"
+                self._business_api_flow_projection_read_only = True
+            self._start_business_api_flow_projection_refresh()
+            return True
+        except Exception as exc:
+            self._set_business_api_flow_projection_unavailable(str(exc))
+            return True
+
+    def _start_business_api_flow_projection_refresh(self) -> None:
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return
+        from costflow.services.business_api_read_models import (
+            build_business_api_client_from_cloud,
+            flow_projection_cache_key_for_desktop,
+            load_flow_projection_for_desktop,
+            read_model_cache_for_desktop,
+        )
+        from costflow.workers.business_api_read_worker import (
+            FlowProjectionReadWorker,
+            ReadGenerationGuard,
+        )
+
+        guard = getattr(self, "_business_api_flow_projection_guard", None)
+        if guard is None:
+            guard = ReadGenerationGuard()
+            self._business_api_flow_projection_guard = guard
+        generation = guard.begin()
+        cloud = getattr(self, "_costflow_cloud", None)
+        cache = read_model_cache_for_desktop(db)
+        cache_key = flow_projection_cache_key_for_desktop(cloud)
+        client = build_business_api_client_from_cloud(db, cloud)
+        worker = FlowProjectionReadWorker(
+            generation=generation,
+            guard=guard,
+            load=lambda: load_flow_projection_for_desktop(
+                db,
+                cloud,
+                cache=cache,
+                cache_key=cache_key,
+                client=client,
+                read_models_enabled=True,
+            ),
+            parent=self,
+        )
+        worker.loaded.connect(self._on_business_api_flow_projection_loaded)
+        worker.failed.connect(self._on_business_api_flow_projection_failed)
+        self._business_api_flow_projection_worker = worker
+        worker.start()
+
+    def _on_business_api_flow_projection_loaded(self, generation: int, result) -> None:
+        guard = getattr(self, "_business_api_flow_projection_guard", None)
+        if guard is None or not guard.is_current(generation):
+            return
+        self._apply_business_api_flow_projection_result(result)
+
+    def _on_business_api_flow_projection_failed(self, generation: int, error: str) -> None:
+        guard = getattr(self, "_business_api_flow_projection_guard", None)
+        if guard is None or not guard.is_current(generation):
+            return
+        self._set_business_api_flow_projection_unavailable(error)
+
+    def _set_business_api_flow_projection_unavailable(self, error: str) -> None:
+        from costflow.services.business_api_read_models import API_UNAVAILABLE_SOURCE
+
+        self._business_api_flow_projection_state = API_UNAVAILABLE_SOURCE
+        self._business_api_flow_projection_result = None
+        self._business_api_flow_projection_read_only = True
+        self._business_api_flow_projection_error = str(error or "Business API is unavailable")
+        self.lbl_excel_status.setText("Business API flow projection unavailable (read-only)")
+        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        self.lbl_excel_status.setToolTip(
+            f"{self._business_api_flow_projection_error}. Local flow data is not used."
+        )
+        if hasattr(self, "_v2_refresh_grid"):
+            self._v2_refresh_grid()
+
+    def _apply_business_api_flow_projection_result(self, result) -> None:
+        from costflow.services.business_api_read_models import API_UNAVAILABLE_SOURCE
+
+        if result.source == API_UNAVAILABLE_SOURCE:
+            self._set_business_api_flow_projection_unavailable(result.diagnostic)
+            return
+        self._business_api_flow_projection_result = result
+        self._business_api_flow_projection_state = str(result.source or "api_cache")
+        self._business_api_flow_projection_read_only = True
+        self._business_api_flow_projection_error = str(result.diagnostic or "")
+        count = len(result.detail_rows)
+        if result.source == "api_live":
+            text = f"Business API flow projection refreshed: {count} rows (read-only)"
+            color = "#174ea6"
+            tooltip = "Cloud projection is authoritative; local flow compute is disabled."
+        elif result.source == "api_cache_stale" or result.stale:
+            self._business_api_flow_projection_state = "api_cache_stale"
+            text = f"Business API flow projection stale: {count} rows (read-only)"
+            color = "#b06000"
+            tooltip = result.diagnostic or "Stale encrypted cache; cloud validation failed."
+        else:
+            self._business_api_flow_projection_state = "api_cache"
+            text = f"Business API cached flow projection loaded: {count} rows (read-only)"
+            color = "#b06000"
+            tooltip = "Encrypted flow projection cache is being validated."
+        self.lbl_excel_status.setText(text)
+        self.lbl_excel_status.setStyleSheet(f"color: {color}; font-weight: bold;")
+        self.lbl_excel_status.setToolTip(tooltip)
+        if hasattr(self, "_v2_refresh_grid"):
+            self._v2_refresh_grid()
 
     def _load_business_api_default_source_snapshot(self) -> bool:
         db = getattr(self, "_costflow_db", None)
@@ -401,8 +537,8 @@ class WorkbookMixin:
             if result is None:
                 raise ValueError("Business API returned an invalid source snapshot")
             self._apply_business_api_source_result(result, cache_state="current")
-            if hasattr(self, "_v2_refresh_all_views"):
-                self._v2_refresh_all_views()
+            if hasattr(self, "_v2_refresh_grid"):
+                self._v2_refresh_grid()
         except Exception as exc:
             self._on_business_api_source_read_failed(generation, str(exc))
 
@@ -444,12 +580,18 @@ class WorkbookMixin:
             )
             self.lbl_excel_status.setStyleSheet("color: #b06000; font-weight: bold;")
             self.lbl_excel_status.setToolTip("Business API cache is being validated in the background.")
+            projection = getattr(self, "_business_api_flow_projection_result", None)
+            if projection is not None:
+                self._apply_business_api_flow_projection_result(projection)
             return
         self._business_api_source_runtime_state = "api_live"
         self._business_api_source_read_only = False
         self.lbl_excel_status.setText(f"Business API cloud source rows refreshed: {len(result.records)}")
         self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         self.lbl_excel_status.setToolTip("")
+        projection = getattr(self, "_business_api_flow_projection_result", None)
+        if projection is not None:
+            self._apply_business_api_flow_projection_result(projection)
 
     def set_loading_state(self, loading, text=None):
         busy = loading
@@ -524,18 +666,24 @@ class WorkbookMixin:
             # the desktop no longer overwrites master data from a local workbook.
             self._v2_summary_project_filter = None
             self._v2_rebuild_summary_project_menu()
-            # Build split engine for the new grid (single source of truth for
-            # split rows; Batch C will deepen this).
-            try:
-                from costflow.split_engine import SplitEngine
-
-                if split_engine is not None:
-                    self._costflow_split_engine = split_engine
-                else:
-                    self._costflow_split_engine = SplitEngine(self._costflow_projects, cost_codes)
-            except Exception as e:
-                print(f"split engine init warning: {e}")
+            cloud_projection_authority = str(path or "").startswith("business-api://")
+            if cloud_projection_authority:
                 self._costflow_split_engine = None
+                self._costflow_split_cache = None
+            else:
+                # Explicit local rescue/test mode retains the legacy engine.
+                try:
+                    from costflow.split_engine import SplitEngine
+
+                    if split_engine is not None:
+                        self._costflow_split_engine = split_engine
+                    else:
+                        self._costflow_split_engine = SplitEngine(
+                            self._costflow_projects, cost_codes
+                        )
+                except Exception as e:
+                    print(f"split engine init warning: {e}")
+                    self._costflow_split_engine = None
             # 项目筛选改造：不再与 Project 工作表做勾稽关系，
             # 候选项目名称完全来自 sw_project_addr 列实际单元格内容。
             # Project 工作表改由 scope_bar 的「Project 工作表」按钮直接打开。
@@ -572,7 +720,9 @@ class WorkbookMixin:
             # ★更新后强制完整重算: 若 ensure_costflow 检测到版本变化, 首次加载完成后走「完整重拆」
             # (auto=True, 静默不弹窗)而非常规增量预计算——它内部清自动行+失效缓存+重识别+后台重拆,
             # 故跳过下面常规的 _maybe_start_split_precompute(避免重复)。只消费一次(随即置 False)。
-            if getattr(self, "_v2_pending_version_recompute", False):
+            if cloud_projection_authority:
+                self._v2_pending_version_recompute = False
+            elif getattr(self, "_v2_pending_version_recompute", False):
                 self._v2_pending_version_recompute = False
                 print("更新后强制完整重算: 启动 force_resplit(auto=True)")
                 self._v2_force_resplit(auto=True)

@@ -199,6 +199,12 @@ class MainWindow(
         self._costflow_vendors = None
         self._business_api_master_index_source = "local_db"
         self._business_api_master_index_snapshot_versions = {}
+        self._business_api_flow_projection_state = "idle"
+        self._business_api_flow_projection_result = None
+        self._business_api_flow_projection_read_only = True
+        self._business_api_flow_projection_error = ""
+        self._business_api_flow_projection_worker = None
+        self._business_api_flow_projection_guard = None
         self._costflow_split_engine = None
         # Batch A v2 grid state.
         self._costflow_records = []  # List[Record] from costflow.loader
@@ -913,6 +919,8 @@ class MainWindow(
             "_v2_ai_cost_batch_worker",
             "_v2_grid_build_worker",
             "_v2_footer_warm_worker",
+            "_business_api_source_read_worker",
+            "_business_api_flow_projection_worker",
         ):
             self._v2_stop_worker_for_update_apply(getattr(self, attr_name, None), attr_name)
         try:
@@ -955,6 +963,8 @@ class MainWindow(
             "_v2_ai_cost_batch_worker",
             "_v2_grid_build_worker",
             "_v2_footer_warm_worker",
+            "_business_api_source_read_worker",
+            "_business_api_flow_projection_worker",
         ):
             self._v2_stop_worker_for_update_apply(
                 getattr(self, attr_name, None),

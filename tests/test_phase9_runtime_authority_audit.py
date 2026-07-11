@@ -78,6 +78,40 @@ def test_runtime_authority_audit_does_not_block_recovery_or_diagnostic_paths(tmp
     }
 
 
+def test_runtime_authority_audit_classifies_explicit_cloud_guarded_local_rescue(tmp_path):
+    _write_protected_runtime_files(tmp_path)
+    _write(
+        tmp_path / "costflow" / "app" / "main_window.py",
+        "def _v2_source_data_fingerprint(self):\n"
+        "    db = self._costflow_db\n"
+        "    if business_api_read_models_enabled(db):\n"
+        '        return ""\n'
+        '    return db.fetchall_ro("FROM flow_transactions")\n',
+    )
+    _write(
+        tmp_path / "business_api" / "app.py",
+        '@app.post("/mutations")\ndef commit_mutation(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "secure_file_import_router.py",
+        '@router.post("/imports/files")\nasync def secure_import(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "file_imports.py",
+        "\n".join(f'"{item}"' for item in EXPECTED_IMPORT_TYPES),
+    )
+    _write(tmp_path / "costflow" / "services" / "business_api_client.py", "")
+
+    report = build_runtime_authority_report(tmp_path)
+
+    assert report.ready
+    assert report.local_raw_source_findings == ()
+    assert len(report.allowed_recovery_diagnostic_findings) == 1
+    assert report.allowed_recovery_diagnostic_findings[0].function == (
+        "_v2_source_data_fingerprint"
+    )
+
+
 def test_runtime_authority_audit_fails_if_live_runtime_file_was_deleted(tmp_path):
     _write(
         tmp_path / "business_api" / "app.py",
@@ -143,8 +177,11 @@ def test_runtime_authority_audit_reports_api_granularity(tmp_path):
         '@app.get("/read-models/cost-summary")\ndef read_cost_summary(): pass\n'
         '@app.get("/read-models/flow-projection")\ndef read_flow_projection(): pass\n'
         '@app.post("/mutations")\ndef commit_mutation(): pass\n'
-        '@app.post("/imports/files")\ndef import_file(): pass\n'
         '@app.post("/diagnostics/client-errors")\ndef diagnostics(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "secure_file_import_router.py",
+        '@router.post("/imports/files")\nasync def secure_import(): pass\n',
     )
     _write(
         tmp_path / "business_api" / "file_imports.py",
@@ -166,3 +203,30 @@ def test_runtime_authority_audit_reports_api_granularity(tmp_path):
     assert "keyset paging" in route_by_path["/read-models/flow-projection"].granularity
     assert "not whole-database uploads" in report.granularity_summary["desktop_to_cloud_writes"]
     assert "keyset paging" in report.granularity_summary["cloud_to_desktop_reads"]
+
+
+def test_runtime_authority_audit_discovers_mounted_secure_import_router(tmp_path):
+    _write_protected_runtime_files(tmp_path)
+    _write(
+        tmp_path / "business_api" / "app.py",
+        '@app.post("/mutations")\ndef commit_mutation(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "secure_file_import_router.py",
+        '@router.post("/imports/files")\nasync def secure_import(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "file_imports.py",
+        "\n".join(f'"{item}"' for item in EXPECTED_IMPORT_TYPES),
+    )
+    _write(tmp_path / "costflow" / "services" / "business_api_client.py", "")
+
+    report = build_runtime_authority_report(tmp_path)
+
+    assert report.ready
+    assert any(
+        route.method == "POST"
+        and route.path == "/imports/files"
+        and route.function == "secure_import"
+        for route in report.business_api_routes
+    )

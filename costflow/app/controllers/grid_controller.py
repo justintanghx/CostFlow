@@ -2363,6 +2363,93 @@ class GridMixin:
             repr(getattr(self, "_nav_scope", None)),  # 导航级联范围
         )
 
+    def _v2_uses_cloud_flow_projection(self) -> bool:
+        return (
+            getattr(getattr(self, "_v2_view_mode", None), "value", "") == "flow"
+            and str(getattr(self, "_business_api_flow_projection_state", "") or "")
+            != "idle"
+        )
+
+    def _v2_cloud_flow_projection_rows(self):
+        from costflow.schema import record_id_for_key
+        from costflow.views.grid import GridRow
+
+        result = getattr(self, "_business_api_flow_projection_result", None)
+        if result is None:
+            return []
+        stale = str(getattr(self, "_business_api_flow_projection_state", "")) == "api_cache_stale"
+        rows = []
+        for detail in result.detail_rows:
+            record_key = str(detail.get("record_key") or "")
+            source_key = str(detail.get("source_key") or "")
+            project_id = str(detail.get("project_id") or detail.get("recognized_project_id") or "")
+            cost_code = str(
+                detail.get("cost_code") or detail.get("recognized_cost_code") or ""
+            )
+            amount = detail.get("amount", detail.get("split_amount"))
+            try:
+                amount_text = f"{float(amount or 0):.2f}"
+            except (TypeError, ValueError):
+                amount_text = str(amount or "")
+            cells = {
+                "recognized_cost_code": cost_code,
+                "sw_cost_code": cost_code,
+                "split_amount": amount_text,
+                "flow_amount": amount_text,
+                "recognized_project_name": project_id,
+                "project_name": project_id,
+                "flow_type": source_key,
+                "request_no": record_key,
+                "flow_detail": f"{source_key} / {record_key}".strip(" /"),
+                "split_row_type": "Cloud projection",
+            }
+            row = GridRow(
+                row_id=f"flow-projection-{source_key}-{record_key}",
+                record_id=record_id_for_key(record_key),
+                level=0,
+                cells=cells,
+                raw_cells={**detail, "record_key": record_key},
+            )
+            row.readonly_override.update(cells)
+            if stale:
+                row.tooltips["flow_detail"] = (
+                    "Business API flow projection is stale and read-only; local data is not used."
+                )
+            rows.append(row)
+        return rows
+
+    def _v2_refresh_cloud_flow_projection_grid(self) -> None:
+        rows = self._v2_cloud_flow_projection_rows()
+        self._v2_base_grid_rows = list(rows)
+        rows = self._v2_apply_header_filters_to_rows(rows)
+        mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        frozen_count = int(
+            (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+        )
+        stack = getattr(self, "_v2_center_stack", None)
+        if stack is not None:
+            stack.setCurrentWidget(self._v2_dyn_grid)
+        self._v2_dyn_grid.apply_state(
+            rows=rows,
+            footer=None,
+            mode=self._v2_view_mode,
+            hidden_keys=self._v2_hidden_keys,
+            frozen_count=frozen_count,
+            collapsed_groups=self._v2_collapsed_groups_for_mode(),
+        )
+        self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+        self._v2_update_header_markers()
+        if hasattr(self, "lbl_table_hint"):
+            state = str(getattr(self, "_business_api_flow_projection_state", ""))
+            if state == "loading":
+                self.lbl_table_hint.setText("Cloud flow projection is loading...")
+            elif state == "api_unavailable":
+                self.lbl_table_hint.setText("Cloud flow projection unavailable; local fallback disabled.")
+            else:
+                self.lbl_table_hint.setText(
+                    f"Cloud-authoritative flow projection: {len(rows):,} rows (read-only)"
+                )
+            self.lbl_table_hint.setStyleSheet("color: #174ea6; font-weight: bold;")
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
@@ -2371,6 +2458,16 @@ class GridMixin:
         _strip = getattr(self, "_v2_metric_strip", None)
         if _strip is not None:
             _strip.setVisible(False)
+        if (
+            getattr(getattr(self, "_v2_view_mode", None), "value", "") == "flow"
+            and str(getattr(self, "_business_api_flow_projection_state", "")) == "idle"
+            and str(getattr(self, "excel_path", "") or "").startswith("business-api://")
+            and hasattr(self, "_load_business_api_flow_projection_snapshot")
+        ):
+            self._load_business_api_flow_projection_snapshot()
+        if self._v2_uses_cloud_flow_projection():
+            self._v2_refresh_cloud_flow_projection_grid()
+            return
         # 项目预算视角用独立工作簿 widget(QStackedWidget 切页), 不走单 Grid。
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
