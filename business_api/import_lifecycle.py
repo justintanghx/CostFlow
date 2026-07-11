@@ -184,6 +184,7 @@ class PostgresImportLifecycleStore:
                     ),
                 )
                 row = await cur.fetchone()
+                created = row is not None
                 if row is None:
                     await cur.execute(
                         f"""
@@ -210,16 +211,24 @@ class PostgresImportLifecycleStore:
                         raise RuntimeError(
                             "idempotency key was already used for different preview input"
                         )
-        return self._run(row)
+        result = self._run(row)
+        result["_created"] = created
+        return result
 
     async def claim_confirmation(
-        self, *, run_id: str, token: str, base_revision: int
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        token: str,
+        base_revision: int,
     ) -> dict[str, Any]:
         """Atomically claim one preview; completed confirmations replay their stored result."""
         conn = await self._connection()
         async with conn:
             async with conn.cursor() as cur:
-                row = await self._locked_run(cur, run_id)
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
                 if row is None:
                     raise KeyError(run_id)
                 status = str(row.get("status") or "")
@@ -243,10 +252,11 @@ class PostgresImportLifecycleStore:
                     /* lifecycle:mark_applying */
                     update file_import_runs
                     set status = 'applying', confirmed_at = now(), updated_at = now()
-                    where run_id = %s and status = 'awaiting_confirmation'
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'awaiting_confirmation'
                     returning {self._SELECT_COLUMNS}
                     """,
-                    (str(run_id),),
+                    (str(run_id), str(org_id), str(user_id)),
                 )
                 row = await cur.fetchone()
         if row is None:
@@ -254,12 +264,17 @@ class PostgresImportLifecycleStore:
         return self._run(row)
 
     async def mark_succeeded(
-        self, *, run_id: str, result: dict[str, Any]
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        result: dict[str, Any],
     ) -> dict[str, Any]:
         conn = await self._connection()
         async with conn:
             async with conn.cursor() as cur:
-                row = await self._locked_run(cur, run_id)
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
                 if row is None:
                     raise KeyError(run_id)
                 if row.get("status") == "succeeded":
@@ -271,21 +286,27 @@ class PostgresImportLifecycleStore:
                     /* lifecycle:mark_succeeded */
                     update file_import_runs
                     set status = 'succeeded', result = %s, error = null, updated_at = now()
-                    where run_id = %s and status = 'applying'
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'applying'
                     returning {self._SELECT_COLUMNS}
                     """,
-                    (self._json_param(result), str(run_id)),
+                    (
+                        self._json_param(result),
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                    ),
                 )
                 row = await cur.fetchone()
         if row is None:
             raise RuntimeError("claimed import state changed before success")
         return self._run(row)
 
-    async def cancel(self, run_id: str) -> dict[str, Any]:
+    async def cancel(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any]:
         conn = await self._connection()
         async with conn:
             async with conn.cursor() as cur:
-                row = await self._locked_run(cur, run_id)
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
                 if row is None:
                     raise KeyError(run_id)
                 status = str(row.get("status") or "")
@@ -298,22 +319,24 @@ class PostgresImportLifecycleStore:
                     /* lifecycle:mark_cancelled */
                     update file_import_runs
                     set status = 'cancelled', cancelled_at = now(), updated_at = now()
-                    where run_id = %s
+                    where run_id = %s and org_id = %s and user_id = %s
                       and status in ('uploaded', 'validating', 'awaiting_confirmation')
                     returning {self._SELECT_COLUMNS}
                     """,
-                    (str(run_id),),
+                    (str(run_id), str(org_id), str(user_id)),
                 )
                 row = await cur.fetchone()
         if row is None:
             raise RuntimeError("import state changed before cancellation")
         return self._run(row)
 
-    async def mark_failed(self, *, run_id: str, error: str) -> dict[str, Any]:
+    async def mark_failed(
+        self, *, run_id: str, org_id: str, user_id: str, error: str
+    ) -> dict[str, Any]:
         conn = await self._connection()
         async with conn:
             async with conn.cursor() as cur:
-                row = await self._locked_run(cur, run_id)
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
                 if row is None:
                     raise KeyError(run_id)
                 if row.get("status") in {"failed", "succeeded", "cancelled"}:
@@ -323,18 +346,23 @@ class PostgresImportLifecycleStore:
                     /* lifecycle:mark_failed */
                     update file_import_runs
                     set status = 'failed', error = %s, updated_at = now()
-                    where run_id = %s
+                    where run_id = %s and org_id = %s and user_id = %s
                       and status in ('uploaded', 'validating', 'awaiting_confirmation', 'applying')
                     returning {self._SELECT_COLUMNS}
                     """,
-                    (str(error or "")[:4000], str(run_id)),
+                    (
+                        str(error or "")[:4000],
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                    ),
                 )
                 row = await cur.fetchone()
         if row is None:
             raise RuntimeError("import state changed before failure was recorded")
         return self._run(row)
 
-    async def load(self, run_id: str) -> dict[str, Any]:
+    async def load(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any]:
         conn = await self._connection()
         async with conn:
             async with conn.cursor() as cur:
@@ -343,14 +371,38 @@ class PostgresImportLifecycleStore:
                     /* lifecycle:select_run */
                     select {self._SELECT_COLUMNS}
                     from file_import_runs
-                    where run_id = %s
+                    where run_id = %s and org_id = %s and user_id = %s
                     """,
-                    (str(run_id),),
+                    (str(run_id), str(org_id), str(user_id)),
                 )
                 row = await cur.fetchone()
         if row is None:
             raise KeyError(run_id)
         return self._run(row)
+
+    async def find_idempotent_preview(
+        self, *, org_id: str, user_id: str, import_type: str, idempotency_key: str
+    ) -> dict[str, Any] | None:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:select_idempotency_read */
+                    select {self._SELECT_COLUMNS}
+                    from file_import_runs
+                    where org_id = %s and user_id = %s
+                      and import_type = %s and idempotency_key = %s
+                    """,
+                    (
+                        str(org_id),
+                        str(user_id),
+                        str(import_type),
+                        str(idempotency_key),
+                    ),
+                )
+                row = await cur.fetchone()
+        return self._run(row) if row is not None else None
 
     async def _connection(self):
         if self._connect is not None:
@@ -367,16 +419,16 @@ class PostgresImportLifecycleStore:
 
         return Jsonb(value)
 
-    async def _locked_run(self, cur, run_id: str):
+    async def _locked_run(self, cur, run_id: str, *, org_id: str, user_id: str):
         await cur.execute(
             f"""
             /* lifecycle:select_run_for_update */
             select {self._SELECT_COLUMNS}
             from file_import_runs
-            where run_id = %s
+            where run_id = %s and org_id = %s and user_id = %s
             for update
             """,
-            (str(run_id),),
+            (str(run_id), str(org_id), str(user_id)),
         )
         return await cur.fetchone()
 

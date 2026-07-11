@@ -589,6 +589,8 @@ def create_app(
     read_model_provider: ReadModelProvider | None = None,
     session_checker: SessionChecker | None = None,
     account_security: AccountSecurityStore | None = None,
+    import_lifecycle_store: PostgresImportLifecycleStore | None = None,
+    secure_import_apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]] | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     _validate_production_settings(settings)
@@ -607,11 +609,11 @@ def create_app(
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(settings)
     app.state.account_security = account_security or _default_account_security(settings)
-    app.state.import_lifecycle_store = (
-        PostgresImportLifecycleStore(settings.business_db_dsn)
-        if settings.is_production
-        else None
-    )
+    app.state.import_lifecycle_store = import_lifecycle_store
+    if app.state.import_lifecycle_store is None and settings.is_production:
+        app.state.import_lifecycle_store = PostgresImportLifecycleStore(
+            settings.business_db_dsn
+        )
 
     async def secure_import_revision(import_request: ImportRequest) -> int:
         repository: BusinessRepository = app.state.repository
@@ -627,6 +629,7 @@ def create_app(
     app.state.secure_import_service = SecureImportService(
         repository=app.state.repository,
         org_id=ORG_ID,
+        lifecycle_store=app.state.import_lifecycle_store,
         current_revision=secure_import_revision,
     )
     _validate_production_components(app)
@@ -1354,36 +1357,55 @@ def create_app(
             base_revision=request.base_revision,
         )
 
+    effective_secure_import_apply = secure_import_apply or apply_secure_file_import
+
     app.include_router(
         create_secure_file_import_router(
             app.state.secure_import_service,
             resolve_user=resolve_secure_import_user,
             require_session=require_secure_import_session,
-            apply=apply_secure_file_import,
+            apply=effective_secure_import_apply,
         )
     )
 
     @app.post("/imports/files/{run_id}/confirm")
     async def confirm_file_import(run_id: str, request: Request) -> dict[str, Any]:
-        await resolve_secure_import_user(request)
+        user = await resolve_secure_import_user(request)
         body = await request.json()
         try:
             return await app.state.secure_import_service.confirm(
                 run_id=run_id,
                 token=str(body.get("preview_token") or ""),
                 base_revision=int(body.get("base_revision")),
+                user=user,
+                org_id=ORG_ID,
+                apply=effective_secure_import_apply,
             )
-        except (KeyError, ValueError, RuntimeError) as exc:
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "import_not_found", "message": str(exc)},
+            ) from exc
+        except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=409, detail={"code": "import_conflict", "message": str(exc)}) from exc
 
     @app.post("/imports/files/{run_id}/cancel")
     async def cancel_file_import(run_id: str, request: Request) -> dict[str, Any]:
-        await resolve_secure_import_user(request)
+        user = await resolve_secure_import_user(request)
         try:
-            app.state.secure_import_service.cancel(run_id)
+            cancelled = await app.state.secure_import_service.cancel(
+                run_id,
+                user=user,
+                org_id=ORG_ID,
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail={"code": "import_not_found", "message": str(exc)}) from exc
-        return {"run_id": run_id, "status": "cancelled"}
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "import_conflict", "message": str(exc)},
+            ) from exc
+        return {"run_id": run_id, "status": cancelled["status"]}
 
     @app.post("/reports/generate-snapshot", response_model=ReportSnapshotResponse)
     async def generate_report_snapshot(

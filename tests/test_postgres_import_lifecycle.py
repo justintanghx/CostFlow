@@ -6,10 +6,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
+from business_api.account_security import PostgresAccountSecurityStore
 from business_api.app import create_app
 from business_api.config import Settings
+from business_api.file_imports import ParsedImportFile
 from business_api.import_lifecycle import PostgresImportLifecycleStore
+from business_api.models import UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.sessions import PostgresSessionChecker
 
 
 def _plain(value: Any) -> Any:
@@ -64,26 +70,35 @@ class _FakeCursor:
             run_id = self.connection.database.keys.get(key)
             self.result = self._copy(run_id)
         elif "lifecycle:select_run_for_update" in sql:
-            run_id = str(params[0])
+            run_id, org_id, user_id = (str(value) for value in params)
             lock = self.connection.database.locks[run_id]
             await lock.acquire()
             self.connection.held_locks.append(lock)
-            self.result = self._copy(run_id)
+            self.result = self._copy_owned(run_id, org_id=org_id, user_id=user_id)
         elif "lifecycle:select_run" in sql:
-            self.result = self._copy(str(params[0]))
+            run_id, org_id, user_id = (str(value) for value in params)
+            self.result = self._copy_owned(run_id, org_id=org_id, user_id=user_id)
         elif "lifecycle:mark_applying" in sql:
-            self.result = self._transition(str(params[0]), "awaiting_confirmation", "applying")
+            run_id, org_id, user_id = (str(value) for value in params)
+            self.result = self._transition(
+                run_id,
+                "awaiting_confirmation",
+                "applying",
+                org_id=org_id,
+                user_id=user_id,
+            )
         elif "lifecycle:mark_succeeded" in sql:
-            result, run_id = dict(_plain(params[0])), str(params[1])
-            row = self.connection.database.rows.get(run_id)
+            result = dict(_plain(params[0]))
+            run_id, org_id, user_id = (str(value) for value in params[1:])
+            row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
             if row is not None and row["status"] == "applying":
                 row.update(status="succeeded", result=result, error=None)
                 self.result = dict(row)
             else:
                 self.result = None
         elif "lifecycle:mark_cancelled" in sql:
-            run_id = str(params[0])
-            row = self.connection.database.rows.get(run_id)
+            run_id, org_id, user_id = (str(value) for value in params)
+            row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
             if row is not None and row["status"] in {
                 "uploaded",
                 "validating",
@@ -94,8 +109,9 @@ class _FakeCursor:
             else:
                 self.result = None
         elif "lifecycle:mark_failed" in sql:
-            error, run_id = str(params[0]), str(params[1])
-            row = self.connection.database.rows.get(run_id)
+            error = str(params[0])
+            run_id, org_id, user_id = (str(value) for value in params[1:])
+            row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
             if row is not None and row["status"] in {
                 "uploaded",
                 "validating",
@@ -164,10 +180,30 @@ class _FakeCursor:
         row = self.connection.database.rows.get(str(run_id)) if run_id else None
         return dict(row) if row is not None else None
 
-    def _transition(
-        self, run_id: str, expected: str, status: str
+    def _owned_row(
+        self, run_id: str, *, org_id: str, user_id: str
     ) -> dict[str, Any] | None:
         row = self.connection.database.rows.get(run_id)
+        if row is None or row["org_id"] != org_id or row["user_id"] != user_id:
+            return None
+        return row
+
+    def _copy_owned(
+        self, run_id: str, *, org_id: str, user_id: str
+    ) -> dict[str, Any] | None:
+        row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
+        return dict(row) if row is not None else None
+
+    def _transition(
+        self,
+        run_id: str,
+        expected: str,
+        status: str,
+        *,
+        org_id: str,
+        user_id: str,
+    ) -> dict[str, Any] | None:
+        row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
         if row is None or row["status"] != expected:
             return None
         row["status"] = status
@@ -176,6 +212,87 @@ class _FakeCursor:
 
 def _store(database: _FakeDatabase) -> PostgresImportLifecycleStore:
     return PostgresImportLifecycleStore("postgresql://fake", connect=database.connect)
+
+
+class _ProductionAuth:
+    async def user_from_bearer(self, token: str) -> UserContext:
+        return UserContext(user_id=token, role="super_admin", project_ids=["project-1"])
+
+
+class _TestPostgresSessionChecker(PostgresSessionChecker):
+    async def require_active(self, *, user: UserContext, session_id: str) -> None:
+        if not session_id:
+            raise RuntimeError("session required")
+
+    async def end_session(self, *, user: UserContext, session_id: str) -> None:
+        return None
+
+
+class _TestPostgresAccountSecurity(PostgresAccountSecurityStore):
+    async def requires_password_change(self, *, user_id: str, token_flag: bool) -> bool:
+        del user_id
+        return token_flag
+
+
+class _TestPostgresRepository(PostgresBusinessRepository):
+    async def source_revision(self, *, source_kind: str, source_key: str) -> int:
+        del source_kind, source_key
+        return 0
+
+
+def _production_app(
+    database: _FakeDatabase,
+    apply,
+):
+    return create_app(
+        Settings(
+            runtime_environment="production",
+            business_db_dsn="postgresql://service@db/costflow",
+            active_session_enforcement_enabled=True,
+        ),
+        auth_backend=_ProductionAuth(),
+        repository=_TestPostgresRepository("postgresql://fake"),
+        session_checker=_TestPostgresSessionChecker("postgresql://fake"),
+        account_security=_TestPostgresAccountSecurity(
+            dsn="postgresql://fake",
+            failure_limit=5,
+            lockout_seconds=60,
+            escalation_seconds=120,
+            escalation_after_locks=2,
+            window_seconds=60,
+        ),
+        import_lifecycle_store=_store(database),
+        secure_import_apply=apply,
+    )
+
+
+def _entry_headers(*, user_id: str = "user-1", key: str = "restart-1") -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {user_id}",
+        "X-CostFlow-Client-Version": "2.2.0",
+        "X-CostFlow-Actor-Session-Id": "session-1",
+        "X-CostFlow-Org-Id": "local",
+        "X-CostFlow-Import-Type": "project_master",
+        "X-CostFlow-Filename": "projects.xlsx",
+        "X-CostFlow-Project-Ids": "project-1",
+        "X-CostFlow-Base-Revision": "0",
+        "Idempotency-Key": key,
+    }
+
+
+def _patch_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.parse_import_path",
+        lambda **_kwargs: ParsedImportFile(
+            import_type="project_master",
+            entity_type="project_master",
+            rows=[{"project_id": "project-1", "project_name": "Alpha"}],
+        ),
+    )
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.inspect_archive",
+        lambda _payload: {"sha256": "f" * 64, "rows": 1},
+    )
 
 
 async def _persist(
@@ -235,10 +352,18 @@ def test_postgres_store_locks_claim_and_persists_confirmation_result() -> None:
 
         claims = await asyncio.gather(
             store.claim_confirmation(
-                run_id=preview["run_id"], token="preview-token", base_revision=4
+                run_id=preview["run_id"],
+                org_id="local",
+                user_id="user-1",
+                token="preview-token",
+                base_revision=4,
             ),
             store.claim_confirmation(
-                run_id=preview["run_id"], token="preview-token", base_revision=4
+                run_id=preview["run_id"],
+                org_id="local",
+                user_id="user-1",
+                token="preview-token",
+                base_revision=4,
             ),
             return_exceptions=True,
         )
@@ -247,14 +372,25 @@ def test_postgres_store_locks_claim_and_persists_confirmation_result() -> None:
         assert any("for update" in sql.casefold() for sql, _params in database.queries)
 
         succeeded = await store.mark_succeeded(
-            run_id=preview["run_id"], result={"ok": True, "revision": 5}
+            run_id=preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+            result={"ok": True, "revision": 5},
         )
         replay = await store.claim_confirmation(
-            run_id=preview["run_id"], token="preview-token", base_revision=4
+            run_id=preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+            token="preview-token",
+            base_revision=4,
         )
         assert succeeded["status"] == "succeeded"
         assert replay["result"] == {"ok": True, "revision": 5}
-        assert (await store.mark_succeeded(run_id=preview["run_id"], result={}))["result"] == {
+        assert (
+            await store.mark_succeeded(
+                run_id=preview["run_id"], org_id="local", user_id="user-1", result={}
+            )
+        )["result"] == {
             "ok": True,
             "revision": 5,
         }
@@ -269,23 +405,45 @@ def test_postgres_store_persists_cancel_and_failure_terminal_states() -> None:
         cancelled = await _persist(store, key="cancel-1")
         failed = await _persist(store, key="failure-1", token="failure-token")
 
-        assert (await store.cancel(cancelled["run_id"]))["status"] == "cancelled"
-        assert (await store.cancel(cancelled["run_id"]))["status"] == "cancelled"
+        assert (
+            await store.cancel(cancelled["run_id"], org_id="local", user_id="user-1")
+        )["status"] == "cancelled"
+        assert (
+            await store.cancel(cancelled["run_id"], org_id="local", user_id="user-1")
+        )["status"] == "cancelled"
         with pytest.raises(RuntimeError, match="cancelled"):
             await store.claim_confirmation(
-                run_id=cancelled["run_id"], token="preview-token", base_revision=4
+                run_id=cancelled["run_id"],
+                org_id="local",
+                user_id="user-1",
+                token="preview-token",
+                base_revision=4,
             )
 
         await store.claim_confirmation(
-            run_id=failed["run_id"], token="failure-token", base_revision=4
+            run_id=failed["run_id"],
+            org_id="local",
+            user_id="user-1",
+            token="failure-token",
+            base_revision=4,
         )
         first_failure = await store.mark_failed(
-            run_id=failed["run_id"], error="apply failed before commit"
+            run_id=failed["run_id"],
+            org_id="local",
+            user_id="user-1",
+            error="apply failed before commit",
         )
-        replay = await store.mark_failed(run_id=failed["run_id"], error="replacement")
+        replay = await store.mark_failed(
+            run_id=failed["run_id"],
+            org_id="local",
+            user_id="user-1",
+            error="replacement",
+        )
         assert first_failure["status"] == "failed"
         assert replay["error"] == "apply failed before commit"
-        assert (await store.load(failed["run_id"]))["parsed_state"]["entity_type"] == (
+        assert (
+            await store.load(failed["run_id"], org_id="local", user_id="user-1")
+        )["parsed_state"]["entity_type"] == (
             "project_master"
         )
 
@@ -312,3 +470,132 @@ def test_import_lifecycle_payload_migration_is_additive_and_role_scoped() -> Non
     assert "add column if not exists parsed_state jsonb" in sql
     assert "grant select, insert, update" in sql
     assert "to costflow_business" in sql
+
+
+def test_production_app_restart_confirms_durable_preview_exactly_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_preview(monkeypatch)
+    database = _FakeDatabase()
+    writes: list[tuple[str, str]] = []
+
+    async def apply(parsed, run, idempotency_key: str):
+        writes.append((parsed.rows[0]["project_name"], run.user_id))
+        return {"ok": True, "idempotency_key": idempotency_key, "revision": 1}
+
+    first_app = _production_app(database, apply)
+    preview = TestClient(first_app).post(
+        "/imports/files",
+        headers=_entry_headers(),
+        content=b"durable-xlsx",
+    )
+    assert preview.status_code == 200
+    preview_body = preview.json()
+    assert preview_body["status"] == "awaiting_confirmation"
+    assert first_app.state.secure_import_service._pending == {}
+    stored_preview = database.rows[preview_body["run_id"]]
+    assert stored_preview["upload_payload"] == b"durable-xlsx"
+    assert stored_preview["parsed_state"]["rows"][0]["project_name"] == "Alpha"
+
+    restarted_app = _production_app(database, apply)
+    confirm_body = {
+        "preview_token": preview_body["preview_token"],
+        "base_revision": 0,
+    }
+    denied = TestClient(restarted_app).post(
+        f"/imports/files/{preview_body['run_id']}/confirm",
+        headers=_entry_headers(user_id="user-2"),
+        json=confirm_body,
+    )
+    first_confirm = TestClient(restarted_app).post(
+        f"/imports/files/{preview_body['run_id']}/confirm",
+        headers=_entry_headers(),
+        json=confirm_body,
+    )
+    replay = TestClient(restarted_app).post(
+        f"/imports/files/{preview_body['run_id']}/confirm",
+        headers=_entry_headers(),
+        json=confirm_body,
+    )
+
+    assert denied.status_code == 404
+    assert first_confirm.status_code == 200
+    assert replay.status_code == 200
+    assert replay.json() == first_confirm.json()
+    assert writes == [("Alpha", "user-1")]
+
+
+def test_production_app_restart_cancel_is_owned_and_idempotent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_preview(monkeypatch)
+    database = _FakeDatabase()
+
+    async def apply(_parsed, _run, _idempotency_key: str):
+        raise AssertionError("cancelled import must not apply")
+
+    preview = TestClient(_production_app(database, apply)).post(
+        "/imports/files",
+        headers=_entry_headers(key="cancel-restart"),
+        content=b"cancel-xlsx",
+    ).json()
+    restarted = TestClient(_production_app(database, apply))
+    path = f"/imports/files/{preview['run_id']}/cancel"
+
+    denied = restarted.post(path, headers=_entry_headers(user_id="user-2"))
+    first = restarted.post(path, headers=_entry_headers())
+    replay = restarted.post(path, headers=_entry_headers())
+    confirm = restarted.post(
+        f"/imports/files/{preview['run_id']}/confirm",
+        headers=_entry_headers(),
+        json={"preview_token": preview["preview_token"], "base_revision": 0},
+    )
+
+    assert denied.status_code == 404
+    assert first.status_code == 200 and first.json()["status"] == "cancelled"
+    assert replay.json() == first.json()
+    assert confirm.status_code == 409
+
+
+def test_production_app_restart_persists_apply_failure_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_preview(monkeypatch)
+    database = _FakeDatabase()
+    attempts: list[str] = []
+
+    async def fail(_parsed, _run, idempotency_key: str):
+        attempts.append(idempotency_key)
+        raise RuntimeError("apply failed after restart")
+
+    preview = TestClient(_production_app(database, fail)).post(
+        "/imports/files",
+        headers=_entry_headers(key="failure-restart"),
+        content=b"failure-xlsx",
+    ).json()
+    restarted = TestClient(_production_app(database, fail))
+    path = f"/imports/files/{preview['run_id']}/confirm"
+    body = {"preview_token": preview["preview_token"], "base_revision": 0}
+
+    first = restarted.post(path, headers=_entry_headers(), json=body)
+    replay = restarted.post(path, headers=_entry_headers(), json=body)
+    stored = asyncio.run(
+        _store(database).load(
+            preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+        )
+    )
+
+    assert first.status_code == 409
+    assert replay.status_code == 409
+    assert attempts == ["failure-restart"]
+    assert stored["status"] == "failed"
+    assert stored["error"] == "apply failed after restart"
+
+
+def test_development_app_keeps_explicit_in_memory_lifecycle() -> None:
+    app = create_app(Settings(runtime_environment="development"), auth_backend=_ProductionAuth())
+
+    assert app.state.import_lifecycle_store is None
+    assert app.state.secure_import_service._durable_lifecycle is None
