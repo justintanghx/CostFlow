@@ -74,6 +74,13 @@ ANALYSIS_PROJECTION_VALUE_FIELDS = {
             "dynamic_unit_metric",
         }
     ),
+    "payment": frozenset(
+        {
+            "project_id", "project_name", "cost_code", "cost_code_description",
+            "cost_code_description_zh", "budget_amount", "dynamic_cost", "incurred_cost",
+            "period_start", "period_label", "payment_amount",
+        }
+    ),
 }
 
 

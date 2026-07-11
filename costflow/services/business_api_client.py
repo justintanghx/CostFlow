@@ -24,7 +24,7 @@ WRITE_CONTRACT_PATHS = {
     "/imports/files",
     "/reports/generate-snapshot",
 }
-ANALYSIS_PROJECTION_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics"})
+ANALYSIS_PROJECTION_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "payment"})
 
 TransportResponse = tuple[int, str] | tuple[int, str, dict[str, str]]
 Transport = Callable[[str, str, dict[str, str], bytes | None], TransportResponse]
