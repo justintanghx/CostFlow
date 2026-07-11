@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import os
+import secrets
 import tempfile
 import uuid
 from collections.abc import AsyncIterable, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any, BinaryIO
@@ -20,6 +22,11 @@ from .file_imports import (
     SOURCE_IMPORT_TYPES,
     ParsedImportFile,
     parse_import_path,
+)
+from .import_lifecycle import (
+    ImportLifecycleStore,
+    PostgresImportLifecycleStore,
+    inspect_archive,
 )
 from .models import UserContext
 from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission
@@ -138,6 +145,7 @@ class SecureImportService:
         repository: Any,
         org_id: str,
         run_store: InMemoryImportRunStore | None = None,
+        lifecycle_store: PostgresImportLifecycleStore | None = None,
         current_revision: Callable[[ImportRequest], Awaitable[int]] | None = None,
         max_bytes: int = MAX_IMPORT_FILE_BYTES,
     ) -> None:
@@ -146,6 +154,146 @@ class SecureImportService:
         self._runs = run_store or InMemoryImportRunStore()
         self._current_revision = current_revision
         self._max_bytes = int(max_bytes)
+        self._lifecycle = ImportLifecycleStore()
+        self._durable_lifecycle = lifecycle_store
+        self._pending: dict[str, tuple[ParsedImportFile, ImportRun, Callable[..., Awaitable[dict[str, Any]]]]] = {}
+
+    async def preview_async_stream(self, *, user: UserContext, request: ImportRequest, stream: AsyncIterable[bytes], apply: Callable[..., Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+        await self.authorize(user=user, request=request)
+        with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
+            staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
+            file_hash, byte_count = await _stage_async_and_hash(stream, staged, max_bytes=self._max_bytes)
+            if self._durable_lifecycle is not None:
+                return await self._preview_durable(
+                    user=user,
+                    request=request,
+                    staged=staged,
+                    file_hash=file_hash,
+                    byte_count=byte_count,
+                )
+            run = self._runs.start(user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count)
+            if run.status == "succeeded" and run.result is not None:
+                return dict(run.result)
+            try:
+                parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
+                payload = open(staged, "rb").read()
+                lifecycle = self._lifecycle.preview(payload=payload, base_revision=request.base_revision)
+                run.status = "awaiting_confirmation"
+                self._pending[lifecycle.run_id] = (parsed, run, apply)
+                return {"run_id": lifecycle.run_id, "status": lifecycle.status, "preview_token": lifecycle.preview_token, "report": lifecycle.report}
+            except Exception as exc:
+                run.status = "failed"
+                run.error = str(exc)
+                raise
+
+    async def confirm(
+        self,
+        *,
+        run_id: str,
+        token: str,
+        base_revision: int,
+        user: UserContext | None = None,
+        org_id: str = "",
+        apply: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        if self._durable_lifecycle is not None:
+            if user is None or apply is None or not org_id:
+                raise RuntimeError("durable import confirmation requires owner and apply callback")
+            claimed = await self._durable_lifecycle.claim_confirmation(
+                run_id=run_id,
+                org_id=org_id,
+                user_id=user.user_id,
+                token=token,
+                base_revision=base_revision,
+            )
+            if claimed["status"] == "succeeded" and claimed["result"] is not None:
+                return dict(claimed["result"])
+            claim_id = str(claimed.get("apply_claim_id") or "")
+            if not claim_id:
+                raise RuntimeError("durable import claim did not return a claim id")
+            try:
+                request = _request_from_durable(claimed)
+                parsed = ParsedImportFile(**dict(claimed["parsed_state"] or {}))
+                run = ImportRun(
+                    run_id=str(claimed["run_id"]),
+                    user_id=str(claimed["user_id"]),
+                    request=request,
+                    parser_version=str(claimed["parser_version"]),
+                    status="applying",
+                    file_hash=str(claimed["file_hash"]),
+                    bytes_received=int(claimed["file_bytes"]),
+                    created_at=str(claimed.get("created_at") or ""),
+                )
+                result = await _invoke_apply_with_lease(
+                    store=self._durable_lifecycle,
+                    run_id=run_id,
+                    org_id=org_id,
+                    user_id=user.user_id,
+                    claim_id=claim_id,
+                    apply=apply,
+                    parsed=parsed,
+                    run=run,
+                    idempotency_key=request.idempotency_key,
+                )
+            except Exception as exc:
+                await self._durable_lifecycle.mark_failed(
+                    run_id=run_id,
+                    org_id=org_id,
+                    user_id=user.user_id,
+                    claim_id=claim_id,
+                    error=str(exc),
+                )
+                raise
+            persisted = await self._durable_lifecycle.mark_succeeded(
+                run_id=run_id,
+                org_id=org_id,
+                user_id=user.user_id,
+                claim_id=claim_id,
+                result=dict(result),
+            )
+            return dict(persisted["result"] or {})
+
+        parsed, run, apply = self._pending[run_id]
+        lifecycle = self._lifecycle.runs[run_id]
+        if lifecycle.status == "succeeded" and lifecycle.result is not None:
+            return dict(lifecycle.result)
+        if lifecycle.status == "cancelled":
+            raise RuntimeError("import was cancelled before apply")
+        if lifecycle.preview_token != token or lifecycle.base_revision != base_revision:
+            raise RuntimeError("preview confirmation token is invalid")
+        lifecycle.status = "applying"
+        try:
+            result = await _invoke_apply(apply, parsed, run, run.request.idempotency_key)
+            lifecycle.result = dict(result)
+            lifecycle.status = "succeeded"
+            run.status = "succeeded"
+            run.result = dict(result)
+            return dict(result)
+        except Exception as exc:
+            lifecycle.status = "failed"
+            lifecycle.error = str(exc)
+            run.status = "failed"
+            run.error = str(exc)
+            raise
+
+    async def cancel(
+        self,
+        run_id: str,
+        *,
+        user: UserContext | None = None,
+        org_id: str = "",
+    ) -> dict[str, Any]:
+        if self._durable_lifecycle is not None:
+            if user is None or not org_id:
+                raise RuntimeError("durable import cancellation requires owner")
+            return await self._durable_lifecycle.cancel(
+                run_id,
+                org_id=org_id,
+                user_id=user.user_id,
+            )
+        self._lifecycle.cancel(run_id)
+        run = self._lifecycle.runs[run_id]
+        return {"run_id": run_id, "status": run.status}
 
     async def authorize(self, *, user: UserContext, request: ImportRequest) -> None:
         if not str(user.user_id or "").strip() or not str(request.actor_session_id or "").strip():
@@ -168,7 +316,9 @@ class SecureImportService:
         )
         if not decision.allowed:
             raise ImportAuthorizationError(decision.reason)
-        has_existing_run = self._has_existing_run(user_id=user.user_id, request=request)
+        has_existing_run = await self._has_existing_run(
+            user_id=user.user_id, request=request
+        )
         if self._current_revision is not None and not has_existing_run:
             revision = await self._current_revision(request)
             if request.base_revision != revision:
@@ -176,9 +326,65 @@ class SecureImportService:
                     f"base_revision {request.base_revision} is stale; current revision is {revision}"
                 )
 
-    def _has_existing_run(self, *, user_id: str, request: ImportRequest) -> bool:
+    async def _has_existing_run(self, *, user_id: str, request: ImportRequest) -> bool:
+        if self._durable_lifecycle is not None:
+            existing = await self._durable_lifecycle.find_idempotent_preview(
+                org_id=request.org_id,
+                user_id=user_id,
+                import_type=request.import_type,
+                idempotency_key=request.idempotency_key,
+            )
+            return existing is not None
         key = (request.org_id, user_id, request.import_type, request.idempotency_key)
         return key in self._runs._keys
+
+    async def _preview_durable(
+        self,
+        *,
+        user: UserContext,
+        request: ImportRequest,
+        staged: str,
+        file_hash: str,
+        byte_count: int,
+    ) -> dict[str, Any]:
+        parsed = parse_import_path(
+            import_type=request.import_type,
+            filename=request.filename,
+            upload_path=staged,
+        )
+        with open(staged, "rb") as source:
+            payload = source.read()
+        report = inspect_archive(payload)
+        preview_token = secrets.token_urlsafe(24)
+        persisted = await self._durable_lifecycle.persist_preview(
+            org_id=request.org_id,
+            user_id=user.user_id,
+            actor_session_id=request.actor_session_id,
+            import_type=request.import_type,
+            project_ids=request.project_ids,
+            idempotency_key=request.idempotency_key,
+            base_revision=request.base_revision,
+            file_hash=file_hash,
+            file_bytes=byte_count,
+            parser_version=PARSER_VERSION,
+            preview_token=preview_token,
+            preview_report=report,
+            preview_metadata={"request": asdict(request)},
+            upload_payload=payload,
+            parsed_state=asdict(parsed),
+        )
+        if not persisted.pop("_created", False):
+            if persisted["status"] == "succeeded" and persisted["result"] is not None:
+                return dict(persisted["result"])
+            raise ImportConflictError(
+                "idempotent import preview already exists; use its original confirmation token"
+            )
+        return {
+            "run_id": persisted["run_id"],
+            "status": persisted["status"],
+            "preview_token": preview_token,
+            "report": dict(persisted["preview_report"] or {}),
+        }
 
     async def process(
         self,
@@ -255,6 +461,13 @@ class SecureImportService:
                 raise
 
 
+def _request_from_durable(row: dict[str, Any]) -> ImportRequest:
+    metadata = dict(row.get("preview_metadata") or {})
+    request_state = dict(metadata.get("request") or {})
+    request_state["project_ids"] = tuple(request_state.get("project_ids") or ())
+    return ImportRequest(**request_state)
+
+
 def _stage_and_hash(
     stream: BinaryIO, path: str, *, max_bytes: int = MAX_IMPORT_FILE_BYTES
 ) -> tuple[str, int]:
@@ -303,3 +516,70 @@ async def _invoke_apply(
     if accepts_key:
         return await apply(parsed, run, idempotency_key)
     return await apply(parsed, run)
+
+
+async def _invoke_apply_with_lease(
+    *,
+    store: PostgresImportLifecycleStore,
+    run_id: str,
+    org_id: str,
+    user_id: str,
+    claim_id: str,
+    apply: Callable[..., Awaitable[dict[str, Any]]],
+    parsed: ParsedImportFile,
+    run: ImportRun,
+    idempotency_key: str,
+) -> dict[str, Any]:
+    apply_task = asyncio.create_task(_invoke_apply(apply, parsed, run, idempotency_key))
+    heartbeat_task = asyncio.create_task(
+        _renew_apply_lease(
+            store=store,
+            run_id=run_id,
+            org_id=org_id,
+            user_id=user_id,
+            claim_id=claim_id,
+        )
+    )
+    try:
+        done, _pending = await asyncio.wait(
+            {apply_task, heartbeat_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+    except BaseException:
+        apply_task.cancel()
+        heartbeat_task.cancel()
+        await asyncio.gather(apply_task, heartbeat_task, return_exceptions=True)
+        raise
+    if apply_task in done:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+        return await apply_task
+
+    apply_task.cancel()
+    try:
+        await apply_task
+    except asyncio.CancelledError:
+        pass
+    heartbeat_error = heartbeat_task.exception()
+    raise RuntimeError("import apply lease heartbeat failed") from heartbeat_error
+
+
+async def _renew_apply_lease(
+    *,
+    store: PostgresImportLifecycleStore,
+    run_id: str,
+    org_id: str,
+    user_id: str,
+    claim_id: str,
+) -> None:
+    interval = max(0.25, store.lease_seconds / 3)
+    while True:
+        await asyncio.sleep(interval)
+        await store.renew_claim(
+            run_id=run_id,
+            org_id=org_id,
+            user_id=user_id,
+            claim_id=claim_id,
+        )

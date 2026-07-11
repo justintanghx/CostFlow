@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from io import BytesIO
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from openpyxl import Workbook
 
 from business_api.file_imports import ParsedImportFile
 from business_api.models import UserContext
@@ -22,6 +24,13 @@ class _ReceiveSpy:
     async def __call__(self) -> dict[str, Any]:
         self.calls += 1
         return {"type": "http.request", "body": self.body, "more_body": False}
+
+
+def _xlsx() -> bytes:
+    workbook = Workbook()
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
 
 
 def _headers(**overrides: str) -> dict[str, str]:
@@ -130,7 +139,7 @@ def test_unauthorized_and_stale_requests_do_not_read_asgi_body(monkeypatch) -> N
     assert reads == 0
 
 
-def test_raw_body_normal_and_duplicate_apply_once(monkeypatch) -> None:
+def test_raw_body_preview_defers_apply_until_confirmation(monkeypatch) -> None:
     async def user(_request: Request) -> UserContext:
         return UserContext(user_id="u1", role="admin")
 
@@ -141,13 +150,11 @@ def test_raw_body_normal_and_duplicate_apply_once(monkeypatch) -> None:
         ),
     )
     app, applied = _app(resolve_user=user)
-    first = asyncio.run(_request(app, headers=_headers()))
-    duplicate = asyncio.run(_request(app, headers=_headers()))
-
-    assert first[0] == duplicate[0] == 200
-    assert first[1] == duplicate[1]
-    assert first[2] == duplicate[2] == 1
-    assert applied == ["import-1"]
+    preview = asyncio.run(_request(app, headers=_headers(), body=_xlsx()))
+    assert preview[0] == 200
+    assert preview[1]["status"] == "awaiting_confirmation"
+    assert preview[2] == 1
+    assert applied == []
 
 
 def test_invalid_base_revision_is_400_without_reading_body() -> None:

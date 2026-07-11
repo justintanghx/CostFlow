@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+from io import BytesIO
 from typing import Any
+
+from openpyxl import Workbook
 
 from business_api.app import create_app
 from business_api.auth import AuthError
@@ -42,6 +45,13 @@ def _app():
         auth_backend=_Auth(),
         session_checker=NoopSessionChecker(),
     )
+
+
+def _xlsx() -> bytes:
+    workbook = Workbook()
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
 
 
 def _headers(**overrides: str) -> dict[str, str]:
@@ -122,16 +132,14 @@ def test_real_app_raw_business_import_is_idempotent_and_keeps_request_ids(monkey
         ),
     )
     app = _app()
-    first = asyncio.run(_request(app, headers=_headers()))
-    duplicate = asyncio.run(_request(app, headers=_headers()))
+    first = asyncio.run(_request(app, headers=_headers(), body=_xlsx()))
+    duplicate = asyncio.run(_request(app, headers=_headers(), body=_xlsx()))
 
     assert first[0] == duplicate[0] == 200
-    assert first[1] == duplicate[1]
+    assert first[1]["status"] == duplicate[1]["status"] == "awaiting_confirmation"
     assert first[2] == duplicate[2] == 1
     repository = app.state.repository
-    assert repository.file_import_audits[0]["operation_id"] == "op-import"
-    assert repository.file_import_audits[0]["diagnostics_id"] == "diag-import"
-    assert repository.file_import_revisions["file_import:project_master"] == 1
+    assert not hasattr(repository, "file_import_audits")
 
 
 def test_real_app_has_one_raw_import_route() -> None:

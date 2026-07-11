@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import secrets
 import time
+import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
@@ -70,6 +71,473 @@ class ImportLifecycleStore:
             run.status = "failed"
             run.error = str(exc)
             raise
+
+
+class PostgresImportLifecycleStore:
+    """Durable lifecycle state; production composition must use this store."""
+
+    _SELECT_COLUMNS = """
+        run_id::text as run_id,
+        org_id,
+        user_id,
+        actor_session_id,
+        import_type,
+        project_ids,
+        idempotency_key,
+        base_revision,
+        file_hash,
+        file_bytes,
+        parser_version,
+        status,
+        preview_token_hash,
+        preview_report,
+        preview_metadata,
+        upload_payload,
+        parsed_state,
+        result,
+        error,
+        apply_claim_id::text as apply_claim_id,
+        apply_lease_until,
+        apply_attempt_count,
+        created_at,
+        updated_at,
+        confirmed_at,
+        cancelled_at
+    """
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        connect: Callable[[str], Awaitable[Any]] | None = None,
+        lease_seconds: int = 60,
+    ) -> None:
+        if not str(dsn).strip():
+            raise RuntimeError("production import lifecycle requires PostgreSQL")
+        self.dsn = dsn
+        self._connect = connect
+        self.lease_seconds = int(lease_seconds)
+        if self.lease_seconds <= 0:
+            raise ValueError("import apply lease must be positive")
+
+    async def persist_preview(
+        self,
+        *,
+        org_id: str,
+        user_id: str,
+        actor_session_id: str,
+        import_type: str,
+        project_ids: tuple[str, ...],
+        idempotency_key: str,
+        base_revision: int,
+        file_hash: str,
+        file_bytes: int,
+        parser_version: str,
+        preview_token: str,
+        preview_report: dict[str, Any],
+        preview_metadata: dict[str, Any],
+        upload_payload: bytes,
+        parsed_state: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Persist a restart-safe preview or return the matching idempotent preview."""
+        clean_org_id = str(org_id or "").strip()
+        clean_user_id = str(user_id or "").strip()
+        clean_import_type = str(import_type or "").strip()
+        clean_key = str(idempotency_key or "").strip()
+        clean_hash = str(file_hash or "").strip()
+        if not all((clean_org_id, clean_user_id, clean_import_type, clean_key, clean_hash)):
+            raise ValueError("preview identity and file hash are required")
+        if not str(actor_session_id or "").strip() or not str(preview_token or ""):
+            raise ValueError("actor session and preview token are required")
+
+        run_id = str(uuid.uuid4())
+        token_hash = self._token_hash(preview_token)
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:insert_preview */
+                    insert into file_import_runs(
+                        run_id, org_id, user_id, actor_session_id, import_type,
+                        project_ids, idempotency_key, base_revision, file_hash,
+                        file_bytes, parser_version, status, preview_token_hash,
+                        preview_report, preview_metadata, upload_payload, parsed_state
+                    )
+                    values (
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, 'awaiting_confirmation', %s, %s, %s, %s, %s
+                    )
+                    on conflict (org_id, user_id, import_type, idempotency_key) do nothing
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        run_id,
+                        clean_org_id,
+                        clean_user_id,
+                        str(actor_session_id).strip(),
+                        clean_import_type,
+                        self._json_param(list(project_ids)),
+                        clean_key,
+                        int(base_revision),
+                        clean_hash,
+                        int(file_bytes),
+                        str(parser_version or "").strip(),
+                        token_hash,
+                        self._json_param(preview_report),
+                        self._json_param(preview_metadata),
+                        bytes(upload_payload),
+                        self._json_param(parsed_state),
+                    ),
+                )
+                row = await cur.fetchone()
+                created = row is not None
+                if row is None:
+                    await cur.execute(
+                        f"""
+                        /* lifecycle:select_idempotency */
+                        select {self._SELECT_COLUMNS}
+                        from file_import_runs
+                        where org_id = %s and user_id = %s
+                          and import_type = %s and idempotency_key = %s
+                        for update
+                        """,
+                        (clean_org_id, clean_user_id, clean_import_type, clean_key),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise RuntimeError("idempotent preview row disappeared")
+                    if not self._matches_preview(
+                        row,
+                        actor_session_id=str(actor_session_id).strip(),
+                        project_ids=project_ids,
+                        base_revision=int(base_revision),
+                        file_hash=clean_hash,
+                        file_bytes=int(file_bytes),
+                    ):
+                        raise RuntimeError(
+                            "idempotency key was already used for different preview input"
+                        )
+        result = self._run(row)
+        result["_created"] = created
+        return result
+
+    async def claim_confirmation(
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        token: str,
+        base_revision: int,
+    ) -> dict[str, Any]:
+        """Atomically claim one preview; completed confirmations replay their stored result."""
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
+                if row is None:
+                    raise KeyError(run_id)
+                status = str(row.get("status") or "")
+                if status == "cancelled":
+                    raise RuntimeError("import was cancelled before apply")
+                if status == "failed":
+                    raise RuntimeError("import previously failed")
+                if int(row.get("base_revision") or 0) != int(base_revision):
+                    raise RuntimeError("base revision is stale")
+                expected_hash = str(row.get("preview_token_hash") or "")
+                if not expected_hash or not secrets.compare_digest(
+                    expected_hash, self._token_hash(token)
+                ):
+                    raise RuntimeError("preview confirmation token is invalid")
+                if status == "succeeded":
+                    return self._run(row)
+                if status not in {"awaiting_confirmation", "applying"}:
+                    raise RuntimeError("preview confirmation cannot be claimed")
+                claim_id = str(uuid.uuid4())
+                await cur.execute(
+                    f"""
+                    /* lifecycle:mark_applying */
+                    update file_import_runs
+                    set status = 'applying',
+                        apply_claim_id = %s,
+                        apply_lease_until = now() + (%s * interval '1 second'),
+                        apply_attempt_count = apply_attempt_count + 1,
+                        confirmed_at = coalesce(confirmed_at, now()),
+                        updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and (
+                        status = 'awaiting_confirmation'
+                        or (
+                          status = 'applying'
+                          and (apply_lease_until is null or apply_lease_until <= now())
+                        )
+                      )
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        claim_id,
+                        self.lease_seconds,
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("preview confirmation has an active apply lease")
+        return self._run(row)
+
+    async def renew_claim(
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        claim_id: str,
+    ) -> dict[str, Any]:
+        """Extend only the currently authoritative apply claim."""
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:renew_apply_lease */
+                    update file_import_runs
+                    set apply_lease_until = now() + (%s * interval '1 second'),
+                        updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'applying' and apply_claim_id = %s
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        self.lease_seconds,
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                        str(claim_id),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("import apply claim is no longer authoritative")
+        return self._run(row)
+
+    async def mark_succeeded(
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        claim_id: str,
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
+                if row is None:
+                    raise KeyError(run_id)
+                if row.get("status") == "succeeded":
+                    return self._run(row)
+                if row.get("status") != "applying":
+                    raise RuntimeError("only a claimed import can succeed")
+                if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
+                    raise RuntimeError("import apply claim is no longer authoritative")
+                await cur.execute(
+                    f"""
+                    /* lifecycle:mark_succeeded */
+                    update file_import_runs
+                    set status = 'succeeded', result = %s, error = null,
+                        apply_lease_until = null, updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'applying' and apply_claim_id = %s
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        self._json_param(result),
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                        str(claim_id),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("claimed import state changed before success")
+        return self._run(row)
+
+    async def cancel(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any]:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
+                if row is None:
+                    raise KeyError(run_id)
+                status = str(row.get("status") or "")
+                if status in {"cancelled", "succeeded", "failed"}:
+                    return self._run(row)
+                if status == "applying":
+                    raise RuntimeError("claimed import cannot be cancelled")
+                await cur.execute(
+                    f"""
+                    /* lifecycle:mark_cancelled */
+                    update file_import_runs
+                    set status = 'cancelled', cancelled_at = now(), updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status in ('uploaded', 'validating', 'awaiting_confirmation')
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (str(run_id), str(org_id), str(user_id)),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("import state changed before cancellation")
+        return self._run(row)
+
+    async def mark_failed(
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        claim_id: str,
+        error: str,
+    ) -> dict[str, Any]:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                row = await self._locked_run(cur, run_id, org_id=org_id, user_id=user_id)
+                if row is None:
+                    raise KeyError(run_id)
+                if row.get("status") in {"failed", "succeeded", "cancelled"}:
+                    return self._run(row)
+                if row.get("status") != "applying":
+                    raise RuntimeError("only a claimed import can fail")
+                if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
+                    raise RuntimeError("import apply claim is no longer authoritative")
+                await cur.execute(
+                    f"""
+                    /* lifecycle:mark_failed */
+                    update file_import_runs
+                    set status = 'failed', error = %s,
+                        apply_lease_until = null, updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'applying' and apply_claim_id = %s
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        str(error or "")[:4000],
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                        str(claim_id),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("import state changed before failure was recorded")
+        return self._run(row)
+
+    async def load(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any]:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:select_run */
+                    select {self._SELECT_COLUMNS}
+                    from file_import_runs
+                    where run_id = %s and org_id = %s and user_id = %s
+                    """,
+                    (str(run_id), str(org_id), str(user_id)),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise KeyError(run_id)
+        return self._run(row)
+
+    async def find_idempotent_preview(
+        self, *, org_id: str, user_id: str, import_type: str, idempotency_key: str
+    ) -> dict[str, Any] | None:
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:select_idempotency_read */
+                    select {self._SELECT_COLUMNS}
+                    from file_import_runs
+                    where org_id = %s and user_id = %s
+                      and import_type = %s and idempotency_key = %s
+                    """,
+                    (
+                        str(org_id),
+                        str(user_id),
+                        str(import_type),
+                        str(idempotency_key),
+                    ),
+                )
+                row = await cur.fetchone()
+        return self._run(row) if row is not None else None
+
+    async def _connection(self):
+        if self._connect is not None:
+            return await self._connect(self.dsn)
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        return await AsyncConnection.connect(self.dsn, row_factory=dict_row)
+
+    def _json_param(self, value: Any) -> Any:
+        if self._connect is not None:
+            return value
+        from psycopg.types.json import Jsonb
+
+        return Jsonb(value)
+
+    async def _locked_run(self, cur, run_id: str, *, org_id: str, user_id: str):
+        await cur.execute(
+            f"""
+            /* lifecycle:select_run_for_update */
+            select {self._SELECT_COLUMNS}
+            from file_import_runs
+            where run_id = %s and org_id = %s and user_id = %s
+            for update
+            """,
+            (str(run_id), str(org_id), str(user_id)),
+        )
+        return await cur.fetchone()
+
+    @staticmethod
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _matches_preview(
+        row: dict[str, Any],
+        *,
+        actor_session_id: str,
+        project_ids: tuple[str, ...],
+        base_revision: int,
+        file_hash: str,
+        file_bytes: int,
+    ) -> bool:
+        return (
+            str(row.get("actor_session_id") or "") == actor_session_id
+            and tuple(str(item) for item in (row.get("project_ids") or [])) == tuple(project_ids)
+            and int(row.get("base_revision") or 0) == base_revision
+            and str(row.get("file_hash") or "") == file_hash
+            and int(row.get("file_bytes") or 0) == file_bytes
+        )
+
+    @staticmethod
+    def _run(row: dict[str, Any]) -> dict[str, Any]:
+        result = dict(row)
+        payload = result.get("upload_payload")
+        if isinstance(payload, memoryview):
+            result["upload_payload"] = payload.tobytes()
+        return result
 
 
 def inspect_archive(payload: bytes, *, limits: dict[str, int] | None = None) -> dict[str, Any]:
