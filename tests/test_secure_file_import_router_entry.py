@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+
+from business_api.file_imports import ParsedImportFile
+from business_api.models import UserContext
+from business_api.repository import InMemoryBusinessRepository
+from business_api.secure_file_import_router import create_secure_file_import_router
+from business_api.secure_file_imports import SecureImportService
+
+
+class _ReceiveSpy:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.calls = 0
+
+    async def __call__(self) -> dict[str, Any]:
+        self.calls += 1
+        return {"type": "http.request", "body": self.body, "more_body": False}
+
+
+def _headers(**overrides: str) -> dict[str, str]:
+    headers = {
+        "Authorization": "Bearer valid",
+        "X-CostFlow-Actor-Session-Id": " session-1 ",
+        "X-CostFlow-Org-Id": " org-1 ",
+        "X-CostFlow-Import-Type": " project_master ",
+        "X-CostFlow-Filename": " fixture.xlsx ",
+        "X-CostFlow-Project-Ids": " project-1, project-2 ",
+        "X-CostFlow-Base-Revision": " 3 ",
+        "Idempotency-Key": " import-1 ",
+        "X-CostFlow-Client-Version": "2.2.1",
+    }
+    headers.update(overrides)
+    return headers
+
+
+async def _request(
+    app: FastAPI, *, headers: dict[str, str], body: bytes = b"raw-file"
+) -> tuple[int, dict[str, Any], int]:
+    receive = _ReceiveSpy(body)
+    response_start: dict[str, Any] = {}
+    response_body = bytearray()
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start":
+            response_start.update(message)
+        elif message["type"] == "http.response.body":
+            response_body.extend(message.get("body", b""))
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/imports/files",
+        "raw_path": b"/imports/files",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(key.lower().encode(), value.encode()) for key, value in headers.items()],
+        "client": ("test", 1),
+        "server": ("test", 80),
+    }
+    await app(scope, receive, send)
+    return response_start["status"], json.loads(response_body), receive.calls
+
+
+def _app(
+    *,
+    resolve_user: Callable[[Request], Awaitable[UserContext]],
+    current_revision: int = 3,
+) -> tuple[FastAPI, list[str]]:
+    applied: list[str] = []
+
+    async def revision(_request):
+        return current_revision
+
+    service = SecureImportService(
+        repository=InMemoryBusinessRepository(),
+        org_id="org-1",
+        current_revision=revision,
+    )
+
+    async def require_session(user: UserContext, session_id: str) -> None:
+        assert user.user_id == "u1"
+        assert session_id == "session-1"
+
+    async def apply(parsed, run, idempotency_key):
+        applied.append(idempotency_key)
+        return {"run_id": run.run_id, "rows": len(parsed.rows)}
+
+    app = FastAPI()
+    app.include_router(
+        create_secure_file_import_router(
+            service,
+            resolve_user=resolve_user,
+            require_session=require_session,
+            apply=apply,
+        )
+    )
+    return app, applied
+
+
+def test_unauthorized_and_stale_requests_do_not_read_asgi_body(monkeypatch) -> None:
+    async def unauthorized(_request: Request) -> UserContext:
+        raise HTTPException(status_code=401, detail={"code": "invalid_token"})
+
+    unauthorized_app, _ = _app(resolve_user=unauthorized)
+    status, _payload, reads = asyncio.run(_request(unauthorized_app, headers=_headers()))
+    assert status == 401
+    assert reads == 0
+
+    async def user(_request: Request) -> UserContext:
+        return UserContext(user_id="u1", role="admin")
+
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.parse_import_path",
+        lambda **_: ParsedImportFile(import_type="project_master", entity_type="projects", rows=[]),
+    )
+    stale_app, _ = _app(resolve_user=user, current_revision=4)
+    status, payload, reads = asyncio.run(_request(stale_app, headers=_headers()))
+    assert status == 409
+    assert payload["detail"]["code"] == "revision_conflict"
+    assert reads == 0
+
+
+def test_raw_body_normal_and_duplicate_apply_once(monkeypatch) -> None:
+    async def user(_request: Request) -> UserContext:
+        return UserContext(user_id="u1", role="admin")
+
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.parse_import_path",
+        lambda **_: ParsedImportFile(
+            import_type="project_master", entity_type="projects", rows=[{"id": "1"}]
+        ),
+    )
+    app, applied = _app(resolve_user=user)
+    first = asyncio.run(_request(app, headers=_headers()))
+    duplicate = asyncio.run(_request(app, headers=_headers()))
+
+    assert first[0] == duplicate[0] == 200
+    assert first[1] == duplicate[1]
+    assert first[2] == duplicate[2] == 1
+    assert applied == ["import-1"]
+
+
+def test_invalid_base_revision_is_400_without_reading_body() -> None:
+    async def user(_request: Request) -> UserContext:
+        return UserContext(user_id="u1", role="admin")
+
+    app, _ = _app(resolve_user=user)
+    status, payload, reads = asyncio.run(
+        _request(app, headers=_headers(**{"X-CostFlow-Base-Revision": "not-an-int"}))
+    )
+    assert status == 400
+    assert payload["detail"]["code"] == "invalid_import_file"
+    assert reads == 0
+
+
+def test_secure_router_exposes_only_raw_body_import_path() -> None:
+    async def user(_request: Request) -> UserContext:
+        return UserContext(user_id="u1", role="admin")
+
+    app, _ = _app(resolve_user=user)
+    included_routers = [
+        route.original_router for route in app.router.routes if hasattr(route, "original_router")
+    ]
+    import_routes = [
+        route
+        for router in included_routers
+        for route in router.routes
+        if getattr(route, "path", "").startswith("/imports/")
+    ]
+    assert [(route.path, route.methods) for route in import_routes] == [
+        ("/imports/files", {"POST"})
+    ]
+    assert all(not getattr(route, "dependant", None).body_params for route in import_routes)

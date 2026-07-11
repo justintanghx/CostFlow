@@ -20,32 +20,55 @@ def create_secure_file_import_router(
     service: SecureImportService,
     *,
     resolve_user: Callable[[Request], Awaitable[UserContext]],
-    apply: Callable[[Any, Any], Awaitable[dict[str, Any]]],
+    require_session: Callable[[UserContext, str], Awaitable[None]],
+    apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]],
 ) -> APIRouter:
     """Build a raw-body endpoint so authorization happens before request.stream()."""
     router = APIRouter()
 
-    @router.post("/imports/secure-file")
+    @router.post("/imports/files")
     async def secure_import(request: Request) -> dict[str, Any]:
-        metadata = ImportRequest(
-            import_type=request.headers.get("X-CostFlow-Import-Type", "").strip(),
-            filename=request.headers.get("X-CostFlow-Filename", "upload.bin").strip(),
-            org_id=request.headers.get("X-CostFlow-Org-Id", "").strip(),
-            project_ids=tuple(filter(None, request.headers.get("X-CostFlow-Project-Ids", "").split(","))),
-            actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", "").strip(),
-            idempotency_key=request.headers.get("Idempotency-Key", "").strip(),
-            base_revision=int(request.headers.get("X-CostFlow-Base-Revision", "0")),
-        )
-        user = await resolve_user(request)
         try:
+            metadata = _import_request_from_headers(request)
+            user = await resolve_user(request)
+            await require_session(user, metadata.actor_session_id)
             return await service.process_async_stream(
                 user=user, request=metadata, stream=request.stream(), apply=apply
             )
         except ImportAuthorizationError as exc:
-            raise HTTPException(status_code=403, detail={"code": "business_permission_denied", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=403, detail={"code": "business_permission_denied", "message": str(exc)}
+            ) from exc
         except ImportConflictError as exc:
-            raise HTTPException(status_code=409, detail={"code": "import_conflict", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=409, detail={"code": "revision_conflict", "message": str(exc)}
+            ) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail={"code": "invalid_import_file", "message": str(exc)}) from exc
+            raise HTTPException(
+                status_code=400, detail={"code": "invalid_import_file", "message": str(exc)}
+            ) from exc
 
     return router
+
+
+def _import_request_from_headers(request: Request) -> ImportRequest:
+    raw_revision = request.headers.get("X-CostFlow-Base-Revision", "").strip()
+    if not raw_revision:
+        raise ValueError("X-CostFlow-Base-Revision is required")
+    try:
+        base_revision = int(raw_revision)
+    except ValueError as exc:
+        raise ValueError("X-CostFlow-Base-Revision must be an integer") from exc
+    return ImportRequest(
+        import_type=request.headers.get("X-CostFlow-Import-Type", "").strip(),
+        filename=request.headers.get("X-CostFlow-Filename", "upload.bin").strip(),
+        org_id=request.headers.get("X-CostFlow-Org-Id", "").strip(),
+        project_ids=tuple(
+            project_id.strip()
+            for project_id in request.headers.get("X-CostFlow-Project-Ids", "").split(",")
+            if project_id.strip()
+        ),
+        actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", "").strip(),
+        idempotency_key=request.headers.get("Idempotency-Key", "").strip(),
+        base_revision=base_revision,
+    )

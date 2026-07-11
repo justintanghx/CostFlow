@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import os
 import tempfile
 import uuid
@@ -102,13 +103,17 @@ class InMemoryImportRunStore:
         self.runs: dict[str, ImportRun] = {}
         self._keys: dict[tuple[str, str, str, str], str] = {}
 
-    def start(self, *, user_id: str, request: ImportRequest, file_hash: str, byte_count: int) -> ImportRun:
+    def start(
+        self, *, user_id: str, request: ImportRequest, file_hash: str, byte_count: int
+    ) -> ImportRun:
         key = (request.org_id, user_id, request.import_type, request.idempotency_key)
         existing_id = self._keys.get(key)
         if existing_id:
             existing = self.runs[existing_id]
             if existing.file_hash != file_hash:
-                raise ImportConflictError("idempotency key was already used for different file content")
+                raise ImportConflictError(
+                    "idempotency key was already used for different file content"
+                )
             return existing
         run = ImportRun(
             run_id=uuid.uuid4().hex,
@@ -147,19 +152,26 @@ class SecureImportService:
             raise ImportAuthorizationError("import org is not authorized")
         spec = IMPORT_MANIFEST.get(request.import_type)
         if spec is None or not request.idempotency_key:
-            raise ImportAuthorizationError("import_type and idempotency_key are required before upload")
+            raise ImportAuthorizationError(
+                "import_type and idempotency_key are required before upload"
+            )
         if request.project_ids and user.role not in {"admin", "super_admin"}:
             if not set(request.project_ids).issubset(set(user.project_ids)):
                 raise ImportAuthorizationError("import project scope is not authorized")
         decision = await check_business_permission(
-            self._repository, user, action=spec.permission_action, project_ids=list(request.project_ids)
+            self._repository,
+            user,
+            action=spec.permission_action,
+            project_ids=list(request.project_ids),
         )
         if not decision.allowed:
             raise ImportAuthorizationError(decision.reason)
         if self._current_revision is not None:
             revision = await self._current_revision(request)
             if request.base_revision != revision:
-                raise ImportConflictError(f"base_revision {request.base_revision} is stale; current revision is {revision}")
+                raise ImportConflictError(
+                    f"base_revision {request.base_revision} is stale; current revision is {revision}"
+                )
 
     async def process(
         self,
@@ -167,19 +179,23 @@ class SecureImportService:
         user: UserContext,
         request: ImportRequest,
         stream: BinaryIO,
-        apply: Callable[[ParsedImportFile, ImportRun], Awaitable[dict[str, Any]]],
+        apply: Callable[[ParsedImportFile, ImportRun, str], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
         await self.authorize(user=user, request=request)
         with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
             staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
             file_hash, byte_count = _stage_and_hash(stream, staged, max_bytes=self._max_bytes)
-            run = self._runs.start(user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count)
+            run = self._runs.start(
+                user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count
+            )
             if run.status == "succeeded" and run.result is not None:
                 return dict(run.result)
             try:
-                parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
+                parsed = parse_import_path(
+                    import_type=request.import_type, filename=request.filename, upload_path=staged
+                )
                 run.status = "awaiting_confirmation"
-                result = await apply(parsed, run)
+                result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -194,7 +210,7 @@ class SecureImportService:
         user: UserContext,
         request: ImportRequest,
         data: bytes,
-        apply: Callable[[ParsedImportFile, ImportRun], Awaitable[dict[str, Any]]],
+        apply: Callable[[ParsedImportFile, ImportRun, str], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
         return await self.process(user=user, request=request, stream=BytesIO(data), apply=apply)
 
@@ -204,19 +220,25 @@ class SecureImportService:
         user: UserContext,
         request: ImportRequest,
         stream: AsyncIterable[bytes],
-        apply: Callable[[ParsedImportFile, ImportRun], Awaitable[dict[str, Any]]],
+        apply: Callable[[ParsedImportFile, ImportRun, str], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
         await self.authorize(user=user, request=request)
         with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
             staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
-            file_hash, byte_count = await _stage_async_and_hash(stream, staged, max_bytes=self._max_bytes)
-            run = self._runs.start(user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count)
+            file_hash, byte_count = await _stage_async_and_hash(
+                stream, staged, max_bytes=self._max_bytes
+            )
+            run = self._runs.start(
+                user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count
+            )
             if run.status == "succeeded" and run.result is not None:
                 return dict(run.result)
             try:
-                parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
+                parsed = parse_import_path(
+                    import_type=request.import_type, filename=request.filename, upload_path=staged
+                )
                 run.status = "awaiting_confirmation"
-                result = await apply(parsed, run)
+                result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
                 run.status = "succeeded"
                 run.result = dict(result)
                 return dict(result)
@@ -226,7 +248,9 @@ class SecureImportService:
                 raise
 
 
-def _stage_and_hash(stream: BinaryIO, path: str, *, max_bytes: int = MAX_IMPORT_FILE_BYTES) -> tuple[str, int]:
+def _stage_and_hash(
+    stream: BinaryIO, path: str, *, max_bytes: int = MAX_IMPORT_FILE_BYTES
+) -> tuple[str, int]:
     digest = hashlib.sha256()
     total = 0
     with open(path, "wb") as target:
@@ -257,3 +281,18 @@ async def _stage_async_and_hash(
             digest.update(chunk)
             target.write(chunk)
     return digest.hexdigest(), total
+
+
+async def _invoke_apply(
+    apply: Callable[..., Awaitable[dict[str, Any]]],
+    parsed: ParsedImportFile,
+    run: ImportRun,
+    idempotency_key: str,
+) -> dict[str, Any]:
+    parameters = tuple(inspect.signature(apply).parameters.values())
+    accepts_key = len(parameters) >= 3 or any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL for parameter in parameters
+    )
+    if accepts_key:
+        return await apply(parsed, run, idempotency_key)
+    return await apply(parsed, run)
