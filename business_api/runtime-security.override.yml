@@ -1,0 +1,9 @@
+# Integration owner merges these controls into the final compose/Kong topology.
+services:
+  business_api:
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 1G, pids: 256}
+    restart: unless-stopped
+    healthcheck: {test: ["CMD", "python", "-c", "import business_api"], interval: 30s}
+# Publish only the TLS gateway; never publish business_api:8000 or Postgres:5432.
