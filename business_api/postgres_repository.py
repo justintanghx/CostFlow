@@ -37,9 +37,10 @@ from .models import (
     UserContext,
 )
 from .permissions import PermissionRule
-from .postgres_mutations import apply_project_profile_mutation, read_project_profile
+from .postgres_mutations import apply_typed_mutation, read_authoritative_mutation
 from .repository import (
     ComputeJobNotFound,
+    MutationRejected,
     ReportSnapshotNotFound,
     RevisionConflict,
     StoredReportSnapshot,
@@ -112,6 +113,14 @@ class PostgresBusinessRepository:
         from psycopg.types.json import Jsonb
 
         entity_key = _entity_key(body)
+        # Reject every unimplemented operation/entity pair before revisions, audit, or jobs.
+        # The registry performs the same check again inside the transaction.
+        from .postgres_mutations import MUTATION_HANDLERS
+
+        if (body.operation, body.entity_type) not in MUTATION_HANDLERS:
+            raise MutationRejected(
+                400, "unregistered_typed_mutation", "mutation is not implemented for PostgreSQL"
+            )
         guard_revisions = dict(_guard_revisions(body, primary_entity_key=entity_key))
         expected_revisions = {entity_key: int(body.base_revision), **guard_revisions}
         conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
@@ -155,8 +164,7 @@ class PostgresBusinessRepository:
                     current_revisions[revision_key] = current_revision
                 next_revision = current_revisions.get(entity_key, 0) + 1
                 audit_id = uuid.uuid4().hex
-                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
-                    await apply_project_profile_mutation(cur, body, user)
+                await apply_typed_mutation(cur, body, user)
                 for revision_key in sorted(current_revisions):
                     await cur.execute(
                         """
@@ -166,9 +174,7 @@ class PostgresBusinessRepository:
                         """,
                         (current_revisions[revision_key] + 1, revision_key),
                     )
-                authoritative = {}
-                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
-                    authoritative = await read_project_profile(cur, str(body.entity_id or ""))
+                authoritative = await read_authoritative_mutation(cur, body)
                 await cur.execute(
                     """
                     insert into business_mutations(

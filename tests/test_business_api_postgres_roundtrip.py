@@ -16,7 +16,7 @@ from business_api.app import _scope_project_payload
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
-from business_api.repository import MutationRejected
+from business_api.repository import MutationRejected, RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 
 _SHADOW_SCHEMA_RE = re.compile(r"^costflow_lane_a_[0-9a-f]+$")
@@ -95,8 +95,15 @@ def postgres_dsn():
             conn.execute(
                 """
                 create table cloud_project_master(
-                    org_id text not null, project_id text not null, is_deleted integer not null default 0,
+                    org_id text not null, project_id text not null, project_number text default '', project_name text default '',
+                    raw_json jsonb not null default '{}'::jsonb, revision integer not null default 0,
+                    updated_at timestamptz, deleted_at timestamptz, is_deleted integer not null default 0,
                     primary key(org_id, project_id)
+                );
+                create table cloud_vendor_master(
+                    org_id text not null, vendor_id text not null, vendor_number text default '', vendor_name text default '',
+                    scope_of_work text default '', revision integer not null default 0, updated_at timestamptz,
+                    deleted_at timestamptz, is_deleted integer not null default 0, primary key(org_id, vendor_id)
                 );
                 create table cloud_project_profile(
                     org_id text not null, project_id text not null, project_type text, cost_owner text,
@@ -115,6 +122,7 @@ def postgres_dsn():
                     session_id text primary key, user_id text not null, revoked_at timestamptz
                 );
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
+                insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
                 insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
                 """
             )
@@ -125,6 +133,9 @@ def postgres_dsn():
             )
             conn.execute(
                 Path("business_api/sql/015_auth_security_state.sql").read_text(encoding="utf-8")
+            )
+            conn.execute(
+                Path("business_api/sql/016_master_typed_write.sql").read_text(encoding="utf-8")
             )
         yield dsn
     finally:
@@ -289,3 +300,84 @@ async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
     assert security == {"force_password_change": False}
     assert other_session is not None and other_session["revoked_at"] is not None
     assert audit == {"event_type": "password_changed"}
+
+
+def test_postgres_master_mutations_are_typed_idempotent_and_fail_closed(postgres_dsn: str) -> None:
+    asyncio.run(_assert_postgres_master_mutations(postgres_dsn))
+
+
+async def _assert_postgres_master_mutations(postgres_dsn: str) -> None:
+    repository = PostgresBusinessRepository(postgres_dsn)
+    admin = UserContext(user_id="admin-1", role="admin")
+    project = MutationDryRunRequest(
+        operation="upsert",
+        entity_type="project_master",
+        entity_id="project-1",
+        base_revision=0,
+        payload={"field_key": "project_info_project_name", "new_value": "Alpha"},
+        client_mutation_id="project-master-1",
+        idempotency_key="project-master-1",
+    )
+    first = await repository.commit_mutation(
+        project,
+        user=admin,
+        impact=ImpactGraph().resolve("upsert", "project_master"),
+        operation_id="op-p",
+        diagnostics_id="diag-p",
+    )
+    assert first.authoritative["project_name"] == "Alpha"
+    assert (
+        await repository.commit_mutation(
+            project,
+            user=admin,
+            impact=ImpactGraph().resolve("upsert", "project_master"),
+            operation_id="op-replay",
+            diagnostics_id="diag-replay",
+        )
+    ).authoritative == first.authoritative
+    vendor = MutationDryRunRequest(
+        operation="upsert",
+        entity_type="vendor_master",
+        entity_id="vendor-1",
+        base_revision=0,
+        payload={"field_key": "supplier_name", "new_value": "Acme Prime"},
+        client_mutation_id="vendor-master-1",
+        idempotency_key="vendor-master-1",
+    )
+    vendor_response = await repository.commit_mutation(
+        vendor,
+        user=admin,
+        impact=ImpactGraph().resolve("upsert", "vendor_master"),
+        operation_id="op-v",
+        diagnostics_id="diag-v",
+    )
+    assert vendor_response.authoritative["vendor_name"] == "Acme Prime"
+    stale = vendor.model_copy(
+        update={
+            "idempotency_key": "vendor-master-stale",
+            "client_mutation_id": "vendor-master-stale",
+        }
+    )
+    with pytest.raises(RevisionConflict):
+        await repository.commit_mutation(
+            stale,
+            user=admin,
+            impact=ImpactGraph().resolve("upsert", "vendor_master"),
+            operation_id="op-stale",
+            diagnostics_id="diag-stale",
+        )
+    unsupported = vendor.model_copy(
+        update={
+            "entity_type": "off_process_cost",
+            "idempotency_key": "unsupported",
+            "client_mutation_id": "unsupported",
+        }
+    )
+    with pytest.raises(MutationRejected, match="not implemented"):
+        await repository.commit_mutation(
+            unsupported,
+            user=admin,
+            impact=ImpactGraph().resolve("upsert", "off_process_cost"),
+            operation_id="op-u",
+            diagnostics_id="diag-u",
+        )
