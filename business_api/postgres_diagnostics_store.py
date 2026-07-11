@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .diagnostics_events import DiagnosticsEvent, sanitize_event
+from .diagnostics_retention_scheduler import RetentionExecution, RetentionRunResult
 
 
 class PostgresDiagnosticsEventStore:
@@ -50,3 +51,86 @@ class DiagnosticsRetentionWorker:
                         await cur.execute("select public.prune_business_diagnostics_events(%s) as deleted", (now or datetime.now(UTC),))
                     row = await cur.fetchone()
         return {"dry_run": dry_run, "deleted": int(row["deleted"] if isinstance(row, dict) else row[0])}
+
+    async def run_locked(
+        self,
+        *,
+        now: datetime,
+        dry_run: bool,
+        retention_days: int,
+        advisory_lock_key: int,
+        statement_timeout_ms: int,
+    ) -> RetentionExecution:
+        if retention_days != 180:
+            raise ValueError("migration 021 retention boundary is fixed at 180 days")
+        conn = await self._connection_factory()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select (
+                        to_regclass('public.business_diagnostics_events') is not null
+                        and to_regprocedure(
+                            'public.prune_business_diagnostics_events(timestamp with time zone)'
+                        ) is not null
+                    ) as ready
+                    """,
+                    (),
+                )
+                readiness = await cur.fetchone()
+                if not bool(_row_value(readiness, "ready", 0)):
+                    return RetentionExecution(status="migration_not_ready")
+                await cur.execute(
+                    "select pg_try_advisory_lock(%s) as acquired",
+                    (advisory_lock_key,),
+                )
+                lock_row = await cur.fetchone()
+                if not bool(_row_value(lock_row, "acquired", 0)):
+                    return RetentionExecution(status="concurrent_skip")
+                try:
+                    await cur.execute(
+                        "select set_config('statement_timeout', %s, true)",
+                        (f"{statement_timeout_ms}ms",),
+                    )
+                    if dry_run:
+                        await cur.execute(
+                            """
+                            select count(*) as deleted
+                            from business_diagnostics_events
+                            where created_at < %s - interval '180 days'
+                            """,
+                            (now,),
+                        )
+                    else:
+                        await cur.execute(
+                            "select public.prune_business_diagnostics_events(%s) as deleted",
+                            (now,),
+                        )
+                    row = await cur.fetchone()
+                    deleted = int(_row_value(row, "deleted", 0) or 0)
+                    return RetentionExecution(status="succeeded", deleted=max(0, deleted))
+                finally:
+                    try:
+                        await cur.execute(
+                            "select pg_advisory_unlock(%s) as released",
+                            (advisory_lock_key,),
+                        )
+                    except Exception:
+                        pass
+
+    async def record_scheduler_result(self, result: RetentionRunResult) -> None:
+        severity = "error" if result.status == "failed" else "info"
+        event = sanitize_event(
+            diagnostics_id="",
+            event_type="maintenance",
+            severity=severity,
+            message=f"diagnostics.retention.{result.status}",
+            context=result.to_public_dict(),
+        )
+        await PostgresDiagnosticsEventStore(self._connection_factory).record(event)
+
+
+def _row_value(row: Any, key: str, index: int) -> Any:
+    if isinstance(row, dict):
+        return row.get(key)
+    return row[index]

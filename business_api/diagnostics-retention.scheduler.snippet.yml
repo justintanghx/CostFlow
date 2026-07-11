@@ -1,0 +1,27 @@
+# Integration owner merges this bounded one-worker scheduler into the final topology.
+services:
+  diagnostics_retention:
+    build:
+      context: .
+      dockerfile: business_api/Dockerfile
+    command:
+      - python
+      - -m
+      - business_api.diagnostics_retention_scheduler
+      - --apply
+      - --loop
+      - --target
+      - "${DIAGNOSTICS_RETENTION_TARGET:-shadow}"
+      - --max-run-seconds
+      - "60"
+      - --statement-timeout-ms
+      - "55000"
+    restart: unless-stopped
+    stop_grace_period: 70s
+    environment:
+      PHASE9_SHADOW_DB_DSN: "${PHASE9_SHADOW_DB_DSN}"
+      PHASE9_STAGING_DB_DSN: "${PHASE9_STAGING_DB_DSN}"
+      PHASE9_PROD_DB_DSN: "${PHASE9_PROD_DB_DSN}"
+    deploy:
+      resources:
+        limits: {cpus: "0.25", memory: 256M, pids: 64}
