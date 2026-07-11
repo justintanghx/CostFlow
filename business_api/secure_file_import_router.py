@@ -32,7 +32,7 @@ def create_secure_file_import_router(
             metadata = _import_request_from_headers(request)
             user = await resolve_user(request)
             await require_session(user, metadata.actor_session_id)
-            return await service.process_async_stream(
+            return await service.preview_async_stream(
                 user=user, request=metadata, stream=request.stream(), apply=apply
             )
         except ImportAuthorizationError as exc:

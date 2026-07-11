@@ -21,6 +21,7 @@ from .file_imports import (
     ParsedImportFile,
     parse_import_path,
 )
+from .import_lifecycle import ImportLifecycleStore
 from .models import UserContext
 from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission
 
@@ -146,6 +147,55 @@ class SecureImportService:
         self._runs = run_store or InMemoryImportRunStore()
         self._current_revision = current_revision
         self._max_bytes = int(max_bytes)
+        self._lifecycle = ImportLifecycleStore()
+        self._pending: dict[str, tuple[ParsedImportFile, ImportRun, Callable[..., Awaitable[dict[str, Any]]]]] = {}
+
+    async def preview_async_stream(self, *, user: UserContext, request: ImportRequest, stream: AsyncIterable[bytes], apply: Callable[..., Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+        await self.authorize(user=user, request=request)
+        with tempfile.TemporaryDirectory(prefix="costflow_secure_import_") as tmp_dir:
+            staged = os.path.join(tmp_dir, "upload" + os.path.splitext(request.filename)[1])
+            file_hash, byte_count = await _stage_async_and_hash(stream, staged, max_bytes=self._max_bytes)
+            run = self._runs.start(user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count)
+            if run.status == "succeeded" and run.result is not None:
+                return dict(run.result)
+            try:
+                parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
+                payload = open(staged, "rb").read()
+                lifecycle = self._lifecycle.preview(payload=payload, base_revision=request.base_revision)
+                run.status = "awaiting_confirmation"
+                self._pending[lifecycle.run_id] = (parsed, run, apply)
+                return {"run_id": lifecycle.run_id, "status": lifecycle.status, "preview_token": lifecycle.preview_token, "report": lifecycle.report}
+            except Exception as exc:
+                run.status = "failed"
+                run.error = str(exc)
+                raise
+
+    async def confirm(self, *, run_id: str, token: str, base_revision: int) -> dict[str, Any]:
+        parsed, run, apply = self._pending[run_id]
+        lifecycle = self._lifecycle.runs[run_id]
+        if lifecycle.status == "succeeded" and lifecycle.result is not None:
+            return dict(lifecycle.result)
+        if lifecycle.status == "cancelled":
+            raise RuntimeError("import was cancelled before apply")
+        if lifecycle.preview_token != token or lifecycle.base_revision != base_revision:
+            raise RuntimeError("preview confirmation token is invalid")
+        lifecycle.status = "applying"
+        try:
+            result = await _invoke_apply(apply, parsed, run, run.request.idempotency_key)
+            lifecycle.result = dict(result)
+            lifecycle.status = "succeeded"
+            run.status = "succeeded"
+            run.result = dict(result)
+            return dict(result)
+        except Exception as exc:
+            lifecycle.status = "failed"
+            lifecycle.error = str(exc)
+            run.status = "failed"
+            run.error = str(exc)
+            raise
+
+    def cancel(self, run_id: str) -> None:
+        self._lifecycle.cancel(run_id)
 
     async def authorize(self, *, user: UserContext, request: ImportRequest) -> None:
         if not str(user.user_id or "").strip() or not str(request.actor_session_id or "").strip():

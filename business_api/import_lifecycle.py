@@ -72,6 +72,35 @@ class ImportLifecycleStore:
             raise
 
 
+class PostgresImportLifecycleStore:
+    """Durable lifecycle state; production composition must use this store."""
+
+    def __init__(self, dsn: str) -> None:
+        if not str(dsn).strip():
+            raise RuntimeError("production import lifecycle requires PostgreSQL")
+        self.dsn = dsn
+
+    async def claim_confirmation(self, *, run_id: str, token_hash: str, base_revision: int) -> dict[str, Any]:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        async with await AsyncConnection.connect(self.dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update file_import_runs set status = 'applying', confirmed_at = now(), updated_at = now()
+                    where run_id = %s and status = 'awaiting_confirmation'
+                      and base_revision = %s and preview_token_hash = %s
+                    returning run_id, status, result
+                    """,
+                    (run_id, base_revision, token_hash),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("preview confirmation token is invalid or already claimed")
+        return dict(row)
+
+
 def inspect_archive(payload: bytes, *, limits: dict[str, int] | None = None) -> dict[str, Any]:
     limits = {"expanded_bytes": 50 * 1024 * 1024, "ratio": 100, "sheets": 50, "rows": 100_000, "columns": 500, "seconds": 5, **(limits or {})}
     start = time.monotonic()

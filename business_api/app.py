@@ -1355,6 +1355,28 @@ def create_app(
         )
     )
 
+    @app.post("/imports/files/{run_id}/confirm")
+    async def confirm_file_import(run_id: str, request: Request) -> dict[str, Any]:
+        await resolve_secure_import_user(request)
+        body = await request.json()
+        try:
+            return await app.state.secure_import_service.confirm(
+                run_id=run_id,
+                token=str(body.get("preview_token") or ""),
+                base_revision=int(body.get("base_revision")),
+            )
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail={"code": "import_conflict", "message": str(exc)}) from exc
+
+    @app.post("/imports/files/{run_id}/cancel")
+    async def cancel_file_import(run_id: str, request: Request) -> dict[str, Any]:
+        await resolve_secure_import_user(request)
+        try:
+            app.state.secure_import_service.cancel(run_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail={"code": "import_not_found", "message": str(exc)}) from exc
+        return {"run_id": run_id, "status": "cancelled"}
+
     @app.post("/reports/generate-snapshot", response_model=ReportSnapshotResponse)
     async def generate_report_snapshot(
         body: ReportSnapshotCreateRequest,
