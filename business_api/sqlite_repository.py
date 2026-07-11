@@ -730,10 +730,21 @@ class SQLiteBusinessRepository:
 
     def _apply_mutation(self, body: MutationDryRunRequest, *, user: UserContext) -> None:
         entity_type = str(body.entity_type or "").strip()
-        allowed_operation = body.operation == "upsert" or (
-            entity_type == "project_budget_version"
-            and body.operation
-            in {"set_current", "soft_delete", "restore", "update_current", "hard_delete", "rename"}
+        allowed_operation = (
+            body.operation == "upsert"
+            or (entity_type in {"project_master", "vendor_master"} and body.operation == "delete")
+            or (
+                entity_type == "project_budget_version"
+                and body.operation
+                in {
+                    "set_current",
+                    "soft_delete",
+                    "restore",
+                    "update_current",
+                    "hard_delete",
+                    "rename",
+                }
+            )
         )
         if not allowed_operation:
             raise MutationRejected(
@@ -785,8 +796,32 @@ class SQLiteBusinessRepository:
                 "user cannot edit the requested project",
             )
         current = self.projects.get_project(project_uid)
+        if body.operation == "delete":
+            if current is None:
+                raise MutationRejected(
+                    404, "entity_not_found", "project master row no longer exists"
+                )
+            self._soft_delete_project_row(project_uid=project_uid)
+            return
         if current is None:
-            raise MutationRejected(404, "entity_not_found", "project master row no longer exists")
+            field_key = str(body.payload.get("field_key") or "").strip()
+            new_value = str(body.payload.get("new_value") or "").strip()
+            if field_key != "project_info_project_name":
+                raise MutationRejected(
+                    404, "entity_not_found", "project master row no longer exists"
+                )
+            if not new_value:
+                raise MutationRejected(400, "project_name_required", "project name is required")
+            if any(item.project_name == new_value for item in self.projects.list_projects()):
+                raise MutationRejected(
+                    409, "duplicate_project_name", f"Project name {new_value} already exists."
+                )
+            self._create_project_row(
+                project_uid=project_uid,
+                project_number=str(body.payload.get("project_number") or project_uid).strip(),
+                project_name=new_value,
+            )
+            return
         field_key = str(body.payload.get("field_key") or "").strip()
         new_value = str(body.payload.get("new_value") or "").strip()
         if field_key in _PROJECT_HIDDEN_UID_FIELDS:
@@ -841,6 +876,16 @@ class SQLiteBusinessRepository:
         field_key = str(body.payload.get("field_key") or "").strip()
         new_value = str(body.payload.get("new_value") or "").strip()
         vendor_uid = str(body.entity_id or "").strip()
+        current = self.vendors.get_vendor(vendor_uid) if vendor_uid else None
+        if body.operation == "delete":
+            if not vendor_uid:
+                raise MutationRejected(400, "entity_id_required", "vendor_uid is required")
+            if current is None:
+                raise MutationRejected(
+                    404, "entity_not_found", "vendor master row no longer exists"
+                )
+            self._soft_delete_vendor_row(vendor_uid=vendor_uid)
+            return
         if field_key in _VENDOR_HIDDEN_UID_FIELDS:
             raise MutationRejected(
                 400, "hidden_uid_field", "Vendor UID is hidden and cannot be edited"
@@ -850,7 +895,6 @@ class SQLiteBusinessRepository:
             return
         if not vendor_uid:
             raise MutationRejected(400, "entity_id_required", "vendor_uid is required")
-        current = self.vendors.get_vendor(vendor_uid)
         if current is None and field_key in {"vendor_id", "supplier_name"}:
             self._create_vendor(
                 field_key=field_key,
@@ -2184,6 +2228,46 @@ class SQLiteBusinessRepository:
             (str(project_name or "").strip(), _json(payload), now, self.org_id, project_uid),
         )
 
+    def _create_project_row(
+        self, *, project_uid: str, project_number: str, project_name: str
+    ) -> None:
+        now = _sqlite_now()
+        payload = {
+            "project_id": project_uid,
+            "project_number": project_number,
+            "project_name": project_name,
+            "parent_id": "",
+        }
+        self.db.execute(
+            """
+            INSERT INTO cloud_project_master(
+                org_id, project_id, project_number, project_name, raw_json, source,
+                created_at, updated_at, revision, is_deleted, deleted_at
+            ) VALUES(?,?,?,?,?,?,?,?,1,0,NULL)
+            """,
+            (
+                self.org_id,
+                project_uid,
+                project_number,
+                project_name,
+                _json(payload),
+                "manual",
+                now,
+                now,
+            ),
+        )
+
+    def _soft_delete_project_row(self, *, project_uid: str) -> None:
+        now = _sqlite_now()
+        self.db.execute(
+            """
+            UPDATE cloud_project_master
+            SET is_deleted=1, deleted_at=?, updated_at=?, revision=revision+1
+            WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0
+            """,
+            (now, now, self.org_id, project_uid),
+        )
+
     def _set_project_number_row(self, *, project_uid: str, project_number: str) -> None:
         now = _sqlite_now()
         row = self.db.fetchone(
@@ -2755,6 +2839,17 @@ class SQLiteBusinessRepository:
                 now,
                 now,
             ),
+        )
+
+    def _soft_delete_vendor_row(self, *, vendor_uid: str) -> None:
+        now = _sqlite_now()
+        self.db.execute(
+            """
+            UPDATE cloud_vendor_master
+            SET is_deleted=1, deleted_at=?, updated_at=?, revision=revision+1
+            WHERE org_id=? AND vendor_id=? AND COALESCE(is_deleted,0)=0
+            """,
+            (now, now, self.org_id, vendor_uid),
         )
 
     def _rename_vendor_row(self, *, vendor_uid: str, vendor_name: str) -> None:

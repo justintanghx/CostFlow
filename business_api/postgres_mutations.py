@@ -156,23 +156,81 @@ async def apply_project_master_mutation(
         )
     field = str(body.payload.get("field_key") or "").strip()
     value = str(body.payload.get("new_value") or "").strip()
+    await cur.execute(
+        "select * from cloud_project_master where org_id=%s and project_id=%s for update",
+        (ORG_ID, project_id),
+    )
+    existing = await cur.fetchone()
+    if body.operation == "delete":
+        if existing is None or bool(existing.get("is_deleted", 0)):
+            raise MutationRejected(404, "entity_not_found", "project master row no longer exists")
+        await cur.execute(
+            """update cloud_project_master set is_deleted=1, deleted_at=now(),
+            updated_at=now(), revision=revision+1 where org_id=%s and project_id=%s
+            and coalesce(is_deleted,0)=0""",
+            (ORG_ID, project_id),
+        )
+        return
     mapping = {
         "project_info_project_name": "project_name",
         "project_info_project_id": "project_number",
     }
+    if field == "project_info_is_sub_row":
+        if existing is None:
+            raise MutationRejected(404, "entity_not_found", "project master row no longer exists")
+        raw = existing.get("raw_json") or {}
+        if isinstance(raw, str):
+            raw = json.loads(raw or "{}")
+        raw = dict(raw) if isinstance(raw, dict) else {}
+        number = str(existing.get("project_number") or project_id).strip()
+        raw.update(
+            project_id=project_id,
+            project_number=number,
+            project_name=str(existing.get("project_name") or ""),
+            parent_id=(_derive_parent_id(number) or "__child__") if _is_sub_row(value) else "",
+        )
+        await cur.execute(
+            """update cloud_project_master set raw_json=%s::jsonb, updated_at=now(),
+            revision=revision+1, is_deleted=0, deleted_at=null where org_id=%s and project_id=%s""",
+            (_json_payload(raw), ORG_ID, project_id),
+        )
+        return
     column = mapping.get(field)
     if column is None:
         raise MutationRejected(400, "unsupported_field", "unsupported project master field")
     if field == "project_info_project_name" and not value:
         raise MutationRejected(400, "project_name_required", "project name is required")
+    await _reject_duplicate_master_value(
+        cur,
+        table="cloud_project_master",
+        id_column="project_id",
+        entity_id=project_id,
+        value_column=column,
+        value=value,
+        code="duplicate_project_name" if column == "project_name" else "duplicate_project_number",
+    )
+    if existing is None:
+        if field != "project_info_project_name":
+            raise MutationRejected(404, "entity_not_found", "project master row no longer exists")
+        project_number = str(body.payload.get("project_number") or project_id).strip()
+        raw = {
+            "project_id": project_id,
+            "project_number": project_number,
+            "project_name": value,
+            "parent_id": "",
+        }
+        await cur.execute(
+            """insert into cloud_project_master(org_id,project_id,project_number,project_name,
+            raw_json,updated_at,revision,is_deleted,deleted_at)
+            values(%s,%s,%s,%s,%s::jsonb,now(),1,0,null)""",
+            (ORG_ID, project_id, project_number, value, _json_payload(raw)),
+        )
+        return
     await cur.execute(
-        f"""update cloud_project_master set {column} = %s, updated_at = now(),
-            revision = revision + 1, is_deleted = 0, deleted_at = null
-            where org_id = %s and project_id = %s and coalesce(is_deleted, 0) = 0""",
+        f"""update cloud_project_master set {column}=%s, updated_at=now(),
+        revision=revision+1, is_deleted=0, deleted_at=null where org_id=%s and project_id=%s""",
         (value, ORG_ID, project_id),
     )
-    if cur.rowcount != 1:
-        raise MutationRejected(404, "entity_not_found", "project master row no longer exists")
 
 
 async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: UserContext) -> None:
@@ -183,6 +241,20 @@ async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: U
         raise MutationRejected(400, "entity_id_required", "vendor_id is required")
     field = str(body.payload.get("field_key") or "").strip()
     value = str(body.payload.get("new_value") or "").strip()
+    await cur.execute(
+        "select * from cloud_vendor_master where org_id=%s and vendor_id=%s for update",
+        (ORG_ID, vendor_id),
+    )
+    existing = await cur.fetchone()
+    if body.operation == "delete":
+        if existing is None or bool(existing.get("is_deleted", 0)):
+            raise MutationRejected(404, "entity_not_found", "vendor master row no longer exists")
+        await cur.execute(
+            """update cloud_vendor_master set is_deleted=1, deleted_at=now(), updated_at=now(),
+            revision=revision+1 where org_id=%s and vendor_id=%s and coalesce(is_deleted,0)=0""",
+            (ORG_ID, vendor_id),
+        )
+        return
     mapping = {
         "supplier_name": "vendor_name",
         "vendor_id": "vendor_number",
@@ -193,6 +265,32 @@ async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: U
         raise MutationRejected(400, "unsupported_field", "unsupported vendor master field")
     if field == "supplier_name" and not value:
         raise MutationRejected(400, "vendor_name_required", "vendor name is required")
+    if column in {"vendor_name", "vendor_number"}:
+        await _reject_duplicate_master_value(
+            cur,
+            table="cloud_vendor_master",
+            id_column="vendor_id",
+            entity_id=vendor_id,
+            value_column=column,
+            value=value,
+            code=(
+                "duplicate_vendor_name" if column == "vendor_name" else "duplicate_vendor_number"
+            ),
+        )
+    if existing is None:
+        if field not in {"supplier_name", "vendor_id"}:
+            raise MutationRejected(404, "entity_not_found", "vendor master row no longer exists")
+        number = str(
+            body.payload.get("vendor_number") or (value if field == "vendor_id" else "")
+        ).strip()
+        name = value if field == "supplier_name" else ""
+        await cur.execute(
+            """insert into cloud_vendor_master(org_id,vendor_id,vendor_number,vendor_name,
+            updated_at,revision,is_deleted,deleted_at)
+            values(%s,%s,%s,%s,now(),1,0,null)""",
+            (ORG_ID, vendor_id, number, name),
+        )
+        return
     await cur.execute(
         f"""update cloud_vendor_master set {column} = %s, updated_at = now(),
             revision = revision + 1, is_deleted = 0, deleted_at = null
@@ -219,7 +317,7 @@ async def read_project_profile(cur, project_id: str) -> dict[str, Any]:
 
 async def _read_project_master(cur, project_id: str) -> dict[str, Any]:
     await cur.execute(
-        "select * from cloud_project_master where org_id = %s and project_id = %s",
+        "select * from cloud_project_master where org_id = %s and project_id = %s and coalesce(is_deleted,0)=0",
         (ORG_ID, project_id),
     )
     return dict(await cur.fetchone() or {})
@@ -227,7 +325,7 @@ async def _read_project_master(cur, project_id: str) -> dict[str, Any]:
 
 async def _read_vendor_master(cur, vendor_id: str) -> dict[str, Any]:
     await cur.execute(
-        "select * from cloud_vendor_master where org_id = %s and vendor_id = %s",
+        "select * from cloud_vendor_master where org_id = %s and vendor_id = %s and coalesce(is_deleted,0)=0",
         (ORG_ID, vendor_id),
     )
     return dict(await cur.fetchone() or {})
@@ -666,6 +764,8 @@ MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
     ("upsert", "project_profile"): apply_project_profile_mutation,
     ("upsert", "project_master"): apply_project_master_mutation,
     ("upsert", "vendor_master"): apply_vendor_master_mutation,
+    ("delete", "project_master"): apply_project_master_mutation,
+    ("delete", "vendor_master"): apply_vendor_master_mutation,
     ("upsert", "project_cost_override"): apply_project_cost_override_mutation,
     ("upsert", "custom_column"): apply_custom_column_mutation,
     ("upsert", "custom_cell_value"): apply_custom_cell_mutation,
@@ -674,6 +774,39 @@ MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
     ("soft_delete", "project_budget_version"): apply_budget_mutation,
     ("restore", "project_budget_version"): apply_budget_mutation,
 }
+
+
+async def _reject_duplicate_master_value(
+    cur: Any,
+    *,
+    table: str,
+    id_column: str,
+    entity_id: str,
+    value_column: str,
+    value: str,
+    code: str,
+) -> None:
+    if not value:
+        return
+    await cur.execute(
+        f"select 1 from {table} where org_id=%s and {id_column}<>%s and {value_column}=%s and coalesce(is_deleted,0)=0",
+        (ORG_ID, entity_id, value),
+    )
+    if await cur.fetchone() is not None:
+        raise MutationRejected(409, code, f"{value_column} already exists")
+
+
+def _derive_parent_id(project_number: str) -> str:
+    import re
+
+    matched = re.match(r"^([A-Za-z0-9]+)-(\d+)$", str(project_number or "").strip())
+    if matched and int(matched.group(2)) != 0:
+        return f"{matched.group(1)}-00"
+    return ""
+
+
+def _is_sub_row(value: Any) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on", "子行"}
 
 
 def _normalize_area_type(value: Any) -> str:

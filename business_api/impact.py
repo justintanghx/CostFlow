@@ -32,6 +32,27 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         cache_scopes=["global", "vendor", "project"],
     ),
     ImpactRule(
+        operation="delete",
+        entity_type="project_master",
+        direct_tables=["project_master"],
+        read_models=[
+            "project_resolution",
+            "project_cost_summary",
+            "analysis_views",
+            "report_snapshots",
+        ],
+        compute_jobs=["rebuild_project_resolution", "recalculate_project_rollups"],
+        cache_scopes=["global", "project"],
+    ),
+    ImpactRule(
+        operation="delete",
+        entity_type="vendor_master",
+        direct_tables=["vendor_master"],
+        read_models=["vendor_resolution", "supplier_analysis", "analysis_views"],
+        compute_jobs=["rebuild_vendor_resolution", "recalculate_supplier_rollups"],
+        cache_scopes=["global", "vendor", "project"],
+    ),
+    ImpactRule(
         operation="import",
         entity_type="source_rows",
         direct_tables=["source_transactions", "source_versions"],
