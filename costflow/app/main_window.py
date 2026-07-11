@@ -205,6 +205,14 @@ class MainWindow(
         self._business_api_flow_projection_error = ""
         self._business_api_flow_projection_worker = None
         self._business_api_flow_projection_guard = None
+        self._business_api_analysis_projection_state = "idle"
+        self._business_api_analysis_projection_result = None
+        self._business_api_analysis_projection_view_key = ""
+        self._business_api_analysis_projection_read_only = True
+        self._business_api_analysis_projection_error = ""
+        self._business_api_analysis_projection_worker = None
+        self._business_api_analysis_projection_guard = None
+        self._business_api_analysis_projection_workers = []
         self._costflow_split_engine = None
         # Batch A v2 grid state.
         self._costflow_records = []  # List[Record] from costflow.loader
@@ -921,8 +929,21 @@ class MainWindow(
             "_v2_footer_warm_worker",
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
+            "_business_api_analysis_projection_worker",
         ):
             self._v2_stop_worker_for_update_apply(getattr(self, attr_name, None), attr_name)
+        current_analysis_worker = getattr(
+            self, "_business_api_analysis_projection_worker", None
+        )
+        for index, analysis_worker in enumerate(
+            list(getattr(self, "_business_api_analysis_projection_workers", ()) or ())
+        ):
+            if analysis_worker is current_analysis_worker:
+                continue
+            self._v2_stop_worker_for_update_apply(
+                analysis_worker,
+                f"_business_api_analysis_projection_workers[{index}]",
+            )
         try:
             for source_key, source_worker in list((getattr(self, "source_refresh_workers", None) or {}).items()):
                 self._v2_stop_worker_for_update_apply(
@@ -965,10 +986,24 @@ class MainWindow(
             "_v2_footer_warm_worker",
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
+            "_business_api_analysis_projection_worker",
         ):
             self._v2_stop_worker_for_update_apply(
                 getattr(self, attr_name, None),
                 f"close.{attr_name}",
+                wait_ms=3000,
+            )
+        current_analysis_worker = getattr(
+            self, "_business_api_analysis_projection_worker", None
+        )
+        for index, analysis_worker in enumerate(
+            list(getattr(self, "_business_api_analysis_projection_workers", ()) or ())
+        ):
+            if analysis_worker is current_analysis_worker:
+                continue
+            self._v2_stop_worker_for_update_apply(
+                analysis_worker,
+                f"close._business_api_analysis_projection_workers[{index}]",
                 wait_ms=3000,
             )
         for source_key, source_worker in list(
