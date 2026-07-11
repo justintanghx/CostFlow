@@ -17,35 +17,9 @@ import os
 import threading
 import time
 
-_LOCK = threading.Lock()
-_PATH: str | None = None
-_MAX_BYTES = 8 * 1024 * 1024
-
 
 def enabled() -> bool:
     return os.environ.get("COSTFLOW_PERF_LOG", "1") != "0"
-
-
-def _resolve_path() -> str:
-    global _PATH
-    if _PATH is not None:
-        return _PATH
-    base = None
-    try:
-        from ..paths import data_dir
-
-        base = data_dir()
-    except Exception:
-        base = None
-    if not base:
-        base = os.path.join(os.path.expanduser("~"), ".costflow")
-    logs = os.path.join(base, "logs")
-    try:
-        os.makedirs(logs, exist_ok=True)
-        _PATH = os.path.join(logs, "perf.log")
-    except Exception:
-        _PATH = os.path.join(os.path.expanduser("~"), "costflow_perf.log")
-    return _PATH
 
 
 def emit(label: str, ms: float | None = None, **fields) -> None:
@@ -87,21 +61,15 @@ def write(line: str) -> None:
         th = threading.current_thread().name
         stamp = time.strftime("%H:%M:%S")
         out = f"{stamp} [{th}] {line}\n"
-        path = _resolve_path()
-        with _LOCK:
-            try:
-                if os.path.exists(path) and os.path.getsize(path) > _MAX_BYTES:
-                    bak = path + ".1"
-                    try:
-                        if os.path.exists(bak):
-                            os.remove(bak)
-                        os.replace(path, bak)
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            with open(path, "a", encoding="utf-8") as fh:
-                fh.write(out)
+        from . import cloud_diagnostics
+
+        if cloud_diagnostics.active_client() is None:
+            cloud_diagnostics.queue_local_event(
+                severity="info",
+                component="desktop.performance",
+                message=str(line or "performance event"),
+                context={"event_type": "performance", "line": out.rstrip()},
+            )
     except Exception:
         pass
 

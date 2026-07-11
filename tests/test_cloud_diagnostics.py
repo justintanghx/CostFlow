@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 from costflow.services import cloud_diagnostics
 
@@ -41,6 +42,10 @@ def test_cloud_diagnostics_queues_failed_upload_and_flushes(monkeypatch, tmp_pat
     queue = tmp_path / "queue.jsonl"
     monkeypatch.setattr(cloud_diagnostics, "_queue_path", lambda: str(queue))
     monkeypatch.setattr(cloud_diagnostics, "_machine_id_path", lambda: str(tmp_path / "mid.txt"))
+    monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", lambda value: b"encrypted:" + value)
+    monkeypatch.setattr(
+        cloud_diagnostics, "_UNPROTECTOR", lambda value: value.removeprefix(b"encrypted:")
+    )
 
     cloud_diagnostics._upload_or_queue(
         _FailingClient(),
@@ -54,7 +59,9 @@ def test_cloud_diagnostics_queues_failed_upload_and_flushes(monkeypatch, tmp_pat
     )
 
     stored = json.loads(queue.read_text(encoding="utf-8").splitlines()[0])
-    assert stored["payload"]["context"]["token"] == "[redacted]"
+    assert "payload" not in stored
+    assert "secret" not in queue.read_text(encoding="utf-8")
+    assert stored["v"] == 1
 
     client = _RecordingClient()
     sent = cloud_diagnostics.flush_pending(client)
@@ -62,3 +69,51 @@ def test_cloud_diagnostics_queues_failed_upload_and_flushes(monkeypatch, tmp_pat
     assert sent == 1
     assert not queue.exists()
     assert client.payloads[0]["component"] == "desktop.test"
+
+
+def test_cloud_diagnostics_prunes_expired_and_capacity_events(monkeypatch) -> None:
+    monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", lambda value: value)
+    monkeypatch.setattr(cloud_diagnostics, "_UNPROTECTOR", lambda value: value)
+    monkeypatch.setattr(cloud_diagnostics, "MAX_QUEUE_BYTES", 450)
+    now = datetime.now(UTC)
+    events = [
+        {"queued_at": (now - timedelta(days=8)).isoformat(), "payload": {"message": "expired"}},
+        {"queued_at": now.isoformat(), "payload": {"message": "old" * 50}},
+        {"queued_at": now.isoformat(), "payload": {"message": "new" * 50}},
+    ]
+
+    retained = cloud_diagnostics._prune_events(events)
+
+    assert all(event["payload"]["message"] != "expired" for event in retained)
+    assert retained[-1]["payload"]["message"] == "new" * 50
+    assert cloud_diagnostics._encoded_size(retained) <= cloud_diagnostics.MAX_QUEUE_BYTES
+
+
+def test_cloud_diagnostics_skips_corrupt_spool_record(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", lambda value: value)
+    monkeypatch.setattr(cloud_diagnostics, "_UNPROTECTOR", lambda value: value)
+    valid = {
+        "queued_at": datetime.now(UTC).isoformat(),
+        "payload": {"message": "valid"},
+    }
+    queue = tmp_path / "queue.jsonl"
+    queue.write_text(
+        "not-json\n" + cloud_diagnostics._encode_spool_line(valid) + "\n", encoding="utf-8"
+    )
+
+    assert cloud_diagnostics._read_queue(str(queue)) == [valid]
+
+
+def test_perf_log_uses_encrypted_diagnostics_spool_without_active_client(monkeypatch) -> None:
+    from costflow.services import perf_log
+
+    queued = []
+    monkeypatch.setattr(cloud_diagnostics, "_ACTIVE_CLIENT", None)
+    monkeypatch.setattr(
+        cloud_diagnostics, "queue_local_event", lambda **event: queued.append(event)
+    )
+
+    perf_log.write("[perf] grid.build 12ms")
+
+    assert queued[0]["component"] == "desktop.performance"
+    assert queued[0]["context"]["event_type"] == "performance"
