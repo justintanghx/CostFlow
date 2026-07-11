@@ -94,7 +94,7 @@ def test_business_api_source_import_service_uploads_raw_file(monkeypatch, tmp_pa
 
         def import_file(self, **kwargs):
             captured.update(kwargs)
-            return {"rows_imported": 3}
+            return {"status": "succeeded", "rows_imported": 3}
 
     monkeypatch.setattr(
         business_api_source_imports,
@@ -108,7 +108,7 @@ def test_business_api_source_import_service_uploads_raw_file(monkeypatch, tmp_pa
 
     response = adapter.import_file(source_key="speed_lark", file_path=str(path))
 
-    assert response == {"rows_imported": 3}
+    assert response == {"status": "succeeded", "rows_imported": 3}
     assert captured["import_type"] == "source_speed_lark"
     assert captured["file_path"] == str(path)
 

@@ -9,7 +9,11 @@ from typing import Any
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
 from costflow.master_data_sync import LOCAL_ORG_ID
 
-from .business_api_client import BusinessApiUnavailable, build_business_api_client_from_cloud
+from .business_api_client import (
+    BusinessApiError,
+    BusinessApiUnavailable,
+    build_business_api_client_from_cloud,
+)
 from .raw_file_import_client import (
     RawFileImportWorker,
     RawImportRequest,
@@ -32,6 +36,20 @@ BUSINESS_FILE_IMPORT_TYPES = {
     "vendor_master",
     "worker_roster",
 }
+
+
+class BusinessApiImportConfirmationRequired(BusinessApiError):
+    """Raised when a legacy immediate-import caller receives a server preview."""
+
+
+def _require_terminal_import_success(response: dict[str, Any]) -> dict[str, Any]:
+    status = str(response.get("status") or "").strip().casefold()
+    if status == "succeeded" and not response.get("preview_token"):
+        return response
+    raise BusinessApiImportConfirmationRequired(
+        "explicit preview confirmation required; the legacy immediate import path "
+        "did not receive a terminal succeeded response"
+    )
 
 
 class BusinessApiSourceImportLifecycle:
@@ -83,6 +101,7 @@ class BusinessApiFlowSourceImportAdapter:
             source_detail=str(source_detail or os.path.basename(file_path)).strip(),
             client_import_id=f"{import_type}-{uuid.uuid4().hex}",
         )
+        response = _require_terminal_import_success(response)
         self._invalidate_caches()
         return response
 
@@ -179,6 +198,7 @@ class BusinessApiFileImportAdapter:
             source_detail=str(source_detail or os.path.basename(file_path)).strip(),
             client_import_id=f"{clean_import_type}-{uuid.uuid4().hex}",
         )
+        response = _require_terminal_import_success(response)
         self._invalidate_caches()
         return response
 
