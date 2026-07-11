@@ -764,9 +764,7 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
     assert [record.record_key for record in window._costflow_records] == ["speed-live-1"]
     assert window.excel_path == "business-api://source-transactions"
     assert window.all_records[0]["record_key"] == "speed-live-1"
-    assert client.source_transaction_calls == [
-        {"source_keys": (), "limit": 500, "offset": 0}
-    ]
+    assert client.source_transaction_calls == [{"source_keys": (), "limit": 500, "offset": 0}]
 
 
 def test_on_v2_loaded_uses_business_api_master_indexes_when_flag_enabled(
@@ -1373,3 +1371,40 @@ def test_warm_presenter_caches_async_uses_business_api_read_model_when_flag_enab
     window._warm_presenter_caches_async()
 
     assert calls == [(window._costflow_cloud, False, False)]
+
+
+def test_business_api_read_models_are_default_authority_without_local_fallback(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    monkeypatch.delenv(read_models.ENV_BUSINESS_API_READ_MODELS, raising=False)
+    monkeypatch.delenv(read_models.ENV_BUSINESS_API_ALLOW_LOCAL_FALLBACK, raising=False)
+
+    assert read_models.business_api_read_models_enabled(db)
+    assert not read_models.business_api_local_fallback_allowed(db)
+
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "_fallback_projects",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("production authority must not read local projects")
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "_fallback_vendors",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("production authority must not read local vendors")
+        ),
+    )
+
+    result = read_models.load_master_indexes_for_desktop(db, object())
+
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.projects.all == []
+    assert result.vendors.all == []

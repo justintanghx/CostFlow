@@ -20,9 +20,12 @@ def _write_protected_runtime_files(root: Path) -> None:
         _write(root / rel, "")
 
 
-def test_runtime_authority_audit_flags_local_source_runtime(tmp_path):
+def test_runtime_authority_audit_flags_production_local_source_runtime(tmp_path):
     _write_protected_runtime_files(tmp_path)
-    _write(tmp_path / "costflow" / "loader.py", "from costflow.db import FlowTransactionDAO\n")
+    _write(
+        tmp_path / "costflow" / "master_data_sync.py",
+        "from costflow.db import FlowTransactionDAO\n",
+    )
     _write(
         tmp_path / "business_api" / "app.py",
         '@app.post("/mutations")\ndef commit_mutation(): pass\n'
@@ -43,8 +46,36 @@ def test_runtime_authority_audit_flags_local_source_runtime(tmp_path):
     assert "desktop runtime still contains local flow_transactions source paths" in (
         report.blocking_issues
     )
-    assert report.local_raw_source_findings[0].path == "costflow/loader.py"
+    assert report.local_raw_source_findings[0].path == "costflow/master_data_sync.py"
     assert report.local_raw_source_findings[0].token == "FlowTransactionDAO"
+
+
+def test_runtime_authority_audit_does_not_block_recovery_or_diagnostic_paths(tmp_path):
+    _write_protected_runtime_files(tmp_path)
+    _write(tmp_path / "costflow" / "loader.py", "from costflow.db import FlowTransactionDAO\n")
+    _write(
+        tmp_path / "costflow" / "services" / "correctness_oracle.py",
+        "load_flow_transactions(db)\n",
+    )
+    _write(
+        tmp_path / "business_api" / "app.py",
+        '@app.post("/mutations")\ndef commit_mutation(): pass\n'
+        '@app.post("/imports/files")\ndef import_file(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "file_imports.py",
+        "\n".join(f'"{item}"' for item in EXPECTED_IMPORT_TYPES),
+    )
+    _write(tmp_path / "costflow" / "services" / "business_api_client.py", "")
+
+    report = build_runtime_authority_report(tmp_path)
+
+    assert report.ready
+    assert report.local_raw_source_findings == ()
+    assert {item.path for item in report.allowed_recovery_diagnostic_findings} == {
+        "costflow/loader.py",
+        "costflow/services/correctness_oracle.py",
+    }
 
 
 def test_runtime_authority_audit_fails_if_live_runtime_file_was_deleted(tmp_path):
@@ -100,9 +131,7 @@ def test_runtime_authority_audit_fails_for_unclassified_deleted_files(tmp_path):
     report = build_runtime_authority_report(tmp_path)
 
     assert not report.ready
-    assert "deleted files are not classified with migration evidence" in (
-        report.blocking_issues
-    )
+    assert "deleted files are not classified with migration evidence" in (report.blocking_issues)
     assert report.unclassified_deleted_files == ("costflow/services/not_migrated.py",)
 
 
