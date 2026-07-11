@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Optional
 
-from .db import Database, FlowTransactionDAO, MasterDataMirrorDAO
+from .db import Database, MasterDataMirrorDAO
 from .project_map import (
     ProjectIndex,
     ProjectResolution,
@@ -289,42 +289,20 @@ def recognize_vendors_if_missing(db, vendor_index, *, batch_size: int = 2000, sh
     of flows newly recognised."""
     if db is None or vendor_index is None:
         return 0
-    try:
-        row = db.fetchone(
-            "SELECT COUNT(*) AS n FROM flow_transactions "
-            "WHERE COALESCE(recognized_vendor_state, '') = ''"
-        )
-    except Exception:
-        return 0
-    if not row or not int(row["n"] or 0):
-        return 0
+    from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
-    dao = FlowTransactionDAO(db)
-    resolver = VendorResolver(vendor_index)
-    pending = [
-        r for r in dao.all_rows() if not str(r.get("recognized_vendor_state") or "").strip()
-    ]
-    done = 0
-    for start in range(0, len(pending), max(1, batch_size)):
-        if should_abort is not None and should_abort():
-            break
-        with db.transaction():
-            for r in pending[start : start + batch_size]:
-                rk = str(r.get("record_key") or "").strip()
-                if not rk:
-                    continue
-                payee = str(r.get("payee") or r.get("flow_payee") or "").strip()
-                res = resolver.resolve(payee)
-                dao.update_vendor_recognition(
-                    rk,
-                    vendor_id=res.vendor_id,
-                    vendor_name=res.vendor_name,
-                    state=res.state,
-                    method=res.method,
-                    score=res.score,
-                )
-                done += 1
-    return done
+    if not local_flow_recovery_explicitly_enabled(db):
+        return 0
+    from costflow.recovery.legacy_master_flow_runtime import (
+        recognize_vendors_if_missing as recognize_legacy_vendors,
+    )
+
+    return recognize_legacy_vendors(
+        db,
+        vendor_index,
+        batch_size=batch_size,
+        should_abort=should_abort,
+    )
 
 
 def rerecognize_unmatched_vendors(records, vendor_resolver, *, valid_vendor_ids=None) -> list:
@@ -611,30 +589,15 @@ class FlowRecognitionService:
         return self.vendor_resolver.resolve(raw_name)
 
     def recognize_flow_transactions(self, db: Database) -> List[FlowRecognitionResult]:
-        dao = FlowTransactionDAO(db)
-        results: List[FlowRecognitionResult] = []
-        for row in dao.all_rows():
-            result = self.recognize_row(row)
-            if not result.record_key:
-                continue
-            dao.update_project_recognition(
-                result.record_key,
-                project_id=result.project.project_id,
-                project_name=result.project.project_name,
-                state=result.project.state,
-                method=result.project.method,
-                score=result.project.score,
-            )
-            dao.update_vendor_recognition(
-                result.record_key,
-                vendor_id=result.vendor.vendor_id,
-                vendor_name=result.vendor.vendor_name,
-                state=result.vendor.state,
-                method=result.vendor.method,
-                score=result.vendor.score,
-            )
-            results.append(result)
-        return results
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
+
+        if not local_flow_recovery_explicitly_enabled(db):
+            return []
+        from costflow.recovery.legacy_master_flow_runtime import (
+            recognize_flow_transactions,
+        )
+
+        return recognize_flow_transactions(self, db)
 
     def recognize_and_persist_all(
         self,
@@ -652,45 +615,19 @@ class FlowRecognitionService:
         total)`` is called periodically and ``should_abort()`` lets the caller
         cancel between rows. Returns counts keyed by recognition state.
         """
-        dao = FlowTransactionDAO(db)
-        rows = dao.all_rows()
-        total = len(rows)
-        results: List[FlowRecognitionResult] = []
-        for idx, row in enumerate(rows):
-            if should_abort is not None and should_abort():
-                break
-            result = self.recognize_row(row)
-            if result.record_key:
-                results.append(result)
-            if progress is not None and (idx % 500 == 0 or idx == total - 1):
-                progress(idx + 1, total)
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
-        counts: Dict[str, int] = {}
-        for start in range(0, len(results), max(1, batch_size)):
-            if should_abort is not None and should_abort():
-                break
-            chunk = results[start : start + batch_size]
-            with db.transaction():
-                for result in chunk:
-                    dao.update_project_recognition(
-                        result.record_key,
-                        project_id=result.project.project_id,
-                        project_name=result.project.project_name,
-                        state=result.project.state,
-                        method=result.project.method,
-                        score=result.project.score,
-                    )
-                    dao.update_vendor_recognition(
-                        result.record_key,
-                        vendor_id=result.vendor.vendor_id,
-                        vendor_name=result.vendor.vendor_name,
-                        state=result.vendor.state,
-                        method=result.vendor.method,
-                        score=result.vendor.score,
-                    )
-                    key = f"project_{result.project.state}"
-                    counts[key] = counts.get(key, 0) + 1
-        return counts
+        if not local_flow_recovery_explicitly_enabled(db):
+            return {}
+        from costflow.recovery.legacy_master_flow_runtime import recognize_and_persist_all
+
+        return recognize_and_persist_all(
+            self,
+            db,
+            progress=progress,
+            should_abort=should_abort,
+            batch_size=batch_size,
+        )
 
 
 def _row_values(row_or_record: Mapping[str, object] | Record) -> Dict[str, object]:

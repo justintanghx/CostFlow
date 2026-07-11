@@ -32,10 +32,10 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Dict, Iterable, List, Sequence
 
 from ..db import Database, SplitCacheMetaDAO, SplitRowDAO
-from ..schema import record_id_for_key
+from ..recovery.legacy_split_flow_runtime import SQLITE_FLOW_SOURCE
 from ..split_engine import SplitEngine, SplitRow
 
 
@@ -96,7 +96,6 @@ _FINGERPRINT_PREFIX_BYTES = 1 * 1024 * 1024  # 1 MB
 # 0010/0020/0030 换码)→ 合同对齐目标 = 登记码本身。受影响合同(段码登记被旧规则挪到 -0030 的)对齐
 # 目标变化, **必须 +1** 强制全量重拆(否则旧库 hydrate 仍把流程对齐到旧的 -0030, 与新承诺码不同码→双计)。
 _SPLIT_ALGORITHM_VERSION = "split-rules-v19"
-SQLITE_FLOW_SOURCE = "SQLite:flow_transactions"
 
 # 删除"自动行"时，跳过任何含用户行(is_user_modified=1)的记录。这些记录被用户
 # 编辑/插入/删除过，应作为整体保留：否则重导/版本升级时会删掉它们的同级自动兄弟
@@ -106,6 +105,12 @@ _DELETE_AUTO_ROWS_SQL = (
     "DELETE FROM split_rows WHERE is_user_modified=0 "
     "AND record_id NOT IN (SELECT record_id FROM split_rows WHERE is_user_modified=1)"
 )
+
+
+def _local_recovery_enabled(db: Database) -> bool:
+    from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
+
+    return local_flow_recovery_explicitly_enabled(db)
 
 
 def _revision_cache_for_db(db: Database) -> Dict[str, str]:
@@ -248,41 +253,22 @@ def _flow_row_is_visible(request_no: object) -> bool:
 
 def build_legacy_seq_to_source_row(db: Database) -> Dict[int, int]:
     """Map old 0-based load-order indices to ``source_row`` (matches loader.py)."""
-    if not _table_exists(db, "flow_transactions"):
+    if not _local_recovery_enabled(db):
         return {}
-    out: Dict[int, int] = {}
-    seq = 0
-    for row in db.fetchall_ro(
-        """
-        SELECT source_row, request_no FROM flow_transactions
-        ORDER BY imported_at ASC, source_key ASC, source_row ASC, record_key ASC
-        """
-    ):
-        if not _flow_row_is_visible(row["request_no"]):
-            continue
-        try:
-            source_row = int(row["source_row"] or 0)
-        except (TypeError, ValueError):
-            continue
-        if source_row > 0:
-            out[seq] = source_row
-            seq += 1
-    return out
+    from costflow.recovery.legacy_split_flow_runtime import (
+        build_legacy_seq_to_source_row as build_legacy_map,
+    )
+
+    return build_legacy_map(db)
 
 
 def flow_record_key_to_id(db: Database) -> Dict[str, int]:
     """Map business ``record_key`` → current ``record_id`` (hash of record_key)."""
-    out: Dict[str, int] = {}
-    if not _table_exists(db, "flow_transactions"):
-        return out
-    for row in db.fetchall_ro("SELECT record_key FROM flow_transactions"):
-        rk = str(row["record_key"] or "").strip()
-        if not rk:
-            continue
-        record_id = record_id_for_key(rk)
-        if record_id > 0:
-            out[rk] = record_id
-    return out
+    if not _local_recovery_enabled(db):
+        return {}
+    from costflow.recovery.legacy_split_flow_runtime import flow_record_key_to_id
+
+    return flow_record_key_to_id(db)
 
 
 def _master_data_revision(db: Database) -> str:
@@ -308,25 +294,17 @@ def compute_source_revision(db: Database, source_path: str) -> str:
     识别项目名称 follows a master rename live in the presenter, no re-split needed.)
     ``_master_data_revision`` is kept for reference but no longer feeds the key.
     """
-    if not is_sqlite_source(source_path):
+    if not _local_recovery_enabled(db):
         return ""
-    if not _table_exists(db, "flow_transactions"):
-        return ""
-    row = db.fetchone_ro(
-        "SELECT COUNT(*) AS n, COALESCE(MAX(imported_at), 0) AS imported_mx FROM flow_transactions"
-    )
-    flow_count = int(row["n"] or 0) if row else 0
-    imported_mx = row["imported_mx"] if row else 0
-    fp_hash = _aggregate_fingerprint_hash(db)
-    # 科目释义字典是 Cost Code 识别的输入 → 并入指纹, 字典变更后自动失效重拆(v16 根因修复)。
-    dict_fp = _cost_code_dict_fingerprint(db)
-    # 合同台账是「流程向合同对齐」的输入(v18 合同口径) → 并入指纹, 台账变更后自动失效重拆。
-    ledger_fp = _contract_ledger_fingerprint(db)
-    return f"{_SPLIT_ALGORITHM_VERSION}|sqlite|{flow_count}|{imported_mx}|{fp_hash}|{dict_fp}|{ledger_fp}"
+    from costflow.recovery.legacy_split_flow_runtime import compute_source_revision
+
+    return compute_source_revision(db, source_path)
 
 
 def compute_cache_fingerprint(db: Database, source_path: str) -> str:
     """Unified fingerprint for Excel files or SQLite flow_transactions."""
+    if not _local_recovery_enabled(db):
+        return ""
     if is_sqlite_source(source_path):
         cache = _revision_cache_for_db(db)
         cached = cache.get(source_path)
@@ -347,35 +325,25 @@ def flow_record_key_map(db: Database) -> Dict[int, str]:
     编辑拆分行/单元格**不动** flow_transactions)。按廉价指纹(行数+max(updated_at))缓存在 db 上:
     指纹不变直接复用, 省掉全表扫; flow_transactions 任何增删改(updated_at/行数变)→ 指纹变 → 重算,
     绝不返回陈旧映射(record_key 错位会污染同步/孤儿清理, 故宁可指纹过度敏感: 改一条流程也重算一次)。"""
-    if not _table_exists(db, "flow_transactions"):
+    if not _local_recovery_enabled(db):
         return {}
-    fp_row = db.fetchone_ro(
-        "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS mx FROM flow_transactions"
-    )
-    fp = (int(fp_row["n"] or 0), fp_row["mx"]) if fp_row else (0, 0)
-    cached = getattr(db, "_flow_record_key_map_cache", None)
-    if cached is not None and cached[0] == fp:
-        return cached[1]
-    out: Dict[int, str] = {}
-    for row in db.fetchall_ro("SELECT record_key FROM flow_transactions"):
-        rk = str(row["record_key"] or "").strip()
-        if not rk:
-            continue
-        record_id = record_id_for_key(rk)
-        if record_id > 0:
-            out[record_id] = rk
-    setattr(db, "_flow_record_key_map_cache", (fp, out))
-    return out
+    from costflow.recovery.legacy_split_flow_runtime import flow_record_key_map
+
+    return flow_record_key_map(db)
 
 
 def invalidate_source_split_cache(db: Database, source_path: str = SQLITE_FLOW_SOURCE) -> None:
     """Drop split cache meta so revision is recomputed; keeps rows for SWR hydrate."""
+    if not _local_recovery_enabled(db):
+        return
     clear_revision_cache(db)
     SplitCacheMetaDAO(db).clear(source_path)
 
 
 def invalidate_split_rows_for_record_keys(db: Database, record_keys: Iterable[str]) -> int:
     """Remove auto-generated split rows for changed source keys."""
+    if not _local_recovery_enabled(db):
+        return 0
     keys = [str(k).strip() for k in record_keys if str(k).strip()]
     if not keys or not _table_exists(db, "split_rows"):
         return 0
@@ -401,22 +369,11 @@ def record_ids_for_sources(db: Database, source_keys: Iterable[str]) -> set[int]
     可能变化——其余源的流程内容逐字节未变, 拆分(及烘焙其中的识别)与全量重拆完全相同, 故无需重拆。
     据此把后台重拆的 ``missing`` 集从「全部非冻结记录」窄化到「变化来源的记录」(含新增行)。
     """
-    keys = [str(k).strip() for k in source_keys if str(k).strip()]
-    if not keys or not _table_exists(db, "flow_transactions"):
+    if not _local_recovery_enabled(db):
         return set()
-    placeholders = ",".join("?" for _ in keys)
-    out: set[int] = set()
-    for row in db.fetchall_ro(
-        f"SELECT record_key FROM flow_transactions WHERE source_key IN ({placeholders})",
-        keys,
-    ):
-        rk = str(row["record_key"] or "").strip()
-        if not rk:
-            continue
-        rid = record_id_for_key(rk)
-        if rid > 0:
-            out.add(rid)
-    return out
+    from costflow.recovery.legacy_split_flow_runtime import record_ids_for_sources
+
+    return record_ids_for_sources(db, source_keys)
 
 
 def staleness_is_source_content_only(cached_fp: str, current_fp: str) -> bool:
@@ -502,6 +459,8 @@ class SplitCacheService:
 
     # ---- staleness check --------------------------------------------------
     def status(self, excel_path: str) -> CacheStatus:
+        if not _local_recovery_enabled(self.db):
+            return CacheStatus(fresh=False, fingerprint="")
         fp = compute_cache_fingerprint(self.db, excel_path)
         if not fp:
             return CacheStatus(fresh=False, fingerprint="")
@@ -523,15 +482,21 @@ class SplitCacheService:
 
     def cached_fingerprint(self, excel_path: str) -> str:
         """已落盘的拆分缓存指纹(meta 里存的那个); 无缓存条目返回 ""。供 Stage B 判定过期原因。"""
+        if not _local_recovery_enabled(self.db):
+            return ""
         entry = self._meta.get(excel_path)
         return str(entry["fingerprint"]) if entry else ""
 
     def persisted_row_count(self) -> int:
+        if not _local_recovery_enabled(self.db):
+            return 0
         row = self.db.fetchone_ro("SELECT COUNT(*) AS n FROM split_rows")
         return int(row["n"] or 0) if row else 0
 
     def try_hydrate(self, engine: SplitEngine, records: Sequence | None = None) -> int:
         """Load persisted rows into ``engine``; returns row count hydrated."""
+        if not _local_recovery_enabled(self.db):
+            return 0
         rows = self.load_all()
         if not rows:
             return 0
@@ -585,6 +550,8 @@ class SplitCacheService:
     # ---- whole-table load -------------------------------------------------
     def load_all(self) -> List[Dict]:
         """Return the persisted split-row rows ready for ``SplitEngine.hydrate_from_db_rows``."""
+        if not _local_recovery_enabled(self.db):
+            return []
         return [dict(r) for r in self._rows.all_rows()]
 
     # ---- bulk write -------------------------------------------------------
@@ -606,6 +573,8 @@ class SplitCacheService:
         原先 ~35k 行在一个事务里写, 持全库锁 10-60 秒, 主线程(UI)一切查库排队卡死。分批后单次
         持锁 < ~1 秒。meta 指纹仍在**全部写完后**才落(中途崩溃=stale=下次重拆, 无半成品风险)。
         """
+        if not _local_recovery_enabled(self.db):
+            return 0
         rows_written = 0
         record_count = 0
         key_map = flow_record_key_map(self.db)
@@ -631,6 +600,8 @@ class SplitCacheService:
     def user_modified_record_ids(self) -> set:
         """含用户手改行(is_user_modified=1)的 record_id 集——这些记录整体冻结, 不参与自动重拆
         (与 ``_DELETE_AUTO_ROWS_SQL``/``clear_auto_rows`` 同一安全阀规则)。"""
+        if not _local_recovery_enabled(self.db):
+            return set()
         if not _table_exists(self.db, "split_rows"):
             return set()
         out = set()
@@ -650,21 +621,11 @@ class SplitCacheService:
         engine: SplitEngine,
     ) -> None:
         """Refresh meta after incremental precompute without wiping existing rows."""
-        # P1(SWR 收尾): stale 启动不再预清空旧行(先显示), 改在重拆完成时收口——清掉「源头
-        # flow_transactions 已不存在」的孤儿自动行(按非空 record_key 对照, 单条 SQL;
-        # 不动用户手改行; 留空 record_key 的远古行交全量 store_all 清理)。
-        try:
-            if _table_exists(self.db, "flow_transactions"):
-                self.db.execute(
-                    "DELETE FROM split_rows WHERE is_user_modified=0 AND record_key != '' "
-                    "AND record_key NOT IN (SELECT record_key FROM flow_transactions)"
-                )
-        except Exception as e:  # noqa: BLE001 — 收尾清理失败不应中断指纹落盘
-            print(f"finalize orphan prune warning: {e}")
-        row_count = self.persisted_row_count()
-        record_count = len(getattr(engine, "rows_by_record", {}) or {})
-        self._meta.set(excel_path, fingerprint, row_count, record_count)
-        clear_revision_cache(self.db)
+        if not _local_recovery_enabled(self.db):
+            return
+        from costflow.recovery.legacy_split_flow_runtime import finalize_incremental
+
+        finalize_incremental(self, excel_path, fingerprint, engine)
 
     def finalize_recognition_realign(
         self,
@@ -685,6 +646,8 @@ class SplitCacheService:
         **不做孤儿清理**(那是源行删除场景, 此处无源行变化, 跳过更安全=绝不删任何 split_rows); 只刷
         meta 指纹 + 清进程内指纹缓存。本方法**不写/不删任何 split_rows**。
         """
+        if not _local_recovery_enabled(self.db):
+            return
         row_count = self.persisted_row_count()
         record_count = len(getattr(engine, "rows_by_record", {}) or {})
         self._meta.set(excel_path, fingerprint, row_count, record_count)
@@ -705,6 +668,8 @@ class SplitCacheService:
         P2: 同 ``store_all``——分批事务 + 批间让锁(增量全量重拆 24k 记录也走本方法, 原先一个
         事务持锁数十秒锁死 UI)。
         """
+        if not _local_recovery_enabled(self.db):
+            return 0
         rows_written = 0
         key_map = flow_record_key_map(self.db)
         ids = list(changed_record_ids)
@@ -732,6 +697,8 @@ class SplitCacheService:
         因此识别重构/撤销/返回初始 中**被移除的旧用户行**删不掉、会在库里残留。本方法删全部，
         用于这些"必须以引擎当前状态为准"的写回。
         """
+        if not _local_recovery_enabled(self.db):
+            return 0
         rows_written = 0
         key_map = flow_record_key_map(self.db)
         with self.db.transaction() as conn:
@@ -745,6 +712,8 @@ class SplitCacheService:
 
     def invalidate(self, excel_path: str) -> None:
         """Force the next start to recompute splits (e.g. after a 自动更新)."""
+        if not _local_recovery_enabled(self.db):
+            return
         clear_revision_cache(self.db)
         self._meta.clear(excel_path)
 
@@ -757,6 +726,8 @@ class SplitCacheService:
         the wrong flow rows. Dropping them lets the precompute rebuild a clean,
         correctly-aligned, ``record_key``-stamped tree. User edits are kept.
         """
+        if not _local_recovery_enabled(self.db):
+            return 0
         if not _table_exists(self.db, "split_rows"):
             return 0
         with self.db.transaction() as conn:
@@ -843,6 +814,8 @@ def persist_engine_splits(
     record_ids: Iterable[int] | None = None,
 ) -> int:
     """Write in-memory split rows to SQLite for scoped presenters and cost summary."""
+    if not _local_recovery_enabled(db):
+        return 0
     ids = list(dict.fromkeys(int(rid) for rid in (record_ids or engine.rows_by_record.keys())))
     dao = SplitRowDAO(db)
     rows_written = 0
