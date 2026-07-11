@@ -24,6 +24,7 @@ WRITE_CONTRACT_PATHS = {
     "/imports/files",
     "/reports/generate-snapshot",
 }
+ANALYSIS_PROJECTION_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics"})
 
 TransportResponse = tuple[int, str] | tuple[int, str, dict[str, str]]
 Transport = Callable[[str, str, dict[str, str], bytes | None], TransportResponse]
@@ -192,6 +193,30 @@ class BusinessApiClient:
             params.append(("cursor", str(cursor)))
         return self.read_model_conditional(
             "/read-models/flow-projection",
+            params=params,
+            etag=etag,
+        )
+
+    def read_analysis_projection_page(
+        self,
+        *,
+        view_key: str,
+        project_ids: tuple[str, ...] = (),
+        limit: int = 100,
+        cursor: str = "",
+        etag: str = "",
+    ) -> ConditionalReadResult:
+        """Read one authorized keyset page of a supported analysis projection."""
+        clean_view_key = str(view_key or "").strip()
+        if clean_view_key not in ANALYSIS_PROJECTION_VIEW_KEYS:
+            raise ValueError(f"unsupported analysis projection view: {clean_view_key}")
+        params: list[tuple[str, str]] = []
+        params.extend(("project_ids", value) for value in project_ids if value)
+        params.append(("limit", str(max(1, min(int(limit or 100), 250)))))
+        if cursor:
+            params.append(("cursor", str(cursor)))
+        return self.read_model_conditional(
+            f"/read-models/analysis/{clean_view_key}",
             params=params,
             etag=etag,
         )
