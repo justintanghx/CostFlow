@@ -27,7 +27,12 @@ def _good_service():
         },
         "restart": "unless-stopped",
         "healthcheck": {
-            "test": ["CMD", "python", "-c", "readiness_probe()"],
+            "test": [
+                "CMD",
+                "python",
+                "-c",
+                "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()",
+            ],
             "interval": "30s",
             "timeout": "5s",
             "retries": 3,
@@ -49,6 +54,40 @@ def test_good_compose_and_checked_override_are_hardened():
     probe = service["healthcheck"]["test"]
     assert probe[:2] == ["CMD", "python"]
     assert "http://127.0.0.1:8000/health" in probe[-1]
+
+
+def test_healthcheck_accepts_http_readiness_probe_for_its_service_endpoint():
+    service = _good_service()
+    service["healthcheck"]["test"] = ["CMD", "curl", "-f", "https://api:8000/ready"]
+
+    assert "healthcheck" not in _codes({"services": {"api": service}})
+
+
+@pytest.mark.parametrize(
+    ("port", "expected_code"),
+    [
+        ("8000", "public_8000"),
+        ("5432/tcp", "public_postgres"),
+        ("18000:8000", "public_8000"),
+        ({"target": 8000}, "public_8000"),
+        ({"target": 5432}, "public_postgres"),
+        ({"target": 8000, "published": 18000}, "public_8000"),
+        ("127.0.0.1:18000:8000", None),
+        ("[::1]:18000:8000", None),
+        ({"target": 8000, "published": 18000, "host_ip": "127.0.0.1"}, None),
+        ({"target": 8000, "published": 18000, "host_ip": "::1"}, None),
+    ],
+)
+def test_port_scan_handles_target_only_remapped_and_loopback_compose_forms(
+    port,
+    expected_code: str | None,
+):
+    service = _good_service()
+    service["ports"] = [port]
+
+    public_codes = {code for code in _codes({"services": {"api": service}}) if code.startswith("public_")}
+
+    assert public_codes == ({expected_code} if expected_code else set())
 
 
 @pytest.mark.parametrize(
@@ -102,6 +141,35 @@ def test_swap_reports_low_and_invalid_values_without_raising():
         {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 0, "start_period": "10s"},
         {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": "many", "start_period": "10s"},
         {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "invalid"},
+        {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "10s"},
+        {
+            "test": ["CMD", "python", "-c", "import urllib.request"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
+        {
+            "test": ["CMD", "echo", "http://127.0.0.1:8000/health"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
+        {
+            "test": ["CMD", "echo", "curl http://127.0.0.1:8000/health"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
+        {
+            "test": ["CMD", "curl", "-f", "https://public.example/health"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
     ],
 )
 def test_healthcheck_rejects_disabled_none_and_invalid_truthy_fields(healthcheck):
@@ -150,6 +218,43 @@ def test_secret_scan_detects_split_flag_value_literals_without_emitting_values(c
 
     assert len(secret_findings) == 2
     assert all("literal-" not in item.path and "literal-" not in item.fix for item in secret_findings)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["server", "--api-token", "literal-token-value"],
+        "server --db-password literal-password-value",
+        ["server", "--client-secret", "literal-secret-value"],
+    ],
+)
+def test_secret_scan_detects_normalized_split_flag_aliases_without_emitting_values(command):
+    service = _good_service()
+    service["command"] = command
+
+    secret_findings = [
+        item
+        for item in verify_runtime({"services": {"api": service}}, _runtime())
+        if item.code == "compose_secret"
+    ]
+
+    assert len(secret_findings) == 1
+    assert all("literal-" not in item.path and "literal-" not in item.fix for item in secret_findings)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["server", "--api-token", "${API_TOKEN}"],
+        ["server", "--db-password", "/run/secrets/db_password"],
+        ["server", "--client-secret", "file:/run/secrets/client_secret"],
+    ],
+)
+def test_secret_scan_allows_external_references_for_split_flag_aliases(command):
+    service = _good_service()
+    service["command"] = command
+
+    assert "compose_secret" not in _codes({"services": {"api": service}})
 
 
 def test_bad_fixtures_report_every_control_and_safe_paths_only():

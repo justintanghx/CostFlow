@@ -8,6 +8,7 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -15,9 +16,23 @@ APP_PORTS = {8000, 5432}
 SAFE_RESTART = {"unless-stopped", "always", "on-failure"}
 SECRET_MARKERS = ("password=", "secret=", "token=", "apikey=", "api_key=", "postgresql://")
 SECRET_FLAGS = {"password", "secret", "token", "apikey", "api_key", "dsn"}
+SECRET_FLAG_SUFFIXES = ("_password", "_secret", "_token")
 VARIABLE_REFERENCE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 MEMORY_VALUE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([mMgG]?)")
 DURATION_PART = re.compile(r"([0-9]+(?:\.[0-9]+)?)(ns|us|ms|s|m|h)", re.IGNORECASE)
+HTTP_URL = re.compile(
+    r"https?://(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9_.-]+)(?::[0-9]+)?/[^\s'\";)]*",
+    re.IGNORECASE,
+)
+PYTHON_HTTP_MARKERS = (
+    "urllib.request",
+    "urlopen(",
+    "requests.get(",
+    "requests.head(",
+    "httpx.get(",
+    "httpx.head(",
+)
+READINESS_PATH = re.compile(r"/(?:health|healthz|ready|readiness)(?:/|$|\?)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -56,17 +71,25 @@ def _published_ports(service: dict[str, Any]):
     for index, port in enumerate(service.get("ports") or []):
         path = f"ports[{index}]"
         if isinstance(port, str):
-            pieces = port.split("/")[0].split(":")
+            value = port.split("/", 1)[0]
+            host_ip = ""
+            if value.startswith("["):
+                bracket = value.find("]")
+                if bracket < 0 or not value[bracket + 1 :].startswith(":"):
+                    continue
+                host_ip = value[1:bracket]
+                pieces = value[bracket + 2 :].split(":")
+            else:
+                pieces = value.split(":")
+                if len(pieces) >= 3:
+                    host_ip = pieces[0]
             try:
-                if len(pieces) == 1:
-                    yield path, int(pieces[0]), False, False
-                else:
-                    yield path, int(pieces[-1]), True, pieces[0] in {"127.0.0.1", "::1"}
+                yield path, int(pieces[-1]), True, host_ip in {"127.0.0.1", "::1"}
             except ValueError:
                 continue
         elif isinstance(port, dict):
             try:
-                yield path, int(port.get("target")), bool(port.get("published")), str(port.get("host_ip", "0.0.0.0")) in {"127.0.0.1", "::1"}
+                yield path, int(port.get("target")), True, str(port.get("host_ip", "0.0.0.0")) in {"127.0.0.1", "::1"}
             except (TypeError, ValueError):
                 continue
 
@@ -147,7 +170,7 @@ def _resource_findings(name: str, service: dict[str, Any]) -> list[Finding]:
         )
     if service.get("restart") not in SAFE_RESTART:
         findings.append(Finding("restart_policy", f"services.{name}.restart", "use approved restart policy"))
-    if not _valid_healthcheck(service.get("healthcheck")):
+    if not _valid_healthcheck(service.get("healthcheck"), name):
         findings.append(
             Finding(
                 "healthcheck",
@@ -180,7 +203,7 @@ def _secret_findings(name: str, service: dict[str, Any]) -> list[Finding]:
     while index < len(tokens):
         token = tokens[index]
         normalized_flag = token.casefold().lstrip("-").replace("-", "_")
-        if normalized_flag in SECRET_FLAGS:
+        if _is_secret_flag(normalized_flag):
             if index + 1 < len(tokens) and not _is_external_reference(tokens[index + 1]):
                 findings.append(_secret_finding(name, "command", index))
             index += 2
@@ -189,6 +212,10 @@ def _secret_findings(name: str, service: dict[str, Any]) -> list[Finding]:
             findings.append(_secret_finding(name, "command", index))
         index += 1
     return findings
+
+
+def _is_secret_flag(normalized_flag: str) -> bool:
+    return normalized_flag in SECRET_FLAGS or normalized_flag.endswith(SECRET_FLAG_SUFFIXES)
 
 
 def _secret_finding(name: str, field: str, index: int) -> Finding:
@@ -283,29 +310,62 @@ def _memory_mb(value: Any) -> float:
     return parsed * (1024 if match.group(2).casefold() == "g" else 1)
 
 
-def _valid_healthcheck(value: Any) -> bool:
+def _valid_healthcheck(value: Any, service_name: str) -> bool:
     if not isinstance(value, dict):
         return False
     if "disable" in value and value.get("disable") is not False:
         return False
     test = value.get("test")
     if isinstance(test, str):
-        valid_test = bool(test.strip()) and test.strip().casefold() != "none"
+        command = test.strip()
+        valid_test = bool(command) and command.casefold() != "none"
     elif isinstance(test, (list, tuple)):
         valid_test = (
             len(test) >= 2
             and str(test[0]).casefold() in {"cmd", "cmd-shell"}
             and all(str(part).strip() for part in test[1:])
         )
+        command = " ".join(str(part) for part in test[1:]) if valid_test else ""
     else:
         valid_test = False
+        command = ""
     return bool(
         valid_test
+        and _is_http_readiness_probe(command, service_name)
         and _duration_seconds(value.get("interval")) > 0
         and _duration_seconds(value.get("timeout")) > 0
         and _duration_seconds(value.get("start_period")) > 0
         and _positive_integer(value.get("retries")) is not None
     )
+
+
+def _is_http_readiness_probe(command: str, service_name: str) -> bool:
+    if not _invokes_http_client(command):
+        return False
+    allowed_hosts = {"localhost", "127.0.0.1", "::1", service_name.casefold()}
+    for match in HTTP_URL.finditer(command):
+        parsed = urlsplit(match.group(0))
+        if parsed.hostname and parsed.hostname.casefold() in allowed_hosts and READINESS_PATH.search(parsed.path):
+            return True
+    return False
+
+
+def _invokes_http_client(command: str) -> bool:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    executable = tokens[0].replace("\\", "/").rsplit("/", 1)[-1].casefold().removesuffix(".exe")
+    lowered = command.casefold()
+    if executable in {"curl", "wget"}:
+        return True
+    if re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", executable):
+        return any(marker in lowered for marker in PYTHON_HTTP_MARKERS)
+    if executable in {"powershell", "pwsh"}:
+        return "invoke-webrequest" in lowered
+    return False
 
 
 def _duration_seconds(value: Any) -> float:
