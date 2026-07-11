@@ -237,57 +237,6 @@ class PostgresReadModelProvider:
             "entity_revisions": entity_revisions,
         }
 
-    def external_costs(self, *, source_key: str) -> dict[str, Any]:
-        clean_source_key = _text(source_key) or "scope.dynamic_cost"
-        meta_rows = self._fetchall_optional(
-            """
-            select source_key, updated_at, status, detail, excel_path
-            from data_source_meta
-            where source_key = %s
-            """,
-            (clean_source_key,),
-        )
-        source_meta = (
-            _row_dict(meta_rows[0])
-            if meta_rows
-            else {
-                "source_key": clean_source_key,
-                "updated_at": 0.0,
-                "status": "",
-                "detail": "",
-                "excel_path": "",
-            }
-        )
-        rows = self._fetchall_optional(
-            """
-            select
-                source_key,
-                cost_code,
-                incurred_cost,
-                pending_cost,
-                dynamic_cost,
-                source_record_id,
-                request_no,
-                updated_at,
-                imported_at,
-                raw_json
-            from external_cost_snapshots
-            where source_key = %s
-            order by cost_code
-            """,
-            (clean_source_key,),
-        )
-        rows_by_cost_code = {
-            _text(row.get("cost_code")): _row_dict(row)
-            for row in rows
-            if _text(row.get("cost_code"))
-        }
-        return {
-            "source_key": clean_source_key,
-            "source_meta": source_meta,
-            "rows_by_cost_code": rows_by_cost_code,
-        }
-
     def off_process_costs(self) -> dict[str, Any]:
         rows = self._fetchall_optional(
             """
@@ -317,6 +266,74 @@ class PostgresReadModelProvider:
             (self._org_id,),
         )
         return {"rows": [_row_dict(row) for row in rows]}
+
+    def source_transactions(
+        self,
+        *,
+        source_keys: tuple[str, ...] = (),
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        clean_source_keys = tuple(dict.fromkeys(_text(item) for item in source_keys if _text(item)))
+        clean_limit = max(1, min(int(limit or 500), 1000))
+        clean_offset = max(0, int(offset or 0))
+        where = ""
+        params: list[Any] = []
+        if clean_source_keys:
+            where = "where source_key = any(%s)"
+            params.append(list(clean_source_keys))
+        rows = self._fetchall_optional(
+            f"""
+            select
+                source_key,
+                record_key,
+                flow_type,
+                request_no,
+                status,
+                desc_project,
+                has_attachment,
+                url,
+                attachment_count,
+                desc_reason,
+                desc_details,
+                desc_cost_code,
+                sw_cost_code,
+                payer,
+                payee,
+                amount,
+                flow_split_amount,
+                sw_split_amount,
+                d_door_numbers,
+                fg_door_numbers,
+                desc_project_addr,
+                sw_project_addr,
+                split_row_type,
+                split_basis,
+                remark,
+                source_artifact_path,
+                source_sheet,
+                source_row,
+                source_record_id,
+                imported_at,
+                updated_at,
+                raw_json,
+                source_batch_id
+            from source_transactions
+            {where}
+            order by source_key asc, imported_at desc, source_row asc nulls last, record_key asc
+            limit %s offset %s
+            """,
+            tuple(params + [clean_limit + 1, clean_offset]),
+        )
+        has_more = len(rows) > clean_limit
+        page_rows = rows[:clean_limit]
+        return {
+            "rows": [_row_dict(row) for row in page_rows],
+            "limit": clean_limit,
+            "offset": clean_offset,
+            "has_more": has_more,
+            "source_keys": list(clean_source_keys),
+        }
 
     def _project_rows(self, *, include_sub_rows: bool) -> list[dict[str, Any]]:
         rows = self._fetchall(

@@ -15,9 +15,16 @@ import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from costflow.db import DataSourceMetaDAO, ExternalCostSnapshotDAO, OffProcessCostDAO, SettingsDAO
+from costflow.db import OffProcessCostDAO, SettingsDAO
+from costflow.loader import (
+    _clean,
+    _is_empty_request_no,
+    _parse_payment_date,
+    stable_record_id_from_flow_row,
+)
 from costflow.master_data_sync import load_projects_from_db, load_vendors_from_db
 from costflow.project_map import ProjectIndex, VendorIndex, make_project, make_vendor
+from costflow.schema import COLUMN_KEYS, DESC_TO_SW_COPIES, Record, build_record_key
 from costflow.services.project_views import (
     CostSummaryFilter,
     CostSummaryPresenter,
@@ -72,16 +79,15 @@ class EditBusinessPermissionResult:
 
 
 @dataclass(frozen=True)
-class ExternalCostReadResult:
-    rows_by_cost_code: dict[str, dict[str, Any]]
-    source_meta: dict[str, Any]
+class OffProcessCostReadResult:
+    rows: list[dict[str, Any]]
     source: str
     snapshot_version: str = ""
 
 
 @dataclass(frozen=True)
-class OffProcessCostReadResult:
-    rows: list[dict[str, Any]]
+class SourceTransactionsReadResult:
+    records: list[Record]
     source: str
     snapshot_version: str = ""
 
@@ -435,69 +441,6 @@ def load_edit_business_permission_for_desktop(
     return fallback
 
 
-def load_external_costs_for_desktop(
-    db,
-    cloud: CloudClient | None,
-    *,
-    source_key: str = "scope.dynamic_cost",
-) -> ExternalCostReadResult:
-    clean_source_key = str(source_key or "").strip() or "scope.dynamic_cost"
-    enabled = business_api_read_models_enabled(db)
-    local_fallback_allowed = business_api_local_fallback_allowed(db)
-    if not enabled:
-        local_fallback = _local_external_costs(db, clean_source_key)
-        return ExternalCostReadResult(
-            rows_by_cost_code=local_fallback[0],
-            source_meta=local_fallback[1],
-            source="local_db",
-        )
-
-    scope = {"source_key": clean_source_key}
-    try:
-        client = build_business_api_client_from_cloud(db, cloud)
-        if client.is_available():
-            envelope = client.read_external_costs(source_key=clean_source_key)
-            cache_read_model_envelope(db, "external_costs", envelope, scope=scope)
-            parsed = _external_costs_from_envelope(
-                envelope,
-                source="api_live",
-            )
-            if parsed is not None:
-                return parsed
-    except BusinessApiError as exc:
-        print(f"business api external-cost read warning: {exc}")
-    except Exception as exc:
-        print(f"business api external-cost unexpected warning: {exc}")
-
-    cached = load_cached_read_model_envelope(db, "external_costs", scope=scope)
-    if cached:
-        parsed = _external_costs_from_envelope(
-            cached,
-            source="api_cache",
-        )
-        if parsed is not None:
-            return parsed
-
-    if not local_fallback_allowed:
-        return ExternalCostReadResult(
-            rows_by_cost_code={},
-            source_meta={
-                "source_key": clean_source_key,
-                "updated_at": 0.0,
-                "status": API_UNAVAILABLE_SOURCE,
-                "detail": "business API external-cost read is unavailable",
-                "excel_path": "",
-            },
-            source=API_UNAVAILABLE_SOURCE,
-        )
-    local_fallback = _local_external_costs(db, clean_source_key)
-    return ExternalCostReadResult(
-        rows_by_cost_code=local_fallback[0],
-        source_meta=local_fallback[1],
-        source="local_db",
-    )
-
-
 def load_off_process_costs_for_desktop(
     db,
     cloud: CloudClient | None,
@@ -548,28 +491,76 @@ def load_off_process_costs_for_desktop(
     )
 
 
+def load_source_transactions_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    source_keys: tuple[str, ...] = (),
+    page_size: int = 500,
+) -> SourceTransactionsReadResult:
+    enabled = business_api_read_models_enabled(db)
+    if not enabled:
+        return SourceTransactionsReadResult(
+            records=[],
+            source=API_UNAVAILABLE_SOURCE,
+        )
+
+    scope = _source_transactions_scope(source_keys=source_keys)
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            envelopes: list[dict[str, Any]] = []
+            rows: list[dict[str, Any]] = []
+            offset = 0
+            clean_page_size = max(1, min(int(page_size or 500), 1000))
+            while True:
+                envelope = client.read_source_transactions(
+                    source_keys=source_keys,
+                    limit=clean_page_size,
+                    offset=offset,
+                )
+                envelopes.append(envelope)
+                payload = envelope.get("payload")
+                page_rows = payload.get("rows") if isinstance(payload, dict) else []
+                if isinstance(page_rows, list):
+                    rows.extend(row for row in page_rows if isinstance(row, dict))
+                has_more = bool(payload.get("has_more")) if isinstance(payload, dict) else False
+                if not has_more:
+                    break
+                offset += clean_page_size
+            combined = _source_transactions_envelope_from_pages(
+                envelopes,
+                rows=rows,
+                scope=scope,
+            )
+            cache_read_model_envelope(db, "source_transactions", combined, scope=scope)
+            return SourceTransactionsReadResult(
+                records=_records_from_source_transaction_rows(rows),
+                source="api_live",
+                snapshot_version=str(combined.get("snapshot_version") or ""),
+            )
+    except BusinessApiError as exc:
+        print(f"business api source-transactions read warning: {exc}")
+    except Exception as exc:
+        print(f"business api source-transactions unexpected warning: {exc}")
+
+    cached = load_cached_read_model_envelope(db, "source_transactions", scope=scope)
+    if cached:
+        parsed = _source_transactions_from_envelope(cached, source="api_cache")
+        if parsed is not None:
+            return parsed
+    return SourceTransactionsReadResult(
+        records=[],
+        source=API_UNAVAILABLE_SOURCE,
+    )
+
+
 def _fallback_projects(db, fallback: ProjectIndex | None) -> ProjectIndex:
     return fallback if fallback is not None else load_projects_from_db(db)
 
 
 def _fallback_vendors(db, fallback: VendorIndex | None) -> VendorIndex:
     return fallback if fallback is not None else load_vendors_from_db(db)
-
-
-def _local_external_costs(
-    db,
-    source_key: str,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    clean_source_key = str(source_key or "").strip()
-    rows_by_cost_code = ExternalCostSnapshotDAO(db).latest_for_source(clean_source_key)
-    source_meta = DataSourceMetaDAO(db).get(clean_source_key) or {
-        "source_key": clean_source_key,
-        "updated_at": 0.0,
-        "status": "",
-        "detail": "",
-        "excel_path": "",
-    }
-    return rows_by_cost_code, source_meta
 
 
 def _local_off_process_costs(db) -> list[dict[str, Any]]:
@@ -730,42 +721,6 @@ def _edit_business_permission_from_envelope(
     )
 
 
-def _external_costs_from_envelope(
-    envelope: dict[str, Any],
-    *,
-    source: str,
-) -> ExternalCostReadResult | None:
-    payload = envelope.get("payload")
-    if not isinstance(payload, dict):
-        return None
-    rows = payload.get("rows_by_cost_code")
-    if not isinstance(rows, dict):
-        return None
-    rows_by_cost_code = {
-        str(cost_code): dict(value)
-        for cost_code, value in rows.items()
-        if str(cost_code or "").strip() and isinstance(value, dict)
-    }
-    source_meta = payload.get("source_meta")
-    clean_source_key = str(
-        payload.get("source_key") or _scope_from_envelope(envelope).get("source_key") or ""
-    ).strip()
-    if not isinstance(source_meta, dict):
-        source_meta = {
-            "source_key": clean_source_key,
-            "updated_at": 0.0,
-            "status": "",
-            "detail": "",
-            "excel_path": "",
-        }
-    return ExternalCostReadResult(
-        rows_by_cost_code=rows_by_cost_code,
-        source_meta=dict(source_meta),
-        source=source,
-        snapshot_version=str(envelope.get("snapshot_version") or ""),
-    )
-
-
 def _off_process_costs_from_envelope(
     envelope: dict[str, Any],
     *,
@@ -783,6 +738,81 @@ def _off_process_costs_from_envelope(
         source=source,
         snapshot_version=str(envelope.get("snapshot_version") or ""),
     )
+
+
+def _source_transactions_scope(*, source_keys: tuple[str, ...]) -> dict[str, Any]:
+    return {"source_keys": tuple(str(item or "").strip() for item in source_keys if str(item or "").strip())}
+
+
+def _source_transactions_envelope_from_pages(
+    envelopes: list[dict[str, Any]],
+    *,
+    rows: list[dict[str, Any]],
+    scope: dict[str, Any],
+) -> dict[str, Any]:
+    first = envelopes[0] if envelopes else {}
+    return {
+        "read_model": "source_transactions",
+        "snapshot_version": str(first.get("snapshot_version") or ""),
+        "generated_at": str(first.get("generated_at") or ""),
+        "scope": dict(scope),
+        "payload": {
+            "rows": list(rows),
+            "limit": len(rows),
+            "offset": 0,
+            "has_more": False,
+            "source_keys": list(scope.get("source_keys") or ()),
+        },
+    }
+
+
+def _source_transactions_from_envelope(
+    envelope: dict[str, Any],
+    *,
+    source: str,
+) -> SourceTransactionsReadResult | None:
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    raw_rows = payload.get("rows")
+    if not isinstance(raw_rows, list):
+        return None
+    rows = [dict(row) for row in raw_rows if isinstance(row, dict)]
+    return SourceTransactionsReadResult(
+        records=_records_from_source_transaction_rows(rows),
+        source=source,
+        snapshot_version=str(envelope.get("snapshot_version") or ""),
+    )
+
+
+def _records_from_source_transaction_rows(rows: list[dict[str, Any]]) -> list[Record]:
+    records: list[Record] = []
+    for idx, row in enumerate(rows):
+        raw = {key: _clean(row.get(key)) for key in COLUMN_KEYS}
+        if _is_empty_request_no(raw.get("request_no", "")):
+            continue
+        effective = dict(raw)
+        for src, dst in DESC_TO_SW_COPIES:
+            if not effective.get(dst) and effective.get(src):
+                effective[dst] = effective[src]
+        record_key = _clean(row.get("record_key")) or build_record_key(raw)
+        rid = stable_record_id_from_flow_row(
+            row,
+            fallback_index=len(records),
+            record_key=record_key,
+        )
+        records.append(
+            Record(
+                record_id=rid,
+                excel_row=idx + 2,
+                raw=raw,
+                effective=effective,
+                record_key=record_key,
+                payment_date=_parse_payment_date(effective.get("request_no", "")),
+                derived={},
+            )
+        )
+    return records
 
 
 def _lineage_map(value: Any) -> dict[str, FormulaLineage]:

@@ -82,7 +82,6 @@ class UiLabelTranslationTest(unittest.TestCase):
             "本地 AI 设置（Ollama）",
             "配置「列」级别显示的列",
             "确认项目预算匹配",
-            "导入文件格式说明",
             "生成报告 — 选择分析版本",
             "筛选完成",
             "全选",

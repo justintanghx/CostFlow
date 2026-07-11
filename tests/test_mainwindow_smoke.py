@@ -147,13 +147,11 @@ def test_language_toggle_retranslates_main_toolbar_buttons(main_window):
             win.btn_row_height.text(),
             win.btn_undo_tb.text(),
             win.btn_redo_tb.text(),
-            win.btn_import_format_tb.text(),
             win._v2_flow_group_cost_btn.text(),
             win._v2_columns_btn.text(),
             win.btn_row_height.toolTip(),
             win.btn_undo_tb.toolTip(),
             win.btn_redo_tb.toolTip(),
-            win.btn_import_format_tb.toolTip(),
             win._v2_flow_group_cost_btn.toolTip(),
             win._v2_columns_btn.toolTip(),
         ]

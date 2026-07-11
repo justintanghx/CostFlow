@@ -2,6 +2,131 @@
 
 Last updated: 2026-07-09
 
+## Emergency Deletion Audit Rule
+
+Status: active blocker discipline.
+
+The 2026-07-09 repair window found that deleting old local-code paths by name is
+unsafe. Some paths are retired because cloud authority has replaced them; other
+paths are still live legacy runtime support and must not be deleted until an
+equivalent cloud read model, mutation, or job is implemented and verified.
+
+Deletion is allowed only when all four evidence items are present:
+
+- Cloud replacement: the equivalent business capability exists in
+  `business_api` as a route, read model, mutation, or job.
+- Runtime callers: `rg` shows no production caller remains, or every remaining
+  caller is explicitly fail-closed in cloud mode.
+- Behavior proof: focused tests prove the old user path still works through the
+  cloud path, or prove the old path is intentionally retired.
+- Release guard: `scripts/phase9_release_sanity_gate.py` or an invariant test
+  prevents the retired local path from returning silently.
+
+The runtime authority audit also protects known-live local files. Directly
+deleting `flow_transactions` loader/display/cache files before cloud migration
+proof is now a failing audit condition, so deletion cannot make the report look
+green by removing the searched code.
+
+Current 2026-07-09 classification:
+
+- Safe to keep deleted: `admin_service/source_sync.sql`,
+  `costflow/services/source_sync.py`,
+  `costflow/services/source_change_service.py`,
+  `costflow/services/data_sources.py`,
+  `costflow/services/embed_browser.py`, and
+  `costflow/views/import_help_dialog.py`. These either belong to retired
+  local-source sync / dynamic-cost concepts, or to non-import online/help entry
+  points that are not part of the cloud authority model.
+- Not safe to delete yet: runtime `flow_transactions` readers in
+  `costflow/loader.py`, `costflow/master_data_sync.py`,
+  `costflow/services/project_views.py`,
+  `costflow/services/payment_timeline.py`,
+  `costflow/services/split_cache.py`, `costflow/app/main_window.py`,
+  `costflow/app/controllers/analysis.py`,
+  `costflow/app/controllers/download_controller.py`,
+  `costflow/app/controllers/refresh.py`, and
+  `costflow/app/controllers/grid_controller.py`. These still support current
+  display, recognition, split-cache, attachment-status, and refresh behavior.
+  They require cloud read-model/job replacements before deletion.
+- Review before deletion: `costflow/workers/load_worker.py` and
+  `costflow/workers/excel_load_worker.py`. They are not currently imported by
+  the cloud-first workbook controller, but they represent old startup/load
+  behavior. They should be removed only after a flow-source read model and
+  startup/UI acceptance tests prove equivalent behavior.
+
+This rule is a release-blocking process rule for Phase 9A cleanup. If any item
+is missing, the correct action is to add a cloud-mode guard or explicit
+fail-closed error, not to delete the code.
+
+## Runtime Authority Audit
+
+Status: active release blocker until all local raw-source runtime paths are
+replaced or deliberately quarantined.
+
+`scripts/phase9_runtime_authority_audit.py` records the runtime authority
+boundary that cannot be proven from table-level migration alone. It reports:
+
+- local runtime paths that still reference `flow_transactions`,
+  `FlowTransactionDAO`, or `load_flow_transactions`;
+- retired local source/dynamic-cost/online-help files that must not return;
+- business API routes and their current read/write granularity;
+- implemented `/imports/files` import types;
+- client business API endpoints.
+- protected live local files whose premature deletion would be a migration
+  error.
+
+Current evidence:
+
+- Artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_authority_audit_20260709T062732Z.json`.
+- Result: `ready=false`.
+- Blocking issue:
+  `desktop runtime still contains local flow_transactions source paths`.
+- Current counts:
+  - local raw-source findings: 57;
+  - retired runtime files present: 0;
+  - missing expected `/imports/files` import types: 0;
+  - business API routes found: 25.
+
+Latest audit after adding the `source_transactions` read model:
+
+- Artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_authority_audit_20260709T064213Z.json`.
+- Result: `ready=false`.
+- Blocking issue remains:
+  `desktop runtime still contains local flow_transactions source paths`.
+- Current counts:
+  - local raw-source findings: 57;
+  - retired runtime files present: 0;
+  - business API routes found: 26.
+- Interpretation:
+  `GET /read-models/source-transactions` is now part of the cloud read-model
+  surface, but it is only a migration prerequisite. It does not prove the
+  desktop runtime has stopped using local `flow_transactions`.
+
+Latest audit after adding protected-live-file detection:
+
+- Artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_authority_audit_20260709T064612Z.json`.
+- Result: `ready=false`.
+- Blocking issue remains:
+  `desktop runtime still contains local flow_transactions source paths`.
+- Protected live local files missing: none.
+- Interpretation:
+  the current worktree has not lost the known live local runtime files; the
+  remaining work is migration, not blind restoration or deletion.
+
+Granularity truth boundary:
+
+- Desktop writes through the current `business_api` path are operation/entity
+  scoped through `/mutations`, file scoped through `/imports/files`, and report
+  scoped through `/reports`. They are not whole-database uploads.
+- Cloud-to-desktop reads currently return read-model model/scope snapshots.
+  They are not field-level deltas; cost-summary can be scoped by filters.
+- Strict no-local-source runtime is not achieved until the remaining
+  `flow_transactions` display/cache/recognition paths are replaced by cloud read
+  models or cloud jobs.
+
 ## Current Truth Boundary
 
 CostFlow 2.2.0 has been operationally promoted to the official COS / Velopack
@@ -161,7 +286,7 @@ interaction paths if the product later chooses the strictest possible
 cloud-job interpretation.
 
 P0-8 is now complete for current Business API business-write endpoints:
-`/mutations`, `/source/import`, and `/reports/generate-snapshot`.
+`/mutations`, `/imports/files`, and `/reports/generate-snapshot`.
 
 P0-6 is now complete for the code-level Phase 9S release-blocking security
 baseline: session expiry evidence, login brute-force lockout escalation,
@@ -418,7 +543,7 @@ Implementation completed:
 - `POST /mutations/validate` and `POST /mutations` now enforce both layers:
   project-access IDOR checks first, then fine-grained business permission
   checks.
-- `GET /source/revisions` and `POST /source/import` now use the
+- `GET /source/revisions` and `POST /imports/files` source uploads now use the
   `import_source_data` permission instead of requiring blanket admin access,
   matching the existing plan that project users can import when not explicitly
   denied.
@@ -536,10 +661,10 @@ Implementation completed:
   represented by the Business API job lifecycle.
 - Removed the desktop-side `DataSourceImportWorker(QThread)` implementation and
   export. The analysis controller no longer starts a data-source import worker;
-  it requires business API mode and calls
-  `import_external_cost_source_via_business_api(...)`, which uploads normalized
-  rows through `/source/import` and relies on `business_compute_jobs` for the
-  server-side post-write compute lifecycle.
+  business imports require business API mode and upload files through
+  `/imports/files`, then rely on `business_compute_jobs` for the server-side
+  post-write compute lifecycle. The former `external_costs` / `scope.dynamic_cost`
+  import route is retired from the cloud cutover surface.
 
 Gate coverage:
 
@@ -893,7 +1018,7 @@ Required closure:
 ## P0-8 Mutation And Source Import Write Contract
 
 Status: complete for the current Business API business-write endpoints exposed
-through `BusinessApiClient`: core `/mutations`, staged `POST /source/import`,
+through `BusinessApiClient`: core `/mutations`, staged `POST /imports/files`,
 and `POST /reports/generate-snapshot`. Admin API writes remain covered by the
 separate P0-5/P0-6 management/MFA/audit items.
 
@@ -918,8 +1043,8 @@ Implementation completed:
 - The production Postgres repository methods that were accidentally nested
   under `_flow_raw_json_payload()` are restored onto `PostgresBusinessRepository`.
   This closes a production-only class-shape defect for queue and report methods.
-- `POST /source/import` now applies the same first-principles write contract for
-  full-source replacement imports:
+- `POST /imports/files` now applies the same first-principles write contract for
+  file-backed source replacement imports:
   - clients must provide the `base_revision` they observed before upload;
   - clients must provide an actor session and idempotency key;
   - stale imports are rejected with `revision_conflict` before deleting or
@@ -982,6 +1107,50 @@ Current residual risk:
   does not close the separate admin-management API audit/MFA/permission items;
   those remain tracked under P0-5/P0-6.
 
+## Source Encoding And Worktree Safety Guard
+
+Status: active for the current Phase 9 repair train.
+
+Root cause addressed:
+
+- PowerShell text pipelines can decode or re-encode files with the wrong
+  assumptions, especially in files that already contain historical mojibake.
+- Large patches anchored on Chinese/mojibake context are fragile and can fail
+  or encourage unsafe shell rewrites.
+- `apply_patch` follows the active process working directory; in this thread
+  that can differ from the intended cloud cutover worktree, so worktree root
+  must be verified before edits.
+
+Mandatory operating rules for the rest of Phase 9 repair:
+
+1. Do not rewrite source files through `Get-Content | Set-Content`,
+   PowerShell `-replace`, or other shell text pipelines.
+2. Prefer `apply_patch` for small patches. If a mechanical rewrite is required,
+   use a Python script that explicitly calls `read_text(encoding="utf-8")` and
+   `write_text(encoding="utf-8")`, then immediately run the encoding guard.
+3. Anchor patches on stable ASCII symbols, not Chinese/mojibake comments.
+4. Before edits, verify the intended Git root/worktree with
+   `git rev-parse --show-toplevel` or by using an explicit tool `workdir`.
+5. After any source rewrite, run `python scripts/phase9_encoding_guard.py` and
+   targeted `py_compile`/pytest before continuing feature work.
+
+Implementation:
+
+- Added `scripts/phase9_encoding_guard.py`. It checks changed text files are
+  valid UTF-8, rejects UTF-16/NUL-byte style rewrites, and compiles changed
+  Python files.
+- Added `tests/test_phase9_encoding_guard.py` for valid UTF-8, broken Python,
+  and UTF-16-style rewrite detection.
+- Added release sanity check 29 `source_encoding_compile_guard` so final
+  release gating fails closed on encoding/compile damage.
+
+Validation:
+
+- `python scripts/phase9_encoding_guard.py scripts\phase9_encoding_guard.py tests\test_phase9_encoding_guard.py costflow\app\controllers\workbook.py`: OK.
+- `python -m py_compile scripts\phase9_encoding_guard.py scripts\phase9_release_sanity_gate.py costflow\app\controllers\workbook.py`: passed.
+- `python -m pytest tests\test_phase9_encoding_guard.py tests\test_phase9_release_sanity_gate.py -q`: `25 passed`.
+- `python scripts\phase9_encoding_guard.py`: checked 75 changed text files, OK.
+
 ## Pending Runtime Confirmations
 
 Status: waiting for explicit user confirmation before any new runtime code,
@@ -1000,28 +1169,204 @@ The current post-release truth boundary is:
 - Current HEAD contains post-release documentation and planning updates. It is
   not itself the released package source unless a new release/provenance cycle
   is explicitly approved.
-- Strict server-side raw Excel upload/parsing is a future P0-10 hardening slice
-  until the user confirms whether it should be patched into same-version 2.2.0
-  or deferred to the next runtime train.
+- Strict server-side raw Excel upload/parsing has been implemented in the
+  current repair worktree. It is not released to users until a new build,
+  deployment, provenance, signing, COS/Velopack and promote cycle is explicitly
+  approved and completed.
 - Clean VM / Sandbox / Hyper-V / remote two-machine acceptance and the final
   repeat full `scripts/check.ps1` remain explicit Phase 9A waivers, not pass
   evidence.
 
-Required confirmations before implementing strict raw-file upload:
+Required confirmations before packaging/deploying the strict raw-file upload
+repair:
 
 1. Release line: same-version 2.2.0 replacement or later runtime train.
-2. Endpoint: approval to add `POST /source/import-file`.
-3. Dependencies: approval to include minimal Excel parser dependencies in the
-   `business_api` container.
-4. Upload limit: recommended default is 50 MB unless the user chooses another
-   value.
-5. Raw retention: recommended default is hash/report-only retention, with raw
-   temporary files deleted after parse/import.
-6. Lark/Ramp browser boundary: local browser acquisition remains allowed; when
+2. Server deployment: apply the updated `business_api` container and SQL/drop
+   migrations to the target environment.
+3. Release artifacts: rebuild, sign, regenerate provenance, upload to staging,
+   verify, then promote only after smoke passes.
+4. Lark/Ramp browser boundary: local browser acquisition remains allowed; when
    a real file is downloaded, upload it to `business_api`; normalized browser
    output remains an explicit interim boundary until a real connector exists.
-7. Turnstile: keep for Phase 9B web/domain/account-request surfaces rather than
+5. Turnstile: keep for Phase 9B web/domain/account-request surfaces rather than
    current desktop login.
-8. Verification: any new runtime/package change requires targeted tests,
+6. Verification: any new runtime/package change requires targeted tests,
    documentation checks, release sanity evidence and package provenance before
    promote.
+
+## Source Import Cloud Boundary Cleanup
+
+Status: implemented in the current post-release repair worktree; not yet a new
+packaged/promoted client.
+
+Current implementation:
+
+- Production import entry is `POST /imports/files`.
+- The endpoint parses by `import_type`; it is intentionally not one generic
+spreadsheet parser.
+- Supported file import families now include Speed Lark, Payment Lark, Ramp,
+  project budget, off-process cost, project master, vendor master, project
+  area, contract ledger, worker roster and cost-code dictionary. Supplier
+  scope stays inside vendor master `scope_of_work`; contract scope recognition
+  stays inside contract ledger/cost-code processing rather than a standalone
+  file import.
+- The former public normalized-row `POST /source/import` endpoint is retired.
+- The former `external_costs` / `scope.dynamic_cost` import bridge is retired.
+- Desktop manual source import and Lark/Ramp browser acquisition upload the
+  resulting file to `business_api`; they do not write authoritative local
+  source state.
+
+Validation:
+
+- `python -m pytest tests\test_source_ingestion.py tests\test_invariants.py::test_cloud_read_model_mode_ignores_local_flow_transaction_cache tests\test_source_import_buttons.py tests\test_workers.py::test_business_api_source_import_service_uploads_raw_file tests\test_workers.py::test_business_api_source_import_service_has_no_prepared_row_method -q`: `27 passed`.
+- `python -m pytest tests\test_business_api_client.py tests\test_business_api_contracts.py::test_business_api_file_import_allows_editor_by_default tests\test_business_api_contracts.py::test_business_api_file_import_respects_import_deny_rule tests\test_business_api_contracts.py::test_business_api_file_import_is_idempotent_and_advances_revision tests\test_business_api_contracts.py::test_business_api_rejects_unknown_source_kind tests\test_business_api_contracts.py::test_business_api_sqlite_bridge_file_import_replaces_source_transactions tests\test_phase9_release_sanity_gate.py::test_release_sanity_gate_fails_when_server_side_permission_model_is_missing tests\test_workers.py -q`: `35 passed, 1 warning`.
+- `python scripts\gen_docs.py --check`: up to date.
+- `python scripts\phase9_encoding_guard.py`: OK.
+
+Known residual:
+
+- `flow_transactions` still exists as a local display/cache/migration table.
+  This is not an import authority path, but it is still local source-shaped
+  code. Full deletion requires a separate loader/read-model/split-cache and
+  diagnostics migration rather than a safe import-entry cleanup.
+
+## Cloud Source Startup Read Path
+
+Status: partially migrated in the current post-release repair worktree; not
+yet sufficient for declaring strict no-local-source runtime complete.
+
+Current implementation:
+
+- `GET /read-models/source-transactions` exists on `business_api`.
+- `BusinessApiClient.read_source_transactions(...)` reads the endpoint with
+  paging parameters.
+- `load_source_transactions_for_desktop(...)` maps cloud rows into the
+  existing in-memory `Record` shape, caches the read-model envelope, and fails
+  closed when neither API nor cache is available.
+- `WorkbookMixin.load_default_excel(...)` now uses that cloud source snapshot
+  before refreshing the main UI.
+- A read-only cloud refresh does not clear the just-loaded read-model cache and
+  does not start legacy local split precompute.
+
+Validation:
+
+- `python -m pytest tests\test_business_api_read_path.py -q`: `24 passed`.
+- `python -m pytest tests\test_business_api_read_path.py
+  tests\test_business_api_read_models.py tests\test_business_api_client.py
+  tests\test_phase9_runtime_authority_audit.py -q`: `60 passed, 1 warning`.
+- `python scripts\phase9_encoding_guard.py --all`: checked 783 files, OK.
+- Runtime authority audit artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_authority_audit_20260709T070459Z.json`.
+
+Known residual:
+
+- The runtime authority audit is still red:
+  `desktop runtime still contains local flow_transactions source paths`.
+- Latest artifact
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_authority_audit_20260709T074032Z.json`
+  reports 53 local source-shaped findings, with no unclassified deleted files.
+- Remaining local source-shaped findings are currently in loader,
+  master-data sync/readiness, project views, split cache, main-window
+  controller and diagnostics paths. These must be migrated or explicitly
+  converted to non-runtime admin/migration tools before any final release claim.
+- The AI record cache-miss path now recovers from `_costflow_records` instead
+  of reloading local `flow_transactions`.
+
+## Local Source Runtime Reduction
+
+Status: ongoing; this reduces the strict no-local-source blocker but does not
+close it.
+
+Current implementation:
+
+- Attachment download link resolution no longer reads or updates the local
+  `flow_transactions` table. It resolves links from the record/cloud source
+  metadata already loaded into the UI and only writes the resolved link back to
+  the in-memory row used by the downloader.
+- Payment timeline aggregation no longer calls `FlowTransactionDAO`. The UI
+  caller passes the currently loaded cloud/source records through
+  `flow_rows=...`; the service keeps the same dynamic-cost and split-row
+  aggregation semantics but treats workflow metadata as an explicit input.
+- Grid cache invalidation no longer has a non-cloud fallback that fingerprints
+  `flow_transactions`; it now uses the split/read-model fingerprint only.
+
+Validation:
+
+- `python -m pytest tests\test_source_ingestion.py::SourceIngestionTest::test_download_mixin_lazily_resolves_missing_payment_link tests\test_source_ingestion.py::SourceIngestionTest::test_download_mixin_resolves_payment_link_from_cloud_record_metadata tests\test_source_ingestion.py::SourceIngestionTest::test_build_worker_data_lazily_resolves_payment_links_before_batch_download -q`: `3 passed`.
+- `python -m pytest tests\test_payment_timeline.py tests\test_off_process_cost.py::PaymentPathBTest::test_off_process_rows_bucket_by_month tests\test_off_process_cost.py::PaymentPathBTest::test_off_process_invalid_date_skipped tests\test_master_number_decoupling.py::test_project_number_change_keeps_payment_owner_and_filter_scope_on_hidden_uid -q`: `14 passed`.
+- `python -m pytest tests\test_grid_rows_cache.py -q`: `5 passed`.
+- `python -m ruff check costflow\app\controllers\download_controller.py tests\test_source_ingestion.py`: passed.
+- `python -m ruff check costflow\services\payment_timeline.py costflow\app\controllers\grid_controller.py tests\test_payment_timeline.py tests\test_master_number_decoupling.py tests\test_off_process_cost.py`: passed.
+- `python scripts\phase9_encoding_guard.py --all`: checked 780 files, OK.
+- Runtime authority audit artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_authority_audit_20260709T075818Z.json`.
+
+Known residual:
+
+- The runtime authority audit is still red:
+  `desktop runtime still contains local flow_transactions source paths`.
+- Latest artifact reports 46 remaining local source-shaped findings in
+  `project_views.py`, `split_cache.py`, `loader.py`, `main_window.py`,
+  `master_data_sync.py`, `analysis.py`, `correctness_oracle.py`,
+  `refresh.py`, and `cloud_migration_readiness.py`.
+- A broad legacy sync test group still calls removed old sync UI methods such
+  as `_v2_on_background_sync_finished`; those tests need a separate Phase 9
+  compliance rewrite or deletion classification. They were not used as proof
+  for this slice.
+
+## Deleted File Classification Guard
+
+Status: active release blocker in the current repair worktree.
+
+Purpose:
+
+- Prevent the failure mode where deleting un-migrated local runtime code makes
+  text search/audit output look cleaner while the product still lacks an
+  equivalent cloud implementation.
+- Deletion is allowed only after the replacement authority path and tests are
+  explicit. Otherwise the file must be restored or kept out of release.
+
+Current implementation:
+
+- `scripts/phase9_runtime_authority_audit.py` now inspects tracked deleted
+  files from `git diff --name-only --diff-filter=D`.
+- Only files in the explicit retirement allow-list are accepted by default.
+- Any other deleted file produces the blocker
+  `deleted files are not classified with migration evidence`.
+- `tests/test_phase9_runtime_authority_audit.py` verifies this with a real
+  temporary Git index deletion.
+
+Current unclassified deleted files: none.
+
+Classified deleted files:
+
+- `business_api/sql/003_external_cost_snapshots.sql` is accepted by the audit
+  because `003_data_source_meta.sql` now contains only `data_source_meta`, SQL
+  migration `012` drops the retired table, and
+  `tests/test_invariants.py::test_external_cost_import_bridge_stays_retired`
+  keeps the retired bridge forbidden.
+- `tests/test_silent_load_race.py` is accepted by the audit because its still
+  relevant behavior is now covered by
+  `tests/test_business_api_read_path.py::test_on_v2_loaded_explicit_silent_flag_controls_completion_popup`.
+- `tests/test_data_sources.py`, `tests/test_source_change_service.py`, and
+  `tests/test_source_sync.py` are accepted by the audit because the retired
+  local source/data-source paths are now guarded by
+  `tests/test_invariants.py::test_retired_source_sync_paths_stay_removed`,
+  `/imports/files` coverage, and `source_transactions` read-model coverage.
+- `scripts/backfill_payment_level.py`, `scripts/diag_edit_perf.py`,
+  `scripts/diag_fp_count.py`, `scripts/diag_r1_identity.py`,
+  `scripts/diag_r2_conflicts.py`, and `scripts/diag_split_reconcile.py` are
+  accepted as non-runtime legacy local diagnostic/one-off repair scripts. This
+  does not complete cloud diagnostics/log ingestion.
+- `costflow/workers/load_worker.py`, `costflow/workers/excel_load_worker.py`,
+  and `tests/test_load_worker.py` are accepted as retired legacy workbook load
+  worker code. `tests/test_workers.py` now asserts the workbook controller does
+  not reference these old worker entry points.
+
+Validation:
+
+- `python -m pytest tests\test_phase9_runtime_authority_audit.py -q`:
+  `4 passed`.
+- `python scripts\phase9_encoding_guard.py --all`: checked 783 files, OK.
+- Runtime authority audit artifact:
+  `.planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_runtime_authority_audit_20260709T073423Z.json`.

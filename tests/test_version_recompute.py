@@ -48,8 +48,6 @@ def test_old_version_marks_pending(qapp, tmp_path, monkeypatch):
 
 def test_pending_triggers_force_resplit_on_load(main_window, sample_workbook, monkeypatch):
     """挂起重算时, 数据加载完成(_on_v2_loaded)应以 auto=True 调 force_resplit, 并消费挂起标记。"""
-    from costflow.workers.load_worker import load_workbook_bundle
-
     window = main_window
     assert window._v2_pending_version_recompute is True  # 全新库
 
@@ -63,7 +61,7 @@ def test_pending_triggers_force_resplit_on_load(main_window, sample_workbook, mo
 
     window.silent_excel_load = True
     window._costflow_split_cache = None
-    bundle = load_workbook_bundle(sample_workbook, window.script_dir(), window._costflow_db)
+    bundle = sample_source_bundle
     window._on_v2_loaded(
         bundle.path,
         bundle.records,
@@ -78,11 +76,9 @@ def test_pending_triggers_force_resplit_on_load(main_window, sample_workbook, mo
     assert window._v2_pending_version_recompute is False  # 挂起标记被消费
 
 
-def test_not_pending_uses_normal_precompute(qapp, tmp_path, monkeypatch, sample_workbook):
+def test_not_pending_uses_normal_precompute(qapp, tmp_path, monkeypatch, sample_source_bundle):
     """版本一致(非挂起)时, 加载走常规增量预计算, 不调 force_resplit。"""
     import CostFlow
-    from costflow.workers.load_worker import load_workbook_bundle
-
     monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
     window = CostFlow.MainWindow()
     window.ensure_db_only()
@@ -98,7 +94,7 @@ def test_not_pending_uses_normal_precompute(qapp, tmp_path, monkeypatch, sample_
         )
         window.silent_excel_load = True
         window._costflow_split_cache = None
-        bundle = load_workbook_bundle(sample_workbook, window.script_dir(), window._costflow_db)
+        bundle = sample_source_bundle
         window._on_v2_loaded(
             bundle.path,
             bundle.records,

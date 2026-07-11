@@ -11,7 +11,7 @@ from the feature map, `docs/SYMBOLS.md`, and direct source inspection.
 | Vendor master | Supplier grid edit | `EditingMixin._v2_save_vendor_master_field` | `VendorMasterEditUseCase` | `SQLiteVendorRepositoryAdapter`, `SQLiteBusinessMutationAdapter`, `SQLitePermissionReadAdapter` | `master.display_number`, `master.business_name`, `master.scope` |
 | Sync status | window badge / close guard | `MainWindow._v2_sync_status_snapshot` | `SyncStatusUseCase` | `SQLiteSyncStatusAdapter` | status-only refresh |
 | Conflict resolution | conflict inbox buttons | `ConflictInboxDialog._on_adopt_cloud`, `_on_force_local` | `ConflictResolutionUseCase` | `SQLiteConflictMutationAdapter` | status-only refresh |
-| Source import | manual import / refresh | `RefreshMixin._import_source_artifact_manual` | `SourceChangeService` | `ingest_source_artifact`, `FlowTransactionDAO` | source revision invalidation |
+| Source import | manual import / refresh | `RefreshMixin._import_source_artifact_manual` | `BusinessApiFlowSourceImportAdapter` | `business_api /imports/files`, `source_transactions` | cloud import result invalidates desktop read-model cache |
 | Cost summary | summary drill / refresh | `MainWindow._v2_open_cost_summary_project` | `CostSummaryPresenter.build_view` | project/profile and custom-column DAOs | `cost_summary`, `presenter_cache` |
 
 ## Known gaps

@@ -1,8 +1,8 @@
-"""Persist online or manually imported source artifacts into SQLite.
+"""Prepare source artifacts for cloud import.
 
 ``legacy_lark_ramp_transformer`` owns only source workbook analysis. This module
-owns artifact normalization, row mapping, duplicate key handling and SQLite
-persistence.
+owns artifact normalization and row mapping. Desktop imports must upload the raw
+artifact to business_api; this module no longer replaces local source rows.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from typing import Any
 from openpyxl import Workbook, load_workbook
 
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
-from costflow.db import Database, DataSourceMetaDAO, FlowTransactionDAO, open_db
+from costflow.db import Database, open_db
 from costflow.paths import db_path
 from costflow.text_utils import parse_int
 
@@ -72,6 +72,41 @@ LEGACY_TOTAL_TO_FLOW = {
     "VBA代码识别FG门牌号": "fg_door_numbers",
     "流程VBA分析项目地址": "desc_project_addr",
 }
+
+FLOW_TRANSACTION_COLUMNS = (
+    "record_key",
+    "source_key",
+    "flow_type",
+    "request_no",
+    "status",
+    "desc_project",
+    "has_attachment",
+    "url",
+    "attachment_count",
+    "desc_reason",
+    "desc_details",
+    "desc_cost_code",
+    "sw_cost_code",
+    "payer",
+    "payee",
+    "amount",
+    "flow_split_amount",
+    "sw_split_amount",
+    "d_door_numbers",
+    "fg_door_numbers",
+    "desc_project_addr",
+    "sw_project_addr",
+    "split_row_type",
+    "split_basis",
+    "remark",
+    "source_artifact_path",
+    "source_sheet",
+    "source_row",
+    "source_record_id",
+    "imported_at",
+    "updated_at",
+    "raw_json",
+)
 
 SOURCE_TO_EXPECTED_SHEETS = {
     SOURCE_SPEED_LARK: (
@@ -143,109 +178,24 @@ def ingest_source_artifact(
 ) -> SourceIngestionReport:
     report = SourceIngestionReport(source_key=source_key, artifact_path=artifact_path)
     try:
-        rows = transform_artifact_to_flow_rows(source_key, artifact_path)
-        report.suspicious_amounts = find_suspicious_amounts(rows)  # ���澯, ����ֵ
-        if import_adapter is not None:
-            response = import_adapter.import_rows(
-                source_key=source_key,
-                source_detail=str(source_detail or artifact_path),
-                rows=list(rows),
-            )
-            try:
-                from costflow.services.split_cache import invalidate_source_split_cache
-
-                invalidate_source_split_cache(db)
-            except Exception:
-                pass
-            report.rows_imported = int(response.get("rows_imported") or len(rows))
-            return report
-        report.suspicious_amounts = find_suspicious_amounts(rows)  # 仅告警, 不改值
-        # R13: replace 前取该源现有 record_key, 与导入行 diff 出"新增"条数 + 涉及项目(大概内容)。
-        dao = FlowTransactionDAO(db)
-        prev_keys = dao.record_keys_for_source(source_key)
-        new_rows = [r for r in rows if str(r.get("record_key") or "") not in prev_keys]
-        report.new_count = len(new_rows)
-        projs: list[str] = []
-        for r in new_rows:
-            p = str(r.get("desc_project_addr") or r.get("desc_project") or "").strip()
-            if p and p not in projs:
-                projs.append(p)
-        report.affected_projects = projs
-        # R1+R2(重导取数正确性): 在 replace_source(删旧流程)**之前**取一份旧流程快照, 既做身份迁移
-        # (缺口A)又做冲突分诊(缺口B)。诊断失败绝不破坏导入(只记 warning), flag 可分别整体关。
-        if _IDENTITY_MIGRATE or _CONFLICT_DIAGNOSE:
-            try:
-                from costflow.services.flow_identity import (
-                    align_identities,
-                    migrate_identities,
-                    record_ids_with_user_data,
-                )
-
-                prev_id_rows = dao.identity_rows_for_source(source_key)
-                # R1 缺口A: 无单号流程改金额/详情致**指纹身份变**→被当全新流程, 旧流程上的手改成孤儿。
-                # 按相似度把"消失旧流程↔新出现同一笔"高把握配对迁移手改; 中等把握计入待复核。
-                if _IDENTITY_MIGRATE:
-                    plan = align_identities(prev_id_rows, rows, record_ids_with_user_data(db))
-                    report.identity_migrated = migrate_identities(db, plan)
-                    report.identity_reviews = len(plan.reviews)
-                # R2 缺口B: 身份不变(有单号)的流程, 源的金额/状态/成本码/项目变了且用户改过此流程 →
-                # 写 conflict_log 待复核(手改不被覆盖, 但醒目告知"源已变")。迁移后重取手改集。
-                if _CONFLICT_DIAGNOSE:
-                    from costflow.services.reimport_conflicts import (
-                        diagnose_conflicts,
-                        record_conflicts,
-                    )
-
-                    user_ids = record_ids_with_user_data(db)
-                    conflicts = diagnose_conflicts(prev_id_rows, rows, lambda rid: rid in user_ids)
-                    report.conflicts_logged = record_conflicts(db, conflicts)
-            except Exception as e:  # noqa: BLE001 — 重导诊断是增益, 失败只记 warning 不阻断导入
-                report.warnings.append(f"重导诊断跳过(不影响导入数据): {e}")
-        dao.replace_source(source_key, rows)
-        try:
-            from costflow.services.source_change_service import (
-                SourceChangeService,
-                source_row_delta_enabled,
-            )
-            from costflow.services.sync_contracts import MutationContext
-
-            if source_row_delta_enabled(db):
-                context = MutationContext.user_action(
-                    actor_user_id="local",
-                    action="source_import",
-                    entity_type="source",
-                    entity_key=source_key,
-                )
-                delta = SourceChangeService(db).record_source_snapshot(
-                    source_key,
-                    rows,
-                    context=context,
-                    import_batch_id=context.client_request_id,
-                )
-                report.source_rows_queued = int(delta.get("queued") or 0)
-        except Exception as e:  # noqa: BLE001 — row-delta staging must not block import
-            report.warnings.append(f"source row delta staging skipped: {e}")
+        if import_adapter is None:
+            raise RuntimeError("source artifact import requires business_api file upload")
+        if not hasattr(import_adapter, "import_file"):
+            raise RuntimeError("source import adapter must upload the raw file to business_api")
+        response = import_adapter.import_file(
+            source_key=source_key,
+            file_path=artifact_path,
+            source_detail=str(source_detail or artifact_path),
+        )
         try:
             from costflow.services.split_cache import invalidate_source_split_cache
 
             invalidate_source_split_cache(db)
         except Exception:
             pass
-        DataSourceMetaDAO(db).set(
-            source_key,
-            status="success",
-            detail=f"导入 {len(rows)} 行线上源数据。",
-            excel_path=artifact_path,
-        )
-        report.rows_imported = len(rows)
+        report.rows_imported = int(response.get("rows_imported") or 0)
     except Exception as e:
         report.errors.append(str(e))
-        DataSourceMetaDAO(db).set(
-            source_key,
-            status="failed",
-            detail=str(e),
-            excel_path=artifact_path,
-        )
     return report
 
 
@@ -840,7 +790,7 @@ def flow_row_from_legacy_total(
     source_row: int,
     imported_at: float,
 ) -> dict[str, object]:
-    row = {key: "" for key in FlowTransactionDAO.COLUMNS}
+    row = {key: "" for key in FLOW_TRANSACTION_COLUMNS}
     row["source_key"] = source_key
     row["flow_type"] = classify_flow_type(source_key, raw)
     for legacy_header, key in LEGACY_TOTAL_TO_FLOW.items():

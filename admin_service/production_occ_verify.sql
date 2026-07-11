@@ -89,7 +89,6 @@ with excluded(table_name) as (
   values
     ('split_rows'),
     ('cell_state'),
-    ('cloud_source_batches'),
     ('cloud_audit_log')
 )
 select 'occ_unexpected_excluded' as check_name,

@@ -493,7 +493,6 @@ def build_smoke_report(
                 _skip("read:vendors", "credentialed checks skipped by request"),
                 _skip("read:project_info", "credentialed checks skipped by request"),
                 _skip("read:cost_summary", "credentialed checks skipped by request"),
-                _skip("read:external_costs", "credentialed checks skipped by request"),
                 _skip("read:off_process_costs", "credentialed checks skipped by request"),
                 _skip("write:diagnostics", "credentialed checks skipped by request"),
             ]
@@ -539,11 +538,6 @@ def build_smoke_report(
                 ("read:vendors", "/read-models/vendors", "vendor_master"),
                 ("read:project_info", "/read-models/project-info", "project_info"),
                 ("read:cost_summary", "/read-models/cost-summary", "cost_summary"),
-                (
-                    "read:external_costs",
-                    "/read-models/external-costs?source_key=scope.dynamic_cost",
-                    "external_costs",
-                ),
                 ("read:off_process_costs", "/read-models/off-process-costs", "off_process_costs"),
             )
             for check_name, path, expected_read_model in read_model_endpoints:
@@ -589,7 +583,6 @@ def build_smoke_report(
                     _skip("read:vendors", "editor login did not succeed"),
                     _skip("read:project_info", "editor login did not succeed"),
                     _skip("read:cost_summary", "editor login did not succeed"),
-                    _skip("read:external_costs", "editor login did not succeed"),
                     _skip("read:off_process_costs", "editor login did not succeed"),
                     _skip("write:diagnostics", "editor login did not succeed"),
                 ]
@@ -604,7 +597,6 @@ def build_smoke_report(
                 _skip("read:vendors", "editor credentials are missing"),
                 _skip("read:project_info", "editor credentials are missing"),
                 _skip("read:cost_summary", "editor credentials are missing"),
-                _skip("read:external_costs", "editor credentials are missing"),
                 _skip("read:off_process_costs", "editor credentials are missing"),
                 _skip("write:diagnostics", "editor credentials are missing"),
             ]

@@ -66,14 +66,6 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
         ("GET", "https://srv/business-api/read-models/cost-summary"): [
             mod.HttpResult(200, '{"read_model":"cost_summary","payload":{"rows":[]}}', {}),
         ],
-        (
-            "GET",
-            "https://srv/business-api/read-models/external-costs?source_key=scope.dynamic_cost",
-        ): [
-            mod.HttpResult(
-                200, '{"read_model":"external_costs","payload":{"rows_by_cost_code":{}}}', {}
-            ),
-        ],
         ("GET", "https://srv/business-api/read-models/off-process-costs"): [
             mod.HttpResult(200, '{"read_model":"off_process_costs","payload":{"rows":[]}}', {}),
         ],
@@ -110,7 +102,6 @@ def test_build_smoke_report_covers_public_security_and_credentialed_checks(monke
     assert names["read:vendors"].status == "pass"
     assert names["read:project_info"].status == "pass"
     assert names["read:cost_summary"].status == "pass"
-    assert names["read:external_costs"].status == "pass"
     assert names["read:off_process_costs"].status == "pass"
     assert names["write:diagnostics"].status == "pass"
     assert names["write:mutation_validate"].status == "pass"

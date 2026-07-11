@@ -105,11 +105,6 @@ def _force_mirror_row(db, etype: str, payload: Dict[str, object]) -> bool:
         data["revision"] = (
             int(payload.get("server_revision") or server_row.get("revision") or 0) + 1
         )
-    if mirror.table == "cloud_source_rows" and "base_row_hash" in cols:
-        server_row = (
-            payload.get("server_row") if isinstance(payload.get("server_row"), dict) else {}
-        )
-        data["base_row_hash"] = str(server_row.get("row_hash") or "")
     if not data:
         return False
     names = list(data)

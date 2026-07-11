@@ -11,10 +11,11 @@ UI(视角列 + 柱线图)在后续步骤接入。
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from ..db import Database, FlowTransactionDAO
+from ..db import Database
 from ..dynamic_cost import effective_in_dynamic, include_in_dynamic_overrides
 from ..schema import record_id_for_key
 from .project_views import _to_float
@@ -89,6 +90,19 @@ def month_range(first: date, last: date) -> list[str]:
     return period_range(first, last, "month")
 
 
+def _flow_value(row: object, key: str) -> object:
+    if isinstance(row, dict):
+        return row.get(key)
+    if hasattr(row, "get"):
+        value = row.get(key)
+        if value not in (None, ""):
+            return value
+    effective = getattr(row, "effective", None)
+    if isinstance(effective, dict) and key in effective:
+        return effective.get(key)
+    return getattr(row, key, "")
+
+
 @dataclass
 class MonthlyPaymentTimeline:
     """单项目的按月支付时间轴。"""
@@ -105,7 +119,8 @@ def aggregate_monthly_payments(
     project_ids: set[str] | None = None,
     record_keys: set[str] | None = None,
     granularity: str = "month",
-    off_process_rows: "list[dict] | None" = None,
+    off_process_rows: list[dict] | None = None,
+    flow_rows: Iterable[object] | None = None,
 ) -> dict[str, MonthlyPaymentTimeline]:
     """按 (项目, Cost Code, 周期) 聚合计入动态成本的叶子支付额。返回 {project_id: 时间轴}。
 
@@ -116,7 +131,7 @@ def aggregate_monthly_payments(
     计入动态=是的)。它们不在 ``split_rows`` 表里(从不持久化), 故在此按支付时间(YYYYMMDD)同样分月计入,
     让付款视角把无流程成本算进对应月份。``record_keys`` 不作用于它们(显式补行); 但仍尊重 ``project_ids``。
     """
-    flows = {str(r.get("record_key") or ""): r for r in FlowTransactionDAO(db).all_rows()}
+    flows = {str(_flow_value(r, "record_key") or ""): r for r in flow_rows or []}
     # owner 2026-06-25 口径统一: 取用户对各流程「是否计入动态」的手动覆盖(是/否), 与成本汇总同源。
     dyn_overrides = include_in_dynamic_overrides(db)
     # 逐视图体检(Phase 5): 排除软删 tombstone(is_deleted=1, 手动删除的拆分行), 与引擎 hydrate 同口径
@@ -143,10 +158,12 @@ def aggregate_monthly_payments(
             continue
         # owner 2026-06-25 口径统一: 尊重用户手动「是/否」覆盖(此前付款只看流程类型+状态自动判定, 漏读覆盖)。
         if not effective_in_dynamic(
-            flow.get("flow_type"), flow.get("status"), dyn_overrides.get(record_id_for_key(rk))
+            _flow_value(flow, "flow_type"),
+            _flow_value(flow, "status"),
+            dyn_overrides.get(record_id_for_key(rk)),
         ):
             continue
-        d = parse_payment_date(flow.get("request_no", ""))
+        d = parse_payment_date(_flow_value(flow, "request_no"))
         if d is None:
             continue
         code = str(r["recognized_cost_code"] or "").strip() or UNRECOGNIZED_CODE

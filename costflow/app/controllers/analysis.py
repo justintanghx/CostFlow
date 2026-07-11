@@ -13,7 +13,6 @@ inside the methods.
 from __future__ import annotations
 
 import os
-import webbrowser
 from datetime import datetime
 
 from PyQt6.QtCore import Qt
@@ -205,10 +204,7 @@ class AnalysisMixin:
             except Exception as e:  # noqa: BLE001
                 print(f"ribbon retranslate warning: {e}")
         for attr, zh in (
-            ("btn_auto_excel", "自动读取 Lark&Ramp动态数据"),
             ("btn_refresh_lark_data", "从 Lark/Ramp 更新数据源"),
-            ("btn_select_excel", "选择 Excel 文件"),
-            ("btn_excel_help", "格式说明"),
             ("btn_info", "软件信息"),
             ("_v2_project_info_btn", "项目信息列 ▾"),
         ):
@@ -224,7 +220,6 @@ class AnalysisMixin:
             ("btn_export_csv", "tb.export_csv"),
             ("btn_find", "tb.search_window"),
             ("btn_detach_table", "tb.detach_window"),
-            ("btn_import_format_tb", "tb.import_help"),
             ("_v2_flow_group_cost_btn", "tb.flow_group_cost"),
             ("_v2_columns_btn", "tb.columns_dialog"),
         ):
@@ -238,7 +233,6 @@ class AnalysisMixin:
             ("btn_row_height", "tb.row_height.tip_detail"),
             ("btn_undo_tb", "tb.undo.tip_detail"),
             ("btn_redo_tb", "tb.redo.tip_detail"),
-            ("btn_import_format_tb", "tb.import_help.main_tip"),
             ("_v2_flow_group_cost_btn", "tb.flow_group_cost.tip"),
             ("_v2_columns_btn", "tb.columns_dialog.tip"),
         ):
@@ -1590,16 +1584,6 @@ class AnalysisMixin:
             )
             return
 
-        # --- 导入格式说明(M9/R11: 「手动导入」整组菜单去重移除, 各表导入已在对应视角; 此处仅留格式说明) ---
-        if action_id == "manual_import.format_help":
-            try:
-                from costflow.views.import_help_dialog import ImportHelpDialog
-
-                ImportHelpDialog(self).exec()
-            except Exception as e:
-                print(f"ImportHelpDialog failed: {e}")
-                self.show_excel_requirements()  # 兜底
-            return
 
         # --- 导出 ---
         if action_id.startswith("export."):
@@ -1622,17 +1606,6 @@ class AnalysisMixin:
             return
 
         # --- 保存及同步 ---
-        if action_id == "save.local":
-            self._v2_save_local()
-            if hasattr(self, "_v2_clear_imported_marks"):
-                self._v2_clear_imported_marks()  # 条27: 保存后清除「本次导入」高亮
-            return
-        if action_id == "sync.upload":
-            self._cloud_sync_action(direction="upload")
-            return
-        if action_id == "sync.pull":
-            self._cloud_sync_action(direction="pull")
-            return
 
         # --- 视角切换 ---
         if action_id == "view.cost_summary" and ViewMode is not None:
@@ -1693,9 +1666,6 @@ class AnalysisMixin:
             return
 
         # --- 重算(owner: 手动强制按当前数据重算所有视角) ---
-        if action_id == "edit.recalc":
-            self._v2_force_recalc()
-            return
 
         # --- 撤销 / 重做 ---
         if action_id == "edit.undo":
@@ -1744,17 +1714,6 @@ class AnalysisMixin:
             self._v2_translate_selected_cells()
             return
 
-        # --- 在线表格 (Phase 20) ---
-        try:
-            from costflow.services.embed_browser import ONLINE_LINKS
-        except Exception:
-            ONLINE_LINKS = {}
-        if action_id in ONLINE_LINKS:
-            try:
-                webbrowser.open(ONLINE_LINKS[action_id][1])
-            except Exception as e:
-                QMessageBox.warning(self, "在线表格", f"无法打开链接：{e}")
-            return
 
         print(f"unknown toolbar action: {action_id} payload={payload}")
 
@@ -2436,503 +2395,150 @@ class AnalysisMixin:
             except Exception:
                 pass
 
-    def _v2_import_contract_ledger(self) -> None:
-        """合同台账导入(owner #1): 识别 sheet+列(识别不到让用户选/匹配)→ 追加/覆盖 → upsert
-        合同头 → M1 识别管线自动按 项目×合同范围 拆分码。导入文件只含合同头。"""
+    def _v2_upload_import_file_to_cloud(
+        self,
+        *,
+        import_type: str,
+        title: str,
+        file_filter: str = "Excel/CSV (*.xlsx *.xls *.xlsm *.csv)",
+        allow_multiple: bool = False,
+    ) -> None:
         if self._costflow_db is None:
             return
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+        if allow_multiple:
+            paths, _ = QFileDialog.getOpenFileNames(self, title, self.script_dir(), file_filter)
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, title, self.script_dir(), file_filter)
+            paths = [path] if path else []
+        paths = [str(path or "").strip() for path in paths if str(path or "").strip()]
+        if not paths:
+            return
+        try:
+            from costflow.services.business_api_source_imports import BusinessApiFileImportAdapter
+
+            adapter = BusinessApiFileImportAdapter(self._costflow_db, self._costflow_cloud)
+            imported = 0
+            skipped = 0
+            for file_path in paths:
+                response = adapter.import_file(
+                    import_type=import_type,
+                    file_path=file_path,
+                    source_detail=__import__("os").path.basename(file_path),
+                )
+                imported += int(response.get("rows_imported") or response.get("records_imported") or 0)
+                skipped += int(response.get("rows_skipped") or 0)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, title, f"Cloud import failed:\n{exc}")
+            return
+        try:
+            if import_type in {"project_master", "vendor_master", "project_area"}:
+                self._v2_after_master_data_changed()
+            if import_type == "cost_code_dict" and hasattr(self, "_v2_reload_cost_code_index"):
+                self._v2_reload_cost_code_index()
+            if import_type in {"contract_ledger", "worker_roster", "off_process_cost", "project_budget"}:
+                self._v2_recalc_and_refresh()
+            elif hasattr(self, "_v2_refresh_all_views"):
+                self._v2_refresh_all_views()
+        except Exception as exc:  # noqa: BLE001
+            print(f"cloud import refresh warning: {exc}")
+        QMessageBox.information(
+            self,
+            title,
+            f"Cloud import finished. files={len(paths)} rows={imported} skipped={skipped}",
+        )
+
+    def _v2_import_contract_ledger(self) -> None:
         from costflow.services.permissions import ACTION_IMPORT_CONTRACT_LEDGER
 
-        if not self._v2_guard_import(ACTION_IMPORT_CONTRACT_LEDGER, "合同台账导入"):
-            return
-        import json
-
-        from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
-
-        from costflow.db import ContractLedgerDAO
-        from costflow.services.contract_ledger_import import (
-            REQUIRED_FIELDS,
-            award_label,
-            detect_contract_columns,
-            detect_header_row,
-            detect_parent_items_columns,
-            parse_contract_rows,
-            resolve_amount,
-            resolve_award_category,
-            resolve_vendor,
-        )
-
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择合同台账 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
-        )
-        if not path:
-            return
-        try:
-            from costflow.services.excel_safe_read import safe_load_workbook
-
-            wb = safe_load_workbook(path, data_only=True)
-        except Exception as e:
-            QMessageBox.warning(self, "合同台账导入", f"无法打开 Excel:\n{e}")
-            return
-        names = wb.sheetnames
-        if not names:
-            QMessageBox.information(self, "合同台账导入", "工作簿没有工作表。")
-            return
-        if len(names) == 1:
-            sheet_name = names[0]
-        else:
-            sheet_name, ok = QInputDialog.getItem(
-                self, "选择工作表", "该工作簿有多个工作表, 请选择合同台账所在表:", names, 0, False
+        if self._v2_guard_import(ACTION_IMPORT_CONTRACT_LEDGER, "contract ledger import"):
+            self._v2_upload_import_file_to_cloud(
+                import_type="contract_ledger",
+                title="Import contract ledger",
             )
-            if not ok:
-                return
-        ws = wb[sheet_name]
-        values = [[c.value for c in row] for row in ws.iter_rows()]
-        if not values:
-            QMessageBox.information(self, "合同台账导入", "该工作表是空的。")
-            return
-        header_idx = detect_header_row(values)
-        colmap = detect_contract_columns(values[header_idx])
-        if not all(f in colmap for f in REQUIRED_FIELDS):
-            from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
-
-            src_cols = [str(v).strip() for v in values[header_idx] if str(v or "").strip()]
-            targets = [
-                TargetSpec("project", "项目名称"),
-                TargetSpec("scope", "合同范围", required=True),
-                TargetSpec("vendor", "供应商名称", required=True),
-                TargetSpec("method", "承包方式"),
-                TargetSpec("final_price", "Final Contract Price", hint="非空时以它为准"),
-                TargetSpec("proposal_amount", "Proposal Amount", hint="Final 为空时用它"),
-                TargetSpec("award_status", "投标状态 Award Status", hint="AL homes: 文字状态"),
-                TargetSpec("awarded_flag", "Awarded (1/0)", hint="Apex: 1=中标旗标"),
-                TargetSpec("awarded_bidder", "Awarded Bidder", hint="Apex: 中标供应商"),
-                TargetSpec("signed_date", "报价/签订日期"),
-                TargetSpec("preview_link", "预览链接", hint="可点开的合同预览网址"),
-                TargetSpec("download_link", "下载链接", hint="可点开的合同下载网址"),
-                TargetSpec("remark", "备注"),
-            ]
-            dlg = ColumnMappingDialog(src_cols, targets, title="合同台账列匹配", parent=self)
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-            name_to_idx = {str(v).strip(): i for i, v in enumerate(values[header_idx])}
-            colmap = {k: name_to_idx[v] for k, v in dlg.selection().items() if v in name_to_idx}
-        parent_cols = detect_parent_items_columns(values[header_idx])  # owner #9 父供应商列
-        rows = parse_contract_rows(values, header_idx, colmap, parent_cols)
-        if not rows:
-            QMessageBox.information(self, "合同台账导入", "未在该表里解析到任何合同行。")
-            return
-        # 条2: 识别格式 —— AL homes(文字状态) vs Apex Home(Awarded 1/0 + Awarded Bidder)。
-        fmt = (
-            "apex_home" if ("awarded_flag" in colmap and "awarded_bidder" in colmap) else "al_homes"
-        )
-        # owner #6/条2: 有投标状态(任一格式) → 让用户选导入范围(未中标一律不导入)。
-        has_award = fmt == "apex_home" or "award_status" in colmap
-        only_won = False
-        if has_award:
-            abox = QMessageBox(self)
-            abox.setWindowTitle("投标状态")
-            abox.setText("导入哪些投标状态的合同?\n\n（未中标 Awarded to Other Bidder 一律不导入）")
-            won_btn = abox.addButton("只导入中标", QMessageBox.ButtonRole.AcceptRole)
-            both_btn = abox.addButton("中标 + 在投标中", QMessageBox.ButtonRole.AcceptRole)
-            abox.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-            abox.exec()
-            ac = abox.clickedButton()
-            if ac not in (won_btn, both_btn):
-                return
-            only_won = ac is won_btn
-        box = QMessageBox(self)
-        box.setWindowTitle("导入方式")
-        box.setText("如何导入合同台账?\n\n追加: 在现有合同后新增\n覆盖: 先软删现有全部合同再导入")
-        append_btn = box.addButton("追加", QMessageBox.ButtonRole.AcceptRole)
-        replace_btn = box.addButton("覆盖", QMessageBox.ButtonRole.DestructiveRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked not in (append_btn, replace_btn):
-            return
-        dao = ContractLedgerDAO(self._costflow_db)
-        # owner #8: 用与流程识别同一套 ProjectResolver 把原始项目名解析成「标准项目名」, 才能与流程
-        # 的 recognized_project_name 对上(流程归属/科目挂接都按标准名)。按原名缓存避免重复解析。
-        resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
-        index = getattr(self, "_costflow_cost_codes", None)
-        from costflow.services.budget_recognition import recognize_contract_scope
-        from costflow.services.contract_ledger_split import rebuild_contract_lines
-
-        std_cache: dict = {}
-
-        def _std_project(raw: str) -> str:
-            raw = str(raw or "").strip()
-            if not raw:
-                return ""
-            if raw in std_cache:
-                return std_cache[raw]
-            std = raw
-            if resolver is not None:
-                try:
-                    resn = resolver.resolve_token(raw)
-                    std = getattr(resn, "project_name", "") or raw
-                except Exception:
-                    std = raw
-            std_cache[raw] = std
-            return std
-
-        if clicked is replace_btn:
-            for c, _lines in dao.list_with_lines("local"):
-                dao.soft_delete_contract("local", str(c["id"]))
-                self._v2_enqueue_contract_sync(
-                    str(c["id"])
-                )  # M4.1c: 覆盖导入软删旧合同 → 推 tombstone
-        n = 0
-        affected: set[str] = set()
-        touched_cids: list[str] = []  # 条27: 本次导入的合同 id
-        for rec in rows:
-            cat = resolve_award_category(rec, fmt) if has_award else "unknown"
-            if has_award:
-                if cat == "lost":
-                    continue  # 未中标永不导入
-                if only_won and cat != "won":
-                    continue
-                if not only_won and cat not in ("won", "reviewing"):
-                    continue
-            pname = rec.get("project") or ""
-            # owner 2026-06-21: 支持一个合同涉及**多项目** —— 与界面同约定用 "|" 分隔多个项目名(**不拆逗号**:
-            # 项目名本身含逗号, 如 "560 Madrone Ave, Sunnyvale, CA 94085")。各自归一标准名(识别不出按原名,
-            # owner #8), 去重保序; 合同头存第一项(与界面 pids[0] 一致), raw_json 存全部; 明细按 项目 × 识别
-            # 码交叉拆分(rebuild_contract_lines), 每条明细落各自 project_id。单项目(无 "|")→ 一项, 行为不变。
-            stds: list[str] = []
-            for _pt in str(pname).split("|"):
-                _s = _std_project(_pt.strip())
-                if _s and _s not in stds:
-                    stds.append(_s)
-            std = stds[0] if stds else ""
-            if pname:
-                affected.add(pname)
-            scope = rec.get("scope") or ""
-            vendor_name = resolve_vendor(rec)
-            amount = resolve_amount(rec)  # owner #7 Final Price 优先
-            # 不传 contract_id → upsert_contract 按内容(项目+范围+供应商+金额)算**确定性** id:
-            # 重导同一份合同表 / 别台机各自导入 → 算出同 id → ON CONFLICT UPSERT 到同一行, 不再生成孪生(幂等)。
-            cid = dao.upsert_contract(
-                "local",
-                contract_name=scope,
-                vendor_name=vendor_name,
-                contract_amount=amount,
-                signed_date=rec.get("signed_date") or "",
-                contracting_method=rec.get("method") or "",
-                remark=rec.get("remark") or "",
-                project_id=std,
-                award_status=award_label(cat) if has_award else "",
-                preview_url=rec.get("preview_link") or "",  # owner 2026-06-27: 链接两列(空白保留)
-                download_url=rec.get("download_link") or "",
-                raw_json=json.dumps({"project_ids": stds}, ensure_ascii=False),
-            )
-            # owner #2: 导入即按「合同范围」识别 Cost Code, 与标准项目交叉生成拆分明细(金额平均)。
-            codes = [
-                c for c, _ in (recognize_contract_scope(scope, index) if index is not None else [])
-            ]
-            existing_lines = []
-            for ln in dao.lines_for(str(cid), include_deleted=True):
-                try:
-                    user_edited = bool(json.loads(ln["raw_json"] or "{}").get("user_edited"))
-                except (ValueError, TypeError, AttributeError):
-                    user_edited = False
-                existing_lines.append(
-                    {
-                        "id": str(ln["id"]),
-                        "project_id": str(ln["project_id"] or ""),
-                        "scope_cost_code": str(ln["scope_cost_code"] or ""),
-                        "split_amount": ln["split_amount"],
-                        "user_edited": user_edited,
-                        "is_deleted": bool(ln["is_deleted"]),
-                    }
-                )
-            allow_auto_lines = bool(
-                stds and str(scope or "").strip() and str(vendor_name or "").strip()
-            )
-            specs = rebuild_contract_lines(
-                stds, codes, amount, existing_lines, allow_auto=allow_auto_lines
-            )
-            keep_ids = {s.line_id for s in specs if s.line_id}
-            for ln in existing_lines:
-                if (
-                    not ln.get("user_edited")
-                    and not ln.get("is_deleted")
-                    and str(ln.get("id") or "") not in keep_ids
-                ):
-                    dao.soft_delete_line("local", str(ln.get("id") or ""))
-            for s in specs:
-                dao.upsert_line(
-                    "local",
-                    cid,
-                    line_id=(s.line_id or None),
-                    scope_cost_code=s.scope_cost_code,
-                    split_amount=s.split_amount,
-                    project_id=s.project_id,
-                    raw_json=json.dumps({"user_edited": bool(s.user_edited)}),
-                )
-            touched_cids.append(str(cid))
-            n += 1
-        for c in touched_cids:
-            self._v2_enqueue_contract_sync(c)  # M4.1c: 导入的合同 + 其明细一起入队
-        if hasattr(self, "_v2_mark_imported"):
-            self._v2_mark_imported("contract_ledger", touched_cids)  # 条27: 高亮到保存
-        self._v2_recalc_and_refresh()  # 联动刷新(R10); 合同匹配缓存已在此置空, 下次 build 重匹配
-        verb = "覆盖导入" if clicked is replace_btn else "追加"
-        msg = f"{verb}完成: 合同 {n} 份。"
-        if clicked is append_btn and affected:
-            preview = "、".join(sorted(affected)[:5])
-            more = f" 等 {len(affected)} 个项目" if len(affected) > 5 else ""
-            msg += f"\n涉及项目: {preview}{more}。"
-        QMessageBox.information(self, "合同台账导入", msg)
-        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(行数+文件名), 不淹账本。
-        import os as _os
-
-        self._v2_log_bulk_import(
-            entity_type="contract_line",
-            row_count=n,
-            file_name=_os.path.basename(path or ""),
-            view_label="合同台账导入",
-            label=f"{verb} 合同台账·{n} 份",
-        )
 
     def _v2_import_project_areas(self) -> None:
-        """项目面积导入(owner #2 / M8): 解析竖排面积表 → 按地块名匹配系统项目 → 写
-        ProjectProfile 面积字段(地块/主屋/一层/二层/车库/ADU 面积)。识别不到列让用户匹配。"""
-        if self._costflow_db is None:
-            return
         from costflow.services.permissions import ACTION_IMPORT_PROJECT_AREA
 
-        if not self._v2_guard_import(ACTION_IMPORT_PROJECT_AREA, "项目面积导入"):
-            return
-        from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
-
-        from costflow.db import MasterDataMirrorDAO
-        from costflow.services.project_area_import import detect_area_columns, parse_area_rows
-        from costflow.services.project_views import ProjectProfileService
-
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择面积表 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
-        )
-        if not path:
-            return
-        try:
-            from costflow.services.excel_safe_read import safe_load_workbook
-
-            wb = safe_load_workbook(path, data_only=True)
-        except Exception as e:
-            QMessageBox.warning(self, "面积导入", f"无法打开 Excel:\n{e}")
-            return
-        names = wb.sheetnames
-        if not names:
-            QMessageBox.information(self, "面积导入", "工作簿没有工作表。")
-            return
-        if len(names) == 1:
-            sheet_name = names[0]
-        else:
-            sheet_name, ok = QInputDialog.getItem(
-                self, "选择工作表", "请选择面积表所在工作表:", names, 0, False
+        if self._v2_guard_import(ACTION_IMPORT_PROJECT_AREA, "project area import"):
+            self._v2_upload_import_file_to_cloud(
+                import_type="project_area",
+                title="Import project area",
             )
-            if not ok:
-                return
-        ws = wb[sheet_name]
-        values = [[c.value for c in row] for row in ws.iter_rows()]
-        if not values:
-            QMessageBox.information(self, "面积导入", "该工作表是空的。")
-            return
-        header = values[0]
-        cols = detect_area_columns(header)
-        if not all(k in cols for k in ("name", "value", "project")):
-            from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
 
-            src = [str(v).strip() for v in header if str(v or "").strip()]
-            targets = [
-                TargetSpec(
-                    "name", "属性名列", required=True, hint="如 Lot Size / Main House Living Area"
-                ),
-                TargetSpec("value", "数值列", required=True, hint="面积数值, 如 Notes"),
-                TargetSpec(
-                    "project", "项目名列", required=True, hint="如 Project(用于匹配标准项目)"
-                ),
-            ]
-            dlg = ColumnMappingDialog(src, targets, title="面积表列匹配", parent=self)
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-            n2i = {str(v).strip(): i for i, v in enumerate(header)}
-            cols = {k: n2i[v] for k, v in dlg.selection().items() if v in n2i}
-            if not all(k in cols for k in ("name", "value", "project")):
-                return
-        by_project = parse_area_rows(values, cols["name"], cols["value"], cols["project"])
-        if not by_project:
-            QMessageBox.information(
-                self,
-                "面积导入",
-                "未解析到面积数据。请确认属性名如 Lot Size / Main House Living Area / ADU / "
-                "First Floor / Second Floor / Garage / Construction Type / Zone。",
+    def _v2_import_worker_roster(self) -> None:
+        from costflow.services.permissions import ACTION_IMPORT_WORKER_ROSTER
+
+        if self._v2_guard_import(ACTION_IMPORT_WORKER_ROSTER, "worker roster import"):
+            self._v2_upload_import_file_to_cloud(
+                import_type="worker_roster",
+                title="Import worker roster",
             )
-            return
-        projects = [
-            (str(r["project_id"]), str(r["project_name"] or "").strip())
-            for r in MasterDataMirrorDAO(self._costflow_db).list_projects("local")
-        ]
-        by_name = {nm.casefold(): pid for pid, nm in projects if nm}
-        svc = ProjectProfileService(self._costflow_db)
-        matched, unmatched = 0, []
-        touched_pids: list[str] = []
-        for lot, fields in by_project.items():
-            key = lot.casefold().strip()
-            pid = by_name.get(key)
-            if pid is None:  # 退而求其次: 包含匹配
-                for nm_cf, p in by_name.items():
-                    if key and (key in nm_cf or nm_cf in key):
-                        pid = p
-                        break
-            if pid is None:
-                unmatched.append(lot)
-                continue
-            for fk, val in fields.items():
-                try:
-                    svc.update_field(pid, fk, val, source_window="project_info")
-                except Exception as e:  # noqa: BLE001
-                    print(f"area import field warning ({fk}): {e}")
-            matched += 1
-            touched_pids.append(pid)
-        for pid in dict.fromkeys(touched_pids):  # M4.1d: 面积写入 project_profile → 入队
-            self._v2_enqueue_sync("project_profile", pid, {"org_id": "local", "project_id": pid})
-        if hasattr(self, "_v2_refresh_all_views"):
-            try:
-                self._v2_refresh_all_views()
-            except Exception:
-                pass
-        msg = f"面积导入完成: 匹配并更新 {matched} 个地块/项目。"
-        if unmatched:
-            preview = "、".join(unmatched[:5])
-            more = f" 等 {len(unmatched)} 个" if len(unmatched) > 5 else ""
-            msg += f"\n未匹配到系统项目: {preview}{more}。"
-        QMessageBox.information(self, "面积导入", msg)
 
-    def _v2_import_vendor_scope(self) -> None:
-        """供应商承包范围导入(R3 / owner #5): 工作簿含 供应商名单列 + 承包范围列, 按供应商名匹配
-        写 vendor scope_of_work。识别不到列让用户匹配。"""
-        if self._costflow_db is None:
-            return
-        from costflow.services.permissions import ACTION_IMPORT_CONTRACT_SCOPE
+    def _v2_import_off_process_cost(self) -> None:
+        from costflow.services.permissions import ACTION_IMPORT_OFF_PROCESS_COST
 
-        if not self._v2_guard_import(ACTION_IMPORT_CONTRACT_SCOPE, "承包范围导入"):
-            return
-        from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
-
-        from costflow.db import MasterDataMirrorDAO
-
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择承包范围 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
-        )
-        if not path:
-            return
-        try:
-            from costflow.services.excel_safe_read import safe_load_workbook
-
-            wb = safe_load_workbook(path, data_only=True)
-        except Exception as e:
-            QMessageBox.warning(self, "承包范围导入", f"无法打开 Excel:\n{e}")
-            return
-        names = wb.sheetnames
-        if not names:
-            QMessageBox.information(self, "承包范围导入", "工作簿没有工作表。")
-            return
-        if len(names) == 1:
-            sheet_name = names[0]
-        else:
-            sheet_name, ok = QInputDialog.getItem(
-                self, "选择工作表", "请选择承包范围所在工作表:", names, 0, False
+        if self._v2_guard_import(ACTION_IMPORT_OFF_PROCESS_COST, "off-process cost import"):
+            self._v2_upload_import_file_to_cloud(
+                import_type="off_process_cost",
+                title="Import off-process cost",
             )
-            if not ok:
-                return
-        ws = wb[sheet_name]
-        values = [[c.value for c in row] for row in ws.iter_rows()]
-        if not values:
-            QMessageBox.information(self, "承包范围导入", "该工作表是空的。")
+
+    def _v2_master_import_excel(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        kind = self._v2_master_view_kind()
+        if kind == "cost_code_dict":
+            self._v2_import_scope_file()
             return
-        header = [str(v or "").strip() for v in values[0]]
+        if kind == "contract_ledger":
+            self._v2_import_contract_ledger()
+            return
+        if kind == "worker":
+            self._v2_import_worker_roster()
+            return
+        if kind == "off_process":
+            self._v2_import_off_process_cost()
+            return
+        if kind == "project":
+            from costflow.services.permissions import ACTION_IMPORT_PROJECT_MASTER
 
-        def _find(aliases):
-            for i, h in enumerate(header):
-                hl = h.casefold()
-                if hl and any(a in hl for a in aliases):
-                    return i
-            return None
+            if self._v2_guard_import(ACTION_IMPORT_PROJECT_MASTER, "project master import"):
+                self._v2_upload_import_file_to_cloud(
+                    import_type="project_master",
+                    title="Import project master",
+                )
+            return
+        if kind == "vendor":
+            from costflow.services.permissions import ACTION_IMPORT_VENDOR_MASTER
 
-        vcol = _find(["供应商", "收款单位", "vendor", "contractor", "company", "供方"])
-        scol = _find(["承包范围", "scope of work", "scope", "范围", "工种"])
-        if vcol is None or scol is None:
-            from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
+            if self._v2_guard_import(ACTION_IMPORT_VENDOR_MASTER, "vendor master import"):
+                self._v2_upload_import_file_to_cloud(
+                    import_type="vendor_master",
+                    title="Import vendor master",
+                )
+            return
+        QMessageBox.information(self, "Import", "This view has no supported cloud file import.")
 
-            src = [h for h in header if h]
-            dlg = ColumnMappingDialog(
-                src,
-                [
-                    TargetSpec("vendor", "供应商名称列", required=True),
-                    TargetSpec("scope", "承包范围列", required=True),
-                ],
-                title="承包范围列匹配",
-                parent=self,
+    def _v2_import_scope_file(self) -> None:
+        from costflow.services.permissions import ACTION_IMPORT_COST_CODE_DICT
+
+        if self._v2_guard_import(ACTION_IMPORT_COST_CODE_DICT, "cost-code dictionary import"):
+            self._v2_upload_import_file_to_cloud(
+                import_type="cost_code_dict",
+                title="Import cost-code dictionary",
             )
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-            n2i = {h: i for i, h in enumerate(header)}
-            sel = dlg.selection()
-            vcol = n2i.get(sel.get("vendor", ""))
-            scol = n2i.get(sel.get("scope", ""))
-            if vcol is None or scol is None:
-                return
-        dao = MasterDataMirrorDAO(self._costflow_db)
-        # 条4: 旧版只精确匹配(几百行只进 25 个)。改为 精确 → 模糊(VendorIndex) → 都不中则自动新增供应商。
-        from costflow.db import _normalize_master_name
-        from costflow.project_map import Vendor
-        from costflow.services.vendor_scope_import import plan_vendor_scope_import
 
-        vendors = [
-            Vendor(vendor_id=str(v["vendor_id"]), name=str(v["vendor_name"] or ""))
-            for v in dao.list_vendors("local")
-        ]
-        pairs: list[tuple[str, str]] = []
-        for r in range(1, len(values)):
-            row = values[r]
-            vname = str(row[vcol]).strip() if vcol < len(row) and row[vcol] is not None else ""
-            scope = str(row[scol]).strip() if scol < len(row) and row[scol] is not None else ""
-            if vname and scope:
-                pairs.append((vname, scope))
-        plan = plan_vendor_scope_import(pairs, vendors, new_vendor_id=_normalize_master_name)
-        touched_vids: list[str] = []
-        try:
-            for vid, name in plan.new_vendors:
-                dao.upsert_vendor("local", vid, name, source="import")  # 条4: 自动新增供应商
-            for a in plan.assignments:
-                dao.set_vendor_scope("local", a.vendor_id, a.scope)
-                touched_vids.append(a.vendor_id)
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "承包范围导入", f"写入失败:\n{e}")
-            return
-        for vid in dict.fromkeys([v for v, _ in plan.new_vendors] + touched_vids):  # M4.1d
-            self._v2_enqueue_sync("vendor_master", vid, {"org_id": "local", "vendor_id": vid})
-        if hasattr(self, "_v2_mark_imported"):
-            self._v2_mark_imported("vendor", touched_vids)  # 条27: 高亮新导入/新增行, 持续到保存
-        if hasattr(self, "_v2_refresh_all_views"):
-            try:
-                self._v2_refresh_all_views()
-            except Exception:
-                pass
-        msg = (
-            f"承包范围导入完成: 精确匹配 {plan.n_exact} 个、模糊匹配 {plan.n_fuzzy} 个、"
-            f"自动新增供应商 {plan.n_new} 个。"
-        )
-        if plan.ambiguous:
-            uniq = list(dict.fromkeys(plan.ambiguous))
-            preview = "、".join(uniq[:5])
-            more = f" 等 {len(uniq)} 个" if len(uniq) > 5 else ""
-            msg += f"\n有多个相近供应商、无法确定(已跳过, 请手动核对): {preview}{more}。"
-        QMessageBox.information(self, "承包范围导入", msg)
+    def _v2_import_project_budget(self) -> None:
+        from costflow.services.permissions import ACTION_IMPORT_BUDGET
 
+        if self._v2_guard_import(ACTION_IMPORT_BUDGET, "project budget import"):
+            self._v2_upload_import_file_to_cloud(
+                import_type="project_budget",
+                title="Import project budget",
+                allow_multiple=True,
+            )
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""
         if self._costflow_db is None or self._v2_dyn_grid is None:
@@ -3095,465 +2701,6 @@ class AnalysisMixin:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
         self._v2_recalc_and_refresh()
-
-    def _v2_import_worker_roster(self) -> None:
-        """工人名单导入(req#7): 选 Excel → 解析(姓名/工种/日薪/时薪/Cost Code) → 按 姓名+工种
-        合并 upsert(已存在则更新, 不重复建行); 无 Cost Code 的按工种自动识别。仿科目释义/合同导入。"""
-        if self._costflow_db is None:
-            return
-        from costflow.services.permissions import ACTION_IMPORT_WORKER_ROSTER
-
-        if not self._v2_guard_import(ACTION_IMPORT_WORKER_ROSTER, "工人名单导入"):
-            return
-        from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
-
-        from costflow.db import WorkerRosterDAO
-        from costflow.services.worker_roster_import import parse_worker_rows
-        from costflow.services.worker_trade_codes import recognize_worker_code
-
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择工人名单 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
-        )
-        if not path:
-            return
-        try:
-            from costflow.services.excel_safe_read import safe_load_workbook
-
-            wb = safe_load_workbook(path, data_only=True)
-        except Exception as e:
-            QMessageBox.warning(self, "工人名单导入", f"无法打开 Excel:\n{e}")
-            return
-        names = wb.sheetnames
-        if not names:
-            QMessageBox.information(self, "工人名单导入", "工作簿没有工作表。")
-            return
-        if len(names) == 1:
-            sheet_name = names[0]
-        else:
-            sheet_name, ok = QInputDialog.getItem(
-                self, "选择工作表", "请选择工人名单所在工作表:", names, 0, False
-            )
-            if not ok:
-                return
-        ws = wb[sheet_name]
-        values = [[c.value for c in row] for row in ws.iter_rows()]
-        parsed = parse_worker_rows(values)
-        if not parsed:
-            QMessageBox.information(
-                self,
-                "工人名单导入",
-                "未识别到工人。请确认表中有一行表头含「工人姓名/姓名/Name」列。",
-            )
-            return
-        dao = WorkerRosterDAO(self._costflow_db)
-        # 按 姓名+工种 去重(已存在→更新对应行, 不新建; owner: 重导同名单不应翻倍)。
-        existing = {}
-        for r in dao.list("local"):
-            key = (
-                str(r["worker_name"] or "").strip().lower(),
-                str(r["labor_trade"] or "").strip().lower(),
-            )
-            existing.setdefault(key, str(r["id"]))
-        index = getattr(self, "_costflow_cost_codes", None)
-        added = updated = 0
-        touched_wids: list[str] = []
-        try:
-            for w in parsed:
-                code = w.scope_cost_code
-                if not code and w.labor_trade and index is not None:
-                    # 条11-2: 中文工种 → Cost Code(工种对照表优先, 字典模糊兜底)。
-                    code = recognize_worker_code(w.labor_trade, index)
-                key = (w.worker_name.strip().lower(), w.labor_trade.strip().lower())
-                wid = existing.get(key)
-                wid_new = dao.upsert(
-                    "local",
-                    wid,
-                    worker_name=w.worker_name,
-                    labor_trade=w.labor_trade,
-                    scope_cost_code=code,
-                    day_rate=w.day_rate,
-                    hour_rate=w.hour_rate,
-                )
-                touched_wids.append(wid_new)
-                if wid:
-                    updated += 1
-                else:
-                    added += 1
-                    existing[key] = wid_new  # 同文件内重复姓名+工种第二条→更新同一行(用真实 id)
-            # 条11 后续(owner 2026-06-15): 清掉历史导入残留的「空工种」行 —— 凡这次导入里拿到真实
-            # 工种的工人, 软删其名下 labor_trade 为空的旧行(工种列曾被丢留下的空行, 否则视角出现空行)。
-            named_with_trade = {
-                w.worker_name.strip().lower() for w in parsed if w.labor_trade.strip()
-            }
-            purged = 0
-            for r in dao.list("local"):
-                if str(r["labor_trade"] or "").strip():
-                    continue
-                if str(r["worker_name"] or "").strip().lower() in named_with_trade:
-                    dao.soft_delete("local", str(r["id"]))
-                    purged += 1
-        except Exception as e:
-            QMessageBox.warning(self, "工人名单导入", f"导入失败：\n{e}")
-            return
-        for w in touched_wids:  # M4.1d
-            self._v2_enqueue_sync("worker_master", w, {"org_id": "local", "id": w})
-        if hasattr(self, "_v2_mark_imported"):
-            self._v2_mark_imported("worker_roster", touched_wids)  # 条27: 高亮到保存
-        self._v2_recalc_and_refresh()  # R10: 工人 Cost Code 影响科目/费用类别归位
-        msg = f"导入完成：新增 {added} 名、更新 {updated} 名（按姓名+工种合并）。"
-        if purged:
-            msg += f"\n清理历史空工种行 {purged} 条。"
-        QMessageBox.information(self, "工人名单导入", msg)
-        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(新增/更新/清理 行数)。
-        import os as _os
-
-        self._v2_log_bulk_import(
-            entity_type="worker",
-            row_count=int(added + updated),
-            file_name=_os.path.basename(path or ""),
-            view_label="工人名单导入",
-            label=f"工人名单导入·新增{added}·更新{updated}",
-        )
-
-    def _v2_import_off_process_cost(self) -> None:
-        """无流程成本导入: 选 Excel → 选工作表 → **用户用列匹配弹窗挑各列对应字段** → 逐行 upsert。
-
-        owner 2026-06-16: 导入由用户选择匹配列。项目/收款单位/Cost Code 解析回 id/裸码; 计入动态
-        默认「是」。新行高亮到保存; 接审计 + 同步(整表覆盖含软删 tombstone)。"""
-        if self._costflow_db is None:
-            return
-        from costflow.services.permissions import ACTION_IMPORT_OFF_PROCESS_COST
-
-        if not self._v2_guard_import(ACTION_IMPORT_OFF_PROCESS_COST, "无流程成本导入"):
-            return
-        from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
-
-        from costflow.services.business_api_read_models import business_api_read_models_enabled
-        from costflow.services.excel_safe_read import safe_load_workbook
-        from costflow.views.column_mapping_dialog import ColumnMappingDialog, TargetSpec
-
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择无流程成本 Excel", self.script_dir(), "Excel (*.xlsx *.xlsm *.xls)"
-        )
-        if not path:
-            return
-        try:
-            wb = safe_load_workbook(path, data_only=True)
-        except Exception as e:
-            QMessageBox.warning(self, "无流程成本导入", f"无法打开 Excel:\n{e}")
-            return
-        names = wb.sheetnames
-        if not names:
-            QMessageBox.information(self, "无流程成本导入", "工作簿没有工作表。")
-            return
-        if len(names) == 1:
-            sheet_name = names[0]
-        else:
-            sheet_name, ok = QInputDialog.getItem(
-                self, "选择工作表", "请选择无流程成本所在工作表:", names, 0, False
-            )
-            if not ok:
-                return
-        ws = wb[sheet_name]
-        values = [[c.value for c in row] for row in ws.iter_rows()]
-        if len(values) < 2:
-            QMessageBox.information(self, "无流程成本导入", "工作表没有数据行。")
-            return
-        header = [str(v or "").strip() for v in values[0]]
-        src_cols = [h for h in header if h]
-        # 由用户挑各列匹配哪个字段(owner: 导入由用户选择匹配列)。
-        targets = [
-            TargetSpec("project_name", "项目名称", required=True),
-            TargetSpec("cost_code", "费用所属Cost Code", required=True),
-            TargetSpec("amount", "费用金额", required=True),
-            TargetSpec("pay_date", "支付时间", required=True, hint="8 位 YYYYMMDD"),
-            TargetSpec("payee", "收款单位"),
-            TargetSpec("cost_item", "费用事项"),
-            TargetSpec("cost_desc", "费用描述"),
-        ]
-        dlg = ColumnMappingDialog(src_cols, targets, title="无流程成本 列匹配", parent=self)
-        if dlg.exec() != dlg.DialogCode.Accepted:
-            return
-        sel = dlg.selection()  # {target_key: source_column_name}
-        col_idx = {k: header.index(v) for k, v in sel.items() if v and v in header}
-
-        def _cell(row, key):
-            i = col_idx.get(key)
-            if i is None or i >= len(row):
-                return ""
-            return str(row[i] if row[i] is not None else "").strip()
-
-        resolver = self._v2_project_resolver()
-        vres = self._v2_vendor_resolver()
-        idx = getattr(self, "_costflow_cost_codes", None)
-        business_api_mode = business_api_read_models_enabled(self._costflow_db)
-        added = 0
-        bad_date = 0
-        touched: list[str] = []
-        try:
-            for row in values[1:]:
-                pname = _cell(row, "project_name")
-                code_raw = _cell(row, "cost_code")
-                amount = _cell(row, "amount")
-                if not (pname or code_raw or amount):
-                    continue
-                pid = ""
-                if resolver and pname:
-                    res = resolver.resolve_token(pname)
-                    pid = getattr(res, "project_id", "") or ""
-                    pname = getattr(res, "project_name", "") or pname
-                code = code_raw
-                if idx is not None and code_raw:
-                    ent = idx.get(code_raw)
-                    if ent is not None:
-                        code = ent.code
-                payee = _cell(row, "payee")
-                vid = ""
-                if vres and payee:
-                    vr = vres.resolve_one(payee)
-                    vid = getattr(vr, "vendor_id", "") or ""
-                    payee = getattr(vr, "vendor_name", "") or payee
-                pay_date = _cell(row, "pay_date")
-                if pay_date and len(pay_date) >= 8 and pay_date[:8].isdigit():
-                    pay_date = pay_date[:8]
-                elif pay_date:
-                    bad_date += 1
-                oid = self._v2_import_off_process_row(
-                    project_id=pid,
-                    project_name=pname,
-                    cost_code=code,
-                    amount=amount,
-                    cost_item=_cell(row, "cost_item"),
-                    cost_desc=_cell(row, "cost_desc"),
-                    vendor_id=vid,
-                    payee=payee,
-                    pay_date=pay_date,
-                    include_in_dynamic="是",
-                    source_window="off_process_import",
-                )
-                touched.append(oid)
-                added += 1
-        except Exception as e:
-            QMessageBox.warning(self, "无流程成本导入", f"导入失败：\n{e}")
-            return
-        if not business_api_mode:
-            self._v2_enqueue_master_table_full("off_process_cost", "cloud_off_process_cost", "id")
-        if hasattr(self, "_v2_mark_imported"):
-            self._v2_mark_imported("off_process", touched)
-        self._v2_recalc_and_refresh()
-        msg = f"导入完成：新增 {added} 条无流程成本。"
-        if bad_date:
-            msg += f"\n其中 {bad_date} 条支付时间非 8 位 YYYYMMDD(已照原样导入, 但不会进付款视角分月, 请在表里更正)。"
-        QMessageBox.information(self, "无流程成本导入", msg)
-        # ★Bug1 修改记录补漏(owner 2026-06-24): 在已有逐行 insert 之上加一条汇总「修改记录」, 方便 owner
-        # 在记录里一眼看到"哪天/谁/从哪个文件导了多少条"——逐行记保留细节, 汇总记给纵览。
-        import os as _os
-
-        self._v2_log_bulk_import(
-            entity_type="off_process_cost",
-            row_count=added,
-            file_name=_os.path.basename(path or ""),
-            view_label="无流程成本导入",
-            label=f"无流程成本导入·{added} 条",
-        )
-
-    def _v2_import_off_process_row(
-        self,
-        *,
-        project_id: str,
-        project_name: str,
-        cost_code: str,
-        amount: str,
-        cost_item: str,
-        cost_desc: str,
-        vendor_id: str,
-        payee: str,
-        pay_date: str,
-        include_in_dynamic: str,
-        source_window: str = "off_process_import",
-    ) -> str:
-        if self._costflow_db is None:
-            return ""
-        from costflow.services.business_api_read_models import business_api_read_models_enabled
-
-        fields = {
-            "project_id": str(project_id or "").strip(),
-            "project_name": str(project_name or "").strip(),
-            "cost_code": str(cost_code or "").strip(),
-            "amount": str(amount or "").strip(),
-            "cost_item": str(cost_item or "").strip(),
-            "cost_desc": str(cost_desc or "").strip(),
-            "vendor_id": str(vendor_id or "").strip(),
-            "payee": str(payee or "").strip(),
-            "pay_date": str(pay_date or "").strip(),
-            "include_in_dynamic": str(include_in_dynamic or "").strip(),
-        }
-        if business_api_read_models_enabled(self._costflow_db):
-            from costflow.services.business_api_master_mutations import (
-                BusinessApiOffProcessCostMutationAdapter,
-            )
-
-            return BusinessApiOffProcessCostMutationAdapter(
-                self._costflow_db,
-                getattr(self, "_costflow_cloud", None),
-            ).save_row(
-                row_id="",
-                fields=fields,
-                source_window=source_window,
-            )
-
-        from costflow.db import OffProcessCostDAO
-
-        oid = OffProcessCostDAO(self._costflow_db).upsert(
-            "local",
-            "",
-            **fields,
-        )
-        self._v2_enqueue_sync("off_process_cost", oid, {"org_id": "local", "id": oid})
-        self._v2_log_master_change(
-            "insert",
-            "off_process_cost",
-            oid,
-            project_id=fields["project_id"],
-            label=(fields["payee"] or fields["project_name"] or oid),
-        )
-        return oid
-
-    def _v2_master_import_excel(self) -> None:
-        """从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商(合并 / 覆盖)。"""
-        if self._costflow_db is None:
-            return
-        if not self._v2_guard_edit("导入"):
-            return
-        if self._v2_master_view_kind() == "cost_code_dict":
-            self._v2_import_scope_file()
-            return
-        try:
-            from costflow.views.grid_columns import ViewMode
-
-            if self._v2_view_mode == ViewMode.CONTRACT_LEDGER:
-                self._v2_import_contract_ledger()
-                return
-            if self._v2_view_mode == ViewMode.WORKER_ROSTER:
-                self._v2_import_worker_roster()
-                return
-            if self._v2_view_mode == ViewMode.OFF_PROCESS_COST:
-                self._v2_import_off_process_cost()
-                return
-            if self._v2_view_mode == ViewMode.PROJECT_INFO:
-                from PyQt6.QtWidgets import QMessageBox as _QMB
-
-                box = _QMB(self)
-                box.setWindowTitle("导入")
-                box.setText("导入什么？")
-                m_btn = box.addButton("项目/供应商主数据", _QMB.ButtonRole.AcceptRole)
-                a_btn = box.addButton("面积表", _QMB.ButtonRole.ActionRole)
-                box.addButton("取消", _QMB.ButtonRole.RejectRole)
-                box.exec()
-                cb = box.clickedButton()
-                if cb is a_btn:
-                    self._v2_import_project_areas()
-                    return
-                if cb is not m_btn:
-                    return
-                # 选「主数据」→ 落到下面的项目/供应商导入流程
-            if self._v2_view_mode == ViewMode.SUPPLIER:
-                from PyQt6.QtWidgets import QMessageBox as _QMB
-
-                box = _QMB(self)
-                box.setWindowTitle("导入")
-                box.setText("导入什么？")
-                m_btn = box.addButton("项目/供应商主数据", _QMB.ButtonRole.AcceptRole)
-                s_btn = box.addButton("承包范围表", _QMB.ButtonRole.ActionRole)
-                box.addButton("取消", _QMB.ButtonRole.RejectRole)
-                box.exec()
-                cb = box.clickedButton()
-                if cb is s_btn:
-                    self._v2_import_vendor_scope()
-                    return
-                if cb is not m_btn:
-                    return
-        except Exception:
-            pass
-        # 落到这里 = 导入「标准项目名称 + 标准供应商库」主数据(两者同批导入)。两项导入各自可控权,
-        # 任一被禁则整体拦下(权限重做 Step4)。
-        from costflow.services.permissions import (
-            ACTION_IMPORT_PROJECT_MASTER,
-            ACTION_IMPORT_VENDOR_MASTER,
-        )
-
-        if not self._v2_guard_import(ACTION_IMPORT_PROJECT_MASTER, "导入标准项目名称"):
-            return
-        if not self._v2_guard_import(ACTION_IMPORT_VENDOR_MASTER, "导入标准供应商库"):
-            return
-        from PyQt6.QtWidgets import QFileDialog, QMessageBox
-
-        from costflow.db import MasterDataMirrorDAO
-        from costflow.master_data_sync import (
-            LOCAL_ORG_ID,
-            import_master_indexes,
-            preview_master_import,
-        )
-        from costflow.project_map import load_projects, load_vendors
-
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择主数据 Excel", "", "Excel (*.xlsx *.xlsm);;所有文件 (*.*)"
-        )
-        if not path:
-            return
-        box = QMessageBox(self)
-        box.setWindowTitle("导入方式")
-        box.setText(
-            "如何导入？\n\n合并：更新已有 + 新增（不删除已有的行）\n"
-            "覆盖：以 Excel 为准（Excel 中没有的将被软删除）"
-        )
-        merge_btn = box.addButton("合并", QMessageBox.ButtonRole.AcceptRole)
-        replace_btn = box.addButton("覆盖", QMessageBox.ButtonRole.DestructiveRole)
-        box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked not in (merge_btn, replace_btn):
-            return
-        mode = "replace" if clicked is replace_btn else "merge"
-        # 先读文件 → 才能做「导入前预览」。
-        try:
-            projects = load_projects(path, "")
-            vendors = load_vendors(path, "")
-        except Exception as e:  # pragma: no cover - defensive
-            QMessageBox.warning(self, "导入失败", f"读取 Excel 出错：{e}")
-            return
-        if not projects.all and not vendors.all:
-            QMessageBox.warning(
-                self, "导入失败", "未读到任何项目/供应商。请确认 Excel 含 Project / Vendor 工作表。"
-            )
-            return
-        dao = MasterDataMirrorDAO(self._costflow_db)
-        # ★硬化 A3 导入前云端 diff 预览: 先尽力把本地镜像刷到最新云端(否则可能拿陈旧本地做对比),
-        # 再算这次导入会「覆盖」多少已有数据 → 有覆盖才弹确认, 让覆盖成为用户的有意识选择
-        # (owner 最担心的「陈旧导入悄悄盖掉别人的修改」)。
-        self._v2_pull_latest_before_import()
-        try:
-            preview = preview_master_import(dao, LOCAL_ORG_ID, projects, vendors, mode=mode)
-        except Exception:  # noqa: BLE001 — 预览失败不该拦住导入(降级为无预览)
-            preview = None
-        if preview is not None and not self._v2_confirm_master_overwrite(preview, mode):
-            return
-        try:
-            res = import_master_indexes(dao, LOCAL_ORG_ID, projects, vendors, mode=mode)
-        except Exception as e:  # pragma: no cover - defensive
-            QMessageBox.warning(self, "导入失败", f"导入出错：{e}")
-            return
-        # M4.1d: 覆盖式导入会软删旧行 → 整表入队(更新+tombstone 都同步)。
-        self._v2_enqueue_master_table_full("project_master", "cloud_project_master", "project_id")
-        self._v2_enqueue_master_table_full("vendor_master", "cloud_vendor_master", "vendor_id")
-        self._v2_after_master_data_changed()
-        QMessageBox.information(
-            self,
-            "导入完成",
-            f"项目：新增 {res.projects_added}，更新 {res.projects_updated}，软删 {res.projects_deleted}\n"
-            f"供应商：新增 {res.vendors_added}，更新 {res.vendors_updated}，软删 {res.vendors_deleted}\n"
-            "（重导同一文件时「新增」应为 0，仅「更新」）",
-        )
 
     def _v2_pull_latest_before_import(self) -> None:
         """硬化 A3: 导入前尽力把本地镜像刷到最新云端(只在已配置+已登录时; 失败/离线静默跳过)。
@@ -3986,28 +3133,20 @@ class AnalysisMixin:
         self._v2_ai_cost_run_analysis(rid, rec, path)
 
     def _v2_ai_cost_reload_record_from_db(self, rid):
-        """兜底: 内存 ``_record_by_id`` 取不到时, 从 DB(真理来源)重取该 record_id 的 Record。
-
-        owner 真机报障(2026-06-26)「未找到该行对应的流程数据」: 实库取证证该记录确实可加载, 内存
-        偶发取不到。本助手用与启动同一管线 ``load_flow_transactions`` 重读 flow_transactions, 按 id
-        命中返回 —— 让单条 AI 分析不死在这一步。仅在 miss(罕见)时调, 一次全量重读(~1-2s)可接受。
-        失败 → None。
-        """
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return None
+        """Recover a record cache miss from the current cloud source snapshot."""
         try:
-            from costflow.loader import hydrate_recognition_from_db, load_flow_transactions
-
-            recs = load_flow_transactions(db).records
-            hydrate_recognition_from_db(db, recs)
-            for r in recs:
-                if int(getattr(r, "record_id", -1)) == int(rid):
-                    return r
-        except Exception as e:  # noqa: BLE001 — 兜底失败按取不到处理, 不抛
+            recs = list(getattr(self, "_costflow_records", None) or [])
+            for rec in recs:
+                if int(getattr(rec, "record_id", -1)) == int(rid):
+                    return rec
+        except Exception as e:  # noqa: BLE001
             from costflow.services.ai_cost_log import log_ai
 
-            log_ai("record_reload_error", record_id=int(rid), error=f"{type(e).__name__}: {e}")
+            log_ai(
+                "record_snapshot_lookup_error",
+                record_id=int(rid),
+                error=f"{type(e).__name__}: {e}",
+            )
         return None
 
     def _v2_ai_cost_download_then_analyze(self, record_id) -> None:
@@ -4799,96 +3938,6 @@ class AnalysisMixin:
         except Exception as e:
             QMessageBox.warning(self, "翻译失败", f"读取选区失败：\n{e}")
 
-    def _v2_import_scope_file(self) -> None:
-        """导入「科目释义」Excel。
-
-        解析后按 Cost Code **合并**进 DB 字典(cloud_cost_code_dict), 并**保护**用户手动改过
-        的行(⑤导入不覆盖手动行)。DB 是唯一来源; 同时把文件复制到 inputs/ 规范名作备份。
-        合并后重建内存 CostCodeIndex/SplitEngine 并刷新, 让识别与下拉立即跟随。
-        """
-        import shutil
-
-        if self._costflow_db is None:
-            return
-        from costflow.services.permissions import ACTION_IMPORT_COST_CODE_DICT
-
-        if not self._v2_guard_import(ACTION_IMPORT_COST_CODE_DICT, "科目释义导入"):
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择科目释义文件",
-            self.script_dir(),
-            "Excel Files (*.xlsx *.xls)",
-        )
-        if not path:
-            return
-        try:
-            from costflow.cost_code import load_cost_codes
-            from costflow.db import CostCodeDictDAO
-
-            parsed = load_cost_codes(path)
-            if not parsed.ordered:
-                QMessageBox.warning(
-                    self, "导入科目释义", "未从文件解析到任何科目(请检查表头与列名)。"
-                )
-                return
-            upserted, skipped = CostCodeDictDAO(self._costflow_db).merge_import(
-                "local", parsed.ordered, protect_manual=True
-            )
-        except Exception as e:
-            QMessageBox.warning(self, "导入科目释义", f"解析/合并失败:\n{e}")
-            return
-        # 备份一份到 inputs/ 规范名(仅备份, DB 才是来源)。
-        target = os.path.join(inputs_dir(self.script_dir()), "Explanation of Scope 中英文.xlsx")
-        try:
-            if os.path.abspath(path) != os.path.abspath(target):
-                shutil.copy2(path, target)
-        except Exception as e:
-            print(f"scope file backup copy warning: {e}")
-        # M4.1d: 字典合并导入 → 整表入队(同步给别机; 单机/未登录不积压)。
-        self._v2_enqueue_master_table_full("cost_code_dict", "cloud_cost_code_dict", "code")
-        # 条27: 标记本次导入涉及的科目码(排除被保护的手动行)→ 高亮到保存。
-        try:
-            manual_codes = {
-                str(r["code"])
-                for r in self._costflow_db.fetchall(
-                    "SELECT code FROM cloud_cost_code_dict WHERE org_id=? "
-                    "AND source='manual' AND COALESCE(is_deleted,0)=0",
-                    ("local",),
-                )
-            }
-            touched_codes = []
-            for e in parsed.ordered:
-                code = str(getattr(e, "code", "") or "").strip()
-                if code and code not in manual_codes:
-                    touched_codes.append(code)
-            if hasattr(self, "_v2_mark_imported"):
-                self._v2_mark_imported("cost_code_dict", touched_codes)
-        except Exception as e:  # noqa: BLE001
-            print(f"scope import flash warning: {e}")
-        # 重建 index/SplitEngine + 失效缓存 + 刷新所有视图。
-        self._v2_reload_cost_code_index()
-        QMessageBox.information(
-            self,
-            "导入成功",
-            f"已合并导入科目释义：更新/新增 {upserted:,} 条，跳过(保护手动修改) {skipped:,} 条。",
-        )
-        try:
-            from costflow.db import SettingsDAO
-
-            SettingsDAO(self._costflow_db).set("scope.explanation.path", target)
-            SettingsDAO(self._costflow_db).set(
-                "scope.explanation.updated_at", datetime.now().isoformat()
-            )
-        except Exception as e:
-            print(f"scope settings warning: {e}")
-        # item3(第二验收批): 导入科目释义后**只在已登录时**静默上传, 绝不弹登录窗——本地导入不该
-        # 强制用户登录云端(owner 多次反馈)。要同步云端请点工具栏的「上传」按钮(那里才提示登录)。
-        try:
-            self._cloud_sync_action(direction="upload", silent_if_logged_out=True)
-        except Exception as e:
-            print(f"scope cloud upload warning: {e}")
-
     def _v2_reload_cost_code_index(self) -> None:
         """字典(科目释义)增删改/导入后的统一收尾: 用 DB 重建内存 CostCodeIndex,
         用新 index 重建 SplitEngine(projects 不变), 失效成本汇总缓存, 刷新所有视图——
@@ -5026,401 +4075,6 @@ class AnalysisMixin:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
         self._v2_reload_cost_code_index()
-
-    def _v2_import_project_budget(self) -> None:
-        """项目预算工作簿「导入预算…」: 多选预算文件 → 扫描每个工作表(表头/列标签/项目匹配)
-        → 弹窗确认匹配(可改/可不导入) → 逐个建版本(识别 Cost Code + 取汇总行金额) → 刷新工作簿。"""
-        if self._costflow_db is None:
-            return
-        from costflow.services.permissions import ACTION_IMPORT_BUDGET
-
-        if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "项目预算导入"):
-            return
-        import uuid
-
-        from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox
-
-        from costflow.db import MasterDataMirrorDAO, ProjectBudgetVersionDAO
-        from costflow.services.business_api_master_mutations import (
-            BusinessApiProjectBudgetVersionMutationAdapter,
-        )
-        from costflow.services.business_api_read_models import business_api_read_models_enabled
-        from costflow.services.project_budget_workbook import (
-            build_version_payload,
-            scan_budget_files,
-        )
-        from costflow.views.budget_workbook import BudgetProjectMatchDialog
-
-        paths, _ = QFileDialog.getOpenFileNames(
-            self,
-            "选择预算文件(可多选)",
-            self.script_dir(),
-            "Excel/CSV (*.xlsx *.xls *.xlsm *.csv)",
-        )
-        if not paths:
-            return
-        resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
-        try:
-            scans = scan_budget_files(self._costflow_db, paths, resolver)
-        except Exception as e:
-            QMessageBox.warning(self, "导入预算", f"读取预算文件失败：\n{e}")
-            return
-        if not scans:
-            QMessageBox.information(self, "导入预算", "未在所选文件里找到工作表。")
-            return
-        projects = [
-            (str(r["project_id"]), str(r["project_name"] or ""))
-            for r in MasterDataMirrorDAO(self._costflow_db).list_projects("local")
-        ]
-        dlg = BudgetProjectMatchDialog(scans, projects, parent=self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        selections = dlg.selections()
-        if not selections:
-            QMessageBox.information(
-                self, "导入预算", "没有可导入的工作表(未选择项目或全部勾选了不导入)。"
-            )
-            return
-        user = self._v2_current_user_name() if hasattr(self, "_v2_current_user_name") else "local"
-        business_api_mode = business_api_read_models_enabled(self._costflow_db)
-        dao = None if business_api_mode else ProjectBudgetVersionDAO(self._costflow_db)
-        budget_api = (
-            BusinessApiProjectBudgetVersionMutationAdapter(self._costflow_db, self._costflow_cloud)
-            if business_api_mode
-            else None
-        )
-        from costflow.services.project_budget_workbook import read_styled_sheets
-
-        imported = 0
-        # #1 加速: 扫描只读值; 这里只对「选中的 sheet」按文件重读完整带样式网格(每文件一次、
-        # only_sheets 限定), 没选的 sheet 不做昂贵的带样式解析。富快照仅用于选中导入的 sheet。
-        styled_by_file: dict = {}
-        for scan, pid, pname in selections:
-            path = scan.get("path")
-            if scan.get("values_only") and path:
-                cache = styled_by_file.get(path)
-                if cache is None:
-                    wanted = {
-                        s.get("sheet_name") for s, _p, _n in selections if s.get("path") == path
-                    }
-                    try:
-                        sheets, _err = read_styled_sheets(
-                            path, with_styles=True, only_sheets=wanted
-                        )
-                        cache = {str(n): g for n, g in sheets}
-                    except Exception as e:  # noqa: BLE001
-                        print(f"budget styled re-read warning: {e}")
-                        cache = {}
-                    styled_by_file[path] = cache
-                full = cache.get(str(scan.get("sheet_name")))
-                if full is not None:
-                    scan = {**scan, "grid": full, "values_only": False}
-            try:
-                payload = build_version_payload(
-                    scan, pid, pname, self._costflow_cost_codes, imported_by=user
-                )
-                payload["version_id"] = str(uuid.uuid4())
-                payload["tab_alias"] = pname or pid
-                if business_api_mode:
-                    budget_api.import_version(
-                        project_uid=pid,
-                        version=payload,
-                        source_window="project_budget_import",
-                    )
-                else:
-                    dao.add_version("local", pid, payload)
-                imported += 1
-            except Exception as e:  # noqa: BLE001 — 单个 sheet 失败不应中断其它
-                if business_api_mode:
-                    QMessageBox.warning(self, "导入预算", f"导入预算失败：\n{e}")
-                    return
-                print(f"budget import warning ({scan.get('sheet_name')}): {e}")
-        # ★只 reload 一次: 从非预算视角导入时, 切换视角的刷新链已 reload 工作簿; 若再 explicit
-        # reload 一次 → 主线程把每个项目预算重解析两遍 → owner 报障「导入后重算卡死」。
-        # 故: 不在预算视角 → 靠切换链 reload; 已在预算视角(切换会短路不刷新) → 手动 reload 一次。
-        wb = getattr(self, "_v2_budget_workbook", None)
-        try:
-            from costflow.views.grid_columns import ViewMode
-
-            if getattr(self, "_v2_view_mode", None) != ViewMode.PROJECT_BUDGET:
-                self._v2_on_view_mode_changed(ViewMode.PROJECT_BUDGET)
-            elif wb is not None:
-                wb.reload()
-        except Exception as e:
-            print(f"budget view switch warning: {e}")
-            if wb is not None:
-                wb.reload()
-        QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
-        # ★Bug1 修改记录补漏(owner 2026-06-24): 一次导入 = 一条汇总「修改记录」(导入的预算版本数 + 文件清单)。
-        import os as _os
-
-        self._v2_log_bulk_import(
-            entity_type="budget",
-            row_count=imported,
-            file_name=", ".join(_os.path.basename(p or "") for p in (paths or [])),
-            view_label="项目预算导入",
-            label=f"项目预算导入·{imported} 个项目",
-        )
-
-    def _v2_import_budget_file(self) -> None:
-        """Top-toolbar "手动导入 → Budget 文件" entry point.
-
-        Auto-detects column headers; falls back to a manual mapping dialog
-        when the required ``cost_code`` column can't be located.
-        """
-        if self._costflow_db is None:
-            QMessageBox.warning(self, "导入 Budget", "数据库未初始化，无法导入。")
-            return
-        from costflow.services.permissions import ACTION_IMPORT_BUDGET
-
-        if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "导入 Budget"):
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择 Budget 文件",
-            self.script_dir(),
-            "Tabular Files (*.xlsx *.xls *.csv);;Excel Files (*.xlsx *.xls);;CSV Files (*.csv)",
-        )
-        if not path:
-            return
-        try:
-            from costflow.services.budget_import import import_budget_file
-        except Exception as e:
-            QMessageBox.critical(self, "导入 Budget", f"加载导入模块失败:\n{e}")
-            return
-
-        report = import_budget_file(
-            path,
-            self._costflow_db,
-            valid_cost_codes=self._v2_valid_cost_codes(),
-        )
-        if report.needs_manual_mapping:
-            try:
-                from costflow.views.column_mapping_dialog import (
-                    ColumnMappingDialog,
-                    TargetSpec,
-                )
-
-                targets = [
-                    TargetSpec("cost_code", "Cost Code", required=True, hint="例如 01-00-0000"),
-                    TargetSpec("item", "预算清单项"),
-                    TargetSpec("description", "清单说明"),
-                    TargetSpec("quantity", "工程量"),
-                    TargetSpec("unit", "单位"),
-                    TargetSpec("unit_price", "单价"),
-                    TargetSpec("budget", "预算金额"),
-                    TargetSpec("remark", "备注"),
-                ]
-                dlg = ColumnMappingDialog(
-                    report.source_columns, targets, title="Budget 列匹配", parent=self
-                )
-                if dlg.exec() != QDialog.DialogCode.Accepted:
-                    return
-                column_map = {k: v for k, v in dlg.selection().items() if v}
-                report = import_budget_file(
-                    path,
-                    self._costflow_db,
-                    column_map=column_map,
-                    valid_cost_codes=self._v2_valid_cost_codes(),
-                )
-            except Exception as e:
-                QMessageBox.critical(self, "导入 Budget", f"列匹配失败:\n{e}")
-                return
-
-        if report.errors:
-            QMessageBox.warning(self, "导入 Budget", "导入失败:\n" + "\n".join(report.errors))
-            return
-        QMessageBox.information(
-            self,
-            "导入完成",
-            f"已导入 {report.rows_imported:,} 行（跳过 {report.rows_skipped:,} 行）。\n\n"
-            "识别到的列映射:\n"
-            + "\n".join(f"  • {k}: {v}" for k, v in report.matched_columns.items()),
-        )
-        self._v2_refresh_grid()
-
-    def _v2_import_online_source_file(self, source_key: str) -> None:
-        if self._costflow_db is None:
-            QMessageBox.warning(self, "导入线上源文件", "数据库未初始化，无法导入。")
-            return
-        from costflow.services.permissions import ACTION_IMPORT_SOURCE_DATA
-
-        if not self._v2_guard_import(ACTION_IMPORT_SOURCE_DATA, "导入线上源文件"):
-            return
-        if source_key == SOURCE_RAMP:
-            title = "选择 Ramp 导出文件"
-            file_filter = (
-                "Ramp Files (*.xlsx *.xlsm *.csv *.zip);;"
-                "Excel Files (*.xlsx *.xlsm);;CSV Files (*.csv);;ZIP Files (*.zip)"
-            )
-        elif source_key == SOURCE_PAYMENT_LARK:
-            title = "选择 Payment Lark 导出工作簿"
-            file_filter = "Excel/CSV Files (*.xlsx *.xlsm *.csv);;Excel Files (*.xlsx *.xlsm);;CSV Files (*.csv)"
-        else:
-            title = "选择 Speed Lark 导出工作簿"
-            file_filter = "Excel/CSV Files (*.xlsx *.xlsm *.csv);;Excel Files (*.xlsx *.xlsm);;CSV Files (*.csv)"
-        path, _ = QFileDialog.getOpenFileName(self, title, self.script_dir(), file_filter)
-        if not path:
-            return
-        try:
-            from costflow.constants import SOURCE_LABELS
-            from costflow.integrations.source_ingestion import ingest_source_artifact
-
-            business_api_mode, import_adapter, import_adapter_error = (
-                self._build_flow_source_import_adapter()
-            )
-            if business_api_mode and import_adapter is None:
-                message = "cloud source import setup failed"
-                if import_adapter_error is not None:
-                    message = f"{message}:\n{import_adapter_error}"
-                QMessageBox.warning(self, title, message)
-                return
-            report = ingest_source_artifact(
-                source_key,
-                path,
-                self._costflow_db,
-                import_adapter=import_adapter,
-            )
-        except Exception as e:
-            QMessageBox.critical(self, title, f"导入模块执行失败:\n{e}")
-            return
-        label = SOURCE_LABELS.get(source_key, source_key)
-        if report.errors:
-            QMessageBox.warning(self, title, f"{label} 导入失败:\n" + "\n".join(report.errors))
-            return
-        QMessageBox.information(self, title, f"{label} 已导入 {report.rows_imported:,} 行。")
-        self.load_default_excel(startup=True, allow_during_refresh=True)
-
-    def _v2_import_external_cost_file(self) -> None:
-        if self._costflow_db is None:
-            QMessageBox.warning(self, "导入线上动态成本", "数据库未初始化，无法导入。")
-            return
-        from costflow.services.permissions import ACTION_IMPORT_SOURCE_DATA
-
-        if not self._v2_guard_import(ACTION_IMPORT_SOURCE_DATA, "导入线上动态成本"):
-            return
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择线上动态成本文件",
-            self.script_dir(),
-            "Tabular Files (*.xlsx *.xls *.csv);;Excel Files (*.xlsx *.xls);;CSV Files (*.csv)",
-        )
-        if not path:
-            return
-        self._start_data_source_import("file", path)
-
-    def _v2_import_external_cost_feishu(self) -> None:
-        if self._costflow_db is None:
-            QMessageBox.warning(self, "导入飞书数据源", "数据库未初始化，无法导入。")
-            return
-        from costflow.services.permissions import ACTION_IMPORT_SOURCE_DATA
-
-        if not self._v2_guard_import(ACTION_IMPORT_SOURCE_DATA, "导入飞书数据源"):
-            return
-        url, ok = QInputDialog.getText(
-            self,
-            "飞书线上动态成本链接",
-            "请输入飞书 base/wiki/sheets 表格链接：",
-        )
-        if not ok or not clean_text(url):
-            return
-        app_id = ""
-        app_secret = ""
-        try:
-            from costflow.services.data_sources import (
-                load_feishu_credentials,
-                store_feishu_credentials,
-            )
-
-            app_id, app_secret = load_feishu_credentials()
-            if not app_id:
-                app_id, ok = QInputDialog.getText(self, "飞书鉴权", "请输入 Feishu/Lark App ID：")
-                if not ok or not clean_text(app_id):
-                    return
-            if not app_secret:
-                app_secret, ok = QInputDialog.getText(
-                    self,
-                    "飞书鉴权",
-                    "请输入 Feishu/Lark App Secret：",
-                    QLineEdit.EchoMode.Password,
-                )
-                if not ok or not clean_text(app_secret):
-                    return
-            store_feishu_credentials(clean_text(app_id), clean_text(app_secret))
-        except Exception as e:
-            QMessageBox.warning(self, "飞书鉴权", f"读取或保存飞书凭据失败：\n{e}")
-            return
-        self._start_data_source_import(
-            "feishu", clean_text(url), app_id=clean_text(app_id), app_secret=clean_text(app_secret)
-        )
-
-    def _start_data_source_import(
-        self, mode: str, value: str, *, app_id: str = "", app_secret: str = ""
-    ) -> None:
-        if getattr(self, "_data_source_import_active", False):
-            QMessageBox.information(self, "数据源导入", "已有数据源导入任务正在运行，请稍候。")
-            return
-        business_api_mode = False
-        setup_error: Exception | None = None
-        try:
-            from costflow.services.business_api_read_models import business_api_read_models_enabled
-
-            business_api_mode = business_api_read_models_enabled(self._costflow_db)
-        except Exception as e:
-            setup_error = e
-            print(f"data source import adapter warning: {e}")
-        if not business_api_mode:
-            message = "cloud source import requires business API mode"
-            if setup_error is not None:
-                message = f"{message}:\n{setup_error}"
-            QMessageBox.warning(self, "Data Source Import", message)
-            return
-        from costflow.services.business_api_source_imports import (
-            import_external_cost_source_via_business_api,
-        )
-
-        self._data_source_import_active = True
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            report = import_external_cost_source_via_business_api(
-                mode,
-                value,
-                self._costflow_db,
-                getattr(self, "_costflow_cloud", None),
-                source_key="scope.dynamic_cost",
-                app_id=app_id,
-                app_secret=app_secret,
-                valid_cost_codes=self._v2_valid_cost_codes(),
-            )
-        except Exception as e:
-            self._on_data_source_import_failed(str(e))
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
-            self._data_source_import_active = False
-        if report.errors:
-            self._on_data_source_import_failed("\n".join(report.errors[:20]))
-            return
-        self._on_data_source_import_finished(report)
-
-    def _on_data_source_import_finished(self, report) -> None:
-        try:
-            self._load_source_meta()
-            self._v2_mark_db_dirty(refresh_inputs=True, contracts=False)
-            QMessageBox.information(
-                self,
-                "数据源导入完成",
-                f"已导入 {report.rows_imported:,} 行线上动态成本（跳过 {report.rows_skipped:,} 行）。\n\n"
-                "识别到的列映射:\n"
-                + "\n".join(f"  • {k}: {v}" for k, v in report.matched_columns.items()),
-            )
-            self._v2_refresh_grid()
-        except Exception as e:
-            QMessageBox.warning(self, "数据源导入", f"导入后刷新失败：\n{e}")
-
-    def _on_data_source_import_failed(self, message: str) -> None:
-        self._load_source_meta()
-        QMessageBox.warning(self, "数据源导入失败", message or "未知错误")
 
     def _v2_load_budgets(self) -> dict:
         """Return presenter budget mapping keyed by (project_key, cost_code)."""
@@ -5619,30 +4273,6 @@ class AnalysisMixin:
             except (TypeError, ValueError, KeyError):
                 out[pid] = 0.0
         return out
-
-    def _v2_load_external_costs(self) -> dict:
-        """Return imported online dynamic-cost snapshots keyed by Cost Code."""
-        return self._v2_cached_refresh_input(
-            "external_costs", self._v2_load_external_costs_uncached
-        )
-
-    def _v2_load_external_costs_uncached(self) -> dict:
-        if self._costflow_db is None:
-            return {}
-        try:
-            from costflow.services.business_api_read_models import (
-                load_external_costs_for_desktop,
-            )
-
-            result = load_external_costs_for_desktop(
-                self._costflow_db,
-                getattr(self, "_costflow_cloud", None),
-                source_key="scope.dynamic_cost",
-            )
-            return dict(result.rows_by_cost_code)
-        except Exception as e:
-            print(f"_v2_load_external_costs warning: {e}")
-            return {}
 
     def _v2_valid_cost_codes(self) -> set:
         try:

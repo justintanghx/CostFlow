@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from admin_service.app import (
     _validate_recent_aal2,
     app,
+    require_user,
     require_sensitive_admin,
     validate_password_policy,
 )
@@ -120,3 +122,112 @@ def test_admin_service_sensitive_write_routes_require_recent_mfa() -> None:
         )
         dependency_calls = {dep.call for dep in route.dependant.dependencies}
         assert require_sensitive_admin in dependency_calls
+
+
+class _RestResponse:
+    def __init__(self, status_code: int, payload=None, text: str = "") -> None:
+        self.status_code = status_code
+        self._payload = payload if payload is not None else {}
+        self.text = text
+
+    def json(self):
+        return self._payload
+
+
+class _RevokedSessionRestClient:
+    def __init__(self, *args, **kwargs) -> None:
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def get(self, url, **kwargs):
+        self.calls.append(("get", url, kwargs))
+        return _RestResponse(200, [{"session_id": "sid-1", "revoked_at": "2026-07-08T00:00:00+00:00"}])
+
+    async def post(self, url, **kwargs):
+        self.calls.append(("post", url, kwargs))
+        raise AssertionError("revoked sessions must not be heartbeated back online")
+
+
+class _PatchRecordingRestClient:
+    calls = []
+
+    def __init__(self, *args, **kwargs) -> None:
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def patch(self, url, **kwargs):
+        self.__class__.calls.append(("patch", url, kwargs))
+        return _RestResponse(204, {})
+
+
+def test_session_heartbeat_rejects_revoked_session(monkeypatch) -> None:
+    from admin_service import app as admin_app
+
+    admin_app.app.dependency_overrides[require_user] = lambda: {
+        "user_id": "user-1",
+        "username": "alice",
+    }
+    monkeypatch.setattr(admin_app.httpx, "AsyncClient", _RevokedSessionRestClient)
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/sessions/heartbeat",
+            json={
+                "session_id": "sid-1",
+                "device_name": "desktop",
+                "machine_id": "machine-1",
+                "app_version": "2.2.0",
+            },
+        )
+    finally:
+        admin_app.app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "session_revoked"
+
+
+def test_force_offline_revokes_session_instead_of_deleting(monkeypatch) -> None:
+    from admin_service import app as admin_app
+
+    _PatchRecordingRestClient.calls = []
+    admin_app.app.dependency_overrides[require_sensitive_admin] = lambda: {
+        "user_id": "admin-1",
+        "username": "root",
+    }
+    monkeypatch.setattr(admin_app.httpx, "AsyncClient", _PatchRecordingRestClient)
+    try:
+        client = TestClient(app)
+        response = client.post("/sessions/sid-1/force-offline")
+    finally:
+        admin_app.app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert len(_PatchRecordingRestClient.calls) == 1
+    method, _url, kwargs = _PatchRecordingRestClient.calls[0]
+    assert method == "patch"
+    assert kwargs["params"] == {"session_id": "eq.sid-1"}
+    payload = kwargs["json"]
+    assert payload["revoked_at"]
+    assert payload["revoked_by"] == "admin-1"
+    assert payload["revoked_reason"] == "admin_force_offline"
+
+
+def test_session_revocation_sql_is_deployable() -> None:
+    sql = Path("admin_service/session_revocation.sql").read_text(encoding="utf-8")
+
+    assert "alter table public.cloud_sessions" in sql
+    assert "add column if not exists revoked_at timestamptz" in sql
+    assert "add column if not exists revoked_by text not null default ''" in sql
+    assert "add column if not exists revoked_reason text not null default ''" in sql
+    assert "idx_cloud_sessions_revoked" in sql

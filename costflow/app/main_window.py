@@ -202,7 +202,6 @@ class MainWindow(
         self._costflow_split_engine = None
         # Batch A v2 grid state.
         self._costflow_records = []  # List[Record] from costflow.loader
-        self._costflow_load_worker = None  # active LarkProLoadWorker, if any
         self._v2_filtered_ids = None  # Optional[Set[int]] from _v2_apply_filters
         self._v2_hidden_keys = {"adjustment_log"}  # column keys hidden in the grid
         self._v2_view_mode = None  # set to a real ViewMode once the Grid is built
@@ -485,9 +484,6 @@ class MainWindow(
                 (getattr(self, "_v2_ai_settings_action", None), _lbl("AI 设置…")),
                 (getattr(self, "_v2_changelog_action", None), _lbl("修改记录…")),
                 (getattr(self, "_v2_admin_log_action", None), _lbl("管理日志…")),
-                (getattr(self, "_v2_local_rescue_action", None), _lbl("本地数据救援…")),
-                (getattr(self, "_v2_reconcile_action", None), _lbl("数据对账…")),
-                (getattr(self, "_v2_restore_action", None), _lbl("数据恢复…")),
                 (getattr(self, "_v2_logout_action", None), _lbl("退出登录")),
             )
             for act, text in static_actions:
@@ -496,14 +492,11 @@ class MainWindow(
         except Exception:
             pass
         # 用户管理 / 在线用户 只给管理员看(local 兜底也是 super_admin)。
-        # ★数据恢复(_v2_restore_action)**不**在此列 —— 决策③: 有该项目写权限者皆可用(执行恢复按项目
-        # 写权限放行, 见 RestoreDialog), 故菜单入口对所有人可见, 只是非授权者点「执行恢复」会被拦。
         try:
             is_admin = self._v2_is_admin_user()
             for name in (
                 "_v2_user_mgmt_action",
                 "_v2_online_action",
-                "_v2_reconcile_action",
                 "_v2_ai_settings_action",
                 "_v2_admin_log_action",
                 "_v2_cloud_jobs_action",
@@ -513,134 +506,6 @@ class MainWindow(
                     act.setVisible(is_admin)
         except Exception:
             pass
-        self._v2_refresh_conflict_badge()
-
-    def _v2_conflict_count(self) -> int:
-        """Return unresolved legacy sync conflicts for non-business-API mode."""
-        if self._v2_business_api_mode():
-            return 0
-        try:
-            db = getattr(self, "_costflow_db", None)
-            if db is None:
-                return 0
-            from costflow.views.conflict_inbox_dialog import unresolved_conflict_count
-
-            return unresolved_conflict_count(db)
-        except Exception:
-            return 0
-
-    def _v2_dead_count(self) -> int:
-        """Return dead legacy sync rows for non-business-API mode."""
-        if self._v2_business_api_mode():
-            return 0
-        try:
-            db = getattr(self, "_costflow_db", None)
-            if db is None:
-                return 0
-            from costflow.views.dead_queue_dialog import dead_queue_count
-
-            return dead_queue_count(db)
-        except Exception:
-            return 0
-
-    def _v2_refresh_conflict_badge(self) -> None:
-        """刷新账户按钮的「⚠」角标 + 同步冲突/同步失败菜单项上的条数(有未处理才显眼)。
-
-        启动时、每次后台同步结束、打开账户菜单时各刷一次。纯本地读, 不联网, 失败静默。
-        S4(owner 审计 H1): 把死队列条数也接进角标 —— 之前 dead 改动同步不出去**全软件零提示**。"""
-        from costflow.services.i18n import t
-
-        try:
-            n = self._v2_conflict_count()
-        except Exception:
-            n = 0
-        try:
-            dead = self._v2_dead_count()
-        except Exception:
-            dead = 0
-        try:
-            act = getattr(self, "_v2_conflict_action", None)
-            if act is not None:
-                act.setText(
-                    t("account.sync_conflicts_count").format(n=n)
-                    if n
-                    else t("account.sync_conflicts")
-                )
-        except Exception:
-            pass
-        try:
-            dact = getattr(self, "_v2_dead_action", None)
-            if dact is not None:
-                dact.setText(
-                    t("account.sync_failed_count").format(n=dead)
-                    if dead
-                    else t("account.sync_failed")
-                )
-                dact.setVisible(dead > 0)  # 没有失败时不显眼, 有就跳出来
-        except Exception:
-            pass
-        try:
-            btn = getattr(self, "_v2_account_btn", None)
-            if btn is not None:
-                btn.setText(t("account.button.alert") if (n or dead) else t("account.button.normal"))
-        except Exception:
-            pass
-
-    def _v2_show_conflict_inbox(self) -> None:
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return
-        try:
-            from costflow.services.i18n import label as _lbl
-            from costflow.views.conflict_inbox_dialog import ConflictInboxDialog
-
-            who = "local"
-            sess = getattr(self, "session", None)
-            if sess is not None:
-                who = getattr(sess, "username", None) or getattr(sess, "label", None) or "local"
-            can_force_local = False
-            try:
-                from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
-
-                can_force_local = PermissionService(db).check(
-                    self._current_user_id(),
-                    ACTION_EDIT_BUSINESS,
-                    scope={},
-                ).allowed
-            except Exception:
-                can_force_local = False
-            dlg = ConflictInboxDialog(
-                db,
-                resolved_by=str(who),
-                can_force_local=can_force_local,
-                parent=self,
-            )
-            # R3「采用源值」清了本地手改 → 主界面 recalc/刷新(纯聚合不重拆)。
-            if hasattr(self, "_v2_recalc_and_refresh"):
-                dlg.changed_applied.connect(self._v2_recalc_and_refresh)
-            dlg.exec()
-        except Exception as e:
-            QMessageBox.warning(
-                self,
-                _lbl("同步冲突"),
-                f'{_lbl("无法打开同步冲突窗口：")}\n{e}',
-            )
-        finally:
-            self._v2_refresh_conflict_badge()
-
-    def _v2_show_dead_queue(self) -> None:
-        """打开「同步失败」面板(死队列): 列出卡死改动 + 失败真因 + 重试全部。S4。"""
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return
-        try:
-            from costflow.views.dead_queue_dialog import DeadQueueDialog
-
-            DeadQueueDialog(db, parent=self).exec()
-        except Exception as e:
-            QMessageBox.warning(self, "同步失败", f"无法打开同步失败窗口：\n{e}")
-        finally:
-            self._v2_refresh_conflict_badge()
 
     def _v2_show_cloud_jobs(self) -> None:
         """Open the staged business-api job inventory dialog for admins."""
@@ -663,28 +528,6 @@ class MainWindow(
                 t("dlg.cloud_jobs.open_failed").format(error=e),
             )
 
-    def _v2_show_local_rescue(self) -> None:
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return
-        try:
-            from costflow.views.local_rescue_dialog import LocalRescueDialog
-
-            who = "local"
-            sess = getattr(self, "session", None)
-            if sess is not None:
-                who = getattr(sess, "username", None) or getattr(sess, "label", None) or "local"
-            LocalRescueDialog(
-                db,
-                current_user=str(who),
-                is_admin=bool(self._v2_is_admin_user()),
-                parent=self,
-            ).exec()
-        except Exception as e:
-            QMessageBox.warning(self, "本地数据救援", f"无法打开本地数据救援窗口：\n{e}")
-        finally:
-            self._v2_refresh_conflict_badge()
-
     def _v2_source_data_fingerprint(self) -> str:
         """C0(owner 2026-06-18「云端没变也频繁后台导入卡顿」): 派生源数据的廉价内容指纹。
 
@@ -696,6 +539,13 @@ class MainWindow(
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return ""
+        try:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            if business_api_read_models_enabled(db):
+                return ""
+        except Exception:
+            pass
         try:
             parts = []
             for r in db.fetchall_ro(
@@ -815,167 +665,6 @@ class MainWindow(
         if hasattr(self, "_v2_refresh_grid"):
             self._v2_refresh_grid()
 
-    def _v2_on_background_sync_started(self) -> None:
-        """A2(#11/#12): 开机自动对齐(converge)开始 → 状态栏提示「正在从云端同步数据…」。
-
-        新机首次要拉 3 万流程+4 万拆分, 期间界面是空的; 给个明确提示, 用户不会误以为「没数据/没同步」。
-        提示在 ``_v2_on_background_sync_finished`` 里清除(同步完成即换成结果或清空)。"""
-        try:
-            self.statusBar().showMessage("正在从云端同步数据…（首次较久，请稍候）", 0)
-            self._v2_sync_status_active = True
-        except Exception:
-            pass
-
-    def _v2_on_background_sync_failed(self, _msg: str = "") -> None:
-        """A2: 后台同步/对齐失败也要清掉「正在从云端同步…」提示(否则卡在屏上)。"""
-        if getattr(self, "_v2_sync_status_active", False):
-            try:
-                self.statusBar().clearMessage()
-            except Exception:
-                pass
-            self._v2_sync_status_active = False
-
-    @staticmethod
-    def _v2_sync_count(d, *keys) -> int:
-        """从 push/pull 结果里把若干计数键相加; source_applied 是 list 按长度计。容错: 缺键/非字典→0。"""
-        total = 0
-        if not isinstance(d, dict):
-            return 0
-        for k in keys:
-            v = d.get(k)
-            if isinstance(v, (list, tuple)):
-                total += len(v)
-            else:
-                try:
-                    total += int(v or 0)
-                except (TypeError, ValueError):
-                    pass
-        return total
-
-    def _v2_show_sync_direction(self, push, pull) -> None:
-        """S1(报障 #3): 把「正在导入」笼统提示拆成 ⬆上传 / ⬇下载 两个方向, 短暂显示在状态栏。
-
-        ⬆上传 = 本机改动推上云(推/删/单元格); ⬇下载 = 别人改动拉下来(应用/手改拆分行/整批源/单元格)。
-        都为 0(空转, 绝大多数 tick)→ 不刷屏(保持安静)。纯展示, 不动任何同步数据。"""
-        try:
-            up = self._v2_sync_count(push, "pushed", "deleted", "cell_state")
-            down = self._v2_sync_count(
-                pull, "applied", "split_applied", "source_applied", "cell_state"
-            )
-            if up <= 0 and down <= 0:
-                return  # 空转: 不打扰
-            parts = []
-            if up > 0:
-                parts.append(f"⬆ 上传 {up}")
-            if down > 0:
-                parts.append(f"⬇ 下载 {down}")
-            self.statusBar().showMessage("云端同步：" + " · ".join(parts), 5000)
-        except Exception:  # noqa: BLE001 — 纯展示, 失败绝不连累同步/界面
-            pass
-
-    def _v2_on_background_sync_finished(self, result=None) -> None:
-        """后台定时同步结束后回到 UI 线程: 刷新冲突角标; 若拉到他人导入的新源数据则整批重拆 + 刷新。
-
-        M4.3: ``SyncEngine.pull`` 把别机导入的源数据整批替换进本地后, 会在结果里报 ``source_applied``
-        (变了哪几个源)。派生的拆分/识别此时已过时 → 在 UI 线程触发一次 ``load_default_excel``
-        (与本机导入后同款的「重拆 + 刷新」, 内部拆分走后台 worker, 不卡界面)。"""
-        self._v2_refresh_conflict_badge()
-        # A2: 清掉「正在从云端同步…」提示(若曾显示)。
-        if getattr(self, "_v2_sync_status_active", False):
-            try:
-                self.statusBar().clearMessage()
-            except Exception:
-                pass
-            self._v2_sync_status_active = False
-        try:
-            pull = (result.get("pull") or {}) if isinstance(result, dict) else {}
-            push = (result.get("push") or {}) if isinstance(result, dict) else {}
-            # S1(同步重做): 把「正在导入」这一团笼统状态**拆成上行/下行**, owner 一眼看清这轮到底在
-            # ⬆上传自己的改动 还是 ⬇下载别人的改动(报障 #3)。只在真有动静时短暂提示, 空转不刷屏。
-            self._v2_show_sync_direction(push, pull)
-            # D3(#8 收尾): 云端同步拉到新主数据(applied>0, 含 cloud_project_master 的项目名)→ 让导航/
-            # 标题的项目名缓存失效, 下次取即显最新名字(名字本就在, 失效=刷新即显, 零风险)。
-            if pull.get("applied") or pull.get("source_applied") or pull.get("split_applied"):
-                self._nav_pid_names_cache = None
-            # C3+ Stage A(信息数据网络): 主数据(供应商/项目/科目/合同/预算/工人)**同步下来**时, 沿依赖链
-            # 传播重识别 → 关闭「别机改主数据, 本机流程仍显旧识别直到重启」的同步滞后 bug(owner #3 红线)。
-            # 按各类指纹比对, 变了哪类传播哪类(防抖)。首次(开机后第一次同步)只记基线不传播。
-            # ★先于源重拆探测+调度: 这样即便源是 ping-pong 回写(指纹没变, 下方提前 return)主数据传播也不漏。
-            master_changed: set = set()
-            had_master_baseline = False
-            try:
-                cur_m = self._v2_master_data_fingerprints()
-                prev_m = getattr(self, "_v2_loaded_master_fingerprints", None)
-                if prev_m is None:
-                    self._v2_loaded_master_fingerprints = cur_m  # 首次只记基线、不传播
-                else:
-                    had_master_baseline = True
-                    master_changed = {et for et, fp in cur_m.items() if fp != prev_m.get(et)}
-                    if master_changed:
-                        self._v2_loaded_master_fingerprints = cur_m
-                        self._v2_schedule_master_propagation(master_changed)
-            except Exception as e:  # noqa: BLE001 — 传播探测失败不连累角标
-                print(f"master propagation detect warning: {e}")
-
-            # 审计 #9 修(B 端拉新不刷视图): off_process_cost / cost_code_override / custom_cell_value
-            # 这几张表既不在 _V2_MASTER_TABLES(不走主数据传播)、也非 source/split(不走整套重导)→ 别机改了
-            # 这些、本机 pull 应用后, 科目/成本汇总/报告/付款的动态成本仍显旧值, 要手动切视角/重启才更新。
-            # 轻量补刷(_v2_recalc_and_refresh: 纯聚合重算, **绝不重拆**)。仅当本 tick 不会因源数据变而走整套
-            # load_default_excel(那已是超集刷新)时才补, 避免双刷。
-            try:
-                aux_ents = set(pull.get("applied_entities") or ())
-                will_reload_source = bool(pull.get("source_applied") or pull.get("split_applied"))
-                if (
-                    aux_ents & {"off_process_cost", "cost_code_override", "custom_cell_value"}
-                    and not will_reload_source
-                    and hasattr(self, "_v2_recalc_and_refresh")
-                ):
-                    self._v2_recalc_and_refresh()
-            except Exception as e:  # noqa: BLE001 — 辅助刷新失败不连累其余
-                print(f"#9 辅助视图刷新警告: {e}")
-
-            # v28(全量上云 Part2): 拉到别机的源数据(source_applied)或手动拆分行(split_applied)→ 都需要
-            # 重载/重水合: 走与本机导入同款的 load_default_excel(cache 新鲜则只从 DB 重 hydrate 含拉来的
-            # 手动行, 不重拆), 再刷新各视图。否则别机改的拆分行要重启 app 才看得到。
-            applied = pull.get("source_applied") or pull.get("split_applied")
-            if applied and not getattr(self, "_v2_source_reload_in_progress", False):
-                # ★对抗审查(2026-06-23, 红线): 更新后强制完整重算未完成前, 不立即重导同步拉来的新源——
-                # 重导会替换拆分引擎、与重算 worker 半写 split_rows 打架, 还会经 _on_v2_loaded 起第二个
-                # worker 抢先消费「完整重算完成」标志而提前记错版本。改为标记待办, 待重算完成/失败后
-                # (_on_split_precompute_finished/_failed → _v2_run_pending_source_reload)再补一次重导。
-                if getattr(self, "_v2_full_recompute_in_flight", False):
-                    self._v2_source_reload_pending = True
-                    return
-                # C0: 同步虽报「应用了行」, 但若派生源数据指纹与「已加载」的完全一致(典型: 开机 converge
-                # 全量重拉把同样的行又写一遍 / 别机 ping-pong 回写相同内容)→ 跳过重导, 不卡 UI。
-                # 指纹一变(真有新增/改/删)立即重导显示最新(正确>快)。首次(prev=None)照常重导。
-                fp = self._v2_source_data_fingerprint()
-                prev = getattr(self, "_v2_loaded_source_fingerprint", None)
-                if prev is not None and fp == prev:
-                    return  # 内容没变 → 不重导(角标已刷、同步提示已清、主数据传播已在上方调度)
-                # C3+ Stage B(信息数据网络): 仅当本次同步是「源流程内容变化」且**未改动识别输入主数据**
-                # (项目/供应商/科目字典)、且已有主数据基线时, 设提示 → 只重拆变化来源的记录(未变来源的拆分
-                # 与全量逐字节相同)。识别输入也变了 / 首次同步无基线 → 不设提示 → 退回全量重拆(全量用当前
-                # 索引重识别, 不滞后)。提示由 _maybe_start_split_precompute 读后即清(一次性消费)。
-                src_applied = [s for s in (pull.get("source_applied") or []) if s]
-                # 审计 A2: contract/worker 也是「识别码输入」(向合同对齐 / 工种码)。若它们随本次同步变了,
-                # 不能走 Stage B 窄化(只重拆变化来源), 必须全量重拆重对齐, 否则受新合同/工种影响的其余流程
-                # 停在旧码 → 双计。(contract-only 无源变时本方法上方 fp 早退, 由 master 传播路径兜底。)
-                recog_inputs = {"project", "vendor", "cost_code_dict", "contract", "worker"}
-                if src_applied and had_master_baseline and not (master_changed & recog_inputs):
-                    self._v2_sync_changed_sources = set(src_applied)
-                else:
-                    self._v2_sync_changed_sources = None
-                self._v2_source_reload_in_progress = True
-                try:
-                    self.load_default_excel(startup=True, allow_during_refresh=True)
-                    self._v2_loaded_source_fingerprint = self._v2_source_data_fingerprint()
-                finally:
-                    self._v2_source_reload_in_progress = False
-        except Exception as e:  # noqa: BLE001 — 重载失败不连累角标刷新
-            print(f"M4.3 源数据重载警告: {e}")
-
-    # ---- 修#11: 「上级完整行」弹窗内自动批量编辑 ----
     def _v2_enter_batch_edit_dialog(self, dlg) -> None:
         """登记一个「上级完整行」类弹窗进入批量编辑模式。
 
@@ -1005,58 +694,6 @@ class MainWindow(
                 self._v2_refresh_all_views()
             except Exception as e:  # noqa: BLE001 — 收尾刷新失败不连累关窗
                 print(f"batch-edit dialog flush refresh warning: {e}")
-
-    def _v2_show_restore_preview(self) -> None:
-        """§5.5 数据恢复: 选项目 + 时间点(本地快照)→ 预览会改哪些行 → 勾选 + 输项目名确认 → 执行恢复
-        (经集中闸前向写 + 入队 LWW 传播)。执行恢复按**项目写权限**放行(决策③)。"""
-        from costflow.services.i18n import label as _lbl
-
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return
-        try:
-            import os
-
-            from costflow.paths import state_dir
-            from costflow.views.restore_dialog import RestoreDialog
-
-            cache_dir = os.path.join(state_dir(self.script_dir()), "auto_cache")
-            dlg = RestoreDialog(
-                db, cache_dir, user_id=self._current_user_id(), parent=self
-            )
-            dlg.restored.connect(self._v2_recalc_and_refresh)  # 恢复改了数据 → 刷新主界面
-            dlg.exec()
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(
-                self,
-                _lbl("数据恢复"),
-                f'{_lbl("无法打开数据恢复窗口：")}\n{e}',
-            )
-
-    def _v2_show_reconcile(self) -> None:
-        """C 数据对账: 本机 vs 云端逐表行数体检(仅管理员)。"""
-        from costflow.services.i18n import label as _lbl
-
-        cloud = getattr(self, "_costflow_cloud", None)
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return
-        if cloud is None or not getattr(cloud, "is_configured", False):
-            QMessageBox.information(self, _lbl("数据对账"), _lbl("尚未连接服务器，无法对账。"))
-            return
-        if not getattr(cloud, "is_logged_in", False):
-            QMessageBox.information(self, _lbl("数据对账"), _lbl("请先登录云端账号再对账。"))
-            return
-        try:
-            from costflow.views.reconcile_dialog import ReconcileDialog
-
-            ReconcileDialog(cloud, db, parent=self).exec()
-        except Exception as e:
-            QMessageBox.warning(
-                self,
-                _lbl("数据对账"),
-                f'{_lbl("无法打开对账窗口：")}\n{e}',
-            )
 
     def _v2_on_update_check(self, info) -> None:
         """硬化 A4: 后台更新检查结果回 UI 线程。版本过旧 → 切只读 + 提示; 有新版 → 提醒一次。"""
@@ -1754,19 +1391,6 @@ class MainWindow(
             detail = " ".join(f"{k}={v}" for k, v in fields.items())
             print(f"[perf] {label} {elapsed_ms:.1f}ms" + (f" {detail}" if detail else ""))
 
-    def _v2_on_toggle_fast_path(self, on: bool) -> None:
-        """切换「编辑提速(后台重算)」: 写本地设置 perf.fast_path + 即时更新缓存(下次刷新按新值)。
-
-        注: 若设了环境变量 COSTFLOW_FAST_PATH, 以 env 为准, 此切换不覆盖它(开发/排障优先级最高)。"""
-        try:
-            from costflow.db import SettingsDAO
-
-            if self._costflow_db is not None:
-                SettingsDAO(self._costflow_db).set("perf.fast_path", "1" if on else "0")
-        except Exception as e:
-            print(f"toggle fast_path warning: {e}")
-        self._v2_fast_path_cache = bool(on)  # 即时生效
-
     def _load_source_meta(self):
         self.source_meta = {}
         if self._costflow_db is None:
@@ -1775,24 +1399,6 @@ class MainWindow(
             from costflow.db import DataSourceMetaDAO
 
             self.source_meta = DataSourceMetaDAO(self._costflow_db).all()
-            try:
-                from costflow.services.business_api_read_models import (
-                    business_api_read_models_enabled,
-                    load_external_costs_for_desktop,
-                )
-
-                if business_api_read_models_enabled(self._costflow_db):
-                    external_costs = load_external_costs_for_desktop(
-                        self._costflow_db,
-                        getattr(self, "_costflow_cloud", None),
-                        source_key="scope.dynamic_cost",
-                    )
-                    if external_costs.source_meta:
-                        self.source_meta["scope.dynamic_cost"] = dict(
-                            external_costs.source_meta
-                        )
-            except Exception as e:
-                print(f"load external cost source meta warning: {e}")
         except Exception as e:
             print(f"load source meta warning: {e}")
             self.source_meta = {}
@@ -1818,7 +1424,7 @@ class MainWindow(
     def _format_source_meta_text(self):
         self._load_source_meta()
         parts = []
-        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP, "scope.dynamic_cost"):
+        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP):
             meta = self.source_meta.get(key) or {}
             ts = meta.get("updated_at")
             if ts:
@@ -1833,7 +1439,7 @@ class MainWindow(
         if label is None:
             return
         parts = []
-        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP, "scope.dynamic_cost"):
+        for key in (SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP):
             meta = self.source_meta.get(key) or {}
             ts = meta.get("updated_at")
             if ts:
@@ -1842,52 +1448,20 @@ class MainWindow(
                 )
         label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
 
-    def _v2_sync_status_snapshot(self) -> dict:
-        if self._v2_business_api_mode():
-            return {"pending_count": 0, "dead_count": 0, "conflict_count": 0}
-        try:
-            db = getattr(self, "_costflow_db", None)
-            if db is None:
-                return {"pending_count": 0, "dead_count": 0, "conflict_count": 0}
-            from costflow.services.repository_adapters import SQLiteSyncStatusAdapter
-            from costflow.services.use_cases import SyncStatusUseCase
-
-            return SyncStatusUseCase(sync_status=SQLiteSyncStatusAdapter(db)).load().diagnostics
-        except Exception:
-            return {"pending_count": 0, "dead_count": 0, "conflict_count": 0}
-
-    def _v2_conflict_count(self) -> int:
-        return int(self._v2_sync_status_snapshot().get("conflict_count", 0) or 0)
-
-    def _v2_dead_count(self) -> int:
-        return int(self._v2_sync_status_snapshot().get("dead_count", 0) or 0)
-
-    def _v2_pending_sync_count(self) -> int:
-        return int(self._v2_sync_status_snapshot().get("pending_count", 0) or 0)
-
     def closeEvent(self, event):
         # D2(#15, owner 2026-06-18): 点右上角叉不直接关 —— 先弹确认; 若有未推云端的改动, 明确告知,
         # 让用户别误关丢了「还没上传」的改动。pytest 下不弹(conftest 会调 close 收尾, 不能卡住)。
         if not os.environ.get("PYTEST_CURRENT_TEST"):
-            pending = self._v2_pending_sync_count()
-            if pending > 0:
-                msg = (
-                    f"还有 {pending} 条本地改动尚未上传云端。\n"
-                    "关闭时会尽力上传一次; 若此刻网络不通, 余下的会在下次开机自动补传(不会丢)。\n\n"
-                    "确定要关闭吗？"
-                )
-            else:
-                msg = "改动均已上传云端。确定要关闭 CostFlow 吗？"
             try:
                 reply = QMessageBox.question(
                     self,
-                    "关闭确认",
-                    msg,
+                    "????",
+                    "????? CostFlow ??",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 )
             except Exception:
-                reply = QMessageBox.StandardButton.Yes  # 弹窗异常不该挡住关闭
+                reply = QMessageBox.StandardButton.Yes
             if reply != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
@@ -1998,12 +1572,9 @@ class MainWindow(
         top = QHBoxLayout()
         from costflow.services.i18n import label as _lbl  # 条4: 顶部静态按钮随语言
 
-        self.btn_auto_excel = QPushButton(_lbl("自动读取 Lark&Ramp动态数据"))
         self.btn_refresh_lark_data = QPushButton(_lbl("从 Lark/Ramp 更新数据源"))
-        self.btn_select_excel = QPushButton(_lbl("选择 Excel 文件"))
-        self.btn_excel_help = QPushButton(_lbl("格式说明"))
         self.btn_info = QPushButton(_lbl("软件信息"))
-        self.lbl_excel_status = QLabel("尚未导入 Excel")
+        self.lbl_excel_status = QLabel("尚未刷新云端数据")
         # 闲置态用柔和灰(非刺眼红); 成功/失败的动态着色在加载流程里仍会覆盖。
         self.lbl_excel_status.setStyleSheet("color: #8A94A6; font-weight: 600;")
         self.lbl_source_meta_status = QLabel("上次更新：暂无记录")
@@ -2118,10 +1689,7 @@ class MainWindow(
         self._v2_home_view_bar = self._build_v2_home_view_bar()
         self._v2_home_view_bar.setVisible(False)
 
-        self.btn_auto_excel.clicked.connect(self.load_default_excel)
         self.btn_refresh_lark_data.clicked.connect(self.ask_manual_data_refresh)
-        self.btn_select_excel.clicked.connect(self.select_excel_file)
-        self.btn_excel_help.clicked.connect(self.show_excel_requirements)
         self.btn_info.clicked.connect(self.show_about)
 
         controls = QWidget()
@@ -2319,11 +1887,6 @@ class MainWindow(
         self.btn_redo_tb.setToolTip(_t("tb.redo.tip_detail"))
         self.btn_redo_tb.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.btn_redo_tb.clicked.connect(lambda: self._v2_undo_stack.redo())
-        self.btn_import_format_tb = QPushButton(_t("tb.import_help"))
-        self.btn_import_format_tb.setToolTip(_t("tb.import_help.main_tip"))
-        self.btn_import_format_tb.clicked.connect(
-            lambda: self._v2_on_toolbar_action("manual_import.format_help", {})
-        )
         self.lbl_summary = QLabel(
             _t("status.data_summary.full").format(
                 loaded=0,
@@ -2353,7 +1916,6 @@ class MainWindow(
         toolbar.addWidget(self.btn_row_height)
         toolbar.addWidget(self.btn_undo_tb)
         toolbar.addWidget(self.btn_redo_tb)
-        toolbar.addWidget(self.btn_import_format_tb)
         # Phase 9.1 — when the v2 grid is active, TopToolbar already provides
         # 列显示/隐藏 + 导出 + 按成本代码分组 (科目视角). Hide the duplicates
         # here so the user sees one canonical button per action.
@@ -2496,20 +2058,12 @@ class MainWindow(
 
         # 多项目矩阵功能已按 owner 要求移除 (2026-06-06)，工具栏不再有矩阵入口。
 
-        # 条 13: 「保存至本地 + 生成快照 + 导出快照 + 缓存」合并为一个「保存/备份 ▾」下拉。
-        # 区别(下拉里也有提示): 保存至本地=把改动写回本地数据库; 生成快照=存一个可回滚备份点;
-        # 导出备份=把最近的快照导成一个文件。
+        # 云端权威版只保留快照、导出和诊断入口；不再暴露旧“保存到本地”或本地重算控制。
         self._v2_cache_btn = QToolButton(self)
         self._v2_cache_btn.setText(_t("menu.save_backup"))
         self._v2_menu_i18n.append((self._v2_cache_btn, "menu.save_backup"))
         self._v2_cache_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         cache_menu = QMenu(self._v2_cache_btn)
-        _act_save = cache_menu.addAction(
-            _t("menu.save_local"), lambda: self._v2_on_toolbar_action("save.local", {})
-        )
-        _act_save.setToolTip("把你改动的数据写回本地数据库，避免丢失。")
-        self._v2_menu_i18n.append((_act_save, "menu.save_local"))
-        cache_menu.addSeparator()
         self._v2_menu_i18n.append(
             (
                 cache_menu.addAction(_t("menu.snapshot_now"), self._v2_snapshot_now),
@@ -2537,19 +2091,6 @@ class MainWindow(
                 "menu.protected_cells",
             )
         )
-        # 卡顿根治: 后台重算提速开关(可勾选)。默认出厂安装版开; 这里让你随时切换并立即生效。
-        cache_menu.addSeparator()
-        self._v2_fast_path_act = cache_menu.addAction("编辑提速(后台重算·实验)")
-        self._v2_fast_path_act.setCheckable(True)
-        try:
-            self._v2_fast_path_act.setChecked(self._v2_fast_path_enabled())
-        except Exception:
-            pass
-        self._v2_fast_path_act.setToolTip(
-            "开启后: 改/增/删时, 重算放到后台线程, 界面不冻(统计稍后跟上)。"
-            "数字由正确性裁判保证不变; 如遇异常可在此关闭回到同步。"
-        )
-        self._v2_fast_path_act.toggled.connect(self._v2_on_toggle_fast_path)
         self._v2_cache_btn.setMenu(cache_menu)
         grid_bar.addWidget(self._v2_cache_btn)
 
@@ -2592,20 +2133,10 @@ class MainWindow(
         self._v2_admin_log_action = account_menu.addAction(
             _lbl("管理日志…"), self._v2_show_admin_log
         )
-        account_menu.addSeparator()
-        # B4 同步冲突收件箱: 把「被覆盖 / 与云端不一致」的记录列出来给用户看(谁都能看自己的)。
-        self._v2_conflict_action = None
-        # S4(审计 H1): 同步失败(死队列)面板 —— 列出推送失败卡死的改动+真因+重试全部。默认隐藏, 有 dead 才显。
-        self._v2_dead_action = None
         self._v2_cloud_jobs_action = account_menu.addAction(
             _t("account.cloud_jobs"), self._v2_show_cloud_jobs
         )
         self._v2_cloud_jobs_action.setVisible(False)
-        self._v2_local_rescue_action = None
-        # C 数据对账: 本机 vs 云端逐表行数体检(仅管理员, 在 aboutToShow 里按角色显隐)。
-        self._v2_reconcile_action = None
-        # §5.5 数据恢复·只读预览: 选项目+时间点看会改哪些行(仅管理员; 写回待 owner 5 决策)。
-        self._v2_restore_action = None
         account_menu.addSeparator()
         self._v2_logout_action = account_menu.addAction(_lbl("退出登录"), self._v2_logout)
         account_menu.aboutToShow.connect(self._v2_refresh_account_menu)
@@ -2859,20 +2390,6 @@ class MainWindow(
         _bb.addWidget(self.lbl_selection_stats, 0)
         data_layout.addWidget(self._v2_bottom_bar)
         # 条 16: 底部「高级功能」提示条已按 owner 要求移除。
-        self.budget_box = QGroupBox()
-        budget_layout = QHBoxLayout(self.budget_box)
-        budget_layout.setContentsMargins(8, 8, 8, 8)
-        self.btn_scope_excel = QPushButton("打开科目释义 Excel")
-        self.btn_al_budget = QPushButton("AL Homes Budget")
-        self.btn_alera_budget = QPushButton("Alera Home Budget")
-        self.btn_dynamic_cost = QPushButton("线上动态成本")
-        budget_layout.addWidget(QLabel("科目释义与预算栏"))
-        budget_layout.addWidget(self.btn_scope_excel)
-        budget_layout.addWidget(self.btn_al_budget)
-        budget_layout.addWidget(self.btn_alera_budget)
-        budget_layout.addWidget(self.btn_dynamic_cost)
-        budget_layout.addStretch()
-        self.budget_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.data_panel = data_widget
         root.addWidget(data_widget, 1)
         data_col.set_card(data_widget)  # 让画布在卡片几何后绘柔和阴影
@@ -2935,9 +2452,6 @@ class MainWindow(
         download_layout.addWidget(self.lbl_time_stats, 3, 3, 1, 3)
         self.download_tab_layout.addWidget(QLabel("下载功能栏"))
         self.download_tab_layout.addWidget(self.download_box)
-        # Phase 7.3 — budget_box surface is provided by the scope toolbar above
-        # the grid, so the legacy copy in this tab stays hidden.
-        self.budget_box.setVisible(False)
         self.download_tab_layout.addStretch()
         if self._v2_ribbon is not None:
             if self._v2_top_toolbar is not None:
@@ -2972,23 +2486,6 @@ class MainWindow(
         self.btn_resume.clicked.connect(self.resume_download)
         self.btn_cancel.clicked.connect(self.cancel_download)
         self.btn_retry_failed.clicked.connect(self.retry_failed_tasks)
-        self.btn_scope_excel.clicked.connect(self.open_scope_excel)
-        self.btn_al_budget.clicked.connect(
-            lambda: webbrowser.open(
-                "https://z1wxnr4c1l.sg.larksuite.com/sheets/Qm6qsfHvbhUhR6tpHN8uBtlfsjf?sheet=xmx1Vp"
-            )
-        )
-        self.btn_alera_budget.clicked.connect(
-            lambda: webbrowser.open(
-                "https://z1wxnr4c1l.sg.larksuite.com/sheets/DwCjscL0ZhSqkBtnCbflN0VMg0c?sheet=0MzXBe"
-            )
-        )
-        self.btn_dynamic_cost.clicked.connect(
-            lambda: webbrowser.open(
-                "https://z1wxnr4c1l.sg.larksuite.com/wiki/QYb2wbE04igkHhkplqrlpkp0gqg?table=tblgPRgxFv8UiQQe&view=vew3ukw5NP"
-            )
-        )
-
         QShortcut(QKeySequence.StandardKey.Copy, self.table, self.copy_selection)
         QShortcut(QKeySequence("Ctrl+F"), self, self.show_search_dialog)
 
@@ -2997,27 +2494,6 @@ class MainWindow(
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
 
-    def excel_requirements_text(self):
-        return (
-            "请选择 Lark&Ramp 动态数据 Excel 文件，程序按固定格式识别：\n\n"
-            "1. 工作表名称必须是：Lark&Ramp_total。\n"
-            "2. 程序按固定物理列读取，Q/R 的 D门牌号、FG门牌号可以隐藏但不能删除。\n"
-            "3. 必需列：A 流程类型、B Request No.、C Status、D 流程描述PROJECT、E 是否有附件、F URL、"
-            "G 附件数量、H Reason for payment、I Details、J 流程描述COST CODE、K 软件分析COST CODE、"
-            "L 付款人、M 收款人、N Amount、O 流程拆分Amount、P 软件拆分Amount、Q D门牌号、R FG门牌号、"
-            "S 流程描述项目地址、T 软件分析项目地址、U 流程拆分行、V 拆分金额依据、W 备注。\n"
-            "4. A 列类型支持 Speed Request1/2/3、Payment - Entity Expense、Payment - Project Expense、"
-            "Payment - Project Expense (Hard Cost)、Payment - Project Expense (Soft Cost)、Ramp。\n"
-            "5. C 列必须是 Ramp，或 Lark 流程状态：Approved、Recalled、Rejected、Under Review。\n"
-            "6. 前端可编辑列只写回软件分析COST CODE、软件分析项目地址、软件拆分Amount和备注；"
-            "流程描述、付款信息、状态编号和隐藏缓存列保持只读。"
-        )
-
-    def show_excel_requirements(self):
-        QMessageBox.information(self, "Excel 文件格式说明", self.excel_requirements_text())
-
-    # 项目3: 旧组合筛选 ComboConditionRow 已删除；保留以下方法的空实现，
-    # 供仍调用它们的兼容代码使用（v2 ComboFilterPanel 已接管真实筛选逻辑）。
     def add_combo_condition_row(self):
         return None
 
@@ -3323,24 +2799,11 @@ class MainWindow(
         """Open the Excel file backing the clicked scope-bar button."""
         import subprocess
 
-        # 项目 7 — 在线表格菜单从顶栏迁到此处后，由本方法统一调度。
+        # Retired Phase 9A online table links.
         if action_id.startswith("online.") or action_id in {
             "scope.budget_alhomes",
             "scope.budget_alera",
-            "scope.dynamic_cost",
         }:
-            try:
-                from costflow.services.embed_browser import ONLINE_LINKS
-            except Exception:
-                ONLINE_LINKS = {}
-            item = ONLINE_LINKS.get(action_id)
-            url = item[1] if item else ""
-            if not url:
-                return
-            try:
-                webbrowser.open(url)
-            except Exception as e:
-                QMessageBox.warning(self, "在线表格", f"无法打开链接：{e}")
             return
         targets = {
             "scope.explanation": "Explanation of Scope 中英文.xlsx",
@@ -5155,7 +4618,6 @@ class MainWindow(
                     view_mode=self._v2_view_mode,
                     contracts_by_row=self._v2_build_contracts_by_row(eng),
                     budgets=self._v2_load_budgets(),
-                    external_costs=self._v2_load_external_costs(),
                     download_status=getattr(self, "_v2_download_status_by_record", {}),
                     hide_split_row_ids=sibling_ids,
                     flow_group_by_cost_code=False,  # 条 1: 一个流程只一行, 不按成本码裂成多组
@@ -5410,7 +4872,6 @@ class MainWindow(
                     view_mode=ViewMode.FLOW,
                     contracts_by_row=contracts_by_row,
                     budgets=self._v2_load_budgets(),
-                    external_costs=self._v2_load_external_costs(),
                     download_status=getattr(self, "_v2_download_status_by_record", {}),
                     flow_group_by_cost_code=False,
                     user_modified_cells=self._v2_user_modified_cells(),

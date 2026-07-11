@@ -57,7 +57,7 @@ class CloudJobsDialog(QDialog):
         self._source_key_label = QLabel(self)
         filters.addWidget(self._source_key_label)
         self.input_source_key = QLineEdit(self)
-        self.input_source_key.setPlaceholderText("scope.dynamic_cost")
+        self.input_source_key.setPlaceholderText("speed_lark")
         self.input_source_key.returnPressed.connect(self.refresh)
         filters.addWidget(self.input_source_key, 1)
 

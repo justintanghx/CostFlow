@@ -270,7 +270,6 @@ class StoredSourceImport:
     source_kind: str
     source_key: str
     source_batch_id: str = ""
-    rows_by_cost_code: dict[str, dict[str, object]] = field(default_factory=dict)
     rows_by_record_key: dict[str, dict[str, object]] = field(default_factory=dict)
     source_meta: SourceMetaRecord = field(default_factory=lambda: SourceMetaRecord(source_key=""))
 
@@ -411,14 +410,13 @@ def _source_meta_record(
     source_detail: str,
     rows_imported: int,
     updated_at: float,
-    source_kind: str = "external_costs",
+    source_kind: str = "source_rows",
 ) -> SourceMetaRecord:
-    kind_label = "external cost" if str(source_kind or "").strip() == "external_costs" else "source"
     return SourceMetaRecord(
         source_key=str(source_key or "").strip(),
         updated_at=float(updated_at),
         status="success",
-        detail=f"imported {int(rows_imported)} {kind_label} rows",
+        detail=f"imported {int(rows_imported)} source rows",
         excel_path=str(source_detail or "").strip(),
     )
 
@@ -693,25 +691,18 @@ class InMemoryBusinessRepository:
         if not source_key:
             raise ValueError("source_key is required")
         source_kind = str(body.source_kind or "").strip()
+        if source_kind != "source_rows":
+            raise UnknownImpact
         entity_key = f"{source_kind}:{source_key}"
         source_batch_id = uuid.uuid4().hex
         idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
-        rows_by_cost_code: dict[str, dict[str, object]] = {}
         rows_by_record_key: dict[str, dict[str, object]] = {}
-        if source_kind == "external_costs":
-            for row in body.rows:
-                code = str(row.get("cost_code") or "").strip()
-                if not code:
-                    continue
-                rows_by_cost_code[code] = dict(row)
-            rows_imported = len(rows_by_cost_code)
-        else:
-            for row in body.rows:
-                record_key = str(row.get("record_key") or "").strip()
-                if not record_key:
-                    continue
-                rows_by_record_key[record_key] = dict(row)
-            rows_imported = len(rows_by_record_key)
+        for row in body.rows:
+            record_key = str(row.get("record_key") or "").strip()
+            if not record_key:
+                continue
+            rows_by_record_key[record_key] = dict(row)
+        rows_imported = len(rows_by_record_key)
         async with self._lock:
             if idempotency_key and idempotency_key in self._source_import_responses_by_idempotency_key:
                 return self._source_import_responses_by_idempotency_key[idempotency_key]
@@ -768,7 +759,6 @@ class InMemoryBusinessRepository:
                 source_kind=body.source_kind,
                 source_key=source_key,
                 source_batch_id=source_batch_id,
-                rows_by_cost_code=rows_by_cost_code,
                 rows_by_record_key=rows_by_record_key,
                 source_meta=source_meta,
             )

@@ -40,11 +40,17 @@ class ReadModelProvider(Protocol):
     ) -> dict[str, Any]:
         """Return the cost-summary read model."""
 
-    def external_costs(self, *, source_key: str) -> dict[str, Any]:
-        """Return imported external-cost rows plus source metadata."""
-
     def off_process_costs(self) -> dict[str, Any]:
         """Return off-process cost rows for the staged desktop views."""
+
+    def source_transactions(
+        self,
+        *,
+        source_keys: tuple[str, ...] = (),
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Return source workflow rows for the staged desktop flow view."""
 
 
 def _normalize(value: Any) -> Any:
@@ -112,8 +118,14 @@ class UnavailableReadModelProvider:
     ) -> dict[str, Any]:
         self._raise()
 
-    def external_costs(self, *, source_key: str) -> dict[str, Any]:
+    def off_process_costs(self) -> dict[str, Any]:
         self._raise()
 
-    def off_process_costs(self) -> dict[str, Any]:
+    def source_transactions(
+        self,
+        *,
+        source_keys: tuple[str, ...] = (),
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
         self._raise()

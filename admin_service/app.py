@@ -744,6 +744,25 @@ async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_
         "last_seen_at": now.isoformat(),
     }
     async with httpx.AsyncClient(timeout=15.0) as cli:
+        existing = await cli.get(
+            f"{REST}/{SESSIONS_TABLE}",
+            headers=_rest_headers(),
+            params={
+                "select": "session_id,revoked_at",
+                "session_id": f"eq.{body.session_id}",
+                "user_id": f"eq.{caller['user_id']}",
+            },
+        )
+        if existing.status_code == 200:
+            rows = existing.json()
+            if rows and rows[0].get("revoked_at"):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "code": "session_revoked",
+                        "message": "session was revoked by an administrator",
+                    },
+                )
         up = await cli.post(
             f"{REST}/{SESSIONS_TABLE}",
             headers=_rest_headers(prefer="resolution=merge-duplicates,return=minimal"),
@@ -814,12 +833,21 @@ async def list_sessions(_: dict = Depends(require_admin)) -> dict:
 
 
 @app.post("/sessions/{session_id}/force-offline")
-async def force_offline(session_id: str, _: dict = Depends(require_sensitive_admin)) -> dict:
-    """ADMIN — drop a session row (force it offline)."""
+async def force_offline(session_id: str, admin: dict = Depends(require_sensitive_admin)) -> dict:
+    """ADMIN — revoke a session so it cannot keep using business APIs."""
+    now = _utcnow().isoformat()
     async with httpx.AsyncClient(timeout=10.0) as cli:
-        await cli.delete(
+        rsp = await cli.patch(
             f"{REST}/{SESSIONS_TABLE}",
             headers=_rest_headers(),
             params={"session_id": f"eq.{session_id}"},
+            json={
+                "revoked_at": now,
+                "revoked_by": admin.get("user_id") or admin.get("username") or "admin",
+                "revoked_reason": "admin_force_offline",
+                "last_seen_at": now,
+            },
         )
+        if rsp.status_code not in (200, 204):
+            raise HTTPException(rsp.status_code, f"revoke session failed: {rsp.text}")
     return {"ok": True}

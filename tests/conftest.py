@@ -18,6 +18,7 @@ keep them green.
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 # Must be set before the first QApplication is instantiated anywhere.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -25,7 +26,28 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from openpyxl import Workbook
 
+from costflow.db import FlowTransactionDAO
 from costflow.schema import COLUMN_HEADERS, COLUMN_KEYS
+
+
+def _replace_source_test_seed(
+    self: FlowTransactionDAO, source_key: str, rows: list[dict[str, object]]
+) -> None:
+    """Test-only seed helper; production imports must use business_api."""
+
+    placeholders = ",".join("?" for _ in self.COLUMNS)
+    columns_sql = ",".join(self.COLUMNS)
+    sql = f"INSERT INTO flow_transactions({columns_sql}) VALUES({placeholders})"
+    all_values = [
+        [self._coerce_value(name, row.get(name)) for name in self.COLUMNS] for row in rows
+    ]
+    with self.db.transaction() as conn:
+        conn.execute("DELETE FROM flow_transactions WHERE source_key=?", (source_key,))
+        if all_values:
+            conn.executemany(sql, all_values)
+
+
+setattr(FlowTransactionDAO, "replace_source", _replace_source_test_seed)
 
 # Synthetic rows keyed by costflow column key. Each dict only needs to set the
 # columns that matter for the tests; unset columns default to "". The data
@@ -94,6 +116,83 @@ _SAMPLE_ROWS = [
 ]
 
 SAMPLE_PROJECTS = ["100 Main St", "200 Oak Ave", "300 Pine Rd"]
+
+
+def build_sample_source_bundle(path: str = "cloud://test/source_rows"):
+    """Return an in-memory source snapshot for UI tests.
+
+    Production Phase 9 imports must upload raw files to business_api /imports/files;
+    this helper intentionally avoids the retired local workbook loader.
+    """
+
+    from costflow.cost_code import CostCodeEntry, CostCodeIndex
+    from costflow.project_map import Project, ProjectIndex, Vendor, VendorIndex
+    from costflow.schema import DESC_TO_SW_COPIES, Record, build_record_key
+
+    records = []
+    for idx, row in enumerate(_SAMPLE_ROWS, start=1):
+        raw = {key: str(row.get(key, "")) for key in COLUMN_KEYS}
+        effective = dict(raw)
+        for src, dst in DESC_TO_SW_COPIES:
+            if not effective.get(dst):
+                effective[dst] = effective.get(src, "")
+        records.append(
+            Record(
+                record_id=idx,
+                excel_row=idx + 1,
+                raw=raw,
+                effective=effective,
+                record_key=build_record_key(raw),
+            )
+        )
+    projects = ProjectIndex(
+        [
+            Project(
+                project_id=f"P-{idx:03d}",
+                project_number=f"P-{idx:03d}",
+                name=name,
+            )
+            for idx, name in enumerate(SAMPLE_PROJECTS, start=1)
+        ]
+    )
+    vendor_names = sorted({str(row.get("payee") or "").strip() for row in _SAMPLE_ROWS if row.get("payee")})
+    vendors = VendorIndex(
+        [
+            Vendor(
+                vendor_id=f"V-{idx:03d}",
+                vendor_number=f"V-{idx:03d}",
+                name=name,
+            )
+            for idx, name in enumerate(vendor_names, start=1)
+        ]
+    )
+    cost_codes = CostCodeIndex(
+        [
+            CostCodeEntry(
+                code="04-02-0010",
+                description="Concrete pour",
+                desc_zh="",
+                scope_en="Concrete pour",
+                scope_zh="",
+                level=3,
+                sort_index=1,
+            )
+        ]
+    )
+    return SimpleNamespace(
+        path=path,
+        records=records,
+        cost_codes=cost_codes,
+        projects=projects,
+        vendors=vendors,
+        warnings=[],
+        split_engine=None,
+    )
+
+
+@pytest.fixture
+def sample_source_bundle(sample_workbook):
+    return build_sample_source_bundle(sample_workbook)
 
 
 @pytest.fixture
@@ -169,20 +268,14 @@ def main_window(qapp, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def loaded_window(main_window, sample_workbook):
-    """A ``MainWindow`` with the synthetic workbook loaded synchronously.
-
-    Bypasses the ``LarkProLoadWorker`` QThread by loading the bundle inline and
-    invoking the ``_on_v2_loaded`` receiver directly. The split cache is
-    disabled so the grid refreshes synchronously instead of via a worker.
-    """
-    from costflow.workers.load_worker import load_workbook_bundle
+def loaded_window(main_window, sample_source_bundle):
+    """A ``MainWindow`` with an in-memory source snapshot loaded synchronously."""
 
     window = main_window
     window.silent_excel_load = True
     window._costflow_split_cache = None  # force synchronous grid refresh
 
-    bundle = load_workbook_bundle(sample_workbook, window.script_dir(), window._costflow_db)
+    bundle = sample_source_bundle
     window._on_v2_loaded(
         bundle.path,
         bundle.records,

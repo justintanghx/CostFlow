@@ -461,31 +461,29 @@ def test_record_by_id_linear_scan_recovers_cache_miss():
     assert EditingMixin._record_by_id(s, 999) is None  # 真不在 → 仍 None(不引入假阳)
 
 
-def test_ai_reload_record_from_db_recovers(qapp, monkeypatch):
-    """Bug1 兜底: 内存 _record_by_id 取不到时, 从 DB 重取该记录(不死在'未找到')。"""
+def test_ai_reload_record_from_cloud_snapshot_recovers(qapp, monkeypatch):
+    """Bug1 recovery now uses the loaded cloud snapshot, not local flow rows."""
     import costflow.loader as loadermod
     from costflow.app.controllers.analysis import AnalysisMixin
 
     class _Rec2:
         record_id = 777
 
-    class _Res:
-        records = [_Rec2()]
+    def fail_local_reload(*_args, **_kwargs):
+        raise AssertionError("AI record recovery must not read local flow_transactions")
 
-    monkeypatch.setattr(loadermod, "load_flow_transactions", lambda db: _Res())
-    monkeypatch.setattr(loadermod, "hydrate_recognition_from_db", lambda db, recs: 0)
+    monkeypatch.setattr(loadermod, "load_flow_transactions", fail_local_reload)
+    monkeypatch.setattr(loadermod, "hydrate_recognition_from_db", fail_local_reload)
 
     class _S:
-        _costflow_db = object()  # 非 None
+        _costflow_records = [_Rec2()]
 
     rec = AnalysisMixin._v2_ai_cost_reload_record_from_db(_S(), 777)
     assert rec is not None and rec.record_id == 777
-    # 命中不到 → None(走原「未找到」提示)。
     assert AnalysisMixin._v2_ai_cost_reload_record_from_db(_S(), 999) is None
 
-    # db 缺失 → None, 不抛。
     class _S2:
-        _costflow_db = None
+        _costflow_records = []
 
     assert AnalysisMixin._v2_ai_cost_reload_record_from_db(_S2(), 777) is None
 

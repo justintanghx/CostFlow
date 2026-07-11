@@ -17,7 +17,6 @@ declare
     'business_diagnostics',
     'business_report_snapshots',
     'data_source_meta',
-    'external_cost_snapshots',
     'source_import_batches',
     'source_transactions'
   ];

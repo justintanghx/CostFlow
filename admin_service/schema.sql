@@ -37,11 +37,23 @@ create table if not exists public.cloud_sessions (
     machine_id   text default '',
     app_version  text default '',
     login_at     timestamptz not null default now(),
-    last_seen_at timestamptz not null default now()
+    last_seen_at timestamptz not null default now(),
+    revoked_at   timestamptz,
+    revoked_by   text default '',
+    revoked_reason text default ''
 );
+
+alter table public.cloud_sessions
+    add column if not exists revoked_at timestamptz;
+alter table public.cloud_sessions
+    add column if not exists revoked_by text default '';
+alter table public.cloud_sessions
+    add column if not exists revoked_reason text default '';
 
 create index if not exists idx_cloud_sessions_seen
     on public.cloud_sessions (last_seen_at);
+create index if not exists idx_cloud_sessions_revoked
+    on public.cloud_sessions (session_id, user_id, revoked_at);
 
 alter table public.cloud_sessions enable row level security;
 -- (intentionally no policies — service_role only, via the admin helper)

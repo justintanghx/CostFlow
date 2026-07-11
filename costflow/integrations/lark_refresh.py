@@ -210,7 +210,7 @@ class LarkDataRefreshWorker(QThread):
                     self.require_login_signal.emit()
                     self.downloaded_paths = self.export_lark_data_with_browser(p, headless=False)
 
-            target_path = "SQLite:flow_transactions"
+            target_path = "business_api:source_transactions"
             self.emit_stage_progress("正在整理分析数据", 60)
             construction_path = self.downloaded_paths[0] if self.downloaded_paths else ""
             payment_path = self.downloaded_paths[1] if len(self.downloaded_paths) > 1 else ""
@@ -314,7 +314,7 @@ class SingleLarkSourceRefreshWorker(LarkDataRefreshWorker):
             )
             if not report.ok:
                 raise RuntimeError("; ".join(report.errors))
-            self.emit_progress(f"{self.page_label} 已写入 SQLite：{report.rows_imported} 行。")
+            self.emit_progress(f"{self.page_label} 已上传云端导入：{report.rows_imported} 行。")
             self.emit_stage_progress("等待自动刷新展示", 95)
             self.succeeded.emit(self.source_key, target_path, downloaded_path)
         except Exception as e:

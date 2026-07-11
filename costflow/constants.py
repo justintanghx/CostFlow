@@ -23,7 +23,6 @@ SOURCE_LABELS = {
     SOURCE_PAYMENT_LARK: "Payment Lark",
     SOURCE_RAMP: "Ramp",
     SOURCE_PROJECT: "Project",
-    "scope.dynamic_cost": "线上动态成本",
 }
 
 # 识别「无法对应主数据」与「空」两类合成桶标签 (项目/供应商筛选 + 识别列显示)。

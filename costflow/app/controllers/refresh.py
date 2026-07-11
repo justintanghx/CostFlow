@@ -191,7 +191,7 @@ class RefreshMixin:
         box = QMessageBox(self)
         box.setWindowTitle("更新 Lark/Ramp 数据源")
         box.setText("请选择要更新的数据源：")
-        box.setInformativeText("更新完成后会写入 SQLite 并自动刷新展示。")
+        box.setInformativeText("Source files will be uploaded to cloud and the display will refresh.")
         btn_lark = box.addButton("只更新 Lark", QMessageBox.ButtonRole.AcceptRole)
         btn_ramp = box.addButton("只更新 Ramp", QMessageBox.ButtonRole.AcceptRole)
         btn_both = box.addButton("都更新", QMessageBox.ButtonRole.AcceptRole)
@@ -207,11 +207,12 @@ class RefreshMixin:
             self.start_lark_data_refresh(update_lark=True, update_ramp=True)
 
     def _import_source_artifact_manual(self, source_key: str) -> bool:
-        """手动导入本地 Excel/CSV 到指定数据源(在线下载失败时的替代入口, owner 2026-06-07)。
+        """Upload a user-selected source file to business_api for cloud import.
 
-        走与在线下载**完全相同**的处理流程(`ingest_source_artifact` → transform + 入库 +
-        失效拆分缓存 + 写源元数据), 仅跳过浏览器自动化。成功返回 True; 真正的展示刷新由
-        ``ask_manual_data_refresh`` / ``ask_initial_lark_refresh`` 在弹窗关闭后统一触发。
+        Browser automation may still acquire Speed Lark / Payment Lark / Ramp
+        files locally, but the authoritative parse/write boundary is cloud-side
+        POST /imports/files. The desktop must not locally transform and
+        persist source rows as production authority.
         """
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
@@ -299,6 +300,17 @@ class RefreshMixin:
         if db is None:
             return set()
         try:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            if business_api_read_models_enabled(db):
+                return {
+                    str(getattr(record, "record_key", "") or "")
+                    for record in getattr(self, "_costflow_records", [])
+                    if str(getattr(record, "record_key", "") or "").strip()
+                }
+        except Exception:
+            pass
+        try:
             return {
                 str(r["record_key"])
                 for r in db.fetchall("SELECT record_key FROM flow_transactions")
@@ -312,6 +324,22 @@ class RefreshMixin:
         keys = list(keys or [])[:800]
         if db is None or not keys:
             return []
+        try:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            if business_api_read_models_enabled(db):
+                selected = set(str(key or "").strip() for key in keys if str(key or "").strip())
+                out: list = []
+                for record in getattr(self, "_costflow_records", []):
+                    record_key = str(getattr(record, "record_key", "") or "").strip()
+                    if record_key not in selected:
+                        continue
+                    value = str(getattr(record, "desc_project_addr", "") or "").strip()
+                    if value and value not in out:
+                        out.append(value)
+                return out
+        except Exception:
+            pass
         out: list = []
         try:
             ph = ",".join("?" for _ in keys)
@@ -479,10 +507,7 @@ class RefreshMixin:
         return None
 
     def set_refresh_ui(self, refreshing, text=None, show_lark=None, show_ramp=None):
-        self.btn_auto_excel.setEnabled(not refreshing)
         self.btn_refresh_lark_data.setEnabled(not refreshing)
-        self.btn_select_excel.setEnabled(not refreshing)
-        self.btn_excel_help.setEnabled(not refreshing)
         self.btn_start.setEnabled(False if refreshing else self.btn_start.isEnabled())
         self.btn_retry_failed.setEnabled(False if refreshing else self.btn_retry_failed.isEnabled())
         self.lark_refresh_progress.setVisible(refreshing if show_lark is None else bool(show_lark))
@@ -497,10 +522,7 @@ class RefreshMixin:
             self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
 
     def restore_after_refresh(self):
-        self.btn_auto_excel.setEnabled(True)
         self.btn_refresh_lark_data.setEnabled(True)
-        self.btn_select_excel.setEnabled(True)
-        self.btn_excel_help.setEnabled(True)
         self.check_ready()
         self.btn_retry_failed.setEnabled(len(self.failed_task_list) > 0)
 
@@ -650,11 +672,7 @@ class RefreshMixin:
         if self.excel_worker and self.excel_worker.isRunning():
             self.schedule_refresh_reload()
             return
-        worker = getattr(self, "_costflow_load_worker", None)
-        if worker is not None and worker.isRunning():
-            self.schedule_refresh_reload()
-            return
-        self.lbl_excel_status.setText("数据源已更新，正在从 SQLite 自动刷新当前展示")
+        self.lbl_excel_status.setText("Source data uploaded to cloud; refreshing display")
         self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
         self.load_default_excel(startup=True, allow_during_refresh=True)
 

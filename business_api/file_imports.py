@@ -1,0 +1,1062 @@
+"""Server-side file import helpers for CostFlow business_api.
+
+The desktop is only allowed to upload files. Parsing, validation, table writes,
+audit rows and compute-job enqueueing live on the cloud side.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, BinaryIO
+
+from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
+
+from .models import ImpactRule, QueuedJob, UserContext
+
+MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
+ORG_ID = "local"
+
+SOURCE_IMPORT_TYPES = {
+    "source_speed_lark": SOURCE_SPEED_LARK,
+    "source_payment_lark": SOURCE_PAYMENT_LARK,
+    "source_ramp": SOURCE_RAMP,
+}
+
+BUSINESS_IMPORT_ENTITY_TYPES = {
+    "contract_ledger": "contract_ledger",
+    "cost_code_dict": "cost_code_dict",
+    "off_process_cost": "off_process_cost",
+    "project_area": "project_profile",
+    "project_budget": "project_budget_version",
+    "project_master": "project_master",
+    "vendor_master": "vendor_master",
+    "worker_roster": "worker_master",
+}
+
+
+@dataclass(frozen=True)
+class ParsedImportFile:
+    import_type: str
+    entity_type: str
+    source_kind: str = ""
+    source_key: str = ""
+    source_detail: str = ""
+    source_columns: list[str] = field(default_factory=list)
+    matched_columns: dict[str, str] = field(default_factory=dict)
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    rows_skipped: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+
+def parse_import_file(
+    *,
+    import_type: str,
+    filename: str,
+    stream: BinaryIO,
+    max_bytes: int = MAX_IMPORT_FILE_BYTES,
+) -> ParsedImportFile:
+    clean_type = str(import_type or "").strip()
+    safe_name = os.path.basename(str(filename or "upload.bin").strip()) or "upload.bin"
+    suffix = os.path.splitext(safe_name)[1]
+    with tempfile.TemporaryDirectory(prefix="costflow_import_") as tmp_dir:
+        upload_path = os.path.join(tmp_dir, f"upload{suffix}")
+        _write_upload(stream, upload_path, max_bytes=max_bytes)
+        if clean_type in SOURCE_IMPORT_TYPES:
+            return _parse_source_import(clean_type, safe_name, upload_path)
+        if clean_type not in BUSINESS_IMPORT_ENTITY_TYPES:
+            raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
+        return _parse_business_import(clean_type, safe_name, upload_path)
+
+
+def _write_upload(stream: BinaryIO, upload_path: str, *, max_bytes: int) -> None:
+    total = 0
+    with open(upload_path, "wb") as target:
+        while True:
+            chunk = stream.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("uploaded import file exceeds 50 MB")
+            target.write(chunk)
+
+
+def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> ParsedImportFile:
+    source_key = SOURCE_IMPORT_TYPES[import_type]
+    from costflow.integrations.source_ingestion import (
+        find_suspicious_amounts,
+        transform_artifact_to_flow_rows,
+    )
+
+    rows = [dict(row) for row in transform_artifact_to_flow_rows(source_key, upload_path)]
+    warnings = []
+    suspicious = find_suspicious_amounts(rows)
+    if suspicious:
+        warnings.append(f"suspicious_amounts={len(suspicious)}")
+    return ParsedImportFile(
+        import_type=import_type,
+        entity_type="source_rows",
+        source_kind="source_rows",
+        source_key=source_key,
+        source_detail=safe_name,
+        rows=rows,
+        warnings=warnings,
+    )
+
+
+def _parse_business_import(import_type: str, safe_name: str, upload_path: str) -> ParsedImportFile:
+    if import_type == "cost_code_dict":
+        return _parsed(import_type, safe_name, _parse_cost_code_dict(upload_path))
+    sheets = _workbook_values(upload_path)
+    if import_type == "project_master":
+        return _parsed(import_type, safe_name, _parse_table_rows(sheets, PROJECT_MASTER_ALIASES))
+    if import_type == "vendor_master":
+        return _parsed(import_type, safe_name, _parse_table_rows(sheets, VENDOR_MASTER_ALIASES))
+    if import_type == "off_process_cost":
+        return _parsed(import_type, safe_name, _parse_table_rows(sheets, OFF_PROCESS_ALIASES))
+    if import_type == "worker_roster":
+        return _parsed(import_type, safe_name, _parse_worker_roster(sheets))
+    if import_type == "project_area":
+        return _parsed(import_type, safe_name, _parse_project_area(sheets))
+    if import_type == "contract_ledger":
+        return _parsed(import_type, safe_name, _parse_contract_ledger(sheets))
+    if import_type == "project_budget":
+        return _parsed(import_type, safe_name, _parse_project_budget(upload_path, safe_name))
+    raise ValueError(f"unsupported import_type for server-side file import: {import_type}")
+
+
+def _parsed(import_type: str, safe_name: str, rows: list[dict[str, Any]]) -> ParsedImportFile:
+    if not rows:
+        raise ValueError(f"{import_type} import parsed 0 rows")
+    return ParsedImportFile(
+        import_type=import_type,
+        entity_type=BUSINESS_IMPORT_ENTITY_TYPES[import_type],
+        source_detail=safe_name,
+        rows=rows,
+    )
+
+
+def _workbook_values(path: str) -> list[tuple[str, list[list[Any]]]]:
+    from costflow.services.excel_safe_read import safe_load_workbook
+
+    wb = safe_load_workbook(path, data_only=True)
+    sheets: list[tuple[str, list[list[Any]]]] = []
+    for sheet_name in wb.sheetnames:
+        ws = wb[sheet_name]
+        values = [[cell.value for cell in row] for row in ws.iter_rows()]
+        if any(any(str(cell or "").strip() for cell in row) for row in values):
+            sheets.append((sheet_name, values))
+    if not sheets:
+        raise ValueError("uploaded workbook has no data rows")
+    return sheets
+
+
+def _norm(value: Any) -> str:
+    return re.sub(r"\s+", "", str(value or "").strip().casefold())
+
+
+def _text(value: Any) -> str:
+    return str(value if value is not None else "").strip()
+
+
+def _number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).replace(",", "").replace("$", "").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _normalized_id(value: Any, *, prefix: str = "") -> str:
+    text = _text(value)
+    if not text:
+        return ""
+    try:
+        from costflow.db import _normalize_master_name
+
+        out = _normalize_master_name(text)
+    except Exception:
+        out = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
+    return f"{prefix}{out}" if prefix and out and not out.startswith(prefix) else out
+
+
+def _find_header(values: list[list[Any]], aliases: dict[str, tuple[str, ...]]) -> tuple[int, dict[str, int]]:
+    best_idx = -1
+    best_map: dict[str, int] = {}
+    normalized_aliases = {
+        field: tuple(_norm(alias) for alias in field_aliases)
+        for field, field_aliases in aliases.items()
+    }
+    for idx, row in enumerate(values[:20]):
+        mapping: dict[str, int] = {}
+        cells = [_norm(cell) for cell in row]
+        for field, field_aliases in normalized_aliases.items():
+            for col, cell in enumerate(cells):
+                if not cell:
+                    continue
+                if any(alias and (cell == alias or alias in cell) for alias in field_aliases):
+                    mapping[field] = col
+                    break
+        if len(mapping) > len(best_map):
+            best_idx = idx
+            best_map = mapping
+    return best_idx, best_map
+
+
+def _parse_table_rows(
+    sheets: list[tuple[str, list[list[Any]]]],
+    aliases: dict[str, tuple[str, ...]],
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for sheet_name, values in sheets:
+        header_idx, mapping = _find_header(values, aliases)
+        if header_idx < 0 or not mapping:
+            continue
+        for row_no, row in enumerate(values[header_idx + 1 :], start=header_idx + 2):
+            item: dict[str, Any] = {"source_sheet": sheet_name, "source_row": row_no}
+            for field, col in mapping.items():
+                item[field] = row[col] if 0 <= col < len(row) else ""
+            if any(_text(v) for k, v in item.items() if k not in {"source_sheet", "source_row"}):
+                out.append(item)
+    return out
+
+
+PROJECT_MASTER_ALIASES = {
+    "project_id": ("project id", "project_id", "项目编号", "项目id"),
+    "project_number": ("project number", "project_number", "项目编号", "编号"),
+    "project_name": ("project name", "project", "项目名称", "项目"),
+}
+
+VENDOR_MASTER_ALIASES = {
+    "vendor_id": ("vendor id", "vendor_id", "供应商编号", "供应商id"),
+    "vendor_number": ("vendor number", "vendor_number", "供应商编号", "编号"),
+    "vendor_name": ("vendor name", "supplier", "supplier name", "供应商名称", "供应商"),
+    "scope_of_work": ("scope of work", "承包范围", "供应范围"),
+}
+
+OFF_PROCESS_ALIASES = {
+    "project_id": ("project id", "project_id", "项目编号"),
+    "project_name": ("project name", "project", "项目名称", "项目"),
+    "cost_code": ("cost code", "cost_code", "科目", "科目代码"),
+    "amount": ("amount", "金额", "成本金额"),
+    "cost_item": ("item", "cost item", "费用项"),
+    "cost_desc": ("description", "desc", "说明", "描述"),
+    "vendor_id": ("vendor id", "vendor_id", "供应商编号"),
+    "payee": ("payee", "vendor", "supplier", "收款方", "供应商"),
+    "pay_date": ("date", "pay date", "付款日期", "日期"),
+    "include_in_dynamic": ("include", "include in dynamic", "计入动态成本", "是否计入"),
+}
+
+
+def _parse_cost_code_dict(path: str) -> list[dict[str, Any]]:
+    from costflow.cost_code import load_cost_codes
+
+    index = load_cost_codes(path)
+    return [
+        {
+            "code": entry.code,
+            "description": entry.description,
+            "desc_zh": entry.desc_zh,
+            "scope_en": entry.scope_en,
+            "scope_zh": entry.scope_zh,
+            "level": entry.level,
+            "sort_index": entry.sort_index,
+        }
+        for entry in index.ordered
+        if entry.code
+    ]
+
+
+def _parse_worker_roster(sheets: list[tuple[str, list[list[Any]]]]) -> list[dict[str, Any]]:
+    from costflow.services.worker_roster_import import parse_worker_rows
+
+    out: list[dict[str, Any]] = []
+    for sheet_name, values in sheets:
+        for row in parse_worker_rows(values):
+            out.append(
+                {
+                    "source_sheet": sheet_name,
+                    "worker_name": row.worker_name,
+                    "labor_trade": row.labor_trade,
+                    "scope_cost_code": row.scope_cost_code,
+                    "day_rate": row.day_rate,
+                    "hour_rate": row.hour_rate,
+                }
+            )
+    return out
+
+
+def _parse_project_area(sheets: list[tuple[str, list[list[Any]]]]) -> list[dict[str, Any]]:
+    from costflow.services.project_area_import import detect_area_columns, parse_area_rows
+
+    out: list[dict[str, Any]] = []
+    for sheet_name, values in sheets:
+        best_idx = -1
+        best_cols: dict[str, int] = {}
+        for idx, row in enumerate(values[:20]):
+            cols = detect_area_columns(row)
+            if len(cols) > len(best_cols):
+                best_idx = idx
+                best_cols = cols
+        if not {"name", "value", "project"}.issubset(best_cols):
+            continue
+        parsed = parse_area_rows(values[best_idx + 1 :], best_cols["name"], best_cols["value"], best_cols["project"])
+        for project_name, fields in parsed.items():
+            out.append({"source_sheet": sheet_name, "project_name": project_name, **fields})
+    return out
+
+
+def _parse_contract_ledger(sheets: list[tuple[str, list[list[Any]]]]) -> list[dict[str, Any]]:
+    from costflow.services.contract_ledger_import import (
+        detect_contract_columns,
+        detect_header_row,
+        detect_parent_items_columns,
+        parse_contract_rows,
+        resolve_amount,
+        resolve_award_category,
+        resolve_vendor,
+    )
+
+    out: list[dict[str, Any]] = []
+    for sheet_name, values in sheets:
+        header_idx = detect_header_row(values)
+        colmap = detect_contract_columns(values[header_idx] if values else [])
+        if not {"scope", "vendor"}.intersection(colmap):
+            continue
+        parent_cols = detect_parent_items_columns(values[header_idx])
+        rows = parse_contract_rows(values, header_idx, colmap, parent_cols)
+        fmt = "apex_home" if {"awarded_flag", "awarded_bidder"}.issubset(colmap) else "al_homes"
+        for row in rows:
+            category = resolve_award_category(row, fmt)
+            if category == "lost":
+                continue
+            out.append(
+                {
+                    "source_sheet": sheet_name,
+                    "project_name": row.get("project") or "",
+                    "contract_name": row.get("scope") or "",
+                    "vendor_name": resolve_vendor(row),
+                    "contract_amount": resolve_amount(row),
+                    "signed_date": row.get("signed_date") or "",
+                    "contracting_method": row.get("method") or "",
+                    "award_status": category,
+                    "preview_url": row.get("preview_link") or "",
+                    "download_url": row.get("download_link") or "",
+                    "remark": row.get("remark") or "",
+                    "raw": row,
+                }
+            )
+    return out
+
+
+def _parse_project_budget(path: str, safe_name: str) -> list[dict[str, Any]]:
+    import pandas as pd
+
+    from costflow.services.project_budget_import import detect_budget_header
+    from costflow.services.project_budget_workbook import read_styled_sheets
+
+    sheets, errors = read_styled_sheets(path, with_styles=True)
+    if errors:
+        raise ValueError("; ".join(errors))
+    out: list[dict[str, Any]] = []
+    file_stem = os.path.splitext(safe_name)[0]
+    for sheet_name, grid in sheets:
+        values = grid.get("values") or []
+        if not values:
+            continue
+        frame = pd.DataFrame(values)
+        header_row, matches = detect_budget_header(frame)
+        if "cost_code" not in matches:
+            continue
+        header_idx = max(0, int(header_row or 1) - 1)
+        out.append(
+            {
+                "file_name": safe_name,
+                "sheet_name": sheet_name,
+                "project_hint": sheet_name if str(sheet_name).strip() else file_stem,
+                "grid": grid,
+                "header_row_number": int(header_row or 1),
+                "original_columns": list(values[header_idx]) if header_idx < len(values) else [],
+                "column_label_map": {str(match.source_index): field for field, match in matches.items()},
+            }
+        )
+    return out
+
+
+async def apply_business_file_import(
+    repository: Any,
+    parsed: ParsedImportFile,
+    *,
+    user: UserContext,
+    impact: ImpactRule,
+    operation_id: str,
+    diagnostics_id: str,
+) -> dict[str, Any]:
+    dsn = str(getattr(repository, "_dsn", "") or "").strip()
+    if not dsn:
+        return _memory_file_import_response(parsed, impact, operation_id, diagnostics_id)
+
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb
+
+    entity_key = f"file_import:{parsed.import_type}"
+    audit_id = uuid.uuid4().hex
+    conn = await AsyncConnection.connect(dsn, row_factory=dict_row)
+    async with conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                insert into business_revisions(entity_key, revision)
+                values (%s, 0)
+                on conflict(entity_key) do nothing
+                """,
+                (entity_key,),
+            )
+            await cur.execute(
+                """
+                select revision from business_revisions
+                where entity_key = %s
+                for update
+                """,
+                (entity_key,),
+            )
+            row = await cur.fetchone()
+            revision = int(row["revision"]) + 1 if row else 1
+            rows_imported = await _apply_rows(cur, parsed, user=user)
+            await cur.execute(
+                """
+                update business_revisions
+                set revision = %s, updated_at = now()
+                where entity_key = %s
+                """,
+                (revision, entity_key),
+            )
+            payload = {
+                "import_type": parsed.import_type,
+                "source_detail": parsed.source_detail,
+                "rows_imported": rows_imported,
+                "rows_skipped": parsed.rows_skipped,
+                "warnings": parsed.warnings,
+            }
+            await cur.execute(
+                """
+                insert into business_mutations(
+                    audit_id, operation_id, diagnostics_id, user_id, entity_key,
+                    client_mutation_id, actor_session_id, idempotency_key, operation,
+                    entity_type, entity_id, base_revision, revision, guard_revisions,
+                    payload, impact
+                )
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    audit_id,
+                    operation_id,
+                    diagnostics_id,
+                    user.user_id,
+                    entity_key,
+                    f"{parsed.import_type}-{uuid.uuid4().hex}",
+                    "",
+                    f"{parsed.import_type}-{uuid.uuid4().hex}",
+                    "import",
+                    parsed.entity_type,
+                    parsed.import_type,
+                    0,
+                    revision,
+                    Jsonb({}),
+                    Jsonb(payload),
+                    Jsonb(impact.model_dump()),
+                ),
+            )
+            queued_jobs = await _queue_jobs(
+                cur,
+                impact,
+                audit_id=audit_id,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+                source_detail=parsed.source_detail,
+                rows_imported=rows_imported,
+                rows_skipped=parsed.rows_skipped,
+            )
+    return {
+        "ok": True,
+        "import_type": parsed.import_type,
+        "entity_type": parsed.entity_type,
+        "revision": revision,
+        "rows_imported": rows_imported,
+        "rows_skipped": parsed.rows_skipped,
+        "operation_id": operation_id,
+        "diagnostics_id": diagnostics_id,
+        "impacted": impact.model_dump(),
+        "queued_jobs": [job.model_dump() for job in queued_jobs],
+        "warnings": parsed.warnings,
+    }
+
+
+def _memory_file_import_response(
+    parsed: ParsedImportFile,
+    impact: ImpactRule,
+    operation_id: str,
+    diagnostics_id: str,
+) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "import_type": parsed.import_type,
+        "entity_type": parsed.entity_type,
+        "revision": 1,
+        "rows_imported": len(parsed.rows),
+        "rows_skipped": parsed.rows_skipped,
+        "operation_id": operation_id,
+        "diagnostics_id": diagnostics_id,
+        "impacted": impact.model_dump(),
+        "queued_jobs": [],
+        "warnings": ["in_memory_repository_did_not_write_business_tables"],
+    }
+
+
+async def _queue_jobs(
+    cur: Any,
+    impact: ImpactRule,
+    *,
+    audit_id: str,
+    operation_id: str,
+    diagnostics_id: str,
+    source_detail: str,
+    rows_imported: int,
+    rows_skipped: int,
+) -> list[QueuedJob]:
+    from psycopg.types.json import Jsonb
+
+    queued: list[QueuedJob] = []
+    for job_type in impact.compute_jobs:
+        job = QueuedJob(
+            job_id=uuid.uuid4().hex,
+            job_type=job_type,
+            cache_scopes=list(impact.cache_scopes),
+            project_ids=[],
+        )
+        queued.append(job)
+        await cur.execute(
+            """
+            insert into business_compute_jobs(
+                job_id, audit_id, operation_id, diagnostics_id, job_type,
+                cache_scopes, project_ids, source_key, source_batch_id, source_detail,
+                rows_imported, rows_skipped, status
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                job.job_id,
+                audit_id,
+                operation_id,
+                diagnostics_id,
+                job.job_type,
+                Jsonb(job.cache_scopes),
+                Jsonb(job.project_ids),
+                "",
+                "",
+                source_detail,
+                rows_imported,
+                rows_skipped,
+                job.status,
+            ),
+        )
+    return queued
+
+
+async def _apply_rows(cur: Any, parsed: ParsedImportFile, *, user: UserContext) -> int:
+    if parsed.import_type == "project_master":
+        return await _apply_project_master(cur, parsed.rows)
+    if parsed.import_type == "vendor_master":
+        return await _apply_vendor_master(cur, parsed.rows)
+    if parsed.import_type == "cost_code_dict":
+        return await _apply_cost_code_dict(cur, parsed.rows)
+    if parsed.import_type == "project_area":
+        return await _apply_project_area(cur, parsed.rows)
+    if parsed.import_type == "worker_roster":
+        return await _apply_worker_roster(cur, parsed.rows)
+    if parsed.import_type == "off_process_cost":
+        return await _apply_off_process_cost(cur, parsed.rows)
+    if parsed.import_type == "contract_ledger":
+        return await _apply_contract_ledger(cur, parsed.rows)
+    if parsed.import_type == "project_budget":
+        return await _apply_project_budget(cur, parsed.rows, user=user)
+    raise ValueError(f"unsupported business file import apply: {parsed.import_type}")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+async def _resolve_project_id(cur: Any, value: Any) -> str:
+    raw = _text(value)
+    if not raw:
+        return ""
+    await cur.execute(
+        """
+        select project_id from cloud_project_master
+        where org_id = %s and coalesce(is_deleted, 0) = 0
+          and (project_id = %s or project_number = %s or project_name = %s)
+        limit 1
+        """,
+        (ORG_ID, raw, raw, raw),
+    )
+    row = await cur.fetchone()
+    return str(row["project_id"] or "") if row else _normalized_id(raw)
+
+
+async def _resolve_vendor_id(cur: Any, value: Any) -> str:
+    raw = _text(value)
+    if not raw:
+        return ""
+    await cur.execute(
+        """
+        select vendor_id from cloud_vendor_master
+        where org_id = %s and coalesce(is_deleted, 0) = 0
+          and (vendor_id = %s or vendor_number = %s or vendor_name = %s)
+        limit 1
+        """,
+        (ORG_ID, raw, raw, raw),
+    )
+    row = await cur.fetchone()
+    return str(row["vendor_id"] or "") if row else _normalized_id(raw)
+
+
+async def _apply_project_master(cur: Any, rows: list[dict[str, Any]]) -> int:
+    count = 0
+    now = _now()
+    for row in rows:
+        name = _text(row.get("project_name") or row.get("project_id"))
+        project_id = _text(row.get("project_id")) or _normalized_id(name)
+        if not project_id or not name:
+            continue
+        number = _text(row.get("project_number") or row.get("project_id") or project_id)
+        await cur.execute(
+            """
+            insert into cloud_project_master(
+                org_id, project_id, project_number, project_name, raw_json,
+                source, created_at, updated_at, revision, is_deleted, deleted_at
+            )
+            values (%s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null)
+            on conflict(org_id, project_id) do update set
+                project_number = excluded.project_number,
+                project_name = excluded.project_name,
+                raw_json = excluded.raw_json,
+                source = excluded.source,
+                updated_at = excluded.updated_at,
+                revision = cloud_project_master.revision + 1,
+                is_deleted = 0,
+                deleted_at = null
+            """,
+            (ORG_ID, project_id, number, name, _json(row), now, now),
+        )
+        count += 1
+    return count
+
+
+async def _apply_vendor_master(cur: Any, rows: list[dict[str, Any]]) -> int:
+    count = 0
+    now = _now()
+    for row in rows:
+        name = _text(row.get("vendor_name") or row.get("vendor_id"))
+        vendor_id = _text(row.get("vendor_id")) or _normalized_id(name)
+        if not vendor_id or not name:
+            continue
+        number = _text(row.get("vendor_number") or row.get("vendor_id") or vendor_id)
+        await cur.execute(
+            """
+            insert into cloud_vendor_master(
+                org_id, vendor_id, vendor_number, vendor_name, normalized_vendor_name,
+                scope_of_work, raw_json, source, created_at, updated_at, revision, is_deleted, deleted_at
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null)
+            on conflict(org_id, vendor_id) do update set
+                vendor_number = excluded.vendor_number,
+                vendor_name = excluded.vendor_name,
+                normalized_vendor_name = excluded.normalized_vendor_name,
+                scope_of_work = coalesce(nullif(excluded.scope_of_work, ''), cloud_vendor_master.scope_of_work),
+                raw_json = excluded.raw_json,
+                source = excluded.source,
+                updated_at = excluded.updated_at,
+                revision = cloud_vendor_master.revision + 1,
+                is_deleted = 0,
+                deleted_at = null
+            """,
+            (
+                ORG_ID,
+                vendor_id,
+                number,
+                name,
+                _normalized_id(name),
+                _text(row.get("scope_of_work")),
+                _json(row),
+                now,
+                now,
+            ),
+        )
+        count += 1
+    return count
+
+
+async def _apply_cost_code_dict(cur: Any, rows: list[dict[str, Any]]) -> int:
+    count = 0
+    now = _now()
+    for row in rows:
+        code = _text(row.get("code"))
+        if not code:
+            continue
+        await cur.execute(
+            """
+            insert into cloud_cost_code_dict(
+                org_id, code, description, desc_zh, scope_en, scope_zh, level,
+                sort_index, source, created_at, updated_at, revision, is_deleted, deleted_at, raw_json
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, 'file_import', %s, %s, 1, 0, null, %s)
+            on conflict(org_id, code) do update set
+                description = excluded.description,
+                desc_zh = excluded.desc_zh,
+                scope_en = excluded.scope_en,
+                scope_zh = excluded.scope_zh,
+                level = excluded.level,
+                sort_index = excluded.sort_index,
+                source = excluded.source,
+                updated_at = excluded.updated_at,
+                revision = cloud_cost_code_dict.revision + 1,
+                is_deleted = 0,
+                deleted_at = null,
+                raw_json = excluded.raw_json
+            """,
+            (
+                ORG_ID,
+                code,
+                _text(row.get("description")),
+                _text(row.get("desc_zh")),
+                _text(row.get("scope_en")),
+                _text(row.get("scope_zh")),
+                int(row.get("level") or 3),
+                int(row.get("sort_index") or count),
+                now,
+                now,
+                _json(row),
+            ),
+        )
+        count += 1
+    return count
+
+
+async def _apply_project_area(cur: Any, rows: list[dict[str, Any]]) -> int:
+    count = 0
+    now = _now()
+    allowed = {
+        "project_type", "construction_type", "zone", "occupancy_group", "floor_count",
+        "plot_area", "main_living_area", "main_floor_1_area", "main_floor_2_area",
+        "main_floor_3_area", "main_garage_area", "main_porch_area", "adu_living_area",
+    }
+    for row in rows:
+        project_id = await _resolve_project_id(cur, row.get("project_name") or row.get("project_id"))
+        if not project_id:
+            continue
+        fields = {key: row.get(key) for key in allowed if key in row and row.get(key) not in (None, "")}
+        if not fields:
+            continue
+        columns = ["org_id", "project_id", *fields.keys(), "created_at", "updated_at", "revision", "is_deleted", "deleted_at"]
+        values = [ORG_ID, project_id, *fields.values(), now, now, 1, 0, None]
+        update = ", ".join(f"{key}=excluded.{key}" for key in fields)
+        sql = f"""
+            insert into cloud_project_profile({", ".join(columns)})
+            values ({", ".join("%s" for _ in values)})
+            on conflict(org_id, project_id) do update set
+                {update},
+                updated_at = excluded.updated_at,
+                revision = cloud_project_profile.revision + 1,
+                is_deleted = 0,
+                deleted_at = null
+        """
+        await cur.execute(sql, tuple(values))
+        count += 1
+    return count
+
+
+async def _apply_worker_roster(cur: Any, rows: list[dict[str, Any]]) -> int:
+    count = 0
+    now = _now()
+    for row in rows:
+        name = _text(row.get("worker_name"))
+        if not name:
+            continue
+        basis = "|".join([name, _text(row.get("labor_trade")), _text(row.get("scope_cost_code"))])
+        worker_id = "worker-" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
+        await cur.execute(
+            """
+            insert into cloud_worker_master(
+                id, org_id, worker_name, labor_trade, day_rate, hour_rate, scope_cost_code,
+                created_at, updated_at, revision, is_deleted, deleted_at, raw_json
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 1, 0, null, %s)
+            on conflict(id) do update set
+                worker_name = excluded.worker_name,
+                labor_trade = excluded.labor_trade,
+                day_rate = excluded.day_rate,
+                hour_rate = excluded.hour_rate,
+                scope_cost_code = excluded.scope_cost_code,
+                updated_at = excluded.updated_at,
+                revision = cloud_worker_master.revision + 1,
+                is_deleted = 0,
+                deleted_at = null,
+                raw_json = excluded.raw_json
+            """,
+            (
+                worker_id,
+                ORG_ID,
+                name,
+                _text(row.get("labor_trade")),
+                _number(row.get("day_rate")),
+                _number(row.get("hour_rate")),
+                _text(row.get("scope_cost_code")),
+                now,
+                now,
+                _json(row),
+            ),
+        )
+        count += 1
+    return count
+
+
+async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:
+    count = 0
+    now = _now()
+    for row in rows:
+        project_id = await _resolve_project_id(cur, row.get("project_id") or row.get("project_name"))
+        if not project_id:
+            continue
+        payload = _json(row)
+        row_id = "off-" + hashlib.sha1(payload.encode("utf-8")).hexdigest()[:16]
+        await cur.execute(
+            """
+            insert into cloud_off_process_cost(
+                id, org_id, project_name, cost_code, amount, cost_item, cost_desc,
+                vendor_id, payee, pay_date, include_in_dynamic, project_id,
+                created_at, updated_at, revision, is_deleted, deleted_at, raw_json
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, 0, null, %s)
+            on conflict(id) do update set
+                project_name = excluded.project_name,
+                cost_code = excluded.cost_code,
+                amount = excluded.amount,
+                cost_item = excluded.cost_item,
+                cost_desc = excluded.cost_desc,
+                vendor_id = excluded.vendor_id,
+                payee = excluded.payee,
+                pay_date = excluded.pay_date,
+                include_in_dynamic = excluded.include_in_dynamic,
+                project_id = excluded.project_id,
+                updated_at = excluded.updated_at,
+                revision = cloud_off_process_cost.revision + 1,
+                is_deleted = 0,
+                deleted_at = null,
+                raw_json = excluded.raw_json
+            """,
+            (
+                row_id,
+                ORG_ID,
+                _text(row.get("project_name")),
+                _text(row.get("cost_code")),
+                _text(row.get("amount")),
+                _text(row.get("cost_item")),
+                _text(row.get("cost_desc")),
+                _text(row.get("vendor_id")),
+                _text(row.get("payee")),
+                _text(row.get("pay_date")),
+                _text(row.get("include_in_dynamic") or "yes"),
+                project_id,
+                now,
+                now,
+                payload,
+            ),
+        )
+        count += 1
+    return count
+
+
+async def _apply_contract_ledger(cur: Any, rows: list[dict[str, Any]]) -> int:
+    count = 0
+    now = _now()
+    for row in rows:
+        project_id = await _resolve_project_id(cur, row.get("project_name"))
+        vendor_id = await _resolve_vendor_id(cur, row.get("vendor_name"))
+        basis = _json(
+            {
+                "project_id": project_id,
+                "vendor_id": vendor_id,
+                "contract_name": row.get("contract_name"),
+                "amount": row.get("contract_amount"),
+            }
+        )
+        contract_id = "contract-" + hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
+        await cur.execute(
+            """
+            insert into cloud_contract_ledger(
+                id, org_id, contract_name, vendor_id, vendor_name, contract_amount,
+                signed_date, remark, project_id, contracting_method, award_status,
+                preview_url, download_url, created_at, updated_at, revision, is_deleted, deleted_at, raw_json
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, 0, null, %s)
+            on conflict(id) do update set
+                contract_name = excluded.contract_name,
+                vendor_id = excluded.vendor_id,
+                vendor_name = excluded.vendor_name,
+                contract_amount = excluded.contract_amount,
+                signed_date = excluded.signed_date,
+                remark = excluded.remark,
+                project_id = excluded.project_id,
+                contracting_method = excluded.contracting_method,
+                award_status = excluded.award_status,
+                preview_url = excluded.preview_url,
+                download_url = excluded.download_url,
+                updated_at = excluded.updated_at,
+                revision = cloud_contract_ledger.revision + 1,
+                is_deleted = 0,
+                deleted_at = null,
+                raw_json = excluded.raw_json
+            """,
+            (
+                contract_id,
+                ORG_ID,
+                _text(row.get("contract_name")),
+                vendor_id,
+                _text(row.get("vendor_name")),
+                _number(row.get("contract_amount")),
+                _text(row.get("signed_date")),
+                _text(row.get("remark")),
+                project_id,
+                _text(row.get("contracting_method")),
+                _text(row.get("award_status")),
+                _text(row.get("preview_url")),
+                _text(row.get("download_url")),
+                now,
+                now,
+                _json(row),
+            ),
+        )
+        count += 1
+    return count
+
+
+async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: UserContext) -> int:
+    from psycopg.types.json import Jsonb
+
+    from costflow.cost_code import CostCodeEntry, CostCodeIndex
+    from costflow.services.project_budget_workbook import build_version_payload
+
+    await cur.execute(
+        """
+        select code, description, desc_zh, scope_en, scope_zh, level, sort_index
+        from cloud_cost_code_dict
+        where org_id = %s and coalesce(is_deleted, 0) = 0
+        order by sort_index, code
+        """,
+        (ORG_ID,),
+    )
+    entries = [
+        CostCodeEntry(
+            code=_text(row["code"]),
+            description=_text(row["description"]),
+            desc_zh=_text(row["desc_zh"]),
+            scope_en=_text(row["scope_en"]),
+            scope_zh=_text(row["scope_zh"]),
+            level=int(row["level"] or 3),
+            sort_index=int(row["sort_index"] or 0),
+        )
+        for row in await cur.fetchall()
+    ]
+    index = CostCodeIndex(entries)
+    count = 0
+    now = _now()
+    for row in rows:
+        project_id = await _resolve_project_id(cur, row.get("project_hint"))
+        if not project_id:
+            continue
+        version = build_version_payload(
+            row,
+            project_id,
+            _text(row.get("project_hint")),
+            index,
+            imported_by=user.user_id,
+        )
+        version_id = uuid.uuid4().hex
+        version["version_id"] = version_id
+        version["tab_alias"] = _text(row.get("project_hint")) or project_id
+        await cur.execute(
+            """
+            update cloud_project_budget_versions
+            set is_current = 0, updated_at = %s
+            where org_id = %s and project_id = %s and is_current = 1
+            """,
+            (now, ORG_ID, project_id),
+        )
+        await cur.execute(
+            """
+            insert into cloud_project_budget_versions(
+                org_id, project_id, version_id, imported_at, imported_by, budget_amount,
+                source_file_name, source_sheet_name, header_row_number, summary_row_index,
+                summary_row_manual, original_columns_json, snapshot_json, column_label_map_json,
+                recognized_json, is_current, created_at, updated_at, revision, is_deleted, deleted_at, raw_json
+            )
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s, 1, 0, null, %s)
+            """,
+            (
+                ORG_ID,
+                project_id,
+                version_id,
+                now,
+                user.user_id,
+                version.get("budget_amount"),
+                _text(version.get("source_file_name")),
+                _text(version.get("source_sheet_name")),
+                int(version.get("header_row_number") or 1),
+                int(version.get("summary_row_index") if version.get("summary_row_index") is not None else -1),
+                int(bool(version.get("summary_row_manual", 0))),
+                Jsonb(version.get("original_columns") or []),
+                Jsonb(version.get("snapshot") or {}),
+                Jsonb(version.get("column_label_map") or {}),
+                Jsonb(version.get("recognized") or {}),
+                now,
+                now,
+                Jsonb({"source": "file_import"}),
+            ),
+        )
+        await cur.execute(
+            """
+            insert into cloud_project_budget_tabs(
+                org_id, project_id, tab_alias, tab_order, is_deleted, deleted_at,
+                created_at, updated_at, revision
+            )
+            values (%s, %s, %s, 0, 0, null, %s, %s, 1)
+            on conflict(org_id, project_id) do update set
+                tab_alias = excluded.tab_alias,
+                is_deleted = 0,
+                deleted_at = null,
+                updated_at = excluded.updated_at,
+                revision = cloud_project_budget_tabs.revision + 1
+            """,
+            (ORG_ID, project_id, _text(version.get("tab_alias")), now, now),
+        )
+        count += 1
+    return count

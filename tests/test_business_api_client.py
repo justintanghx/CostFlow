@@ -51,6 +51,7 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     assert seen["headers"]["X-CostFlow-Client-Version"] == "2.2.0"
     assert seen["headers"]["X-CostFlow-Operation-Id"]
     assert seen["headers"]["X-CostFlow-Diagnostics-Id"]
+    assert seen["headers"]["X-CostFlow-Actor-Session-Id"]
 
 
 def test_business_api_client_auth_facade_uses_public_login_and_token_logout() -> None:
@@ -216,43 +217,6 @@ def test_business_api_client_builds_query_string_for_cost_summary() -> None:
     assert "cached_only=true" in seen["url"]
 
 
-def test_business_api_client_reads_external_costs_with_source_scope() -> None:
-    seen = {}
-
-    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
-        seen["method"] = method
-        seen["url"] = url
-        return (
-            200,
-            json.dumps(
-                {
-                    "ok": True,
-                    "read_model": "external_costs",
-                    "snapshot_version": "external_costs:abc",
-                    "generated_at": "2026-07-06T00:00:00+00:00",
-                    "scope": {"source_key": "scope.dynamic_cost"},
-                    "payload": {
-                        "source_key": "scope.dynamic_cost",
-                        "source_meta": {"status": "success"},
-                        "rows_by_cost_code": {},
-                    },
-                }
-            ),
-        )
-
-    client = BusinessApiClient(
-        base_url="https://example.test/business-api",
-        token_provider=lambda: "token-1",
-        transport=transport,
-    )
-
-    response = client.read_external_costs(source_key="scope.dynamic_cost")
-
-    assert response["payload"]["source_key"] == "scope.dynamic_cost"
-    assert seen["method"] == "GET"
-    assert seen["url"].endswith("/read-models/external-costs?source_key=scope.dynamic_cost")
-
-
 def test_business_api_client_reads_off_process_costs() -> None:
     seen = {}
 
@@ -293,6 +257,63 @@ def test_business_api_client_reads_off_process_costs() -> None:
     assert response["payload"]["rows"][0]["id"] == "opc-1"
     assert seen["method"] == "GET"
     assert seen["url"].endswith("/read-models/off-process-costs")
+
+
+def test_business_api_client_reads_source_transactions_with_page_scope() -> None:
+    seen = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen["method"] = method
+        seen["url"] = url
+        seen["headers"] = headers
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "source_transactions",
+                    "snapshot_version": "source_transactions:abc",
+                    "generated_at": "2026-07-06T00:00:00+00:00",
+                    "scope": {
+                        "source_keys": ["speed_lark"],
+                        "limit": 100,
+                        "offset": 200,
+                    },
+                    "payload": {
+                        "rows": [
+                            {
+                                "source_key": "speed_lark",
+                                "record_key": "speed-1",
+                                "request_no": "REQ-1",
+                            }
+                        ],
+                        "limit": 100,
+                        "offset": 200,
+                        "has_more": False,
+                        "source_keys": ["speed_lark"],
+                    },
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    response = client.read_source_transactions(
+        source_keys=("speed_lark",),
+        limit=100,
+        offset=200,
+    )
+
+    assert response["payload"]["rows"][0]["record_key"] == "speed-1"
+    assert seen["method"] == "GET"
+    assert seen["url"].endswith(
+        "/read-models/source-transactions?source_keys=speed_lark&limit=100&offset=200"
+    )
+    assert seen["headers"]["X-CostFlow-Actor-Session-Id"]
 
 
 def test_business_api_client_posts_mutations() -> None:
@@ -369,7 +390,7 @@ def test_business_api_client_posts_mutations() -> None:
     validate_body = json.loads((seen[0][3] or b"{}").decode("utf-8"))
     assert validate_body["entity_type"] == "project_master"
     assert "actor_session_id" not in validate_body
-    assert "X-CostFlow-Actor-Session-Id" not in seen[0][2]
+    assert seen[0][2]["X-CostFlow-Actor-Session-Id"]
     assert seen[1][0] == "POST"
     assert seen[1][1].endswith("/mutations")
     commit_body = json.loads((seen[1][3] or b"{}").decode("utf-8"))
@@ -379,7 +400,7 @@ def test_business_api_client_posts_mutations() -> None:
     assert seen[1][2]["X-CostFlow-Actor-Session-Id"] == commit_body["actor_session_id"]
 
 
-def test_business_api_client_posts_source_import_payload() -> None:
+def test_business_api_client_uploads_import_file_with_write_contract(tmp_path) -> None:
     seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
 
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
@@ -390,26 +411,26 @@ def test_business_api_client_posts_source_import_payload() -> None:
                 {
                     "ok": True,
                     "revision": 1,
-                    "source_kind": "external_costs",
-                    "source_key": "scope.dynamic_cost",
+                    "source_kind": "source_rows",
+                    "source_key": "speed_lark",
                     "source_batch_id": "batch-1",
                     "rows_imported": 1,
                     "rows_skipped": 0,
                     "source_meta": {
-                        "source_key": "scope.dynamic_cost",
+                        "source_key": "speed_lark",
                         "updated_at": 123.0,
                         "status": "success",
-                        "detail": "imported 1 external cost rows",
-                        "excel_path": "dynamic.xlsx",
+                        "detail": "imported 1 source rows",
+                        "excel_path": "speed.xlsx",
                     },
                     "operation_id": "op-1",
                     "diagnostics_id": "diag-1",
                     "impacted": {
                         "operation": "import",
-                        "entity_type": "external_costs",
-                        "direct_tables": ["external_cost_snapshots", "data_source_meta"],
-                        "read_models": ["external_costs"],
-                        "compute_jobs": ["recalculate_project_rollups"],
+                        "entity_type": "source_rows",
+                        "direct_tables": ["source_transactions", "source_versions"],
+                        "read_models": ["split_rows"],
+                        "compute_jobs": ["rebuild_split_rows"],
                         "cache_scopes": ["source"],
                     },
                     "queued_jobs": [],
@@ -417,35 +438,31 @@ def test_business_api_client_posts_source_import_payload() -> None:
             ),
         )
 
+    file_path = tmp_path / "speed.xlsx"
+    file_path.write_bytes(b"raw-workbook-bytes")
     client = BusinessApiClient(
         base_url="https://example.test/business-api",
         token_provider=lambda: "token-1",
         transport=transport,
     )
 
-    payload = {
-        "source_kind": "external_costs",
-        "source_key": "scope.dynamic_cost",
-        "base_revision": 0,
-        "client_import_id": "source-import-1",
-        "source_detail": "dynamic.xlsx",
-        "source_columns": ["Cost Code"],
-        "matched_columns": {"cost_code": "Cost Code"},
-        "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
-        "rows_skipped": 0,
-    }
-    response = client.import_source(payload)
+    response = client.import_file(
+        import_type="source_speed_lark",
+        file_path=str(file_path),
+        source_detail="speed.xlsx",
+        client_import_id="source-import-1",
+    )
 
     assert response["revision"] == 1
     assert response["source_batch_id"] == "batch-1"
     assert seen[0][0] == "POST"
-    assert seen[0][1].endswith("/source/import")
-    import_body = json.loads((seen[0][3] or b"{}").decode("utf-8"))
-    assert import_body["source_key"] == "scope.dynamic_cost"
-    assert import_body["actor_session_id"]
-    assert import_body["idempotency_key"] == "source-import-1"
+    assert seen[0][1].endswith("/imports/files")
+    import_body = (seen[0][3] or b"").decode("utf-8")
+    assert 'name="import_type"' in import_body
+    assert "source_speed_lark" in import_body
+    assert "raw-workbook-bytes" in import_body
     assert seen[0][2]["Idempotency-Key"] == "source-import-1"
-    assert seen[0][2]["X-CostFlow-Actor-Session-Id"] == import_body["actor_session_id"]
+    assert seen[0][2]["X-CostFlow-Actor-Session-Id"]
 
 
 def test_business_api_client_reads_source_revision() -> None:
@@ -483,7 +500,7 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
         seen.append((method, url, body))
         if url.endswith(
-            "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=scope.dynamic_cost&source_batch_id=batch-1&limit=10&offset=5"
+            "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=speed_lark&source_batch_id=batch-1&limit=10&offset=5"
         ):
             return (
                 200,
@@ -500,9 +517,9 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
                                 "status": "queued",
                                 "cache_scopes": ["project_summary:project-1"],
                                 "project_ids": ["project-1"],
-                                "source_key": "scope.dynamic_cost",
+                                "source_key": "speed_lark",
                                 "source_batch_id": "batch-1",
-                                "source_detail": "dynamic.xlsx",
+                                "source_detail": "speed.xlsx",
                                 "rows_imported": 1,
                                 "rows_skipped": 0,
                                 "created_at": "2026-07-06T00:00:00+00:00",
@@ -527,9 +544,9 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
                     "status": "queued",
                     "cache_scopes": ["project_summary:project-1"],
                     "project_ids": ["project-1"],
-                    "source_key": "scope.dynamic_cost",
+                    "source_key": "speed_lark",
                     "source_batch_id": "batch-1",
-                    "source_detail": "dynamic.xlsx",
+                    "source_detail": "speed.xlsx",
                     "rows_imported": 1,
                     "rows_skipped": 0,
                     "created_at": "2026-07-06T00:00:00+00:00",
@@ -547,7 +564,7 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
         project_ids=("project-1",),
         status="queued",
         job_type="recalculate_project_rollups",
-        source_key="scope.dynamic_cost",
+        source_key="speed_lark",
         source_batch_id="batch-1",
         limit=10,
         offset=5,
@@ -559,11 +576,11 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
     assert listed["items"][0]["source_batch_id"] == "batch-1"
     assert listed["items"][0]["rows_imported"] == 1
     assert fetched["audit_id"] == "audit-1"
-    assert fetched["source_key"] == "scope.dynamic_cost"
-    assert fetched["source_detail"] == "dynamic.xlsx"
+    assert fetched["source_key"] == "speed_lark"
+    assert fetched["source_detail"] == "speed.xlsx"
     assert seen[0][0] == "GET"
     assert seen[0][1].endswith(
-        "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=scope.dynamic_cost&source_batch_id=batch-1&limit=10&offset=5"
+        "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=speed_lark&source_batch_id=batch-1&limit=10&offset=5"
     )
     assert seen[1][0] == "GET"
     assert seen[1][1].endswith("/jobs/job-1")

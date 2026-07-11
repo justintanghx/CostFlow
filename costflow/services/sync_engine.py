@@ -34,13 +34,6 @@ from typing import Callable, Dict, List, Optional
 
 from ..db import ConflictLogDAO, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
-from .source_change_service import (
-    SOURCE_ROW_ENTITY,
-    SOURCE_ROW_TABLE,
-    apply_cloud_source_row_to_flow,
-    source_row_delta_enabled,
-)
-
 #: 同一条队列项试满几次仍失败就跳过(留队列, 不无限重试)。
 MAX_ATTEMPTS = 5
 
@@ -139,8 +132,6 @@ MIRROR_ENTITIES: Dict[str, _Mirror] = {
 CELL_STATE_MIRROR = os.environ.get("COSTFLOW_CELL_STATE_MIRROR", "0") == "1"
 if CELL_STATE_MIRROR:
     MIRROR_ENTITIES["cell_state"] = _Mirror("cell_state", ("record_id", "column"))
-if source_row_delta_enabled():
-    MIRROR_ENTITIES[SOURCE_ROW_ENTITY] = _Mirror(SOURCE_ROW_TABLE, ("source_key", "record_key"))
 
 
 class SyncEngine:
@@ -157,10 +148,7 @@ class SyncEngine:
     def _mirror_entities(self) -> dict[str, _Mirror]:
         """Return active mirror entities for this client, including gray-gated lanes."""
 
-        mirrors = dict(MIRROR_ENTITIES)
-        if source_row_delta_enabled(self.db):
-            mirrors[SOURCE_ROW_ENTITY] = _Mirror(SOURCE_ROW_TABLE, ("source_key", "record_key"))
-        return mirrors
+        return dict(MIRROR_ENTITIES)
 
     # ---- push (车道 B 抽干 + 车道 A 顺带) ----
     def push(
@@ -482,7 +470,6 @@ class SyncEngine:
             # 内容本就相同, 只是本地版本落后 → 采用服务器元数据即可(不算冲突)。销账本条。
             if not differs:
                 self._write_remote(mirror, server, org_id, keyvals)
-                self._apply_source_row_display_if_needed(mirror, server, result)
                 self.queue.mark_done(qid)
                 return True
 
@@ -508,7 +495,6 @@ class SyncEngine:
             )
             result["occ_conflicts"] = int(result.get("occ_conflicts", 0)) + 1
             self._write_remote(mirror, server, org_id, keyvals)
-            self._apply_source_row_display_if_needed(mirror, server, result)
             self.queue.mark_done(qid)
             return True
         except Exception:  # noqa: BLE001 — 握手失败退回普通重试(不销账), 绝不静默丢
@@ -608,17 +594,6 @@ class SyncEngine:
                         self._set_pull_watermark(_et, _ts)
                     except Exception:
                         pass
-
-        # M4.3 源数据整批同步: 拉云端整批, 某源内容变了就整批替换本地 flow_transactions。
-        # ``source_applied`` 非空 → 派生(拆分/识别)已过时, UI 线程据此触发一次「重拆 + 刷新」。
-        try:
-            from .source_sync import SourceSyncService
-
-            row_sources = list(result.get("source_applied") or [])
-            src = SourceSyncService(self.cloud, self.db).pull()
-            result["source_applied"] = list(dict.fromkeys(row_sources + list(src["applied"])))
-        except Exception as e:  # noqa: BLE001 — 源数据同步失败不连累其余
-            result["source_error"] = str(e)
 
         # 审计重做 Step2: 拉云端审计行, 按 uid 去重追加(各机汇总全员的改动 + 单元格历史)。
         try:
@@ -944,12 +919,6 @@ class SyncEngine:
             write_remote["server_updated_at"] = rts
             write_remote["source"] = "cloud"
         self._write_remote(mirror, write_remote, org_id, keyvals)
-        if mirror.table == SOURCE_ROW_TABLE:
-            changed_source = apply_cloud_source_row_to_flow(self.db, write_remote)
-            if changed_source:
-                applied_sources = result.setdefault("source_applied", [])
-                if isinstance(applied_sources, list) and changed_source not in applied_sources:
-                    applied_sources.append(changed_source)
         result["applied"] = int(result["applied"]) + 1
         # #9(B 端刷视图): 记下应用了的实体类型, UI 线程据此补刷显示相关但现有路径不覆盖的表。
         ents = result.get("applied_entities")
@@ -985,20 +954,6 @@ class SyncEngine:
                 f"VALUES({', '.join('?' for _ in names)})",
                 tuple(data[c] for c in names),
             )
-
-    def _apply_source_row_display_if_needed(
-        self, mirror: _Mirror, row: Dict[str, object], result: Dict[str, object]
-    ) -> None:
-        """Keep source-row OCC resolution aligned with the visible source cache."""
-
-        if mirror.table != SOURCE_ROW_TABLE:
-            return
-        source_key = apply_cloud_source_row_to_flow(self.db, row)
-        if not source_key:
-            return
-        sources = list(result.get("source_applied") or [])
-        sources.append(source_key)
-        result["source_applied"] = list(dict.fromkeys(sources))
 
     def converge_if_needed(
         self, *, progress: Optional[Callable[[str], None]] = None

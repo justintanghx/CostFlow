@@ -88,7 +88,7 @@ end;
 $fn$;
 
 -- ⚠ 修正(2026-06-21 审计 H3): **只挂走客户端「捕获-提版-重推」握手的镜像表(MIRROR_ENTITIES 白名单)**。
---   旧版"所有带 revision 的 cloud_*"会误挂到 append-only / 后写赢通道 —— cloud_source_batches(源流水整批,
+--   旧版"所有带 revision 的 cloud_*"会误挂到 append-only / 后写赢通道 —— retired_source_batch_tables(源流水整批,
 --   push 写死 revision=1)、cloud_audit_log(审计 append-only, revision=1): 它们不走握手, 改过的源再推就成
 --   UPDATE(NEW.revision=1 <= OLD.revision=1)被 OCC 静默拒 → 源数据/审计跨机同步断。故用显式白名单。
 --   本块先从所有 cloud_* 卸掉 cf_reject_stale_write(纠正旧误挂), 再只在白名单建。幂等可重跑。

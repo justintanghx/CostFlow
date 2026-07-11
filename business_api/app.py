@@ -7,13 +7,14 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .auth import AuthBackend, AuthError, SupabaseAuthBackend
 from .config import Settings
 from .impact import ImpactGraph
+from .file_imports import apply_business_file_import, parse_import_file
 from .models import (
     ApiError,
     ClientDiagnosticListResponse,
@@ -58,6 +59,7 @@ from .repository import (
     _job_project_ids,
 )
 from .security import LoginLockoutStore
+from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 
 VERSION_EXEMPT_PATHS = {"/health", "/meta/version", "/docs", "/redoc", "/openapi.json"}
 VERSION_RE = re.compile(r"\d+")
@@ -283,6 +285,20 @@ def _apply_report_snapshot_write_contract(
     body.idempotency_key = clean_idempotency_key
 
 
+def _permission_for_import_type(import_type: str) -> str:
+    action_by_type = {
+        "contract_ledger": "import_contract_ledger",
+        "cost_code_dict": "import_cost_code_dict",
+        "off_process_cost": "import_off_process_cost",
+        "project_area": "import_project_area",
+        "project_budget": "import_budget",
+        "project_master": "import_project_master",
+        "vendor_master": "import_vendor_master",
+        "worker_roster": "import_worker_roster",
+    }
+    return action_by_type.get(str(import_type or "").strip(), ACTION_IMPORT_SOURCE_DATA)
+
+
 async def _record_auth_diagnostic(
     request: Request,
     *,
@@ -381,7 +397,20 @@ def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
     return UnavailableReadModelProvider("BUSINESS_READ_DB_PATH is not configured")
 
 
-async def _require_user(request: Request, authorization: str = Header(default="")) -> UserContext:
+def _default_session_checker(settings: Settings) -> SessionChecker:
+    if settings.business_db_dsn:
+        return PostgresSessionChecker(
+            settings.business_db_dsn,
+            enabled=settings.active_session_enforcement_enabled,
+        )
+    return NoopSessionChecker()
+
+
+async def _require_user(
+    request: Request,
+    authorization: str = Header(default=""),
+    actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
+) -> UserContext:
     if not authorization.lower().startswith("bearer "):
         raise HTTPException(
             status_code=401,
@@ -390,12 +419,21 @@ async def _require_user(request: Request, authorization: str = Header(default=""
     backend: AuthBackend = request.app.state.auth_backend
     token = authorization.split(" ", 1)[1].strip()
     try:
-        return await backend.user_from_bearer(token)
+        user = await backend.user_from_bearer(token)
     except AuthError as exc:
         raise HTTPException(
             status_code=401,
             detail={"code": "invalid_token", "message": str(exc)},
         ) from exc
+    checker: SessionChecker = request.app.state.session_checker
+    try:
+        await checker.require_active(user=user, session_id=actor_session_id)
+    except SessionCheckError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    return user
 
 
 def create_app(
@@ -405,6 +443,7 @@ def create_app(
     impact_graph: ImpactGraph | None = None,
     repository: BusinessRepository | None = None,
     read_model_provider: ReadModelProvider | None = None,
+    session_checker: SessionChecker | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     graph = impact_graph or ImpactGraph()
@@ -420,6 +459,7 @@ def create_app(
     app.state.impact_graph = graph
     app.state.repository = repository or _default_repository(settings)
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
+    app.state.session_checker = session_checker or _default_session_checker(settings)
     app.state.login_lockout = (
         LoginLockoutStore(
             failure_limit=settings.login_failure_limit,
@@ -866,24 +906,6 @@ def create_app(
                 detail={"code": "read_model_unavailable", "message": str(exc)},
             ) from exc
 
-    @app.get("/read-models/external-costs", response_model=ReadModelEnvelope)
-    async def read_external_costs(
-        source_key: str = "scope.dynamic_cost",
-        _: UserContext = Depends(_require_user),
-    ) -> ReadModelEnvelope:
-        provider: ReadModelProvider = app.state.read_model_provider
-        try:
-            return build_read_model_envelope(
-                "external_costs",
-                scope={"source_key": source_key},
-                payload=provider.external_costs(source_key=source_key),
-            )
-        except ReadModelUnavailable as exc:
-            raise HTTPException(
-                status_code=503,
-                detail={"code": "read_model_unavailable", "message": str(exc)},
-            ) from exc
-
     @app.get("/read-models/off-process-costs", response_model=ReadModelEnvelope)
     async def read_off_process_costs(
         _: UserContext = Depends(_require_user),
@@ -893,6 +915,36 @@ def create_app(
             return build_read_model_envelope(
                 "off_process_costs",
                 payload=provider.off_process_costs(),
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/source-transactions", response_model=ReadModelEnvelope)
+    async def read_source_transactions(
+        _: UserContext = Depends(_require_user),
+        source_keys: list[str] = Query(default_factory=list),
+        limit: int = Query(default=500, ge=1, le=1000),
+        offset: int = Query(default=0, ge=0),
+    ) -> ReadModelEnvelope:
+        provider: ReadModelProvider = app.state.read_model_provider
+        clean_source_keys = tuple(str(item or "").strip() for item in source_keys if str(item or "").strip())
+        scope = {
+            "source_keys": list(clean_source_keys),
+            "limit": limit,
+            "offset": offset,
+        }
+        try:
+            return build_read_model_envelope(
+                "source_transactions",
+                scope=scope,
+                payload=provider.source_transactions(
+                    source_keys=clean_source_keys,
+                    limit=limit,
+                    offset=offset,
+                ),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -971,12 +1023,12 @@ def create_app(
             project_ids=[],
         )
         clean_source_kind = str(source_kind or "").strip()
-        if clean_source_kind not in {"external_costs", "source_rows"}:
+        if clean_source_kind != "source_rows":
             raise HTTPException(
                 status_code=400,
                 detail={
                     "code": "unknown_source_kind",
-                    "message": "source_kind must be external_costs or source_rows",
+                    "message": "source_kind must be source_rows",
                 },
             )
         clean_source_key = str(source_key or "").strip()
@@ -998,68 +1050,143 @@ def create_app(
             revision=revision,
         )
 
-    @app.post("/source/import", response_model=SourceImportResponse)
-    async def import_source(
-        body: SourceImportRequest,
+    @app.post("/imports/files")
+    async def import_file(
         request: Request,
+        import_type: str = Form(...),
+        client_import_id: str = Form(default=""),
+        source_detail: str = Form(default=""),
+        file: UploadFile = File(...),
         idempotency_key: str = Header(default="", alias="Idempotency-Key"),
         actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
-    ) -> SourceImportResponse:
+    ) -> dict[str, Any] | SourceImportResponse:
         active_graph: ImpactGraph = app.state.impact_graph
         repository: BusinessRepository = app.state.repository
+        operation_id, diagnostics_id = _ids(request)
+        try:
+            parsed = parse_import_file(
+                import_type=import_type,
+                filename=file.filename or "upload.bin",
+                stream=file.file,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "invalid_import_file",
+                    "message": str(exc),
+                },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "import_file_parse_failed",
+                    "message": str(exc),
+                },
+            ) from exc
+
+        if parsed.source_kind == "source_rows":
+            await _require_business_permission(
+                repository,
+                user,
+                action=ACTION_IMPORT_SOURCE_DATA,
+                project_ids=[],
+            )
+            base_revision = await repository.source_revision(
+                source_kind=parsed.source_kind,
+                source_key=parsed.source_key,
+            )
+            clean_client_import_id = str(client_import_id or "").strip() or f"file-import-{uuid.uuid4().hex}"
+            body = SourceImportRequest(
+                source_kind=parsed.source_kind,  # type: ignore[arg-type]
+                source_key=parsed.source_key,
+                base_revision=base_revision,
+                client_import_id=clean_client_import_id,
+                source_detail=str(source_detail or parsed.source_detail).strip(),
+                source_columns=parsed.source_columns,
+                matched_columns=parsed.matched_columns,
+                rows=parsed.rows,
+                rows_skipped=parsed.rows_skipped,
+            )
+            _apply_source_import_write_contract(
+                body,
+                idempotency_key=idempotency_key,
+                actor_session_id=actor_session_id,
+            )
+            impacted = active_graph.resolve("import", body.source_kind)
+            try:
+                return await repository.import_source(
+                    body,
+                    user=user,
+                    impact=impacted,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                )
+            except UnknownImpact as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "code": "unknown_impact_rule",
+                        "message": "file import has no approved impact rule",
+                    },
+                ) from exc
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "code": "invalid_import_file_request",
+                        "message": str(exc),
+                    },
+                ) from exc
+            except RevisionConflict as exc:
+                expected_revision = (
+                    exc.expected_revision if exc.expected_revision is not None else body.base_revision
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "revision_conflict",
+                        "message": (
+                            f"base_revision {expected_revision} for {exc.entity_key} is stale; "
+                            f"current revision is {exc.current_revision}"
+                        ),
+                    },
+                ) from exc
+
         await _require_business_permission(
             repository,
             user,
-            action=ACTION_IMPORT_SOURCE_DATA,
+            action=_permission_for_import_type(parsed.import_type),
             project_ids=[],
         )
-        impacted = active_graph.resolve("import", body.source_kind)
-        operation_id, diagnostics_id = _ids(request)
-        _apply_source_import_write_contract(
-            body,
-            idempotency_key=idempotency_key,
-            actor_session_id=actor_session_id,
-        )
+        impacted = active_graph.resolve("import", parsed.entity_type)
+        if impacted.operation == "*":
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "unknown_impact_rule",
+                    "message": f"file import has no approved impact rule: {parsed.import_type}",
+                },
+            )
         try:
-            return await repository.import_source(
-                body,
+            return await apply_business_file_import(
+                repository,
+                parsed,
                 user=user,
                 impact=impacted,
                 operation_id=operation_id,
                 diagnostics_id=diagnostics_id,
             )
-        except UnknownImpact as exc:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "unknown_impact_rule",
-                    "message": "source import has no approved impact rule",
-                },
-            ) from exc
         except ValueError as exc:
             raise HTTPException(
                 status_code=400,
                 detail={
-                    "code": "invalid_source_import_request",
+                    "code": "invalid_import_file_request",
                     "message": str(exc),
                 },
             ) from exc
-        except RevisionConflict as exc:
-            expected_revision = (
-                exc.expected_revision if exc.expected_revision is not None else body.base_revision
-            )
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "revision_conflict",
-                    "message": (
-                        f"base_revision {expected_revision} for {exc.entity_key} is stale; "
-                        f"current revision is {exc.current_revision}"
-                    ),
-                },
-            ) from exc
-
     @app.post("/reports/generate-snapshot", response_model=ReportSnapshotResponse)
     async def generate_report_snapshot(
         body: ReportSnapshotCreateRequest,

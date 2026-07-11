@@ -64,7 +64,6 @@ APPROVED_IMPORT_TABLES = {
     "cloud_report_snapshots",
     "cloud_report_versions",
     "cloud_rescue_requests",
-    "cloud_source_batches",
     "cloud_user_column_preferences",
     "cloud_user_project_permissions",
     "cloud_vendor_mapping",

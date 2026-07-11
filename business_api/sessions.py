@@ -1,0 +1,63 @@
+"""Active-session enforcement for business_api requests."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .models import UserContext
+
+
+class SessionCheckError(Exception):
+    """Raised when a request does not have a usable live session."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class SessionChecker:
+    async def require_active(self, *, user: UserContext, session_id: str) -> None:
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class NoopSessionChecker(SessionChecker):
+    async def require_active(self, *, user: UserContext, session_id: str) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class PostgresSessionChecker(SessionChecker):
+    dsn: str
+    enabled: bool = True
+
+    async def require_active(self, *, user: UserContext, session_id: str) -> None:
+        if not self.enabled:
+            return None
+        clean_session_id = str(session_id or "").strip()
+        if not clean_session_id:
+            raise SessionCheckError(
+                "actor_session_id_required",
+                "X-CostFlow-Actor-Session-Id is required",
+            )
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        async with await AsyncConnection.connect(self.dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select revoked_at
+                    from cloud_sessions
+                    where session_id = %s and user_id = %s
+                    limit 1
+                    """,
+                    (clean_session_id, user.user_id),
+                )
+                row = await cur.fetchone()
+        if row and row.get("revoked_at"):
+            raise SessionCheckError(
+                "session_revoked",
+                "session was revoked by an administrator",
+            )

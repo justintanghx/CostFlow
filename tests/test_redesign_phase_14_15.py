@@ -21,7 +21,6 @@ from costflow.services.right_click_actions import (
     RightClickActionService,
     SelectionResolver,
 )
-from costflow.services.source_versioning import SourceVersionService
 
 
 class RedesignPhase1415Test(unittest.TestCase):
@@ -323,7 +322,6 @@ class RedesignPhase1415Test(unittest.TestCase):
             reopened.close()
 
     def test_phase15_local_services_without_supabase_and_large_leaf_rollup(self):
-        SourceVersionService(self.db).latest_fingerprints("speed_lark")
         service = RightClickActionService(self.db, translator=lambda text: text)
         context = SelectionResolver().resolve(
             view_key="flow",

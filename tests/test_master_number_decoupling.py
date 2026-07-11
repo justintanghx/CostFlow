@@ -1,4 +1,4 @@
-from costflow.db import FlowTransactionDAO, MasterDataMirrorDAO, SyncQueueDAO, open_db
+from costflow.db import MasterDataMirrorDAO, SyncQueueDAO, open_db
 from costflow.master_data_sync import (
     LOCAL_ORG_ID,
     FlowRecognitionService,
@@ -281,21 +281,18 @@ def test_project_number_change_keeps_payment_owner_and_filter_scope_on_hidden_ui
         "100 Main St",
         project_number="S0999",
     )
-    FlowTransactionDAO(db).replace_source(
-        "speed_lark",
-        [
-            {
-                "record_key": "rk-1",
-                "source_key": "speed_lark",
-                "source_row": 1,
-                "request_no": "20240415-R1",
-                "flow_type": "Speed Lark",
-                "status": "Approved",
-                "imported_at": 1,
-                "updated_at": 1,
-            }
-        ],
-    )
+    flow_rows = [
+        {
+            "record_key": "rk-1",
+            "source_key": "speed_lark",
+            "source_row": 1,
+            "request_no": "20240415-R1",
+            "flow_type": "Speed Lark",
+            "status": "Approved",
+            "imported_at": 1,
+            "updated_at": 1,
+        }
+    ]
     db.execute(
         "INSERT INTO split_rows(row_id, record_id, record_key, parent_row_id, level, sort_order, "
         "recognized_cost_code, recognized_project_id, recognized_project_name, split_amount, updated_at) "
@@ -303,9 +300,9 @@ def test_project_number_change_keeps_payment_owner_and_filter_scope_on_hidden_ui
         (record_id_for_key("rk-1"),),
     )
 
-    out = aggregate_monthly_payments(db)
-    scoped = aggregate_monthly_payments(db, project_ids={"project-uid"})
-    wrong_scope = aggregate_monthly_payments(db, project_ids={"S0999"})
+    out = aggregate_monthly_payments(db, flow_rows=flow_rows)
+    scoped = aggregate_monthly_payments(db, project_ids={"project-uid"}, flow_rows=flow_rows)
+    wrong_scope = aggregate_monthly_payments(db, project_ids={"S0999"}, flow_rows=flow_rows)
 
     assert set(out) == {"project-uid"}
     assert set(scoped) == {"project-uid"}

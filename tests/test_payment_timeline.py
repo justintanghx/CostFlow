@@ -8,7 +8,7 @@ import os
 import tempfile
 import unittest
 
-from costflow.db import Database, FlowTransactionDAO
+from costflow.db import Database
 from costflow.schema import record_id_for_key
 from costflow.services.payment_timeline import (
     aggregate_monthly_payments,
@@ -85,43 +85,40 @@ class PaymentTimelineAggTest(unittest.TestCase):
                     pass
 
     def _seed(self):
-        FlowTransactionDAO(self.db).replace_source(
-            "speed_lark",
-            [
-                {
-                    "record_key": "F1",
-                    "source_key": "speed_lark",
-                    "source_row": 1,
-                    "request_no": "20240415-R1",
-                    "flow_type": "Speed Lark",
-                    "status": "Approved",
-                    "imported_at": 1,
-                    "updated_at": 1,
-                },
-                {
-                    "record_key": "F2",
-                    "source_key": "speed_lark",
-                    "source_row": 2,
-                    "request_no": "20240520-R2",
-                    "flow_type": "Speed Lark",
-                    "status": "Approved",
-                    "imported_at": 2,
-                    "updated_at": 2,
-                },
-                {
-                    # F3 默认不计入(Soft Cost 类型不在动态集), 但**非硬排除** → 可被手动"是"覆盖纳入。
-                    # (此前用 Recalled, D5 起被硬排除、覆盖"是"也不计入 → 改用默认不计入的 Soft Cost 演示覆盖。)
-                    "record_key": "F3",
-                    "source_key": "speed_lark",
-                    "source_row": 3,
-                    "request_no": "20240610-R3",
-                    "flow_type": "Payment - Project Expense (Soft Cost)",
-                    "status": "Approved",
-                    "imported_at": 3,
-                    "updated_at": 3,
-                },
-            ],
-        )
+        self.flow_rows = [
+            {
+                "record_key": "F1",
+                "source_key": "speed_lark",
+                "source_row": 1,
+                "request_no": "20240415-R1",
+                "flow_type": "Speed Lark",
+                "status": "Approved",
+                "imported_at": 1,
+                "updated_at": 1,
+            },
+            {
+                "record_key": "F2",
+                "source_key": "speed_lark",
+                "source_row": 2,
+                "request_no": "20240520-R2",
+                "flow_type": "Speed Lark",
+                "status": "Approved",
+                "imported_at": 2,
+                "updated_at": 2,
+            },
+            {
+                # F3 默认不计入(Soft Cost 类型不在动态集), 但**非硬排除** → 可被手动"是"覆盖纳入。
+                # (此前用 Recalled, D5 起被硬排除、覆盖"是"也不计入 → 改用默认不计入的 Soft Cost 演示覆盖。)
+                "record_key": "F3",
+                "source_key": "speed_lark",
+                "source_row": 3,
+                "request_no": "20240610-R3",
+                "flow_type": "Payment - Project Expense (Soft Cost)",
+                "status": "Approved",
+                "imported_at": 3,
+                "updated_at": 3,
+            },
+        ]
         rows = [
             ("F1-L1", "F1", None, 0, "06-11-0010", "P1", 100),
             ("F2-L1", "F2", None, 1, "", "P1", 0),  # 流程汇总行(有子行)→ 非叶子, 不取数
@@ -139,7 +136,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
 
     def test_monthly_buckets(self):
         self._seed()
-        out = aggregate_monthly_payments(self.db)
+        out = aggregate_monthly_payments(self.db, flow_rows=self.flow_rows)
         self.assertIn("P1", out)
         tl = out["P1"]
         # F3(6月)Soft Cost 默认不计入 → 时间轴止于 5 月
@@ -151,7 +148,9 @@ class PaymentTimelineAggTest(unittest.TestCase):
 
     def test_project_filter(self):
         self._seed()
-        self.assertEqual(aggregate_monthly_payments(self.db, project_ids={"PX"}), {})
+        self.assertEqual(
+            aggregate_monthly_payments(self.db, project_ids={"PX"}, flow_rows=self.flow_rows), {}
+        )
 
     def test_project_number_change_does_not_change_payment_owner_key(self):
         self.db.execute(
@@ -159,7 +158,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
             "WHERE org_id='local' AND project_id='P1'"
         )
         self._seed()
-        out = aggregate_monthly_payments(self.db)
+        out = aggregate_monthly_payments(self.db, flow_rows=self.flow_rows)
         self.assertIn("P1", out)
         self.assertNotIn("S0999", out)
 
@@ -167,21 +166,18 @@ class PaymentTimelineAggTest(unittest.TestCase):
         # #9(owner 2026-06-18): 同一条流程(record_key)的拆分行可能识别到**不同项目**。仅按 record_keys
         # 缩范围时, 范围外项目仍会混进付款时间轴 → 付款视角"没真按项目过滤"。必须同时按 project_ids
         # (recognized_project_id)钉死。本测固化: 这正是 _v2_load_payment_view 现在补传 project_ids 的原因。
-        FlowTransactionDAO(self.db).replace_source(
-            "speed_lark",
-            [
-                {
-                    "record_key": "FX",
-                    "source_key": "speed_lark",
-                    "source_row": 1,
-                    "request_no": "20240415-RX",
-                    "flow_type": "Speed Lark",
-                    "status": "Approved",
-                    "imported_at": 1,
-                    "updated_at": 1,
-                }
-            ],
-        )
+        flow_rows = [
+            {
+                "record_key": "FX",
+                "source_key": "speed_lark",
+                "source_row": 1,
+                "request_no": "20240415-RX",
+                "flow_type": "Speed Lark",
+                "status": "Approved",
+                "imported_at": 1,
+                "updated_at": 1,
+            }
+        ]
         for row_id, pid, amt in [("FX-L2-0", "P1", 100), ("FX-L2-1", "P2", 200)]:
             self.db.execute(
                 "INSERT INTO split_rows(row_id, record_id, record_key, parent_row_id, level, "
@@ -191,10 +187,17 @@ class PaymentTimelineAggTest(unittest.TestCase):
             )
         rk = {"FX"}
         # 只按 record_keys → 范围外 P2 泄漏进来。
-        self.assertEqual(set(aggregate_monthly_payments(self.db, record_keys=rk)), {"P1", "P2"})
+        self.assertEqual(
+            set(aggregate_monthly_payments(self.db, record_keys=rk, flow_rows=flow_rows)),
+            {"P1", "P2"},
+        )
         # 加 project_ids={P1}(= B1 修复, 调用方补传)→ 只剩 P1。
         self.assertEqual(
-            set(aggregate_monthly_payments(self.db, record_keys=rk, project_ids={"P1"})),
+            set(
+                aggregate_monthly_payments(
+                    self.db, record_keys=rk, project_ids={"P1"}, flow_rows=flow_rows
+                )
+            ),
             {"P1"},
         )
 
@@ -207,7 +210,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
             "is_deleted) VALUES('F1-DEL', ?, 'F1', NULL, 0, 9, '06-11-0010', 'P1', 5000, 1, 1)",
             (record_id_for_key("F1"),),
         )
-        tl = aggregate_monthly_payments(self.db)["P1"]
+        tl = aggregate_monthly_payments(self.db, flow_rows=self.flow_rows)["P1"]
         # 仍是 300(100+200), 不含被软删的 5000。
         self.assertEqual(tl.code_total["06-11-0010"], 300.0)
 
@@ -224,7 +227,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
         # F3(Soft Cost, 默认不计入·非硬排除)手动改「是」→ 其 999(6月)纳入付款。
         dao.upsert(record_id_for_key("F3"), INCLUDE_IN_DYNAMIC_COL, "是", source="user")
 
-        tl = aggregate_monthly_payments(self.db)["P1"]
+        tl = aggregate_monthly_payments(self.db, flow_rows=self.flow_rows)["P1"]
         # F1 被手动否排除 → 时间轴从 5 月(F2)起, F3 手动是纳入 → 延到 6 月。
         self.assertEqual(tl.months, ["24M5", "24M6"])
         self.assertEqual(tl.by_code["06-11-0010"], {"24M5": 200.0, "24M6": 999.0})
@@ -232,7 +235,7 @@ class PaymentTimelineAggTest(unittest.TestCase):
 
     def test_quarter_granularity_buckets(self):
         self._seed()
-        out = aggregate_monthly_payments(self.db, granularity="quarter")
+        out = aggregate_monthly_payments(self.db, granularity="quarter", flow_rows=self.flow_rows)
         tl = out["P1"]
         # F1(4月)+F2(5月) 同属 24Q2 → 06-11-0010 = 100+200=300 在一个季度桶
         self.assertEqual(tl.months, ["24Q2"])

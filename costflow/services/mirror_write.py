@@ -55,7 +55,7 @@ META_COLS = frozenset(
 
 
 def content_hash(values: Dict[str, Any]) -> str:
-    """业务列 → 规范 JSON → sha256。与 ``source_sync._encode`` 同源口径(排序键 + 紧凑分隔 + ``default=str``)。
+    """业务列 → 规范 JSON → sha256。与 stable JSON encoding 同源口径(排序键 + 紧凑分隔 + ``default=str``)。
 
     仅用于顺手写入 ``content_hash`` 列(守卫/未来服务器侧增量), **不参与跳过判定**(判定走 :func:`is_noop`)。
     (S2 遗留口径; H1 起写入闸/同步层统一改用 :func:`row_hash`, 见下。)"""

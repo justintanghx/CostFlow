@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import ssl
 import time
 import urllib.error
@@ -18,7 +19,7 @@ SETTING_BUSINESS_API_URL = "cloud.business_api_url"
 DEFAULT_BUSINESS_API_URL = "https://124.223.205.189:8443/business-api"
 WRITE_CONTRACT_PATHS = {
     "/mutations",
-    "/source/import",
+    "/imports/files",
     "/reports/generate-snapshot",
 }
 
@@ -63,6 +64,7 @@ class BusinessApiClient:
         verify_tls: bool = True,
         ca_cert: str | None = None,
         diagnostics_enabled: bool | None = None,
+        actor_session_id_provider: Callable[[], str] | None = None,
     ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
@@ -74,7 +76,15 @@ class BusinessApiClient:
         self._diagnostics_enabled = (
             transport is None if diagnostics_enabled is None else diagnostics_enabled
         )
+        self._actor_session_id_provider = actor_session_id_provider
         self._actor_session_id = uuid.uuid4().hex
+
+    def _actor_session(self) -> str:
+        if self._actor_session_id_provider is not None:
+            value = str(self._actor_session_id_provider() or "").strip()
+            if value:
+                return value
+        return self._actor_session_id
 
     def is_available(self) -> bool:
         return bool(self._base_url and self._token())
@@ -129,12 +139,21 @@ class BusinessApiClient:
         params.append(("cached_only", "true" if cached_only else "false"))
         return self._request("GET", "/read-models/cost-summary", params=params)
 
-    def read_external_costs(self, *, source_key: str = "scope.dynamic_cost") -> dict[str, Any]:
-        params = {"source_key": str(source_key or "").strip()}
-        return self._request("GET", "/read-models/external-costs", params=params)
-
     def read_off_process_costs(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/off-process-costs")
+
+    def read_source_transactions(
+        self,
+        *,
+        source_keys: tuple[str, ...] = (),
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, str]] = []
+        params.extend(("source_keys", value) for value in source_keys if value)
+        params.append(("limit", str(max(1, min(int(limit or 500), 1000)))))
+        params.append(("offset", str(max(0, int(offset or 0)))))
+        return self._request("GET", "/read-models/source-transactions", params=params)
 
     def validate_mutation(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/mutations/validate", payload=payload)
@@ -142,8 +161,36 @@ class BusinessApiClient:
     def commit_mutation(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/mutations", payload=payload)
 
-    def import_source(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/source/import", payload=payload)
+    def import_file(
+        self,
+        *,
+        import_type: str,
+        file_path: str,
+        source_detail: str = "",
+        client_import_id: str = "",
+    ) -> dict[str, Any]:
+        clean_import_type = str(import_type or "").strip()
+        if not clean_import_type:
+            raise ValueError("import_type is required")
+        clean_file_path = str(file_path or "").strip()
+        if not clean_file_path:
+            raise ValueError("file_path is required")
+        if not os.path.isfile(clean_file_path):
+            raise FileNotFoundError(clean_file_path)
+        clean_client_import_id = str(client_import_id or "").strip() or f"file-import-{uuid.uuid4().hex}"
+        fields = {
+            "import_type": clean_import_type,
+            "client_import_id": clean_client_import_id,
+            "source_detail": str(source_detail or os.path.basename(clean_file_path)).strip(),
+        }
+        return self._request_multipart(
+            "POST",
+            "/imports/files",
+            fields=fields,
+            file_field="file",
+            file_path=clean_file_path,
+            idempotency_key=clean_client_import_id,
+        )
 
     def source_revision(self, *, source_kind: str, source_key: str) -> int:
         params = {
@@ -268,23 +315,19 @@ class BusinessApiClient:
             "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
             "Content-Type": "application/json",
         }
+        actor_session_id = self._actor_session()
+        if auth_required:
+            headers["X-CostFlow-Actor-Session-Id"] = actor_session_id
         if (
             path in WRITE_CONTRACT_PATHS
             and method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
             and isinstance(clean_payload, dict)
         ):
-            clean_payload.setdefault("actor_session_id", self._actor_session_id)
+            clean_payload.setdefault("actor_session_id", actor_session_id)
             client_mutation_id = str(clean_payload.get("client_mutation_id") or "").strip()
             if path == "/mutations" and client_mutation_id:
                 clean_payload.setdefault("idempotency_key", client_mutation_id)
                 headers["Idempotency-Key"] = client_mutation_id
-            if path == "/source/import":
-                client_import_id = str(clean_payload.get("client_import_id") or "").strip()
-                if not client_import_id:
-                    client_import_id = f"source-import-{uuid.uuid4().hex}"
-                    clean_payload["client_import_id"] = client_import_id
-                clean_payload.setdefault("idempotency_key", client_import_id)
-                headers["Idempotency-Key"] = client_import_id
             if path == "/reports/generate-snapshot":
                 client_snapshot_id = str(clean_payload.get("client_snapshot_id") or "").strip()
                 if not client_snapshot_id:
@@ -292,7 +335,6 @@ class BusinessApiClient:
                     clean_payload["client_snapshot_id"] = client_snapshot_id
                 clean_payload.setdefault("idempotency_key", client_snapshot_id)
                 headers["Idempotency-Key"] = client_snapshot_id
-            headers["X-CostFlow-Actor-Session-Id"] = self._actor_session_id
         if auth_required and token:
             headers["Authorization"] = f"Bearer {token}"
         body = (
@@ -304,6 +346,80 @@ class BusinessApiClient:
         status = 0
         try:
             status, text = self._raw_request(method, url, headers=headers, body=body)
+        except Exception as exc:
+            self._record_api_event(
+                method=method,
+                path=path,
+                status=0,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                operation_id=headers["X-CostFlow-Operation-Id"],
+                diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                error=type(exc).__name__,
+            )
+            raise
+        self._record_api_event(
+            method=method,
+            path=path,
+            status=status,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+            operation_id=headers["X-CostFlow-Operation-Id"],
+            diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+        )
+        return self._handle(status, text)
+
+    def _request_multipart(
+        self,
+        method: str,
+        path: str,
+        *,
+        fields: dict[str, str],
+        file_field: str,
+        file_path: str,
+        idempotency_key: str,
+        auth_required: bool = True,
+    ) -> dict[str, Any]:
+        if not self._base_url:
+            raise BusinessApiUnavailable("business api url is not configured")
+        token = self._token()
+        if auth_required and not token:
+            raise BusinessApiAuthError("missing business api token")
+        boundary = f"----CostFlow{uuid.uuid4().hex}"
+        body_parts: list[bytes] = []
+        for key, value in fields.items():
+            body_parts.append(f"--{boundary}\r\n".encode("utf-8"))
+            body_parts.append(
+                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode("utf-8")
+            )
+            body_parts.append(str(value).encode("utf-8"))
+            body_parts.append(b"\r\n")
+        filename = os.path.basename(file_path)
+        body_parts.append(f"--{boundary}\r\n".encode("utf-8"))
+        body_parts.append(
+            (
+                f'Content-Disposition: form-data; name="{file_field}"; '
+                f'filename="{filename}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n"
+            ).encode("utf-8")
+        )
+        with open(file_path, "rb") as fh:
+            body_parts.append(fh.read())
+        body_parts.append(b"\r\n")
+        body_parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(body_parts)
+        headers = {
+            "X-CostFlow-Client-Version": self._version_provider(),
+            "X-CostFlow-Operation-Id": uuid.uuid4().hex,
+            "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
+            "X-CostFlow-Actor-Session-Id": self._actor_session(),
+            "Idempotency-Key": str(idempotency_key or "").strip(),
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        }
+        if auth_required and token:
+            headers["Authorization"] = f"Bearer {token}"
+        started = time.perf_counter()
+        status = 0
+        try:
+            status, text = self._raw_request(method, self._base_url + path, headers=headers, body=body)
         except Exception as exc:
             self._record_api_event(
                 method=method,
@@ -420,6 +536,7 @@ def build_business_api_client(
     timeout: int = 30,
     verify_tls: bool = True,
     ca_cert: str | None = None,
+    actor_session_id_provider: Callable[[], str] | None = None,
 ) -> BusinessApiClient:
     if ca_cert is None:
         ca_cert = _cloud_tls_ca_pem()
@@ -431,6 +548,7 @@ def build_business_api_client(
         timeout=timeout,
         verify_tls=verify_tls,
         ca_cert=ca_cert,
+        actor_session_id_provider=actor_session_id_provider,
     )
 
 
@@ -445,6 +563,7 @@ def build_business_api_client_from_cloud(
     ca_cert: str | None = None,
 ) -> BusinessApiClient:
     token_provider = (lambda: cloud._access_token()) if cloud is not None else None
+    actor_session_id_provider = (lambda: cloud.session_id()) if cloud is not None else None
     return build_business_api_client(
         db,
         token_provider,
@@ -453,6 +572,7 @@ def build_business_api_client_from_cloud(
         timeout=timeout,
         verify_tls=verify_tls,
         ca_cert=ca_cert,
+        actor_session_id_provider=actor_session_id_provider,
     )
 
 

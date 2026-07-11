@@ -15,7 +15,7 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
             "cache_scopes": ["project"],
             "diagnostics_id": "diag-1",
             "created_at": "2026-07-05T00:00:00+00:00",
-            "source_key": "scope.dynamic_cost",
+            "source_key": "speed_lark",
             "source_batch_id": "batch-1",
             "rows_imported": 2,
         },
@@ -63,9 +63,9 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
                 "status": "failed" if job_id == "job-2" else "queued",
                 "diagnostics_id": "diag-2" if job_id == "job-2" else "diag-1",
                 "cache_scopes": (["contract", "project"] if job_id == "job-2" else ["project"]),
-                "source_key": "" if job_id == "job-2" else "scope.dynamic_cost",
+                "source_key": "" if job_id == "job-2" else "speed_lark",
                 "source_batch_id": "" if job_id == "job-2" else "batch-1",
-                "source_detail": "" if job_id == "job-2" else "dynamic.xlsx",
+                "source_detail": "" if job_id == "job-2" else "speed.xlsx",
                 "rows_imported": 0 if job_id == "job-2" else 2,
                 "rows_skipped": 0 if job_id == "job-2" else 1,
                 "created_at": "2026-07-05T00:01:00+00:00",
@@ -82,7 +82,7 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
         assert dlg.table.rowCount() == 2
         assert "Total 2" in dlg.lbl_status.text()
         assert '"job_id": "job-1"' in dlg.detail.toPlainText()
-        assert dlg.table.item(0, 3).text() == "scope.dynamic_cost"
+        assert dlg.table.item(0, 3).text() == "speed_lark"
         assert dlg.table.item(0, 4).text() == "batch-1"
         assert dlg.table.item(0, 5).text() == "2"
 
@@ -90,17 +90,17 @@ def test_cloud_jobs_dialog_refreshes_rows_loads_detail_and_filters_source_scope(
         dlg._load_selected_detail()
         assert '"job_id": "job-2"' in dlg.detail.toPlainText()
 
-        dlg.input_source_key.setText("scope.dynamic_cost")
+        dlg.input_source_key.setText("speed_lark")
         dlg.input_source_batch_id.setText("batch-1")
         dlg.refresh()
 
         assert dlg.table.rowCount() == 1
-        assert "source=scope.dynamic_cost" in dlg.lbl_status.text()
+        assert "source=speed_lark" in dlg.lbl_status.text()
         assert "batch=batch-1" in dlg.lbl_status.text()
         assert seen[0][0] == "list"
         assert ("read", "job-1") in seen
         assert ("read", "job-2") in seen
-        assert ("list", 100, 0, "", "", "scope.dynamic_cost", "batch-1") in seen
+        assert ("list", 100, 0, "", "", "speed_lark", "batch-1") in seen
     finally:
         set_language("zh")
 

@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from scripts.phase9_runtime_authority_audit import (
+    EXPECTED_IMPORT_TYPES,
+    PROTECTED_LIVE_LOCAL_FILES,
+    build_runtime_authority_report,
+)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _write_protected_runtime_files(root: Path) -> None:
+    for rel in PROTECTED_LIVE_LOCAL_FILES:
+        _write(root / rel, "")
+
+
+def test_runtime_authority_audit_flags_local_source_runtime(tmp_path):
+    _write_protected_runtime_files(tmp_path)
+    _write(tmp_path / "costflow" / "loader.py", "from costflow.db import FlowTransactionDAO\n")
+    _write(
+        tmp_path / "business_api" / "app.py",
+        '@app.post("/mutations")\ndef commit_mutation(): pass\n'
+        '@app.post("/imports/files")\ndef import_file(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "file_imports.py",
+        "\n".join(f'"{item}"' for item in EXPECTED_IMPORT_TYPES),
+    )
+    _write(
+        tmp_path / "costflow" / "services" / "business_api_client.py",
+        'return self._request("POST", "/mutations")\n',
+    )
+
+    report = build_runtime_authority_report(tmp_path)
+
+    assert not report.ready
+    assert "desktop runtime still contains local flow_transactions source paths" in (
+        report.blocking_issues
+    )
+    assert report.local_raw_source_findings[0].path == "costflow/loader.py"
+    assert report.local_raw_source_findings[0].token == "FlowTransactionDAO"
+
+
+def test_runtime_authority_audit_fails_if_live_runtime_file_was_deleted(tmp_path):
+    _write(
+        tmp_path / "business_api" / "app.py",
+        '@app.post("/mutations")\ndef commit_mutation(): pass\n'
+        '@app.post("/imports/files")\ndef import_file(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "file_imports.py",
+        "\n".join(f'"{item}"' for item in EXPECTED_IMPORT_TYPES),
+    )
+    _write(
+        tmp_path / "costflow" / "services" / "business_api_client.py",
+        'return self._request("POST", "/mutations")\n',
+    )
+
+    report = build_runtime_authority_report(tmp_path)
+
+    assert not report.ready
+    assert "protected live local runtime files are missing before migration proof" in (
+        report.blocking_issues
+    )
+    assert "costflow/loader.py" in report.protected_live_local_files_missing
+
+
+def test_runtime_authority_audit_fails_for_unclassified_deleted_files(tmp_path):
+    _write_protected_runtime_files(tmp_path)
+    _write(
+        tmp_path / "business_api" / "app.py",
+        '@app.post("/mutations")\ndef commit_mutation(): pass\n'
+        '@app.post("/imports/files")\ndef import_file(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "file_imports.py",
+        "\n".join(f'"{item}"' for item in EXPECTED_IMPORT_TYPES),
+    )
+    _write(
+        tmp_path / "costflow" / "services" / "business_api_client.py",
+        'return self._request("POST", "/mutations")\n',
+    )
+    deleted = tmp_path / "costflow" / "services" / "not_migrated.py"
+    _write(deleted, "def still_needed(): pass\n")
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "add", "costflow/services/not_migrated.py"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    deleted.unlink()
+
+    report = build_runtime_authority_report(tmp_path)
+
+    assert not report.ready
+    assert "deleted files are not classified with migration evidence" in (
+        report.blocking_issues
+    )
+    assert report.unclassified_deleted_files == ("costflow/services/not_migrated.py",)
+
+
+def test_runtime_authority_audit_reports_api_granularity(tmp_path):
+    _write_protected_runtime_files(tmp_path)
+    _write(tmp_path / "costflow" / "loader.py", "")
+    _write(
+        tmp_path / "business_api" / "app.py",
+        '@app.get("/read-models/cost-summary")\ndef read_cost_summary(): pass\n'
+        '@app.post("/mutations")\ndef commit_mutation(): pass\n'
+        '@app.post("/imports/files")\ndef import_file(): pass\n'
+        '@app.post("/diagnostics/client-errors")\ndef diagnostics(): pass\n',
+    )
+    _write(
+        tmp_path / "business_api" / "file_imports.py",
+        "\n".join(f'"{item}"' for item in EXPECTED_IMPORT_TYPES),
+    )
+    _write(
+        tmp_path / "costflow" / "services" / "business_api_client.py",
+        'return self._request("GET", "/read-models/cost-summary")\n',
+    )
+
+    report = build_runtime_authority_report(tmp_path)
+    route_by_path = {route.path: route for route in report.business_api_routes}
+
+    assert report.ready
+    assert route_by_path["/mutations"].granularity.startswith("operation/entity-scoped")
+    assert "not whole database upload" in route_by_path["/imports/files"].granularity
+    assert "not field-level deltas" in route_by_path["/read-models/cost-summary"].granularity
+    assert "not whole-database uploads" in report.granularity_summary["desktop_to_cloud_writes"]
+    assert "not field-level deltas" in report.granularity_summary["cloud_to_desktop_reads"]

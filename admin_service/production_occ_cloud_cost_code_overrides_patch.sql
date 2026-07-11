@@ -4,7 +4,7 @@
 -- - create/replace the shared public.cf_reject_stale_write() function with the
 --   same body used by sync_hardening.sql
 -- - drop/recreate cf_reject_stale_write only on public.cloud_cost_code_overrides
--- - leave split_rows, cell_state, cloud_source_batches and cloud_audit_log OCC
+-- - leave split_rows, cell_state and cloud_audit_log OCC
 --   exclusions unchanged
 
 \set ON_ERROR_STOP on

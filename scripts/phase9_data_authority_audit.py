@@ -21,7 +21,7 @@ AUTHORITY_POLICIES: dict[str, dict[str, Any]] = {
     "flow_transactions": {
         "authority_kind": "source_fact",
         "storage_policy": "reuse_as_source_transactions",
-        "read_models": ("cost_summary", "external_costs", "reports"),
+        "read_models": ("cost_summary", "reports"),
         "note": "Raw workflow/source rows are reused as source_transactions; do not copy them per view.",
     },
     "split_rows": {

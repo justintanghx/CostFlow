@@ -3402,7 +3402,6 @@ class EditingMixin:
                     view_mode=self._v2_view_mode,
                     contracts_by_row=self._v2_build_contracts_by_row(engine),
                     budgets=self._v2_load_budgets(),
-                    external_costs=self._v2_load_external_costs(),
                     hide_split_row_ids=hide_ids,
                     flow_group_by_cost_code=self._v2_flow_group_by_cost_code,
                     user_modified_cells=self._v2_user_modified_cells(),

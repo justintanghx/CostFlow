@@ -1,4 +1,4 @@
-"""Download workflow + legacy-table bridge for the main window.
+"""Download workflow and row bridge for the main window.
 
 Extracted verbatim from ``CostFlow.py`` as a behavior-preserving mixin (an
 intermediate step toward a composed controller). ``MainWindow`` mixes
@@ -6,9 +6,8 @@ intermediate step toward a composed controller). ``MainWindow`` mixes
 and runtime behavior is unchanged.
 
 Drives the Playwright ``DownloadWorker`` (in ``costflow.integrations``), manages
-pause/resume/cancel/retry and per-row status, and keeps the hidden legacy
-``RecordTableModel`` / ``all_records`` dict bridge in sync (downloads still
-consume legacy dict rows via ``_record_to_legacy_dict``).
+pause/resume/cancel/retry and per-row status, and adapts cloud source rows to
+the dict shape that the downloader still consumes.
 """
 
 from __future__ import annotations
@@ -86,30 +85,6 @@ class DownloadMixin:
         db_count = ""
         if source_key and artifact_path and request_no:
             return source_key, artifact_path, request_no, db_url, db_count
-        record_key = clean_text(_record_value(record, "record_key"))
-        db = getattr(self, "_costflow_db", None)
-        if not db or not record_key:
-            return source_key, artifact_path, request_no, db_url, db_count
-        try:
-            row = db.fetchone(
-                """
-                SELECT source_key, source_artifact_path, request_no, url, attachment_count
-                FROM flow_transactions
-                WHERE record_key=?
-                LIMIT 1
-                """,
-                (record_key,),
-            )
-        except Exception as e:  # noqa: BLE001
-            print(f"resolve lark attachment source lookup failed record_key={record_key}: {e}")
-            return source_key, artifact_path, request_no, db_url, db_count
-        if not row:
-            return source_key, artifact_path, request_no, db_url, db_count
-        source_key = source_key or clean_text(row["source_key"])
-        artifact_path = artifact_path or clean_text(row["source_artifact_path"])
-        request_no = request_no or clean_text(row["request_no"])
-        db_url = clean_text(row["url"])
-        db_count = clean_text(row["attachment_count"])
         return source_key, artifact_path, request_no, db_url, db_count
 
     def _v2_resolve_record_link(self, record) -> str:
@@ -155,31 +130,7 @@ class DownloadMixin:
         return url
 
     def _v2_persist_resolved_record_link(self, record, url: str, count: str = "") -> None:
-        record_key = clean_text(_record_value(record, "record_key"))
-        db = getattr(self, "_costflow_db", None)
-        if not db or not record_key:
-            return
-        try:
-            if count:
-                db.execute(
-                    """
-                    UPDATE flow_transactions
-                    SET url=?, attachment_count=?, has_attachment='Yes'
-                    WHERE record_key=?
-                    """,
-                    (url, count, record_key),
-                )
-            else:
-                db.execute(
-                    """
-                    UPDATE flow_transactions
-                    SET url=?, has_attachment='Yes'
-                    WHERE record_key=?
-                    """,
-                    (url, record_key),
-                )
-        except Exception as e:
-            print(f"persist resolved lark link failed record_key={record_key}: {e}")
+        return
 
     def _v2_download_single_row(self, record_id: int) -> None:
         """Right-click "下载此行附件" — delegate to the legacy single-row downloader.
@@ -343,9 +294,7 @@ class DownloadMixin:
         self.btn_resume.setEnabled(False)
         self.btn_cancel.setEnabled(True)
         self.btn_retry_failed.setEnabled(False)
-        self.btn_auto_excel.setEnabled(False)
         self.btn_refresh_lark_data.setEnabled(False)
-        self.btn_select_excel.setEnabled(False)
         self.btn_select_dir.setEnabled(False)
         self.cmb_save_mode.setEnabled(False)
         self.set_table_sorting_enabled(False)
@@ -452,9 +401,7 @@ class DownloadMixin:
         self.btn_pause.setEnabled(False)
         self.btn_resume.setEnabled(False)
         self.btn_cancel.setEnabled(False)
-        self.btn_auto_excel.setEnabled(True)
         self.btn_refresh_lark_data.setEnabled(True)
-        self.btn_select_excel.setEnabled(True)
         self.btn_select_dir.setEnabled(True)
         self.cmb_save_mode.setEnabled(True)
         self.set_table_sorting_enabled(True)
@@ -536,9 +483,7 @@ class DownloadMixin:
             )
             QTimer.singleShot(delay, self.auto_execute_retry)
             return
-        self.btn_auto_excel.setEnabled(True)
         self.btn_refresh_lark_data.setEnabled(True)
-        self.btn_select_excel.setEnabled(True)
         self.btn_select_dir.setEnabled(True)
         self.cmb_save_mode.setEnabled(True)
         self.set_table_sorting_enabled(True)

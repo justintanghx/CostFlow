@@ -147,17 +147,17 @@
     "display_name": "Source import and refresh",
     "user_entry": "Manual source import or browser refresh",
     "primary_controller": "costflow.app.controllers.refresh:RefreshMixin._import_source_artifact_manual",
-    "primary_use_case": "costflow.services.source_change_service:SourceChangeService",
-    "read_model": "costflow.loader:load_flow_transactions",
+    "primary_use_case": "business_api.app:/imports/files",
+    "read_model": "business_api.read_models:source_transactions read models",
     "repositories": [
       "costflow.integrations.source_ingestion:ingest_source_artifact",
-      "costflow.db:FlowTransactionDAO"
+      "business_api.postgres_repository:PostgresBusinessRepository.import_source",
+      "business_api.sqlite_repository:SQLiteBusinessRepository.import_source"
     ],
     "tables": [
-      "flow_transactions",
-      "cloud_source_rows",
-      "cloud_source_version_records",
-      "cloud_source_import_versions"
+      "source_transactions",
+      "source_import_batches",
+      "data_source_meta"
     ],
     "cache_keys": [
       "source_revision",
@@ -165,9 +165,9 @@
       "load_bundle"
     ],
     "tests": [
-      "tests/test_source_change_service.py",
-      "tests/test_source_sync.py",
-      "tests/test_sync_entity_flow.py"
+      "tests/test_source_ingestion.py",
+      "tests/test_business_api_contracts.py",
+      "tests/test_source_import_buttons.py"
     ],
     "docs": [
       "docs/FEATURE_MAP.md",
@@ -182,8 +182,8 @@
     },
     "duplicate_paths": [
       {
-        "entry": "costflow.services.source_sync:SOURCE_BATCH_TABLE",
-        "status": "legacy_pending_removal"
+        "entry": "POST /source/import normalized-row endpoint retired; use POST /imports/files",
+        "status": "retired"
       }
     ],
     "cloud_readiness": "ready"

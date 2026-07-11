@@ -17,7 +17,6 @@ $fastTestFiles = @(
   "tests/test_text_utils.py",
   "tests/test_time_format.py",
   "tests/test_to_float_currency.py",
-  "tests/test_vendor_scope_import.py",
   "tests/test_worker_roster_import.py",
   "tests/test_worker_trade_codes.py"
 )

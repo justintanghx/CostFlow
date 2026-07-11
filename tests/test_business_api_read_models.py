@@ -99,6 +99,28 @@ class FakeReadModelProvider:
             ]
         }
 
+    def source_transactions(
+        self,
+        *,
+        source_keys: tuple[str, ...] = (),
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict:
+        return {
+            "rows": [
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "speed-1",
+                    "request_no": "REQ-1",
+                    "amount": "10.0",
+                }
+            ],
+            "limit": limit,
+            "offset": offset,
+            "has_more": False,
+            "source_keys": list(source_keys),
+        }
+
 
 def _client(read_model_provider=None) -> TestClient:
     settings = Settings(
@@ -187,6 +209,27 @@ def test_read_model_off_process_costs_returns_rows_payload() -> None:
     assert response.json()["payload"]["rows"][0]["id"] == "opc-1"
 
 
+def test_read_model_source_transactions_returns_scoped_page() -> None:
+    client = _client()
+
+    response = client.get(
+        "/read-models/source-transactions",
+        params={"source_keys": ["speed_lark"], "limit": "25", "offset": "50"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["read_model"] == "source_transactions"
+    assert body["scope"] == {
+        "source_keys": ["speed_lark"],
+        "limit": 25,
+        "offset": 50,
+    }
+    assert body["payload"]["rows"][0]["record_key"] == "speed-1"
+    assert body["payload"]["source_keys"] == ["speed_lark"]
+
+
 def test_read_model_unavailable_returns_503() -> None:
     client = _client(read_model_provider=UnavailableReadModelProvider("missing sqlite path"))
 
@@ -259,7 +302,37 @@ def test_sqlite_read_model_provider_reads_off_process_rows(tmp_path) -> None:
     payload = provider.off_process_costs()
 
     assert payload["rows"][0]["id"] == "opc-1"
-    assert payload["rows"][0]["project_name"] == "Alpha"
+
+
+def test_sqlite_read_model_provider_reads_source_transactions_page(tmp_path) -> None:
+    db_path = str(tmp_path / "read_models_source_transactions.db")
+    db = open_db(db_path)
+    db.execute(
+        """
+        INSERT INTO source_transactions(
+            source_key, record_key, request_no, amount, imported_at, source_row, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("speed_lark", "speed-1", "REQ-1", "10.0", 20.0, 1, "{}"),
+    )
+    db.execute(
+        """
+        INSERT INTO source_transactions(
+            source_key, record_key, request_no, amount, imported_at, source_row, raw_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        ("payment_lark", "payment-1", "REQ-2", "20.0", 10.0, 2, "{}"),
+    )
+
+    provider = SQLiteReadModelProvider(db_path)
+    payload = provider.source_transactions(source_keys=("speed_lark",), limit=1, offset=0)
+
+    assert payload["rows"][0]["record_key"] == "speed-1"
+    assert payload["rows"][0]["request_no"] == "REQ-1"
+    assert payload["limit"] == 1
+    assert payload["offset"] == 0
+    assert payload["has_more"] is False
+    assert payload["source_keys"] == ["speed_lark"]
 
 
 def test_sqlite_read_model_provider_includes_master_row_revisions(tmp_path) -> None:
@@ -528,7 +601,6 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     def runner(query: str, params: tuple) -> list[dict]:
-        del params
         lowered = " ".join(query.casefold().split())
         if (
             "from cloud_project_master p" in lowered
@@ -554,31 +626,6 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
                     "revision": 4,
                 }
             ]
-        if "from data_source_meta" in lowered:
-            return [
-                {
-                    "source_key": "scope.dynamic_cost",
-                    "updated_at": 1000.0,
-                    "status": "success",
-                    "detail": "imported 1 external cost rows",
-                    "excel_path": "dynamic.xlsx",
-                }
-            ]
-        if "from external_cost_snapshots" in lowered:
-            return [
-                {
-                    "source_key": "scope.dynamic_cost",
-                    "cost_code": "04-02-0010",
-                    "incurred_cost": 100.0,
-                    "pending_cost": 25.0,
-                    "dynamic_cost": 125.0,
-                    "source_record_id": "row-1",
-                    "request_no": "REQ-1",
-                    "updated_at": 1000.0,
-                    "imported_at": 1000.0,
-                    "raw_json": {"Cost Code": "04-02-0010"},
-                }
-            ]
         if "from cloud_off_process_cost" in lowered:
             return [
                 {
@@ -598,6 +645,26 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
                     "is_deleted": 0,
                 }
             ]
+        if "from source_transactions" in lowered:
+            assert params == (["speed_lark"], 2, 0)
+            return [
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "speed-1",
+                    "request_no": "REQ-1",
+                    "amount": "10.0",
+                    "imported_at": 20.0,
+                    "source_row": 1,
+                },
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "speed-2",
+                    "request_no": "REQ-2",
+                    "amount": "20.0",
+                    "imported_at": 10.0,
+                    "source_row": 2,
+                },
+            ]
         return []
 
     provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
@@ -605,11 +672,12 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
     assert provider.project_master()[0]["project_name"] == "Alpha"
     assert provider.project_master()[0]["revision"] == 7
     assert provider.vendor_master()[0]["scope_of_work"] == "Framing"
-    external = provider.external_costs(source_key="scope.dynamic_cost")
-    assert external["source_meta"]["status"] == "success"
-    assert external["rows_by_cost_code"]["04-02-0010"]["dynamic_cost"] == 125.0
     off_process = provider.off_process_costs()
     assert off_process["rows"][0]["id"] == "opc-1"
+    source_rows = provider.source_transactions(source_keys=("speed_lark",), limit=1, offset=0)
+    assert source_rows["rows"][0]["record_key"] == "speed-1"
+    assert source_rows["limit"] == 1
+    assert source_rows["has_more"] is True
 
 
 def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> None:
@@ -752,7 +820,6 @@ def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
                 "cloud_project_budget_versions",
                 "cloud_cost_snapshots",
                 "data_source_meta",
-                "external_cost_snapshots",
                 "cloud_off_process_cost",
             )
         ):
@@ -771,11 +838,9 @@ def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
 
     project_info = provider.project_info()
     cost_summary = provider.cost_summary(user=user)
-    external = provider.external_costs(source_key="scope.dynamic_cost")
     off_process = provider.off_process_costs()
 
     assert project_info["custom_columns"] == []
     assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 0.0
     assert cost_summary["rows"][0]["values"]["summary_dynamic_cost"] == 0.0
-    assert external["rows_by_cost_code"] == {}
     assert off_process["rows"] == []

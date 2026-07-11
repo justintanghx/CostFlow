@@ -49,7 +49,6 @@ ACTION_IMPORT_COST_CODE_DICT = "import_cost_code_dict"  # 科目释义
 ACTION_IMPORT_PROJECT_MASTER = "import_project_master"  # 标准项目名称
 ACTION_IMPORT_VENDOR_MASTER = "import_vendor_master"  # 标准供应商库
 ACTION_IMPORT_PROJECT_AREA = "import_project_area"  # 项目信息(面积表)
-ACTION_IMPORT_CONTRACT_SCOPE = "import_contract_scope"  # 承包范围表
 ACTION_IMPORT_CONTRACT_LEDGER = "import_contract_ledger"  # 合同台账
 ACTION_IMPORT_WORKER_ROSTER = "import_worker_roster"  # 工人名单
 ACTION_IMPORT_OFF_PROCESS_COST = "import_off_process_cost"  # 无流程成本
@@ -63,7 +62,6 @@ IMPORT_ACTIONS = frozenset(
         ACTION_IMPORT_PROJECT_MASTER,
         ACTION_IMPORT_VENDOR_MASTER,
         ACTION_IMPORT_PROJECT_AREA,
-        ACTION_IMPORT_CONTRACT_SCOPE,
         ACTION_IMPORT_CONTRACT_LEDGER,
         ACTION_IMPORT_WORKER_ROSTER,
         ACTION_IMPORT_OFF_PROCESS_COST,

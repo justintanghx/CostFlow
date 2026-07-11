@@ -133,6 +133,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[26].status == "pass"
     assert by_id[27].status == "fail"
     assert by_id[28].status == "fail"
+    assert by_id[29].status == "pass"
 
 
 def test_release_sanity_gate_fails_when_packet_counts_waiver_as_ready(tmp_path: Path) -> None:
@@ -288,6 +289,96 @@ def test_release_sanity_gate_fails_when_desktop_cloud_authority_can_fallback_to_
     assert "desktop cloud authority" in check.detail
 
 
+def test_release_sanity_gate_rejects_old_source_import_route(monkeypatch) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "app.py":
+            return '@app.post("/imports/files")\n@app.post("/source/import")\nparse_import_file\n_apply_source_import_write_contract\n_permission_for_import_type'
+        if path.name == "file_imports.py":
+            return "\n".join(
+                [
+                    "MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024",
+                    '"source_speed_lark"',
+                    '"source_payment_lark"',
+                    '"source_ramp"',
+                    '"project_budget"',
+                    '"off_process_cost"',
+                    '"project_master"',
+                    '"vendor_master"',
+                    '"project_area"',
+                    '"contract_ledger"',
+                    '"worker_roster"',
+                    '"cost_code_dict"',
+                    "transform_artifact_to_flow_rows",
+                    "BUSINESS_IMPORT_ENTITY_TYPES",
+                ]
+            )
+        if path.name == "business_api_source_imports.py":
+            return "SOURCE_FILE_IMPORT_TYPES\nBUSINESS_FILE_IMPORT_TYPES\nclient.import_file"
+        if path.name == "refresh.py":
+            return "ingest_source_artifact\nimport_adapter=import_adapter"
+        if path.name in {"test_business_api_contracts.py", "test_workers.py"}:
+            return "\n".join(
+                [
+                    "test_business_api_file_import_is_idempotent_and_advances_revision",
+                    "test_business_api_source_import_service_uploads_raw_file",
+                    "test_business_api_source_import_service_has_no_prepared_row_method",
+                ]
+            )
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_cloud_file_import_surface_static()
+
+    assert check.status == "fail"
+    assert "/source/import route" in check.observed
+
+
+def test_release_sanity_gate_requires_all_cloud_file_import_types(monkeypatch) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "app.py":
+            return '@app.post("/imports/files")\nparse_import_file\n_apply_source_import_write_contract\n_permission_for_import_type'
+        if path.name == "file_imports.py":
+            return "\n".join(
+                [
+                    "MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024",
+                    '"source_speed_lark"',
+                    '"source_payment_lark"',
+                    # source_ramp intentionally missing.
+                    '"project_budget"',
+                    '"off_process_cost"',
+                    '"project_master"',
+                    '"vendor_master"',
+                    '"project_area"',
+                    '"contract_ledger"',
+                    '"worker_roster"',
+                    '"cost_code_dict"',
+                    "transform_artifact_to_flow_rows",
+                    "BUSINESS_IMPORT_ENTITY_TYPES",
+                ]
+            )
+        if path.name == "business_api_source_imports.py":
+            return "SOURCE_FILE_IMPORT_TYPES\nBUSINESS_FILE_IMPORT_TYPES\nclient.import_file"
+        if path.name == "refresh.py":
+            return "ingest_source_artifact\nimport_adapter=import_adapter"
+        if path.name in {"test_business_api_contracts.py", "test_workers.py"}:
+            return "\n".join(
+                [
+                    "test_business_api_file_import_is_idempotent_and_advances_revision",
+                    "test_business_api_source_import_service_uploads_raw_file",
+                    "test_business_api_source_import_service_has_no_prepared_row_method",
+                ]
+            )
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_cloud_file_import_surface_static()
+
+    assert check.status == "fail"
+    assert '"source_ramp"' in check.observed
+
+
 def test_release_sanity_gate_fails_when_cloud_diagnostics_ingestion_is_missing(
     monkeypatch,
 ) -> None:
@@ -335,7 +426,53 @@ def test_release_sanity_gate_fails_when_server_side_permission_model_is_missing(
 
     assert check.status == "fail"
     assert "server-side permission model" in check.detail
-    assert "test_business_api_source_import_respects_import_deny_rule" in check.observed
+    assert "test_business_api_file_import_respects_import_deny_rule" in check.observed
+
+
+def test_release_sanity_gate_rejects_external_cost_runtime_bridge(monkeypatch) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "app.py" and path.parent.name == "business_api":
+            return 'ROUTES = ["/source/import"]\nkind = "external_costs"'
+        if path.name == "012_drop_external_cost_snapshots.sql":
+            return "drop table if exists external_cost_snapshots;"
+        if path.name == "test_invariants.py":
+            return "def test_external_cost_import_bridge_stays_retired(): pass"
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_external_cost_import_bridge_retired_static()
+
+    assert check.status == "fail"
+    assert "external_costs" in check.observed
+
+
+def test_release_sanity_gate_requires_external_cost_drop_sql(monkeypatch) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "test_invariants.py":
+            return "def test_external_cost_import_bridge_stays_retired(): pass"
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_external_cost_import_bridge_retired_static()
+
+    assert check.status == "fail"
+    assert "drop sql missing" in check.observed
+
+
+def test_release_sanity_gate_flags_local_raw_source_runtime(monkeypatch) -> None:
+    def fake_read_text(path: Path) -> str:
+        if path.name == "loader.py":
+            return "from costflow.db import FlowTransactionDAO\nload_flow_transactions(db)"
+        return ""
+
+    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+
+    check = mod._check_strict_local_raw_source_code_removed_static()
+
+    assert check.status == "fail"
+    assert "FlowTransactionDAO" in check.observed
 
 
 def test_release_sanity_gate_fails_when_cloud_compute_job_execution_is_missing(
@@ -577,3 +714,40 @@ def test_release_sanity_gate_accepts_admin_workflow_with_existing_evidence_refs(
     check = mod._check_admin_workflow_acceptance(tmp_path)
 
     assert check.status == "pass"
+
+def test_release_sanity_gate_fails_when_encoding_guard_reports_issue(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    broken = tmp_path / "broken.py"
+    issue = mod.phase9_encoding_guard.GuardIssue(broken, "compile", "SyntaxError")
+    monkeypatch.setattr(mod.phase9_encoding_guard, "discover_all_text_files", lambda root: [broken])
+    monkeypatch.setattr(mod.phase9_encoding_guard, "check_paths", lambda root, paths: [issue])
+
+    check = mod._check_source_encoding_compile_guard()
+
+    assert check.status == "fail"
+    assert "UTF-8 readable" in check.detail
+    assert "SyntaxError" in check.observed
+
+
+def test_release_sanity_gate_requires_session_revocation_force_offline() -> None:
+    check = mod._check_session_revocation_ready_static()
+
+    assert check.status == "pass"
+
+
+def test_release_sanity_gate_rejects_missing_session_revocation_sql(monkeypatch) -> None:
+    original = mod._read_text
+
+    def fake_read(path: Path) -> str:
+        if path.as_posix().endswith("admin_service/session_revocation.sql"):
+            return "-- missing revoked_at"
+        return original(path)
+
+    monkeypatch.setattr(mod, "_read_text", fake_read)
+
+    check = mod._check_session_revocation_ready_static()
+
+    assert check.status == "fail"
+    assert "session_revocation.sql:add column if not exists revoked_at" in check.observed

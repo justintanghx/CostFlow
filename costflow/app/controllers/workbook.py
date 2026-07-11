@@ -5,9 +5,8 @@ intermediate step toward a fully composed controller). ``MainWindow`` mixes
 ``WorkbookMixin`` in, so every ``self`` reference resolves through the normal
 MRO and runtime behavior is unchanged.
 
-The v2 loader / split engine / cache live in ``costflow`` and are imported
-lazily inside the methods; ``ExcelLoadWorker``/``LarkProLoadWorker``/
-``SplitPrecomputeWorker`` come from ``costflow.workers``.
+The split engine / cache live in ``costflow`` and are imported lazily inside
+the methods; ``SplitPrecomputeWorker`` comes from ``costflow.workers``.
 """
 
 from __future__ import annotations
@@ -15,14 +14,10 @@ from __future__ import annotations
 import os
 
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QMessageBox
 
 from costflow.paths import inputs_dir
-from costflow.workers import (
-    ExcelLoadWorker,
-    LarkProLoadWorker,
-    SplitPrecomputeWorker,
-)
+from costflow.workers import SplitPrecomputeWorker
 
 
 class WorkbookMixin:
@@ -105,77 +100,14 @@ class WorkbookMixin:
             # Phase 4 M4.4 — 同步驱动: 定时把本地改动推云 + 拉别机改动。仅在云端已配置 + 已登录时起
             # (单机/离线/未登录/测试不起 → 不联网、不积压)。
             try:
-                cloud = getattr(self, "_costflow_cloud", None)
-                business_api_mode = False
                 try:
-                    from costflow.services.business_api_read_models import (
-                        business_api_read_models_enabled,
-                    )
-
-                    business_api_mode = business_api_read_models_enabled(self._costflow_db)
+                    self._costflow_db.set_outbox_enabled(False)
                 except Exception:
-                    business_api_mode = False
-                if business_api_mode:
-                    try:
-                        self._costflow_db.set_outbox_enabled(False)
-                    except Exception:
-                        pass
-                    self._costflow_sync_driver = None
-                elif (
-                    cloud is not None
-                    and getattr(cloud, "is_configured", False)
-                    and getattr(cloud, "is_logged_in", False)
-                    and not os.environ.get("PYTEST_CURRENT_TEST")
-                ):
-                    # 同步根治 第1层: 本机已接入云同步 → 武装 outbox 触发器(持久), 此后「写镜像表即入队」,
-                    # 任何写入点(含裸 SQL)都不可能漏同步。单机/未配置不武装 → 触发器空转、队列不积压。
-                    try:
-                        self._costflow_db.set_outbox_enabled(True)
-                    except Exception:
-                        pass
-                    from costflow.services.sync_driver import SyncDriverService
-                    from costflow.services.sync_engine import SyncEngine
-
-                    self._costflow_sync_driver = SyncDriverService(
-                        SyncEngine(cloud, self._costflow_db), parent=self
-                    )
-                    # B4: 每次后台同步结束回 UI 线程刷新「同步冲突」角标(信号跨线程自动排队, 安全)。
-                    cb = getattr(self, "_v2_on_background_sync_finished", None)
-                    if cb is not None:
-                        self._costflow_sync_driver.syncFinished.connect(cb)
-                    # A2: 开机对齐开始 → 状态栏提示「正在从云端同步…」(跨线程信号自动排队回 UI 线程)。
-                    cb_start = getattr(self, "_v2_on_background_sync_started", None)
-                    if cb_start is not None:
-                        self._costflow_sync_driver.syncStarted.connect(cb_start)
-                    # A2: 同步失败也要清提示, 否则卡屏上。
-                    cb_fail = getattr(self, "_v2_on_background_sync_failed", None)
-                    if cb_fail is not None:
-                        self._costflow_sync_driver.syncFailed.connect(cb_fail)
-                    self._costflow_sync_driver.start()
-                    # S3 同步重做(2026-06-26): 开机不再「数行数对账 → 不一致就全量重下整库 + 强制去重重拆」。
-                    # owner 报障"每次开机全量重下"的根因 = 本机与云端有效行数几乎总不等(云端 1425 合同 vs 本机
-                    # 活 770、split_rows 只手动行上云等), 故 converge_if_needed 几乎每次都判不一致 →
-                    # reconcile_and_converge 清零水位线全量 pull + _dedup_stable_ids_once(force) 重拆 43k 行 = 卡。
-                    # 改为开机只做**增量 sync**: 首次(空库/水位线=0)仍一次性拉全量(必要), 之后只拉「比水位线新」的
-                    # 几行 → 冷启对齐拉≈0、不重拆。「存量补齐」的罕见需求保留为手动「一键全量补齐」按钮
-                    # (views/reconcile_dialog.ReconcileDialog, 由 main_window 账户菜单开)。
-                    # flag=COSTFLOW_NO_STARTUP_CONVERGE(默认开); 置 0 回到旧的开机自动对齐(零行为差, 供回退)。
-                    if os.environ.get("COSTFLOW_NO_STARTUP_CONVERGE", "1") != "0":
-                        self._costflow_sync_driver.sync_async()
-                    else:
-                        self._costflow_sync_driver.converge_async()
-            except Exception as e:
-                print(f"sync driver init warning: {e}")
+                    pass
                 self._costflow_sync_driver = None
-            # B4: 启动时先按本地 conflict_log 刷一次冲突角标(联网与否都刷)。
-            try:
-                refresh_badge = getattr(self, "_v2_refresh_conflict_badge", None)
-                if refresh_badge is not None:
-                    refresh_badge()
             except Exception as e:
-                print(f"conflict badge refresh warning: {e}")
-            # 硬化 A4: 后台检查更新 / 是否受支持(版本过旧→只读)。没配清单地址=静默不做。
-            # 测试环境不查(PYTEST_CURRENT_TEST), 不联网、不锁只读。
+                print(f"cloud authority sync shutdown warning: {e}")
+                self._costflow_sync_driver = None
             try:
                 if not os.environ.get("PYTEST_CURRENT_TEST"):
                     from costflow import __version__ as _cf_version
@@ -371,57 +303,70 @@ class WorkbookMixin:
     def load_default_excel(self, startup=False, allow_during_refresh=False):
         self.ensure_costflow()
         try:
-            from costflow.db import FlowTransactionDAO
-
-            if self._costflow_db is not None and FlowTransactionDAO(self._costflow_db).count() > 0:
-                self.load_excel(
-                    "SQLite:flow_transactions",
-                    silent=startup,
-                    allow_during_refresh=allow_during_refresh,
-                )
+            if self._load_business_api_default_source_snapshot():
                 return
+            if hasattr(self, "_v2_refresh_all_views"):
+                self._v2_refresh_all_views()
+            self.lbl_excel_status.setText("Business API cloud data refreshed")
+            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+            return
         except Exception as e:
-            print(f"SQLite default load warning: {e}")
-        self.lbl_excel_status.setText("尚无 SQLite 数据，请自动更新或手动导入源文件")
-        self.lbl_excel_status.setStyleSheet("color: #5f6368; font-weight: bold;")
+            print(f"Business API default refresh warning: {e}")
+        self.lbl_excel_status.setText("Business API cloud data unavailable")
+        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
         if not startup:
             QMessageBox.information(
                 self,
-                "尚无数据",
-                "当前 SQLite 中没有线上源数据。\n\n请使用“自动更新”下载线上数据，或使用“手动导入”导入 Speed/Payment/Ramp 源文件。",
+                "Cloud data unavailable",
+                "CostFlow could not refresh data from Business API. Check network, login state, or contact an administrator.",
             )
 
-    def select_excel_file(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择 Lark&Ramp 动态数据 Excel",
-            inputs_dir(self.script_dir()),
-            "Excel Files (*.xlsm *.xlsx)",
-        )
-        if path:
-            self.load_excel(path)
-
-    def load_excel(self, path, silent=False, allow_during_refresh=False):
-        if self.download_active and not self.confirm_cancel_for_refilter():
-            return
-        if self.refresh_active() and not allow_during_refresh:
-            QMessageBox.information(
-                self, "正在更新", "当前正在更新 Lark/Ramp 数据源，请等待完成后再导入 Excel。"
+    def _load_business_api_default_source_snapshot(self) -> bool:
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return False
+        try:
+            from costflow.cost_code import CostCodeIndex
+            from costflow.project_map import ProjectIndex, VendorIndex
+            from costflow.services.business_api_read_models import (
+                API_UNAVAILABLE_SOURCE,
+                business_api_read_models_enabled,
+                load_source_transactions_for_desktop,
             )
-            return
-        self.silent_excel_load = silent
-        self.set_loading_state(True, f"正在后台导入：{os.path.basename(path)} ...")
-        if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
-            self.update_lark_refresh_stage("正在展示数据", 96)
-            self.update_ramp_refresh_stage("正在展示数据", 96)
-        self._v2_load_workbook(path, silent=silent)
+
+            if not business_api_read_models_enabled(db):
+                return False
+            result = load_source_transactions_for_desktop(
+                db,
+                getattr(self, "_costflow_cloud", None),
+            )
+            if result.source == API_UNAVAILABLE_SOURCE:
+                return False
+            cost_codes = getattr(self, "_costflow_cost_codes", None) or CostCodeIndex([])
+            self._on_v2_loaded(
+                "business-api://source-transactions",
+                result.records,
+                cost_codes,
+                ProjectIndex([]),
+                VendorIndex([]),
+                [],
+                split_engine=None,
+                silent=True,
+                invalidate_read_model_caches=False,
+                start_split_precompute=False,
+            )
+            self.lbl_excel_status.setText(
+                f"Business API cloud source rows refreshed: {len(result.records)}"
+            )
+            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+            return True
+        except Exception as e:
+            print(f"business api source snapshot load warning: {e}")
+            return False
 
     def set_loading_state(self, loading, text=None):
         busy = loading
-        self.btn_auto_excel.setEnabled(not busy)
         self.btn_refresh_lark_data.setEnabled(not busy)
-        self.btn_select_excel.setEnabled(not busy)
-        self.btn_excel_help.setEnabled(not busy)
         if loading and (
             self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible()
         ):
@@ -430,87 +375,22 @@ class WorkbookMixin:
             self.lbl_excel_status.setText(text)
             self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
 
-    def on_excel_loaded(self, path, records):
-        if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
-            if self.lark_refresh_progress.isVisible():
-                self.update_lark_refresh_stage("正在展示数据", 98)
-            if self.ramp_refresh_progress.isVisible():
-                self.update_ramp_refresh_stage("正在展示数据", 98)
-        self.excel_path = path
-        self.all_records = records
-        # C0: 记录「此刻已加载的源数据指纹」, 供后台同步完成判断「要不要真重导」(指纹没变就跳过, 不卡 UI)。
-        fp_fn = getattr(self, "_v2_source_data_fingerprint", None)
-        if fp_fn is not None:
-            try:
-                self._v2_loaded_source_fingerprint = fp_fn()
-            except Exception:
-                pass
-        # C3+ Stage A(信息数据网络): 记录主数据指纹基线, 供后台同步判断「哪类主数据变了」→ 传播重识别
-        # (载入时识别本就最新, 故基线即此刻状态; 之后同步带来的主数据变更据此触发沿依赖链传播)。
-        mfp_fn = getattr(self, "_v2_master_data_fingerprints", None)
-        if mfp_fn is not None:
-            try:
-                self._v2_loaded_master_fingerprints = mfp_fn()
-            except Exception:
-                pass
-        self.failed_task_list = []
-        self.column_filters = {}
-        self.refresh_header_filter_styles()
-        self.refresh_door_filter_options()
-        self.apply_filters()
-        self.lbl_excel_status.setText(f"已分析 {len(records)} 条数据")
-        self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
-        if self.lark_refresh_progress.isVisible() or self.ramp_refresh_progress.isVisible():
-            self.lark_refresh_progress.setValue(100)
-            self.lark_refresh_progress.setFormat("100%")
-            self.ramp_refresh_progress.setValue(100)
-            self.ramp_refresh_progress.setFormat("100%")
-            QTimer.singleShot(1200, lambda: self.lark_refresh_progress.setVisible(False))
-            QTimer.singleShot(1200, lambda: self.ramp_refresh_progress.setVisible(False))
-            QTimer.singleShot(1200, lambda: self.speed_refresh_progress.setVisible(False))
-            QTimer.singleShot(1200, lambda: self.payment_refresh_progress.setVisible(False))
-        if not self.silent_excel_load:
-            QMessageBox.information(self, "导入完成", f"已导入 {len(records)} 行 Lark/Ramp 数据。")
-        self.silent_excel_load = False
-
-    def on_excel_failed(self, error):
-        self.lbl_excel_status.setText("导入失败")
-        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-        if not self.silent_excel_load:
-            QMessageBox.warning(
-                self,
-                "Excel 导入失败",
-                f"无法识别所选 Excel。\n\n{self.excel_requirements_text()}\n\n错误详情：{error}",
-            )
-        self.silent_excel_load = False
-
-    def _v2_load_workbook(self, path, silent=False):
-        """Kick off the new costflow pipeline on a QThread (Batch A1)。
-
-        修#4 A.5(silent race·2026-06-24): ``silent`` 经闭包**按本次加载捕获**传给 ``_on_v2_loaded``,
-        取代原先读共享实例变量 ``self.silent_excel_load`` —— 后者在「同步重导(silent=True)」与「手动
-        导入(silent=False)」并发时会被对方覆盖, 导致同步重导误弹「导入完成 N 行」模态框(阻塞 UI=卡)。
-        每次加载各看各的 silent, 不再串。flag COSTFLOW_PER_LOAD_SILENT=0 退回老共享变量行为。"""
-        self.ensure_costflow()
-        if self._costflow_load_worker is not None and self._costflow_load_worker.isRunning():
-            self._costflow_load_worker.wait(200)
-        worker = LarkProLoadWorker(path, self.script_dir(), self._costflow_db)
-        if os.environ.get("COSTFLOW_PER_LOAD_SILENT", "1") != "0":
-            worker.loaded.connect(lambda *a, _s=silent: self._on_v2_loaded(*a, silent=_s))
-        else:
-            worker.loaded.connect(self._on_v2_loaded)
-        worker.failed.connect(self._on_v2_load_failed)
-        worker.finished.connect(lambda: self.set_loading_state(False))
-        self._costflow_load_worker = worker
-        worker.start()
-
     def _on_v2_loaded(
-        self, path, records, cost_codes, projects, vendors, warnings, split_engine=None, silent=None
+        self,
+        path,
+        records,
+        cost_codes,
+        projects,
+        vendors,
+        warnings,
+        split_engine=None,
+        silent=None,
+        invalidate_read_model_caches=True,
+        start_split_precompute=True,
     ):
-        """Receiver for ``LarkProLoadWorker.loaded``.
+        """Apply an already-authorized cloud/in-memory source snapshot to the UI.
 
         修#4 A.5: ``silent`` 缺省 None → 回退共享变量 ``self.silent_excel_load``(老行为/兼容其它调用方);
-        由 ``_v2_load_workbook`` 闭包按本次加载传入真值时, 用它判断是否弹「导入完成」框, 不再被并发加载串。
 
         Re-populates both the legacy ``self.all_records`` dict list and the
         new ``self._costflow_records`` Record list, then refreshes both
@@ -529,7 +409,8 @@ class WorkbookMixin:
                     load_master_indexes_for_desktop,
                 )
 
-                invalidate_all_read_model_caches(self._costflow_db)
+                if invalidate_read_model_caches:
+                    invalidate_all_read_model_caches(self._costflow_db)
                 master_indexes = load_master_indexes_for_desktop(
                     self._costflow_db,
                     getattr(self, "_costflow_cloud", None),
@@ -549,12 +430,11 @@ class WorkbookMixin:
                 self._business_api_master_index_source = "local_db"
                 self._business_api_master_index_snapshot_versions = {}
             # ★性能(S5c): 供应商/数据重载 → 清承诺索引缓存 + 暖解析器缓存(否则复用旧 vendors 的解析)。
-            # 新 split_engine 自带 load_worker 暖好的 _commitment_vendor_resolver, 故清控制器侧缓存即可。
+            # Clear controller-side resolver caches after a new cloud snapshot.
             self._v2_commitment_index_cache = None
             self._v2_commitment_vendor_resolver_cache = None
-            # 主数据镜像已移入 load_workbook_bundle → resolve_master_indexes，且改为
-            # 仅"DB 为空时播种一次"。不再在此每次加载用 xlsx 覆盖 DB，否则会抹掉用户
-            # 在界面里对标准项目/供应商表的编辑 (owner: DB 为准、界面编辑生效)。
+            # Master data is supplied by the business API/read-model helper;
+            # the desktop no longer overwrites master data from a local workbook.
             self._v2_summary_project_filter = None
             self._v2_rebuild_summary_project_menu()
             # Build split engine for the new grid (single source of truth for
@@ -609,7 +489,7 @@ class WorkbookMixin:
                 self._v2_pending_version_recompute = False
                 print("更新后强制完整重算: 启动 force_resplit(auto=True)")
                 self._v2_force_resplit(auto=True)
-            else:
+            elif start_split_precompute:
                 self._maybe_start_split_precompute(path, records, split_engine is not None)
             self._v2_startup_apply_filters()
             self._schedule_presenter_cache_warm()
@@ -943,25 +823,7 @@ class WorkbookMixin:
         self._v2_run_pending_source_reload()
 
     def _on_v2_load_failed(self, error):
-        # If the new pipeline fails for any reason and we have a legacy
-        # ExcelLoadWorker available, fall back to it so the user still sees
-        # something rather than a blank app.
         print(f"v2 pipeline failed: {error}")
-        # Try the legacy ExcelLoadWorker path as a safety net so the user still
-        # sees something rather than a blank app.
-        try:
-            if self.excel_path == "SQLite:flow_transactions":
-                raise RuntimeError(error)
-            if not self.excel_path:
-                raise RuntimeError(error)
-            self.excel_worker = ExcelLoadWorker(self.excel_path)
-            self.excel_worker.loaded.connect(self.on_excel_loaded)
-            self.excel_worker.failed.connect(self.on_excel_failed)
-            self.excel_worker.finished.connect(lambda: self.set_loading_state(False))
-            self.excel_worker.start()
-            self.lbl_excel_status.setText("v2 加载失败，正在尝试旧管线…")
-            self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
-            return
-        except Exception:
-            pass
-        self.on_excel_failed(error)
+        self.lbl_excel_status.setText("Business API cloud data unavailable")
+        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        self.silent_excel_load = False

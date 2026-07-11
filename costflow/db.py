@@ -12,10 +12,9 @@ Tables:
     translation_cache    Translator response cache.
     sync_state           Cloud sync watermarks (Phase 4).
     settings             Misc key/value config.
-    data_source_meta     Last refresh status per external data source.
-    external_cost_snapshots  Strictly-imported online dynamic cost snapshots.
-    flow_transactions    Canonical Speed/Payment/Ramp rows imported from online exports.
-    cloud_*              Local mirrors for Supabase business/source tables.
+    data_source_meta     Last cloud import status cached for display.
+    flow_transactions    Read-only display cache for cloud source_transactions.
+    cloud_*              Local display/cache mirrors for Supabase business tables.
     cloud_rescue_requests  Local-data rescue requests awaiting admin approval.
     sync_queue           Local-first write queue for cloud sync.
     audit_log            Append-only business audit entries.
@@ -48,7 +47,7 @@ from .schema import (
 )
 
 DB_FILENAME = "costflow.db"
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 37
 
 # 修#9 (卡顿·DB 批量预取·2026-06-24): 把刷新路径上的 N+1 查询合并成 chunked IN-list。
 # flag=0 退回逐条查询老行为。SQLite 默认 SQLITE_MAX_VARIABLE_NUMBER=999 (旧) / 32766 (3.32+);
@@ -621,26 +620,8 @@ class Database:
         )
 
     def _apply_v8(self) -> None:
-        """External dynamic-cost snapshots imported from Feishu or files."""
-        self._conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS external_cost_snapshots (
-                source_key TEXT NOT NULL,
-                cost_code TEXT NOT NULL,
-                incurred_cost REAL NOT NULL,
-                pending_cost REAL,
-                dynamic_cost REAL,
-                source_record_id TEXT,
-                request_no TEXT,
-                updated_at REAL NOT NULL,
-                imported_at REAL NOT NULL,
-                raw_json TEXT,
-                PRIMARY KEY (source_key, cost_code)
-            );
-            CREATE INDEX IF NOT EXISTS idx_external_cost_snapshots_code
-                ON external_cost_snapshots(cost_code);
-            """
-        )
+        """Retired v8 external-cost snapshot table."""
+        return None
 
     def _apply_v9(self) -> None:
         """Contract split remarks for allocation audit trail."""
@@ -1406,12 +1387,14 @@ class Database:
         self._apply_v31()
         self._apply_v32()
         self._apply_v34()
+        self._apply_v35()
+        self._apply_v36()
+        self._apply_v37()
         self._ensure_split_recognition_columns()
         self._ensure_split_cost_code_recognition_columns()
         self._ensure_master_source_columns()
         self._ensure_cell_state_sync_columns()
         self._ensure_contract_ledger_link_columns()
-        self._ensure_cloud_source_rows()
         self._ensure_rescue_requests()
         self._ensure_outbox_triggers()
 
@@ -1490,37 +1473,6 @@ class Database:
                     self._conn.execute(f"ALTER TABLE cloud_contract_ledger ADD COLUMN {name} TEXT")
                 except Exception:  # noqa: BLE001 — 列已存在/极早期 → 下次开库重补
                     pass
-
-    def _ensure_cloud_source_rows(self) -> None:
-        """Cloud-ready row-level source mirror used by the explicit source outbox lane."""
-        self._conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS cloud_source_rows (
-                org_id TEXT NOT NULL,
-                source_key TEXT NOT NULL,
-                record_key TEXT NOT NULL,
-                row_hash TEXT NOT NULL DEFAULT '',
-                base_row_hash TEXT DEFAULT '',
-                payload_json TEXT DEFAULT '',
-                source_row INTEGER,
-                source_updated_at TEXT,
-                import_batch_id TEXT DEFAULT '',
-                created_at TEXT,
-                updated_at TEXT,
-                revision INTEGER NOT NULL DEFAULT 1,
-                updated_by TEXT DEFAULT '',
-                is_deleted INTEGER NOT NULL DEFAULT 0,
-                deleted_at TEXT,
-                client_request_id TEXT DEFAULT '',
-                raw_json TEXT,
-                PRIMARY KEY (org_id, source_key, record_key)
-            );
-            CREATE INDEX IF NOT EXISTS idx_cloud_source_rows_updated
-                ON cloud_source_rows(updated_at);
-            CREATE INDEX IF NOT EXISTS idx_cloud_source_rows_source
-                ON cloud_source_rows(org_id, source_key, is_deleted);
-            """
-        )
 
     def _ensure_outbox_triggers(self) -> None:
         """同步根治 第1层: 由 ``MIRROR_ENTITIES`` 注册表生成「写镜像表即入队」的 SQLite 触发器。
@@ -2267,6 +2219,72 @@ class Database:
         """v34 - display-only project/vendor number columns for master rows."""
         self._ensure_master_source_columns()
 
+    def _apply_v35(self) -> None:
+        """v35 - retire local external-cost snapshot storage."""
+        self._conn.execute("DROP TABLE IF EXISTS external_cost_snapshots")
+
+    def _apply_v36(self) -> None:
+        """v36 - retire local source-row delta staging."""
+        self._conn.execute("DROP TABLE IF EXISTS cloud_source_rows")
+
+    def _apply_v37(self) -> None:
+        """v37 - local bridge table matching cloud source_transactions."""
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS source_import_batches (
+                source_batch_id TEXT PRIMARY KEY,
+                source_key TEXT NOT NULL,
+                source_kind TEXT NOT NULL DEFAULT 'source_rows',
+                source_detail TEXT NOT NULL DEFAULT '',
+                rows_imported INTEGER NOT NULL DEFAULT 0,
+                rows_skipped INTEGER NOT NULL DEFAULT 0,
+                imported_at REAL NOT NULL DEFAULT 0,
+                raw_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS idx_source_import_batches_source_imported
+                ON source_import_batches(source_key, imported_at DESC);
+
+            CREATE TABLE IF NOT EXISTS source_transactions (
+                source_key TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                flow_type TEXT NOT NULL DEFAULT '',
+                request_no TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT '',
+                desc_project TEXT NOT NULL DEFAULT '',
+                has_attachment TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                attachment_count TEXT NOT NULL DEFAULT '',
+                desc_reason TEXT NOT NULL DEFAULT '',
+                desc_details TEXT NOT NULL DEFAULT '',
+                desc_cost_code TEXT NOT NULL DEFAULT '',
+                sw_cost_code TEXT NOT NULL DEFAULT '',
+                payer TEXT NOT NULL DEFAULT '',
+                payee TEXT NOT NULL DEFAULT '',
+                amount TEXT NOT NULL DEFAULT '',
+                flow_split_amount TEXT NOT NULL DEFAULT '',
+                sw_split_amount TEXT NOT NULL DEFAULT '',
+                d_door_numbers TEXT NOT NULL DEFAULT '',
+                fg_door_numbers TEXT NOT NULL DEFAULT '',
+                desc_project_addr TEXT NOT NULL DEFAULT '',
+                sw_project_addr TEXT NOT NULL DEFAULT '',
+                split_row_type TEXT NOT NULL DEFAULT '',
+                split_basis TEXT NOT NULL DEFAULT '',
+                remark TEXT NOT NULL DEFAULT '',
+                source_artifact_path TEXT NOT NULL DEFAULT '',
+                source_sheet TEXT NOT NULL DEFAULT '',
+                source_row INTEGER,
+                source_record_id TEXT NOT NULL DEFAULT '',
+                imported_at REAL NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL DEFAULT 0,
+                raw_json TEXT NOT NULL DEFAULT '{}',
+                source_batch_id TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (source_key, record_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_source_transactions_source_imported
+                ON source_transactions(source_key, imported_at DESC);
+            """
+        )
+
     def _ensure_flow_recognition_columns(self) -> None:
         cols = set(self._table_columns("flow_transactions"))
         for name, sql_type in FLOW_RECOGNITION_COLUMNS.items():
@@ -3012,90 +3030,6 @@ class DataSourceMetaDAO:
         }
 
 
-class ExternalCostSnapshotDAO:
-    """Imported online dynamic-cost rows keyed by source and Cost Code."""
-
-    def __init__(self, db: Database):
-        self.db = db
-
-    def replace_source(self, source_key: str, rows: List[Dict[str, object]]) -> None:
-        now = time.time()
-        with self.db.transaction() as conn:
-            conn.execute("DELETE FROM external_cost_snapshots WHERE source_key=?", (source_key,))
-            for row in rows:
-                conn.execute(
-                    """
-                    INSERT INTO external_cost_snapshots(
-                        source_key, cost_code, incurred_cost, pending_cost,
-                        dynamic_cost, source_record_id, request_no, updated_at,
-                        imported_at, raw_json
-                    ) VALUES(?,?,?,?,?,?,?,?,?,?)
-                    """,
-                    (
-                        source_key,
-                        str(row.get("cost_code") or ""),
-                        float(row.get("incurred_cost") or 0.0),
-                        row.get("pending_cost"),
-                        row.get("dynamic_cost"),
-                        str(row.get("source_record_id") or ""),
-                        str(row.get("request_no") or ""),
-                        float(row.get("updated_at") or now),
-                        now,
-                        json.dumps(row.get("raw") or {}, ensure_ascii=False),
-                    ),
-                )
-
-    def all_latest(self) -> Dict[str, Dict[str, object]]:
-        out: Dict[str, Dict[str, object]] = {}
-        for row in self.db.fetchall(
-            """
-            SELECT * FROM external_cost_snapshots
-            ORDER BY imported_at ASC
-            """
-        ):
-            code = str(row["cost_code"] or "")
-            if not code:
-                continue
-            out[code] = {
-                "source_key": row["source_key"],
-                "cost_code": code,
-                "incurred_cost": row["incurred_cost"],
-                "pending_cost": row["pending_cost"],
-                "dynamic_cost": row["dynamic_cost"],
-                "source_record_id": row["source_record_id"] or "",
-                "request_no": row["request_no"] or "",
-                "updated_at": row["updated_at"],
-                "imported_at": row["imported_at"],
-            }
-        return out
-
-    def latest_for_source(self, source_key: str) -> Dict[str, Dict[str, object]]:
-        out: Dict[str, Dict[str, object]] = {}
-        for row in self.db.fetchall(
-            """
-            SELECT * FROM external_cost_snapshots
-            WHERE source_key=?
-            ORDER BY imported_at ASC
-            """,
-            (str(source_key or "").strip(),),
-        ):
-            code = str(row["cost_code"] or "")
-            if not code:
-                continue
-            out[code] = {
-                "source_key": row["source_key"],
-                "cost_code": code,
-                "incurred_cost": row["incurred_cost"],
-                "pending_cost": row["pending_cost"],
-                "dynamic_cost": row["dynamic_cost"],
-                "source_record_id": row["source_record_id"] or "",
-                "request_no": row["request_no"] or "",
-                "updated_at": row["updated_at"],
-                "imported_at": row["imported_at"],
-            }
-        return out
-
-
 class FlowTransactionDAO:
     """Canonical online Speed/Payment/Ramp transaction rows."""
 
@@ -3151,24 +3085,20 @@ class FlowTransactionDAO:
     def __init__(self, db: Database):
         self.db = db
 
-    def replace_source(self, source_key: str, rows: List[Dict[str, object]]) -> None:
-        placeholders = ",".join("?" for _ in self.COLUMNS)
-        columns_sql = ",".join(self.COLUMNS)
-        sql = f"INSERT INTO flow_transactions({columns_sql}) VALUES({placeholders})"
-        # 卡顿根治(2026-06-23): 用 executemany 批量插入替代 2.4 万次逐行 conn.execute
-        # ——逐行调用是 replace_source 占写锁 ~12s 的主因, 期间所有线程等锁。值列表在事务**外**
-        # 构造(纯内存 coerce, 不占锁), 事务内只 DELETE + 一次 executemany → 占锁降到 ~1-2s。
-        # **仍是单事务、原子**: 任何失败整体回滚, 来源不会半替换(保住同步正确性, 不引入新风险)。
-        all_values = [
-            [self._coerce_value(name, row.get(name)) for name in self.COLUMNS] for row in rows
-        ]
-        with self.db.transaction() as conn:
-            conn.execute("DELETE FROM flow_transactions WHERE source_key=?", (source_key,))
-            if all_values:
-                conn.executemany(sql, all_values)
+    def _cloud_source_cache_disabled(self) -> bool:
+        raw = str(os.environ.get("COSTFLOW_BUSINESS_API_READ_MODELS", "") or "").strip()
+        if raw:
+            return raw not in {"0", "false", "False", "no", "No"}
+        try:
+            stored = str(SettingsDAO(self.db).get("cloud.business_api_read_models", "0") or "0").strip()
+            return stored not in {"", "0", "false", "False", "no", "No"}
+        except Exception:
+            return False
 
     def record_keys_for_source(self, source_key: str) -> "set[str]":
         """该数据源现有的全部 record_key 集合(R13: replace 前取一次, 与导入行 diff 出"新增")。"""
+        if self._cloud_source_cache_disabled():
+            return set()
         return {
             str(r["record_key"])
             for r in self.db.fetchall(
@@ -3181,6 +3111,8 @@ class FlowTransactionDAO:
 
         R1 身份迁移(align_identities)用 record_key + 收付款/项目/原因/详情/金额; R2 冲突分诊
         (diagnose_conflicts)另用 status + 成本码/项目地址 比对源改。只取这些不拉大 blob。"""
+        if self._cloud_source_cache_disabled():
+            return []
         cols = (
             "record_key",
             "payee",
@@ -3203,6 +3135,8 @@ class FlowTransactionDAO:
         ]
 
     def all_rows(self) -> List[Dict[str, object]]:
+        if self._cloud_source_cache_disabled():
+            return []
         rows = self.db.fetchall(
             """
             SELECT * FROM flow_transactions
@@ -3216,6 +3150,8 @@ class FlowTransactionDAO:
         return [dict(zip(keys, row)) for row in rows]
 
     def count(self) -> int:
+        if self._cloud_source_cache_disabled():
+            return 0
         row = self.db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")
         return int(row["n"] if row else 0)
 
@@ -3234,6 +3170,8 @@ class FlowTransactionDAO:
         vendor_method: Optional[str] = None,
         vendor_score: Optional[float] = None,
     ) -> None:
+        if self._cloud_source_cache_disabled():
+            return
         self.db.execute(
             """
             UPDATE flow_transactions SET
@@ -3294,6 +3232,8 @@ class FlowTransactionDAO:
         method: str,
         score: float,
     ) -> None:
+        if self._cloud_source_cache_disabled():
+            return
         # 卡顿根治(2026-06-23 真凶): 识别在每次加载/同步都确定性重算并写回, 原先无条件 bump
         # updated_at=now → 全部 3 万行 updated_at 每轮被刷新 → 同步廉价签名/指纹churn → 凭空"导入"
         # 死循环。改为**只在识别结果真变了才写 + bump**(WHERE 加「任一识别字段不同」), 结果没变 =
@@ -3339,6 +3279,8 @@ class FlowTransactionDAO:
         method: str,
         score: float,
     ) -> None:
+        if self._cloud_source_cache_disabled():
+            return
         # 卡顿根治(同 update_project_recognition): 只在供应商识别真变了才写 + bump updated_at,
         # 结果没变 = 0 行受影响 = 不churn updated_at = 不触发凭空"导入"。
         self.db.execute(

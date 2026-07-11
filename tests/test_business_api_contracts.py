@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from io import BytesIO
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 
 from business_api import create_app
 from business_api.config import Settings
@@ -12,7 +14,10 @@ from business_api.models import TokenResponse, UserContext
 from business_api.permissions import PermissionRule, check_business_permission
 from business_api.repository import InMemoryBusinessRepository
 from business_api.security import LoginLockoutStore
+from business_api.sessions import SessionCheckError
+from costflow.constants import SOURCE_SPEED_LARK
 from costflow.db import MasterDataMirrorDAO, open_db
+from costflow.integrations.source_ingestion import SOURCE_TO_EXPECTED_SHEETS
 
 
 class FakeAuthBackend:
@@ -53,6 +58,17 @@ class FakeAuthBackend:
         )
 
 
+class FakeSessionChecker:
+    def __init__(self, *, revoked: bool = False) -> None:
+        self.revoked = revoked
+        self.calls: list[tuple[str, str]] = []
+
+    async def require_active(self, *, user: UserContext, session_id: str) -> None:
+        self.calls.append((user.user_id, session_id))
+        if self.revoked:
+            raise SessionCheckError("session_revoked", "session was revoked")
+
+
 def _client() -> TestClient:
     return TestClient(_app())
 
@@ -71,6 +87,14 @@ def _settings(**overrides):
 def _app(**settings_overrides):
     settings = _settings(**settings_overrides)
     return create_app(settings, auth_backend=FakeAuthBackend())
+
+
+def _app_with_session_checker(checker):
+    return create_app(
+        _settings(),
+        auth_backend=FakeAuthBackend(),
+        session_checker=checker,
+    )
 
 
 def _legacy_settings():
@@ -122,6 +146,17 @@ def test_business_api_docs_are_disabled_by_default() -> None:
 
     assert docs.status_code == 404
     assert openapi.status_code == 404
+
+
+def test_business_api_rejects_revoked_actor_session_for_reads() -> None:
+    checker = FakeSessionChecker(revoked=True)
+    client = TestClient(_app_with_session_checker(checker))
+
+    response = client.get("/read-models/projects", headers=_headers())
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "session_revoked"
+    assert checker.calls == [("user-1", "actor-session-test")]
 
 
 def test_business_api_docs_can_be_enabled_for_local_debug_only() -> None:
@@ -2663,31 +2698,43 @@ def test_postgres_business_repository_implements_production_contract_methods() -
         assert callable(getattr(PostgresBusinessRepository, name, None)), name
 
 
-def test_business_api_source_import_allows_editor_by_default() -> None:
+def _speed_lark_upload(request_no: str = "REQ-1"):
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for idx, sheet_name in enumerate(SOURCE_TO_EXPECTED_SHEETS[SOURCE_SPEED_LARK]):
+        sheet = workbook.create_sheet(sheet_name)
+        sheet.append(["Request No.", "Status"] + [f"H{i}" for i in range(3, 130)])
+        if idx == 0:
+            sheet.append([request_no, "Approved"] + [""] * 127)
+    payload = BytesIO()
+    workbook.save(payload)
+    return (
+        "speed.xlsx",
+        payload.getvalue(),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def test_business_api_file_import_allows_editor_by_default() -> None:
     app = _app()
     client = TestClient(app)
 
     response = client.post(
-        "/source/import",
+        "/imports/files",
         headers=_headers(),
-        json={
-            "source_kind": "external_costs",
-            "source_key": "scope.dynamic_cost",
-            "base_revision": 0,
+        data={
+            "import_type": "source_speed_lark",
             "client_import_id": "requires-admin-import-1",
-            "source_detail": "dynamic.xlsx",
-            "source_columns": ["Cost Code"],
-            "matched_columns": {"cost_code": "Cost Code"},
-            "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
-            "rows_skipped": 0,
+            "source_detail": "speed.xlsx",
         },
+        files={"file": _speed_lark_upload("REQ-1")},
     )
 
     assert response.status_code == 200
     assert response.json()["revision"] == 1
 
 
-def test_business_api_source_import_respects_import_deny_rule() -> None:
+def test_business_api_file_import_respects_import_deny_rule() -> None:
     app = _app()
     repo: InMemoryBusinessRepository = app.state.repository
     repo.user_permission_rules[("user-1", "import_source_data")] = [
@@ -2696,48 +2743,47 @@ def test_business_api_source_import_respects_import_deny_rule() -> None:
     client = TestClient(app)
 
     response = client.post(
-        "/source/import",
+        "/imports/files",
         headers=_headers(),
-        json={
-            "source_kind": "external_costs",
-            "source_key": "scope.dynamic_cost",
-            "base_revision": 0,
+        data={
+            "import_type": "source_speed_lark",
             "client_import_id": "deny-rule-import-1",
-            "source_detail": "dynamic.xlsx",
-            "source_columns": ["Cost Code"],
-            "matched_columns": {"cost_code": "Cost Code"},
-            "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
-            "rows_skipped": 0,
+            "source_detail": "speed.xlsx",
         },
+        files={"file": _speed_lark_upload("REQ-1")},
     )
 
     assert response.status_code == 403
     assert response.json()["code"] == "business_permission_denied"
 
 
-def test_business_api_source_import_requires_fresh_revision_and_is_idempotent() -> None:
+def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
     client = _client()
 
     before = client.get(
-        "/source/revisions?source_kind=external_costs&source_key=scope.dynamic_cost",
+        "/source/revisions?source_kind=source_rows&source_key=speed_lark",
         headers=_admin_headers(),
     )
     assert before.status_code == 200
     assert before.json()["revision"] == 0
 
-    payload = {
-        "source_kind": "external_costs",
-        "source_key": "scope.dynamic_cost",
-        "base_revision": 0,
+    data = {
+        "import_type": "source_speed_lark",
         "client_import_id": "source-import-idempotent-1",
-        "source_detail": "dynamic.xlsx",
-        "source_columns": ["Cost Code"],
-        "matched_columns": {"cost_code": "Cost Code"},
-        "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
-        "rows_skipped": 0,
+        "source_detail": "speed.xlsx",
     }
-    first = client.post("/source/import", headers=_admin_headers(), json=payload)
-    duplicate = client.post("/source/import", headers=_admin_headers(), json=payload)
+    first = client.post(
+        "/imports/files",
+        headers=_admin_headers(),
+        data=data,
+        files={"file": _speed_lark_upload("REQ-1")},
+    )
+    duplicate = client.post(
+        "/imports/files",
+        headers=_admin_headers(),
+        data=data,
+        files={"file": _speed_lark_upload("REQ-1")},
+    )
 
     assert first.status_code == 200
     assert duplicate.status_code == 200
@@ -2747,168 +2793,68 @@ def test_business_api_source_import_requires_fresh_revision_and_is_idempotent() 
     assert len(repository.jobs) == len(first.json()["queued_jobs"])
 
     after = client.get(
-        "/source/revisions?source_kind=external_costs&source_key=scope.dynamic_cost",
+        "/source/revisions?source_kind=source_rows&source_key=speed_lark",
         headers=_admin_headers(),
     )
     assert after.status_code == 200
     assert after.json()["revision"] == 1
 
-    stale = client.post(
-        "/source/import",
-        headers=_admin_headers(),
-        json={
-            **payload,
-            "client_import_id": "source-import-stale-1",
-            "rows": [{"cost_code": "05-00-0001", "dynamic_cost": 6.0}],
-        },
-    )
-    assert stale.status_code == 409
-    assert stale.json()["code"] == "revision_conflict"
-
-
-def test_business_api_sqlite_bridge_source_import_updates_external_cost_read_model(
-    tmp_path,
-) -> None:
-    db_path = str(tmp_path / "business-api-external-costs-bridge.db")
-    open_db(db_path)
-    settings = Settings(
-        api_version="0.1.0",
-        min_client_version="2.2.0",
-        supabase_url="http://kong:8000",
-        supabase_anon_key="anon",
-        business_read_db_path=db_path,
-    )
-    app = create_app(settings, auth_backend=FakeAuthBackend())
-    client = TestClient(app)
-
-    first = client.post(
-        "/source/import",
-        headers=_admin_headers(),
-        json={
-            "source_kind": "external_costs",
-            "source_key": "scope.dynamic_cost",
-            "base_revision": 0,
-            "client_import_id": "external-import-1",
-            "source_detail": "dynamic.xlsx",
-            "source_columns": ["Cost Code", "Dynamic Cost"],
-            "matched_columns": {"cost_code": "Cost Code", "dynamic_cost": "Dynamic Cost"},
-            "rows": [
-                {
-                    "cost_code": "04-02-0010",
-                    "incurred_cost": 100.0,
-                    "pending_cost": 25.0,
-                    "dynamic_cost": 125.0,
-                    "request_no": "REQ-1",
-                    "source_record_id": "row-1",
-                    "updated_at": 1000.0,
-                    "raw": {"Cost Code": "04-02-0010"},
-                }
-            ],
-            "rows_skipped": 1,
-        },
-    )
-
-    assert first.status_code == 200
-    assert first.json()["revision"] == 1
-    assert first.json()["source_batch_id"]
-    assert first.json()["rows_imported"] == 1
-    assert first.json()["rows_skipped"] == 1
-    assert first.json()["queued_jobs"][0]["job_type"] == "recalculate_project_rollups"
-    assert first.json()["queued_jobs"][0]["source_key"] == "scope.dynamic_cost"
-    assert first.json()["queued_jobs"][0]["source_batch_id"] == first.json()["source_batch_id"]
-
-    read_first = client.get(
-        "/read-models/external-costs?source_key=scope.dynamic_cost",
-        headers=_headers(),
-    )
-
-    assert read_first.status_code == 200
-    assert read_first.json()["payload"]["source_key"] == "scope.dynamic_cost"
-    assert read_first.json()["payload"]["source_meta"]["status"] == "success"
-    assert read_first.json()["payload"]["rows_by_cost_code"]["04-02-0010"]["dynamic_cost"] == 125.0
-
-    jobs_by_source = client.get(
-        "/jobs?source_key=scope.dynamic_cost",
-        headers=_admin_headers(),
-    )
-    assert jobs_by_source.status_code == 200
-    assert jobs_by_source.json()["items"]
-    assert all(
-        item["source_key"] == "scope.dynamic_cost" for item in jobs_by_source.json()["items"]
-    )
-
-    jobs_by_batch = client.get(
-        f"/jobs?source_batch_id={first.json()['source_batch_id']}",
-        headers=_admin_headers(),
-    )
-    assert jobs_by_batch.status_code == 200
-    assert jobs_by_batch.json()["items"]
-    assert all(
-        item["source_batch_id"] == first.json()["source_batch_id"]
-        for item in jobs_by_batch.json()["items"]
-    )
-    assert all(item["source_detail"] == "dynamic.xlsx" for item in jobs_by_batch.json()["items"])
-    assert all(item["rows_imported"] == 1 for item in jobs_by_batch.json()["items"])
-    assert all(item["rows_skipped"] == 1 for item in jobs_by_batch.json()["items"])
-    job_id = jobs_by_batch.json()["items"][0]["job_id"]
-    job_detail = client.get(f"/jobs/{job_id}", headers=_admin_headers())
-    assert job_detail.status_code == 200
-    assert job_detail.json()["source_batch_id"] == first.json()["source_batch_id"]
-    assert job_detail.json()["source_detail"] == "dynamic.xlsx"
-    assert job_detail.json()["rows_imported"] == 1
-    assert job_detail.json()["rows_skipped"] == 1
-
-    project_scoped_jobs = client.get(
-        "/jobs?source_key=scope.dynamic_cost",
-        headers=_headers(),
-    )
-    assert project_scoped_jobs.status_code == 200
-    assert project_scoped_jobs.json()["items"] == []
-
     second = client.post(
+        "/imports/files",
+        headers=_admin_headers(),
+        data={
+            "import_type": "source_speed_lark",
+            "client_import_id": "source-import-idempotent-2",
+            "source_detail": "speed-v2.xlsx",
+        },
+        files={"file": _speed_lark_upload("REQ-2")},
+    )
+    assert second.status_code == 200
+    assert second.json()["revision"] == 2
+
+
+def test_business_api_rejects_unknown_source_kind() -> None:
+    client = _client()
+
+    revision = client.get(
+        "/source/revisions?source_kind=retired_source&source_key=retired.scope",
+        headers=_admin_headers(),
+    )
+    assert revision.status_code == 400
+    assert revision.json()["code"] == "unknown_source_kind"
+
+    old_endpoint = client.post(
         "/source/import",
         headers=_admin_headers(),
         json={
-            "source_kind": "external_costs",
-            "source_key": "scope.dynamic_cost",
-            "base_revision": 1,
-            "client_import_id": "external-import-2",
-            "source_detail": "dynamic-v2.xlsx",
-            "source_columns": ["Cost Code", "Dynamic Cost"],
-            "matched_columns": {"cost_code": "Cost Code", "dynamic_cost": "Dynamic Cost"},
-            "rows": [
-                {
-                    "cost_code": "05-00-0001",
-                    "incurred_cost": 5.0,
-                    "pending_cost": 1.0,
-                    "dynamic_cost": 6.0,
-                    "request_no": "REQ-2",
-                    "source_record_id": "row-2",
-                    "updated_at": 2000.0,
-                    "raw": {"Cost Code": "05-00-0001"},
-                }
-            ],
+            "source_kind": "retired_source",
+            "source_key": "retired.scope",
+            "base_revision": 0,
+            "client_import_id": "retired-source-import",
+            "source_detail": "dynamic.xlsx",
+            "source_columns": ["Cost Code"],
+            "matched_columns": {"cost_code": "Cost Code"},
+            "rows": [{"cost_code": "04-02-0010", "dynamic_cost": 10.0}],
             "rows_skipped": 0,
         },
     )
+    assert old_endpoint.status_code == 404
 
-    assert second.status_code == 200
-    assert second.json()["revision"] == 2
-    assert second.json()["source_batch_id"] != first.json()["source_batch_id"]
-
-    read_second = client.get(
-        "/read-models/external-costs?source_key=scope.dynamic_cost",
-        headers=_headers(),
+    response = client.post(
+        "/imports/files",
+        headers=_admin_headers(),
+        data={
+            "import_type": "retired_source",
+            "client_import_id": "retired-source-import",
+            "source_detail": "dynamic.xlsx",
+        },
+        files={"file": ("dynamic.xlsx", b"not-a-real-workbook", "application/octet-stream")},
     )
-
-    assert read_second.status_code == 200
-    rows = read_second.json()["payload"]["rows_by_cost_code"]
-    assert "04-02-0010" not in rows
-    assert rows["05-00-0001"]["dynamic_cost"] == 6.0
-    assert read_second.json()["payload"]["source_meta"]["excel_path"] == "dynamic-v2.xlsx"
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_import_file"
 
 
-def test_business_api_sqlite_bridge_source_import_replaces_flow_transactions(
+def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
     tmp_path,
 ) -> None:
     db_path = str(tmp_path / "business-api-source-rows-bridge.db")
@@ -2924,37 +2870,21 @@ def test_business_api_sqlite_bridge_source_import_replaces_flow_transactions(
     client = TestClient(app)
 
     first = client.post(
-        "/source/import",
+        "/imports/files",
         headers=_admin_headers(),
-        json={
-            "source_kind": "source_rows",
-            "source_key": "speed_lark",
-            "base_revision": 0,
+        data={
+            "import_type": "source_speed_lark",
             "client_import_id": "source-rows-import-1",
             "source_detail": "speed.xlsx",
-            "rows": [
-                {
-                    "record_key": "speed_lark:request:req-1",
-                    "source_key": "speed_lark",
-                    "request_no": "REQ-1",
-                    "status": "Approved",
-                    "amount": "100",
-                    "payee": "Vendor A",
-                    "source_row": 2,
-                    "updated_at": 1000.0,
-                    "imported_at": 1000.0,
-                    "raw_json": '{"Request No.": "REQ-1"}',
-                }
-            ],
-            "rows_skipped": 1,
         },
+        files={"file": _speed_lark_upload("REQ-1")},
     )
 
     assert first.status_code == 200
     assert first.json()["revision"] == 1
     assert first.json()["source_batch_id"]
     assert first.json()["rows_imported"] == 1
-    assert first.json()["rows_skipped"] == 1
+    assert first.json()["rows_skipped"] == 0
     assert {item["job_type"] for item in first.json()["queued_jobs"]} == {
         "fingerprint_source_rows",
         "rebuild_split_rows",
@@ -2965,14 +2895,19 @@ def test_business_api_sqlite_bridge_source_import_replaces_flow_transactions(
         item["source_batch_id"] == first.json()["source_batch_id"]
         for item in first.json()["queued_jobs"]
     )
-    assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 1
+    assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 0
+    assert db.fetchone("SELECT COUNT(*) AS n FROM source_transactions")["n"] == 1
     row = db.fetchone(
-        "SELECT request_no, amount, payee FROM flow_transactions WHERE source_key=?",
+        "SELECT request_no FROM source_transactions WHERE source_key=?",
         ("speed_lark",),
     )
     assert row["request_no"] == "REQ-1"
-    assert row["amount"] == "100"
-    assert row["payee"] == "Vendor A"
+    batch = db.fetchone(
+        "SELECT source_key, rows_imported FROM source_import_batches WHERE source_batch_id=?",
+        (first.json()["source_batch_id"],),
+    )
+    assert batch["source_key"] == "speed_lark"
+    assert batch["rows_imported"] == 1
     meta = db.fetchone(
         "SELECT detail, excel_path FROM data_source_meta WHERE source_key=?", ("speed_lark",)
     )
@@ -2986,42 +2921,25 @@ def test_business_api_sqlite_bridge_source_import_replaces_flow_transactions(
     assert mutation["entity_id"] == "speed_lark"
 
     second = client.post(
-        "/source/import",
+        "/imports/files",
         headers=_admin_headers(),
-        json={
-            "source_kind": "source_rows",
-            "source_key": "speed_lark",
-            "base_revision": 1,
+        data={
+            "import_type": "source_speed_lark",
             "client_import_id": "source-rows-import-2",
             "source_detail": "speed-v2.xlsx",
-            "rows": [
-                {
-                    "record_key": "speed_lark:request:req-2",
-                    "source_key": "speed_lark",
-                    "request_no": "REQ-2",
-                    "status": "Paid",
-                    "amount": "200",
-                    "payee": "Vendor B",
-                    "source_row": 3,
-                    "updated_at": 2000.0,
-                    "imported_at": 2000.0,
-                    "raw_json": '{"Request No.": "REQ-2"}',
-                }
-            ],
-            "rows_skipped": 0,
         },
+        files={"file": _speed_lark_upload("REQ-2")},
     )
 
     assert second.status_code == 200
     assert second.json()["revision"] == 2
     assert second.json()["source_batch_id"] != first.json()["source_batch_id"]
     rows = db.fetchall(
-        "SELECT record_key, request_no FROM flow_transactions WHERE source_key=? ORDER BY record_key",
+        "SELECT record_key, request_no FROM source_transactions WHERE source_key=? ORDER BY record_key",
         ("speed_lark",),
     )
-    assert [(item["record_key"], item["request_no"]) for item in rows] == [
-        ("speed_lark:request:req-2", "REQ-2")
-    ]
+    assert [item["request_no"] for item in rows] == ["REQ-2"]
+    assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 0
 
 
 def test_business_api_phase1_sql_declares_required_tables() -> None:
@@ -3045,11 +2963,15 @@ def test_business_api_phase1_sql_declares_required_tables() -> None:
     assert "actor_session_id text not null default ''" in sql_report
     assert "idempotency_key text not null default ''" in sql_report
 
-    sql_external_costs = Path("business_api/sql/003_external_cost_snapshots.sql").read_text(
+    sql_source_meta = Path("business_api/sql/003_data_source_meta.sql").read_text(
         encoding="utf-8"
     )
-    assert "create table if not exists data_source_meta" in sql_external_costs
-    assert "create table if not exists external_cost_snapshots" in sql_external_costs
+    assert "create table if not exists data_source_meta" in sql_source_meta
+    assert "external_cost_snapshots" not in sql_source_meta
+    sql_drop_external_costs = Path(
+        "business_api/sql/012_drop_external_cost_snapshots.sql"
+    ).read_text(encoding="utf-8")
+    assert "drop table if exists external_cost_snapshots" in sql_drop_external_costs
 
     sql_compute_job_scope = Path("business_api/sql/004_compute_job_source_scope.sql").read_text(
         encoding="utf-8"

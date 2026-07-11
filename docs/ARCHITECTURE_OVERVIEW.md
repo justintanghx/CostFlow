@@ -24,7 +24,7 @@ CostFlow 是一个 **PyQt6 Windows 桌面程序**，用于建筑工程的成本 
 源文件 (Lark / Ramp / Payment Lark 的 xlsx/zip)
   │
   ▼  integrations/legacy_lark_ramp_transformer.py   ← 【FROZEN 冻结】VBA 移植，16 列规整 + 抽门牌号/项目名
-  ▼  integrations/source_ingestion.py               ← 导入到 SQLite flow_transactions 表
+  |  integrations/source_ingestion.py               <- parse helper for business_api /imports/files
   │
   ▼  split_engine.py                                ← 把每条流程「拆分」成行（见 §4）
   ▼  services/split_cache.py                        ← 拆分结果落 split_rows 表 + 缓存版本控制
@@ -244,19 +244,12 @@ con = sqlite3.connect("file:data/costflow.db?mode=ro", uri=True)
 5. **安全阀**：在重导 / 版本升级清理自动行时，用户碰过的行（`is_user_modified`）整条受保护；`_DELETE_AUTO_ROWS_SQL`
    只删自动行、跳过含用户行的 record。同步下行不再把 `is_user_modified` 当 dirty 保护位，改由 `sync_dirty/server_updated_at` 判断本地草稿。**唯独 Cost Code「向合同对齐」的冻结判据是 `recognized_cost_code_state=='user'`（用户**显式**改过此码），而非整行 `is_user_modified`** —— 否则因改别字段而冻结的行其 auto 码停在与合同不同的兄弟码上，承诺与实付落两键被 `max` 各算一次＝双计（`split_engine._align_to_contract` / `re_recognize_flows`）。
 6. **已发生口径（显性所算）**：某码没合同没流程 → 已发生＝0。`cost_rollup.contract_incurred_amount` 的承诺口径＝每码 `max(已签合同承诺, 该码实付)` ＋ 无合同付款；**无承诺码用实付净额本身（含退款负数，绝不 `max(0,…)` 夹 0）**。承诺落**台账登记码**（不按承包方式/名称偷偷换码）；流程经对齐归到同一登记码，故取大不双计。合同台账去重（`_dedup_ledger_contracts`）按（规范项目名,合同名,供应商,金额）签名，**决胜偏好留有真实明细码的完整份**（不留空壳孪生）。
-7. **同步「绝不静默丢」**：云端当前版本是同步后的显示权威；服务器 OCC（`revision` 单调＋服务器拒 `new<=old`）拒掉旧写后，客户端立即采用云端行、退休旧 pending，并把本机草稿写进冲突收件箱。只有用户显式点击「用我的覆盖云端」才会基于当前云端版本生成新写入；没有 pending 队列项的旧本地缓存不再用本地时间戳或旧 `is_user_modified` 标记阻挡云端，而是直接采用云端行以保证各机显示收敛；`split_rows` 暂按云端 `updated_at` 权威（不挂 OCC，`_WALL_CLOCK_ONLY_TABLES`）；所有 pull 按主键**全序分页**（防 PostgREST >1000 行静默截断）＋失败行不让水位线越过；硬删 / 改主键一律补 `is_deleted=1` tombstone（别机零孤儿）。源数据不再由后台扫描本地 `flow_transactions` 整批发布；只有显式用户导入/刷新可以通过 `SourceChangeService` 生成 `cloud_source_rows` 行级 delta。
+7. **同步「绝不静默丢」**：云端当前版本是同步后的显示权威；服务器 OCC（`revision` 单调＋服务器拒 `new<=old`）拒掉旧写后，客户端立即采用云端行、退休旧 pending，并把本机草稿写进冲突收件箱。只有用户显式点击「用我的覆盖云端」才会基于当前云端版本生成新写入；没有 pending 队列项的旧本地缓存不再用本地时间戳或旧 `is_user_modified` 标记阻挡云端，而是直接采用云端行以保证各机显示收敛；`split_rows` 暂按云端 `updated_at` 权威（不挂 OCC，`_WALL_CLOCK_ONLY_TABLES`）；所有 pull 按主键**全序分页**（防 PostgREST >1000 行静默截断）＋失败行不让水位线越过；硬删 / 改主键一律补 `is_deleted=1` tombstone（别机零孤儿）。源数据不再由后台扫描或本地 delta 发布；导入文件必须上传到 `business_api /imports/files`，由服务端解析并写入 `source_transactions`。
 8. **机器校验不变量防线 `tests/test_invariants.py`**：上面这些不变量钉成 CI 测试（OCC 白名单＝＝握手镜像表、去重 iff 四元组、合并留完整份、已发生每码 `max` 口径、退款不夹 0、对齐前提）。**改这些逻辑若动了不变量，构建即红灯** —— 错误类别无法被悄悄重新引入。多轮对抗式审计（默认证伪＋辩护复核）的产物。
 
 ---
 
-Cloud-ready sync note (2026-07-03): production PostgreSQL now has
-`cloud_source_rows` with RLS and OCC. Desktop clients enable the row-delta lane
-per-machine through local setting `sync.source_row_delta_enabled=1` (or the
-emergency `COSTFLOW_SOURCE_ROW_DELTA_SYNC=1` override). `cloud_source_batches`
-is now production read-only fallback for desktop clients; whole-source writes are
-kept behind service-role maintenance. Business writes attach `ChangeEnvelope`
-metadata in `sync_queue` through explicit services or the `SyncQueueDAO`
-fallback; existing local mirror writes and UI behavior are unchanged.
+Cloud-ready import note (2026-07-09): desktop source imports now upload raw files to `business_api /imports/files`; the server parses and writes authoritative `source_transactions`. Retired local source-write lanes must not be used for production imports. Local `flow_transactions` is only a read-only display cache hydrated from cloud read models.
 Local rescue requests use `cloud_rescue_requests`: a user submits a selected
 project package, the row syncs like any mirror entity, and admin approval applies
 the package locally before re-enqueueing accepted business rows through the
@@ -272,7 +265,7 @@ standard `ChangeEnvelope`/`sync_queue` path.
 | 主窗 / 控制器 | `costflow/app/main_window.py` + `costflow/app/controllers/`（grid_controller / analysis / editing / filtering / workbook / project_resolution / persistence / refresh）|
 | 筛选 | `costflow/services/project_filter_logic.py`、`costflow/app/controllers/project_resolution.py`、`costflow/views/project_filter.py`（候选区=**浮层下拉**：点输入框/列表把 `_candidate_panel` 从内联 `_panel_slot` 移入独立顶层 Tool 窗，高度按屏幕算、不受 ribbon 限制；确认筛选/失焦即收起。ribbon 用 `set_autocollapse_suppressed` 防误收。）|
 | 冻结 | `costflow/integrations/legacy_lark_ramp_transformer.py`（VBA 移植，勿改）|
-| 同步 | `costflow/services/sync_engine.py`（镜像 push/pull＋OCC 握手）、`cloud.py`（Lane A cell_state＋传输分页）、`reconcile.py`（内容对账）、`outbox_triggers.py`（发件箱触发器）、`source_sync.py`（旧 source batch 下行兼容）、`source_change_service.py`（显式源行 delta）、`audit_sync.py`（审计车道）；服务器 SQL 在 `admin_service/sync_hardening.sql` 与 `admin_service/source_sync.sql`。空转预检只裁剪镜像表 pull，Lane A cell_state、源数据下行、审计车道继续执行；源数据上行必须来自真实用户导入/刷新，不再由后台本地缓存差异触发。 |
+| 同步 / 云端导入 | `costflow/services/sync_engine.py`（业务镜像 push/pull＋OCC 握手）、`cloud.py`（Lane A cell_state＋传输分页）、`reconcile.py`（内容对账）、`outbox_triggers.py`（发件箱触发器）、`audit_sync.py`（审计车道）；源数据导入只走 `business_api /imports/files` 并写入云端 `source_transactions`，桌面本地 source sync 已退役。 |
 | 不变量防线 | `tests/test_invariants.py`（重算/同步关键不变量的 CI 守卫，见第 7 节）|
 | 科目释义 / 项目预算 | `costflow/cost_code.py`（DB 字典载入 / 播种）、`costflow/services/budget_recognition.py`（识别）、`costflow/services/project_budget_workbook.py`（读表 + 公式计算器 + 扫描 + 版本载荷 + 分项合计）、`costflow/views/budget_workbook.py` + `budget_sheet.py`（工作簿 / Excel 保真渲染）；DAO 在 `db.py`（`CostCodeDictDAO` / `ProjectBudgetVersionDAO`，schema v17）|
 

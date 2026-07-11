@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from costflow.db import DataSourceMetaDAO, ExternalCostSnapshotDAO, OffProcessCostDAO, open_db
+from costflow.db import OffProcessCostDAO, open_db
 from costflow.master_data_sync import LOCAL_ORG_ID
 from costflow.services.project_views import (
     CostSummaryFilter,
@@ -158,24 +158,46 @@ class SQLiteReadModelProvider:
         payload["entity_revisions"] = entity_revisions
         return payload
 
-    def external_costs(self, *, source_key: str) -> dict[str, Any]:
-        clean_source_key = str(source_key or "").strip()
-        meta = DataSourceMetaDAO(self.db).get(clean_source_key) or {
-            "source_key": clean_source_key,
-            "updated_at": 0.0,
-            "status": "",
-            "detail": "",
-            "excel_path": "",
-        }
-        return {
-            "source_key": clean_source_key,
-            "source_meta": meta,
-            "rows_by_cost_code": ExternalCostSnapshotDAO(self.db).latest_for_source(clean_source_key),
-        }
-
     def off_process_costs(self) -> dict[str, Any]:
         return {
             "rows": OffProcessCostDAO(self.db).list("local"),
+        }
+
+    def source_transactions(
+        self,
+        *,
+        source_keys: tuple[str, ...] = (),
+        limit: int = 500,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        clean_source_keys = tuple(
+            dict.fromkeys(str(item or "").strip() for item in source_keys if str(item or "").strip())
+        )
+        clean_limit = max(1, min(int(limit or 500), 1000))
+        clean_offset = max(0, int(offset or 0))
+        where = ""
+        params: list[object] = []
+        if clean_source_keys:
+            placeholders = ",".join("?" for _ in clean_source_keys)
+            where = f"WHERE source_key IN ({placeholders})"
+            params.extend(clean_source_keys)
+        rows = self.db.fetchall(
+            f"""
+            SELECT *
+            FROM source_transactions
+            {where}
+            ORDER BY source_key ASC, imported_at DESC, source_row ASC, record_key ASC
+            LIMIT ? OFFSET ?
+            """,
+            tuple(params + [clean_limit + 1, clean_offset]),
+        )
+        page_rows = rows[:clean_limit]
+        return {
+            "rows": [{key: row[key] for key in row.keys()} for row in page_rows],
+            "limit": clean_limit,
+            "offset": clean_offset,
+            "has_more": len(rows) > clean_limit,
+            "source_keys": list(clean_source_keys),
         }
 
     def _custom_columns(

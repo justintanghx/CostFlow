@@ -42,7 +42,6 @@ IMPORT_ACTION_LABEL_KEYS = [
     ("import_project_master", "dlg.permission_customize.import_project_master"),
     ("import_vendor_master", "dlg.permission_customize.import_vendor_master"),
     ("import_project_area", "dlg.permission_customize.import_project_area"),
-    ("import_contract_scope", "dlg.permission_customize.import_contract_scope"),
     ("import_contract_ledger", "dlg.permission_customize.import_contract_ledger"),
     ("import_worker_roster", "dlg.permission_customize.import_worker_roster"),
     ("import_budget", "dlg.permission_customize.import_budget"),

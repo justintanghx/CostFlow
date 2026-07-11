@@ -12,7 +12,6 @@ from costflow.services.contract_matching import LedgerContract
 from costflow.services.sync_engine import MIRROR_ENTITIES
 
 _SQL = "admin_service/sync_hardening.sql"
-_SOURCE_SQL = "admin_service/source_sync.sql"
 
 
 def _handshake_whitelist():
@@ -42,39 +41,164 @@ def test_occ_whitelist_equals_handshake_mirror_tables():
 def test_append_only_channels_never_get_occ():
     """写死 revision=1、不走握手的通道(源流水/审计/源版本)绝不在 OCC 白名单(否则 H3: 再推被静默拒)。"""
     whitelist = _handshake_whitelist()
-    for t in ("cloud_source_batches", "cloud_audit_log", "cloud_source_version_records"):
+    for t in ("cloud_audit_log", "cloud_source_version_records"):
         assert t not in whitelist, f"{t} 是 append-only/rev=1 通道, 不可挂 OCC(会断同步)"
 
 
-def test_source_row_delta_sql_has_base_hash_occ():
+def test_retired_source_sync_paths_stay_removed():
     import pathlib
 
-    txt = pathlib.Path(_SOURCE_SQL).read_text(encoding="utf-8").lower()
-    assert "create table if not exists public.cloud_source_rows" in txt
-    assert "primary key (org_id, source_key, record_key)" in txt
-    assert "alter table public.cloud_source_rows enable row level security" in txt
-    assert "create policy cloud_source_rows_rw" in txt
-    assert "create or replace function public.cf_reject_stale_source_row()" in txt
-    assert "new.base_row_hash" in txt and "old.row_hash" in txt
-    assert "raise exception 'stale write (occ):" in txt
-    assert "create trigger cf_reject_stale_source_row before update" in txt
-
-
-def test_legacy_source_batches_sql_remains_without_occ_reject():
-    import pathlib
-
-    txt = pathlib.Path(_SOURCE_SQL).read_text(encoding="utf-8").lower()
-    batch_section = txt.split("create table if not exists public.cloud_source_rows", 1)[0]
-    assert "create table if not exists public.cloud_source_batches" in batch_section
-    assert "create policy cloud_source_batches_ro" in batch_section
-    assert "for select to authenticated" in batch_section
-    assert (
-        "revoke all privileges on table public.cloud_source_batches from anon, authenticated"
-        in batch_section
+    assert not pathlib.Path("admin_service/source_sync.sql").exists()
+    assert not pathlib.Path("costflow/services/source_sync.py").exists()
+    assert not pathlib.Path("costflow/services/source_change_service.py").exists()
+    assert not pathlib.Path("costflow/services/embed_browser.py").exists()
+    assert "cloud_source_rows" not in {m.table for m in MIRROR_ENTITIES.values()}
+    db_source = pathlib.Path("costflow/db.py").read_text(encoding="utf-8")
+    assert "def replace_source(" not in db_source
+    source_versioning = pathlib.Path("costflow/services/source_versioning.py").read_text(
+        encoding="utf-8"
     )
-    assert "create policy cloud_source_batches_rw" not in batch_section
-    assert "cf_reject_stale_write" not in batch_section
-    assert "cf_reject_stale_source_row" not in batch_section
+    assert "class SourceVersionService" not in source_versioning
+    assert "INSERT INTO flow_transactions" not in source_versioning
+    sqlite_repository = pathlib.Path("business_api/sqlite_repository.py").read_text(
+        encoding="utf-8"
+    )
+    assert "INSERT INTO flow_transactions" not in sqlite_repository
+    assert "DELETE FROM flow_transactions" not in sqlite_repository
+    assert "source_transactions" in sqlite_repository
+    assert "cloud_source_batches" not in pathlib.Path("scripts/phase9_bundle_import.py").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_vendor_scope_is_not_a_standalone_file_import_type():
+    import pathlib
+
+    server_imports = pathlib.Path("business_api/file_imports.py").read_text(encoding="utf-8")
+    server_app = pathlib.Path("business_api/app.py").read_text(encoding="utf-8")
+    desktop_imports = pathlib.Path("costflow/services/business_api_source_imports.py").read_text(
+        encoding="utf-8"
+    )
+    analysis = pathlib.Path("costflow/app/controllers/analysis.py").read_text(encoding="utf-8")
+    user_management = pathlib.Path("costflow/views/user_management_dialog.py").read_text(
+        encoding="utf-8"
+    )
+
+    for retired in ('"vendor_scope"', '"contract_scope"', "import_contract_scope"):
+        assert retired not in server_imports
+        assert retired not in server_app
+        assert retired not in desktop_imports
+        assert retired not in analysis
+        assert retired not in user_management
+    assert "scope_of_work" in server_imports
+    assert "vendor_scope_of_work" in pathlib.Path("costflow/views/grid_columns.py").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_external_cost_import_bridge_stays_retired():
+    import pathlib
+
+    runtime_files = [
+        *pathlib.Path("business_api").rglob("*.py"),
+        *pathlib.Path("costflow").rglob("*.py"),
+        *pathlib.Path("scripts").glob("phase9_*.py"),
+    ]
+    allowed = {
+        pathlib.Path("costflow/db.py"),
+        pathlib.Path("scripts/phase9_release_sanity_gate.py"),
+    }
+    forbidden = ("external_costs", "scope.dynamic_cost", "external_cost_snapshots")
+    offenders: list[str] = []
+    for path in runtime_files:
+        if path in allowed:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for token in forbidden:
+            if token in text:
+                offenders.append(f"{path}:{token}")
+    assert offenders == []
+    drop_sql = pathlib.Path("business_api/sql/012_drop_external_cost_snapshots.sql")
+    assert drop_sql.exists()
+    assert "drop table if exists external_cost_snapshots" in drop_sql.read_text(
+        encoding="utf-8"
+    ).casefold()
+
+
+def test_cloud_read_model_mode_ignores_local_flow_transaction_cache(tmp_path):
+    """Cloud authority mode must not read or mutate stale local source cache rows."""
+    from costflow.db import FlowTransactionDAO, SettingsDAO, open_db
+
+    db = open_db(str(tmp_path / "costflow.db"))
+    try:
+        db.execute(
+            """
+            INSERT INTO flow_transactions(
+                record_key, source_key, payee, recognized_project_name,
+                recognized_vendor_name, imported_at, updated_at
+            ) VALUES(?,?,?,?,?,?,?)
+            """,
+            ("speed_lark:stale", "speed_lark", "Old Vendor", "", "", 1, 1),
+        )
+        SettingsDAO(db).set("cloud.business_api_read_models", "1")
+
+        dao = FlowTransactionDAO(db)
+        assert dao.record_keys_for_source("speed_lark") == set()
+        assert dao.identity_rows_for_source("speed_lark") == []
+        assert dao.all_rows() == []
+        assert dao.count() == 0
+
+        dao.update_project_recognition(
+            "speed_lark:stale",
+            project_id="P1",
+            project_name="Project",
+            state="confirmed",
+            method="auto",
+            score=1.0,
+        )
+        dao.update_vendor_recognition(
+            "speed_lark:stale",
+            vendor_id="V1",
+            vendor_name="Vendor",
+            state="confirmed",
+            method="auto",
+            score=1.0,
+        )
+
+        row = db.fetchone(
+            """
+            SELECT recognized_project_name, recognized_vendor_name
+            FROM flow_transactions
+            WHERE record_key=?
+            """,
+            ("speed_lark:stale",),
+        )
+        assert dict(row) == {
+            "recognized_project_name": "",
+            "recognized_vendor_name": "",
+        }
+    finally:
+        db.close()
+
+
+def test_runtime_flow_transaction_reads_are_cloud_mode_guarded():
+    import pathlib
+
+    guarded_files = [
+        pathlib.Path("costflow/app/main_window.py"),
+        pathlib.Path("costflow/app/controllers/refresh.py"),
+        pathlib.Path("costflow/app/controllers/grid_controller.py"),
+        pathlib.Path("costflow/app/controllers/download_controller.py"),
+    ]
+    for path in guarded_files:
+        text = path.read_text(encoding="utf-8")
+        assert "flow_transactions" in text
+        assert "business_api_read_models_enabled" in text
+
+    sqlite_repository = pathlib.Path("business_api/sqlite_repository.py").read_text(
+        encoding="utf-8"
+    )
+    assert "flow_transactions" not in sqlite_repository
 
 
 # ─────────────────────────────────────────────────────────────────────────────

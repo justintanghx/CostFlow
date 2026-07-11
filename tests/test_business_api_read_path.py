@@ -17,16 +17,17 @@ class _FakeClient:
         vendors=None,
         project_info=None,
         cost_summary=None,
-        external_costs=None,
         off_process_costs=None,
+        source_transactions_pages=None,
         available: bool = True,
     ) -> None:
         self._projects = projects or {}
         self._vendors = vendors or {}
         self._project_info = project_info or {}
         self._cost_summary = cost_summary or {}
-        self._external_costs = external_costs or {}
         self._off_process_costs = off_process_costs or {}
+        self._source_transactions_pages = list(source_transactions_pages or [])
+        self.source_transaction_calls: list[dict[str, object]] = []
         self._available = available
 
     def is_available(self) -> bool:
@@ -44,11 +45,24 @@ class _FakeClient:
     def read_cost_summary(self, **_kwargs):
         return self._cost_summary
 
-    def read_external_costs(self, *, source_key="scope.dynamic_cost"):
-        return self._external_costs
-
     def read_off_process_costs(self):
         return self._off_process_costs
+
+    def read_source_transactions(self, **kwargs):
+        self.source_transaction_calls.append(dict(kwargs))
+        if self._source_transactions_pages:
+            return self._source_transactions_pages.pop(0)
+        return {
+            "read_model": "source_transactions",
+            "snapshot_version": "source_transactions:empty",
+            "payload": {
+                "rows": [],
+                "limit": kwargs.get("limit", 500),
+                "offset": kwargs.get("offset", 0),
+                "has_more": False,
+                "source_keys": list(kwargs.get("source_keys", ())),
+            },
+        }
 
 
 def _open_test_db(tmp_path: Path):
@@ -302,13 +316,10 @@ def test_business_api_permission_and_auxiliary_reads_fail_closed_without_local_f
         user_id="test",
         project_uid="P-1",
     )
-    external = read_models.load_external_costs_for_desktop(db, object())
     off_process = read_models.load_off_process_costs_for_desktop(db, object())
 
     assert permission.source == read_models.API_UNAVAILABLE_SOURCE
     assert permission.allowed is False
-    assert external.source == read_models.API_UNAVAILABLE_SOURCE
-    assert external.rows_by_cost_code == {}
     assert off_process.source == read_models.API_UNAVAILABLE_SOURCE
     assert off_process.rows == []
 
@@ -490,63 +501,6 @@ def test_load_edit_business_permission_for_desktop_uses_live_then_cached_api(
     assert cached.reason == "api denied"
 
 
-def test_load_external_costs_for_desktop_uses_live_then_cached_api(tmp_path, monkeypatch) -> None:
-    db = _open_test_db(tmp_path)
-    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
-    client = _FakeClient(
-        external_costs={
-            "read_model": "external_costs",
-            "snapshot_version": "external_costs:snap-live",
-            "scope": {"source_key": "scope.dynamic_cost"},
-            "payload": {
-                "source_key": "scope.dynamic_cost",
-                "source_meta": {
-                    "source_key": "scope.dynamic_cost",
-                    "updated_at": 123.0,
-                    "status": "success",
-                    "detail": "imported 1 external cost rows",
-                    "excel_path": "dynamic.xlsx",
-                },
-                "rows_by_cost_code": {
-                    "04-02-0010": {
-                        "cost_code": "04-02-0010",
-                        "dynamic_cost": 125.0,
-                    }
-                },
-            },
-        }
-    )
-    monkeypatch.setattr(
-        read_models, "build_business_api_client_from_cloud", lambda db, cloud: client
-    )
-
-    live = read_models.load_external_costs_for_desktop(
-        db,
-        object(),
-        source_key="scope.dynamic_cost",
-    )
-
-    assert live.source == "api_live"
-    assert live.snapshot_version == "external_costs:snap-live"
-    assert live.source_meta["excel_path"] == "dynamic.xlsx"
-    assert live.rows_by_cost_code["04-02-0010"]["dynamic_cost"] == 125.0
-
-    monkeypatch.setattr(
-        read_models,
-        "build_business_api_client_from_cloud",
-        lambda db, cloud: _FakeClient(available=False),
-    )
-    cached = read_models.load_external_costs_for_desktop(
-        db,
-        object(),
-        source_key="scope.dynamic_cost",
-    )
-
-    assert cached.source == "api_cache"
-    assert cached.source_meta["status"] == "success"
-    assert cached.rows_by_cost_code["04-02-0010"]["dynamic_cost"] == 125.0
-
-
 def test_load_off_process_costs_for_desktop_uses_live_then_cached_api(
     tmp_path, monkeypatch
 ) -> None:
@@ -590,14 +544,237 @@ def test_load_off_process_costs_for_desktop_uses_live_then_cached_api(
     assert cached.rows[0]["project_name"] == "Alpha"
 
 
-def test_on_v2_loaded_uses_business_api_master_indexes_when_flag_enabled(
-    main_window, sample_workbook, monkeypatch
+def test_load_source_transactions_for_desktop_reads_paginated_api_without_flow_dao(
+    tmp_path, monkeypatch
 ) -> None:
-    from costflow.workers.load_worker import load_workbook_bundle
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    client = _FakeClient(
+        source_transactions_pages=[
+            {
+                "read_model": "source_transactions",
+                "snapshot_version": "source_transactions:snap-live",
+                "generated_at": "2026-07-09T00:00:00+00:00",
+                "payload": {
+                    "rows": [
+                        {
+                            "source_key": "speed_lark",
+                            "record_key": "speed-1",
+                            "flow_type": "Speed Request",
+                            "request_no": "REQ-1",
+                            "desc_project": "Alpha",
+                            "desc_reason": "Frame",
+                            "desc_details": "Wall",
+                            "desc_cost_code": "06-11-0010",
+                            "payer": "Owner",
+                            "payee": "Vendor A",
+                            "amount": "10.0",
+                            "source_row": 1,
+                        }
+                    ],
+                    "limit": 1,
+                    "offset": 0,
+                    "has_more": True,
+                    "source_keys": ["speed_lark"],
+                },
+            },
+            {
+                "read_model": "source_transactions",
+                "snapshot_version": "source_transactions:snap-live",
+                "generated_at": "2026-07-09T00:00:00+00:00",
+                "payload": {
+                    "rows": [
+                        {
+                            "source_key": "speed_lark",
+                            "record_key": "speed-2",
+                            "flow_type": "Payment Lark",
+                            "request_no": "REQ-2",
+                            "desc_project": "Alpha",
+                            "desc_reason": "Paint",
+                            "desc_details": "Interior",
+                            "desc_cost_code": "09-91-0010",
+                            "payer": "Owner",
+                            "payee": "Vendor B",
+                            "amount": "20.0",
+                            "source_row": 2,
+                        }
+                    ],
+                    "limit": 1,
+                    "offset": 1,
+                    "has_more": False,
+                    "source_keys": ["speed_lark"],
+                },
+            },
+        ]
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: client,
+    )
 
+    def fail_all_rows(self):
+        raise AssertionError("cloud source loader must not read FlowTransactionDAO")
+
+    monkeypatch.setattr("costflow.db.FlowTransactionDAO.all_rows", fail_all_rows)
+
+    result = read_models.load_source_transactions_for_desktop(
+        db,
+        object(),
+        source_keys=("speed_lark",),
+        page_size=1,
+    )
+
+    assert result.source == "api_live"
+    assert result.snapshot_version == "source_transactions:snap-live"
+    assert [record.record_key for record in result.records] == ["speed-1", "speed-2"]
+    assert result.records[0].get("sw_cost_code") == "06-11-0010"
+    assert client.source_transaction_calls == [
+        {"source_keys": ("speed_lark",), "limit": 1, "offset": 0},
+        {"source_keys": ("speed_lark",), "limit": 1, "offset": 1},
+    ]
+
+
+def test_load_source_transactions_for_desktop_uses_cached_api_without_local_fallback(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    scope = {"source_keys": ("speed_lark",)}
+    read_models.cache_read_model_envelope(
+        db,
+        "source_transactions",
+        {
+            "read_model": "source_transactions",
+            "snapshot_version": "source_transactions:snap-cache",
+            "scope": scope,
+            "payload": {
+                "rows": [
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "speed-cache-1",
+                        "flow_type": "Speed Request",
+                        "request_no": "REQ-CACHE",
+                        "desc_cost_code": "01-01-0001",
+                        "source_row": 1,
+                    }
+                ],
+                "has_more": False,
+                "source_keys": ["speed_lark"],
+            },
+        },
+        scope=scope,
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    monkeypatch.setattr(
+        "costflow.db.FlowTransactionDAO.all_rows",
+        lambda self: (_ for _ in ()).throw(
+            AssertionError("cached cloud source loader must not read FlowTransactionDAO")
+        ),
+    )
+
+    result = read_models.load_source_transactions_for_desktop(
+        db,
+        object(),
+        source_keys=("speed_lark",),
+        page_size=1,
+    )
+
+    assert result.source == "api_cache"
+    assert result.snapshot_version == "source_transactions:snap-cache"
+    assert [record.record_key for record in result.records] == ["speed-cache-1"]
+
+
+def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
+    main_window, monkeypatch
+) -> None:
     window = main_window
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
-    bundle = load_workbook_bundle(sample_workbook, window.script_dir(), window._costflow_db)
+    window._costflow_split_cache = None
+    client = _FakeClient(
+        projects={
+            "read_model": "projects",
+            "snapshot_version": "projects:snap-live",
+            "payload": [
+                {
+                    "project_uid": "P-API-1",
+                    "project_number": "P-001",
+                    "project_name": "Project Via API",
+                }
+            ],
+        },
+        vendors={
+            "read_model": "vendors",
+            "snapshot_version": "vendors:snap-live",
+            "payload": [
+                {
+                    "vendor_uid": "V-API-1",
+                    "vendor_number": "V-001",
+                    "vendor_name": "Vendor Via API",
+                }
+            ],
+        },
+        source_transactions_pages=[
+            {
+                "read_model": "source_transactions",
+                "snapshot_version": "source_transactions:snap-live",
+                "payload": {
+                    "rows": [
+                        {
+                            "source_key": "speed_lark",
+                            "record_key": "speed-live-1",
+                            "flow_type": "Speed Request",
+                            "request_no": "REQ-LIVE",
+                            "desc_project": "Project Via API",
+                            "desc_reason": "Frame",
+                            "desc_details": "Wall",
+                            "desc_cost_code": "06-11-0010",
+                            "payer": "Owner",
+                            "payee": "Vendor Via API",
+                            "amount": "10.0",
+                            "source_row": 1,
+                        }
+                    ],
+                    "limit": 500,
+                    "offset": 0,
+                    "has_more": False,
+                    "source_keys": [],
+                },
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: client,
+    )
+    monkeypatch.setattr(
+        "costflow.db.FlowTransactionDAO.all_rows",
+        lambda self: (_ for _ in ()).throw(
+            AssertionError("load_default_excel must not read local flow_transactions")
+        ),
+    )
+
+    window.load_default_excel(startup=True)
+
+    assert [record.record_key for record in window._costflow_records] == ["speed-live-1"]
+    assert window.excel_path == "business-api://source-transactions"
+    assert window.all_records[0]["record_key"] == "speed-live-1"
+    assert client.source_transaction_calls == [
+        {"source_keys": (), "limit": 500, "offset": 0}
+    ]
+
+
+def test_on_v2_loaded_uses_business_api_master_indexes_when_flag_enabled(
+    main_window, sample_source_bundle, monkeypatch
+) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    bundle = sample_source_bundle
     project_payload = [
         {
             "project_uid": project.project_id,
@@ -688,6 +865,50 @@ def test_on_v2_loaded_uses_business_api_master_indexes_when_flag_enabled(
         )
         is None
     )
+
+
+def test_on_v2_loaded_explicit_silent_flag_controls_completion_popup(
+    main_window, sample_source_bundle, monkeypatch
+) -> None:
+    from costflow.app.controllers import workbook
+
+    window = main_window
+    window._costflow_split_cache = None
+    bundle = sample_source_bundle
+    popups = []
+    monkeypatch.setattr(
+        workbook.QMessageBox,
+        "information",
+        staticmethod(lambda *args, **kwargs: popups.append((args, kwargs))),
+    )
+
+    window.silent_excel_load = False
+    window._on_v2_loaded(
+        bundle.path,
+        bundle.records,
+        bundle.cost_codes,
+        bundle.projects,
+        bundle.vendors,
+        bundle.warnings,
+        bundle.split_engine,
+        silent=True,
+        start_split_precompute=False,
+    )
+    assert popups == []
+
+    window.silent_excel_load = True
+    window._on_v2_loaded(
+        bundle.path,
+        bundle.records,
+        bundle.cost_codes,
+        bundle.projects,
+        bundle.vendors,
+        bundle.warnings,
+        bundle.split_engine,
+        silent=False,
+        start_split_precompute=False,
+    )
+    assert len(popups) == 1
 
 
 def test_project_info_view_uses_business_api_presented_view_when_flag_enabled(

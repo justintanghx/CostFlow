@@ -113,7 +113,7 @@ class MutationCommitResponse(BaseModel):
 
 
 class SourceImportRequest(BaseModel):
-    source_kind: Literal["external_costs", "source_rows"]
+    source_kind: Literal["source_rows"]
     source_key: str = Field(min_length=1)
     base_revision: int = Field(ge=0)
     client_import_id: str = ""
@@ -128,7 +128,7 @@ class SourceImportRequest(BaseModel):
 
 class SourceRevisionResponse(BaseModel):
     ok: Literal[True] = True
-    source_kind: Literal["external_costs", "source_rows"]
+    source_kind: Literal["source_rows"]
     source_key: str
     revision: int
 
@@ -144,7 +144,7 @@ class SourceMetaRecord(BaseModel):
 class SourceImportResponse(BaseModel):
     ok: Literal[True] = True
     revision: int
-    source_kind: Literal["external_costs", "source_rows"]
+    source_kind: Literal["source_rows"]
     source_key: str
     source_batch_id: str
     rows_imported: int

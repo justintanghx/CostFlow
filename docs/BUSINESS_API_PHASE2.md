@@ -135,15 +135,13 @@ The first staged desktop write cut now sits on top of that read path:
 - the desktop account menu now exposes an admin-only `CloudJobsDialog` for
   staged `GET /jobs` / `GET /jobs/{id}` visibility, with auto-refreshing list
   rows and per-job detail payload inspection
-- the staged source-import bridge now adds `POST /source/import` plus
-  `GET /read-models/external-costs`, a bridge-repository `external_costs`
-  revision stream, and a desktop `load_external_costs_for_desktop(...)`
-  helper with live/cache/fail-closed behavior for `scope.dynamic_cost`
-- the same staged `POST /source/import` bridge now also accepts
-  `source_kind="source_rows"` for Speed Lark / Payment Lark / Ramp flow-row
-  imports, so the startup-dialog manual import path and the refresh workers can
-  keep local file/download parsing while moving authoritative source-row writes
-  and queued-job lineage behind the business API
+- the staged source-import bridge now accepts `source_kind="source_rows"` for
+  Speed Lark / Payment Lark / Ramp flow-row imports, so file/download parsing
+  can move toward `/imports/files` while authoritative source-row writes and
+  queued-job lineage stay behind the business API
+- the earlier staged `external_costs` / `scope.dynamic_cost` bridge has been
+  retired; the API no longer exposes `GET /read-models/external-costs`, and
+  production imports must not write `external_cost_snapshots`
 - the staged read bridge now also adds `GET /read-models/off-process-costs`
   plus a desktop `load_off_process_costs_for_desktop(...)` helper, so the
   off-process table view, payment timeline supplement, and dynamic synthetic
@@ -192,16 +190,12 @@ The first staged desktop write cut now sits on top of that read path:
   locally and instead commits one guarded-revision mutation that protects both
   the old and new project budget authority keys while mirroring the DAO's
   move+tombstone semantics through the business API
-- when the staged read-model flag is enabled, dynamic external-cost import now
-  parses and validates rows locally, uploads the normalized payload through the
-  business API, invalidates cached read-model envelopes, and reloads both the
-  imported `external_costs` rows and `scope.dynamic_cost` source meta from API
-  authority instead of writing `external_cost_snapshots` locally
-- each successful staged `POST /source/import` response now returns a stable
+- dynamic external-cost import has been removed from the cloud cutover surface;
+  source uploads should use the `/imports/files` family and dispatch by
+  `import_type` to the relevant parser
+- each successful staged `POST /imports/files` source upload returns a stable
   `source_batch_id`, and the queued-job payload echoes that source/batch scope
   so cutover review can trace a single import operation across `/jobs`
-- the same read-only block now also applies to staged dynamic external-cost
-  imports when the business API cannot be prepared or is unavailable
 - the same no-local-fallback rule now also applies to staged Speed Lark /
   Payment Lark / Ramp flow-source imports and refresh ingestion, so a cloud
   setup failure cannot silently fall back to local `flow_transactions`

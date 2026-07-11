@@ -169,6 +169,28 @@ pre-commit install
 Hooks are defined in [`.pre-commit-config.yaml`](.pre-commit-config.yaml).
 **Remote CI** (`.github/workflows/ci.yml`) runs the same checks on every push/PR.
 
+### 4.1 Encoding safety
+
+Windows PowerShell default text pipelines are not safe for source rewrites in
+this repository. Do not rewrite source/docs with commands such as
+`Get-Content | Set-Content`, `Out-File`, or `-replace` unless the command
+explicitly reads and writes UTF-8 and is followed by the encoding guard.
+
+Allowed edit paths:
+- `apply_patch` for manual edits.
+- A Python mechanical rewrite that uses `read_text(encoding="utf-8")` and
+  `write_text(..., encoding="utf-8", newline="\n")`.
+
+After any mechanical rewrite or any repair involving Chinese text, run:
+
+```
+python scripts/phase9_encoding_guard.py --all
+```
+
+The guard fails when source/docs are not valid UTF-8, contain UTF-16/NUL-byte
+damage, contain common mojibake markers, or edited Python files do not compile.
+Phase 9 release sanity also runs this guard across the default source/docs roots.
+
 If anything fails:
 
 1. Read the failure, fix the root cause (do not delete tests to make them pass).

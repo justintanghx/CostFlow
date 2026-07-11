@@ -52,6 +52,7 @@ class Settings:
     login_lockout_escalation_seconds: int = 60 * 60
     login_lockout_escalation_after_locks: int = 2
     login_failure_window_seconds: int = 15 * 60
+    active_session_enforcement_enabled: bool = True
     features: tuple[str, ...] = field(
         default_factory=lambda: (
             "cloud_authoritative_writes",
@@ -119,6 +120,10 @@ class Settings:
                     "BUSINESS_API_LOGIN_FAILURE_WINDOW_SECONDS",
                     cls.login_failure_window_seconds,
                 ),
+            ),
+            active_session_enforcement_enabled=_bool(
+                "BUSINESS_API_ACTIVE_SESSION_ENFORCEMENT_ENABLED",
+                cls.active_session_enforcement_enabled,
             ),
         )
 

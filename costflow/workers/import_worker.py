@@ -8,6 +8,6 @@ compute jobs are server-side.
 from __future__ import annotations
 
 RETIRED_PHASE9_REASON = (
-    "source import authority moved to business_api /source/import and "
+    "source import authority moved to business_api /imports/files and "
     "business_compute_jobs"
 )

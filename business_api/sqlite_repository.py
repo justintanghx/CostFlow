@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from costflow.db import FlowTransactionDAO, open_db
+from costflow.db import open_db
 from costflow.master_data_sync import LOCAL_ORG_ID
 from costflow.services.master_data_edit import derive_parent_id
 from costflow.services.project_views import (
@@ -76,6 +76,42 @@ from .repository import (
     _source_meta_record,
     _user_can_access_compute_job,
     _user_can_access_report,
+)
+
+SOURCE_TRANSACTION_COLUMNS = (
+    "source_key",
+    "record_key",
+    "flow_type",
+    "request_no",
+    "status",
+    "desc_project",
+    "has_attachment",
+    "url",
+    "attachment_count",
+    "desc_reason",
+    "desc_details",
+    "desc_cost_code",
+    "sw_cost_code",
+    "payer",
+    "payee",
+    "amount",
+    "flow_split_amount",
+    "sw_split_amount",
+    "d_door_numbers",
+    "fg_door_numbers",
+    "desc_project_addr",
+    "sw_project_addr",
+    "split_row_type",
+    "split_basis",
+    "remark",
+    "source_artifact_path",
+    "source_sheet",
+    "source_row",
+    "source_record_id",
+    "imported_at",
+    "updated_at",
+    "raw_json",
+    "source_batch_id",
 )
 
 _PROJECT_HIDDEN_UID_FIELDS = {"project_uid", "hidden_project_uid", "project_hidden_uid"}
@@ -269,7 +305,7 @@ class SQLiteBusinessRepository:
         if not source_key:
             raise ValueError("source_key is required")
         source_kind = str(body.source_kind or "").strip()
-        if source_kind not in {"external_costs", "source_rows"}:
+        if source_kind != "source_rows":
             raise UnknownImpact
         entity_key = f"{source_kind}:{source_key}"
         idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
@@ -287,10 +323,19 @@ class SQLiteBusinessRepository:
                         entity_key=entity_key,
                         expected_revision=int(body.base_revision),
                     )
-                if source_kind == "external_costs":
-                    rows_imported = self._replace_external_cost_source(source_key, body.rows)
-                else:
-                    rows_imported = self._replace_flow_source(conn, source_key, body.rows)
+                updated_at = time.time()
+                rows_imported = self._replace_source_transactions(
+                    conn,
+                    source_key,
+                    body.rows,
+                    source_batch_id=source_batch_id,
+                    source_kind=source_kind,
+                    source_detail=str(body.source_detail or "").strip(),
+                    rows_skipped=max(0, int(body.rows_skipped or 0)),
+                    imported_at=updated_at,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                )
                 next_revision = current_revision + 1
                 audit_id = uuid.uuid4().hex
                 payload = body.model_dump(mode="python")
@@ -319,7 +364,6 @@ class SQLiteBusinessRepository:
                     rows_imported=rows_imported,
                     rows_skipped=body.rows_skipped,
                 )
-                updated_at = time.time()
                 source_meta = _source_meta_record(
                     source_key=source_key,
                     source_detail=body.source_detail,
@@ -1722,89 +1766,78 @@ class SQLiteBusinessRepository:
                 (str(tab_alias), self.org_id, clean_project_uid),
             )
 
-    def _replace_external_cost_source(
-        self,
-        source_key: str,
-        rows: list[dict[str, Any]],
-    ) -> int:
-        clean_source_key = str(source_key or "").strip()
-        self.db.execute(
-            "DELETE FROM external_cost_snapshots WHERE source_key=?",
-            (clean_source_key,),
-        )
-        inserted = 0
-        now = time.time()
-        for row in rows:
-            cost_code = str(row.get("cost_code") or "").strip()
-            if not cost_code:
-                continue
-            self.db.execute(
-                """
-                INSERT INTO external_cost_snapshots(
-                    source_key,
-                    cost_code,
-                    incurred_cost,
-                    pending_cost,
-                    dynamic_cost,
-                    source_record_id,
-                    request_no,
-                    updated_at,
-                    imported_at,
-                    raw_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    clean_source_key,
-                    cost_code,
-                    float(row.get("incurred_cost") or 0.0),
-                    row.get("pending_cost"),
-                    row.get("dynamic_cost"),
-                    str(row.get("source_record_id") or ""),
-                    str(row.get("request_no") or ""),
-                    float(row.get("updated_at") or now),
-                    now,
-                    _json(row.get("raw") or {}),
-                ),
-            )
-            inserted += 1
-        return inserted
-
-    def _replace_flow_source(
+    def _replace_source_transactions(
         self,
         conn,
         source_key: str,
         rows: list[dict[str, Any]],
+        *,
+        source_batch_id: str,
+        source_kind: str,
+        source_detail: str,
+        rows_skipped: int,
+        imported_at: float,
+        operation_id: str,
+        diagnostics_id: str,
     ) -> int:
         clean_source_key = str(source_key or "").strip()
-        placeholders = ",".join("?" for _ in FlowTransactionDAO.COLUMNS)
-        columns_sql = ",".join(FlowTransactionDAO.COLUMNS)
-        sql = f"INSERT INTO flow_transactions({columns_sql}) VALUES({placeholders})"
-        now = time.time()
+        placeholders = ",".join("?" for _ in SOURCE_TRANSACTION_COLUMNS)
+        columns_sql = ",".join(SOURCE_TRANSACTION_COLUMNS)
+        sql = f"INSERT INTO source_transactions({columns_sql}) VALUES({placeholders})"
         all_values = []
         for row in rows:
             record_key = str(row.get("record_key") or "").strip()
             if not record_key:
                 continue
-            normalized = {name: row.get(name) for name in FlowTransactionDAO.COLUMNS}
-            normalized["record_key"] = record_key
-            normalized["source_key"] = clean_source_key
-            normalized["updated_at"] = normalized.get("updated_at") or now
-            normalized["imported_at"] = normalized.get("imported_at") or now
-            normalized["source_artifact_path"] = (
-                normalized.get("source_artifact_path") or clean_source_key
+            normalized = {name: row.get(name) for name in SOURCE_TRANSACTION_COLUMNS}
+            normalized.update(
+                {
+                    "source_key": clean_source_key,
+                    "record_key": record_key,
+                    "updated_at": _flow_float(row.get("updated_at"), imported_at),
+                    "imported_at": _flow_float(row.get("imported_at"), imported_at),
+                    "source_artifact_path": str(
+                        row.get("source_artifact_path") or source_detail or clean_source_key
+                    ),
+                    "source_row": _flow_int(row.get("source_row")),
+                    "raw_json": _flow_raw_json_text(row.get("raw_json"), row),
+                    "source_batch_id": source_batch_id,
+                }
             )
-            raw_json = normalized.get("raw_json")
-            if raw_json in (None, ""):
-                normalized["raw_json"] = json.dumps(dict(row), ensure_ascii=False, sort_keys=True)
             all_values.append(
-                [
-                    FlowTransactionDAO._coerce_value(name, normalized.get(name))
-                    for name in FlowTransactionDAO.COLUMNS
-                ]
+                [_flow_value(name, normalized.get(name)) for name in SOURCE_TRANSACTION_COLUMNS]
             )
-        self.db.execute("DELETE FROM flow_transactions WHERE source_key=?", (clean_source_key,))
+        conn.execute("DELETE FROM source_transactions WHERE source_key=?", (clean_source_key,))
         if all_values:
             conn.executemany(sql, all_values)
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO source_import_batches(
+                source_batch_id,
+                source_key,
+                source_kind,
+                source_detail,
+                rows_imported,
+                rows_skipped,
+                imported_at,
+                raw_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                source_batch_id,
+                clean_source_key,
+                source_kind,
+                source_detail,
+                len(all_values),
+                rows_skipped,
+                imported_at,
+                json.dumps(
+                    {"operation_id": operation_id, "diagnostics_id": diagnostics_id},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            ),
+        )
         return len(all_values)
 
     def _create_vendor(
@@ -2999,6 +3032,50 @@ class SQLiteBusinessRepository:
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _flow_text(value: object) -> str:
+    return "" if value is None else str(value)
+
+
+def _flow_int(value: object) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+def _flow_float(value: object, default: float) -> float:
+    if value in (None, ""):
+        return float(default)
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _flow_raw_json_text(raw_json: object, fallback_row: Mapping[str, object]) -> str:
+    if isinstance(raw_json, str) and raw_json.strip():
+        try:
+            json.loads(raw_json)
+            return raw_json
+        except json.JSONDecodeError:
+            return json.dumps({"raw_json": raw_json}, ensure_ascii=False, sort_keys=True)
+    if isinstance(raw_json, Mapping):
+        return json.dumps(dict(raw_json), ensure_ascii=False, sort_keys=True)
+    return json.dumps(dict(fallback_row), ensure_ascii=False, sort_keys=True)
+
+
+def _flow_value(name: str, value: object) -> object:
+    if name == "source_row":
+        return _flow_int(value)
+    if name in {"imported_at", "updated_at"}:
+        return _flow_float(value, time.time())
+    if name == "raw_json":
+        return "{}" if value in (None, "") else str(value)
+    return _flow_text(value)
 
 
 def _compute_job_summary(row) -> ComputeJobSummary:

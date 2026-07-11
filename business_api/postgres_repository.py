@@ -558,7 +558,7 @@ class PostgresBusinessRepository:
         from psycopg.types.json import Jsonb
 
         source_kind = str(body.source_kind or "").strip()
-        if source_kind not in {"external_costs", "source_rows"}:
+        if source_kind != "source_rows":
             raise UnknownImpact
         entity_key = f"{source_kind}:{source_key}"
         idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
@@ -646,191 +646,144 @@ class PostgresBusinessRepository:
                         Jsonb(impact.model_dump()),
                     ),
                 )
-                if source_kind == "external_costs":
-                    await cur.execute(
-                        "delete from external_cost_snapshots where source_key = %s",
-                        (source_key,),
-                    )
-                    rows_imported = 0
-                    for import_row in body.rows:
-                        cost_code = str(import_row.get("cost_code") or "").strip()
-                        if not cost_code:
-                            continue
-                        await cur.execute(
-                            """
-                            insert into external_cost_snapshots(
-                                source_key,
-                                cost_code,
-                                incurred_cost,
-                                pending_cost,
-                                dynamic_cost,
-                                source_record_id,
-                                request_no,
-                                updated_at,
-                                imported_at,
-                                raw_json
-                            )
-                            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                            """,
-                            (
-                                source_key,
-                                cost_code,
-                                float(import_row.get("incurred_cost") or 0.0),
-                                import_row.get("pending_cost"),
-                                import_row.get("dynamic_cost"),
-                                str(import_row.get("source_record_id") or ""),
-                                str(import_row.get("request_no") or ""),
-                                float(import_row.get("updated_at") or current_ts),
-                                current_ts,
-                                Jsonb(dict(import_row.get("raw") or {})),
-                            ),
-                        )
-                        rows_imported += 1
-                else:
-                    await cur.execute(
-                        "delete from source_transactions where source_key = %s",
-                        (source_key,),
-                    )
-                    rows_imported = 0
-                    for import_row in body.rows:
-                        record_key = str(import_row.get("record_key") or "").strip()
-                        if not record_key:
-                            continue
-                        normalized = {
-                            name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS
-                        }
-                        normalized["record_key"] = record_key
-                        normalized["source_key"] = source_key
-                        normalized["updated_at"] = normalized.get("updated_at") or current_ts
-                        normalized["imported_at"] = normalized.get("imported_at") or current_ts
-                        raw_json = _flow_raw_json_payload(normalized.get("raw_json"), import_row)
-                        await cur.execute(
-                            """
-                            insert into source_transactions(
-                                source_key,
-                                record_key,
-                                flow_type,
-                                request_no,
-                                status,
-                                desc_project,
-                                has_attachment,
-                                url,
-                                attachment_count,
-                                desc_reason,
-                                desc_details,
-                                desc_cost_code,
-                                sw_cost_code,
-                                payer,
-                                payee,
-                                amount,
-                                flow_split_amount,
-                                sw_split_amount,
-                                d_door_numbers,
-                                fg_door_numbers,
-                                desc_project_addr,
-                                sw_project_addr,
-                                split_row_type,
-                                split_basis,
-                                remark,
-                                source_artifact_path,
-                                source_sheet,
-                                source_row,
-                                source_record_id,
-                                imported_at,
-                                updated_at,
-                                raw_json,
-                                source_batch_id
-                            )
-                            values (
-                                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                                %s, %s, %s
-                            )
-                            """,
-                            (
-                                source_key,
-                                record_key,
-                                _flow_text(normalized.get("flow_type")),
-                                _flow_text(normalized.get("request_no")),
-                                _flow_text(normalized.get("status")),
-                                _flow_text(normalized.get("desc_project")),
-                                _flow_text(normalized.get("has_attachment")),
-                                _flow_text(normalized.get("url")),
-                                _flow_text(normalized.get("attachment_count")),
-                                _flow_text(normalized.get("desc_reason")),
-                                _flow_text(normalized.get("desc_details")),
-                                _flow_text(normalized.get("desc_cost_code")),
-                                _flow_text(normalized.get("sw_cost_code")),
-                                _flow_text(normalized.get("payer")),
-                                _flow_text(normalized.get("payee")),
-                                _flow_text(normalized.get("amount")),
-                                _flow_text(normalized.get("flow_split_amount")),
-                                _flow_text(normalized.get("sw_split_amount")),
-                                _flow_text(normalized.get("d_door_numbers")),
-                                _flow_text(normalized.get("fg_door_numbers")),
-                                _flow_text(normalized.get("desc_project_addr")),
-                                _flow_text(normalized.get("sw_project_addr")),
-                                _flow_text(normalized.get("split_row_type")),
-                                _flow_text(normalized.get("split_basis")),
-                                _flow_text(normalized.get("remark")),
-                                _flow_text(normalized.get("source_artifact_path")),
-                                _flow_text(normalized.get("source_sheet")),
-                                _flow_int(normalized.get("source_row")),
-                                _flow_text(normalized.get("source_record_id")),
-                                _flow_float(normalized.get("imported_at"), current_ts),
-                                _flow_float(normalized.get("updated_at"), current_ts),
-                                Jsonb(raw_json),
-                                source_batch_id,
-                            ),
-                        )
-                        rows_imported += 1
+                await cur.execute(
+                    "delete from source_transactions where source_key = %s",
+                    (source_key,),
+                )
+                rows_imported = 0
+                for import_row in body.rows:
+                    record_key = str(import_row.get("record_key") or "").strip()
+                    if not record_key:
+                        continue
+                    normalized = {name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS}
+                    normalized["record_key"] = record_key
+                    normalized["source_key"] = source_key
+                    normalized["updated_at"] = normalized.get("updated_at") or current_ts
+                    normalized["imported_at"] = normalized.get("imported_at") or current_ts
+                    raw_json = _flow_raw_json_payload(normalized.get("raw_json"), import_row)
                     await cur.execute(
                         """
-                        insert into source_import_batches(
-                            source_batch_id,
+                        insert into source_transactions(
                             source_key,
-                            source_kind,
-                            source_detail,
-                            rows_imported,
-                            rows_skipped,
+                            record_key,
+                            flow_type,
+                            request_no,
+                            status,
+                            desc_project,
+                            has_attachment,
+                            url,
+                            attachment_count,
+                            desc_reason,
+                            desc_details,
+                            desc_cost_code,
+                            sw_cost_code,
+                            payer,
+                            payee,
+                            amount,
+                            flow_split_amount,
+                            sw_split_amount,
+                            d_door_numbers,
+                            fg_door_numbers,
+                            desc_project_addr,
+                            sw_project_addr,
+                            split_row_type,
+                            split_basis,
+                            remark,
+                            source_artifact_path,
+                            source_sheet,
+                            source_row,
+                            source_record_id,
                             imported_at,
-                            raw_json
+                            updated_at,
+                            raw_json,
+                            source_batch_id
                         )
-                        values (%s, %s, %s, %s, %s, %s, %s, %s)
-                        on conflict(source_batch_id) do update set
-                            source_key = excluded.source_key,
-                            source_kind = excluded.source_kind,
-                            source_detail = excluded.source_detail,
-                            rows_imported = excluded.rows_imported,
-                            rows_skipped = excluded.rows_skipped,
-                            imported_at = excluded.imported_at,
-                            raw_json = excluded.raw_json
+                        values (
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s
+                        )
                         """,
                         (
-                            source_batch_id,
                             source_key,
-                            source_kind,
-                            str(body.source_detail or "").strip(),
-                            rows_imported,
-                            max(0, int(body.rows_skipped or 0)),
-                            current_ts,
-                            Jsonb(
-                                {
-                                    "operation_id": operation_id,
-                                    "diagnostics_id": diagnostics_id,
-                                }
-                            ),
+                            record_key,
+                            _flow_text(normalized.get("flow_type")),
+                            _flow_text(normalized.get("request_no")),
+                            _flow_text(normalized.get("status")),
+                            _flow_text(normalized.get("desc_project")),
+                            _flow_text(normalized.get("has_attachment")),
+                            _flow_text(normalized.get("url")),
+                            _flow_text(normalized.get("attachment_count")),
+                            _flow_text(normalized.get("desc_reason")),
+                            _flow_text(normalized.get("desc_details")),
+                            _flow_text(normalized.get("desc_cost_code")),
+                            _flow_text(normalized.get("sw_cost_code")),
+                            _flow_text(normalized.get("payer")),
+                            _flow_text(normalized.get("payee")),
+                            _flow_text(normalized.get("amount")),
+                            _flow_text(normalized.get("flow_split_amount")),
+                            _flow_text(normalized.get("sw_split_amount")),
+                            _flow_text(normalized.get("d_door_numbers")),
+                            _flow_text(normalized.get("fg_door_numbers")),
+                            _flow_text(normalized.get("desc_project_addr")),
+                            _flow_text(normalized.get("sw_project_addr")),
+                            _flow_text(normalized.get("split_row_type")),
+                            _flow_text(normalized.get("split_basis")),
+                            _flow_text(normalized.get("remark")),
+                            _flow_text(normalized.get("source_artifact_path")),
+                            _flow_text(normalized.get("source_sheet")),
+                            _flow_int(normalized.get("source_row")),
+                            _flow_text(normalized.get("source_record_id")),
+                            _flow_float(normalized.get("imported_at"), current_ts),
+                            _flow_float(normalized.get("updated_at"), current_ts),
+                            Jsonb(raw_json),
+                            source_batch_id,
                         ),
                     )
+                    rows_imported += 1
+                await cur.execute(
+                    """
+                    insert into source_import_batches(
+                        source_batch_id,
+                        source_key,
+                        source_kind,
+                        source_detail,
+                        rows_imported,
+                        rows_skipped,
+                        imported_at,
+                        raw_json
+                    )
+                    values (%s, %s, %s, %s, %s, %s, %s, %s)
+                    on conflict(source_batch_id) do update set
+                        source_key = excluded.source_key,
+                        source_kind = excluded.source_kind,
+                        source_detail = excluded.source_detail,
+                        rows_imported = excluded.rows_imported,
+                        rows_skipped = excluded.rows_skipped,
+                        imported_at = excluded.imported_at,
+                        raw_json = excluded.raw_json
+                    """,
+                    (
+                        source_batch_id,
+                        source_key,
+                        source_kind,
+                        str(body.source_detail or "").strip(),
+                        rows_imported,
+                        max(0, int(body.rows_skipped or 0)),
+                        current_ts,
+                        Jsonb(
+                            {
+                                "operation_id": operation_id,
+                                "diagnostics_id": diagnostics_id,
+                            }
+                        ),
+                    ),
+                )
                 source_meta = SourceMetaRecord(
                     source_key=source_key,
                     updated_at=current_ts,
                     status="success",
-                    detail=(
-                        f"imported {rows_imported} external cost rows"
-                        if source_kind == "external_costs"
-                        else f"imported {rows_imported} source rows"
-                    ),
+                    detail=f"imported {rows_imported} source rows",
                     excel_path=str(body.source_detail or "").strip(),
                 )
                 await cur.execute(

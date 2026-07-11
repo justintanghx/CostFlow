@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
-from costflow.db import CellStateDAO, Database, FlowTransactionDAO
+from costflow.db import Database, FlowTransactionDAO
 from costflow.schema import record_id_for_key
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
 from costflow.services.permissions import (
@@ -28,15 +28,6 @@ from costflow.services.scoped_views import (
     Scope,
     ScopedViewService,
     scoped_column_view_key,
-)
-from costflow.services.source_versioning import (
-    BROWSER_DOWNLOAD_FAILED,
-    BROWSER_DOWNLOAD_SUCCESS,
-    BROWSER_HEADLESS_BLOCKED_FALLBACK,
-    BROWSER_LOGIN_REQUIRED,
-    BackgroundRefreshService,
-    BrowserRefreshResult,
-    SourceVersionService,
 )
 
 
@@ -197,56 +188,6 @@ class RedesignPhase1013Test(unittest.TestCase):
         self.assertFalse(
             service.check("guest", ACTION_EDIT_BUSINESS, scope={"project_id": "P1"}).allowed
         )
-
-    def test_phase11_source_version_diff_conflict_rollback_and_browser_statuses(self):
-        service = SourceVersionService(self.db)
-        old_rows = [
-            _flow_row("1", amount="100", source_row=1),
-            _flow_row("3", amount="300", source_row=3),
-            _flow_row("4", amount="400", source_row=4),
-        ]
-        service.record_version("speed_lark", old_rows, version_id="v1", apply=True)
-        CellStateDAO(self.db).upsert(record_id_for_key("1"), "amount", "user amount", source="user")
-
-        new_rows = [
-            {**_flow_row("1", amount="150", source_row=1), "_previous": {"amount": "100"}},
-            _flow_row("2", amount="200", source_row=2),
-            _flow_row("4", amount="400", source_row=4),
-        ]
-        result = service.record_version("speed_lark", new_rows, version_id="v2", apply=True)
-        states = {diff.record_key: diff.state for diff in result.diffs}
-
-        self.assertEqual(states["1"], "updated")
-        self.assertEqual(states["2"], "new")
-        self.assertEqual(states["3"], "missing_candidate")
-        self.assertEqual(states["4"], "unchanged")
-        self.assertEqual(result.insert_count, 1)
-        self.assertEqual(result.update_count, 1)
-        self.assertEqual(result.delete_or_missing_count, 1)
-        self.assertEqual(result.conflicts[0].field_key, "amount")
-        self.assertEqual(result.conflicts[0].local_edited_value, "user amount")
-        self.assertIsNotNone(
-            self.db.fetchone("SELECT * FROM flow_transactions WHERE record_key='3'")
-        )
-        self.assertEqual(
-            self.db.fetchone("SELECT amount FROM flow_transactions WHERE record_key='4'")["amount"],
-            "400",
-        )
-        rollback = service.rollback_plan("speed_lark", "v2")
-        self.assertEqual(rollback.affected_record_keys, ("2",))
-
-        adapter = MockBrowserAdapter()
-        refresh = BackgroundRefreshService(adapter)
-        self.assertEqual(refresh.refresh("speed_lark").status, BROWSER_DOWNLOAD_SUCCESS)
-        adapter.valid = False
-        self.assertEqual(refresh.refresh("speed_lark").status, BROWSER_LOGIN_REQUIRED)
-        adapter.valid = True
-        adapter.status = BROWSER_DOWNLOAD_FAILED
-        failed = refresh.refresh("ramp")
-        self.assertEqual(failed.status, BROWSER_DOWNLOAD_FAILED)
-        self.assertNotIn("secret-token", failed.message)
-        adapter.status = BROWSER_HEADLESS_BLOCKED_FALLBACK
-        self.assertEqual(refresh.refresh("payment_lark").status, BROWSER_DOWNLOAD_SUCCESS)
 
     def test_scoped_cost_summary_excludes_unconfirmed_rows(self):
         self.seed_projects()
@@ -425,38 +366,3 @@ class RedesignPhase1013Test(unittest.TestCase):
             "scoped:project_id:P1:flow",
         )
 
-
-class MockBrowserAdapter:
-    def __init__(self):
-        self.valid = True
-        self.status = BROWSER_DOWNLOAD_SUCCESS
-
-    def validate_session(self, source_key):
-        return self.valid
-
-    def download(self, source_key, *, headless=True):
-        if self.status == BROWSER_HEADLESS_BLOCKED_FALLBACK and headless:
-            return BrowserRefreshResult(BROWSER_HEADLESS_BLOCKED_FALLBACK, source_key)
-        return BrowserRefreshResult(
-            BROWSER_DOWNLOAD_SUCCESS
-            if self.status == BROWSER_HEADLESS_BLOCKED_FALLBACK
-            else self.status,
-            source_key,
-            artifact_path=f"{source_key}.xlsx",
-            message="token=secret-token cookie=secret-cookie",
-        )
-
-
-def _flow_row(record_key, *, amount="100", source_row=1, payee="Vendor"):
-    return {
-        "record_key": record_key,
-        "source_key": "speed_lark",
-        "source_row": source_row,
-        "request_no": f"REQ-{record_key}",
-        "flow_type": "payment",
-        "status": "paid",
-        "payee": payee,
-        "amount": amount,
-        "imported_at": source_row,
-        "updated_at": source_row,
-    }

@@ -173,7 +173,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
 
             self.emit_stage_progress("正在解析 Ramp 文件", 70)
             self.extracted_csv_path = self.normalize_ramp_export_to_csv(self.downloaded_zip_path)
-            target_path = "SQLite:flow_transactions"
+            target_path = "business_api:source_transactions"
             self.emit_stage_progress("正在写入 Ramp 数据", 80)
             report = ingest_source_artifact_for_root(
                 "ramp",
@@ -183,7 +183,7 @@ class RampDataRefreshWorker(LarkDataRefreshWorker):
             )
             if not report.ok:
                 raise RuntimeError("; ".join(report.errors))
-            self.emit_progress(f"Ramp 已写入 SQLite：{report.rows_imported} 行。")
+            self.emit_progress(f"Ramp 已上传云端导入：{report.rows_imported} 行。")
             self.cleanup_success_files()
             self.emit_stage_progress("Ramp 数据更新完成", 100)
             self.succeeded.emit(target_path, self.extracted_csv_path)

@@ -47,7 +47,7 @@ class GridMixin:
         所有已打开子窗口。各视角的派生上下文(合同匹配 / 工人归位 / 按码预算 / 聚合)都在各自
         ``build_rows`` 时**现算**(合同匹配已不缓存), 故无需在此逐项重建——刷新即重算, 让全部界面
         同步、不失真。纯聚合, **绝不触发 Excel 重新拆分**(不动 split 缓存)。"""
-        # 清掉所有派生缓存(刷新输入 budgets/external_costs、按码合同、成本汇总)+ 提升代次, 确保
+        # 清掉所有派生缓存(刷新输入 budgets、按码合同、成本汇总)+ 提升代次, 确保
         # 「改了识别/台账/主数据/预算…」后下次刷新全部现算、不出旧数据(owner 关切)。
         if hasattr(self, "_v2_mark_db_dirty"):
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
@@ -727,6 +727,7 @@ class GridMixin:
             record_keys=record_keys or None,
             granularity=granularity,
             off_process_rows=opc_rows,
+            flow_rows=recs,
         )
         # 「科目中文描述」列要中文(desc_zh), 缺中文才退英文(与科目视角 cc_desc_zh 同口径); 修
         # owner 验收: 付款视角该列显示了英文(Allowances…)。req#2。
@@ -2296,23 +2297,19 @@ class GridMixin:
         dlg.exec()
 
     def _v2_grid_content_fp(self) -> str:
-        """C1 双保险: flow_transactions + split_rows 的「行数 + max(updated_at)」**现查**指纹(廉价、
-        不走任何缓存)。即便某改动路径漏 bump data_gen, 只要这两张高频表(本地编辑/云端同步最常动的)
-        变了, 指纹就变 → 缓存自动失效重建。一条 SQL 一个来回。"""
+        """Cheap split/read-model fingerprint used to invalidate grid caches."""
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return ""
         try:
             row = db.fetchone(
                 "SELECT "
-                "(SELECT COUNT(*) FROM flow_transactions) AS fn, "
-                "(SELECT COALESCE(MAX(updated_at),0) FROM flow_transactions) AS fm, "
                 "(SELECT COUNT(*) FROM split_rows) AS sn, "
                 "(SELECT COALESCE(MAX(updated_at),0) FROM split_rows) AS sm"
             )
             if row is None:
                 return ""
-            return f"{row['fn']}:{row['fm']}:{row['sn']}:{row['sm']}"
+            return f"cloud:{row['sn']}:{row['sm']}"
         except Exception:
             return ""
 
@@ -2794,7 +2791,6 @@ class GridMixin:
                             self._costflow_split_engine, records
                         ),
                         budgets=self._v2_load_budgets(),
-                        external_costs=self._v2_load_external_costs(),
                         analysis_overrides=self._v2_analysis_overrides(),
                         project_resolver=self._v2_project_resolver(),
                         vendor_resolver=self._v2_vendor_resolver(),
@@ -3215,7 +3211,6 @@ class GridMixin:
         budgets = self._v2_load_budgets()
         user_modified_cells = self._v2_user_modified_cells()
         adjustment_logs = self._v2_adjustment_logs()
-        external_costs = self._v2_load_external_costs()
         analysis_overrides = self._v2_analysis_overrides()
         is_cost_summary = getattr(self._v2_view_mode, "value", "") == "cost_summary"
         view_val = getattr(self._v2_view_mode, "value", "")
@@ -3232,7 +3227,6 @@ class GridMixin:
             "budgets": budgets,
             "user_modified_cells": user_modified_cells,
             "adjustment_logs": adjustment_logs,
-            "external_costs": external_costs,
             "analysis_overrides": analysis_overrides,
             "is_cost_summary": is_cost_summary,
             "view_val": view_val,
@@ -3275,7 +3269,6 @@ class GridMixin:
         budgets = ctx["budgets"]
         user_modified_cells = ctx["user_modified_cells"]
         adjustment_logs = ctx["adjustment_logs"]
-        external_costs = ctx["external_costs"]
         analysis_overrides = ctx["analysis_overrides"]
         is_cost_summary = ctx["is_cost_summary"]
         view_val = ctx["view_val"]
@@ -3299,7 +3292,6 @@ class GridMixin:
                 len(getattr(split_engine, "all_rows", {}) or {}),
                 len(contracts_by_row),
                 len(budgets),
-                len(external_costs),
                 len(analysis_overrides),
                 getattr(self, "_v2_project_alias_version", 0),
                 tuple(sorted(self._v2_summary_flow_types or set())),
@@ -3355,7 +3347,6 @@ class GridMixin:
                 view_mode=self._v2_view_mode,
                 contracts_by_row=contracts_by_row,
                 budgets=budgets,
-                external_costs=external_costs,
                 download_status=getattr(self, "_v2_download_status_by_record", {}),
                 hide_split_row_ids=hide_split_ids,
                 flow_group_by_cost_code=self._v2_flow_group_by_cost_code,

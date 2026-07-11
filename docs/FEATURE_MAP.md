@@ -52,7 +52,7 @@ currently covers:
 | Vendor master | `EditingMixin._v2_save_vendor_master_field` | `VendorMasterEditUseCase` | `build_rows` | First-batch use-case landed |
 | Sync status | `MainWindow._v2_sync_status_snapshot` | `SyncStatusUseCase` | `SyncStatusUseCase` | MainWindow count path moved |
 | Conflict resolution | `ConflictInboxDialog._on_force_local` | `ConflictResolutionUseCase` | `SyncStatusUseCase` | Dialog action path moved |
-| Source import | `RefreshMixin._import_source_artifact_manual` | `SourceChangeService` | `load_flow_transactions` | Existing service seam retained |
+| Source import | `RefreshMixin._import_source_artifact_manual` | `BusinessApiFlowSourceImportAdapter` | `business_api /imports/files` | Desktop uploads files; cloud source write paths are authoritative |
 | Cost summary | `MainWindow._v2_open_cost_summary_project` | `CostSummaryPresenter.build_view` | `build_cost_summary_rows` | Read seam declared; legacy fallback remains |
 | Project info | `EditingMixin._v2_save_project_info_field` | `ProjectProfileService.save_profile` | `ProjectInfoPresenter.build_view` | Existing service seam retained |
 

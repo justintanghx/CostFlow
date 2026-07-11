@@ -6,13 +6,9 @@ runs synchronously on the test thread with direct-connected signals.
 
 import sys
 import types
+from pathlib import Path
 
-from costflow.workers import (
-    ExcelLoadWorker,
-    LarkProLoadWorker,
-    SplitPrecomputeWorker,
-    TranslationWorker,
-)
+from costflow.workers import SplitPrecomputeWorker, TranslationWorker
 
 
 class _FakeRecord:
@@ -49,14 +45,16 @@ class _FakeCache:
         self.finalized = (excel_path, fingerprint, engine)
 
 
-def test_workbook_controller_uses_canonical_workers():
-    # The workbook-load / split-precompute cluster moved into WorkbookMixin, which
-    # must reference the canonical costflow.workers classes (no local copies).
+def test_workbook_controller_does_not_reference_retired_source_load_worker():
     from costflow.app.controllers import workbook
 
-    assert workbook.LarkProLoadWorker is LarkProLoadWorker
     assert workbook.SplitPrecomputeWorker is SplitPrecomputeWorker
-    assert workbook.ExcelLoadWorker is ExcelLoadWorker
+    assert not Path("costflow/workers/load_worker.py").exists()
+    assert not Path("costflow/workers/excel_load_worker.py").exists()
+    assert not hasattr(workbook, "LarkProLoadWorker")
+    assert not hasattr(workbook, "ExcelLoadWorker")
+    assert not hasattr(workbook.WorkbookMixin, "load_excel")
+    assert not hasattr(workbook.WorkbookMixin, "_v2_load_workbook")
 
 
 def test_analysis_controller_does_not_reference_retired_source_import_worker():
@@ -85,52 +83,42 @@ def test_phase9_cloud_client_does_not_export_data_source_import_worker():
     assert not hasattr(import_worker, "DataSourceImportWorker")
 
 
-def test_business_api_source_import_service_uses_api_adapter_for_prepared_rows(monkeypatch):
+def test_business_api_source_import_service_uploads_raw_file(monkeypatch, tmp_path):
     from costflow.services import business_api_source_imports
 
     captured = {}
 
-    class _FakeAdapter:
-        def __init__(self, _db, _cloud):
-            pass
+    class _FakeClient:
+        def is_available(self):
+            return True
 
-        def import_rows(self, **kwargs):
+        def import_file(self, **kwargs):
             captured.update(kwargs)
+            return {"rows_imported": 3}
 
-    def _fake_read_rows(_path):
-        return [
-            {
-                "Cost Code": "4-2-10",
-                "Incurred Cost": "100",
-                "Pending Cost": "25",
-                "Request No.": "REQ-1",
-            }
-        ]
-
-    monkeypatch.setattr(
-        "costflow.services.data_sources.read_external_cost_file_rows",
-        _fake_read_rows,
-    )
     monkeypatch.setattr(
         business_api_source_imports,
-        "BusinessApiExternalCostImportAdapter",
-        _FakeAdapter,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: _FakeClient(),
     )
 
-    report = business_api_source_imports.import_external_cost_source_via_business_api(
-        "file",
-        "dynamic.xlsx",
-        object(),
-        object(),
-        valid_cost_codes={"04-02-0010"},
-    )
+    path = tmp_path / "speed.xlsx"
+    path.write_bytes(b"not parsed by desktop")
+    adapter = business_api_source_imports.BusinessApiFlowSourceImportAdapter(object(), object())
 
-    assert report.rows_imported == 1
-    assert captured["source_key"] == "scope.dynamic_cost"
-    assert captured["source_detail"] == "dynamic.xlsx"
-    assert captured["matched_columns"]["cost_code"] == "Cost Code"
-    assert captured["rows"][0]["cost_code"] == "04-02-0010"
-    assert captured["rows"][0]["dynamic_cost"] == 125.0
+    response = adapter.import_file(source_key="speed_lark", file_path=str(path))
+
+    assert response == {"rows_imported": 3}
+    assert captured["import_type"] == "source_speed_lark"
+    assert captured["file_path"] == str(path)
+
+
+def test_business_api_source_import_service_has_no_prepared_row_method():
+    from costflow.services.business_api_source_imports import BusinessApiFlowSourceImportAdapter
+
+    adapter = BusinessApiFlowSourceImportAdapter(object(), object())
+
+    assert not hasattr(adapter, "import_rows")
 
 
 def test_split_worker_empty_emits_finished(qapp):
@@ -259,14 +247,12 @@ def test_translation_worker_runs(qapp, monkeypatch):
 
 
 def test_maybe_start_split_precompute_skips_worker_when_cache_fresh(
-    main_window, sample_workbook, monkeypatch
+    main_window, sample_source_bundle, monkeypatch
 ):
     from costflow.services.split_cache import SplitCacheService
     from costflow.split_engine import SplitEngine
-    from costflow.workers.load_worker import load_workbook_bundle
-
     window = main_window
-    bundle = load_workbook_bundle(sample_workbook, window.script_dir(), window._costflow_db)
+    bundle = sample_source_bundle
     engine = SplitEngine(bundle.projects, bundle.cost_codes)
     for rec in bundle.records:
         engine.auto_split(rec)

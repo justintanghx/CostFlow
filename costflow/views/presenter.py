@@ -908,7 +908,6 @@ def build_rows(
     view_mode: ViewMode,
     contracts_by_row: Optional[Dict[str, dict]] = None,  # row_id -> contract dict
     budgets: Optional[Dict[Tuple[str, str], dict]] = None,  # (project, code) -> budget dict
-    external_costs: Optional[Dict[str, dict]] = None,  # cost_code -> imported online snapshot
     download_status: Optional[Dict[int, dict]] = None,
     hide_split_row_ids: Optional[Set[str]] = None,
     flow_group_by_cost_code: bool = False,
@@ -931,7 +930,6 @@ def build_rows(
     """
     contracts_by_row = contracts_by_row or {}
     budgets = budgets or {}
-    external_costs = external_costs or {}
     download_status = download_status or {}
     hide_split_row_ids = hide_split_row_ids or set()
     # item 1C-2: build-scoped map project_id → CURRENT master name so 识别项目名称
@@ -989,7 +987,6 @@ def build_rows(
             budgets,
             contracts_by_row,
             analysis_overrides,
-            external_costs,
             project_resolver,
             token_overrides=cost_summary_token_overrides,
             split_engine=split_engine,
@@ -1004,7 +1001,6 @@ def build_rows(
             user_modified_cells,
             adjustment_logs,
             analysis_overrides,
-            external_costs,
             project_budgets_by_code,
         )
     elif view_mode == ViewMode.FLOW:
@@ -1054,7 +1050,6 @@ def build_rows(
             user_modified_cells,
             adjustment_logs,
             analysis_overrides,
-            external_costs,
             metric_mode,
         )
     elif view_mode == ViewMode.FEE_CATEGORY:
@@ -1064,7 +1059,6 @@ def build_rows(
             budgets,
             contracts_by_row,
             analysis_overrides,
-            external_costs,
             project_budgets_by_code,
         )
     else:
@@ -1855,29 +1849,6 @@ def _group_flat_by_cost_code(
     return grouped, ordered + extras
 
 
-def _snapshot_for_rollup(
-    rollup_keys: Sequence[str], external_costs: Dict[str, dict]
-) -> Optional[dict]:
-    """Return one imported snapshot, summing children when needed."""
-    hits = [external_costs[k] for k in rollup_keys if k in external_costs]
-    if not hits:
-        return None
-    if len(hits) == 1:
-        return hits[0]
-    incurred = sum(_to_float(h.get("incurred_cost")) for h in hits)
-    pending_values = [h.get("pending_cost") for h in hits if h.get("pending_cost") is not None]
-    dynamic_values = [h.get("dynamic_cost") for h in hits if h.get("dynamic_cost") is not None]
-    return {
-        "incurred_cost": round(incurred, 2),
-        "pending_cost": round(sum(_to_float(v) for v in pending_values), 2)
-        if pending_values
-        else None,
-        "dynamic_cost": round(sum(_to_float(v) for v in dynamic_values), 2)
-        if dynamic_values
-        else None,
-    }
-
-
 def _build_flow_cost_code_view(
     flat: Sequence[Tuple[Record, SplitRow]],
     cost_codes: CostCodeIndex,
@@ -1954,7 +1925,6 @@ def _build_cost_code_view(
     user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
     adjustment_logs: Optional[Dict[str, str]] = None,
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    external_costs: Optional[Dict[str, dict]] = None,
     project_budgets_by_code: Optional[Dict[str, list]] = None,
 ) -> List[GridRow]:
     # Group rows by their leaf cost code (taking the first token if multi-coded).
@@ -2109,7 +2079,6 @@ def _build_cost_code_view(
         total_amt = _sum_leaf_split_amount(total_bucket)
         header.cells["flow_amount"] = _fmt_amount(_sum_unique_flow_amount(total_bucket))
         header.cells["split_amount"] = _fmt_amount(total_amt)
-        snapshot = _snapshot_for_rollup(rollup_keys, external_costs or {})
         incurred = cost_rollup.contract_incurred_amount(
             total_bucket, contracts_by_row, commitment_by_code=_scope_commitment(rollup_keys)
         )
@@ -2419,7 +2388,6 @@ def _build_cost_summary_view(
     budgets: Dict[Tuple[str, str], dict],
     contracts_by_row: Dict[str, dict],
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    external_costs: Optional[Dict[str, dict]] = None,
     project_resolver=None,
     token_overrides: Optional[Dict[str, str]] = None,
     split_engine=None,
@@ -3472,7 +3440,6 @@ def _build_fee_category_view(
     budgets: Dict[Tuple[str, str], dict],
     contracts_by_row: Dict[str, dict],
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    external_costs: Optional[Dict[str, dict]] = None,
     project_budgets_by_code: Optional[Dict[str, list]] = None,
 ) -> List[GridRow]:
     """费用类别视角（动态成本大改造 II, R8）。
@@ -3654,7 +3621,6 @@ def _build_metrics_view(
     user_modified_cells: Optional[Set[Tuple[int, str]]] = None,
     adjustment_logs: Optional[Dict[str, str]] = None,
     analysis_overrides: Optional[Dict[str, Dict[str, str]]] = None,
-    external_costs: Optional[Dict[str, dict]] = None,
     metric_mode: str = "unit_price",
 ) -> List[GridRow]:
     grouped_by_code, iter_order = _group_flat_by_cost_code(flat, cost_codes)
@@ -3693,12 +3659,7 @@ def _build_metrics_view(
             qty = _to_float(budget.get("quantity"))
             metric_unit_text = budget.get("unit", "")
         rollup_keys = _rollup_cost_code_keys(code, cost_codes)
-        snapshot = _snapshot_for_rollup(rollup_keys, external_costs or {})
-        total_dynamic = (
-            _to_float(snapshot.get("dynamic_cost"))
-            if snapshot is not None and snapshot.get("dynamic_cost") is not None
-            else _incurred_dynamic_for_code(bucket, contracts_by_row, rollup_keys)
-        )
+        total_dynamic = _incurred_dynamic_for_code(bucket, contracts_by_row, rollup_keys)
         ent = cost_codes.get(code)
         header = GridRow(
             row_id=f"metric-{code}",
