@@ -1,0 +1,479 @@
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from business_api.compute_projection_jobs import complete_compute_job, run_compute_projection_jobs
+from business_api.flow_projection_jobs import (
+    FlowProjectionResult,
+    complete_flow_job,
+    rebuild_flow_projection,
+)
+from costflow.cost_code import CostCodeEntry, CostCodeIndex
+from costflow.project_map import Project, ProjectIndex
+from costflow.schema import Record, record_id_for_key
+from costflow.split_engine import SplitEngine
+
+
+class _Cursor:
+    def __init__(
+        self,
+        *,
+        sources: list[dict[str, Any]],
+        projects: list[dict[str, Any]],
+        cost_codes: list[dict[str, Any]],
+        manual_rows: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.sources = sources
+        self.projects = projects
+        self.cost_codes = cost_codes
+        self.manual_rows = list(manual_rows or [])
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.current_sql = ""
+        self.rowcount = 1
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        self.current_sql = " ".join(sql.split())
+        self.calls.append((self.current_sql, tuple(params)))
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        normalized = self.current_sql.lower()
+        if "select revision from business_projection_revisions" in normalized:
+            return {"revision": 4}
+        if "as detail_rows" in normalized and "as rollup_rows" in normalized:
+            return {"detail_rows": len(self.sources), "rollup_rows": 1}
+        return None
+
+    async def fetchall(self) -> list[dict[str, Any]]:
+        normalized = self.current_sql.lower()
+        if "from source_transactions" in normalized:
+            return self.sources
+        if "from cloud_project_master" in normalized:
+            return self.projects
+        if "from cloud_cost_code_dict" in normalized:
+            return self.cost_codes
+        if "from split_rows" in normalized:
+            return self.manual_rows
+        raise AssertionError(f"unexpected fetchall query: {self.current_sql}")
+
+
+class _CompletionCursor:
+    def __init__(self, *, leaf_rows: int) -> None:
+        self.leaf_rows = leaf_rows
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.current_sql = ""
+        self.rowcount = 1
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        self.current_sql = " ".join(sql.split())
+        self.calls.append((self.current_sql, tuple(params)))
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        if "business_flow_projection_outputs" in self.current_sql.lower():
+            return {"output_revision": 5, "leaf_rows": self.leaf_rows}
+        return None
+
+
+class _SequenceCursor:
+    def __init__(self, fetchones: list[dict[str, Any] | None]) -> None:
+        self.fetchones = list(fetchones)
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.rowcount = 1
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        self.calls.append((" ".join(sql.split()), tuple(params)))
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return self.fetchones.pop(0) if self.fetchones else None
+
+
+class _CursorContext:
+    def __init__(self, cursor: _SequenceCursor) -> None:
+        self.cursor = cursor
+
+    async def __aenter__(self) -> _SequenceCursor:
+        return self.cursor
+
+    async def __aexit__(self, *_args) -> None:
+        return None
+
+
+class _Connection:
+    def __init__(self, cursor: _SequenceCursor) -> None:
+        self.cursor_value = cursor
+        self.commits = 0
+        self.rollbacks = 0
+
+    def cursor(self) -> _CursorContext:
+        return _CursorContext(self.cursor_value)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+def _source_row() -> dict[str, Any]:
+    return {
+        "source_key": "speed_lark",
+        "record_key": "speed::1",
+        "source_row": 2,
+        "source_batch_id": "batch-7",
+        "amount": "100",
+        "flow_split_amount": "60 | 40",
+        "sw_split_amount": "",
+        "sw_project_addr": "Project One | Project Two",
+        "sw_cost_code": "01-00-0010 | 01-00-0020",
+        "desc_project": "Project One | Project Two",
+        "desc_details": "Project One | Project Two",
+        "desc_reason": "",
+    }
+
+
+def _project_rows() -> list[dict[str, Any]]:
+    return [
+        {
+            "project_id": "P1",
+            "project_number": "P1",
+            "project_name": "Project One",
+            "raw_json": {},
+        },
+        {
+            "project_id": "P2",
+            "project_number": "P2",
+            "project_name": "Project Two",
+            "raw_json": {},
+        },
+    ]
+
+
+def _cost_code_rows() -> list[dict[str, Any]]:
+    return [
+        {
+            "code": "01-00-0010",
+            "description": "Framing Labor",
+            "desc_zh": "",
+            "scope_en": "",
+            "scope_zh": "",
+            "level": 3,
+            "sort_order": 1,
+        },
+        {
+            "code": "01-00-0020",
+            "description": "Framing Material",
+            "desc_zh": "",
+            "scope_en": "",
+            "scope_zh": "",
+            "level": 3,
+            "sort_order": 2,
+        },
+    ]
+
+
+def _oracle_rows(source: dict[str, Any]):
+    normalized = {key: "" if value is None else str(value) for key, value in source.items()}
+    record = Record(
+        record_id=record_id_for_key(source["record_key"]),
+        excel_row=2,
+        raw=normalized,
+        effective=dict(normalized),
+        record_key=source["record_key"],
+    )
+    projects = ProjectIndex(
+        [
+            Project(project_id="P1", project_number="P1", name="Project One"),
+            Project(project_id="P2", project_number="P2", name="Project Two"),
+        ]
+    )
+    codes = CostCodeIndex(
+        [
+            CostCodeEntry("01-00-0010", "Framing Labor", level=3, sort_index=1),
+            CostCodeEntry("01-00-0020", "Framing Material", level=3, sort_index=2),
+        ]
+    )
+    return SplitEngine(projects, codes).auto_split(record)
+
+
+def _inserted_rows(cursor: _Cursor, table: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    pattern = re.compile(rf"insert into {table}\s*\((.*?)\)\s*values", re.IGNORECASE)
+    for sql, params in cursor.calls:
+        match = pattern.search(sql)
+        if match is None:
+            continue
+        columns = [item.strip() for item in match.group(1).split(",")]
+        if len(columns) == len(params) + 1 and columns[-1] == "created_at":
+            columns.pop()
+        out.append(dict(zip(columns, params, strict=True)))
+    return out
+
+
+def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
+    source = _source_row()
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+    )
+
+    result = asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-leaf-1",
+                "job_type": "rebuild_split_rows",
+                "source_key": "speed_lark",
+                "source_batch_id": "batch-7",
+            },
+        )
+    )
+
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    oracle = _oracle_rows(source)
+    child_ids = {row.parent_row_id for row in oracle if row.parent_row_id}
+
+    assert result.leaf_rows == len(oracle)
+    assert len(persisted) == len(oracle)
+    assert {row["record_id"] for row in persisted} == {record_id_for_key("speed::1")}
+    for expected, actual in zip(oracle, persisted, strict=True):
+        assert actual == {
+            "org_id": "local",
+            "source_key": "speed_lark",
+            "record_key": "speed::1",
+            "record_id": record_id_for_key("speed::1"),
+            "row_id": expected.row_id,
+            "parent_row_id": expected.parent_row_id,
+            "level": expected.level,
+            "sort_order": expected.sort_order,
+            "is_leaf": expected.row_id not in child_ids,
+            "project_name": expected.project_name,
+            "cost_code": expected.cost_code,
+            "recognized_project_id": expected.recognized_project_id,
+            "recognized_project_state": expected.recognized_project_state,
+            "recognized_project_name": expected.recognized_project_name,
+            "recognized_cost_code": expected.recognized_cost_code,
+            "recognized_cost_code_state": expected.recognized_cost_code_state,
+            "recognized_cost_code_desc": expected.recognized_cost_code_desc,
+            "split_amount": expected.split_amount,
+            "is_user_modified": False,
+            "source_batch_id": "batch-7",
+            "output_revision": 5,
+        }
+    assert sum(row["split_amount"] for row in persisted if row["is_leaf"]) == 100.0
+    output = _inserted_rows(cursor, "business_flow_projection_outputs")
+    assert output[0]["leaf_rows"] == len(oracle)
+
+
+def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    manual_rows = [
+        {
+            "row_id": "manual-parent",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 1,
+            "sort_order": 0,
+            "project_name": "Manual Project",
+            "cost_code": "01-00-0020",
+            "split_amount": 100,
+            "recognized_project_id": "",
+            "recognized_project_state": "",
+            "recognized_project_name": "",
+            "recognized_cost_code": "",
+            "recognized_cost_code_state": "",
+            "recognized_cost_code_desc": "",
+            "is_user_modified": 1,
+        },
+        {
+            "row_id": "manual-leaf",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": "manual-parent",
+            "level": 3,
+            "sort_order": 1,
+            "project_name": "Project Two",
+            "cost_code": "01-00-0020",
+            "split_amount": 100,
+            "recognized_project_id": "P2",
+            "recognized_project_state": "confirmed",
+            "recognized_project_name": "Project Two",
+            "recognized_cost_code": "01-00-0020",
+            "recognized_cost_code_state": "user",
+            "recognized_cost_code_desc": "Framing Material",
+            "is_user_modified": 1,
+        },
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        manual_rows=manual_rows,
+    )
+
+    result = asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-manual-1",
+                "job_type": "rebuild_split_rows",
+                "source_key": "speed_lark",
+                "source_batch_id": "batch-7",
+            },
+        )
+    )
+
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert result.leaf_rows == 2
+    assert [row["row_id"] for row in persisted] == ["manual-parent", "manual-leaf"]
+    assert all(row["is_user_modified"] is True for row in persisted)
+    assert persisted[0]["is_leaf"] is False
+    assert persisted[1]["is_leaf"] is True
+    assert persisted[1]["parent_row_id"] == "manual-parent"
+    assert persisted[1]["recognized_project_id"] == "P2"
+    assert persisted[1]["recognized_cost_code_state"] == "user"
+    assert all(not row["row_id"].startswith(f"{record_id}-") for row in persisted)
+    manual_sql = next(sql.lower() for sql, _params in cursor.calls if "from split_rows" in sql.lower())
+    assert "coalesce(is_deleted,0)=0" in manual_sql.replace(" ", "")
+    assert "coalesce(is_user_modified,0)=1" in manual_sql.replace(" ", "")
+
+
+def test_flow_completion_rejects_a_half_output_leaf_manifest() -> None:
+    job = {
+        "job_id": "job-leaf-half",
+        "job_type": "rebuild_split_rows",
+        "lease_token": "lease-1",
+    }
+    result = FlowProjectionResult(
+        output_revision=5,
+        detail_rows=1,
+        rollup_rows=1,
+        leaf_rows=3,
+    )
+
+    for completion in (complete_flow_job, complete_compute_job):
+        cursor = _CompletionCursor(leaf_rows=2)
+        with pytest.raises(RuntimeError, match="leaf"):
+            asyncio.run(completion(cursor, job, result))
+        assert all("status='succeeded'" not in sql.lower() for sql, _params in cursor.calls)
+
+
+def test_half_leaf_output_rolls_back_and_enters_durable_retry() -> None:
+    job = {
+        "job_id": "job-leaf-retry",
+        "job_type": "rebuild_split_rows",
+        "lease_token": "lease-1",
+        "attempts": 1,
+        "max_attempts": 3,
+        "source_key": "speed_lark",
+        "source_batch_id": "batch-7",
+    }
+    cursor = _SequenceCursor(
+        [
+            job,
+            {"job_id": job["job_id"]},
+            job,
+            {"output_revision": 5, "leaf_rows": 2},
+        ]
+    )
+    connection = _Connection(cursor)
+
+    async def partial_handler(_cur, _job):
+        return FlowProjectionResult(
+            output_revision=5,
+            detail_rows=1,
+            rollup_rows=1,
+            leaf_rows=3,
+        )
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="leaf-worker",
+            handlers={"rebuild_split_rows": partial_handler},
+        )
+    )
+
+    assert connection.rollbacks == 1
+    assert connection.commits == 3
+    assert result.completed == 0
+    assert result.failed == 1
+    assert result.items[0].status == "failed"
+    assert "partial leaf output manifest" in result.items[0].detail
+    sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
+    assert "status='failed'" in sql
+    assert "status='succeeded'" not in sql
+
+
+def test_migration_027_is_narrow_leaf_output_and_manifest_count() -> None:
+    sql = Path("business_api/sql/027_flow_projection_leaf_rows.sql").read_text(
+        encoding="utf-8"
+    ).lower()
+
+    assert "business_flow_projection_leaf_rows" in sql
+    for column in (
+        "record_key text not null",
+        "record_id bigint not null",
+        "row_id text not null",
+        "parent_row_id text",
+        "level integer not null",
+        "sort_order integer not null",
+        "is_leaf boolean not null",
+        "is_user_modified boolean not null",
+        "output_revision bigint not null",
+    ):
+        assert column in sql
+    assert "add column if not exists leaf_rows" in sql
+    assert "revoke all privileges" in sql
+    assert "costflow_business" in sql
+    assert "vendor" not in sql
+    assert "contract" not in sql
+    assert "payment" not in sql
+
+
+def test_leaf_projection_rerun_is_deterministic_and_replaces_scope_first() -> None:
+    def run_once() -> tuple[list[dict[str, Any]], list[str]]:
+        cursor = _Cursor(
+            sources=[_source_row()],
+            projects=_project_rows(),
+            cost_codes=_cost_code_rows(),
+        )
+        asyncio.run(
+            rebuild_flow_projection(
+                cursor,
+                {
+                    "job_id": "job-rerun",
+                    "job_type": "rebuild_split_rows",
+                    "source_key": "speed_lark",
+                    "source_batch_id": "batch-7",
+                },
+            )
+        )
+        return (
+            _inserted_rows(cursor, "business_flow_projection_leaf_rows"),
+            [sql.lower() for sql, _params in cursor.calls],
+        )
+
+    first, first_sql = run_once()
+    second, second_sql = run_once()
+
+    assert first == second
+    for statements in (first_sql, second_sql):
+        delete_index = next(
+            index
+            for index, sql in enumerate(statements)
+            if "delete from business_flow_projection_leaf_rows" in sql
+        )
+        insert_index = next(
+            index
+            for index, sql in enumerate(statements)
+            if "insert into business_flow_projection_leaf_rows" in sql
+        )
+        assert delete_index < insert_index
