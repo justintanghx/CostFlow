@@ -217,10 +217,21 @@ def _find_header(
         mapping: dict[str, int] = {}
         cells = [_norm(cell) for cell in row]
         for field, field_aliases in normalized_aliases.items():
+            exact_col = next(
+                (
+                    col
+                    for col, cell in enumerate(cells)
+                    if cell and cell in field_aliases
+                ),
+                None,
+            )
+            if exact_col is not None:
+                mapping[field] = exact_col
+                continue
             for col, cell in enumerate(cells):
                 if not cell:
                     continue
-                if any(alias and (cell == alias or alias in cell) for alias in field_aliases):
+                if any(alias and alias in cell for alias in field_aliases):
                     mapping[field] = col
                     break
         if len(mapping) > len(best_map):
