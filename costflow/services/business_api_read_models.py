@@ -1,10 +1,8 @@
 """Desktop-side helpers for business API read-model adoption.
 
-Phase 2 desktop bring-up keeps the existing SQLite presenters as the fallback
-path, but allows selected read models to come from the business API behind a
-feature flag. The first desktop cutover is master data (`projects` /
-`vendors`), because those indexes feed recognition, filters, editors and split
-engine setup across the app.
+Production desktop reads use the business API by default.  The legacy SQLite
+presenters remain available only when an explicit recovery/test override turns
+the API read-model mode off; API failures never opt into that override.
 """
 
 from __future__ import annotations
@@ -97,7 +95,7 @@ def business_api_read_models_enabled(db) -> bool:
     if raw:
         return raw.casefold() in {"1", "true", "yes", "on"}
     try:
-        stored = str(SettingsDAO(db).get(SETTING_BUSINESS_API_READ_MODELS, "0") or "0").strip()
+        stored = str(SettingsDAO(db).get(SETTING_BUSINESS_API_READ_MODELS, "1") or "1").strip()
     except Exception:
         stored = "0"
     return stored.casefold() in {"1", "true", "yes", "on"}

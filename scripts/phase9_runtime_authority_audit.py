@@ -37,6 +37,12 @@ LOCAL_RAW_SOURCE_AUDIT_PATHS = (
 
 PROTECTED_LIVE_LOCAL_FILES = LOCAL_RAW_SOURCE_AUDIT_PATHS
 
+ALLOWED_RECOVERY_DIAGNOSTIC_PATHS = (
+    "costflow/loader.py",
+    "costflow/services/correctness_oracle.py",
+    "costflow/services/cloud_migration_readiness.py",
+)
+
 LOCAL_RAW_SOURCE_TOKENS = (
     "FlowTransactionDAO",
     "load_flow_transactions",
@@ -120,6 +126,7 @@ class RuntimeAuthorityReport:
     ready: bool
     blocking_issues: tuple[str, ...]
     local_raw_source_findings: tuple[LocalRuntimeFinding, ...]
+    allowed_recovery_diagnostic_findings: tuple[LocalRuntimeFinding, ...]
     protected_live_local_files_missing: tuple[str, ...]
     retired_runtime_files_present: tuple[str, ...]
     unclassified_deleted_files: tuple[str, ...]
@@ -133,6 +140,9 @@ class RuntimeAuthorityReport:
         data = asdict(self)
         data["local_raw_source_findings"] = [
             asdict(item) for item in self.local_raw_source_findings
+        ]
+        data["allowed_recovery_diagnostic_findings"] = [
+            asdict(item) for item in self.allowed_recovery_diagnostic_findings
         ]
         data["business_api_routes"] = [asdict(item) for item in self.business_api_routes]
         data["granularity_summary"] = dict(self.granularity_summary)
@@ -259,7 +269,14 @@ def _client_business_endpoints(root: Path) -> tuple[str, ...]:
 
 def build_runtime_authority_report(root: Path = ROOT) -> RuntimeAuthorityReport:
     root = root.resolve()
-    local_findings = _scan_local_raw_source(root)
+    scanned_findings = _scan_local_raw_source(root)
+    allowed_paths = set(ALLOWED_RECOVERY_DIAGNOSTIC_PATHS)
+    allowed_findings = tuple(
+        finding for finding in scanned_findings if finding.path in allowed_paths
+    )
+    local_findings = tuple(
+        finding for finding in scanned_findings if finding.path not in allowed_paths
+    )
     protected_missing = _protected_live_local_files_missing(root)
     retired_present = _retired_runtime_files_present(root)
     unclassified_deleted = _unclassified_deleted_files(root)
@@ -289,6 +306,7 @@ def build_runtime_authority_report(root: Path = ROOT) -> RuntimeAuthorityReport:
         ready=not blocking,
         blocking_issues=tuple(blocking),
         local_raw_source_findings=local_findings,
+        allowed_recovery_diagnostic_findings=allowed_findings,
         protected_live_local_files_missing=protected_missing,
         retired_runtime_files_present=retired_present,
         unclassified_deleted_files=unclassified_deleted,
