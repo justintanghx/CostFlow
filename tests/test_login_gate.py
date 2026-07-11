@@ -96,22 +96,18 @@ def test_business_api_cloud_client_does_not_wire_legacy_local_ui(qapp, tmp_path,
         w.ensure_costflow()
 
         assert not hasattr(w, "_v2_pause_btn")
-        assert w._v2_conflict_action is None
-        assert w._v2_dead_action is None
-        assert w._v2_local_rescue_action is None
-        assert w._v2_reconcile_action is None
-        assert w._v2_restore_action is None
+        assert not hasattr(w, "_v2_conflict_action")
+        assert not hasattr(w, "_v2_dead_action")
+        assert not hasattr(w, "_v2_local_rescue_action")
+        assert not hasattr(w, "_v2_reconcile_action")
+        assert not hasattr(w, "_v2_restore_action")
 
         account_texts = [
             action.text() for action in w._v2_account_btn.menu().actions() if action.text()
         ]
         forbidden = ("同步冲突", "同步失败", "本地数据救援", "数据恢复", "数据对账")
         assert not any(label in text for text in account_texts for label in forbidden)
-        assert w._v2_sync_status_snapshot() == {
-            "pending_count": 0,
-            "dead_count": 0,
-            "conflict_count": 0,
-        }
+        assert not hasattr(w, "_v2_sync_status_snapshot")
     finally:
         w.close()
 
