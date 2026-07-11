@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import threading
+import urllib.parse
+import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -26,7 +28,22 @@ class ImportCancelled(RuntimeError):
 
 
 class RawImportFailed(RuntimeError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int = 0,
+        code: str = "",
+        operation_id: str = "",
+        diagnostics_id: str = "",
+        retryable: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status = int(status)
+        self.code = str(code)
+        self.operation_id = str(operation_id)
+        self.diagnostics_id = str(diagnostics_id)
+        self.retryable = bool(retryable)
 
 
 @dataclass(frozen=True)
@@ -70,37 +87,150 @@ class RawFileImportClient:
     ) -> dict[str, Any]:
         if not os.path.isfile(request.file_path):
             raise FileNotFoundError(request.file_path)
-        if not request.idempotency_key or not request.actor_session_id or not request.org_id:
-            raise ValueError("org_id, actor_session_id, and idempotency_key are required")
+        self._validate_request(request)
         total = os.path.getsize(request.file_path)
-        headers = self._headers(request)
-        last_error: Exception | None = None
+        operation_id, diagnostics_id = _request_ids()
+        headers = self._headers(
+            request,
+            content_type="application/octet-stream",
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+        response = self._send(
+            method="POST",
+            path="/imports/files",
+            headers=headers,
+            body_chunks=lambda: self._chunks(
+                request.file_path, total, cancelled, progress
+            ),
+        )
+        return _validate_preview(response, operation_id=operation_id, diagnostics_id=diagnostics_id)
+
+    def confirm(
+        self,
+        request: RawImportRequest,
+        *,
+        run_id: str,
+        preview_token: str,
+    ) -> dict[str, Any]:
+        self._validate_request(request)
+        clean_run_id = _required_value(run_id, "run_id")
+        clean_token = _required_value(preview_token, "preview_token")
+        body = _json_body(
+            {"preview_token": clean_token, "base_revision": request.base_revision}
+        )
+        return self._send_json(
+            request,
+            path=(
+                f"/imports/files/{urllib.parse.quote(clean_run_id, safe='')}/confirm"
+            ),
+            body=body,
+        )
+
+    def cancel(self, request: RawImportRequest, *, run_id: str) -> dict[str, Any]:
+        self._validate_request(request)
+        clean_run_id = _required_value(run_id, "run_id")
+        response = self._send_json(
+            request,
+            path=f"/imports/files/{urllib.parse.quote(clean_run_id, safe='')}/cancel",
+            body=_json_body(
+                {
+                    "base_revision": request.base_revision,
+                    "idempotency_key": request.idempotency_key,
+                }
+            ),
+        )
+        if (
+            str(response.get("run_id") or "") != clean_run_id
+            or response.get("status") != "cancelled"
+        ):
+            raise RawImportFailed(
+                "secure import cancel returned an invalid lifecycle response",
+                status=200,
+                code="invalid_cancel",
+            )
+        return response
+
+    def _send_json(
+        self, request: RawImportRequest, *, path: str, body: bytes
+    ) -> dict[str, Any]:
+        operation_id, diagnostics_id = _request_ids()
+        headers = self._headers(
+            request,
+            content_type="application/json",
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+        return self._send(
+            method="POST",
+            path=path,
+            headers=headers,
+            body_chunks=lambda: (body,),
+        )
+
+    def _send(
+        self,
+        *,
+        method: str,
+        path: str,
+        headers: dict[str, str],
+        body_chunks: Callable[[], Iterable[bytes]],
+    ) -> dict[str, Any]:
         for attempt in range(self._retries + 1):
             try:
                 status, body = self._transport(
-                    "POST",
-                    f"{self._base_url}/imports/files",
+                    method,
+                    self._base_url + path,
                     headers,
-                    self._chunks(request.file_path, total, cancelled, progress),
+                    body_chunks(),
                     self._timeout_seconds,
                 )
-                if 200 <= status < 300:
-                    return _decode_response(body)
-                raise RawImportFailed(f"secure import failed with HTTP {status}: {_body_text(body)}")
             except ImportCancelled:
                 raise
             except Exception as exc:
-                last_error = exc
-                if attempt >= self._retries:
-                    break
-        raise RawImportFailed(f"secure import failed after {self._retries + 1} attempt(s): {last_error}") from last_error
+                if attempt < self._retries:
+                    continue
+                raise RawImportFailed(
+                    (
+                        "secure import network failed after "
+                        f"{self._retries + 1} attempt(s): {exc}"
+                    ),
+                    code="network_error",
+                    operation_id=headers["X-CostFlow-Operation-Id"],
+                    diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                    retryable=True,
+                ) from exc
+            if 200 <= status < 300:
+                return _decode_response(body)
+            failure = _response_failure(status, body, headers=headers)
+            if attempt < self._retries and _retryable_status(status):
+                continue
+            raise failure
+        raise AssertionError("secure import retry loop exited unexpectedly")
 
-    def _headers(self, request: RawImportRequest) -> dict[str, str]:
+    @staticmethod
+    def _validate_request(request: RawImportRequest) -> None:
+        if not request.idempotency_key or not request.actor_session_id or not request.org_id:
+            raise ValueError("org_id, actor_session_id, and idempotency_key are required")
+
+    def _headers(
+        self,
+        request: RawImportRequest,
+        *,
+        content_type: str,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> dict[str, str]:
         token = str(self._token_provider() or "").strip()
         if not token:
-            raise RawImportFailed("file import requires an Authorization token")
+            raise RawImportFailed(
+                "file import requires an Authorization token",
+                code="authentication_required",
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+            )
         headers = {
-            "Content-Type": "application/octet-stream",
+            "Content-Type": content_type,
             "Authorization": f"Bearer {token}",
             "Idempotency-Key": request.idempotency_key,
             "X-CostFlow-Actor-Session-Id": request.actor_session_id,
@@ -110,6 +240,8 @@ class RawFileImportClient:
             "X-CostFlow-Project-Ids": ",".join(request.project_ids),
             "X-CostFlow-Base-Revision": str(request.base_revision),
             "X-CostFlow-Client-Version": request.client_version,
+            "X-CostFlow-Operation-Id": operation_id,
+            "X-CostFlow-Diagnostics-Id": diagnostics_id,
         }
         return headers
 
@@ -141,12 +273,43 @@ class RawFileImportWorker:
         self._client = client
         self._request = request
         self._cancelled = threading.Event()
+        self._preview: dict[str, Any] | None = None
 
     def cancel(self) -> None:
         self._cancelled.set()
 
     def run(self, *, progress: Callable[[int, int], None] | None = None) -> dict[str, Any]:
-        return self._client.upload(self._request, cancelled=self._cancelled.is_set, progress=progress)
+        return self.preview(progress=progress)
+
+    def preview(
+        self, *, progress: Callable[[int, int], None] | None = None
+    ) -> dict[str, Any]:
+        self._preview = self._client.upload(
+            self._request,
+            cancelled=self._cancelled.is_set,
+            progress=progress,
+        )
+        return dict(self._preview)
+
+    def confirm(self) -> dict[str, Any]:
+        preview = self._require_preview()
+        return self._client.confirm(
+            self._request,
+            run_id=str(preview["run_id"]),
+            preview_token=str(preview["preview_token"]),
+        )
+
+    def cancel_preview(self) -> dict[str, Any]:
+        preview = self._require_preview()
+        return self._client.cancel(self._request, run_id=str(preview["run_id"]))
+
+    def _require_preview(self) -> dict[str, Any]:
+        if self._preview is None:
+            raise RawImportFailed(
+                "file import preview must complete before confirm or cancel",
+                code="preview_required",
+            )
+        return self._preview
 
 
 def _decode_response(body: bytes) -> dict[str, Any]:
@@ -159,5 +322,74 @@ def _decode_response(body: bytes) -> dict[str, Any]:
     return value
 
 
-def _body_text(body: bytes) -> str:
-    return body.decode("utf-8", errors="replace")[:300]
+def _validate_preview(
+    value: dict[str, Any], *, operation_id: str, diagnostics_id: str
+) -> dict[str, Any]:
+    if (
+        not str(value.get("run_id") or "").strip()
+        or not str(value.get("preview_token") or "").strip()
+        or value.get("status") != "awaiting_confirmation"
+    ):
+        raise RawImportFailed(
+            "secure import did not return a durable confirmation preview",
+            status=200,
+            code="invalid_preview",
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+    return value
+
+
+def _response_failure(
+    status: int, body: bytes, *, headers: dict[str, str]
+) -> RawImportFailed:
+    payload = _error_payload(body)
+    message = str(payload.get("message") or "").strip() or body.decode(
+        "utf-8", errors="replace"
+    )[:300]
+    return RawImportFailed(
+        f"secure import failed with HTTP {status}: {message}",
+        status=status,
+        code=str(payload.get("code") or f"http_{status}"),
+        operation_id=str(
+            payload.get("operation_id") or headers["X-CostFlow-Operation-Id"]
+        ),
+        diagnostics_id=str(
+            payload.get("diagnostics_id") or headers["X-CostFlow-Diagnostics-Id"]
+        ),
+        retryable=bool(payload.get("retryable") or status >= 500),
+    )
+
+
+def _error_payload(body: bytes) -> dict[str, Any]:
+    try:
+        value = json.loads(body.decode("utf-8")) if body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    detail = value.get("detail")
+    if isinstance(detail, dict):
+        return {**value, **detail}
+    if detail and not value.get("message"):
+        return {**value, "message": str(detail)}
+    return value
+
+
+def _request_ids() -> tuple[str, str]:
+    return uuid.uuid4().hex, uuid.uuid4().hex
+
+
+def _json_body(value: dict[str, Any]) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def _required_value(value: str, field: str) -> str:
+    clean = str(value or "").strip()
+    if not clean:
+        raise ValueError(f"{field} is required")
+    return clean
+
+
+def _retryable_status(status: int) -> bool:
+    return status == 429 or status >= 500
