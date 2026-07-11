@@ -66,6 +66,14 @@ def test_runtime_authority_audit_does_not_block_recovery_or_diagnostic_paths(tmp
         'db.fetchall("SELECT * FROM flow_transactions")\n',
     )
     _write(
+        tmp_path / "costflow" / "recovery" / "legacy_master_flow_runtime.py",
+        "from costflow.db import FlowTransactionDAO\n",
+    )
+    _write(
+        tmp_path / "costflow" / "recovery" / "legacy_split_flow_runtime.py",
+        'db.fetchall("SELECT record_key FROM flow_transactions")\n',
+    )
+    _write(
         tmp_path / "business_api" / "app.py",
         '@app.post("/mutations")\ndef commit_mutation(): pass\n'
         '@app.post("/imports/files")\ndef import_file(): pass\n',
@@ -83,7 +91,9 @@ def test_runtime_authority_audit_does_not_block_recovery_or_diagnostic_paths(tmp
     assert {item.path for item in report.allowed_recovery_diagnostic_findings} == {
         "costflow/loader.py",
         "costflow/recovery/legacy_flow_runtime.py",
+        "costflow/recovery/legacy_master_flow_runtime.py",
         "costflow/recovery/legacy_master_recognition.py",
+        "costflow/recovery/legacy_split_flow_runtime.py",
         "costflow/services/correctness_oracle.py",
     }
 
