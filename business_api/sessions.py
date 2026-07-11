@@ -20,10 +20,16 @@ class SessionChecker:
     async def require_active(self, *, user: UserContext, session_id: str) -> None:
         raise NotImplementedError
 
+    async def end_session(self, *, user: UserContext, session_id: str) -> None:
+        raise NotImplementedError
+
 
 @dataclass(frozen=True)
 class NoopSessionChecker(SessionChecker):
     async def require_active(self, *, user: UserContext, session_id: str) -> None:
+        return None
+
+    async def end_session(self, *, user: UserContext, session_id: str) -> None:
         return None
 
 
@@ -56,8 +62,32 @@ class PostgresSessionChecker(SessionChecker):
                     (clean_session_id, user.user_id),
                 )
                 row = await cur.fetchone()
-        if row and row.get("revoked_at"):
+        if row is None:
+            raise SessionCheckError("session_unknown", "session is not active")
+        if row.get("revoked_at"):
             raise SessionCheckError(
                 "session_revoked",
                 "session was revoked by an administrator",
             )
+
+    async def end_session(self, *, user: UserContext, session_id: str) -> None:
+        clean_session_id = str(session_id or "").strip()
+        if not clean_session_id:
+            raise SessionCheckError(
+                "actor_session_id_required",
+                "X-CostFlow-Actor-Session-Id is required",
+            )
+        from psycopg import AsyncConnection
+
+        async with await AsyncConnection.connect(self.dsn) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    update cloud_sessions
+                    set revoked_at = coalesce(revoked_at, now())
+                    where session_id = %s and user_id = %s and revoked_at is null
+                    """,
+                    (clean_session_id, user.user_id),
+                )
+                if cur.rowcount != 1:
+                    raise SessionCheckError("session_unknown", "session is not active")

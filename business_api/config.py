@@ -53,6 +53,7 @@ class Settings:
     login_lockout_escalation_after_locks: int = 2
     login_failure_window_seconds: int = 15 * 60
     active_session_enforcement_enabled: bool = True
+    runtime_environment: str = "development"
     features: tuple[str, ...] = field(
         default_factory=lambda: (
             "cloud_authoritative_writes",
@@ -125,7 +126,12 @@ class Settings:
                 "BUSINESS_API_ACTIVE_SESSION_ENFORCEMENT_ENABLED",
                 cls.active_session_enforcement_enabled,
             ),
+            runtime_environment=_env("BUSINESS_API_ENVIRONMENT", cls.runtime_environment).lower(),
         )
+
+    @property
+    def is_production(self) -> bool:
+        return self.runtime_environment == "production"
 
     @property
     def gotrue_url(self) -> str:

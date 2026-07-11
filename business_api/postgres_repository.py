@@ -37,6 +37,7 @@ from .models import (
     UserContext,
 )
 from .permissions import PermissionRule
+from .postgres_mutations import apply_project_profile_mutation, read_project_profile
 from .repository import (
     ComputeJobNotFound,
     ReportSnapshotNotFound,
@@ -154,6 +155,8 @@ class PostgresBusinessRepository:
                     current_revisions[revision_key] = current_revision
                 next_revision = current_revisions.get(entity_key, 0) + 1
                 audit_id = uuid.uuid4().hex
+                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
+                    await apply_project_profile_mutation(cur, body, user)
                 for revision_key in sorted(current_revisions):
                     await cur.execute(
                         """
@@ -163,6 +166,9 @@ class PostgresBusinessRepository:
                         """,
                         (current_revisions[revision_key] + 1, revision_key),
                     )
+                authoritative = {}
+                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
+                    authoritative = await read_project_profile(cur, str(body.entity_id or ""))
                 await cur.execute(
                     """
                     insert into business_mutations(
@@ -181,9 +187,10 @@ class PostgresBusinessRepository:
                         revision,
                         guard_revisions,
                         payload,
-                        impact
+                        impact,
+                        authoritative_result
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         audit_id,
@@ -202,6 +209,7 @@ class PostgresBusinessRepository:
                         Jsonb(guard_revisions),
                         Jsonb(body.payload),
                         Jsonb(impact.model_dump()),
+                        Jsonb(authoritative),
                     ),
                 )
                 queued_jobs: list[QueuedJob] = []
@@ -259,6 +267,7 @@ class PostgresBusinessRepository:
             diagnostics_id=diagnostics_id,
             impacted=impact,
             queued_jobs=queued_jobs,
+            authoritative=authoritative,
         )
 
     async def _mutation_by_idempotency_key(self, cur, idempotency_key: str):
@@ -323,6 +332,7 @@ class PostgresBusinessRepository:
                 )
                 for job in job_rows
             ],
+            authoritative=dict(row["authoritative_result"] or {}),
         )
 
     async def _source_import_response_from_row(self, cur, row) -> SourceImportResponse:
