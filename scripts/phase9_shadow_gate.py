@@ -1,0 +1,410 @@
+#!/usr/bin/env python3
+"""Plan or run the bounded Phase 9 PostgreSQL shadow gate."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+SCRIPTS = ROOT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from phase9_postgres_prepare import DEFAULT_SHADOW_DB  # noqa: E402
+
+DEFAULT_DSN_ENV = "PHASE9_SHADOW_DB_DSN"
+TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
+MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 26))
+MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-5]))_.+[.]sql$")
+ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+MIGRATION_LOCK_KEY = int.from_bytes(
+    hashlib.sha256(b"costflow-phase9-shadow-migrations-013-025").digest()[:8],
+    byteorder="big",
+    signed=True,
+)
+
+REAL_POSTGRES_TESTS = (
+    "tests/test_business_api_postgres_roundtrip.py",
+    "tests/test_phase9_shadow_postgres_gate.py",
+)
+LOCAL_CONTRACT_TESTS = (
+    "tests/test_flow_projection_jobs.py",
+    "tests/test_postgres_import_lifecycle.py",
+    "tests/test_postgres_diagnostics_store.py",
+    "tests/test_phase9_durable_delta.py",
+    "tests/test_durable_history.py",
+)
+
+EXIT_OK = 0
+EXIT_CONFIG = 2
+EXIT_LOCKED = 3
+EXIT_MIGRATION = 4
+EXIT_TESTS = 5
+
+LEDGER_SQL = """
+create table if not exists public.phase9_shadow_migrations (
+  migration_version text primary key,
+  filename text not null,
+  sha256 text not null,
+  applied_at timestamptz not null default now()
+)
+"""
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: str
+    filename: str
+    sha256: str
+    sql: str
+
+    def public_dict(self) -> dict[str, str]:
+        return {
+            "version": self.version,
+            "filename": self.filename,
+            "sha256": self.sha256,
+        }
+
+
+class GateFailure(RuntimeError):
+    def __init__(
+        self,
+        error_code: str,
+        exit_code: int,
+        *,
+        context: Mapping[str, str] | None = None,
+    ) -> None:
+        super().__init__(error_code)
+        self.error_code = error_code
+        self.exit_code = int(exit_code)
+        self.context = dict(context or {})
+
+
+def discover_migrations(root: Path = ROOT) -> tuple[Migration, ...]:
+    sql_dir = root / "business_api" / "sql"
+    found: dict[str, Migration] = {}
+    for path in sorted(sql_dir.glob("*.sql"), key=lambda item: item.name):
+        match = MIGRATION_NAME_RE.fullmatch(path.name)
+        if match is None:
+            continue
+        version = match.group("version")
+        if version in found:
+            raise GateFailure(
+                "migration_catalog_invalid",
+                EXIT_CONFIG,
+                context={"version": version},
+            )
+        payload = path.read_bytes()
+        try:
+            sql = payload.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise GateFailure(
+                "migration_encoding_invalid",
+                EXIT_CONFIG,
+                context={"version": version},
+            ) from exc
+        found[version] = Migration(
+            version=version,
+            filename=path.name,
+            sha256=hashlib.sha256(payload).hexdigest(),
+            sql=sql,
+        )
+    missing = [version for version in MIGRATION_VERSIONS if version not in found]
+    if missing:
+        raise GateFailure(
+            "migration_catalog_incomplete",
+            EXIT_CONFIG,
+            context={"version": missing[0]},
+        )
+    return tuple(found[version] for version in MIGRATION_VERSIONS)
+
+
+def validate_shadow_dsn(dsn: str) -> None:
+    try:
+        parsed = urlsplit(str(dsn or "").strip())
+    except ValueError as exc:
+        raise GateFailure("invalid_shadow_dsn", EXIT_CONFIG) from exc
+    if parsed.scheme not in {"postgres", "postgresql"}:
+        raise GateFailure("invalid_shadow_dsn", EXIT_CONFIG)
+    if unquote(parsed.path) != f"/{DEFAULT_SHADOW_DB}":
+        raise GateFailure("invalid_shadow_dsn", EXIT_CONFIG)
+
+
+def _row_value(row: Any, key: str, index: int) -> Any:
+    if isinstance(row, Mapping):
+        return row.get(key)
+    return row[index]
+
+
+def _apply_migrations(connection: Any, migrations: tuple[Migration, ...]) -> dict[str, Any]:
+    with connection.transaction():
+        database_row = connection.execute(
+            "select current_database() as database_name"
+        ).fetchone()
+        if not database_row or str(_row_value(database_row, "database_name", 0)) != (
+            DEFAULT_SHADOW_DB
+        ):
+            raise GateFailure("connected_database_rejected", EXIT_CONFIG)
+        lock_row = connection.execute(
+            "select pg_try_advisory_xact_lock(%s) as acquired",
+            (MIGRATION_LOCK_KEY,),
+        ).fetchone()
+        if not lock_row or not bool(_row_value(lock_row, "acquired", 0)):
+            raise GateFailure("concurrent_gate", EXIT_LOCKED)
+
+        connection.execute("set local lock_timeout = '2s'")
+        connection.execute("set local statement_timeout = '120s'")
+        connection.execute("set local application_name = 'costflow-phase9-shadow-gate'")
+        connection.execute(LEDGER_SQL)
+        rows = connection.execute(
+            """
+            select migration_version, filename, sha256
+            from public.phase9_shadow_migrations
+            order by migration_version
+            """
+        ).fetchall()
+        existing = {
+            str(_row_value(row, "migration_version", 0)): (
+                str(_row_value(row, "filename", 1)),
+                str(_row_value(row, "sha256", 2)),
+            )
+            for row in rows
+        }
+
+        for migration in migrations:
+            recorded = existing.get(migration.version)
+            if recorded is not None and recorded != (
+                migration.filename,
+                migration.sha256,
+            ):
+                raise GateFailure(
+                    "migration_checksum_drift",
+                    EXIT_MIGRATION,
+                    context={"version": migration.version},
+                )
+
+        applied: list[str] = []
+        already_applied: list[str] = []
+        for migration in migrations:
+            if migration.version in existing:
+                already_applied.append(migration.version)
+                continue
+            connection.execute(migration.sql)
+            connection.execute(
+                """
+                insert into public.phase9_shadow_migrations(
+                  migration_version, filename, sha256
+                ) values (%s, %s, %s)
+                """,
+                (migration.version, migration.filename, migration.sha256),
+            )
+            applied.append(migration.version)
+    return {"applied": applied, "already_applied": already_applied}
+
+
+def _default_connector(dsn: str):
+    from psycopg import Connection
+
+    return Connection.connect(dsn)
+
+
+def _default_test_runner(command: list[str], *, env: dict[str, str], cwd: Path):
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        env=env,
+        check=False,
+        capture_output=True,
+        timeout=900,
+    )
+
+
+def _stream_summary(payload: bytes | str | None) -> tuple[int, str]:
+    if payload is None:
+        raw = b""
+    elif isinstance(payload, bytes):
+        raw = payload
+    else:
+        raw = payload.encode("utf-8", errors="replace")
+    return len(raw), hashlib.sha256(raw).hexdigest()
+
+
+def _run_tests(
+    *,
+    dsn: str,
+    dsn_env: str,
+    environ: Mapping[str, str],
+    root: Path,
+    test_runner: Callable[..., Any],
+) -> dict[str, Any]:
+    child_env = {str(key): str(value) for key, value in environ.items()}
+    for name in (
+        DEFAULT_DSN_ENV,
+        "PHASE9_STAGING_DB_DSN",
+        "PHASE9_PROD_DB_DSN",
+        TEST_DSN_ENV,
+        dsn_env,
+    ):
+        child_env.pop(name, None)
+    child_env[TEST_DSN_ENV] = dsn
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        *REAL_POSTGRES_TESTS,
+        *LOCAL_CONTRACT_TESTS,
+    ]
+    try:
+        completed = test_runner(command, env=child_env, cwd=root)
+    except subprocess.TimeoutExpired as exc:
+        raise GateFailure("tests_timed_out", EXIT_TESTS) from exc
+    except Exception as exc:
+        raise GateFailure("tests_execution_failed", EXIT_TESTS) from exc
+    stdout_bytes, stdout_sha256 = _stream_summary(completed.stdout)
+    stderr_bytes, stderr_sha256 = _stream_summary(completed.stderr)
+    return {
+        "exit_code": int(completed.returncode),
+        "stdout_bytes": stdout_bytes,
+        "stdout_sha256": stdout_sha256,
+        "stderr_bytes": stderr_bytes,
+        "stderr_sha256": stderr_sha256,
+    }
+
+
+def _base_manifest(
+    *,
+    mode: str,
+    target: str,
+    dsn_env: str,
+    migrations: tuple[Migration, ...],
+) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "mode": mode,
+        "target": target,
+        "database": DEFAULT_SHADOW_DB,
+        "dsn_env": dsn_env,
+        "status": "planned" if mode == "plan" else "running",
+        "connection_opened": False,
+        "migrations": [migration.public_dict() for migration in migrations],
+        "tests": {
+            "real_postgres": list(REAL_POSTGRES_TESTS),
+            "local_contract": list(LOCAL_CONTRACT_TESTS),
+        },
+    }
+
+
+def _emit(manifest: dict[str, Any], json_out: Path | None) -> None:
+    rendered = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(rendered, encoding="utf-8", newline="\n")
+    print(rendered, end="")
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    root: Path = ROOT,
+    environ: Mapping[str, str] | None = None,
+    connector: Callable[[str], Any] | None = None,
+    test_runner: Callable[..., Any] | None = None,
+) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--target", default="shadow")
+    parser.add_argument("--dsn-env", default=DEFAULT_DSN_ENV)
+    parser.add_argument("--json-out", type=Path)
+    args = parser.parse_args(argv)
+
+    migrations = discover_migrations(root)
+    mode = "apply" if args.apply else "plan"
+    target = str(args.target or "").strip().lower()
+    dsn_env = str(args.dsn_env or "").strip()
+    manifest = _base_manifest(
+        mode=mode,
+        target=target,
+        dsn_env=dsn_env,
+        migrations=migrations,
+    )
+
+    def fail(failure: GateFailure) -> int:
+        manifest["status"] = "failed"
+        manifest["error_code"] = failure.error_code
+        if failure.context:
+            manifest["error_context"] = failure.context
+        _emit(manifest, args.json_out)
+        return failure.exit_code
+
+    if target != "shadow":
+        return fail(GateFailure("target_rejected", EXIT_CONFIG))
+    if not args.apply:
+        _emit(manifest, args.json_out)
+        return EXIT_OK
+    if not ENV_NAME_RE.fullmatch(dsn_env):
+        return fail(GateFailure("invalid_dsn_env_reference", EXIT_CONFIG))
+
+    current_env = os.environ if environ is None else environ
+    dsn = str(current_env.get(dsn_env) or "").strip()
+    if not dsn:
+        return fail(GateFailure("dsn_env_missing", EXIT_CONFIG))
+    try:
+        validate_shadow_dsn(dsn)
+    except GateFailure as failure:
+        return fail(failure)
+
+    connection = None
+    try:
+        try:
+            connection = (connector or _default_connector)(dsn)
+            manifest["connection_opened"] = True
+        except Exception as exc:
+            raise GateFailure("connection_failed", EXIT_CONFIG) from exc
+        manifest["migration_result"] = _apply_migrations(connection, migrations)
+    except GateFailure as failure:
+        return fail(failure)
+    except Exception:
+        return fail(GateFailure("migration_apply_failed", EXIT_MIGRATION))
+    finally:
+        if connection is not None:
+            connection.close()
+
+    try:
+        test_result = _run_tests(
+            dsn=dsn,
+            dsn_env=dsn_env,
+            environ=current_env,
+            root=root,
+            test_runner=test_runner or _default_test_runner,
+        )
+    except GateFailure as failure:
+        return fail(failure)
+    manifest["test_result"] = test_result
+    if test_result["exit_code"] != 0:
+        manifest["status"] = "failed"
+        manifest["error_code"] = "tests_failed"
+        _emit(manifest, args.json_out)
+        child_exit = int(test_result["exit_code"])
+        return child_exit if 1 <= child_exit <= 125 else EXIT_TESTS
+
+    manifest["status"] = "passed"
+    _emit(manifest, args.json_out)
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

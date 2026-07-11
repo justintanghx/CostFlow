@@ -1,0 +1,340 @@
+"""Bounded real-PostgreSQL probes for the Phase 9 shadow gate."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from urllib.parse import unquote, urlsplit
+
+import pytest
+
+from business_api.durable_history import (
+    HistoryRecord,
+    HistorySpec,
+    PostgresDurableTargetAdapter,
+)
+from business_api.import_lifecycle import PostgresImportLifecycleStore
+
+
+@pytest.fixture(scope="module")
+def shadow_dsn() -> str:
+    dsn = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
+    if not dsn:
+        pytest.skip("COSTFLOW_TEST_POSTGRES_DSN is required for real PostgreSQL acceptance")
+    parsed = urlsplit(dsn)
+    if parsed.scheme not in {"postgres", "postgresql"}:
+        pytest.fail("COSTFLOW_TEST_POSTGRES_DSN must be a PostgreSQL URL")
+    if unquote(parsed.path) != "/costflow_shadow":
+        pytest.fail("COSTFLOW_TEST_POSTGRES_DSN must target costflow_shadow")
+
+    from psycopg import Connection
+
+    with Connection.connect(dsn, autocommit=True) as connection:
+        if connection.execute("select current_database()").fetchone()[0] != "costflow_shadow":
+            pytest.fail("connected PostgreSQL database is not costflow_shadow")
+    return dsn
+
+
+def _connect(dsn: str, *, autocommit: bool = False, row_factory=None):
+    from psycopg import Connection
+
+    kwargs = {"autocommit": autocommit}
+    if row_factory is not None:
+        kwargs["row_factory"] = row_factory
+    connection = Connection.connect(dsn, **kwargs)
+    connection.execute("set lock_timeout = '2s'")
+    connection.execute("set statement_timeout = '15s'")
+    connection.execute("set application_name = 'costflow-phase9-shadow-gate-tests'")
+    if not autocommit:
+        connection.commit()
+    return connection
+
+
+async def _async_connect(dsn: str):
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    connection = await AsyncConnection.connect(dsn, row_factory=dict_row)
+    await connection.execute("set lock_timeout = '2s'")
+    await connection.execute("set statement_timeout = '15s'")
+    await connection.execute("set application_name = 'costflow-phase9-shadow-gate-tests'")
+    await connection.commit()
+    return connection
+
+
+def test_shadow_migrations_019_021_024_025_are_ready(shadow_dsn: str) -> None:
+    with _connect(shadow_dsn, autocommit=True) as connection:
+        readiness = connection.execute(
+            """
+            select
+              to_regclass('public.business_flow_projection_outputs') is not null,
+              to_regprocedure(
+                'public.prune_business_diagnostics_events(timestamp with time zone)'
+              ) is not null,
+              to_regclass('public.file_import_runs') is not null,
+              to_regclass('public.business_audit_history') is not null
+            """
+        ).fetchone()
+        lifecycle_columns = connection.execute(
+            """
+            select count(*)
+            from information_schema.columns
+            where table_schema = 'public' and table_name = 'file_import_runs'
+              and column_name in ('apply_claim_id','apply_lease_until','apply_attempt_count')
+            """
+        ).fetchone()[0]
+        ledger_versions = connection.execute(
+            """
+            select migration_version
+            from public.phase9_shadow_migrations
+            where migration_version in ('019','021','024','025')
+            order by migration_version
+            """
+        ).fetchall()
+
+    assert readiness == (True, True, True, True)
+    assert lifecycle_columns == 3
+    assert [row[0] for row in ledger_versions] == ["019", "021", "024", "025"]
+
+
+def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str) -> None:
+    token = uuid.uuid4().hex
+    audit_id = f"shadow-gate-audit-{token}"
+    job_id = f"shadow-gate-job-{token}"
+    output_revision = uuid.uuid4().int % (2**62) + 1
+    holder = contender = None
+    try:
+        with _connect(shadow_dsn, autocommit=True) as setup:
+            setup.execute(
+                """
+                insert into business_mutations(
+                  audit_id,operation_id,diagnostics_id,user_id,entity_key,
+                  operation,entity_type,entity_id,base_revision,revision
+                ) values (%s,%s,%s,%s,%s,'shadow_gate','flow',%s,0,1)
+                """,
+                (audit_id, token, token, "shadow-gate", job_id, job_id),
+            )
+            setup.execute(
+                """
+                insert into business_compute_jobs(
+                  job_id,audit_id,operation_id,diagnostics_id,job_type,status,
+                  attempts,max_attempts,not_before,lease_expires_at
+                ) values (%s,%s,%s,%s,'rebuild_split_rows','queued',0,3,now(),now()-interval '1 second')
+                """,
+                (job_id, audit_id, token, token),
+            )
+        holder = _connect(shadow_dsn)
+        contender = _connect(shadow_dsn)
+        assert (
+            holder.execute(
+                "select job_id from business_compute_jobs where job_id=%s for update",
+                (job_id,),
+            ).fetchone()[0]
+            == job_id
+        )
+        assert (
+            contender.execute(
+                "select job_id from business_compute_jobs where job_id=%s for update skip locked",
+                (job_id,),
+            ).fetchone()
+            is None
+        )
+        contender.rollback()
+        holder.rollback()
+
+        assert (
+            contender.execute(
+                "select job_id from business_compute_jobs where job_id=%s for update skip locked",
+                (job_id,),
+            ).fetchone()[0]
+            == job_id
+        )
+        contender.execute(
+            """
+            insert into business_flow_projection_outputs(
+              output_revision,source_key,source_batch_id,detail_rows,rollup_rows
+            ) values (%s,%s,%s,1,1)
+            """,
+            (output_revision, f"shadow-gate-{token}", token),
+        )
+        updated = contender.execute(
+            """
+            update business_compute_jobs
+            set status='succeeded', output_revision=%s, finished_at=now()
+            where job_id=%s
+              and exists (
+                select 1 from business_flow_projection_outputs where output_revision=%s
+              )
+            returning output_revision
+            """,
+            (output_revision, job_id, output_revision),
+        ).fetchone()
+        contender.commit()
+        assert updated == (output_revision,)
+    finally:
+        for connection in (contender, holder):
+            if connection is not None:
+                connection.rollback()
+                connection.close()
+        with _connect(shadow_dsn, autocommit=True) as cleanup:
+            cleanup.execute(
+                "delete from business_flow_projection_outputs where output_revision=%s",
+                (output_revision,),
+            )
+            cleanup.execute("delete from business_mutations where audit_id=%s", (audit_id,))
+
+
+def test_import_lifecycle_active_lease_then_expired_reclaim(shadow_dsn: str) -> None:
+    token = uuid.uuid4().hex
+    org_id = f"shadow-gate-org-{token}"
+    run_id = ""
+
+    async def scenario() -> None:
+        nonlocal run_id
+        store = PostgresImportLifecycleStore(shadow_dsn, lease_seconds=60)
+        preview = await store.persist_preview(
+            org_id=org_id,
+            user_id="shadow-gate-user",
+            actor_session_id="shadow-gate-session",
+            import_type="source_transactions",
+            project_ids=(),
+            idempotency_key=token,
+            base_revision=0,
+            file_hash=token,
+            file_bytes=1,
+            parser_version="shadow-gate",
+            preview_token=token,
+            preview_report={"rows": 1},
+            preview_metadata={"gate": True},
+            upload_payload=b"x",
+            parsed_state={"rows": []},
+        )
+        run_id = str(preview["run_id"])
+        first = await store.claim_confirmation(
+            run_id=run_id,
+            org_id=org_id,
+            user_id="shadow-gate-user",
+            token=token,
+            base_revision=0,
+        )
+        with pytest.raises(RuntimeError, match="active apply lease"):
+            await store.claim_confirmation(
+                run_id=run_id,
+                org_id=org_id,
+                user_id="shadow-gate-user",
+                token=token,
+                base_revision=0,
+            )
+        connection = await _async_connect(shadow_dsn)
+        async with connection:
+            await connection.execute(
+                "update file_import_runs set apply_lease_until=now()-interval '1 second' where run_id=%s",
+                (run_id,),
+            )
+        reclaimed = await store.claim_confirmation(
+            run_id=run_id,
+            org_id=org_id,
+            user_id="shadow-gate-user",
+            token=token,
+            base_revision=0,
+        )
+        assert reclaimed["apply_claim_id"] != first["apply_claim_id"]
+        assert reclaimed["apply_attempt_count"] == 2
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        with _connect(shadow_dsn, autocommit=True) as cleanup:
+            cleanup.execute("delete from file_import_runs where org_id=%s", (org_id,))
+
+
+def test_diagnostics_advisory_lock_and_real_prune(shadow_dsn: str) -> None:
+    token = uuid.uuid4().hex
+    old_id = f"shadow-gate-old-{token}"
+    fresh_id = f"shadow-gate-fresh-{token}"
+    lock_key = uuid.uuid4().int % (2**62) + 1
+    now = datetime.now(UTC)
+    holder = _connect(shadow_dsn, autocommit=True)
+    contender = _connect(shadow_dsn)
+
+    try:
+        assert holder.execute("select pg_try_advisory_lock(%s)", (lock_key,)).fetchone()[0]
+        holder.execute(
+            """
+            insert into business_diagnostics_events(
+              diagnostics_id,event_type,severity,message,created_at
+            ) values (%s,'shadow_gate','info','old',%s),(%s,'shadow_gate','info','fresh',%s)
+            """,
+            (old_id, now - timedelta(days=181), fresh_id, now),
+        )
+        assert not contender.execute("select pg_try_advisory_lock(%s)", (lock_key,)).fetchone()[0]
+        contender.rollback()
+        assert holder.execute("select pg_advisory_unlock(%s)", (lock_key,)).fetchone()[0]
+        assert contender.execute("select pg_try_advisory_lock(%s)", (lock_key,)).fetchone()[0]
+        deleted = contender.execute(
+            "select public.prune_business_diagnostics_events(%s)", (now,)
+        ).fetchone()[0]
+        remaining = contender.execute(
+            "select diagnostics_id from business_diagnostics_events where diagnostics_id in (%s,%s)",
+            (old_id, fresh_id),
+        ).fetchall()
+        assert deleted >= 1
+        assert remaining == [(fresh_id,)]
+        assert contender.execute("select pg_advisory_unlock(%s)", (lock_key,)).fetchone()[0]
+        contender.rollback()
+    finally:
+        try:
+            holder.execute("select pg_advisory_unlock(%s)", (lock_key,))
+            holder.execute(
+                "delete from business_diagnostics_events where diagnostics_id in (%s,%s)",
+                (old_id, fresh_id),
+            )
+        finally:
+            contender.rollback()
+            contender.close()
+            holder.close()
+
+
+def test_durable_missing_only_rerun_is_zero_write(shadow_dsn: str) -> None:
+    from psycopg.rows import dict_row
+
+    source_key = f"shadow-gate-{uuid.uuid4().hex}"
+    spec = HistorySpec("audit_log", "business_audit_history", ("id",))
+    first_record = HistoryRecord(
+        source_name="audit_log",
+        target_name="business_audit_history",
+        source_key=source_key,
+        payload={"value": "first"},
+        reference_key="shadow-gate",
+        key_amount=Decimal("1.25"),
+    )
+    changed_record = HistoryRecord(
+        source_name="audit_log",
+        target_name="business_audit_history",
+        source_key=source_key,
+        payload={"value": "must-not-overwrite"},
+        reference_key="shadow-gate",
+        key_amount=Decimal("9.99"),
+    )
+    connection = _connect(shadow_dsn, row_factory=dict_row)
+    try:
+        adapter = PostgresDurableTargetAdapter(connection)
+        assert adapter.insert_missing(spec, (first_record,)) == 1
+        adapter.commit()
+        assert adapter.insert_missing(spec, (changed_record,)) == 0
+        adapter.commit()
+        rows = adapter.fetch_records(spec, (source_key,))
+        assert len(rows) == 1
+        assert rows[0].payload == {"value": "first"}
+        assert rows[0].key_amount == Decimal("1.25")
+    finally:
+        connection.rollback()
+        connection.close()
+        with _connect(shadow_dsn, autocommit=True) as cleanup:
+            cleanup.execute(
+                "delete from business_audit_history where source_key=%s",
+                (source_key,),
+            )
