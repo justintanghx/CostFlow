@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from business_api.file_imports import ParsedImportFile
 from business_api.import_lifecycle import PostgresImportLifecycleStore
 from business_api.models import UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.secure_file_imports import SecureImportService
 from business_api.sessions import PostgresSessionChecker
 
 
@@ -28,6 +30,10 @@ class _FakeDatabase:
         self.keys: dict[tuple[str, str, str, str], str] = {}
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.queries: list[tuple[str, tuple[Any, ...]]] = []
+        self.now = datetime(2026, 7, 11, tzinfo=UTC)
+
+    def advance(self, *, seconds: int) -> None:
+        self.now += timedelta(seconds=seconds)
 
     async def connect(self, _dsn: str):
         return _FakeConnection(self)
@@ -79,20 +85,58 @@ class _FakeCursor:
             run_id, org_id, user_id = (str(value) for value in params)
             self.result = self._copy_owned(run_id, org_id=org_id, user_id=user_id)
         elif "lifecycle:mark_applying" in sql:
-            run_id, org_id, user_id = (str(value) for value in params)
-            self.result = self._transition(
-                run_id,
-                "awaiting_confirmation",
-                "applying",
-                org_id=org_id,
-                user_id=user_id,
+            claim_id, lease_seconds = str(params[0]), int(params[1])
+            run_id, org_id, user_id = (str(value) for value in params[2:])
+            row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
+            lease_expired = row is not None and (
+                row["apply_lease_until"] is None
+                or row["apply_lease_until"] <= self.connection.database.now
             )
+            if row is not None and (
+                row["status"] == "awaiting_confirmation"
+                or (row["status"] == "applying" and lease_expired)
+            ):
+                row.update(
+                    status="applying",
+                    apply_claim_id=claim_id,
+                    apply_lease_until=(
+                        self.connection.database.now + timedelta(seconds=lease_seconds)
+                    ),
+                    apply_attempt_count=row["apply_attempt_count"] + 1,
+                )
+                self.result = dict(row)
+            else:
+                self.result = None
+        elif "lifecycle:renew_apply_lease" in sql:
+            lease_seconds = int(params[0])
+            run_id, org_id, user_id, claim_id = (str(value) for value in params[1:])
+            row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
+            if (
+                row is not None
+                and row["status"] == "applying"
+                and row["apply_claim_id"] == claim_id
+            ):
+                row["apply_lease_until"] = self.connection.database.now + timedelta(
+                    seconds=lease_seconds
+                )
+                self.result = dict(row)
+            else:
+                self.result = None
         elif "lifecycle:mark_succeeded" in sql:
             result = dict(_plain(params[0]))
-            run_id, org_id, user_id = (str(value) for value in params[1:])
+            run_id, org_id, user_id, claim_id = (str(value) for value in params[1:])
             row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
-            if row is not None and row["status"] == "applying":
-                row.update(status="succeeded", result=result, error=None)
+            if (
+                row is not None
+                and row["status"] == "applying"
+                and row["apply_claim_id"] == claim_id
+            ):
+                row.update(
+                    status="succeeded",
+                    result=result,
+                    error=None,
+                    apply_lease_until=None,
+                )
                 self.result = dict(row)
             else:
                 self.result = None
@@ -110,15 +154,14 @@ class _FakeCursor:
                 self.result = None
         elif "lifecycle:mark_failed" in sql:
             error = str(params[0])
-            run_id, org_id, user_id = (str(value) for value in params[1:])
+            run_id, org_id, user_id, claim_id = (str(value) for value in params[1:])
             row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
-            if row is not None and row["status"] in {
-                "uploaded",
-                "validating",
-                "awaiting_confirmation",
-                "applying",
-            }:
-                row.update(status="failed", error=error)
+            if (
+                row is not None
+                and row["status"] == "applying"
+                and row["apply_claim_id"] == claim_id
+            ):
+                row.update(status="failed", error=error, apply_lease_until=None)
                 self.result = dict(row)
             else:
                 self.result = None
@@ -171,6 +214,9 @@ class _FakeCursor:
             "parsed_state": dict(_plain(parsed_state)),
             "result": None,
             "error": None,
+            "apply_claim_id": None,
+            "apply_lease_until": None,
+            "apply_attempt_count": 0,
         }
         self.connection.database.rows[str(run_id)] = row
         self.connection.database.keys[key] = str(run_id)
@@ -210,8 +256,14 @@ class _FakeCursor:
         return dict(row)
 
 
-def _store(database: _FakeDatabase) -> PostgresImportLifecycleStore:
-    return PostgresImportLifecycleStore("postgresql://fake", connect=database.connect)
+def _store(
+    database: _FakeDatabase, *, lease_seconds: int = 30
+) -> PostgresImportLifecycleStore:
+    return PostgresImportLifecycleStore(
+        "postgresql://fake",
+        connect=database.connect,
+        lease_seconds=lease_seconds,
+    )
 
 
 class _ProductionAuth:
@@ -240,9 +292,39 @@ class _TestPostgresRepository(PostgresBusinessRepository):
         return 0
 
 
+class _CrashOnSuccessStore(PostgresImportLifecycleStore):
+    def __init__(self, database: _FakeDatabase) -> None:
+        super().__init__(
+            "postgresql://fake",
+            connect=database.connect,
+            lease_seconds=30,
+        )
+        self._crash_once = True
+
+    async def mark_succeeded(self, **kwargs):
+        if self._crash_once:
+            self._crash_once = False
+            raise RuntimeError("simulated process death after domain apply")
+        return await super().mark_succeeded(**kwargs)
+
+
+class _CrashOnFailureStore(PostgresImportLifecycleStore):
+    def __init__(self, database: _FakeDatabase) -> None:
+        super().__init__(
+            "postgresql://fake",
+            connect=database.connect,
+            lease_seconds=30,
+        )
+
+    async def mark_failed(self, **_kwargs):
+        raise RuntimeError("simulated process death while recording apply failure")
+
+
 def _production_app(
     database: _FakeDatabase,
     apply,
+    *,
+    lifecycle_store: PostgresImportLifecycleStore | None = None,
 ):
     return create_app(
         Settings(
@@ -261,7 +343,7 @@ def _production_app(
             escalation_after_locks=2,
             window_seconds=60,
         ),
-        import_lifecycle_store=_store(database),
+        import_lifecycle_store=lifecycle_store or _store(database),
         secure_import_apply=apply,
     )
 
@@ -370,11 +452,15 @@ def test_postgres_store_locks_claim_and_persists_confirmation_result() -> None:
         assert sum(isinstance(item, dict) for item in claims) == 1
         assert sum(isinstance(item, RuntimeError) for item in claims) == 1
         assert any("for update" in sql.casefold() for sql, _params in database.queries)
+        claim = next(item for item in claims if isinstance(item, dict))
+        assert claim["apply_claim_id"]
+        assert claim["apply_attempt_count"] == 1
 
         succeeded = await store.mark_succeeded(
             run_id=preview["run_id"],
             org_id="local",
             user_id="user-1",
+            claim_id=claim["apply_claim_id"],
             result={"ok": True, "revision": 5},
         )
         replay = await store.claim_confirmation(
@@ -388,7 +474,11 @@ def test_postgres_store_locks_claim_and_persists_confirmation_result() -> None:
         assert replay["result"] == {"ok": True, "revision": 5}
         assert (
             await store.mark_succeeded(
-                run_id=preview["run_id"], org_id="local", user_id="user-1", result={}
+                run_id=preview["run_id"],
+                org_id="local",
+                user_id="user-1",
+                claim_id=claim["apply_claim_id"],
+                result={},
             )
         )["result"] == {
             "ok": True,
@@ -420,7 +510,7 @@ def test_postgres_store_persists_cancel_and_failure_terminal_states() -> None:
                 base_revision=4,
             )
 
-        await store.claim_confirmation(
+        claim = await store.claim_confirmation(
             run_id=failed["run_id"],
             org_id="local",
             user_id="user-1",
@@ -431,12 +521,14 @@ def test_postgres_store_persists_cancel_and_failure_terminal_states() -> None:
             run_id=failed["run_id"],
             org_id="local",
             user_id="user-1",
+            claim_id=claim["apply_claim_id"],
             error="apply failed before commit",
         )
         replay = await store.mark_failed(
             run_id=failed["run_id"],
             org_id="local",
             user_id="user-1",
+            claim_id=claim["apply_claim_id"],
             error="replacement",
         )
         assert first_failure["status"] == "failed"
@@ -446,6 +538,123 @@ def test_postgres_store_persists_cancel_and_failure_terminal_states() -> None:
         )["parsed_state"]["entity_type"] == (
             "project_master"
         )
+
+    asyncio.run(scenario())
+
+
+def test_live_claim_renewal_prevents_reclaim_until_renewed_lease_expires() -> None:
+    async def scenario() -> None:
+        database = _FakeDatabase()
+        store = _store(database, lease_seconds=30)
+        preview = await _persist(store, key="renew-lease")
+        first = await store.claim_confirmation(
+            run_id=preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+            token="preview-token",
+            base_revision=4,
+        )
+
+        database.advance(seconds=20)
+        renewed = await store.renew_claim(
+            run_id=preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+            claim_id=first["apply_claim_id"],
+        )
+        database.advance(seconds=20)
+        with pytest.raises(RuntimeError, match="active apply lease"):
+            await store.claim_confirmation(
+                run_id=preview["run_id"],
+                org_id="local",
+                user_id="user-1",
+                token="preview-token",
+                base_revision=4,
+            )
+
+        assert renewed["apply_claim_id"] == first["apply_claim_id"]
+        database.advance(seconds=11)
+        reclaimed = await store.claim_confirmation(
+            run_id=preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+            token="preview-token",
+            base_revision=4,
+        )
+        assert reclaimed["apply_claim_id"] != first["apply_claim_id"]
+        assert reclaimed["apply_attempt_count"] == 2
+
+    asyncio.run(scenario())
+
+
+def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
+    async def scenario() -> None:
+        database = _FakeDatabase()
+        store = _store(database, lease_seconds=30)
+        preview = await store.persist_preview(
+            org_id="local",
+            user_id="user-1",
+            actor_session_id="session-1",
+            import_type="project_master",
+            project_ids=("project-1",),
+            idempotency_key="concurrent-live",
+            base_revision=0,
+            file_hash="c" * 64,
+            file_bytes=4,
+            parser_version="parser-1",
+            preview_token="preview-token",
+            preview_report={"rows": 1},
+            preview_metadata={
+                "request": {
+                    "import_type": "project_master",
+                    "filename": "projects.xlsx",
+                    "org_id": "local",
+                    "project_ids": ["project-1"],
+                    "actor_session_id": "session-1",
+                    "idempotency_key": "concurrent-live",
+                    "base_revision": 0,
+                    "operation_id": "operation-1",
+                    "diagnostics_id": "diagnostics-1",
+                }
+            },
+            upload_payload=b"xlsx",
+            parsed_state={
+                "import_type": "project_master",
+                "entity_type": "project_master",
+                "rows": [{"project_id": "project-1"}],
+            },
+        )
+        service = SecureImportService(
+            repository=None,
+            org_id="local",
+            lifecycle_store=store,
+        )
+        apply_started = asyncio.Event()
+        release_apply = asyncio.Event()
+        attempts: list[str] = []
+
+        async def apply(_parsed, _run, idempotency_key: str):
+            attempts.append(idempotency_key)
+            apply_started.set()
+            await release_apply.wait()
+            return {"ok": True, "idempotency_key": idempotency_key}
+
+        arguments = {
+            "run_id": preview["run_id"],
+            "token": "preview-token",
+            "base_revision": 0,
+            "user": UserContext(user_id="user-1"),
+            "org_id": "local",
+            "apply": apply,
+        }
+        first = asyncio.create_task(service.confirm(**arguments))
+        await apply_started.wait()
+        with pytest.raises(RuntimeError, match="active apply lease"):
+            await service.confirm(**arguments)
+        release_apply.set()
+
+        assert (await first)["ok"] is True
+        assert attempts == ["concurrent-live"]
 
     asyncio.run(scenario())
 
@@ -468,6 +677,9 @@ def test_import_lifecycle_payload_migration_is_additive_and_role_scoped() -> Non
     assert "add column if not exists preview_metadata jsonb" in sql
     assert "add column if not exists upload_payload bytea" in sql
     assert "add column if not exists parsed_state jsonb" in sql
+    assert "add column if not exists apply_claim_id uuid" in sql
+    assert "add column if not exists apply_lease_until timestamptz" in sql
+    assert "add column if not exists apply_attempt_count integer" in sql
     assert "grant select, insert, update" in sql
     assert "to costflow_business" in sql
 
@@ -523,6 +735,116 @@ def test_production_app_restart_confirms_durable_preview_exactly_once(
     assert replay.status_code == 200
     assert replay.json() == first_confirm.json()
     assert writes == [("Alpha", "user-1")]
+
+
+def test_expired_claim_resumes_after_crash_with_same_business_idempotency_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_preview(monkeypatch)
+    database = _FakeDatabase()
+    apply_attempts: list[str] = []
+    logical_writes: list[str] = []
+    authoritative_results: dict[str, dict[str, Any]] = {}
+
+    async def idempotent_apply(_parsed, _run, idempotency_key: str):
+        apply_attempts.append(idempotency_key)
+        if idempotency_key not in authoritative_results:
+            logical_writes.append(idempotency_key)
+            authoritative_results[idempotency_key] = {
+                "ok": True,
+                "idempotency_key": idempotency_key,
+                "revision": 1,
+            }
+        return dict(authoritative_results[idempotency_key])
+
+    crash_store = _CrashOnSuccessStore(database)
+    preview = TestClient(
+        _production_app(database, idempotent_apply, lifecycle_store=crash_store)
+    ).post(
+        "/imports/files",
+        headers=_entry_headers(key="crash-window"),
+        content=b"crash-window-xlsx",
+    ).json()
+    path = f"/imports/files/{preview['run_id']}/confirm"
+    body = {"preview_token": preview["preview_token"], "base_revision": 0}
+
+    crashed = TestClient(
+        _production_app(database, idempotent_apply, lifecycle_store=crash_store)
+    ).post(path, headers=_entry_headers(), json=body)
+    first_claim_id = database.rows[preview["run_id"]]["apply_claim_id"]
+    live_retry = TestClient(_production_app(database, idempotent_apply)).post(
+        path, headers=_entry_headers(), json=body
+    )
+
+    assert crashed.status_code == 409
+    assert live_retry.status_code == 409
+    assert apply_attempts == ["crash-window"]
+    assert logical_writes == ["crash-window"]
+    assert database.rows[preview["run_id"]]["status"] == "applying"
+
+    database.advance(seconds=31)
+    resumed_client = TestClient(_production_app(database, idempotent_apply))
+    resumed = resumed_client.post(path, headers=_entry_headers(), json=body)
+    replay = resumed_client.post(path, headers=_entry_headers(), json=body)
+    stored = database.rows[preview["run_id"]]
+
+    assert resumed.status_code == 200
+    assert replay.status_code == 200
+    assert replay.json() == resumed.json()
+    assert apply_attempts == ["crash-window", "crash-window"]
+    assert logical_writes == ["crash-window"]
+    assert stored["status"] == "succeeded"
+    assert stored["apply_claim_id"] != first_claim_id
+    assert stored["apply_attempt_count"] == 2
+
+
+def test_failed_apply_is_reclaimable_when_failure_recording_crashes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_preview(monkeypatch)
+    database = _FakeDatabase()
+    should_fail = True
+    attempts: list[str] = []
+
+    async def recoverable_apply(_parsed, _run, idempotency_key: str):
+        nonlocal should_fail
+        attempts.append(idempotency_key)
+        if should_fail:
+            raise RuntimeError("transient domain failure")
+        return {"ok": True, "idempotency_key": idempotency_key, "revision": 1}
+
+    crash_store = _CrashOnFailureStore(database)
+    preview = TestClient(
+        _production_app(database, recoverable_apply, lifecycle_store=crash_store)
+    ).post(
+        "/imports/files",
+        headers=_entry_headers(key="failure-record-crash"),
+        content=b"failure-record-crash-xlsx",
+    ).json()
+    path = f"/imports/files/{preview['run_id']}/confirm"
+    body = {"preview_token": preview["preview_token"], "base_revision": 0}
+
+    failed = TestClient(
+        _production_app(database, recoverable_apply, lifecycle_store=crash_store)
+    ).post(path, headers=_entry_headers(), json=body)
+    should_fail = False
+    active_lease_retry = TestClient(_production_app(database, recoverable_apply)).post(
+        path, headers=_entry_headers(), json=body
+    )
+
+    assert failed.status_code == 409
+    assert active_lease_retry.status_code == 409
+    assert attempts == ["failure-record-crash"]
+    assert database.rows[preview["run_id"]]["status"] == "applying"
+
+    database.advance(seconds=31)
+    resumed = TestClient(_production_app(database, recoverable_apply)).post(
+        path, headers=_entry_headers(), json=body
+    )
+
+    assert resumed.status_code == 200
+    assert attempts == ["failure-record-crash", "failure-record-crash"]
+    assert database.rows[preview["run_id"]]["status"] == "succeeded"
 
 
 def test_production_app_restart_cancel_is_owned_and_idempotent(

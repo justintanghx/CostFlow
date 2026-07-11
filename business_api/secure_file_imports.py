@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import os
@@ -207,6 +208,9 @@ class SecureImportService:
             )
             if claimed["status"] == "succeeded" and claimed["result"] is not None:
                 return dict(claimed["result"])
+            claim_id = str(claimed.get("apply_claim_id") or "")
+            if not claim_id:
+                raise RuntimeError("durable import claim did not return a claim id")
             try:
                 request = _request_from_durable(claimed)
                 parsed = ParsedImportFile(**dict(claimed["parsed_state"] or {}))
@@ -220,12 +224,23 @@ class SecureImportService:
                     bytes_received=int(claimed["file_bytes"]),
                     created_at=str(claimed.get("created_at") or ""),
                 )
-                result = await _invoke_apply(apply, parsed, run, request.idempotency_key)
+                result = await _invoke_apply_with_lease(
+                    store=self._durable_lifecycle,
+                    run_id=run_id,
+                    org_id=org_id,
+                    user_id=user.user_id,
+                    claim_id=claim_id,
+                    apply=apply,
+                    parsed=parsed,
+                    run=run,
+                    idempotency_key=request.idempotency_key,
+                )
             except Exception as exc:
                 await self._durable_lifecycle.mark_failed(
                     run_id=run_id,
                     org_id=org_id,
                     user_id=user.user_id,
+                    claim_id=claim_id,
                     error=str(exc),
                 )
                 raise
@@ -233,6 +248,7 @@ class SecureImportService:
                 run_id=run_id,
                 org_id=org_id,
                 user_id=user.user_id,
+                claim_id=claim_id,
                 result=dict(result),
             )
             return dict(persisted["result"] or {})
@@ -500,3 +516,70 @@ async def _invoke_apply(
     if accepts_key:
         return await apply(parsed, run, idempotency_key)
     return await apply(parsed, run)
+
+
+async def _invoke_apply_with_lease(
+    *,
+    store: PostgresImportLifecycleStore,
+    run_id: str,
+    org_id: str,
+    user_id: str,
+    claim_id: str,
+    apply: Callable[..., Awaitable[dict[str, Any]]],
+    parsed: ParsedImportFile,
+    run: ImportRun,
+    idempotency_key: str,
+) -> dict[str, Any]:
+    apply_task = asyncio.create_task(_invoke_apply(apply, parsed, run, idempotency_key))
+    heartbeat_task = asyncio.create_task(
+        _renew_apply_lease(
+            store=store,
+            run_id=run_id,
+            org_id=org_id,
+            user_id=user_id,
+            claim_id=claim_id,
+        )
+    )
+    try:
+        done, _pending = await asyncio.wait(
+            {apply_task, heartbeat_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+    except BaseException:
+        apply_task.cancel()
+        heartbeat_task.cancel()
+        await asyncio.gather(apply_task, heartbeat_task, return_exceptions=True)
+        raise
+    if apply_task in done:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+        return await apply_task
+
+    apply_task.cancel()
+    try:
+        await apply_task
+    except asyncio.CancelledError:
+        pass
+    heartbeat_error = heartbeat_task.exception()
+    raise RuntimeError("import apply lease heartbeat failed") from heartbeat_error
+
+
+async def _renew_apply_lease(
+    *,
+    store: PostgresImportLifecycleStore,
+    run_id: str,
+    org_id: str,
+    user_id: str,
+    claim_id: str,
+) -> None:
+    interval = max(0.25, store.lease_seconds / 3)
+    while True:
+        await asyncio.sleep(interval)
+        await store.renew_claim(
+            run_id=run_id,
+            org_id=org_id,
+            user_id=user_id,
+            claim_id=claim_id,
+        )

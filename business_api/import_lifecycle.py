@@ -96,6 +96,9 @@ class PostgresImportLifecycleStore:
         parsed_state,
         result,
         error,
+        apply_claim_id::text as apply_claim_id,
+        apply_lease_until,
+        apply_attempt_count,
         created_at,
         updated_at,
         confirmed_at,
@@ -107,11 +110,15 @@ class PostgresImportLifecycleStore:
         dsn: str,
         *,
         connect: Callable[[str], Awaitable[Any]] | None = None,
+        lease_seconds: int = 60,
     ) -> None:
         if not str(dsn).strip():
             raise RuntimeError("production import lifecycle requires PostgreSQL")
         self.dsn = dsn
         self._connect = connect
+        self.lease_seconds = int(lease_seconds)
+        if self.lease_seconds <= 0:
+            raise ValueError("import apply lease must be positive")
 
     async def persist_preview(
         self,
@@ -245,22 +252,75 @@ class PostgresImportLifecycleStore:
                     raise RuntimeError("preview confirmation token is invalid")
                 if status == "succeeded":
                     return self._run(row)
-                if status != "awaiting_confirmation":
-                    raise RuntimeError("preview confirmation is already claimed")
+                if status not in {"awaiting_confirmation", "applying"}:
+                    raise RuntimeError("preview confirmation cannot be claimed")
+                claim_id = str(uuid.uuid4())
                 await cur.execute(
                     f"""
                     /* lifecycle:mark_applying */
                     update file_import_runs
-                    set status = 'applying', confirmed_at = now(), updated_at = now()
+                    set status = 'applying',
+                        apply_claim_id = %s,
+                        apply_lease_until = now() + (%s * interval '1 second'),
+                        apply_attempt_count = apply_attempt_count + 1,
+                        confirmed_at = coalesce(confirmed_at, now()),
+                        updated_at = now()
                     where run_id = %s and org_id = %s and user_id = %s
-                      and status = 'awaiting_confirmation'
+                      and (
+                        status = 'awaiting_confirmation'
+                        or (
+                          status = 'applying'
+                          and (apply_lease_until is null or apply_lease_until <= now())
+                        )
+                      )
                     returning {self._SELECT_COLUMNS}
                     """,
-                    (str(run_id), str(org_id), str(user_id)),
+                    (
+                        claim_id,
+                        self.lease_seconds,
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                    ),
                 )
                 row = await cur.fetchone()
         if row is None:
-            raise RuntimeError("preview confirmation is already claimed")
+            raise RuntimeError("preview confirmation has an active apply lease")
+        return self._run(row)
+
+    async def renew_claim(
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        claim_id: str,
+    ) -> dict[str, Any]:
+        """Extend only the currently authoritative apply claim."""
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    f"""
+                    /* lifecycle:renew_apply_lease */
+                    update file_import_runs
+                    set apply_lease_until = now() + (%s * interval '1 second'),
+                        updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'applying' and apply_claim_id = %s
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        self.lease_seconds,
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                        str(claim_id),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("import apply claim is no longer authoritative")
         return self._run(row)
 
     async def mark_succeeded(
@@ -269,6 +329,7 @@ class PostgresImportLifecycleStore:
         run_id: str,
         org_id: str,
         user_id: str,
+        claim_id: str,
         result: dict[str, Any],
     ) -> dict[str, Any]:
         conn = await self._connection()
@@ -281,13 +342,16 @@ class PostgresImportLifecycleStore:
                     return self._run(row)
                 if row.get("status") != "applying":
                     raise RuntimeError("only a claimed import can succeed")
+                if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
+                    raise RuntimeError("import apply claim is no longer authoritative")
                 await cur.execute(
                     f"""
                     /* lifecycle:mark_succeeded */
                     update file_import_runs
-                    set status = 'succeeded', result = %s, error = null, updated_at = now()
+                    set status = 'succeeded', result = %s, error = null,
+                        apply_lease_until = null, updated_at = now()
                     where run_id = %s and org_id = %s and user_id = %s
-                      and status = 'applying'
+                      and status = 'applying' and apply_claim_id = %s
                     returning {self._SELECT_COLUMNS}
                     """,
                     (
@@ -295,6 +359,7 @@ class PostgresImportLifecycleStore:
                         str(run_id),
                         str(org_id),
                         str(user_id),
+                        str(claim_id),
                     ),
                 )
                 row = await cur.fetchone()
@@ -331,7 +396,13 @@ class PostgresImportLifecycleStore:
         return self._run(row)
 
     async def mark_failed(
-        self, *, run_id: str, org_id: str, user_id: str, error: str
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        claim_id: str,
+        error: str,
     ) -> dict[str, Any]:
         conn = await self._connection()
         async with conn:
@@ -341,13 +412,18 @@ class PostgresImportLifecycleStore:
                     raise KeyError(run_id)
                 if row.get("status") in {"failed", "succeeded", "cancelled"}:
                     return self._run(row)
+                if row.get("status") != "applying":
+                    raise RuntimeError("only a claimed import can fail")
+                if str(row.get("apply_claim_id") or "") != str(claim_id or ""):
+                    raise RuntimeError("import apply claim is no longer authoritative")
                 await cur.execute(
                     f"""
                     /* lifecycle:mark_failed */
                     update file_import_runs
-                    set status = 'failed', error = %s, updated_at = now()
+                    set status = 'failed', error = %s,
+                        apply_lease_until = null, updated_at = now()
                     where run_id = %s and org_id = %s and user_id = %s
-                      and status in ('uploaded', 'validating', 'awaiting_confirmation', 'applying')
+                      and status = 'applying' and apply_claim_id = %s
                     returning {self._SELECT_COLUMNS}
                     """,
                     (
@@ -355,6 +431,7 @@ class PostgresImportLifecycleStore:
                         str(run_id),
                         str(org_id),
                         str(user_id),
+                        str(claim_id),
                     ),
                 )
                 row = await cur.fetchone()
