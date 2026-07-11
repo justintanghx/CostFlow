@@ -121,6 +121,10 @@ def postgres_dsn():
                 create table cloud_sessions(
                     session_id text primary key, user_id text not null, revoked_at timestamptz
                 );
+                create table cloud_project_cost_overrides(org_id text,project_id text,field_key text,override_value text,default_value_at_edit text,reason text,raw_json jsonb,revision integer default 0,is_deleted integer default 0,created_at timestamptz,updated_at timestamptz,primary key(org_id,project_id,field_key));
+                create table cloud_custom_columns(org_id text,view_key text,column_key text,label text,value_type text,order_index integer,created_by text,revision integer default 0,is_deleted integer default 0,created_at timestamptz,updated_at timestamptz,primary key(org_id,view_key,column_key));
+                create table cloud_custom_cell_values(org_id text,view_key text,row_key text,column_key text,value text,project_id text,revision integer default 0,is_deleted integer default 0,created_at timestamptz,updated_at timestamptz,primary key(org_id,view_key,row_key,column_key));
+                create table cloud_project_budget_versions(org_id text,project_id text,version_id text,is_current boolean default false,raw_json jsonb,revision integer default 0,is_deleted boolean default false,created_at timestamptz,updated_at timestamptz,primary key(org_id,project_id,version_id));
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
                 insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
                 insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
@@ -136,6 +140,11 @@ def postgres_dsn():
             )
             conn.execute(
                 Path("business_api/sql/016_master_typed_write.sql").read_text(encoding="utf-8")
+            )
+            conn.execute(
+                Path("business_api/sql/017_budget_custom_typed_write.sql").read_text(
+                    encoding="utf-8"
+                )
             )
         yield dsn
     finally:
@@ -304,6 +313,67 @@ async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
 
 def test_postgres_master_mutations_are_typed_idempotent_and_fail_closed(postgres_dsn: str) -> None:
     asyncio.run(_assert_postgres_master_mutations(postgres_dsn))
+
+
+def test_postgres_budget_override_and_custom_payloads_are_typed(postgres_dsn: str) -> None:
+    asyncio.run(_assert_postgres_budget_custom(postgres_dsn))
+
+
+async def _assert_postgres_budget_custom(postgres_dsn: str) -> None:
+    repository = PostgresBusinessRepository(postgres_dsn)
+    admin = UserContext(user_id="admin-1", role="admin")
+    for index, (entity_type, entity_id, payload) in enumerate(
+        (
+            (
+                "project_cost_override",
+                "project-1:override_pending_cost",
+                {
+                    "project_id": "project-1",
+                    "field_key": "override_pending_cost",
+                    "new_value": "12",
+                },
+            ),
+            (
+                "custom_column",
+                "project_info:custom_note",
+                {"view_key": "project_info", "column_key": "custom_note", "label": "Note"},
+            ),
+            (
+                "custom_cell_value",
+                "project_info:project-1:custom_note",
+                {
+                    "view_key": "project_info",
+                    "row_key": "project-1",
+                    "column_key": "custom_note",
+                    "project_id": "project-1",
+                    "new_value": "hello",
+                },
+            ),
+            (
+                "project_budget_version",
+                "project-1",
+                {"project_id": "project-1", "version": {"version_id": "v1", "is_current": True}},
+            ),
+        )
+    ):
+        body = MutationDryRunRequest(
+            operation="upsert",
+            entity_type=entity_type,
+            entity_id=entity_id,
+            base_revision=0,
+            payload=payload,
+            client_mutation_id=f"g3b-{index}",
+            idempotency_key=f"g3b-{index}",
+        )
+        assert (
+            await repository.commit_mutation(
+                body,
+                user=admin,
+                impact=ImpactGraph().resolve("upsert", entity_type),
+                operation_id=f"op-{index}",
+                diagnostics_id=f"diag-{index}",
+            )
+        ).authoritative
 
 
 async def _assert_postgres_master_mutations(postgres_dsn: str) -> None:
