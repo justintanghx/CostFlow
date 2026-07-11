@@ -10,6 +10,7 @@ from business_api.file_imports import (
     BUSINESS_IMPORT_ENTITY_TYPES,
     SOURCE_IMPORT_TYPES,
     ParsedImportFile,
+    apply_business_file_import,
 )
 from business_api.models import ImpactRule, SourceImportRequest, UserContext
 from business_api.repository import InMemoryBusinessRepository
@@ -246,3 +247,48 @@ def test_import_manifest_covers_current_11_type_registry_without_policy_holes() 
         IMPORT_MANIFEST[item].entity_type == entity_type
         for item, entity_type in BUSINESS_IMPORT_ENTITY_TYPES.items()
     )
+
+
+@pytest.mark.parametrize("import_type,entity_type", sorted(BUSINESS_IMPORT_ENTITY_TYPES.items()))
+def test_business_import_apply_records_domain_write_intent(import_type: str, entity_type: str) -> None:
+    asyncio.run(_business_import_apply_records_domain_write_intent(import_type, entity_type))
+
+
+async def _business_import_apply_records_domain_write_intent(import_type: str, entity_type: str) -> None:
+    repository = InMemoryBusinessRepository()
+    parsed = ParsedImportFile(
+        import_type=import_type,
+        entity_type=entity_type,
+        source_detail="golden.xlsx",
+        rows=[{"source": import_type}],
+    )
+    impact = ImpactRule(
+        operation="import",
+        entity_type=entity_type,
+        direct_tables=[entity_type],
+        read_models=[],
+        compute_jobs=[],
+        cache_scopes=[],
+    )
+    first = await apply_business_file_import(
+        repository,
+        parsed,
+        user=UserContext(user_id="u1"),
+        impact=impact,
+        operation_id="op",
+        diagnostics_id="diag",
+    )
+    second = await apply_business_file_import(
+        repository,
+        parsed,
+        user=UserContext(user_id="u1"),
+        impact=impact,
+        operation_id="op2",
+        diagnostics_id="diag2",
+    )
+
+    key = f"file_import:{import_type}"
+    assert first["rows_imported"] == 1
+    assert second["revision"] == 2
+    assert repository.file_import_records[key] == [{"source": import_type}]
+    assert repository.file_import_audits[-1]["entity_key"] == key
