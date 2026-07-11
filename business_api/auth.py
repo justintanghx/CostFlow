@@ -21,6 +21,9 @@ class AuthBackend(Protocol):
     async def user_from_bearer(self, token: str) -> UserContext:
         """Return the authenticated user for an access token."""
 
+    async def change_password(self, token: str, new_password: str) -> None:
+        """Change the password associated with a valid bearer token."""
+
 
 def username_to_email(username: str, domain: str) -> str:
     value = (username or "").strip()
@@ -116,4 +119,30 @@ class SupabaseAuthBackend:
             role=str(app_metadata.get("role") or "editor"),
             display_name=str(metadata.get("display_name") or ""),
             project_ids=project_ids,
+            force_password_change=bool(metadata.get("force_password_change")),
         )
+
+    async def change_password(self, token: str, new_password: str) -> None:
+        clean_token = (token or "").strip()
+        if not clean_token:
+            raise AuthError("missing bearer token")
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._settings.request_timeout_seconds,
+                verify=self._settings.verify_tls,
+            ) as client:
+                response = await client.put(
+                    f"{self._settings.gotrue_url}/user",
+                    headers={
+                        "Authorization": f"Bearer {clean_token}",
+                        "apikey": self._settings.supabase_anon_key,
+                    },
+                    json={
+                        "password": new_password,
+                        "data": {"force_password_change": False},
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise AuthError(f"password change backend unreachable: {exc}") from exc
+        if response.status_code not in {200, 204}:
+            raise AuthError(f"password change rejected ({response.status_code})")

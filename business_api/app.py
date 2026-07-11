@@ -11,6 +11,11 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from .account_security import (
+    AccountSecurityStore,
+    InMemoryAccountSecurityStore,
+    PostgresAccountSecurityStore,
+)
 from .auth import AuthBackend, AuthError, SupabaseAuthBackend
 from .config import Settings
 from .file_imports import apply_business_file_import, parse_import_file
@@ -29,6 +34,7 @@ from .models import (
     MutationCommitResponse,
     MutationDryRunRequest,
     MutationDryRunResponse,
+    PasswordChangeRequest,
     QueueStatus,
     ReadModelEnvelope,
     ReportSnapshotCreateRequest,
@@ -61,7 +67,8 @@ from .repository import (
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 
-VERSION_EXEMPT_PATHS = {"/health", "/meta/version", "/docs", "/redoc", "/openapi.json"}
+VERSION_EXEMPT_PATHS = {"/health", "/ready", "/meta/version", "/docs", "/redoc", "/openapi.json"}
+FORCED_PASSWORD_CHANGE_PATHS = {"/auth/logout", "/auth/password"}
 VERSION_RE = re.compile(r"\d+")
 
 
@@ -88,12 +95,13 @@ def _ids(request: Request) -> tuple[str, str]:
     return operation_id, diagnostics_id
 
 
-def _client_ip(request: Request) -> str:
-    forwarded = (request.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
-    if forwarded:
-        return forwarded
+def _client_ip(request: Request, settings: Settings) -> str:
     client = request.client
-    return str(client.host) if client is not None else ""
+    client_host = str(client.host) if client is not None else ""
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
+    if forwarded and client_host in set(settings.trusted_proxy_ips):
+        return forwarded
+    return client_host
 
 
 def _require_project_access(project_ids: list[str], user: UserContext) -> None:
@@ -358,7 +366,7 @@ async def _record_auth_diagnostic(
                     "event_type": "login",
                     "outcome": outcome,
                     "username": str(username or "").strip(),
-                    "ip_address": _client_ip(request),
+                    "ip_address": _client_ip(request, request.app.state.settings),
                     "client_version": request.headers.get("x-costflow-client-version", ""),
                     "retry_after_seconds": retry_after_seconds,
                 },
@@ -446,6 +454,29 @@ def _validate_production_components(app: FastAPI) -> None:
         raise RuntimeError("production requires PostgresReadModelProvider")
     if not isinstance(app.state.session_checker, PostgresSessionChecker):
         raise RuntimeError("production requires PostgresSessionChecker")
+    if not isinstance(app.state.account_security, PostgresAccountSecurityStore):
+        raise RuntimeError("production requires PostgresAccountSecurityStore")
+
+
+def _default_account_security(settings: Settings) -> AccountSecurityStore:
+    if settings.business_db_dsn:
+        return PostgresAccountSecurityStore(
+            dsn=settings.business_db_dsn,
+            failure_limit=settings.login_failure_limit,
+            lockout_seconds=settings.login_lockout_seconds,
+            escalation_seconds=settings.login_lockout_escalation_seconds,
+            escalation_after_locks=settings.login_lockout_escalation_after_locks,
+            window_seconds=settings.login_failure_window_seconds,
+        )
+    return InMemoryAccountSecurityStore(
+        LoginLockoutStore(
+            failure_limit=settings.login_failure_limit,
+            lockout_seconds=settings.login_lockout_seconds,
+            escalation_seconds=settings.login_lockout_escalation_seconds,
+            escalation_after_locks=settings.login_lockout_escalation_after_locks,
+            window_seconds=settings.login_failure_window_seconds,
+        )
+    )
 
 
 async def _require_postgres_ready(dsn: str) -> None:
@@ -467,6 +498,9 @@ async def _require_postgres_ready(dsn: str) -> None:
                     ) as authoritative_result_ready,
                     to_regclass('business_revisions') is not null as revisions_ready,
                     to_regclass('cloud_sessions') is not null as sessions_ready,
+                    to_regclass('business_login_lockouts') is not null as lockouts_ready,
+                    to_regclass('business_user_security') is not null as user_security_ready,
+                    to_regclass('business_auth_audit') is not null as auth_audit_ready,
                     not has_table_privilege('anon', 'business_mutations', 'select') as anon_denied,
                     not has_table_privilege('authenticated', 'business_mutations', 'select') as authenticated_denied
                 """
@@ -524,6 +558,21 @@ async def _require_user(
             status_code=401,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+    security: AccountSecurityStore = request.app.state.account_security
+    forced = await security.requires_password_change(
+        user_id=user.user_id,
+        token_flag=user.force_password_change,
+    )
+    if forced:
+        user = user.model_copy(update={"force_password_change": True})
+        if request.url.path not in FORCED_PASSWORD_CHANGE_PATHS:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "password_change_required",
+                    "message": "change password before accessing business data",
+                },
+            )
     return user
 
 
@@ -535,6 +584,7 @@ def create_app(
     repository: BusinessRepository | None = None,
     read_model_provider: ReadModelProvider | None = None,
     session_checker: SessionChecker | None = None,
+    account_security: AccountSecurityStore | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     _validate_production_settings(settings)
@@ -552,16 +602,12 @@ def create_app(
     app.state.repository = repository or _default_repository(settings)
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(settings)
+    app.state.account_security = account_security or _default_account_security(settings)
     _validate_production_components(app)
     app.state.login_lockout = (
-        LoginLockoutStore(
-            failure_limit=settings.login_failure_limit,
-            lockout_seconds=settings.login_lockout_seconds,
-            escalation_seconds=settings.login_lockout_escalation_seconds,
-            escalation_after_locks=settings.login_lockout_escalation_after_locks,
-            window_seconds=settings.login_failure_window_seconds,
-        )
-        if settings.login_lockout_enabled
+        app.state.account_security.lockout
+        if isinstance(app.state.account_security, InMemoryAccountSecurityStore)
+        and settings.login_lockout_enabled
         else None
     )
 
@@ -687,9 +733,12 @@ def create_app(
     async def login(body: LoginRequest, request: Request) -> TokenResponse:
         backend: AuthBackend = request.app.state.auth_backend
         lockout: LoginLockoutStore | None = request.app.state.login_lockout
-        ip_address = _client_ip(request)
-        if lockout is not None:
-            decision = lockout.check(username=body.username, ip_address=ip_address)
+        ip_address = _client_ip(request, settings)
+        security: AccountSecurityStore = request.app.state.account_security
+        if isinstance(security, InMemoryAccountSecurityStore) and security.lockout is not lockout:
+            security = InMemoryAccountSecurityStore(lockout) if lockout is not None else security
+        if settings.login_lockout_enabled:
+            decision = await security.check_lock(username=body.username, ip_address=ip_address)
             if decision.locked:
                 await _record_auth_diagnostic(
                     request,
@@ -710,8 +759,10 @@ def create_app(
         try:
             token = await backend.sign_in(body.username, body.password)
         except AuthError as exc:
-            if lockout is not None:
-                decision = lockout.record_failure(username=body.username, ip_address=ip_address)
+            if settings.login_lockout_enabled:
+                decision = await security.record_failure(
+                    username=body.username, ip_address=ip_address
+                )
                 if decision.locked:
                     await _record_auth_diagnostic(
                         request,
@@ -740,8 +791,8 @@ def create_app(
                 status_code=401,
                 detail={"code": "login_rejected", "message": "username or password is incorrect"},
             ) from exc
-        if lockout is not None:
-            lockout.record_success(username=body.username, ip_address=ip_address)
+        if settings.login_lockout_enabled:
+            await security.record_success(username=body.username, ip_address=ip_address)
         await _record_auth_diagnostic(
             request,
             username=body.username,
@@ -754,6 +805,37 @@ def create_app(
     @app.get("/auth/me", response_model=UserContext)
     async def me(user: UserContext = Depends(_require_user)) -> UserContext:
         return user
+
+    @app.post("/auth/password")
+    async def change_password(
+        body: PasswordChangeRequest,
+        request: Request,
+        authorization: str = Header(default=""),
+        actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
+        user: UserContext = Depends(_require_user),
+    ) -> dict[str, bool]:
+        token = (
+            authorization.split(" ", 1)[1].strip()
+            if authorization.lower().startswith("bearer ")
+            else ""
+        )
+        backend: AuthBackend = request.app.state.auth_backend
+        try:
+            await backend.change_password(token, body.new_password)
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "password_change_rejected", "message": str(exc)},
+            ) from exc
+        operation_id, diagnostics_id = _ids(request)
+        security: AccountSecurityStore = request.app.state.account_security
+        await security.complete_password_change(
+            user_id=user.user_id,
+            current_session_id=actor_session_id,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+        )
+        return {"ok": True}
 
     @app.post("/auth/logout")
     async def logout(
