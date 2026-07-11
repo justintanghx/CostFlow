@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 from ..cost_logic import compute_area_metric
-from ..db import AuditLogDAO, Database, FlowTransactionDAO, SyncQueueDAO
+from ..db import AuditLogDAO, Database, SyncQueueDAO
 from ..dynamic_cost import effective_in_dynamic, include_in_dynamic_overrides
 from ..master_data_sync import LOCAL_ORG_ID, FlowRecognitionService
 from ..schema import record_id_for_key, split_multi_token
@@ -242,9 +242,16 @@ class ProjectInfoPresenter:
 class CostSummaryPresenter:
     """Read-only project cost summary presenter for Phase 4."""
 
-    def __init__(self, db: Database, *, org_id: str = LOCAL_ORG_ID):
+    def __init__(
+        self,
+        db: Database,
+        *,
+        org_id: str = LOCAL_ORG_ID,
+        flow_projection_rows: Iterable[Mapping[str, Any]] = (),
+    ):
         self.db = db
         self.org_id = org_id
+        self.flow_projection_rows = tuple(dict(row) for row in flow_projection_rows)
 
     def build_view(
         self,
@@ -332,12 +339,13 @@ class CostSummaryPresenter:
         contract_row_ids = _legacy_contract_row_ids(self.db)
         scoped_record_ids = None
         if filters.project_ids:
-            scoped_record_ids = _record_ids_for_projects(self.db, filters.project_ids)
+            scoped_record_ids = _record_ids_for_projects(self.flow_projection_rows, filters.project_ids)
         assignments = _leaf_split_assignments(
             self.db,
             self.org_id,
             project_ids,
             record_ids=scoped_record_ids,
+            flow_rows=self.flow_projection_rows,
         )
         # owner 2026-06-07: 成本汇总只统计「是否计入动态=是」的取数叶子(按流程类型+状态算默认,
         # 用户可逐行覆盖)。仅在此处(成本汇总)过滤, 不影响共用的 _leaf_split_assignments(科目/合约等)。
@@ -345,7 +353,7 @@ class CostSummaryPresenter:
         dyn_overrides = include_in_dynamic_overrides(self.db)
         flow_by_record_key = {
             str(flow.get("record_key") or ""): flow
-            for flow in _flow_rows_by_record_id(self.db).values()
+            for flow in _flow_rows_by_record_id(self.flow_projection_rows).values()
         }
         assignments_by_project: dict[str, list[LeafSplitAssignment]] = {}
         unconfirmed: dict[str, list[LeafSplitAssignment]] = {}
@@ -370,7 +378,11 @@ class CostSummaryPresenter:
         # 逐项目 Σ二级 待发生/超支/结余(与科目视角同口径), 取代旧项目总额 max(0,预算−已发生)。
         incurred_by_code: dict = {}
         commitment_incurred = _commitment_incurred_by_project(
-            self.db, self.org_id, assignments_by_project, per_code_out=incurred_by_code
+            self.db,
+            self.org_id,
+            assignments_by_project,
+            flow_rows=self.flow_projection_rows,
+            per_code_out=incurred_by_code,
         )
         try:
             from costflow.cost_code import load_cost_codes_from_db
@@ -1729,20 +1741,14 @@ def _cost_summary_cache_key(
     )
 
 
-def _record_ids_for_projects(db: Database, project_ids: frozenset[str]) -> set[int]:
-    if not project_ids:
-        return set()
-    placeholders = ",".join("?" for _ in project_ids)
-    rows = db.fetchall(
-        f"""
-        SELECT DISTINCT record_key FROM flow_transactions
-        WHERE recognized_project_id IN ({placeholders}) AND record_key IS NOT NULL
-        """,
-        list(sorted(project_ids)),
-    )
+def _record_ids_for_projects(
+    flow_rows: Iterable[Mapping[str, Any]], project_ids: frozenset[str]
+) -> set[int]:
     out: set[int] = set()
-    for row in rows:
-        rid = record_id_for_key(str(row["record_key"] or ""))
+    for row in flow_rows:
+        if str(row.get("recognized_project_id") or row.get("project_id") or "") not in project_ids:
+            continue
+        rid = record_id_for_key(str(row.get("record_key") or row.get("row_key") or ""))
         if rid > 0:
             out.add(rid)
     return out
@@ -1754,6 +1760,7 @@ def _leaf_split_assignments(
     project_ids: set[str],
     *,
     record_ids: set[int] | None = None,
+    flow_rows: Iterable[Mapping[str, Any]] = (),
 ) -> list[LeafSplitAssignment]:
     if record_ids:
         placeholders = ",".join("?" for _ in record_ids)
@@ -1773,7 +1780,7 @@ def _leaf_split_assignments(
             "ORDER BY record_id ASC, sort_order ASC"
         )
     parent_ids = {str(row["parent_row_id"]) for row in split_rows if row["parent_row_id"]}
-    flow_by_record_id = _flow_rows_by_record_id(db)
+    flow_by_record_id = _flow_rows_by_record_id(flow_rows)
     mappings = _project_mappings(db, org_id)
     projects_by_name = _projects_by_name(db, org_id)
     out: list[LeafSplitAssignment] = []
@@ -1784,7 +1791,7 @@ def _leaf_split_assignments(
         flow = flow_by_record_id.get(int(row["record_id"] or 0), {})
         assignment = _assign_leaf_split(row, flow, mappings, project_ids, projects_by_name)
         out.append(assignment)
-    out.extend(_flow_unconfirmed_without_split_rows(db, split_rows, project_ids))
+    out.extend(_flow_unconfirmed_without_split_rows(flow_rows, split_rows, project_ids))
     return out
 
 
@@ -1806,6 +1813,7 @@ def _commitment_incurred_by_project(
     org_id: str,
     assignments_by_project: Mapping[str, list[LeafSplitAssignment]],
     *,
+    flow_rows: Iterable[Mapping[str, Any]] = (),
     per_code_out: "dict | None" = None,
 ) -> dict[str, float]:
     """承诺口径「已发生」(每项目) —— P1 财务单一口径(#5/#7)。
@@ -1845,13 +1853,10 @@ def _commitment_incurred_by_project(
     name_by_rowid = {str(r["row_id"]): str(r["recognized_project_name"] or "") for r in rows}
     parent_ids = {str(r["parent_row_id"]) for r in rows if r["parent_row_id"]}
     flow_vd: dict[str, tuple[str, str]] = {}
-    for f in db.fetchall(
-        "SELECT record_key, payee, recognized_vendor_name, desc_details, desc_reason "
-        "FROM flow_transactions"
-    ):
-        vendor = str(f["recognized_vendor_name"] or "") or str(f["payee"] or "")
-        detail = " ".join(str(f[k] or "") for k in ("desc_details", "desc_reason"))
-        flow_vd[str(f["record_key"] or "")] = (vendor, detail)
+    for f in flow_rows:
+        vendor = str(f.get("vendor_name") or f.get("raw_payee") or "")
+        detail = " ".join(str(f.get(k) or "") for k in ("desc_details", "desc_reason"))
+        flow_vd[str(f.get("record_key") or f.get("row_key") or "")] = (vendor, detail)
     leaves: list[LeafKey] = []
     for r in rows:
         rid = str(r["row_id"])
@@ -2285,10 +2290,12 @@ def _unconfirmed_assignment(
     )
 
 
-def _flow_rows_by_record_id(db: Database) -> dict[int, Mapping[str, Any]]:
+def _flow_rows_by_record_id(
+    flow_rows: Iterable[Mapping[str, Any]],
+) -> dict[int, Mapping[str, Any]]:
     out: dict[int, Mapping[str, Any]] = {}
-    for row in FlowTransactionDAO(db).all_rows():
-        rid = record_id_for_key(str(row.get("record_key") or ""))
+    for row in flow_rows:
+        rid = record_id_for_key(str(row.get("record_key") or row.get("row_key") or ""))
         if rid and rid not in out:
             out[rid] = row
     return out
@@ -2322,12 +2329,14 @@ def _projects_by_name(db: Database, org_id: str) -> dict[str, str]:
 
 
 def _flow_unconfirmed_without_split_rows(
-    db: Database, split_rows: Iterable[Mapping[str, Any]], project_ids: set[str]
+    flow_rows: Iterable[Mapping[str, Any]],
+    split_rows: Iterable[Mapping[str, Any]],
+    project_ids: set[str],
 ) -> list[LeafSplitAssignment]:
     record_ids_with_splits = {int(row["record_id"] or 0) for row in split_rows}
     out = []
-    for row in FlowTransactionDAO(db).all_rows():
-        record_id = record_id_for_key(str(row.get("record_key") or ""))
+    for row in flow_rows:
+        record_id = record_id_for_key(str(row.get("record_key") or row.get("row_key") or ""))
         if record_id in record_ids_with_splits:
             continue
         state = str(row.get("recognized_project_state") or "")
@@ -2375,18 +2384,6 @@ def _source_tokens_from_flow(row: Mapping[str, Any]) -> list[str]:
                 tokens.append(cleaned)
     return list(dict.fromkeys(tokens))
 
-
-def _token_flow_stats(db: Database, token: str) -> tuple[int, float]:
-    affected_records = {
-        row["record_key"]
-        for row in FlowTransactionDAO(db).all_rows()
-        if token and token in _source_tokens_from_flow(row)
-    }
-    total = 0.0
-    for assignment in _leaf_split_assignments(db, LOCAL_ORG_ID, set()):
-        if assignment.source_token == token:
-            total += assignment.amount
-    return len(affected_records), round(total, 2)
 
 
 def _project_info_lineage(values: Mapping[str, Any]) -> dict[str, FormulaLineage]:
