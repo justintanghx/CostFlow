@@ -6,10 +6,18 @@ from io import BytesIO
 import pytest
 from openpyxl import Workbook
 
+from business_api.file_imports import (
+    BUSINESS_IMPORT_ENTITY_TYPES,
+    SOURCE_IMPORT_TYPES,
+    ParsedImportFile,
+)
 from business_api.models import ImpactRule, SourceImportRequest, UserContext
 from business_api.repository import InMemoryBusinessRepository
 from business_api.secure_file_imports import (
+    IMPORT_MANIFEST,
+    POLICY_REQUIRED_IMPORT_TYPES,
     ImportAuthorizationError,
+    ImportConflictError,
     ImportRequest,
     SecureImportService,
 )
@@ -39,6 +47,17 @@ def _request(*, key: str = "import-1", revision: int = 0) -> ImportRequest:
     return ImportRequest(
         import_type="source_speed_lark",
         filename="speed.xlsx",
+        org_id="org-1",
+        actor_session_id="session-1",
+        idempotency_key=key,
+        base_revision=revision,
+    )
+
+
+def _request_for(import_type: str, *, key: str = "import-1", revision: int = 0) -> ImportRequest:
+    return ImportRequest(
+        import_type=import_type,
+        filename="fixture.xlsx",
         org_id="org-1",
         actor_session_id="session-1",
         idempotency_key=key,
@@ -135,3 +154,95 @@ async def _rejects_oversize_and_parser_failure_without_success() -> None:
     run = next(iter(service._runs.runs.values()))
     assert run.status == "failed"
     assert run.result is None
+
+
+@pytest.mark.parametrize("import_type", sorted(IMPORT_MANIFEST))
+def test_all_import_types_normal_and_duplicate(monkeypatch, import_type: str) -> None:
+    asyncio.run(_all_import_types_normal_and_duplicate(monkeypatch, import_type))
+
+
+async def _all_import_types_normal_and_duplicate(monkeypatch, import_type: str) -> None:
+    spec = IMPORT_MANIFEST[import_type]
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.parse_import_path",
+        lambda **_: ParsedImportFile(import_type=import_type, entity_type=spec.entity_type, rows=[{"id": "1"}]),
+    )
+    service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
+    user = UserContext(user_id="u1", role="editor")
+    applied: list[str] = []
+
+    async def apply(parsed, run):
+        applied.append(run.run_id)
+        return {"run_id": run.run_id, "entity_type": parsed.entity_type}
+
+    request = _request_for(import_type)
+    first = await service.process_bytes(user=user, request=request, data=b"normal", apply=apply)
+    duplicate = await service.process_bytes(user=user, request=request, data=b"normal", apply=apply)
+
+    assert first == duplicate
+    assert applied == [first["run_id"]]
+
+
+@pytest.mark.parametrize("import_type", sorted(IMPORT_MANIFEST))
+def test_all_import_types_deny_and_stale_before_read(monkeypatch, import_type: str) -> None:
+    asyncio.run(_all_import_types_deny_and_stale_before_read(monkeypatch, import_type))
+
+
+async def _all_import_types_deny_and_stale_before_read(monkeypatch, import_type: str) -> None:
+    service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
+    with pytest.raises(ImportAuthorizationError):
+        await service.process(
+            user=UserContext(user_id="u1", role="guest"),
+            request=_request_for(import_type),
+            stream=_UnreadableStream(),
+            apply=_apply,
+        )
+
+    async def current_revision(_request):
+        return 1
+
+    stale = SecureImportService(
+        repository=InMemoryBusinessRepository(), org_id="org-1", current_revision=current_revision
+    )
+    with pytest.raises(ImportConflictError):
+        await stale.process(
+            user=UserContext(user_id="u1", role="editor"),
+            request=_request_for(import_type, key="stale", revision=0),
+            stream=_UnreadableStream(),
+            apply=_apply,
+        )
+
+
+@pytest.mark.parametrize("import_type", sorted(IMPORT_MANIFEST))
+@pytest.mark.parametrize("failure", [ValueError("corrupt file"), RuntimeError("parser failed")])
+def test_all_import_types_corrupt_or_parser_failure_leave_no_success(monkeypatch, import_type: str, failure: Exception) -> None:
+    asyncio.run(_all_import_types_corrupt_or_parser_failure_leave_no_success(monkeypatch, import_type, failure))
+
+
+async def _all_import_types_corrupt_or_parser_failure_leave_no_success(monkeypatch, import_type: str, failure: Exception) -> None:
+    def fail(**_kwargs):
+        raise failure
+
+    monkeypatch.setattr("business_api.secure_file_imports.parse_import_path", fail)
+    service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
+    with pytest.raises(type(failure)):
+        await service.process_bytes(
+            user=UserContext(user_id="u1", role="editor"),
+            request=_request_for(import_type, key=f"failed-{type(failure).__name__}"),
+            data=b"broken",
+            apply=_apply,
+        )
+    run = next(iter(service._runs.runs.values()))
+    assert run.status == "failed"
+    assert run.result is None
+
+
+def test_import_manifest_covers_current_11_type_registry_without_policy_holes() -> None:
+    assert len(IMPORT_MANIFEST) == 11
+    assert not POLICY_REQUIRED_IMPORT_TYPES
+    assert set(IMPORT_MANIFEST) == set(SOURCE_IMPORT_TYPES) | set(BUSINESS_IMPORT_ENTITY_TYPES)
+    assert all(IMPORT_MANIFEST[item].entity_type == "source_rows" for item in SOURCE_IMPORT_TYPES)
+    assert all(
+        IMPORT_MANIFEST[item].entity_type == entity_type
+        for item, entity_type in BUSINESS_IMPORT_ENTITY_TYPES.items()
+    )

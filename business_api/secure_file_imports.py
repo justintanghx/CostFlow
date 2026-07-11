@@ -12,7 +12,14 @@ from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any, BinaryIO
 
-from .file_imports import MAX_IMPORT_FILE_BYTES, PARSER_VERSION, ParsedImportFile, parse_import_path
+from .file_imports import (
+    BUSINESS_IMPORT_ENTITY_TYPES,
+    MAX_IMPORT_FILE_BYTES,
+    PARSER_VERSION,
+    SOURCE_IMPORT_TYPES,
+    ParsedImportFile,
+    parse_import_path,
+)
 from .models import UserContext
 from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission
 
@@ -26,6 +33,33 @@ IMPORT_ACTIONS = {
     "vendor_master": "import_vendor_master",
     "worker_roster": "import_worker_roster",
 }
+
+
+@dataclass(frozen=True)
+class ImportSpec:
+    import_type: str
+    entity_type: str
+    permission_action: str
+    policy_required: bool = False
+
+
+IMPORT_MANIFEST = {
+    **{
+        import_type: ImportSpec(import_type, "source_rows", ACTION_IMPORT_SOURCE_DATA)
+        for import_type in SOURCE_IMPORT_TYPES
+    },
+    **{
+        import_type: ImportSpec(
+            import_type,
+            entity_type,
+            IMPORT_ACTIONS[import_type],
+        )
+        for import_type, entity_type in BUSINESS_IMPORT_ENTITY_TYPES.items()
+    },
+}
+POLICY_REQUIRED_IMPORT_TYPES = tuple(
+    import_type for import_type, spec in IMPORT_MANIFEST.items() if spec.policy_required
+)
 
 
 class ImportAuthorizationError(PermissionError):
@@ -111,14 +145,14 @@ class SecureImportService:
             raise ImportAuthorizationError("actor and actor_session_id are required before upload")
         if not self._org_id or request.org_id != self._org_id:
             raise ImportAuthorizationError("import org is not authorized")
-        if not request.import_type or not request.idempotency_key:
+        spec = IMPORT_MANIFEST.get(request.import_type)
+        if spec is None or not request.idempotency_key:
             raise ImportAuthorizationError("import_type and idempotency_key are required before upload")
         if request.project_ids and user.role not in {"admin", "super_admin"}:
             if not set(request.project_ids).issubset(set(user.project_ids)):
                 raise ImportAuthorizationError("import project scope is not authorized")
-        action = IMPORT_ACTIONS.get(request.import_type, ACTION_IMPORT_SOURCE_DATA)
         decision = await check_business_permission(
-            self._repository, user, action=action, project_ids=list(request.project_ids)
+            self._repository, user, action=spec.permission_action, project_ids=list(request.project_ids)
         )
         if not decision.allowed:
             raise ImportAuthorizationError(decision.reason)
