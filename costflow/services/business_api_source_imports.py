@@ -7,8 +7,18 @@ import uuid
 from typing import Any
 
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
+from costflow.master_data_sync import LOCAL_ORG_ID
 
-from .business_api_client import BusinessApiUnavailable, build_business_api_client_from_cloud
+from .business_api_client import (
+    BusinessApiError,
+    BusinessApiUnavailable,
+    build_business_api_client_from_cloud,
+)
+from .raw_file_import_client import (
+    RawFileImportWorker,
+    RawImportRequest,
+    build_raw_file_import_client_from_cloud,
+)
 
 SOURCE_FILE_IMPORT_TYPES = {
     SOURCE_SPEED_LARK: "source_speed_lark",
@@ -26,6 +36,42 @@ BUSINESS_FILE_IMPORT_TYPES = {
     "vendor_master",
     "worker_roster",
 }
+
+
+class BusinessApiImportConfirmationRequired(BusinessApiError):
+    """Raised when a legacy immediate-import caller receives a server preview."""
+
+
+def _require_terminal_import_success(response: dict[str, Any]) -> dict[str, Any]:
+    status = str(response.get("status") or "").strip().casefold()
+    if status == "succeeded" and not response.get("preview_token"):
+        return response
+    raise BusinessApiImportConfirmationRequired(
+        "explicit preview confirmation required; the legacy immediate import path "
+        "did not receive a terminal succeeded response"
+    )
+
+
+class BusinessApiSourceImportLifecycle:
+    """Preview-first source import with post-confirm-only cache invalidation."""
+
+    def __init__(self, worker: RawFileImportWorker, *, invalidate_caches) -> None:
+        self._worker = worker
+        self._invalidate_caches = invalidate_caches
+
+    def preview(self, *, progress=None) -> dict[str, Any]:
+        return self._worker.preview(progress=progress)
+
+    def confirm(self) -> dict[str, Any]:
+        response = self._worker.confirm()
+        self._invalidate_caches()
+        return response
+
+    def cancel_preview(self) -> dict[str, Any]:
+        return self._worker.cancel_preview()
+
+    def cancel(self) -> None:
+        self._worker.cancel()
 
 
 class BusinessApiFlowSourceImportAdapter:
@@ -55,8 +101,61 @@ class BusinessApiFlowSourceImportAdapter:
             source_detail=str(source_detail or os.path.basename(file_path)).strip(),
             client_import_id=f"{import_type}-{uuid.uuid4().hex}",
         )
+        response = _require_terminal_import_success(response)
         self._invalidate_caches()
         return response
+
+    def begin_import(
+        self,
+        *,
+        source_key: str,
+        file_path: str,
+        source_detail: str = "",
+    ) -> BusinessApiSourceImportLifecycle:
+        """Create an explicit preview/confirm/cancel lifecycle for one source file."""
+        clean_source_key = str(source_key or "").strip()
+        import_type = SOURCE_FILE_IMPORT_TYPES.get(clean_source_key)
+        if not import_type:
+            raise ValueError(f"unsupported source file import: {clean_source_key}")
+        if self._cloud is None:
+            raise BusinessApiUnavailable(
+                "business api is unavailable; this file import requires online cloud authority"
+            )
+        actor_session_id = str(self._cloud.session_id() or "").strip()
+        if not actor_session_id:
+            raise BusinessApiUnavailable("business api import requires an active cloud session")
+        from costflow import __version__
+
+        request = RawImportRequest(
+            import_type=import_type,
+            file_path=str(file_path),
+            org_id=LOCAL_ORG_ID,
+            actor_session_id=actor_session_id,
+            idempotency_key=f"{import_type}-{uuid.uuid4().hex}",
+            base_revision=self._source_base_revision(),
+            client_version=str(__version__),
+        )
+        raw_worker = RawFileImportWorker(
+            build_raw_file_import_client_from_cloud(self._db, self._cloud),
+            request,
+        )
+        return BusinessApiSourceImportLifecycle(
+            raw_worker,
+            invalidate_caches=self._invalidate_caches,
+        )
+
+    def _source_base_revision(self) -> int:
+        try:
+            from .business_api_read_models import (
+                read_model_cache_for_desktop,
+                source_transactions_cache_key_for_desktop,
+            )
+
+            key = source_transactions_cache_key_for_desktop(self._cloud)
+            entry = read_model_cache_for_desktop(self._db).get(key)
+            return max(0, int(entry.revision)) if entry is not None else 0
+        except (AttributeError, TypeError, ValueError):
+            return 0
 
     def _invalidate_caches(self) -> None:
         try:
@@ -65,6 +164,12 @@ class BusinessApiFlowSourceImportAdapter:
             invalidate_all_read_model_caches(self._db)
         except Exception as exc:
             print(f"business api source-import cache invalidate warning: {exc}")
+        try:
+            from .split_cache import invalidate_source_split_cache
+
+            invalidate_source_split_cache(self._db)
+        except Exception as exc:
+            print(f"business api source-import split-cache invalidate warning: {exc}")
 
 
 class BusinessApiFileImportAdapter:
@@ -93,6 +198,7 @@ class BusinessApiFileImportAdapter:
             source_detail=str(source_detail or os.path.basename(file_path)).strip(),
             client_import_id=f"{clean_import_type}-{uuid.uuid4().hex}",
         )
+        response = _require_terminal_import_success(response)
         self._invalidate_caches()
         return response
 
