@@ -1343,11 +1343,13 @@ def create_app(
 
     @app.get("/read-models/flow-projection", response_model=ReadModelEnvelope)
     async def read_flow_projection(
+        response: Response,
         user: UserContext = Depends(_require_user),
         project_ids: list[str] = Query(default_factory=list),
         limit: int = Query(default=200, ge=1, le=500),
         cursor: str = Query(default=""),
-    ) -> ReadModelEnvelope:
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
         requested = tuple(
             sorted(
                 {
@@ -1382,11 +1384,12 @@ def create_app(
                 limit=limit,
                 cursor=cursor,
             )
-            return build_read_model_envelope(
-                "flow_projection",
+            return _a8_read_model_response(
+                response=response,
+                read_model="flow_projection",
                 scope=scope,
                 payload=payload,
-                generated_at=str(payload.get("generated_at") or ""),
+                if_none_match=if_none_match,
             )
         except InvalidReadModelCursor as exc:
             raise HTTPException(

@@ -46,6 +46,11 @@ class _ProjectionRunner:
                 "split_amount": 10,
                 "source_batch_id": "batch-7",
                 "output_revision": 7,
+                "raw_payee": "Vendor A",
+                "vendor_id": "vendor-1",
+                "vendor_name": "Vendor One",
+                "desc_reason": "Foundation",
+                "desc_details": "Concrete pour",
             },
             {
                 "recognized_project_id": "project-1",
@@ -218,6 +223,25 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     assert first_body["generated_at"] == "2026-07-11T10:00:00+00:00"
     assert first_body["snapshot_version"] == replay.json()["snapshot_version"]
     assert first_body["payload"]["canonical_hash"] == replay.json()["payload"]["canonical_hash"]
+    assert first.headers["etag"] == f'"{first_body["payload"]["canonical_hash"]}"'
+    assert first.headers["x-projection-revision"] == "7"
+    assert (
+        client.get(
+            "/read-models/flow-projection",
+            params={"project_ids": "project-1", "limit": 2},
+            headers=_headers("user-1") | {"If-None-Match": first.headers["etag"]},
+        ).status_code
+        == 304
+    )
+    assert first_body["payload"]["details"][0]["vendor_name"] == "Vendor One"
+    assert first_body["payload"]["details"][0]["desc_reason"] == "Foundation"
+    runner.details[0]["desc_details"] = "Revised concrete pour"
+    changed = client.get(
+        "/read-models/flow-projection",
+        params={"project_ids": "project-1", "limit": 2},
+        headers=_headers("user-1"),
+    )
+    assert changed.headers["etag"] != first.headers["etag"]
     assert reordered_scope.json()["snapshot_version"] == canonical_scope.json()["snapshot_version"]
     assert [row["record_key"] for row in second.json()["payload"]["details"]] == ["r-3"]
     cross_scope = client.get(

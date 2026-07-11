@@ -518,11 +518,20 @@ class PostgresReadModelProvider:
         next_cursor = ""
         if clean_project_ids:
             detail_query = """
-                select recognized_project_id, source_key, record_key,
-                       recognized_cost_code, split_amount, source_batch_id,
-                       output_revision
-                from business_flow_projection_rows
-                where org_id=%s and recognized_project_id=any(%s)
+                select flow.recognized_project_id, flow.source_key, flow.record_key,
+                       flow.recognized_cost_code, flow.split_amount, flow.source_batch_id,
+                       flow.output_revision, coalesce(source.payee, '') as raw_payee,
+                       coalesce(vendor.recognized_vendor_id, '') as vendor_id,
+                       coalesce(vendor.recognized_vendor_name, '') as vendor_name,
+                       coalesce(source.desc_reason, '') as desc_reason,
+                       coalesce(source.desc_details, '') as desc_details
+                from business_flow_projection_rows flow
+                join source_transactions source
+                  on source.source_key=flow.source_key and source.record_key=flow.record_key
+                left join business_vendor_resolution_rows vendor
+                  on vendor.org_id=flow.org_id and vendor.source_key=flow.source_key
+                 and vendor.record_key=flow.record_key
+                where flow.org_id=%s and flow.recognized_project_id=any(%s)
             """
             params: tuple[Any, ...]
             if cursor_key is not None:
@@ -573,6 +582,7 @@ class PostgresReadModelProvider:
         payload = {
             "schema_version": "flow_projection.v1",
             "output_revision": output_revision,
+            "projection_revision": output_revision,
             "generated_at": generated_at,
             "project_ids": list(clean_project_ids),
             "details": details,
@@ -1131,6 +1141,11 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "split_amount": _to_float(row.get("split_amount")),
         "source_batch_id": _text(row.get("source_batch_id")),
         "output_revision": _int(row.get("output_revision")),
+        "raw_payee": _text(row.get("raw_payee")),
+        "vendor_id": _text(row.get("vendor_id")),
+        "vendor_name": _text(row.get("vendor_name")),
+        "desc_reason": _text(row.get("desc_reason")),
+        "desc_details": _text(row.get("desc_details")),
     }
 
 
