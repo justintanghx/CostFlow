@@ -346,6 +346,34 @@ def test_business_api_client_supports_cursor_and_conditional_gzip_read_models() 
     assert seen[2][2]["If-None-Match"] == "etag-1"
 
 
+def test_business_api_client_reads_scoped_flow_projection_keyset_page() -> None:
+    seen = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.append((method, url, dict(headers), body))
+        return 200, json.dumps({"payload": {"details": []}}), {"ETag": "flow-etag"}
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    result = client.read_flow_projection_page(
+        project_ids=("P-2", "P-1"),
+        limit=250,
+        cursor="opaque-cursor",
+        etag='"previous"',
+    )
+
+    assert seen[0][0] == "GET"
+    assert seen[0][1].endswith(
+        "/read-models/flow-projection?project_ids=P-2&project_ids=P-1&limit=250&cursor=opaque-cursor"
+    )
+    assert seen[0][2]["If-None-Match"] == '"previous"'
+    assert result.etag == "flow-etag"
+
+
 def test_business_api_client_decodes_gzip_response_payload() -> None:
     compressed = gzip.compress(b'{"payload":{"rows":[]}}')
 

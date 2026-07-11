@@ -176,6 +176,26 @@ class BusinessApiClient:
             params.append(("cursor", str(cursor)))
         return self._request("GET", "/read-models/source-transactions", params=params)
 
+    def read_flow_projection_page(
+        self,
+        *,
+        project_ids: tuple[str, ...] = (),
+        limit: int = 200,
+        cursor: str = "",
+        etag: str = "",
+    ) -> ConditionalReadResult:
+        """Read one authorized keyset page of the durable flow projection."""
+        params: list[tuple[str, str]] = []
+        params.extend(("project_ids", value) for value in project_ids if value)
+        params.append(("limit", str(max(1, min(int(limit or 200), 500)))))
+        if cursor:
+            params.append(("cursor", str(cursor)))
+        return self.read_model_conditional(
+            "/read-models/flow-projection",
+            params=params,
+            etag=etag,
+        )
+
     def read_model_conditional(
         self,
         path: str,

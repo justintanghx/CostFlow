@@ -141,6 +141,7 @@ def test_runtime_authority_audit_reports_api_granularity(tmp_path):
     _write(
         tmp_path / "business_api" / "app.py",
         '@app.get("/read-models/cost-summary")\ndef read_cost_summary(): pass\n'
+        '@app.get("/read-models/flow-projection")\ndef read_flow_projection(): pass\n'
         '@app.post("/mutations")\ndef commit_mutation(): pass\n'
         '@app.post("/imports/files")\ndef import_file(): pass\n'
         '@app.post("/diagnostics/client-errors")\ndef diagnostics(): pass\n',
@@ -151,7 +152,8 @@ def test_runtime_authority_audit_reports_api_granularity(tmp_path):
     )
     _write(
         tmp_path / "costflow" / "services" / "business_api_client.py",
-        'return self._request("GET", "/read-models/cost-summary")\n',
+        'return self._request("GET", "/read-models/cost-summary")\n'
+        'return self._request("GET", "/read-models/flow-projection")\n',
     )
 
     report = build_runtime_authority_report(tmp_path)
@@ -161,5 +163,6 @@ def test_runtime_authority_audit_reports_api_granularity(tmp_path):
     assert route_by_path["/mutations"].granularity.startswith("operation/entity-scoped")
     assert "not whole database upload" in route_by_path["/imports/files"].granularity
     assert "not field-level deltas" in route_by_path["/read-models/cost-summary"].granularity
+    assert "keyset paging" in route_by_path["/read-models/flow-projection"].granularity
     assert "not whole-database uploads" in report.granularity_summary["desktop_to_cloud_writes"]
-    assert "not field-level deltas" in report.granularity_summary["cloud_to_desktop_reads"]
+    assert "keyset paging" in report.granularity_summary["cloud_to_desktop_reads"]

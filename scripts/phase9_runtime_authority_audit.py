@@ -232,6 +232,8 @@ def _business_api_routes(root: Path) -> tuple[ApiRoute, ...]:
 
 def _route_granularity(method: str, path: str) -> str:
     if path.startswith("/read-models/"):
+        if "flow-projection" in path:
+            return "authorized project-scoped durable projection with keyset paging"
         if "cost-summary" in path:
             return "scoped snapshot read model; not field-level deltas"
         return "whole read-model snapshot; not field-level deltas"
@@ -321,8 +323,9 @@ def build_runtime_authority_report(root: Path = ROOT) -> RuntimeAuthorityReport:
                 "They are not whole-database uploads."
             ),
             "cloud_to_desktop_reads": (
-                "Current business_api read models return model/scope snapshots. They are "
-                "not field-level deltas; cost-summary can be scoped by filters."
+                "Current business_api read models return model/scope snapshots. Flow projection "
+                "is authorized-project scoped with keyset paging; other models are not field-level "
+                "deltas and cost-summary can be scoped by filters."
             ),
             "legacy_sync": (
                 "Legacy local source sync files are retired. General legacy sync code still "
