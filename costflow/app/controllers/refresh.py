@@ -428,24 +428,29 @@ class RefreshMixin:
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return set()
-        try:
-            from costflow.services.business_api_read_models import business_api_read_models_enabled
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
-            if business_api_read_models_enabled(db):
-                return {
-                    str(getattr(record, "record_key", "") or "")
-                    for record in getattr(self, "_costflow_records", [])
-                    if str(getattr(record, "record_key", "") or "").strip()
-                }
-        except Exception:
-            pass
-        try:
-            return {
-                str(r["record_key"])
-                for r in db.fetchall("SELECT record_key FROM flow_transactions")
-            }
-        except Exception:
+        if local_flow_recovery_explicitly_enabled(db):
+            from costflow.recovery.legacy_flow_runtime import all_flow_keys
+
+            try:
+                return all_flow_keys(self)
+            except Exception:
+                return set()
+
+        source_state = str(getattr(self, "_business_api_source_runtime_state", ""))
+        if source_state in {"unavailable", "api_unavailable"}:
+            self._business_api_source_read_only = True
+            if hasattr(self, "_set_business_api_source_unavailable"):
+                self._set_business_api_source_unavailable()
             return set()
+        if source_state == "api_cache_stale":
+            self._business_api_source_read_only = True
+        return {
+            str(getattr(record, "record_key", "") or "")
+            for record in getattr(self, "_costflow_records", [])
+            if str(getattr(record, "record_key", "") or "").strip()
+        }
 
     def _r13_projects_for_keys(self, keys) -> list:
         """这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。"""
@@ -453,35 +458,35 @@ class RefreshMixin:
         keys = list(keys or [])[:800]
         if db is None or not keys:
             return []
-        try:
-            from costflow.services.business_api_read_models import business_api_read_models_enabled
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
-            if business_api_read_models_enabled(db):
-                selected = set(str(key or "").strip() for key in keys if str(key or "").strip())
-                out: list = []
-                for record in getattr(self, "_costflow_records", []):
-                    record_key = str(getattr(record, "record_key", "") or "").strip()
-                    if record_key not in selected:
-                        continue
-                    value = str(getattr(record, "desc_project_addr", "") or "").strip()
-                    if value and value not in out:
-                        out.append(value)
-                return out
-        except Exception:
-            pass
+        if local_flow_recovery_explicitly_enabled(db):
+            from costflow.recovery.legacy_flow_runtime import projects_for_keys
+
+            try:
+                return projects_for_keys(self, keys)
+            except Exception:
+                return []
+
+        source_state = str(getattr(self, "_business_api_source_runtime_state", ""))
+        if source_state in {"unavailable", "api_unavailable"}:
+            self._business_api_source_read_only = True
+            if hasattr(self, "_set_business_api_source_unavailable"):
+                self._set_business_api_source_unavailable()
+            return []
+        if source_state == "api_cache_stale":
+            self._business_api_source_read_only = True
+        selected = {str(key or "").strip() for key in keys if str(key or "").strip()}
         out: list = []
-        try:
-            ph = ",".join("?" for _ in keys)
-            rows = db.fetchall(
-                f"SELECT DISTINCT desc_project_addr FROM flow_transactions WHERE record_key IN ({ph})",
-                tuple(keys),
-            )
-            for r in rows:
-                p = str(r["desc_project_addr"] or "").strip()
-                if p and p not in out:
-                    out.append(p)
-        except Exception:
-            pass
+        for record in getattr(self, "_costflow_records", []):
+            record_key = str(getattr(record, "record_key", "") or "").strip()
+            if record_key not in selected:
+                continue
+            getter = getattr(record, "get", None)
+            value = getter("desc_project_addr", "") if callable(getter) else ""
+            project = str(value or "").strip()
+            if project and project not in out:
+                out.append(project)
         return out
 
     def start_lark_data_refresh(self, update_lark=True, update_ramp=True, sources=None):
@@ -854,6 +859,18 @@ class RefreshMixin:
                             self._v2_set_import_flash(new_keys)  # R13: 流程视角短暂标色新增行
             except Exception as e:
                 print(f"R13 online diff warning: {e}")
+            source_state = str(getattr(self, "_business_api_source_runtime_state", ""))
+            if source_state in {"unavailable", "api_unavailable"}:
+                self._business_api_source_read_only = True
+                if hasattr(self, "_set_business_api_source_unavailable"):
+                    self._set_business_api_source_unavailable()
+                return
+            if source_state == "api_cache_stale":
+                self._business_api_source_read_only = True
+                label_text += " — Business API cache stale (read-only)"
+                status_style = "color: #b06000; font-weight: bold;"
+            else:
+                status_style = "color: #188038; font-weight: bold;"
             self.lbl_excel_status.setText(label_text)
-            self.lbl_excel_status.setStyleSheet("color: #188038; font-weight: bold;")
+            self.lbl_excel_status.setStyleSheet(status_style)
             self.lbl_excel_status.setToolTip(tip)

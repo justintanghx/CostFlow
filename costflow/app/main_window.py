@@ -3611,21 +3611,14 @@ class MainWindow(
             if not tokens:
                 QMessageBox.information(dlg, _lbl("受影响流程"), _lbl("请先选中一个 token。"))
                 return
-            token = tokens[0].strip().casefold()
-            rows = [
-                row
-                for row in self._costflow_db.fetchall("SELECT * FROM flow_transactions")
-                if token
-                and token
-                in " ".join(
-                    str(row[key] or "").casefold()
-                    for key in ("sw_project_addr", "desc_project_addr", "desc_project")
-                    if key in row.keys()
-                )
-            ]
+            rows, state = self._v2_affected_flow_preview_rows(tokens[:1])
             preview = "\n".join(
                 f"{row['record_key']} | {row['request_no']} | {row['amount']}" for row in rows[:30]
             )
+            if state in {"api_unavailable", "unavailable"}:
+                preview = "Business API flow projection unavailable (read-only)."
+            elif state == "api_cache_stale" and preview:
+                preview = "Cloud projection cache is stale (read-only).\n\n" + preview
             QMessageBox.information(dlg, _lbl("受影响流程"), preview or _lbl("未找到受影响流程。"))
 
         def _restore_selected():
@@ -3703,6 +3696,90 @@ class MainWindow(
 
         btn_save.clicked.connect(_on_save)
         dlg.exec()
+
+    def _v2_cloud_projection_rows_for_runtime(self):
+        """Return the current authoritative projection or a visible unavailable state."""
+        result = getattr(self, "_business_api_flow_projection_result", None)
+        state = str(getattr(self, "_business_api_flow_projection_state", "") or "")
+        if result is not None and state in {"", "idle"}:
+            state = str(getattr(result, "source", "") or state)
+        if result is None or state in {"api_unavailable", "unavailable"}:
+            self._business_api_flow_projection_read_only = True
+            if hasattr(self, "_set_business_api_flow_projection_unavailable"):
+                self._set_business_api_flow_projection_unavailable(
+                    getattr(self, "_business_api_flow_projection_error", "")
+                    or "Business API flow projection is unavailable"
+                )
+            return None, "api_unavailable"
+        if state == "api_cache_stale" or bool(getattr(result, "stale", False)):
+            state = "api_cache_stale"
+            self._business_api_flow_projection_read_only = True
+        return tuple(getattr(result, "detail_rows", ()) or ()), state
+
+    def _v2_affected_flow_preview_rows(self, tokens) -> tuple[list[dict], str]:
+        """Build mapping impact preview from cloud source plus authoritative projection."""
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            return [], "api_unavailable"
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
+
+        clean_tokens = {
+            str(token or "").strip().casefold()
+            for token in (tokens or ())
+            if str(token or "").strip()
+        }
+        if not clean_tokens:
+            return [], ""
+        if local_flow_recovery_explicitly_enabled(db):
+            from costflow.recovery.legacy_flow_runtime import affected_flow_rows
+
+            return affected_flow_rows(self, sorted(clean_tokens)[0]), "local_recovery"
+
+        source_state = str(getattr(self, "_business_api_source_runtime_state", "") or "")
+        if source_state in {"api_unavailable", "unavailable"}:
+            self._business_api_source_read_only = True
+            if hasattr(self, "_set_business_api_source_unavailable"):
+                self._set_business_api_source_unavailable()
+            return [], "api_unavailable"
+        if source_state == "api_cache_stale":
+            self._business_api_source_read_only = True
+
+        projection_rows, projection_state = self._v2_cloud_projection_rows_for_runtime()
+        if projection_rows is None:
+            return [], projection_state
+
+        matching_sources: dict[str, object] = {}
+        for record in getattr(self, "_costflow_records", ()) or ():
+            getter = getattr(record, "get", None)
+            if not callable(getter):
+                continue
+            searchable = " ".join(
+                str(getter(field, "") or "").casefold()
+                for field in ("sw_project_addr", "desc_project_addr", "desc_project")
+            )
+            if not any(token in searchable for token in clean_tokens):
+                continue
+            record_key = str(getattr(record, "record_key", "") or "").strip()
+            if record_key:
+                matching_sources[record_key] = record
+
+        preview: list[dict] = []
+        seen: set[str] = set()
+        for detail in projection_rows:
+            record_key = str(detail.get("record_key") or "").strip()
+            source = matching_sources.get(record_key)
+            if source is None or record_key in seen:
+                continue
+            seen.add(record_key)
+            getter = source.get
+            preview.append(
+                {
+                    "record_key": record_key,
+                    "request_no": str(getter("request_no", "") or ""),
+                    "amount": detail.get("amount", detail.get("split_amount", "")),
+                }
+            )
+        return preview, projection_state
 
     def _v2_cost_summary_mapping_allowed(self, project_id: str) -> bool:
         if self._costflow_db is None:
@@ -4264,25 +4341,33 @@ class MainWindow(
         return rows
 
     def _v2_record_ids_matching_scope(self, scope) -> set[int]:
-        if self._costflow_db is None:
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
             return set()
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
+
+        if local_flow_recovery_explicitly_enabled(db):
+            from costflow.recovery.legacy_flow_runtime import record_ids_matching_scope
+
+            try:
+                return record_ids_matching_scope(self, scope)
+            except Exception as exc:
+                print(f"_v2_record_ids_matching_scope recovery warning: {exc}")
+                return set()
         try:
             from costflow.schema import record_id_for_key
             from costflow.services.scoped_views import ScopedViewService
 
-            project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
+            project_ids = ScopedViewService(db).project_ids_for_scope(scope)
             if not project_ids:
                 return set()
-            placeholders = ",".join("?" for _ in project_ids)
-            rows = self._costflow_db.fetchall(
-                f"""
-                SELECT DISTINCT record_key FROM flow_transactions
-                WHERE recognized_project_id IN ({placeholders})
-                """,
-                list(sorted(project_ids)),
-            )
+            rows, _state = self._v2_cloud_projection_rows_for_runtime()
+            if rows is None:
+                return set()
             out: set[int] = set()
             for row in rows:
+                if str(row.get("recognized_project_id") or "") not in project_ids:
+                    continue
                 rid = record_id_for_key(str(row["record_key"] or ""))
                 if rid > 0:
                     out.add(rid)
@@ -4364,42 +4449,34 @@ class MainWindow(
     ) -> None:
         if not record_ids or self._costflow_db is None or scope is None:
             return
-        try:
-            from costflow.db import FlowTransactionDAO
-            from costflow.services.project_views import _flow_rows_by_record_id
-            from costflow.services.scoped_views import ScopedViewService
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
 
-            project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
-            project_id_by_record = dict(project_id_by_record or {})
-            flow_by_record = _flow_rows_by_record_id(self._costflow_db)
-            index = getattr(self, "_costflow_projects", None)
-            dao = FlowTransactionDAO(self._costflow_db)
-            for record_id in sorted(record_ids):
-                flow = flow_by_record.get(int(record_id), {})
-                project_id = str(project_id_by_record.get(int(record_id)) or "").strip()
-                if not project_id:
-                    project_id = str(flow.get("recognized_project_id") or "").strip()
-                if not project_id or project_id not in project_ids:
-                    continue
-                record_key = str(flow.get("record_key") or record_id)
-                project_name = project_id
-                if index is not None:
-                    project = index.by_id.get(project_id.upper()) or index.by_id.get(project_id)
-                    if project is not None:
-                        project_name = project.name
-                dao.update_project_recognition(
-                    record_key,
-                    project_id=project_id,
-                    project_name=project_name,
-                    state="confirmed",
-                    method="scoped_open",
-                    score=1.0,
-                )
+        if not local_flow_recovery_explicitly_enabled(self._costflow_db):
+            self._business_api_flow_projection_read_only = True
+            return
+        try:
+            from costflow.recovery.legacy_flow_runtime import sync_flow_recognition_for_scope
+
+            sync_flow_recognition_for_scope(
+                self,
+                scope,
+                record_ids,
+                project_id_by_record,
+            )
         except Exception as e:
             print(f"_v2_sync_flow_recognition_for_scope warning: {e}")
 
     def _v2_prepare_scoped_workbench_data(self, scope=None) -> None:
         """Persist in-memory split rows so scoped analysis presenters can read SQLite."""
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
+
+            if not local_flow_recovery_explicitly_enabled(db):
+                self._v2_scoped_workbench_record_ids = (
+                    self._v2_record_ids_matching_scope(scope) if scope is not None else set()
+                )
+                return
         records = getattr(self, "_costflow_records", None) or []
         engine = getattr(self, "_costflow_split_engine", None)
         if engine is None:
