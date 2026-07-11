@@ -88,17 +88,26 @@ async def read_authoritative_mutation(cur, body: MutationDryRunRequest) -> dict[
         )
         return dict(await cur.fetchone() or {})
     if body.entity_type == "project_budget_version":
-        project_id = str(body.payload.get("project_id") or body.entity_id or "")
+        project_id = _canonical_project_id(body)
         version_id = str(
             body.payload.get("version_id")
             or (body.payload.get("version") or {}).get("version_id")
             or ""
         )
         await cur.execute(
-            "select * from cloud_project_budget_versions where org_id=%s and project_id=%s and (%s='' or version_id=%s) order by updated_at desc limit 1",
+            """select * from cloud_project_budget_versions
+            where org_id=%s and project_id=%s and (%s='' or version_id=%s)
+            order by coalesce(is_current,0) desc, updated_at desc
+            limit 1""",
             (ORG_ID, project_id, version_id, version_id),
         )
-        return dict(await cur.fetchone() or {})
+        authoritative = dict(await cur.fetchone() or {})
+        await cur.execute(
+            "select * from cloud_project_budget_tabs where org_id=%s and project_id=%s",
+            (ORG_ID, project_id),
+        )
+        authoritative["budget_tab"] = dict(await cur.fetchone() or {})
+        return authoritative
     return {}
 
 
@@ -235,7 +244,7 @@ async def apply_project_cost_override_mutation(
         """insert into cloud_project_cost_overrides(
             org_id, project_id, field_key, override_value, default_value_at_edit, reason,
             raw_json, revision, is_deleted, created_at, updated_at, deleted_at
-        ) values (%s,%s,%s,%s,%s,%s,%s::jsonb,1,0,now(),now(),null)
+        ) values (%s,%s,%s,%s,%s,%s,%s,1,0,now(),now(),null)
         on conflict(org_id,project_id,field_key) do update set
             override_value=excluded.override_value,
             default_value_at_edit=excluded.default_value_at_edit,
@@ -292,7 +301,7 @@ async def apply_custom_column_mutation(cur, body: MutationDryRunRequest, user: U
                 revision=revision+1,
                 is_deleted=1,
                 deleted_at=now(),
-                raw_json=%s::jsonb
+                raw_json=%s
             where org_id=%s and view_key=%s and column_key=%s""",
             (_json_payload(metadata), ORG_ID, view_key, column_key),
         )
@@ -339,7 +348,7 @@ async def apply_custom_column_mutation(cur, body: MutationDryRunRequest, user: U
         """insert into cloud_custom_columns(
             org_id, view_key, column_key, label, value_type, order_index, created_by,
             is_fixed, created_at, updated_at, revision, is_deleted, deleted_at, raw_json
-        ) values (%s,%s,%s,%s,%s,%s,%s,0,now(),now(),1,0,null,%s::jsonb)
+        ) values (%s,%s,%s,%s,%s,%s,%s,0,now(),now(),1,0,null,%s)
         on conflict(org_id,view_key,column_key) do update set
             label=excluded.label,
             value_type=excluded.value_type,
@@ -388,7 +397,7 @@ async def apply_custom_cell_mutation(cur, body: MutationDryRunRequest, user: Use
         """insert into cloud_custom_cell_values(
             org_id, view_key, row_key, column_key, value, created_at, updated_at,
             revision, is_deleted, deleted_at, raw_json
-        ) values (%s,%s,%s,%s,%s,now(),now(),1,0,null,%s::jsonb)
+        ) values (%s,%s,%s,%s,%s,now(),now(),1,0,null,%s)
         on conflict(org_id,view_key,row_key,column_key) do update set
             value=excluded.value,
             revision=cloud_custom_cell_values.revision+1,
@@ -408,36 +417,152 @@ async def apply_custom_cell_mutation(cur, body: MutationDryRunRequest, user: Use
 
 
 async def apply_budget_mutation(cur, body: MutationDryRunRequest, user: UserContext) -> None:
-    project_id = str(body.payload.get("project_id") or body.entity_id or "").strip()
+    project_id = _canonical_project_id(body)
     await _require_project(cur, project_id, user)
     operation = body.operation
     if operation == "set_current":
         version_id = str(body.payload.get("version_id") or "").strip()
+        if not version_id:
+            raise MutationRejected(400, "version_id_required", "version_id is required")
         await cur.execute(
-            "update cloud_project_budget_versions set is_current=0,revision=revision+1,updated_at=now() where org_id=%s and project_id=%s",
-            (ORG_ID, project_id),
-        )
-        await cur.execute(
-            "update cloud_project_budget_versions set is_current=1,revision=revision+1,updated_at=now() where org_id=%s and project_id=%s and version_id=%s and coalesce(is_deleted,0)=0",
+            """select version_id from cloud_project_budget_versions
+            where org_id=%s and project_id=%s and version_id=%s
+              and coalesce(is_deleted,0)=0
+            for update""",
             (ORG_ID, project_id, version_id),
         )
-        if cur.rowcount != 1:
+        if await cur.fetchone() is None:
             raise MutationRejected(404, "entity_not_found", "budget version row no longer exists")
+        await cur.execute(
+            """update cloud_project_budget_versions
+            set is_current=0, revision=revision+1, updated_at=now()
+            where org_id=%s and project_id=%s and version_id<>%s and is_current=1""",
+            (ORG_ID, project_id, version_id),
+        )
+        await cur.execute(
+            """update cloud_project_budget_versions
+            set is_current=1, revision=revision+1, updated_at=now()
+            where org_id=%s and project_id=%s and version_id=%s
+              and coalesce(is_deleted,0)=0""",
+            (ORG_ID, project_id, version_id),
+        )
         return
     if operation in {"soft_delete", "restore"}:
+        current_deleted = 0 if operation == "soft_delete" else 1
         await cur.execute(
-            "update cloud_project_budget_versions set is_deleted=%s,revision=revision+1,updated_at=now() where org_id=%s and project_id=%s",
-            (operation == "soft_delete", ORG_ID, project_id),
+            f"""select project_id from cloud_project_budget_tabs
+            where org_id=%s and project_id=%s and coalesce(is_deleted,0)={current_deleted}
+            for update""",
+            (ORG_ID, project_id),
+        )
+        if await cur.fetchone() is None:
+            raise MutationRejected(404, "entity_not_found", "budget tab row no longer exists")
+        if operation == "soft_delete":
+            deleted_sql = "is_deleted=1, deleted_at=now()"
+        else:
+            deleted_sql = "is_deleted=0, deleted_at=null"
+        await cur.execute(
+            f"""update cloud_project_budget_tabs
+            set {deleted_sql}, revision=revision+1, updated_at=now()
+            where org_id=%s and project_id=%s""",
+            (ORG_ID, project_id),
         )
         return
     version = body.payload.get("version")
     if not isinstance(version, dict) or not str(version.get("version_id") or "").strip():
         raise MutationRejected(400, "version_payload_required", "version payload is required")
+    version_id = str(version["version_id"]).strip()
     await cur.execute(
-        """insert into cloud_project_budget_versions(org_id,project_id,version_id,is_current,raw_json,revision,is_deleted,created_at,updated_at)
-        values (%s,%s,%s,%s,%s,1,0,now(),now()) on conflict(org_id,project_id,version_id) do update set raw_json=excluded.raw_json,is_current=excluded.is_current,revision=cloud_project_budget_versions.revision+1,updated_at=now(),is_deleted=0""",
-        (ORG_ID, project_id, str(version["version_id"]), bool(version.get("is_current")), version),
+        """update cloud_project_budget_versions
+        set is_current=0, updated_at=now()
+        where org_id=%s and project_id=%s and version_id<>%s and is_current=1""",
+        (ORG_ID, project_id, version_id),
     )
+    await cur.execute(
+        """insert into cloud_project_budget_versions(
+            org_id, project_id, version_id, imported_at, imported_by, budget_amount,
+            source_file_name, source_sheet_name, header_row_number, summary_row_index,
+            summary_row_manual, original_columns_json, snapshot_json,
+            column_label_map_json, recognized_json, is_current, created_at, updated_at,
+            revision, is_deleted, deleted_at, raw_json
+        ) values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,now(),now(),1,0,null,%s)
+        on conflict(org_id,project_id,version_id) do update set
+            imported_at=excluded.imported_at,
+            imported_by=excluded.imported_by,
+            budget_amount=excluded.budget_amount,
+            source_file_name=excluded.source_file_name,
+            source_sheet_name=excluded.source_sheet_name,
+            header_row_number=excluded.header_row_number,
+            summary_row_index=excluded.summary_row_index,
+            summary_row_manual=excluded.summary_row_manual,
+            original_columns_json=excluded.original_columns_json,
+            snapshot_json=excluded.snapshot_json,
+            column_label_map_json=excluded.column_label_map_json,
+            recognized_json=excluded.recognized_json,
+            is_current=1,
+            updated_at=now(),
+            revision=cloud_project_budget_versions.revision+1,
+            is_deleted=0,
+            deleted_at=null,
+            raw_json=excluded.raw_json""",
+        (
+            ORG_ID,
+            project_id,
+            version_id,
+            _optional_text(version.get("imported_at")),
+            _stringify(version.get("imported_by")),
+            version.get("budget_amount"),
+            _stringify(version.get("source_file_name")),
+            _stringify(version.get("source_sheet_name")),
+            _optional_int(version.get("header_row_number"), default=0),
+            _optional_int(version.get("summary_row_index"), default=-1),
+            int(bool(version.get("summary_row_manual", False))),
+            _json_payload_value(version.get("original_columns"), default=[]),
+            _json_payload_value(version.get("snapshot"), default=[]),
+            _json_payload_value(version.get("column_label_map"), default={}),
+            _json_payload_value(version.get("recognized"), default={}),
+            _json_payload(version),
+        ),
+    )
+    await cur.execute(
+        """select project_id, tab_alias, tab_order, is_deleted
+        from cloud_project_budget_tabs
+        where org_id=%s and project_id=%s
+        for update""",
+        (ORG_ID, project_id),
+    )
+    existing_tab = await cur.fetchone()
+    tab_alias = version.get("tab_alias")
+    if existing_tab is None:
+        await cur.execute(
+            "select coalesce(max(tab_order),-1)+1 as nxt from cloud_project_budget_tabs where org_id=%s",
+            (ORG_ID,),
+        )
+        order_row = await cur.fetchone()
+        tab_order = int(order_row["nxt"] if order_row is not None else 0)
+        await cur.execute(
+            """insert into cloud_project_budget_tabs(
+                org_id, project_id, tab_alias, tab_order, is_deleted,
+                deleted_at, created_at, updated_at, revision
+            ) values (%s,%s,%s,%s,0,null,now(),now(),1)""",
+            (ORG_ID, project_id, _stringify(tab_alias), tab_order),
+        )
+        return
+    if tab_alias is None:
+        await cur.execute(
+            """update cloud_project_budget_tabs
+            set is_deleted=0, deleted_at=null, updated_at=now(), revision=revision+1
+            where org_id=%s and project_id=%s""",
+            (ORG_ID, project_id),
+        )
+    else:
+        await cur.execute(
+            """update cloud_project_budget_tabs
+            set tab_alias=%s, is_deleted=0, deleted_at=null,
+                updated_at=now(), revision=revision+1
+            where org_id=%s and project_id=%s""",
+            (_stringify(tab_alias), ORG_ID, project_id),
+        )
 
 
 async def _require_project(cur, project_id: str, user: UserContext) -> None:
@@ -475,12 +600,51 @@ def _canonical_entity_parts(
     return parts
 
 
+def _canonical_project_id(body: MutationDryRunRequest) -> str:
+    project_id = str(body.entity_id or "").strip()
+    if not project_id or ":" in project_id:
+        raise MutationRejected(400, "invalid_entity_id", "entity_id is not canonical")
+    if "project_id" in body.payload:
+        payload_project_id = str(body.payload.get("project_id") or "").strip()
+        if payload_project_id != project_id:
+            raise MutationRejected(
+                400,
+                "entity_id_mismatch",
+                "payload project_id does not match canonical entity_id",
+            )
+    return project_id
+
+
 def _stringify(value: Any) -> str:
     return "" if value is None else str(value)
 
 
 def _json_payload(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _json_payload_value(value: Any, *, default: Any) -> str:
+    return json.dumps(
+        default if value is None else value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(value)
+
+
+def _optional_int(value: Any, *, default: int) -> int:
+    if value is None:
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise MutationRejected(400, "invalid_integer", "budget integer field is invalid") from exc
 
 
 def _custom_column_metadata(

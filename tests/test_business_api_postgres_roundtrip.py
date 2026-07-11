@@ -121,10 +121,25 @@ def postgres_dsn():
                 create table cloud_sessions(
                     session_id text primary key, user_id text not null, revoked_at timestamptz
                 );
-                create table cloud_project_cost_overrides(org_id text,project_id text,field_key text,override_value text,default_value_at_edit text,reason text,created_at timestamptz,updated_at timestamptz,revision integer default 0,is_deleted integer default 0,deleted_at timestamptz,raw_json jsonb,primary key(org_id,project_id,field_key));
-                create table cloud_custom_columns(org_id text,view_key text,column_key text,label text,value_type text,order_index integer,created_by text,is_fixed integer default 0,created_at timestamptz,updated_at timestamptz,revision integer default 0,is_deleted integer default 0,deleted_at timestamptz,raw_json jsonb,primary key(org_id,view_key,column_key));
-                create table cloud_custom_cell_values(org_id text,view_key text,row_key text,column_key text,value text,created_at timestamptz,updated_at timestamptz,revision integer default 0,is_deleted integer default 0,deleted_at timestamptz,raw_json jsonb,primary key(org_id,view_key,row_key,column_key));
-                create table cloud_project_budget_versions(org_id text,project_id text,version_id text,is_current boolean default false,raw_json jsonb,revision integer default 0,is_deleted boolean default false,created_at timestamptz,updated_at timestamptz,primary key(org_id,project_id,version_id));
+                create table cloud_project_cost_overrides(org_id text,project_id text,field_key text,override_value text,default_value_at_edit text,reason text,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,project_id,field_key));
+                create table cloud_custom_columns(org_id text,view_key text,column_key text,label text,value_type text,order_index integer,created_by text,is_fixed integer default 0,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,view_key,column_key));
+                create table cloud_custom_cell_values(org_id text,view_key text,row_key text,column_key text,value text,created_at text,updated_at text,revision integer default 0,is_deleted integer default 0,deleted_at text,raw_json text,primary key(org_id,view_key,row_key,column_key));
+                create table cloud_project_budget_versions(
+                    org_id text not null, project_id text not null, version_id text not null,
+                    imported_at text, imported_by text, budget_amount real, source_file_name text,
+                    source_sheet_name text, header_row_number integer, summary_row_index integer not null default -1,
+                    summary_row_manual integer not null default 0, original_columns_json text,
+                    snapshot_json text, column_label_map_json text, recognized_json text,
+                    is_current integer not null default 1, created_at text, updated_at text,
+                    revision integer not null default 1, is_deleted integer not null default 0,
+                    deleted_at text, raw_json text, primary key(org_id,project_id,version_id)
+                );
+                create table cloud_project_budget_tabs(
+                    org_id text not null, project_id text not null, tab_alias text,
+                    tab_order integer not null default 0, is_deleted integer not null default 0,
+                    deleted_at text, created_at text, updated_at text,
+                    revision integer not null default 1, primary key(org_id,project_id)
+                );
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
                 insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
                 insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
@@ -374,6 +389,126 @@ async def _assert_postgres_budget_custom(postgres_dsn: str) -> None:
                 diagnostics_id=f"diag-{index}",
             )
         ).authoritative
+
+    version_two = MutationDryRunRequest(
+        operation="upsert",
+        entity_type="project_budget_version",
+        entity_id="project-1",
+        base_revision=1,
+        payload={
+            "project_id": "project-1",
+            "version": {
+                "version_id": "v2",
+                "imported_at": "2026-07-11T09:00:00Z",
+                "imported_by": "admin-1",
+                "budget_amount": 0,
+                "source_file_name": "budget.xlsx",
+                "source_sheet_name": "Sheet1",
+                "header_row_number": 0,
+                "summary_row_index": -1,
+                "summary_row_manual": False,
+                "original_columns": ["Cost Code", "Amount"],
+                "snapshot": [{"cost_code": "01", "amount": 0}],
+                "column_label_map": {"amount": "Amount"},
+                "recognized": {"01": True},
+                "tab_alias": "Primary",
+            },
+        },
+        client_mutation_id="g3b-budget-v2",
+        idempotency_key="g3b-budget-v2",
+    )
+    version_two_response = await repository.commit_mutation(
+        version_two,
+        user=admin,
+        impact=ImpactGraph().resolve("upsert", "project_budget_version"),
+        operation_id="op-budget-v2",
+        diagnostics_id="diag-budget-v2",
+    )
+    assert version_two_response.authoritative["version_id"] == "v2"
+    assert version_two_response.authoritative["is_current"] == 1
+    assert version_two_response.authoritative["budget_amount"] == 0
+    assert version_two_response.authoritative["summary_row_manual"] == 0
+    assert version_two_response.authoritative["budget_tab"]["tab_alias"] == "Primary"
+
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """select version_id, is_current from cloud_project_budget_versions
+                where org_id='local' and project_id='project-1' order by version_id"""
+            )
+            assert await cur.fetchall() == [
+                {"version_id": "v1", "is_current": 0},
+                {"version_id": "v2", "is_current": 1},
+            ]
+
+    set_current = MutationDryRunRequest(
+        operation="set_current",
+        entity_type="project_budget_version",
+        entity_id="project-1",
+        base_revision=2,
+        payload={"project_id": "project-1", "version_id": "v1"},
+        client_mutation_id="g3b-budget-current-v1",
+        idempotency_key="g3b-budget-current-v1",
+    )
+    current_response = await repository.commit_mutation(
+        set_current,
+        user=admin,
+        impact=ImpactGraph().resolve("set_current", "project_budget_version"),
+        operation_id="op-budget-current-v1",
+        diagnostics_id="diag-budget-current-v1",
+    )
+    assert current_response.authoritative["version_id"] == "v1"
+    assert current_response.authoritative["is_current"] == 1
+
+    soft_delete = MutationDryRunRequest(
+        operation="soft_delete",
+        entity_type="project_budget_version",
+        entity_id="project-1",
+        base_revision=3,
+        payload={"project_id": "project-1"},
+        client_mutation_id="g3b-budget-delete",
+        idempotency_key="g3b-budget-delete",
+    )
+    deleted_response = await repository.commit_mutation(
+        soft_delete,
+        user=admin,
+        impact=ImpactGraph().resolve("soft_delete", "project_budget_version"),
+        operation_id="op-budget-delete",
+        diagnostics_id="diag-budget-delete",
+    )
+    assert deleted_response.authoritative["budget_tab"]["is_deleted"] == 1
+    assert deleted_response.authoritative["budget_tab"]["deleted_at"] is not None
+
+    restore = MutationDryRunRequest(
+        operation="restore",
+        entity_type="project_budget_version",
+        entity_id="project-1",
+        base_revision=4,
+        payload={"project_id": "project-1"},
+        client_mutation_id="g3b-budget-restore",
+        idempotency_key="g3b-budget-restore",
+    )
+    restored_response = await repository.commit_mutation(
+        restore,
+        user=admin,
+        impact=ImpactGraph().resolve("restore", "project_budget_version"),
+        operation_id="op-budget-restore",
+        diagnostics_id="diag-budget-restore",
+    )
+    assert restored_response.authoritative["budget_tab"]["is_deleted"] == 0
+    assert restored_response.authoritative["budget_tab"]["deleted_at"] is None
+    assert (
+        await repository.commit_mutation(
+            restore,
+            user=admin,
+            impact=ImpactGraph().resolve("restore", "project_budget_version"),
+            operation_id="op-budget-restore-replay",
+            diagnostics_id="diag-budget-restore-replay",
+        )
+    ) == restored_response
 
 
 async def _assert_postgres_master_mutations(postgres_dsn: str) -> None:

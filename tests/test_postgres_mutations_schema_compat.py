@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from business_api.models import MutationDryRunRequest, UserContext
-from business_api.postgres_mutations import apply_typed_mutation
+from business_api.postgres_mutations import (
+    MUTATION_HANDLERS,
+    apply_typed_mutation,
+    read_authoritative_mutation,
+)
 from business_api.repository import MutationRejected
 
 
@@ -34,6 +39,22 @@ def _body(entity_type: str, entity_id: str, payload: dict[str, Any]) -> Mutation
         base_revision=0,
         payload=payload,
         client_mutation_id=f"test-{entity_type}",
+    )
+
+
+def _budget_body(
+    operation: str,
+    payload: dict[str, Any],
+    *,
+    entity_id: str = "project-1",
+) -> MutationDryRunRequest:
+    return MutationDryRunRequest(
+        operation=operation,
+        entity_type="project_budget_version",
+        entity_id=entity_id,
+        base_revision=0,
+        payload=payload,
+        client_mutation_id=f"test-budget-{operation}",
     )
 
 
@@ -251,3 +272,232 @@ def test_custom_column_rejects_fixed_and_preserves_metadata_across_delete_restor
     assert "created_by=" not in update_clause
     assert "is_fixed=" not in update_clause
     assert restore_params[3:7] == ("Original label", "number", 0, "creator-1")
+
+
+def test_budget_identity_is_bound_to_entity_id_before_any_query() -> None:
+    cur = _RecordingCursor()
+    with pytest.raises(MutationRejected) as raised:
+        _run(
+            _budget_body(
+                "upsert",
+                {
+                    "project_id": "project-2",
+                    "version": {"version_id": "v2"},
+                },
+            ),
+            cur,
+        )
+
+    assert raised.value.code == "entity_id_mismatch"
+    assert cur.calls == []
+
+
+def test_budget_editor_must_be_scoped_to_the_project() -> None:
+    cur = _RecordingCursor()
+    body = _budget_body(
+        "upsert",
+        {"project_id": "project-1", "version": {"version_id": "v1"}},
+    )
+
+    with pytest.raises(MutationRejected) as raised:
+        asyncio.run(
+            apply_typed_mutation(
+                cur,
+                body,
+                UserContext(user_id="editor-1", role="editor", project_ids=["project-2"]),
+            )
+        )
+
+    assert raised.value.code == "project_access_denied"
+    assert cur.calls == []
+
+
+def test_budget_second_version_is_current_with_full_typed_payload_and_restored_tab() -> None:
+    version = {
+        "version_id": "v2",
+        "imported_at": "2026-07-11T09:00:00Z",
+        "imported_by": "admin-1",
+        "budget_amount": 0,
+        "source_file_name": "budget.xlsx",
+        "source_sheet_name": "Sheet1",
+        "header_row_number": 0,
+        "summary_row_index": -1,
+        "summary_row_manual": False,
+        "original_columns": ["Cost Code", "Amount"],
+        "snapshot": [{"cost_code": "01", "amount": 0}],
+        "column_label_map": {"amount": "Amount"},
+        "recognized": {"01": True},
+        "tab_alias": "Primary",
+    }
+    cur = _RecordingCursor(
+        {"exists": 1},
+        {
+            "project_id": "project-1",
+            "tab_alias": "Old alias",
+            "tab_order": 2,
+            "is_deleted": 1,
+        },
+    )
+    _run(
+        _budget_body(
+            "upsert",
+            {"project_id": "project-1", "version": version},
+        ),
+        cur,
+    )
+
+    old_current_sql, old_current_params = next(
+        call
+        for call in cur.calls
+        if call[0].lower().startswith("update cloud_project_budget_versions")
+    )
+    assert "version_id<>%s" in old_current_sql.lower()
+    assert old_current_params == ("local", "project-1", "v2")
+
+    insert_sql, insert_params = next(
+        call
+        for call in cur.calls
+        if call[0].lower().startswith("insert into cloud_project_budget_versions")
+    )
+    for column in (
+        "imported_at",
+        "imported_by",
+        "budget_amount",
+        "source_file_name",
+        "source_sheet_name",
+        "header_row_number",
+        "summary_row_index",
+        "summary_row_manual",
+        "original_columns_json",
+        "snapshot_json",
+        "column_label_map_json",
+        "recognized_json",
+    ):
+        assert column in insert_sql.lower()
+    assert insert_params[5] == 0
+    assert insert_params[8:11] == (0, -1, 0)
+    assert json.loads(insert_params[11]) == ["Cost Code", "Amount"]
+    assert json.loads(insert_params[12]) == [{"amount": 0, "cost_code": "01"}]
+    assert "is_current=1" in insert_sql.lower()
+    assert "is_deleted=0" in insert_sql.lower()
+
+    tab_sql, tab_params = cur.calls[-1]
+    assert tab_sql.lower().startswith("update cloud_project_budget_tabs")
+    assert "is_deleted=0" in tab_sql.lower()
+    assert "deleted_at=null" in tab_sql.lower()
+    assert "tab_alias=%s" in tab_sql.lower()
+    assert tab_params == ("Primary", "local", "project-1")
+
+
+def test_budget_new_project_creates_tab_with_next_order_and_alias() -> None:
+    cur = _RecordingCursor({"exists": 1}, None, {"nxt": 4})
+    _run(
+        _budget_body(
+            "upsert",
+            {
+                "project_id": "project-1",
+                "version": {"version_id": "v1", "tab_alias": "Initial"},
+            },
+        ),
+        cur,
+    )
+
+    tab_sql, tab_params = cur.calls[-1]
+    assert tab_sql.lower().startswith("insert into cloud_project_budget_tabs")
+    assert tab_params == ("local", "project-1", "Initial", 4)
+
+
+def test_budget_set_current_only_touches_other_current_and_target() -> None:
+    cur = _RecordingCursor({"exists": 1}, {"version_id": "v1"})
+    _run(
+        _budget_body(
+            "set_current",
+            {"project_id": "project-1", "version_id": "v1"},
+        ),
+        cur,
+    )
+
+    updates = [
+        call for call in cur.calls if call[0].lower().startswith("update cloud_project_budget_versions")
+    ]
+    assert len(updates) == 2
+    assert "version_id<>%s" in updates[0][0].lower()
+    assert "is_current=1" in updates[0][0].lower()
+    assert updates[0][1] == ("local", "project-1", "v1")
+    assert "version_id=%s" in updates[1][0].lower()
+    assert updates[1][1] == ("local", "project-1", "v1")
+
+
+@pytest.mark.parametrize(
+    ("operation", "current_deleted", "expected_deleted", "deleted_at_sql"),
+    [
+        ("soft_delete", 0, 1, "deleted_at=now()"),
+        ("restore", 1, 0, "deleted_at=null"),
+    ],
+)
+def test_budget_delete_restore_only_mutates_tab_and_rejects_missing_state(
+    operation: str,
+    current_deleted: int,
+    expected_deleted: int,
+    deleted_at_sql: str,
+) -> None:
+    cur = _RecordingCursor({"exists": 1}, {"project_id": "project-1"})
+    _run(_budget_body(operation, {"project_id": "project-1"}), cur)
+
+    mutation_sql, mutation_params = cur.calls[-1]
+    assert mutation_sql.lower().startswith("update cloud_project_budget_tabs")
+    assert f"is_deleted={expected_deleted}" in mutation_sql.lower()
+    assert deleted_at_sql in mutation_sql.lower()
+    assert mutation_params == ("local", "project-1")
+    assert all(
+        not call[0].lower().startswith("update cloud_project_budget_versions")
+        for call in cur.calls
+    )
+
+    missing = _RecordingCursor({"exists": 1}, None)
+    with pytest.raises(MutationRejected) as raised:
+        _run(_budget_body(operation, {"project_id": "project-1"}), missing)
+    assert raised.value.code == "entity_not_found"
+    tab_select = missing.calls[-1]
+    assert f"coalesce(is_deleted,0)={current_deleted}" in tab_select[0].lower()
+
+
+def test_budget_authoritative_reread_includes_version_and_tab_state() -> None:
+    body = _budget_body(
+        "restore",
+        {"project_id": "project-1"},
+    )
+    cur = _RecordingCursor(
+        {"version_id": "v2", "is_current": 1, "is_deleted": 0},
+        {"project_id": "project-1", "tab_alias": "Primary", "is_deleted": 0},
+    )
+
+    authoritative = asyncio.run(read_authoritative_mutation(cur, body))
+
+    assert authoritative["version_id"] == "v2"
+    assert authoritative["budget_tab"] == {
+        "project_id": "project-1",
+        "tab_alias": "Primary",
+        "is_deleted": 0,
+    }
+    assert "coalesce(is_current,0)" in cur.calls[0][0].lower()
+    assert "cloud_project_budget_tabs" in cur.calls[1][0].lower()
+
+
+def test_budget_registry_and_migration_017_cover_typed_operations_and_write_rls() -> None:
+    assert {
+        operation
+        for operation, entity_type in MUTATION_HANDLERS
+        if entity_type == "project_budget_version"
+    } == {"upsert", "set_current", "soft_delete", "restore"}
+
+    migration = Path("business_api/sql/017_budget_custom_typed_write.sql").read_text(
+        encoding="utf-8"
+    )
+    lowered = migration.lower()
+    assert "to_regclass" in lowered
+    assert "cloud_project_budget_tabs" in lowered
+    assert "grant select, insert, update" in lowered
+    assert "create policy" in lowered
+    assert "for all to" in lowered
+    assert "using (true) with check (true)" in lowered
