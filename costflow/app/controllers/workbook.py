@@ -302,24 +302,25 @@ class WorkbookMixin:
 
     def load_default_excel(self, startup=False, allow_during_refresh=False):
         self.ensure_costflow()
-        try:
-            if self._load_business_api_default_source_snapshot():
-                return
-            if hasattr(self, "_v2_refresh_all_views"):
-                self._v2_refresh_all_views()
-            self.lbl_excel_status.setText("Business API cloud data refreshed")
-            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+        if self._load_business_api_default_source_snapshot():
             return
-        except Exception as e:
-            print(f"Business API default refresh warning: {e}")
-        self.lbl_excel_status.setText("Business API cloud data unavailable")
-        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        self._set_business_api_source_unavailable()
         if not startup:
             QMessageBox.information(
                 self,
                 "Cloud data unavailable",
                 "CostFlow could not refresh data from Business API. Check network, login state, or contact an administrator.",
             )
+
+    def _set_business_api_source_unavailable(self) -> None:
+        """Expose a fail-closed source state without consulting local authority."""
+        self._business_api_source_runtime_state = "unavailable"
+        self._business_api_source_read_only = True
+        self.lbl_excel_status.setText("Business API cloud data unavailable (read-only)")
+        self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
+        self.lbl_excel_status.setToolTip(
+            "No validated Business API source snapshot is available. Local source data is not used."
+        )
 
     def _load_business_api_default_source_snapshot(self) -> bool:
         db = getattr(self, "_costflow_db", None)
@@ -355,10 +356,24 @@ class WorkbookMixin:
                 invalidate_read_model_caches=False,
                 start_split_precompute=False,
             )
-            self.lbl_excel_status.setText(
-                f"Business API cloud source rows refreshed: {len(result.records)}"
-            )
-            self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+            if result.source == "api_cache":
+                self._business_api_source_runtime_state = "api_cache"
+                self._business_api_source_read_only = True
+                self.lbl_excel_status.setText(
+                    f"Business API cached source rows loaded: {len(result.records)} (read-only)"
+                )
+                self.lbl_excel_status.setStyleSheet("color: #b06000; font-weight: bold;")
+                self.lbl_excel_status.setToolTip(
+                    "Displaying a validated cached Business API snapshot while the API is unavailable."
+                )
+            else:
+                self._business_api_source_runtime_state = "api_live"
+                self._business_api_source_read_only = False
+                self.lbl_excel_status.setText(
+                    f"Business API cloud source rows refreshed: {len(result.records)}"
+                )
+                self.lbl_excel_status.setStyleSheet("color: #174ea6; font-weight: bold;")
+                self.lbl_excel_status.setToolTip("")
             return True
         except Exception as e:
             print(f"business api source snapshot load warning: {e}")
