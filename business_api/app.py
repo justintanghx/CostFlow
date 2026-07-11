@@ -423,6 +423,59 @@ def _default_repository(settings: Settings) -> BusinessRepository:
     return InMemoryBusinessRepository()
 
 
+def _validate_production_settings(settings: Settings) -> None:
+    if not settings.is_production:
+        return
+    if not settings.business_db_dsn:
+        raise RuntimeError("production requires BUSINESS_DB_DSN")
+    if settings.business_read_db_path:
+        raise RuntimeError("production cannot configure BUSINESS_READ_DB_PATH")
+    if not settings.active_session_enforcement_enabled:
+        raise RuntimeError("production requires active session enforcement")
+
+
+def _validate_production_components(app: FastAPI) -> None:
+    if not app.state.settings.is_production:
+        return
+    from .postgres_read_models import PostgresReadModelProvider
+    from .postgres_repository import PostgresBusinessRepository
+
+    if not isinstance(app.state.repository, PostgresBusinessRepository):
+        raise RuntimeError("production requires PostgresBusinessRepository")
+    if not isinstance(app.state.read_model_provider, PostgresReadModelProvider):
+        raise RuntimeError("production requires PostgresReadModelProvider")
+    if not isinstance(app.state.session_checker, PostgresSessionChecker):
+        raise RuntimeError("production requires PostgresSessionChecker")
+
+
+async def _require_postgres_ready(dsn: str) -> None:
+    """Verify the running production API is using the restricted, migrated database path."""
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    async with await AsyncConnection.connect(dsn, row_factory=dict_row) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """
+                select
+                    current_user = 'costflow_business' as restricted_role,
+                    exists(
+                        select 1 from information_schema.columns
+                        where table_schema = current_schema()
+                          and table_name = 'business_mutations'
+                          and column_name = 'authoritative_result'
+                    ) as authoritative_result_ready,
+                    to_regclass('business_revisions') is not null as revisions_ready,
+                    to_regclass('cloud_sessions') is not null as sessions_ready,
+                    not has_table_privilege('anon', 'business_mutations', 'select') as anon_denied,
+                    not has_table_privilege('authenticated', 'business_mutations', 'select') as authenticated_denied
+                """
+            )
+            row = await cur.fetchone()
+    if not row or not all(bool(row[key]) for key in row):
+        raise RuntimeError("production database role or required migrations are not ready")
+
+
 def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
     if settings.business_db_dsn:
         from .postgres_read_models import PostgresReadModelProvider
@@ -484,6 +537,7 @@ def create_app(
     session_checker: SessionChecker | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
+    _validate_production_settings(settings)
     graph = impact_graph or ImpactGraph()
     app = FastAPI(
         title="CostFlow Business API",
@@ -498,6 +552,7 @@ def create_app(
     app.state.repository = repository or _default_repository(settings)
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(settings)
+    _validate_production_components(app)
     app.state.login_lockout = (
         LoginLockoutStore(
             failure_limit=settings.login_failure_limit,
@@ -595,6 +650,23 @@ def create_app(
 
     @app.get("/health", response_model=HealthInfo)
     async def health() -> HealthInfo:
+        return HealthInfo(
+            ok=True,
+            service=settings.service_name,
+            configured=bool(settings.supabase_url and settings.supabase_anon_key),
+            api_version=settings.api_version,
+        )
+
+    @app.get("/ready", response_model=HealthInfo)
+    async def ready() -> HealthInfo:
+        if settings.is_production:
+            try:
+                await _require_postgres_ready(settings.business_db_dsn)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": "production_database_not_ready", "message": str(exc)},
+                ) from exc
         return HealthInfo(
             ok=True,
             service=settings.service_name,
@@ -870,12 +942,12 @@ def create_app(
             ) from exc
 
     @app.get("/read-models/vendors", response_model=ReadModelEnvelope)
-    async def read_vendors(_: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
+    async def read_vendors(user: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
         try:
             return build_read_model_envelope(
                 "vendor_master",
-                payload=provider.vendor_master(),
+                payload=_scope_project_payload(provider.vendor_master(), user),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -942,6 +1014,7 @@ def create_app(
                 include_unconfirmed=include_unconfirmed,
                 cached_only=cached_only,
             )
+            payload = _scope_project_payload(payload, user)
             return build_read_model_envelope(
                 "cost_summary",
                 scope=scope,
@@ -955,13 +1028,13 @@ def create_app(
 
     @app.get("/read-models/off-process-costs", response_model=ReadModelEnvelope)
     async def read_off_process_costs(
-        _: UserContext = Depends(_require_user),
+        user: UserContext = Depends(_require_user),
     ) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
         try:
             return build_read_model_envelope(
                 "off_process_costs",
-                payload=provider.off_process_costs(),
+                payload=_scope_project_payload(provider.off_process_costs(), user),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -971,13 +1044,15 @@ def create_app(
 
     @app.get("/read-models/source-transactions", response_model=ReadModelEnvelope)
     async def read_source_transactions(
-        _: UserContext = Depends(_require_user),
+        user: UserContext = Depends(_require_user),
         source_keys: list[str] = Query(default_factory=list),
         limit: int = Query(default=500, ge=1, le=1000),
         offset: int = Query(default=0, ge=0),
     ) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
-        clean_source_keys = tuple(str(item or "").strip() for item in source_keys if str(item or "").strip())
+        clean_source_keys = tuple(
+            str(item or "").strip() for item in source_keys if str(item or "").strip()
+        )
         scope = {
             "source_keys": list(clean_source_keys),
             "limit": limit,
@@ -987,10 +1062,13 @@ def create_app(
             return build_read_model_envelope(
                 "source_transactions",
                 scope=scope,
-                payload=provider.source_transactions(
-                    source_keys=clean_source_keys,
-                    limit=limit,
-                    offset=offset,
+                payload=_scope_project_payload(
+                    provider.source_transactions(
+                        source_keys=clean_source_keys,
+                        limit=limit,
+                        offset=offset,
+                    ),
+                    user,
                 ),
             )
         except ReadModelUnavailable as exc:
@@ -1145,7 +1223,9 @@ def create_app(
                 source_kind=parsed.source_kind,
                 source_key=parsed.source_key,
             )
-            clean_client_import_id = str(client_import_id or "").strip() or f"file-import-{uuid.uuid4().hex}"
+            clean_client_import_id = (
+                str(client_import_id or "").strip() or f"file-import-{uuid.uuid4().hex}"
+            )
             body = SourceImportRequest(
                 source_kind=parsed.source_kind,  # type: ignore[arg-type]
                 source_key=parsed.source_key,
@@ -1189,7 +1269,9 @@ def create_app(
                 ) from exc
             except RevisionConflict as exc:
                 expected_revision = (
-                    exc.expected_revision if exc.expected_revision is not None else body.base_revision
+                    exc.expected_revision
+                    if exc.expected_revision is not None
+                    else body.base_revision
                 )
                 raise HTTPException(
                     status_code=409,
@@ -1234,6 +1316,7 @@ def create_app(
                     "message": str(exc),
                 },
             ) from exc
+
     @app.post("/reports/generate-snapshot", response_model=ReportSnapshotResponse)
     async def generate_report_snapshot(
         body: ReportSnapshotCreateRequest,

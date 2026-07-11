@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import uuid
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import pytest
 
@@ -15,6 +17,19 @@ from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.repository import MutationRejected
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
+
+_SHADOW_SCHEMA_RE = re.compile(r"^costflow_lane_a_[0-9a-f]+$")
+
+
+def _shadow_test_target(dsn: str, schema: str = "") -> tuple[str, bool]:
+    parsed = urlsplit(dsn)
+    if parsed.scheme not in {"postgres", "postgresql"}:
+        raise ValueError("COSTFLOW_TEST_POSTGRES_DSN must be a PostgreSQL URL")
+    if unquote(parsed.path) != "/costflow_shadow":
+        raise ValueError("COSTFLOW_TEST_POSTGRES_DSN must target costflow_shadow")
+    if schema and not _SHADOW_SCHEMA_RE.fullmatch(schema):
+        raise ValueError("COSTFLOW_TEST_POSTGRES_SCHEMA is not an approved lane A schema")
+    return (schema or f"costflow_lane_a_{uuid.uuid4().hex}", bool(schema))
 
 
 def test_project_read_payload_is_limited_to_authenticated_scope() -> None:
@@ -33,19 +48,43 @@ def test_project_read_payload_is_limited_to_authenticated_scope() -> None:
     assert scoped["entity_revisions"] == {"project-1": 2}
 
 
+def test_shadow_postgres_target_rejects_non_shadow_database_and_bad_schema() -> None:
+    with pytest.raises(ValueError, match="costflow_shadow"):
+        _shadow_test_target("postgresql://user:pass@localhost/costflow_production")
+    with pytest.raises(ValueError, match="approved lane A schema"):
+        _shadow_test_target("postgresql://user:pass@localhost/costflow_shadow", "public")
+    assert _shadow_test_target(
+        "postgresql://user:pass@localhost/costflow_shadow",
+        "costflow_lane_a_abcdef",
+    ) == ("costflow_lane_a_abcdef", True)
+
+
 @pytest.fixture
 def postgres_dsn():
     base_dsn = os.environ.get("COSTFLOW_TEST_POSTGRES_DSN")
     if not base_dsn:
         pytest.skip("COSTFLOW_TEST_POSTGRES_DSN is required for real PostgreSQL acceptance")
+    schema, precreated_schema = _shadow_test_target(
+        base_dsn,
+        os.environ.get("COSTFLOW_TEST_POSTGRES_SCHEMA", "").strip(),
+    )
     from psycopg import Connection, conninfo
 
-    schema = f"costflow_lane_a_{uuid.uuid4().hex}"
     admin = Connection.connect(base_dsn, autocommit=True)
     try:
-        admin.execute(f'create schema "{schema}"')
+        current_database = admin.execute("select current_database()").fetchone()[0]
+        if current_database != "costflow_shadow":
+            raise RuntimeError("connected PostgreSQL database is not costflow_shadow")
+        admin.execute("set lock_timeout = '2s'")
+        admin.execute("set statement_timeout = '15s'")
+        admin.execute("set application_name = 'costflow-lane-a-tests'")
+        if not precreated_schema:
+            admin.execute(f'create schema "{schema}"')
         dsn = conninfo.make_conninfo(base_dsn, options=f"-c search_path={schema}")
         with Connection.connect(dsn) as conn:
+            conn.execute("set lock_timeout = '2s'")
+            conn.execute("set statement_timeout = '15s'")
+            conn.execute("set application_name = 'costflow-lane-a-tests'")
             conn.execute(Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
             conn.execute(
                 Path("business_api/sql/010_business_mutation_write_contract.sql").read_text(
@@ -85,7 +124,8 @@ def postgres_dsn():
             )
         yield dsn
     finally:
-        admin.execute(f'drop schema if exists "{schema}" cascade')
+        if not precreated_schema:
+            admin.execute(f'drop schema if exists "{schema}" cascade')
         admin.close()
 
 

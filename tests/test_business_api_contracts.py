@@ -936,7 +936,7 @@ def test_business_api_sqlite_bridge_vendor_mutation_updates_read_models(tmp_path
     assert response.status_code == 200
     assert response.json()["revision"] == 1
 
-    vendors = client.get("/read-models/vendors", headers=_headers())
+    vendors = client.get("/read-models/vendors", headers=_admin_headers())
 
     assert vendors.status_code == 200
     assert vendors.json()["payload"][0]["vendor_name"] == "Acme Prime"
@@ -2457,7 +2457,7 @@ def test_business_api_sqlite_bridge_vendor_create_accepts_explicit_uid(tmp_path)
     assert response.status_code == 200
     assert response.json()["revision"] == 1
 
-    vendors = client.get("/read-models/vendors", headers=_headers())
+    vendors = client.get("/read-models/vendors", headers=_admin_headers())
 
     assert vendors.status_code == 200
     assert vendors.json()["payload"] == [
