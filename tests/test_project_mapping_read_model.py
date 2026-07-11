@@ -88,4 +88,3 @@ def test_project_mapping_read_model_is_scoped_revisioned_and_cacheable() -> None
     ).status_code == 304
     denied = client.get("/read-models/project-mappings/Project%20Two", headers=_headers("denied"))
     assert denied.status_code == 403
-
