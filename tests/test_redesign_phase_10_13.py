@@ -365,4 +365,3 @@ class RedesignPhase1013Test(unittest.TestCase):
             scoped_column_view_key(Scope(SCOPE_PROJECT_ID_KEY, "P1"), ViewMode.FLOW),
             "scoped:project_id:P1:flow",
         )
-
