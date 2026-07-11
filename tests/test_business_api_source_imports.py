@@ -134,3 +134,67 @@ def test_legacy_import_invalidates_only_explicit_terminal_success(
 
     assert adapter.import_file(**kwargs) == response
     assert invalidations == [True]
+
+
+def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
+    tmp_path, monkeypatch
+) -> None:
+    from costflow.services import business_api_source_imports as module
+
+    path = tmp_path / "workers.xlsx"
+    path.write_bytes(b"xlsx")
+    events: list[str] = []
+    requests = []
+
+    class _RawClient:
+        def upload(self, request, **_kwargs):
+            requests.append(request)
+            events.append("preview")
+            return {
+                "run_id": "run-business",
+                "preview_token": "token-business",
+                "status": "awaiting_confirmation",
+                "report": {"rows": 2},
+            }
+
+        def confirm(self, request, *, run_id, preview_token):
+            assert request is requests[-1]
+            assert (run_id, preview_token) == ("run-business", "token-business")
+            events.append("confirm")
+            return {"ok": True, "rows_imported": 2}
+
+        def cancel(self, request, *, run_id):
+            assert request is requests[-1]
+            events.append("cancel")
+            return {"run_id": run_id, "status": "cancelled"}
+
+    monkeypatch.setattr(
+        module,
+        "build_raw_file_import_client_from_cloud",
+        lambda _db, _cloud: _RawClient(),
+    )
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-business"})()
+    adapter = module.BusinessApiFileImportAdapter(object(), cloud)
+    monkeypatch.setattr(adapter, "_invalidate_caches", lambda: events.append("invalidate"))
+
+    lifecycle = adapter.begin_import(
+        import_type="worker_roster",
+        file_path=str(path),
+    )
+    assert lifecycle.preview()["status"] == "awaiting_confirmation"
+    assert events == ["preview"]
+    assert lifecycle.confirm() == {"ok": True, "rows_imported": 2}
+    assert events == ["preview", "confirm", "invalidate"]
+    request = requests[-1]
+    assert request.import_type == "worker_roster"
+    assert request.org_id == "local"
+    assert request.actor_session_id == "session-business"
+    assert request.base_revision == 0
+
+    cancel_lifecycle = adapter.begin_import(
+        import_type="worker_roster",
+        file_path=str(path),
+    )
+    cancel_lifecycle.preview()
+    cancel_lifecycle.cancel_preview()
+    assert events[-2:] == ["preview", "cancel"]

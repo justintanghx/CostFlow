@@ -202,6 +202,44 @@ class BusinessApiFileImportAdapter:
         self._invalidate_caches()
         return response
 
+    def begin_import(
+        self,
+        *,
+        import_type: str,
+        file_path: str,
+        source_detail: str = "",
+    ) -> BusinessApiSourceImportLifecycle:
+        """Create an explicit preview/confirm/cancel lifecycle for a business file."""
+        clean_import_type = str(import_type or "").strip()
+        if clean_import_type not in BUSINESS_FILE_IMPORT_TYPES:
+            raise ValueError(f"unsupported business file import: {clean_import_type}")
+        if self._cloud is None:
+            raise BusinessApiUnavailable(
+                "business api is unavailable; file imports require online cloud authority"
+            )
+        actor_session_id = str(self._cloud.session_id() or "").strip()
+        if not actor_session_id:
+            raise BusinessApiUnavailable("business api import requires an active cloud session")
+        from costflow import __version__
+
+        request = RawImportRequest(
+            import_type=clean_import_type,
+            file_path=str(file_path),
+            org_id=LOCAL_ORG_ID,
+            actor_session_id=actor_session_id,
+            idempotency_key=f"{clean_import_type}-{uuid.uuid4().hex}",
+            base_revision=0,
+            client_version=str(__version__),
+        )
+        raw_worker = RawFileImportWorker(
+            build_raw_file_import_client_from_cloud(self._db, self._cloud),
+            request,
+        )
+        return BusinessApiSourceImportLifecycle(
+            raw_worker,
+            invalidate_caches=self._invalidate_caches,
+        )
+
     def _invalidate_caches(self) -> None:
         try:
             from .business_api_read_models import invalidate_all_read_model_caches

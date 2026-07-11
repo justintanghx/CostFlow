@@ -12,6 +12,7 @@ inside the methods.
 
 from __future__ import annotations
 
+import os
 import uuid
 
 from PyQt6.QtCore import Qt
@@ -2476,6 +2477,10 @@ class AnalysisMixin:
             return
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
+        if getattr(self, "_v2_business_import_batch_active", False):
+            QMessageBox.information(self, title, "A cloud file import preview is already in progress.")
+            return
+
         if allow_multiple:
             paths, _ = QFileDialog.getOpenFileNames(self, title, self.script_dir(), file_filter)
         else:
@@ -2484,39 +2489,174 @@ class AnalysisMixin:
         paths = [str(path or "").strip() for path in paths if str(path or "").strip()]
         if not paths:
             return
-        try:
-            from costflow.services.business_api_source_imports import BusinessApiFileImportAdapter
+        from costflow.app.controllers.refresh import format_source_import_failure
+        from costflow.services.business_api_source_imports import BusinessApiFileImportAdapter
 
+        try:
             adapter = BusinessApiFileImportAdapter(self._costflow_db, self._costflow_cloud)
-            imported = 0
-            skipped = 0
+        except Exception as exc:  # noqa: BLE001 - safe lifecycle diagnostics are user-visible
+            QMessageBox.warning(self, title, format_source_import_failure(exc))
+            return
+
+        confirmed = 0
+        cancelled = 0
+        failed = 0
+        imported = 0
+        skipped = 0
+        self._v2_business_import_batch_active = True
+        try:
             for file_path in paths:
-                response = adapter.import_file(
+                status, payload = self._v2_run_business_import_file_lifecycle(
+                    adapter=adapter,
                     import_type=import_type,
                     file_path=file_path,
-                    source_detail=__import__("os").path.basename(file_path),
+                    title=title,
                 )
-                imported += int(response.get("rows_imported") or response.get("records_imported") or 0)
-                skipped += int(response.get("rows_skipped") or 0)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, title, f"Cloud import failed:\n{exc}")
-            return
-        try:
-            if import_type in {"project_master", "vendor_master", "project_area"}:
-                self._v2_after_master_data_changed()
-            if import_type == "cost_code_dict" and hasattr(self, "_v2_reload_cost_code_index"):
-                self._v2_reload_cost_code_index()
-            if import_type in {"contract_ledger", "worker_roster", "off_process_cost", "project_budget"}:
-                self._v2_recalc_and_refresh()
-            elif hasattr(self, "_v2_refresh_all_views"):
-                self._v2_refresh_all_views()
-        except Exception as exc:  # noqa: BLE001
-            print(f"cloud import refresh warning: {exc}")
+                if status == "confirmed":
+                    confirmed += 1
+                    response = payload if isinstance(payload, dict) else {}
+                    imported += int(
+                        response.get("rows_imported")
+                        or response.get("records_imported")
+                        or 0
+                    )
+                    skipped += int(response.get("rows_skipped") or 0)
+                elif status == "cancelled":
+                    cancelled += 1
+                else:
+                    failed += 1
+                    error = payload if isinstance(payload, Exception) else RuntimeError(str(payload))
+                    QMessageBox.warning(
+                        self,
+                        title,
+                        f"{os.path.basename(file_path)}\n"
+                        + format_source_import_failure(error),
+                    )
+        finally:
+            self._v2_business_import_batch_active = False
+
+        if confirmed:
+            try:
+                self._v2_refresh_after_business_import(import_type)
+            except Exception as exc:  # noqa: BLE001
+                print(f"cloud import refresh warning: {exc}")
         QMessageBox.information(
             self,
             title,
-            f"Cloud import finished. files={len(paths)} rows={imported} skipped={skipped}",
+            "Cloud import lifecycle finished. "
+            f"selected={len(paths)} confirmed={confirmed} cancelled={cancelled} "
+            f"failed={failed} rows={imported} skipped={skipped}",
         )
+
+    def _v2_run_business_import_file_lifecycle(
+        self,
+        *,
+        adapter,
+        import_type: str,
+        file_path: str,
+        title: str,
+    ) -> tuple[str, object]:
+        from PyQt6.QtCore import QEventLoop
+
+        try:
+            lifecycle = adapter.begin_import(
+                import_type=import_type,
+                file_path=file_path,
+                source_detail=os.path.basename(file_path),
+            )
+        except Exception as exc:  # noqa: BLE001 - returned for safe UI diagnostics
+            return "failed", exc
+        from costflow.workers.business_api_source_import_worker import (
+            BusinessApiSourceImportWorker,
+        )
+
+        loop = QEventLoop(self)
+        worker = BusinessApiSourceImportWorker(lifecycle, parent=self)
+        self._v2_business_import_loop = loop
+        self._v2_business_import_worker = worker
+        self._v2_business_import_preview_label = f"{title}: {os.path.basename(file_path)}"
+        self._v2_business_import_result = (
+            "failed",
+            RuntimeError("business import worker finished without a terminal result"),
+        )
+        self._v2_business_import_terminal = False
+        worker.preview_ready.connect(self._v2_on_business_import_preview)
+        worker.confirmed.connect(self._v2_on_business_import_confirmed)
+        worker.cancelled.connect(self._v2_on_business_import_cancelled)
+        worker.failed.connect(self._v2_on_business_import_failed)
+        worker.finished.connect(self._v2_on_business_import_worker_finished)
+        try:
+            worker.start()
+            loop.exec()
+            worker.wait()
+            return self._v2_business_import_result
+        finally:
+            self._v2_business_import_loop = None
+            self._v2_business_import_worker = None
+            worker.deleteLater()
+
+    def _v2_on_business_import_preview(self, preview: dict) -> None:
+        from costflow.app.controllers.refresh import format_source_import_preview
+
+        worker = getattr(self, "_v2_business_import_worker", None)
+        if worker is None:
+            return
+        try:
+            decision = QMessageBox.question(
+                self,
+                "Confirm Cloud File Import",
+                format_source_import_preview(
+                    str(getattr(self, "_v2_business_import_preview_label", "Cloud import")),
+                    preview,
+                ),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+        except Exception:  # pragma: no cover - UI failure defaults to server cancel
+            decision = QMessageBox.StandardButton.Cancel
+        if decision == QMessageBox.StandardButton.Yes:
+            worker.confirm_preview()
+        else:
+            worker.cancel_preview()
+
+    def _v2_on_business_import_confirmed(self, response: dict) -> None:
+        self._v2_business_import_terminal = True
+        self._v2_business_import_result = ("confirmed", response)
+        self._v2_quit_business_import_loop()
+
+    def _v2_on_business_import_cancelled(self, response: dict) -> None:
+        self._v2_business_import_terminal = True
+        self._v2_business_import_result = ("cancelled", response)
+        self._v2_quit_business_import_loop()
+
+    def _v2_on_business_import_failed(self, error: Exception) -> None:
+        self._v2_business_import_terminal = True
+        self._v2_business_import_result = ("failed", error)
+        self._v2_quit_business_import_loop()
+
+    def _v2_on_business_import_worker_finished(self) -> None:
+        if not getattr(self, "_v2_business_import_terminal", False):
+            self._v2_quit_business_import_loop()
+
+    def _v2_quit_business_import_loop(self) -> None:
+        loop = getattr(self, "_v2_business_import_loop", None)
+        if loop is not None and loop.isRunning():
+            loop.quit()
+
+    def _v2_refresh_after_business_import(self, import_type: str) -> None:
+        if import_type in {"project_master", "vendor_master", "project_area"}:
+            self._v2_after_master_data_changed()
+        if import_type == "cost_code_dict" and hasattr(self, "_v2_reload_cost_code_index"):
+            self._v2_reload_cost_code_index()
+        if import_type in {
+            "contract_ledger",
+            "worker_roster",
+            "off_process_cost",
+            "project_budget",
+        }:
+            self._v2_recalc_and_refresh()
+        elif hasattr(self, "_v2_refresh_all_views"):
+            self._v2_refresh_all_views()
 
     def _v2_import_contract_ledger(self) -> None:
         from costflow.services.permissions import ACTION_IMPORT_CONTRACT_LEDGER
