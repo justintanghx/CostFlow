@@ -8,8 +8,9 @@ import platform
 import re
 import threading
 import uuid
-from collections.abc import Mapping
-from datetime import UTC, datetime
+from base64 import b64decode, b64encode
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 SENSITIVE_KEY_PARTS = (
@@ -27,12 +28,15 @@ SENSITIVE_KEY_PARTS = (
 )
 MAX_STRING_LENGTH = 300
 MAX_QUEUE_BYTES = 2 * 1024 * 1024
+MAX_QUEUE_AGE = timedelta(days=7)
 
 _WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\"']+")
 _POSIX_PATH_RE = re.compile(r"(?<!https:)(?<!http:)/(?:Users|home|root|tmp)/[^\s\"']+")
 _MACHINE_ID: str | None = None
 _QUEUE_LOCK = threading.Lock()
 _ACTIVE_CLIENT: Any | None = None
+_PROTECTOR: Callable[[bytes], bytes] | None = None
+_UNPROTECTOR: Callable[[bytes], bytes] | None = None
 
 
 def set_active_client(client: Any | None) -> None:
@@ -123,10 +127,29 @@ def upload_event_async(
     thread.start()
 
 
+def queue_local_event(
+    *,
+    severity: str,
+    component: str,
+    message: str,
+    context: Mapping[str, Any] | None = None,
+) -> None:
+    """Persist one sanitized event in the encrypted offline spool."""
+    _append_queue(
+        {
+            "severity": severity,
+            "component": str(component or "desktop"),
+            "message": _sanitize_string(str(message or "client event")),
+            "context": base_context(context),
+            "redacted": True,
+        }
+    )
+
+
 def flush_pending(client: Any, *, limit: int = 20) -> int:
     path = _queue_path()
     with _QUEUE_LOCK:
-        events = _read_queue(path)
+        events = _prune_events(_read_queue(path))
         if not events:
             return 0
         sent = 0
@@ -135,8 +158,11 @@ def flush_pending(client: Any, *, limit: int = 20) -> int:
             if sent >= limit:
                 remaining.append(event)
                 continue
+            payload = event.get("payload")
+            if not isinstance(payload, dict):
+                continue
             try:
-                client.record_client_diagnostic(event)
+                client.record_client_diagnostic(payload)
                 sent += 1
             except Exception:
                 remaining.append(event)
@@ -162,14 +188,12 @@ def _append_queue(payload: dict[str, Any]) -> None:
         "queued_at": datetime.now(UTC).isoformat(),
         "payload": sanitize_context(payload),
     }
-    line = json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
     with _QUEUE_LOCK:
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            if os.path.exists(path) and os.path.getsize(path) > MAX_QUEUE_BYTES:
-                os.replace(path, path + ".1")
-            with open(path, "a", encoding="utf-8") as fh:
-                fh.write(line)
+            events = _read_queue(path)
+            events.append(event)
+            _write_queue(path, _prune_events(events))
         except Exception:
             pass
 
@@ -177,15 +201,16 @@ def _append_queue(payload: dict[str, Any]) -> None:
 def _read_queue(path: str) -> list[dict[str, Any]]:
     try:
         with open(path, encoding="utf-8") as fh:
-            rows = [json.loads(line) for line in fh if line.strip()]
+            lines = [line for line in fh if line.strip()]
     except Exception:
         return []
-    events: list[dict[str, Any]] = []
-    for row in rows:
-        payload = row.get("payload") if isinstance(row, dict) else None
-        if isinstance(payload, dict):
-            events.append(payload)
-    return events
+    rows: list[dict[str, Any]] = []
+    for line in lines:
+        try:
+            rows.append(_decode_spool_line(line))
+        except Exception:
+            continue
+    return rows
 
 
 def _write_queue(path: str, events: list[dict[str, Any]]) -> None:
@@ -196,10 +221,94 @@ def _write_queue(path: str, events: list[dict[str, Any]]) -> None:
                 os.remove(path)
             return
         with open(path, "w", encoding="utf-8") as fh:
-            for payload in events:
-                fh.write(json.dumps({"payload": payload}, ensure_ascii=False) + "\n")
+            for event in events:
+                fh.write(_encode_spool_line(event) + "\n")
     except Exception:
         pass
+
+
+def _prune_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cutoff = datetime.now(UTC) - MAX_QUEUE_AGE
+    retained = [event for event in events if _event_time(event) >= cutoff]
+    while retained and _encoded_size(retained) > MAX_QUEUE_BYTES:
+        retained.pop(0)
+    return retained
+
+
+def _event_time(event: dict[str, Any]) -> datetime:
+    try:
+        value = datetime.fromisoformat(str(event.get("queued_at") or ""))
+        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return datetime.min.replace(tzinfo=UTC)
+
+
+def _encoded_size(events: list[dict[str, Any]]) -> int:
+    return sum(len(_encode_spool_line(event).encode("utf-8")) + 1 for event in events)
+
+
+def _encode_spool_line(event: dict[str, Any]) -> str:
+    raw = json.dumps(event, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    protected = _protect(raw)
+    return json.dumps(
+        {"v": 1, "protected": b64encode(protected).decode("ascii")},
+        separators=(",", ":"),
+    )
+
+
+def _decode_spool_line(line: str) -> dict[str, Any]:
+    envelope = json.loads(line)
+    if not isinstance(envelope, dict) or envelope.get("v") != 1:
+        raise ValueError("unsupported diagnostics spool record")
+    protected = b64decode(str(envelope["protected"]), validate=True)
+    event = json.loads(_unprotect(protected).decode("utf-8"))
+    if not isinstance(event, dict):
+        raise ValueError("invalid diagnostics spool event")
+    return event
+
+
+def _protect(data: bytes) -> bytes:
+    if _PROTECTOR is not None:
+        return _PROTECTOR(data)
+    return _crypt_protect_data(data)
+
+
+def _unprotect(data: bytes) -> bytes:
+    if _UNPROTECTOR is not None:
+        return _UNPROTECTOR(data)
+    return _crypt_unprotect_data(data)
+
+
+def _crypt_protect_data(data: bytes) -> bytes:
+    return _windows_dpapi(data, protect=True)
+
+
+def _crypt_unprotect_data(data: bytes) -> bytes:
+    return _windows_dpapi(data, protect=False)
+
+
+def _windows_dpapi(data: bytes, *, protect: bool) -> bytes:
+    if os.name != "nt":
+        raise OSError("DPAPI diagnostics spool is only available on Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    buffer = ctypes.create_string_buffer(data)
+    source = DataBlob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_byte)))
+    target = DataBlob()
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    function = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    args = (ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target))
+    if not function(*args):
+        raise ctypes.WinError()
+    try:
+        return ctypes.string_at(target.pbData, target.cbData)
+    finally:
+        kernel32.LocalFree(target.pbData)
 
 
 def _queue_path() -> str:
