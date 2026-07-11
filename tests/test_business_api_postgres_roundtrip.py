@@ -78,6 +78,11 @@ def postgres_dsn():
                 insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
                 """
             )
+            conn.execute(
+                Path("business_api/sql/013_project_profile_typed_write.sql").read_text(
+                    encoding="utf-8"
+                )
+            )
         yield dsn
     finally:
         admin.execute(f'drop schema if exists "{schema}" cascade')
@@ -112,6 +117,33 @@ async def _assert_project_profile_roundtrip_and_logout(postgres_dsn: str) -> Non
     assert response.authoritative["project_id"] == "project-1"
     assert response.authoritative["project_type"] == "Residential"
     assert response.authoritative["authoritative_revision"] == 1
+
+    second_body = body.model_copy(
+        update={
+            "base_revision": 1,
+            "payload": {"field_key": "project_type", "new_value": "Commercial"},
+            "client_mutation_id": "mutation-2",
+            "idempotency_key": "mutation-2",
+        }
+    )
+    second_response = await repository.commit_mutation(
+        second_body,
+        user=user,
+        impact=ImpactGraph().resolve("upsert", "project_profile"),
+        operation_id="operation-2",
+        diagnostics_id="diagnostics-2",
+    )
+    assert second_response.authoritative["project_type"] == "Commercial"
+
+    replay = await repository.commit_mutation(
+        body,
+        user=user,
+        impact=ImpactGraph().resolve("upsert", "project_profile"),
+        operation_id="operation-replay",
+        diagnostics_id="diagnostics-replay",
+    )
+    assert replay.audit_id == response.audit_id
+    assert replay.authoritative == response.authoritative
 
     checker = PostgresSessionChecker(postgres_dsn)
     await checker.require_active(user=user, session_id="session-1")

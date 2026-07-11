@@ -1,3 +1,7 @@
+-- Persist each mutation's original authoritative response for idempotent replay.
+alter table if exists business_mutations
+  add column if not exists authoritative_result jsonb not null default '{}'::jsonb;
+
 -- Allow the restricted API role to perform the first typed domain write.
 do $$
 begin

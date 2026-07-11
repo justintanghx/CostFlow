@@ -166,6 +166,9 @@ class PostgresBusinessRepository:
                         """,
                         (current_revisions[revision_key] + 1, revision_key),
                     )
+                authoritative = {}
+                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
+                    authoritative = await read_project_profile(cur, str(body.entity_id or ""))
                 await cur.execute(
                     """
                     insert into business_mutations(
@@ -184,9 +187,10 @@ class PostgresBusinessRepository:
                         revision,
                         guard_revisions,
                         payload,
-                        impact
+                        impact,
+                        authoritative_result
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         audit_id,
@@ -205,6 +209,7 @@ class PostgresBusinessRepository:
                         Jsonb(guard_revisions),
                         Jsonb(body.payload),
                         Jsonb(impact.model_dump()),
+                        Jsonb(authoritative),
                     ),
                 )
                 queued_jobs: list[QueuedJob] = []
@@ -255,9 +260,6 @@ class PostgresBusinessRepository:
                             job.status,
                         ),
                     )
-                authoritative = {}
-                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
-                    authoritative = await read_project_profile(cur, str(body.entity_id or ""))
         return MutationCommitResponse(
             revision=next_revision,
             audit_id=audit_id,
@@ -308,9 +310,6 @@ class PostgresBusinessRepository:
             (audit_id,),
         )
         job_rows = await cur.fetchall()
-        authoritative = {}
-        if (str(row["operation"]), str(row["entity_type"])) == ("upsert", "project_profile"):
-            authoritative = await read_project_profile(cur, str(row["entity_id"] or ""))
         return MutationCommitResponse(
             revision=int(row["revision"] or 0),
             audit_id=audit_id,
@@ -333,7 +332,7 @@ class PostgresBusinessRepository:
                 )
                 for job in job_rows
             ],
-            authoritative=authoritative,
+            authoritative=dict(row["authoritative_result"] or {}),
         )
 
     async def _source_import_response_from_row(self, cur, row) -> SourceImportResponse:
