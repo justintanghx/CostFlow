@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import ssl
@@ -11,6 +12,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from .cloud import CloudClient, _cloud_tls_ca_pem
@@ -23,7 +25,23 @@ WRITE_CONTRACT_PATHS = {
     "/reports/generate-snapshot",
 }
 
-Transport = Callable[[str, str, dict[str, str], bytes | None], tuple[int, str]]
+TransportResponse = tuple[int, str] | tuple[int, str, dict[str, str]]
+Transport = Callable[[str, str, dict[str, str], bytes | None], TransportResponse]
+
+
+@dataclass(frozen=True)
+class RawHttpResponse:
+    status: int
+    text: str
+    headers: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ConditionalReadResult:
+    envelope: dict[str, Any] | None
+    status: int
+    etag: str
+    not_modified: bool
 
 
 class BusinessApiError(Exception):
@@ -148,12 +166,76 @@ class BusinessApiClient:
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
         params: list[tuple[str, str]] = []
         params.extend(("source_keys", value) for value in source_keys if value)
         params.append(("limit", str(max(1, min(int(limit or 500), 1000)))))
         params.append(("offset", str(max(0, int(offset or 0)))))
+        if cursor:
+            params.append(("cursor", str(cursor)))
         return self._request("GET", "/read-models/source-transactions", params=params)
+
+    def read_model_conditional(
+        self,
+        path: str,
+        *,
+        params: dict[str, str] | list[tuple[str, str]] | None = None,
+        etag: str = "",
+    ) -> ConditionalReadResult:
+        """Read a scoped model using gzip and optional ``If-None-Match``."""
+        if not str(path or "").startswith("/read-models/"):
+            raise ValueError("conditional reads are limited to read-model routes")
+        if not self._base_url:
+            raise BusinessApiUnavailable("business api url is not configured")
+        token = self._token()
+        if not token:
+            raise BusinessApiAuthError("missing business api token")
+        url = self._base_url + path
+        if params:
+            url = f"{url}?{urllib.parse.urlencode(params, doseq=True)}"
+        headers = {
+            "Accept-Encoding": "gzip",
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "X-CostFlow-Actor-Session-Id": self._actor_session(),
+            "X-CostFlow-Client-Version": self._version_provider(),
+            "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
+            "X-CostFlow-Operation-Id": uuid.uuid4().hex,
+        }
+        if etag:
+            headers["If-None-Match"] = str(etag)
+        started = time.perf_counter()
+        try:
+            response = self._raw_request("GET", url, headers=headers, body=None)
+        except Exception as exc:
+            self._record_api_event(
+                method="GET",
+                path=path,
+                status=0,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                operation_id=headers["X-CostFlow-Operation-Id"],
+                diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                error=type(exc).__name__,
+            )
+            raise
+        self._record_api_event(
+            method="GET",
+            path=path,
+            status=response.status,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+            operation_id=headers["X-CostFlow-Operation-Id"],
+            diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+        )
+        response_etag = str(response.headers.get("etag") or etag or "")
+        if response.status == 304:
+            return ConditionalReadResult(None, 304, response_etag, True)
+        return ConditionalReadResult(
+            self._handle(response.status, response.text),
+            response.status,
+            response_etag,
+            False,
+        )
 
     def validate_mutation(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/mutations/validate", payload=payload)
@@ -343,9 +425,8 @@ class BusinessApiClient:
             else None
         )
         started = time.perf_counter()
-        status = 0
         try:
-            status, text = self._raw_request(method, url, headers=headers, body=body)
+            response = self._raw_request(method, url, headers=headers, body=body)
         except Exception as exc:
             self._record_api_event(
                 method=method,
@@ -360,12 +441,12 @@ class BusinessApiClient:
         self._record_api_event(
             method=method,
             path=path,
-            status=status,
+            status=response.status,
             elapsed_ms=(time.perf_counter() - started) * 1000,
             operation_id=headers["X-CostFlow-Operation-Id"],
             diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
         )
-        return self._handle(status, text)
+        return self._handle(response.status, response.text)
 
     def _request_multipart(
         self,
@@ -386,25 +467,25 @@ class BusinessApiClient:
         boundary = f"----CostFlow{uuid.uuid4().hex}"
         body_parts: list[bytes] = []
         for key, value in fields.items():
-            body_parts.append(f"--{boundary}\r\n".encode("utf-8"))
+            body_parts.append(f"--{boundary}\r\n".encode())
             body_parts.append(
-                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode("utf-8")
+                f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode()
             )
             body_parts.append(str(value).encode("utf-8"))
             body_parts.append(b"\r\n")
         filename = os.path.basename(file_path)
-        body_parts.append(f"--{boundary}\r\n".encode("utf-8"))
+        body_parts.append(f"--{boundary}\r\n".encode())
         body_parts.append(
             (
                 f'Content-Disposition: form-data; name="{file_field}"; '
                 f'filename="{filename}"\r\n'
                 "Content-Type: application/octet-stream\r\n\r\n"
-            ).encode("utf-8")
+            ).encode()
         )
         with open(file_path, "rb") as fh:
             body_parts.append(fh.read())
         body_parts.append(b"\r\n")
-        body_parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body_parts.append(f"--{boundary}--\r\n".encode())
         body = b"".join(body_parts)
         headers = {
             "X-CostFlow-Client-Version": self._version_provider(),
@@ -417,9 +498,8 @@ class BusinessApiClient:
         if auth_required and token:
             headers["Authorization"] = f"Bearer {token}"
         started = time.perf_counter()
-        status = 0
         try:
-            status, text = self._raw_request(method, self._base_url + path, headers=headers, body=body)
+            response = self._raw_request(method, self._base_url + path, headers=headers, body=body)
         except Exception as exc:
             self._record_api_event(
                 method=method,
@@ -434,12 +514,12 @@ class BusinessApiClient:
         self._record_api_event(
             method=method,
             path=path,
-            status=status,
+            status=response.status,
             elapsed_ms=(time.perf_counter() - started) * 1000,
             operation_id=headers["X-CostFlow-Operation-Id"],
             diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
         )
-        return self._handle(status, text)
+        return self._handle(response.status, response.text)
 
     def _raw_request(
         self,
@@ -448,9 +528,18 @@ class BusinessApiClient:
         *,
         headers: dict[str, str],
         body: bytes | None,
-    ) -> tuple[int, str]:
+    ) -> RawHttpResponse:
         if self._transport is not None:
-            return self._transport(method, url, headers, body)
+            result = self._transport(method, url, headers, body)
+            if len(result) == 2:
+                status, text = result
+                return RawHttpResponse(int(status), str(text), {})
+            status, text, response_headers = result
+            return RawHttpResponse(
+                int(status),
+                str(text),
+                {str(key).lower(): str(value) for key, value in dict(response_headers).items()},
+            )
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         context = None
         if url.lower().startswith("https"):
@@ -463,11 +552,23 @@ class BusinessApiClient:
         opener = urllib.request.build_opener(*handlers)
         try:
             with opener.open(request, timeout=self._timeout) as response:
-                return getattr(response, "status", 200), response.read().decode(
-                    "utf-8", errors="replace"
+                response_headers = {
+                    str(key).lower(): str(value) for key, value in response.headers.items()
+                }
+                return RawHttpResponse(
+                    int(getattr(response, "status", 200)),
+                    _decode_http_body(response.read(), response_headers),
+                    response_headers,
                 )
         except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8", errors="replace")
+            response_headers = {
+                str(key).lower(): str(value) for key, value in exc.headers.items()
+            }
+            return RawHttpResponse(
+                int(exc.code),
+                _decode_http_body(exc.read(), response_headers),
+                response_headers,
+            )
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             raise BusinessApiUnavailable(f"business api unavailable: {exc}") from exc
 
@@ -596,3 +697,9 @@ def _detail_message(text: str) -> str:
         if payload.get("detail"):
             return str(payload["detail"])
     return str(text or "").strip()
+
+
+def _decode_http_body(body: bytes, headers: dict[str, str]) -> str:
+    if str(headers.get("content-encoding") or "").casefold() == "gzip":
+        body = gzip.decompress(body)
+    return bytes(body or b"").decode("utf-8", errors="replace")
