@@ -54,6 +54,7 @@ class Settings:
     login_failure_window_seconds: int = 15 * 60
     active_session_enforcement_enabled: bool = True
     runtime_environment: str = "development"
+    trusted_proxy_ips: tuple[str, ...] = ()
     features: tuple[str, ...] = field(
         default_factory=lambda: (
             "cloud_authoritative_writes",
@@ -127,6 +128,11 @@ class Settings:
                 cls.active_session_enforcement_enabled,
             ),
             runtime_environment=_env("BUSINESS_API_ENVIRONMENT", cls.runtime_environment).lower(),
+            trusted_proxy_ips=tuple(
+                item.strip()
+                for item in _env("BUSINESS_API_TRUSTED_PROXY_IPS").split(",")
+                if item.strip()
+            ),
         )
 
     @property

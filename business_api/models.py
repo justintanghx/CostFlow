@@ -55,6 +55,11 @@ class UserContext(BaseModel):
     role: str = "editor"
     display_name: str = ""
     project_ids: list[str] = Field(default_factory=list)
+    force_password_change: bool = False
+
+
+class PasswordChangeRequest(BaseModel):
+    new_password: str = Field(min_length=12)
 
 
 class ImpactRule(BaseModel):
