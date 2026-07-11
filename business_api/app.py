@@ -20,6 +20,7 @@ from .auth import AuthBackend, AuthError, SupabaseAuthBackend
 from .config import Settings
 from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
 from .impact import ImpactGraph
+from .import_lifecycle import PostgresImportLifecycleStore
 from .models import (
     ApiError,
     ClientDiagnosticListResponse,
@@ -457,6 +458,8 @@ def _validate_production_components(app: FastAPI) -> None:
         raise RuntimeError("production requires PostgresSessionChecker")
     if not isinstance(app.state.account_security, PostgresAccountSecurityStore):
         raise RuntimeError("production requires PostgresAccountSecurityStore")
+    if not isinstance(app.state.import_lifecycle_store, PostgresImportLifecycleStore):
+        raise RuntimeError("production requires PostgresImportLifecycleStore")
 
 
 def _default_account_security(settings: Settings) -> AccountSecurityStore:
@@ -604,6 +607,11 @@ def create_app(
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(settings)
     app.state.account_security = account_security or _default_account_security(settings)
+    app.state.import_lifecycle_store = (
+        PostgresImportLifecycleStore(settings.business_db_dsn)
+        if settings.is_production
+        else None
+    )
 
     async def secure_import_revision(import_request: ImportRequest) -> int:
         repository: BusinessRepository = app.state.repository
