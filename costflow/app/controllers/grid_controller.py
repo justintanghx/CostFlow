@@ -2450,6 +2450,106 @@ class GridMixin:
                     f"Cloud-authoritative flow projection: {len(rows):,} rows (read-only)"
                 )
             self.lbl_table_hint.setStyleSheet("color: #174ea6; font-weight: bold;")
+
+    def _v2_uses_cloud_analysis_projection(self) -> bool:
+        return (
+            self._v2_analysis_projection_view_key() != ""
+            and str(getattr(self, "_business_api_analysis_projection_state", "") or "")
+            != "idle"
+        )
+
+    def _v2_cloud_analysis_projection_rows(self):
+        from costflow.views.grid import GridRow
+        from costflow.views.scoped_workbench_dialog import _aliases_for_mode
+
+        result = getattr(self, "_business_api_analysis_projection_result", None)
+        if result is None:
+            return []
+        mode = self._v2_view_mode
+        view_key = str(getattr(result, "view_key", "") or "")
+        stale = (
+            str(getattr(self, "_business_api_analysis_projection_state", "") or "")
+            == "api_cache_stale"
+        )
+        rows = []
+        for nested in result.rows:
+            values = dict(nested.get("values") or {})
+            cells = {
+                key: "" if value is None else str(value)
+                for key, value in values.items()
+            }
+            cells.update(_aliases_for_mode(values, mode))
+            row_key = str(nested.get("row_key") or "")
+            row = GridRow(
+                row_id=f"analysis-{view_key}-{row_key}",
+                record_id=-1,
+                level=0,
+                cells=cells,
+                raw_cells={
+                    **values,
+                    "row_key": row_key,
+                    "section": str(nested.get("section") or ""),
+                    "group_key": str(nested.get("group_key") or ""),
+                    "analysis_projection_view_key": view_key,
+                    "analysis_projection_source": str(result.source or ""),
+                },
+            )
+            row.readonly_override.update(cells)
+            if stale:
+                message = (
+                    "Business API analysis projection is stale and read-only; "
+                    "local data is not used."
+                )
+                row.tooltips.update({key: message for key in cells})
+            rows.append(row)
+        return rows
+
+    def _v2_refresh_cloud_analysis_projection_grid(self) -> None:
+        rows = self._v2_cloud_analysis_projection_rows()
+        self._v2_base_grid_rows = list(rows)
+        rows = self._v2_apply_header_filters_to_rows(rows)
+        mode_key = getattr(self._v2_view_mode, "value", str(self._v2_view_mode))
+        frozen_count = int(
+            (getattr(self, "_v2_frozen_count_by_mode", {}) or {}).get(mode_key, 0) or 0
+        )
+        stack = getattr(self, "_v2_center_stack", None)
+        if stack is not None:
+            stack.setCurrentWidget(self._v2_dyn_grid)
+        self._v2_dyn_grid.apply_state(
+            rows=rows,
+            footer=None,
+            mode=self._v2_view_mode,
+            hidden_keys=self._v2_hidden_keys,
+            frozen_count=frozen_count,
+            collapsed_groups=self._v2_collapsed_groups_for_mode(),
+        )
+        self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+        self._v2_update_header_markers()
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is None:
+            return
+        state = str(getattr(self, "_business_api_analysis_projection_state", "") or "")
+        if state == "loading":
+            text = "Cloud analysis projection is loading (read-only)."
+            color = "#b06000"
+        elif state == "api_unavailable":
+            text = (
+                "Cloud analysis projection unavailable; "
+                "local fallback disabled (read-only)."
+            )
+            color = "#b3261e"
+        elif state == "api_cache_stale":
+            text = f"Cloud analysis projection stale cache: {len(rows):,} rows (read-only)."
+            color = "#b06000"
+        elif state == "api_cache":
+            text = f"Cloud analysis projection cache: {len(rows):,} rows (read-only)."
+            color = "#174ea6"
+        else:
+            text = f"Cloud analysis projection live: {len(rows):,} rows (read-only)."
+            color = "#174ea6"
+        hint.setText(text)
+        hint.setStyleSheet(f"color: {color}; font-weight: bold;")
+
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
@@ -2458,6 +2558,9 @@ class GridMixin:
         _strip = getattr(self, "_v2_metric_strip", None)
         if _strip is not None:
             _strip.setVisible(False)
+        if self._v2_uses_cloud_analysis_projection():
+            self._v2_refresh_cloud_analysis_projection_grid()
+            return
         if (
             getattr(getattr(self, "_v2_view_mode", None), "value", "") == "flow"
             and str(getattr(self, "_business_api_flow_projection_state", "")) == "idle"
@@ -3679,6 +3782,11 @@ class GridMixin:
                     idx = 0
                 mode = cycle[(idx + 1) % len(cycle)]
             if mode == self._v2_view_mode:
+                if (
+                    hasattr(self, "_v2_prepare_business_api_analysis_projection")
+                    and self._v2_prepare_business_api_analysis_projection(mode)
+                ):
+                    self._v2_refresh_grid()
                 return
             # 视角切换默认退出成本汇总钻取（_v2_open_cost_summary_project 流程会
             # 通过 _v2_suppress_project_default_view 抑制这里的清理）。
@@ -3701,6 +3809,8 @@ class GridMixin:
             # #16b: 切到栈页视图(指标/付款/预算/报告)时立即同步禁用冻结按钮(refresh 对这些视图提前
             # return, 不会走到冻结状态更新)→ 防在指标分析点冻结操作隐藏主 grid 致错乱。
             self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
+            if hasattr(self, "_v2_prepare_business_api_analysis_projection"):
+                self._v2_prepare_business_api_analysis_projection(mode)
             self._v2_refresh_grid()
             # Keep TopToolbar toggle in sync (avoid recursion via blockSignals).
             if self._v2_top_toolbar is not None:

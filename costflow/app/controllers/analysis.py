@@ -1795,6 +1795,198 @@ class AnalysisMixin:
         except Exception as exc:  # scheduling failure must stay fail-closed and visible
             self._set_business_api_flow_projection_unavailable(str(exc))
 
+    def _v2_analysis_projection_view_key(self, mode=None) -> str:
+        value = str(getattr(mode or getattr(self, "_v2_view_mode", None), "value", "") or "")
+        return value if value in {"cost_code", "fee_category", "metrics"} else ""
+
+    def _v2_stop_business_api_analysis_projection(self) -> None:
+        for worker in list(
+            getattr(self, "_business_api_analysis_projection_workers", ()) or ()
+        ):
+            if worker.isRunning():
+                worker.cancel()
+        guard = getattr(self, "_business_api_analysis_projection_guard", None)
+        if guard is not None:
+            guard.begin()
+        self._business_api_analysis_projection_worker = None
+        self._business_api_analysis_projection_state = "idle"
+        self._business_api_analysis_projection_result = None
+        self._business_api_analysis_projection_view_key = ""
+        self._business_api_analysis_projection_read_only = True
+        self._business_api_analysis_projection_error = ""
+
+    def _v2_prepare_business_api_analysis_projection(self, mode) -> bool:
+        """Enter one cloud analysis mode, or leave legacy local mode unchanged."""
+        view_key = self._v2_analysis_projection_view_key(mode)
+        if not view_key:
+            self._v2_stop_business_api_analysis_projection()
+            return False
+        cloud_source = str(getattr(self, "excel_path", "") or "").startswith(
+            "business-api://"
+        )
+        if not cloud_source:
+            self._v2_stop_business_api_analysis_projection()
+            return False
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            self._set_business_api_analysis_projection_unavailable(
+                view_key,
+                "Business API analysis projection has no database session",
+            )
+            return True
+        try:
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
+            )
+
+            enabled = business_api_read_models_enabled(db)
+        except Exception as exc:  # fail closed when authority mode cannot be determined
+            self._set_business_api_analysis_projection_unavailable(view_key, str(exc))
+            return True
+        if not enabled:
+            self._v2_stop_business_api_analysis_projection()
+            return False
+        if (
+            self._business_api_analysis_projection_view_key == view_key
+            and self._business_api_analysis_projection_state != "idle"
+        ):
+            return True
+        try:
+            self._start_business_api_analysis_projection_refresh(view_key)
+        except Exception as exc:  # noqa: BLE001 - startup failure stays visible and fail-closed
+            self._set_business_api_analysis_projection_unavailable(view_key, str(exc))
+        return True
+
+    def _start_business_api_analysis_projection_refresh(self, view_key: str) -> None:
+        """Run the complete B5c-a loader in a generation-guarded QThread."""
+        from costflow.services.business_api_read_models import (
+            load_analysis_projection_for_desktop,
+        )
+        from costflow.workers.business_api_read_worker import (
+            AnalysisProjectionReadWorker,
+            ReadGenerationGuard,
+        )
+
+        previous = getattr(self, "_business_api_analysis_projection_worker", None)
+        if previous is not None and previous.isRunning():
+            previous.cancel()
+        guard = getattr(self, "_business_api_analysis_projection_guard", None)
+        if guard is None:
+            guard = ReadGenerationGuard()
+            self._business_api_analysis_projection_guard = guard
+        generation = guard.begin()
+        project_ids = ()
+        if view_key == "metrics":
+            project_ids = tuple(
+                sorted(
+                    {
+                        str(project_id or "").strip()
+                        for project_id in (
+                            getattr(self, "_v2_metrics_scope_pids", None) or ()
+                        )
+                        if str(project_id or "").strip()
+                    }
+                )
+            )
+        db = self._costflow_db
+        cloud = getattr(self, "_costflow_cloud", None)
+        self._business_api_analysis_projection_state = "loading"
+        self._business_api_analysis_projection_result = None
+        self._business_api_analysis_projection_view_key = view_key
+        self._business_api_analysis_projection_read_only = True
+        self._business_api_analysis_projection_error = ""
+        worker = AnalysisProjectionReadWorker(
+            generation=generation,
+            guard=guard,
+            load=lambda: load_analysis_projection_for_desktop(
+                db,
+                cloud,
+                view_key=view_key,
+                project_ids=project_ids,
+                read_models_enabled=True,
+            ),
+            parent=self,
+        )
+        worker.loaded.connect(self._on_business_api_analysis_projection_loaded)
+        worker.failed.connect(self._on_business_api_analysis_projection_failed)
+        worker.finished.connect(
+            lambda: self._release_business_api_analysis_projection_worker(worker)
+        )
+        workers = getattr(self, "_business_api_analysis_projection_workers", None)
+        if workers is None:
+            workers = []
+            self._business_api_analysis_projection_workers = workers
+        workers.append(worker)
+        self._business_api_analysis_projection_worker = worker
+        worker.start()
+
+    def _release_business_api_analysis_projection_worker(self, worker) -> None:
+        workers = getattr(self, "_business_api_analysis_projection_workers", None)
+        if workers is not None and worker in workers:
+            workers.remove(worker)
+        if worker is not getattr(self, "_business_api_analysis_projection_worker", None):
+            worker.deleteLater()
+
+    def _on_business_api_analysis_projection_loaded(self, generation: int, result) -> None:
+        guard = getattr(self, "_business_api_analysis_projection_guard", None)
+        if guard is None or not guard.is_current(generation):
+            return
+        expected = self._v2_analysis_projection_view_key()
+        if not expected or str(getattr(result, "view_key", "") or "") != expected:
+            self._set_business_api_analysis_projection_unavailable(
+                expected,
+                "Business API analysis projection view changed before repaint",
+            )
+            self._v2_refresh_grid()
+            return
+        self._apply_business_api_analysis_projection_result(result)
+        self._v2_refresh_grid()
+
+    def _on_business_api_analysis_projection_failed(self, generation: int, error: str) -> None:
+        guard = getattr(self, "_business_api_analysis_projection_guard", None)
+        if guard is None or not guard.is_current(generation):
+            return
+        view_key = self._v2_analysis_projection_view_key()
+        if not view_key:
+            return
+        self._set_business_api_analysis_projection_unavailable(view_key, error)
+        self._v2_refresh_grid()
+
+    def _set_business_api_analysis_projection_unavailable(
+        self,
+        view_key: str,
+        error: str,
+    ) -> None:
+        self._business_api_analysis_projection_state = "api_unavailable"
+        self._business_api_analysis_projection_result = None
+        self._business_api_analysis_projection_view_key = str(view_key or "")
+        self._business_api_analysis_projection_read_only = True
+        self._business_api_analysis_projection_error = str(
+            error or "Business API analysis projection is unavailable"
+        )
+
+    def _apply_business_api_analysis_projection_result(self, result) -> None:
+        source = str(getattr(result, "source", "") or "")
+        if source == "api_unavailable":
+            self._set_business_api_analysis_projection_unavailable(
+                str(getattr(result, "view_key", "") or ""),
+                str(getattr(result, "diagnostic", "") or ""),
+            )
+            return
+        if source not in {"api_live", "api_cache", "api_cache_stale"}:
+            self._set_business_api_analysis_projection_unavailable(
+                str(getattr(result, "view_key", "") or ""),
+                "Business API analysis projection returned an invalid source",
+            )
+            return
+        self._business_api_analysis_projection_result = result
+        self._business_api_analysis_projection_state = (
+            "api_cache_stale" if bool(getattr(result, "stale", False)) else source
+        )
+        self._business_api_analysis_projection_view_key = str(result.view_key or "")
+        self._business_api_analysis_projection_read_only = True
+        self._business_api_analysis_projection_error = str(result.diagnostic or "")
+
     def _v2_after_master_data_changed(self) -> None:
         """主数据(标准项目/供应商)在视角里被增/删/改/导入后的统一收尾:
         标记 DB 脏 → (防抖)用新主数据重识别未识别行 → 刷新当前视图。与旧弹窗 refresh_after_save 同口径。"""

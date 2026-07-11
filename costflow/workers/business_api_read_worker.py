@@ -155,3 +155,7 @@ class FlowProjectionReadWorker(QThread):
 
     def _may_publish(self) -> bool:
         return not self._cancelled.is_set() and self._guard.is_current(self._generation)
+
+
+class AnalysisProjectionReadWorker(FlowProjectionReadWorker):
+    """Run one complete B5c analysis projection load off the Qt event loop."""
