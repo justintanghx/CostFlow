@@ -198,8 +198,11 @@ class ClientDiagnosticListResponse(BaseModel):
 
 class QueueCounts(BaseModel):
     queued: int = 0
+    leased: int = 0
     running: int = 0
     failed: int = 0
+    succeeded: int = 0
+    dead: int = 0
     done: int = 0
 
 
@@ -217,7 +220,9 @@ class ComputeJobSummary(BaseModel):
     operation_id: str
     diagnostics_id: str
     job_type: str
-    status: Literal["queued", "running", "failed", "done"] = "queued"
+    status: Literal["queued", "leased", "running", "succeeded", "failed", "dead", "done"] = (
+        "queued"
+    )
     cache_scopes: list[str] = Field(default_factory=list)
     project_ids: list[str] = Field(default_factory=list)
     source_key: str = ""
@@ -225,6 +230,8 @@ class ComputeJobSummary(BaseModel):
     source_detail: str = ""
     rows_imported: int = 0
     rows_skipped: int = 0
+    attempts: int = 0
+    output_revision: int | None = None
     created_at: str = ""
 
 
@@ -243,8 +250,9 @@ class ComputeJobListResponse(BaseModel):
 class ComputeJobRunItem(BaseModel):
     job_id: str
     job_type: str
-    status: Literal["failed", "done"]
+    status: Literal["failed", "dead", "succeeded", "done"]
     detail: str = ""
+    output_revision: int | None = None
 
 
 class ComputeJobRunResponse(BaseModel):
