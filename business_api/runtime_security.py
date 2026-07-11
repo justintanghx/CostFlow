@@ -34,10 +34,10 @@ def verify_runtime(compose: dict[str, Any], runtime: dict[str, Any]) -> list[Fin
     for name, service in services.items():
         if not isinstance(service, dict):
             continue
-        for path, host_port in _published_ports(service):
-            if host_port == 8000:
+        for path, target_port, published, loopback in _published_ports(service):
+            if target_port == 8000 and published and not loopback:
                 findings.append(Finding("public_8000", f"services.{name}.{path}", "remove host API port 8000; expose TLS gateway only"))
-            if host_port == 5432:
+            if target_port == 5432 and published and not loopback:
                 findings.append(Finding("public_postgres", f"services.{name}.{path}", "remove PostgreSQL host port 5432"))
         findings.extend(_resource_findings(name, service))
         findings.extend(_secret_findings(name, service))
@@ -50,14 +50,17 @@ def _published_ports(service: dict[str, Any]):
     for index, port in enumerate(service.get("ports") or []):
         path = f"ports[{index}]"
         if isinstance(port, str):
-            head = port.split("/")[0].split(":")[0] if port.count(":") == 1 else port.split("/")[0].split(":")[-2]
+            pieces = port.split("/")[0].split(":")
             try:
-                yield path, int(head)
+                if len(pieces) == 1:
+                    yield path, int(pieces[0]), False, False
+                else:
+                    yield path, int(pieces[-1]), True, pieces[0] in {"127.0.0.1", "::1"}
             except ValueError:
                 continue
-        elif isinstance(port, dict) and str(port.get("host_ip", "0.0.0.0")) not in {"127.0.0.1", "::1"}:
+        elif isinstance(port, dict):
             try:
-                yield path, int(port.get("published"))
+                yield path, int(port.get("target")), bool(port.get("published")), str(port.get("host_ip", "0.0.0.0")) in {"127.0.0.1", "::1"}
             except (TypeError, ValueError):
                 continue
 
