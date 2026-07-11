@@ -94,14 +94,19 @@ async def complete_compute_job(
         output_params: tuple[Any, ...] = (result.row_count,)
     else:
         await cur.execute(
-            """select output_revision from business_flow_projection_outputs
+            """select output_revision,leaf_rows from business_flow_projection_outputs
             where output_revision=%s""",
             (result.output_revision,),
         )
-        if await cur.fetchone() is None:
+        manifest = await cur.fetchone()
+        if manifest is None:
             raise RuntimeError("compute job cannot succeed without persisted flow projection output")
-        output_detail_sql = "jsonb_build_object('detail_rows',%s,'rollup_rows',%s)"
-        output_params = (result.detail_rows, result.rollup_rows)
+        if int(manifest.get("leaf_rows") or 0) != result.leaf_rows:
+            raise RuntimeError("compute job cannot succeed with a partial leaf output manifest")
+        output_detail_sql = (
+            "jsonb_build_object('detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s)"
+        )
+        output_params = (result.detail_rows, result.rollup_rows, result.leaf_rows)
 
     await cur.execute(
         f"""

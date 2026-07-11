@@ -30,6 +30,9 @@ class _Cursor:
     async def fetchone(self) -> dict[str, Any] | None:
         return self.fetches.pop(0) if self.fetches else None
 
+    async def fetchall(self) -> list[dict[str, Any]]:
+        return []
+
 
 class _CursorContext:
     def __init__(self, cursor: _Cursor) -> None:

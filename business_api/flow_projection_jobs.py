@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from .flow_leaf_projection import rebuild_flow_leaf_projection
 from .models import ComputeJobRunItem, ComputeJobRunResponse
 
 FLOW_JOB_TYPE = "rebuild_split_rows"
@@ -17,6 +18,7 @@ class FlowProjectionResult:
     output_revision: int
     detail_rows: int
     rollup_rows: int
+    leaf_rows: int = 0
 
 
 async def claim_flow_job(
@@ -138,6 +140,11 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         """,
         (output_revision, output_revision, source_key, source_key),
     )
+    leaf_rows = await rebuild_flow_leaf_projection(
+        cur,
+        source_key=source_key,
+        output_revision=output_revision,
+    )
     await cur.execute(
         """
         select
@@ -157,17 +164,18 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     )
     await cur.execute(
         """insert into business_flow_projection_outputs(
-        output_revision,source_key,source_batch_id,detail_rows,rollup_rows,created_at)
-        values(%s,%s,%s,%s,%s,now())""",
+        output_revision,source_key,source_batch_id,detail_rows,rollup_rows,leaf_rows,created_at)
+        values(%s,%s,%s,%s,%s,%s,now())""",
         (
             output_revision,
             source_key,
             str(job.get("source_batch_id") or ""),
             detail_rows,
             rollup_rows,
+            leaf_rows,
         ),
     )
-    return FlowProjectionResult(output_revision, detail_rows, rollup_rows)
+    return FlowProjectionResult(output_revision, detail_rows, rollup_rows, leaf_rows)
 
 
 async def lock_running_flow_job(cur: Any, job: dict[str, Any]) -> dict[str, Any]:
@@ -203,17 +211,22 @@ async def complete_flow_job(
     if result.output_revision <= 0:
         raise RuntimeError("flow job cannot succeed without an output revision")
     await cur.execute(
-        """select output_revision from business_flow_projection_outputs
+        """select output_revision,leaf_rows from business_flow_projection_outputs
         where output_revision=%s""",
         (result.output_revision,),
     )
-    if await cur.fetchone() is None:
+    manifest = await cur.fetchone()
+    if manifest is None:
         raise RuntimeError("flow job cannot succeed without persisted projection output")
+    if int(manifest.get("leaf_rows") or 0) != result.leaf_rows:
+        raise RuntimeError("flow job cannot succeed with a partial leaf output manifest")
     await cur.execute(
         """
         update business_compute_jobs
         set status='succeeded', output_revision=%s,
-            output_detail=jsonb_build_object('detail_rows',%s,'rollup_rows',%s),
+            output_detail=jsonb_build_object(
+              'detail_rows',%s,'rollup_rows',%s,'leaf_rows',%s
+            ),
             finished_at=now(), lease_owner=null, lease_token=null,
             lease_expires_at=null, heartbeat_at=now(), last_error=null
         where job_id=%s and status='running' and lease_token=%s
@@ -222,6 +235,7 @@ async def complete_flow_job(
             result.output_revision,
             result.detail_rows,
             result.rollup_rows,
+            result.leaf_rows,
             str(job.get("job_id") or ""),
             str(job.get("lease_token") or ""),
         ),
