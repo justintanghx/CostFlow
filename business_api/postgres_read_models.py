@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from .analysis_projections import read_analysis_projection
 from .models import UserContext
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
@@ -454,6 +455,32 @@ class PostgresReadModelProvider:
         }
         payload["canonical_hash"] = _flow_canonical_hash(payload)
         return payload
+
+    def analysis_projection(
+        self,
+        *,
+        view_key: str,
+        project_ids: tuple[str, ...],
+        limit: int = 100,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        try:
+            return read_analysis_projection(
+                self._fetchall,
+                org_id=self._org_id,
+                view_key=view_key,
+                project_ids=project_ids,
+                limit=limit,
+                cursor=cursor,
+            )
+        except (InvalidReadModelCursor, ReadModelUnavailable):
+            raise
+        except Exception as exc:
+            if _is_projection_schema_unavailable(exc):
+                raise ReadModelUnavailable(
+                    "analysis projection migrations 019 and 026 are unavailable"
+                ) from exc
+            raise
 
     def _project_rows(self, *, include_sub_rows: bool) -> list[dict[str, Any]]:
         rows = self._fetchall(

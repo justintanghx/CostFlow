@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -16,6 +16,7 @@ from .account_security import (
     InMemoryAccountSecurityStore,
     PostgresAccountSecurityStore,
 )
+from .analysis_projections import ANALYSIS_VIEW_KEYS
 from .auth import AuthBackend, AuthError, SupabaseAuthBackend
 from .config import Settings
 from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
@@ -90,6 +91,17 @@ def _is_version_older(client_version: str, minimum: str) -> bool:
     right = _version_tuple(minimum)
     width = max(len(left), len(right))
     return left + (0,) * (width - len(left)) < right + (0,) * (width - len(right))
+
+
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    expected = str(etag or "").strip()
+    for token in str(if_none_match or "").split(","):
+        candidate = token.strip()
+        if candidate == "*":
+            return True
+        if candidate.removeprefix("W/") == expected.removeprefix("W/"):
+            return True
+    return False
 
 
 def _ids(request: Request) -> tuple[str, str]:
@@ -1237,6 +1249,87 @@ def create_app(
             )
             return build_read_model_envelope(
                 "flow_projection",
+                scope=scope,
+                payload=payload,
+                generated_at=str(payload.get("generated_at") or ""),
+            )
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_cursor", "message": str(exc)},
+            ) from exc
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/analysis/{view_key}", response_model=ReadModelEnvelope)
+    async def read_analysis_projection(
+        view_key: str,
+        response: Response,
+        user: UserContext = Depends(_require_user),
+        project_ids: list[str] = Query(default_factory=list),
+        limit: int = Query(default=100, ge=1, le=250),
+        cursor: str = Query(default=""),
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
+        if view_key not in ANALYSIS_VIEW_KEYS:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "unknown_analysis_projection",
+                    "message": f"unknown analysis projection {view_key!r}",
+                },
+            )
+        requested = tuple(
+            sorted(
+                {
+                    str(project_id or "").strip()
+                    for project_id in project_ids
+                    if str(project_id or "").strip()
+                }
+            )
+        )
+        if requested:
+            _require_project_access(list(requested), user)
+            effective = requested
+        else:
+            effective = tuple(
+                sorted(
+                    {
+                        str(project_id or "").strip()
+                        for project_id in user.project_ids
+                        if str(project_id or "").strip()
+                    }
+                )
+            )
+        provider: ReadModelProvider = app.state.read_model_provider
+        scope = {
+            "view_key": view_key,
+            "project_ids": list(effective),
+            "limit": limit,
+            "cursor": str(cursor or ""),
+        }
+        try:
+            payload = provider.analysis_projection(
+                view_key=view_key,
+                project_ids=effective,
+                limit=limit,
+                cursor=cursor,
+            )
+            etag = f'"{str(payload.get("canonical_hash") or "")}"'
+            projection_revision = str(payload.get("projection_revision") or "")
+            cache_headers = {
+                "ETag": etag,
+                "X-Projection-Revision": projection_revision,
+            }
+            if _etag_matches(if_none_match, etag):
+                return Response(status_code=304, headers=cache_headers)
+            for key, value in cache_headers.items():
+                response.headers[key] = value
+            return build_read_model_envelope(
+                "analysis_projection",
                 scope=scope,
                 payload=payload,
                 generated_at=str(payload.get("generated_at") or ""),
