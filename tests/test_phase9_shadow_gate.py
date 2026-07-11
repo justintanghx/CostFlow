@@ -1,0 +1,337 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+from contextlib import AbstractContextManager
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import phase9_shadow_gate as mod  # noqa: E402
+
+
+def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
+    sql_dir = tmp_path / "business_api" / "sql"
+    sql_dir.mkdir(parents=True)
+    expected: list[tuple[str, str, str]] = []
+    for number in range(13, 26):
+        version = f"{number:03d}"
+        name = f"{version}_gate_test.sql"
+        payload = f"select '{version}' as migration_marker;\n"
+        (sql_dir / name).write_text(payload, encoding="utf-8", newline="\n")
+        expected.append((version, name, hashlib.sha256(payload.encode("utf-8")).hexdigest()))
+    return tmp_path, expected
+
+
+class _Result:
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return list(self.rows)
+
+
+class _Transaction(AbstractContextManager):
+    def __init__(self, connection: _Connection) -> None:
+        self.connection = connection
+
+    def __enter__(self):
+        self.connection.transactions += 1
+        return self
+
+    def __exit__(self, exc_type, _exc, _traceback):
+        if exc_type is None:
+            self.connection.commits += 1
+        else:
+            self.connection.rollbacks += 1
+        return False
+
+
+class _Connection:
+    def __init__(
+        self,
+        *,
+        database: str = "costflow_shadow",
+        lock_acquired: bool = True,
+        ledger=None,
+    ) -> None:
+        self.database = database
+        self.lock_acquired = lock_acquired
+        self.ledger = dict(ledger or {})
+        self.calls: list[tuple[str, object]] = []
+        self.migration_order: list[str] = []
+        self.transactions = 0
+        self.commits = 0
+        self.rollbacks = 0
+        self.closed = False
+
+    def transaction(self):
+        return _Transaction(self)
+
+    def execute(self, sql: str, params=None):
+        normalized = " ".join(sql.lower().split())
+        self.calls.append((normalized, params))
+        if normalized.startswith("select current_database()"):
+            return _Result([(self.database,)])
+        if "pg_try_advisory_xact_lock" in normalized:
+            return _Result([(self.lock_acquired,)])
+        if normalized.startswith("select migration_version"):
+            return _Result(
+                [
+                    {
+                        "migration_version": version,
+                        "filename": filename,
+                        "sha256": checksum,
+                    }
+                    for version, (filename, checksum) in sorted(self.ledger.items())
+                ]
+            )
+        if normalized.startswith("insert into public.phase9_shadow_migrations"):
+            version, filename, checksum = params
+            self.ledger[str(version)] = (str(filename), str(checksum))
+            return _Result()
+        if "as migration_marker" in normalized:
+            self.migration_order.append(normalized.split("'")[1])
+        return _Result()
+
+    def close(self):
+        self.closed = True
+
+
+def _output(capsys) -> tuple[str, dict[str, object]]:
+    raw = capsys.readouterr().out
+    return raw, json.loads(raw)
+
+
+def test_default_plan_lists_ordered_hashes_and_never_opens(tmp_path, capsys):
+    root, expected = _migration_root(tmp_path)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("dry-run must not open a connection or subprocess")
+
+    exit_code = mod.main(
+        [],
+        root=root,
+        environ={"SHADOW_DSN_REF": "postgresql://u:secret@db/costflow_shadow"},
+        connector=forbidden,
+        test_runner=forbidden,
+    )
+
+    assert exit_code == 0
+    raw, payload = _output(capsys)
+    assert payload["status"] == "planned"
+    assert payload["connection_opened"] is False
+    assert [
+        (item["version"], item["filename"], item["sha256"]) for item in payload["migrations"]
+    ] == expected
+    assert payload["tests"]["real_postgres"] == [
+        "tests/test_business_api_postgres_roundtrip.py",
+        "tests/test_phase9_shadow_postgres_gate.py",
+    ]
+    assert "tests/test_flow_projection_jobs.py" in payload["tests"]["local_contract"]
+    assert "secret" not in raw
+
+
+def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsys):
+    root, expected = _migration_root(tmp_path)
+    secret = "postgresql://gate_user:super-secret@db/costflow_shadow"
+    connection = _Connection()
+    observed: dict[str, object] = {}
+
+    def connector(dsn: str):
+        observed["connector_dsn"] = dsn
+        return connection
+
+    def test_runner(command, *, env, cwd):
+        observed.update(command=command, env=env, cwd=cwd)
+        return subprocess.CompletedProcess(
+            command,
+            0,
+            stdout=f"private output {secret}".encode(),
+            stderr=b"",
+        )
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": secret, "KEEP_ME": "safe"},
+        connector=connector,
+        test_runner=test_runner,
+    )
+
+    assert exit_code == 0
+    raw, payload = _output(capsys)
+    assert payload["status"] == "passed"
+    assert payload["migration_result"]["applied"] == [item[0] for item in expected]
+    assert connection.migration_order == [item[0] for item in expected]
+    assert sum("pg_try_advisory_xact_lock" in sql for sql, _ in connection.calls) == 1
+    assert connection.transactions == connection.commits == 1
+    assert connection.closed is True
+    assert observed["connector_dsn"] == secret
+    assert secret not in observed["command"]
+    assert observed["env"]["COSTFLOW_TEST_POSTGRES_DSN"] == secret
+    assert "SHADOW_DSN_REF" not in observed["env"]
+    assert observed["env"]["KEEP_ME"] == "safe"
+    assert secret not in raw
+    assert "super-secret" not in json.dumps(payload)
+    assert payload["test_result"]["stdout_bytes"] > 0
+
+
+@pytest.mark.parametrize("target", ["production", "prod"])
+def test_apply_rejects_every_production_target_before_env_or_connection(target, tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("production rejection must happen before external access")
+
+    exit_code = mod.main(
+        ["--apply", "--target", target],
+        root=root,
+        environ={},
+        connector=forbidden,
+        test_runner=forbidden,
+    )
+
+    assert exit_code == mod.EXIT_CONFIG
+    _raw, payload = _output(capsys)
+    assert payload["status"] == "failed"
+    assert payload["error_code"] == "target_rejected"
+    assert payload["connection_opened"] is False
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "postgresql://gate_user:secret-never-print@db/costflow_prod",
+        "postgresql://gate_user:secret-never-print@[invalid/costflow_shadow",
+    ],
+)
+def test_apply_rejects_non_shadow_dsn_without_emitting_it(secret, tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("invalid DSN must be rejected before connection")
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": secret},
+        connector=forbidden,
+        test_runner=forbidden,
+    )
+
+    assert exit_code == mod.EXIT_CONFIG
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "invalid_shadow_dsn"
+    assert payload["connection_opened"] is False
+    assert secret not in raw
+    assert "secret-never-print" not in raw
+
+
+def test_apply_rejects_actual_non_shadow_database_before_lock(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+    connection = _Connection(database="costflow_prod")
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": "postgresql://u:secret@db/costflow_shadow"},
+        connector=lambda _dsn: connection,
+        test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
+    )
+
+    assert exit_code == mod.EXIT_CONFIG
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "connected_database_rejected"
+    assert payload["connection_opened"] is True
+    assert not any("pg_try_advisory_xact_lock" in sql for sql, _ in connection.calls)
+    assert connection.rollbacks == 1
+    assert "secret" not in raw
+
+
+def test_checksum_drift_rolls_back_before_any_migration_or_test(tmp_path, capsys):
+    root, expected = _migration_root(tmp_path)
+    connection = _Connection(
+        ledger={"020": (expected[7][1], "0" * 64)},
+    )
+    test_calls: list[object] = []
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": "postgresql://u:secret@db/costflow_shadow"},
+        connector=lambda _dsn: connection,
+        test_runner=lambda *args, **kwargs: test_calls.append((args, kwargs)),
+    )
+
+    assert exit_code == mod.EXIT_MIGRATION
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "migration_checksum_drift"
+    assert payload["error_context"] == {"version": "020"}
+    assert connection.migration_order == []
+    assert connection.rollbacks == 1
+    assert test_calls == []
+    assert "secret" not in raw
+
+
+def test_unavailable_advisory_lock_fails_once_without_retry(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+    connection = _Connection(lock_acquired=False)
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": "postgresql://u:secret@db/costflow_shadow"},
+        connector=lambda _dsn: connection,
+        test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
+    )
+
+    assert exit_code == mod.EXIT_LOCKED
+    _raw, payload = _output(capsys)
+    assert payload["error_code"] == "concurrent_gate"
+    assert sum("pg_try_advisory_xact_lock" in sql for sql, _ in connection.calls) == 1
+    assert connection.migration_order == []
+    assert connection.rollbacks == 1
+
+
+def test_test_failure_returns_child_exit_without_emitting_child_output(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+    secret = "postgresql://u:test-failure-secret@db/costflow_shadow"
+    connection = _Connection()
+
+    def failing_runner(command, *, env, cwd):
+        assert env["COSTFLOW_TEST_POSTGRES_DSN"] == secret
+        return subprocess.CompletedProcess(
+            command,
+            7,
+            stdout=f"failure {secret}".encode(),
+            stderr=f"password={secret}".encode(),
+        )
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": secret},
+        connector=lambda _dsn: connection,
+        test_runner=failing_runner,
+    )
+
+    assert exit_code == 7
+    raw, payload = _output(capsys)
+    assert payload["status"] == "failed"
+    assert payload["error_code"] == "tests_failed"
+    assert payload["test_result"]["exit_code"] == 7
+    assert payload["test_result"]["stdout_bytes"] > 0
+    assert payload["test_result"]["stderr_bytes"] > 0
+    assert secret not in raw
+    assert "test-failure-secret" not in raw
