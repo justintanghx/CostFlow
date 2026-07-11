@@ -19,15 +19,30 @@ from .project_rollup_jobs import (
     ProjectRollupResult,
     rebuild_project_rollup,
 )
+from .vendor_supplier_jobs import (
+    SUPPLIER_ROLLUP_JOB_TYPE,
+    VENDOR_RESOLUTION_JOB_TYPE,
+    SupplierRollupResult,
+    VendorResolutionResult,
+    rebuild_vendor_resolution,
+    recalculate_supplier_rollups,
+)
 
 PROJECT_RESOLUTION_JOB_TYPE = "rebuild_project_resolution"
-ProjectionResult = FlowProjectionResult | ProjectRollupResult
+ProjectionResult = (
+    FlowProjectionResult
+    | ProjectRollupResult
+    | VendorResolutionResult
+    | SupplierRollupResult
+)
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
 PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
     FLOW_JOB_TYPE: rebuild_flow_projection,
     PROJECT_RESOLUTION_JOB_TYPE: rebuild_flow_projection,
+    VENDOR_RESOLUTION_JOB_TYPE: rebuild_vendor_resolution,
     PROJECT_ROLLUP_JOB_TYPE: rebuild_project_rollup,
+    SUPPLIER_ROLLUP_JOB_TYPE: recalculate_supplier_rollups,
 }
 
 
@@ -80,7 +95,67 @@ async def complete_compute_job(
     if result.output_revision <= 0:
         raise RuntimeError("compute job cannot succeed without an output revision")
 
-    if job_type == PROJECT_ROLLUP_JOB_TYPE:
+    if job_type == VENDOR_RESOLUTION_JOB_TYPE:
+        await cur.execute(
+            """
+            select output_revision,row_count,flow_output_revision
+            from business_vendor_resolution_outputs
+            where job_id=%s and output_revision=%s
+            """,
+            (job_id, result.output_revision),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None:
+            raise RuntimeError(
+                "compute job cannot succeed without persisted vendor resolution output"
+            )
+        if (
+            int(manifest.get("row_count") or 0) != result.row_count
+            or int(manifest.get("flow_output_revision") or 0)
+            != result.flow_output_revision
+        ):
+            raise RuntimeError(
+                "compute job cannot succeed with a partial vendor resolution manifest"
+            )
+        output_detail_sql = (
+            "jsonb_build_object('row_count',%s,'flow_output_revision',%s)"
+        )
+        output_params = (result.row_count, result.flow_output_revision)
+    elif job_type == SUPPLIER_ROLLUP_JOB_TYPE:
+        await cur.execute(
+            """
+            select output_revision,row_count,vendor_resolution_revision,
+                   leaf_output_revision
+            from business_supplier_rollup_outputs
+            where job_id=%s and output_revision=%s
+            """,
+            (job_id, result.output_revision),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None:
+            raise RuntimeError(
+                "compute job cannot succeed without persisted supplier rollup output"
+            )
+        if (
+            int(manifest.get("row_count") or 0) != result.row_count
+            or int(manifest.get("vendor_resolution_revision") or 0)
+            != result.vendor_resolution_revision
+            or int(manifest.get("leaf_output_revision") or 0)
+            != result.leaf_output_revision
+        ):
+            raise RuntimeError(
+                "compute job cannot succeed with a partial supplier rollup manifest"
+            )
+        output_detail_sql = (
+            "jsonb_build_object('row_count',%s,'vendor_resolution_revision',%s,"
+            "'leaf_output_revision',%s)"
+        )
+        output_params = (
+            result.row_count,
+            result.vendor_resolution_revision,
+            result.leaf_output_revision,
+        )
+    elif job_type == PROJECT_ROLLUP_JOB_TYPE:
         await cur.execute(
             """
             select output_revision from business_project_rollup_outputs

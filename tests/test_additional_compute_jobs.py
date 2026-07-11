@@ -17,6 +17,12 @@ from business_api.project_rollup_jobs import (
     ProjectRollupResult,
     rebuild_project_rollup,
 )
+from business_api.vendor_supplier_jobs import (
+    SupplierRollupResult,
+    VendorResolutionResult,
+    rebuild_vendor_resolution,
+    recalculate_supplier_rollups,
+)
 
 
 class _Cursor:
@@ -128,14 +134,19 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
     assert set(PERSISTED_OUTPUT_HANDLERS) == {
         "rebuild_split_rows",
         "rebuild_project_resolution",
+        "rebuild_vendor_resolution",
         "recalculate_project_rollups",
+        "recalculate_supplier_rollups",
     }
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_split_rows"] is rebuild_flow_projection
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_project_resolution"] is rebuild_flow_projection
+    assert PERSISTED_OUTPUT_HANDLERS["rebuild_vendor_resolution"] is rebuild_vendor_resolution
+    assert (
+        PERSISTED_OUTPUT_HANDLERS["recalculate_supplier_rollups"]
+        is recalculate_supplier_rollups
+    )
     for unsupported in (
         "fingerprint_source_rows",
-        "rebuild_vendor_resolution",
-        "recalculate_supplier_rollups",
         "recalculate_contract_rollups",
         "manual_review_required",
     ):
@@ -205,19 +216,56 @@ def test_project_rollup_completion_requires_its_persisted_manifest() -> None:
             "recalculate_project_rollups",
             ProjectRollupResult(output_revision=5, row_count=1),
         ),
+        (
+            "rebuild_vendor_resolution",
+            VendorResolutionResult(
+                output_revision=5,
+                row_count=3,
+                flow_output_revision=4,
+            ),
+        ),
+        (
+            "recalculate_supplier_rollups",
+            SupplierRollupResult(
+                output_revision=5,
+                row_count=2,
+                vendor_resolution_revision=4,
+                leaf_output_revision=3,
+            ),
+        ),
     ],
 )
 def test_new_registered_types_complete_only_after_typed_output(
     job_type: str,
-    handler_result: FlowProjectionResult | ProjectRollupResult,
+    handler_result: (
+        FlowProjectionResult
+        | ProjectRollupResult
+        | VendorResolutionResult
+        | SupplierRollupResult
+    ),
 ) -> None:
     job = _job(job_type)
+    if isinstance(handler_result, VendorResolutionResult):
+        manifest = {
+            "output_revision": handler_result.output_revision,
+            "row_count": handler_result.row_count,
+            "flow_output_revision": handler_result.flow_output_revision,
+        }
+    elif isinstance(handler_result, SupplierRollupResult):
+        manifest = {
+            "output_revision": handler_result.output_revision,
+            "row_count": handler_result.row_count,
+            "vendor_resolution_revision": handler_result.vendor_resolution_revision,
+            "leaf_output_revision": handler_result.leaf_output_revision,
+        }
+    else:
+        manifest = {"output_revision": handler_result.output_revision}
     cursor = _Cursor(
         fetchones=[
             job,
             {"job_id": job["job_id"]},
             job,
-            {"output_revision": handler_result.output_revision},
+            manifest,
         ]
     )
     connection = _Connection(cursor)
@@ -242,8 +290,12 @@ def test_new_registered_types_complete_only_after_typed_output(
     assert connection.commits == 3
 
 
-def test_registered_handler_failure_rolls_back_before_retry_state() -> None:
-    job = _job("recalculate_project_rollups")
+@pytest.mark.parametrize(
+    "job_type",
+    ["rebuild_vendor_resolution", "recalculate_supplier_rollups"],
+)
+def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str) -> None:
+    job = _job(job_type)
     cursor = _Cursor(fetchones=[job, {"job_id": job["job_id"]}, job])
     connection = _Connection(cursor)
 
@@ -255,7 +307,7 @@ def test_registered_handler_failure_rolls_back_before_retry_state() -> None:
             connection,
             max_jobs=1,
             worker_id="worker-1",
-            handlers={"recalculate_project_rollups": broken_handler},
+            handlers={job_type: broken_handler},
         )
     )
 
@@ -267,7 +319,12 @@ def test_registered_handler_failure_rolls_back_before_retry_state() -> None:
 
 @pytest.mark.parametrize(
     "job_type",
-    ["rebuild_project_resolution", "recalculate_project_rollups"],
+    [
+        "rebuild_project_resolution",
+        "recalculate_project_rollups",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
+    ],
 )
 def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) -> None:
     job = _job(job_type)
@@ -292,8 +349,6 @@ def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) 
     "job_type",
     [
         "fingerprint_source_rows",
-        "rebuild_vendor_resolution",
-        "recalculate_supplier_rollups",
         "recalculate_contract_rollups",
         "manual_review_required",
         "unknown-job",

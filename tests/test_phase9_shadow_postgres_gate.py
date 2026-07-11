@@ -65,7 +65,7 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_019_021_024_025_026_027_are_ready(shadow_dsn: str) -> None:
+def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_dsn: str) -> None:
     with _connect(shadow_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
@@ -79,6 +79,10 @@ def test_shadow_migrations_019_021_024_025_026_027_are_ready(shadow_dsn: str) ->
               to_regclass('public.business_project_rollup_rows') is not null,
               to_regclass('public.business_project_rollup_outputs') is not null,
               to_regclass('public.business_flow_projection_leaf_rows') is not null,
+              to_regclass('public.business_vendor_resolution_rows') is not null,
+              to_regclass('public.business_vendor_resolution_outputs') is not null,
+              to_regclass('public.business_supplier_rollup_rows') is not null,
+              to_regclass('public.business_supplier_rollup_outputs') is not null,
               exists(
                 select 1 from information_schema.columns
                 where table_schema='public'
@@ -99,12 +103,25 @@ def test_shadow_migrations_019_021_024_025_026_027_are_ready(shadow_dsn: str) ->
             """
             select migration_version
             from public.phase9_shadow_migrations
-            where migration_version in ('019','021','024','025','026','027')
+            where migration_version in ('019','021','024','025','026','027','028')
             order by migration_version
             """
         ).fetchall()
 
-    assert readiness == (True, True, True, True, True, True, True, True)
+    assert readiness == (
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+    )
     assert lifecycle_columns == 3
     assert [row[0] for row in ledger_versions] == [
         "019",
@@ -113,6 +130,7 @@ def test_shadow_migrations_019_021_024_025_026_027_are_ready(shadow_dsn: str) ->
         "025",
         "026",
         "027",
+        "028",
     ]
 
 

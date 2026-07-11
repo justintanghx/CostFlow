@@ -1,0 +1,597 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from business_api.compute_projection_jobs import complete_compute_job
+from business_api.impact import ImpactGraph
+from business_api.vendor_supplier_jobs import (
+    SupplierRollupResult,
+    VendorResolutionResult,
+    rebuild_vendor_resolution,
+    recalculate_supplier_rollups,
+)
+from costflow.project_map import VendorIndex, VendorResolver, make_vendor
+from costflow.schema import record_id_for_key
+
+
+class _VendorCursor:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.rowcount = 1
+        self._rows: list[dict[str, Any]] = []
+        self.record_keys = (
+            "speed:request:1",
+            "speed:request:2",
+            "speed:request:3",
+            "speed:request:4",
+        )
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        normalized = " ".join(sql.split()).lower()
+        self.calls.append((normalized, tuple(params)))
+        if "from business_vendor_resolution_outputs" in normalized:
+            self._rows = []
+        elif "from business_flow_projection_outputs" in normalized:
+            self._rows = [{"output_revision": 11}]
+        elif (
+            "from business_projection_revisions" in normalized
+            and "for update" in normalized
+        ):
+            self._rows = [{"revision": 4}]
+        elif "from cloud_vendor_master" in normalized:
+            self._rows = [
+                {
+                    "vendor_id": "V-1",
+                    "vendor_number": "V-001",
+                    "vendor_name": "Home Depot",
+                    "scope_of_work": "Materials",
+                },
+                {
+                    "vendor_id": "V-2",
+                    "vendor_number": "V-002",
+                    "vendor_name": "Fresh Supply",
+                    "scope_of_work": "Supply",
+                },
+            ]
+        elif "from source_transactions source" in normalized:
+            self._rows = [
+                {
+                    "source_key": "speed",
+                    "record_key": self.record_keys[0],
+                    "payee": "Home Depot",
+                    "source_batch_id": "batch-1",
+                    "flow_output_revision": 11,
+                },
+                {
+                    "source_key": "speed",
+                    "record_key": self.record_keys[1],
+                    "payee": "Fresh Supply",
+                    "source_batch_id": "batch-1",
+                    "flow_output_revision": 11,
+                },
+                {
+                    "source_key": "speed",
+                    "record_key": self.record_keys[2],
+                    "payee": "Fresh Supply",
+                    "source_batch_id": "batch-1",
+                    "flow_output_revision": 11,
+                },
+                {
+                    "source_key": "speed",
+                    "record_key": self.record_keys[3],
+                    "payee": "Mystery Payee",
+                    "source_batch_id": "batch-1",
+                    "flow_output_revision": 11,
+                },
+            ]
+        elif "from business_vendor_resolution_rows" in normalized:
+            self._rows = [
+                {
+                    "record_id": record_id_for_key(self.record_keys[1]),
+                    "recognized_vendor_id": "V-OLD",
+                    "vendor_number": "V-OLD",
+                    "recognized_vendor_name": "Deleted Supplier",
+                    "recognized_vendor_state": "confirmed",
+                    "recognized_vendor_method": "exact_name",
+                    "recognized_vendor_score": 1.0,
+                    "is_user_override": False,
+                },
+                {
+                    "record_id": record_id_for_key(self.record_keys[2]),
+                    "recognized_vendor_id": "V-1",
+                    "vendor_number": "V-001",
+                    "recognized_vendor_name": "Home Depot",
+                    "recognized_vendor_state": "confirmed",
+                    "recognized_vendor_method": "exact_name",
+                    "recognized_vendor_score": 1.0,
+                    "is_user_override": False,
+                },
+            ]
+        elif "from cell_state" in normalized:
+            self._rows = [
+                {
+                    "record_id": record_id_for_key(self.record_keys[0]),
+                    "column": "recognized_vendor_id",
+                    "value": "V-1",
+                },
+                {
+                    "record_id": record_id_for_key(self.record_keys[0]),
+                    "column": "recognized_vendor_name",
+                    "value": "Manual Home Depot",
+                },
+            ]
+        else:
+            self._rows = []
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return dict(self._rows[0]) if self._rows else None
+
+    async def fetchall(self) -> list[dict[str, Any]]:
+        return [dict(row) for row in self._rows]
+
+
+class _SupplierCursor:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.rowcount = 1
+        self._rows: list[dict[str, Any]] = []
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        normalized = " ".join(sql.split()).lower()
+        self.calls.append((normalized, tuple(params)))
+        if "from business_supplier_rollup_outputs" in normalized:
+            self._rows = []
+        elif (
+            "from business_compute_jobs" in normalized
+            and "rebuild_vendor_resolution" in normalized
+        ):
+            self._rows = [{"output_revision": 5}]
+        elif (
+            "from business_projection_revisions" in normalized
+            and "for update" in normalized
+        ):
+            self._rows = [{"revision": 2}]
+        elif "from cloud_vendor_master" in normalized:
+            self._rows = [
+                {
+                    "vendor_id": "V-1",
+                    "vendor_number": "V-001",
+                    "vendor_name": "Home Depot",
+                    "scope_of_work": "Materials",
+                },
+                {
+                    "vendor_id": "V-2",
+                    "vendor_number": "V-002",
+                    "vendor_name": "Zero Flow Vendor",
+                    "scope_of_work": "Other",
+                },
+            ]
+        elif "from business_flow_projection_leaf_rows leaf" in normalized:
+            self._rows = [
+                {
+                    "project_id": "project-1",
+                    "row_id": "leaf-1",
+                    "record_id": 101,
+                    "split_amount": "10.00",
+                    "leaf_output_revision": 11,
+                    "raw_payee": "Home Depot",
+                    "recognized_vendor_id": "V-1",
+                    "vendor_number": "V-001",
+                    "recognized_vendor_name": "Home Depot",
+                },
+                {
+                    "project_id": "project-1",
+                    "row_id": "leaf-2",
+                    "record_id": 101,
+                    "split_amount": "5.00",
+                    "leaf_output_revision": 11,
+                    "raw_payee": "Home Depot",
+                    "recognized_vendor_id": "V-1",
+                    "vendor_number": "V-001",
+                    "recognized_vendor_name": "Home Depot",
+                },
+                {
+                    "project_id": "project-1",
+                    "row_id": "leaf-3",
+                    "record_id": 102,
+                    "split_amount": "7.00",
+                    "leaf_output_revision": 11,
+                    "raw_payee": "Mystery Payee",
+                    "recognized_vendor_id": "",
+                    "vendor_number": "",
+                    "recognized_vendor_name": "",
+                },
+            ]
+        else:
+            self._rows = []
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return dict(self._rows[0]) if self._rows else None
+
+    async def fetchall(self) -> list[dict[str, Any]]:
+        return [dict(row) for row in self._rows]
+
+
+class _ReplayCursor:
+    def __init__(self, row: dict[str, Any] | None) -> None:
+        self.row = dict(row) if row is not None else None
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.rowcount = 1
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        self.calls.append((" ".join(sql.split()).lower(), tuple(params)))
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return dict(self.row) if self.row is not None else None
+
+    async def fetchall(self) -> list[dict[str, Any]]:
+        return []
+
+
+def _persisted_vendor_rows(cursor: _VendorCursor) -> list[dict[str, Any]]:
+    rows = []
+    for sql, params in cursor.calls:
+        if "insert into business_vendor_resolution_rows" not in sql:
+            continue
+        rows.append(
+            {
+                "record_key": params[2],
+                "record_id": params[3],
+                "raw_payee": params[4],
+                "vendor_id": params[5],
+                "vendor_number": params[6],
+                "vendor_name": params[7],
+                "state": params[8],
+                "method": params[9],
+                "score": params[10],
+                "is_user_override": params[11],
+            }
+        )
+    return rows
+
+
+def _persisted_supplier_rows(cursor: _SupplierCursor) -> list[dict[str, Any]]:
+    rows = []
+    for sql, params in cursor.calls:
+        if "insert into business_supplier_rollup_rows" not in sql:
+            continue
+        rows.append(
+            {
+                "project_id": params[1],
+                "group_key": params[2],
+                "section": params[3],
+                "vendor_id": params[4],
+                "vendor_number": params[5],
+                "vendor_name": params[6],
+                "scope": params[7],
+                "is_master": params[8],
+                "is_unmatched": params[9],
+                "flow_count": params[10],
+                "split_amount": float(params[11]),
+            }
+        )
+    return rows
+
+
+def test_vendor_resolution_preserves_valid_user_id_and_reresolves_orphan() -> None:
+    cursor = _VendorCursor()
+    job = {
+        "job_id": "vendor-job-1",
+        "job_type": "rebuild_vendor_resolution",
+        "operation_id": "operation-1",
+        "source_key": "speed",
+        "source_batch_id": "batch-1",
+    }
+
+    result = asyncio.run(rebuild_vendor_resolution(cursor, job))
+
+    assert result == VendorResolutionResult(
+        output_revision=5,
+        row_count=4,
+        flow_output_revision=11,
+    )
+    rows = _persisted_vendor_rows(cursor)
+    oracle = VendorResolver(
+        VendorIndex(
+            [
+                make_vendor("V-1", "Home Depot", vendor_number="V-001"),
+                make_vendor("V-2", "Fresh Supply", vendor_number="V-002"),
+            ]
+        )
+    ).resolve("Fresh Supply")
+    assert rows == [
+        {
+            "record_key": cursor.record_keys[0],
+            "record_id": record_id_for_key(cursor.record_keys[0]),
+            "raw_payee": "Home Depot",
+            "vendor_id": "V-1",
+            "vendor_number": "V-001",
+            "vendor_name": "Manual Home Depot",
+            "state": "user",
+            "method": "user",
+            "score": 1.0,
+            "is_user_override": True,
+        },
+        {
+            "record_key": cursor.record_keys[1],
+            "record_id": record_id_for_key(cursor.record_keys[1]),
+            "raw_payee": "Fresh Supply",
+            "vendor_id": "V-2",
+            "vendor_number": "V-002",
+            "vendor_name": "Fresh Supply",
+            "state": "confirmed",
+            "method": "exact_name",
+            "score": 1.0,
+            "is_user_override": False,
+        },
+        {
+            "record_key": cursor.record_keys[2],
+            "record_id": record_id_for_key(cursor.record_keys[2]),
+            "raw_payee": "Fresh Supply",
+            "vendor_id": "V-1",
+            "vendor_number": "V-001",
+            "vendor_name": "Home Depot",
+            "state": "confirmed",
+            "method": "exact_name",
+            "score": 1.0,
+            "is_user_override": False,
+        },
+        {
+            "record_key": cursor.record_keys[3],
+            "record_id": record_id_for_key(cursor.record_keys[3]),
+            "raw_payee": "Mystery Payee",
+            "vendor_id": "",
+            "vendor_number": "",
+            "vendor_name": "",
+            "state": "unmatched",
+            "method": "",
+            "score": 0.0,
+            "is_user_override": False,
+        },
+    ]
+    assert (
+        rows[1]["vendor_id"],
+        rows[1]["vendor_name"],
+        rows[1]["state"],
+        rows[1]["method"],
+        rows[1]["score"],
+    ) == (
+        oracle.vendor_id,
+        oracle.vendor_name,
+        oracle.state,
+        oracle.method,
+        oracle.score,
+    )
+
+
+def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> None:
+    cursor = _SupplierCursor()
+    job = {
+        "job_id": "supplier-job-1",
+        "job_type": "recalculate_supplier_rollups",
+        "operation_id": "operation-1",
+        "project_ids": ["project-1"],
+    }
+
+    result = asyncio.run(recalculate_supplier_rollups(cursor, job))
+
+    assert result == SupplierRollupResult(
+        output_revision=3,
+        row_count=4,
+        vendor_resolution_revision=5,
+        leaf_output_revision=11,
+    )
+    rows = _persisted_supplier_rows(cursor)
+    assert rows == [
+        {
+            "project_id": "",
+            "group_key": "master:V-1",
+            "section": "confirmed",
+            "vendor_id": "V-1",
+            "vendor_number": "V-001",
+            "vendor_name": "Home Depot",
+            "scope": "Materials",
+            "is_master": True,
+            "is_unmatched": False,
+            "flow_count": 0,
+            "split_amount": 0.0,
+        },
+        {
+            "project_id": "",
+            "group_key": "master:V-2",
+            "section": "confirmed",
+            "vendor_id": "V-2",
+            "vendor_number": "V-002",
+            "vendor_name": "Zero Flow Vendor",
+            "scope": "Other",
+            "is_master": True,
+            "is_unmatched": False,
+            "flow_count": 0,
+            "split_amount": 0.0,
+        },
+        {
+            "project_id": "project-1",
+            "group_key": "master:V-1",
+            "section": "confirmed",
+            "vendor_id": "V-1",
+            "vendor_number": "V-001",
+            "vendor_name": "Home Depot",
+            "scope": "Materials",
+            "is_master": True,
+            "is_unmatched": False,
+            "flow_count": 2,
+            "split_amount": 15.0,
+        },
+        {
+            "project_id": "project-1",
+            "group_key": "unmatched:Mystery Payee",
+            "section": "unconfirmed",
+            "vendor_id": "",
+            "vendor_number": "",
+            "vendor_name": "Mystery Payee",
+            "scope": "",
+            "is_master": False,
+            "is_unmatched": True,
+            "flow_count": 1,
+            "split_amount": 7.0,
+        },
+    ]
+
+
+def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() -> None:
+    vendor_cursor = _ReplayCursor(
+        {"output_revision": 8, "row_count": 3, "flow_output_revision": 7}
+    )
+    supplier_cursor = _ReplayCursor(
+        {
+            "output_revision": 9,
+            "row_count": 4,
+            "vendor_resolution_revision": 8,
+            "leaf_output_revision": 7,
+        }
+    )
+
+    vendor = asyncio.run(
+        rebuild_vendor_resolution(vendor_cursor, {"job_id": "vendor-replay"})
+    )
+    supplier = asyncio.run(
+        recalculate_supplier_rollups(supplier_cursor, {"job_id": "supplier-replay"})
+    )
+
+    assert vendor == VendorResolutionResult(8, 3, 7)
+    assert supplier == SupplierRollupResult(9, 4, 8, 7)
+    assert len(vendor_cursor.calls) == 1
+    assert len(supplier_cursor.calls) == 1
+
+
+def test_source_and_vendor_impacts_queue_resolution_before_supplier_rollup() -> None:
+    graph = ImpactGraph()
+    source = graph.resolve("import", "source_rows")
+    vendor_upsert = graph.resolve("upsert", "vendor_master")
+    vendor_delete = graph.resolve("delete", "vendor_master")
+
+    assert source.compute_jobs == [
+        "fingerprint_source_rows",
+        "rebuild_split_rows",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
+        "recalculate_project_rollups",
+    ]
+    assert "vendor_resolution" in source.read_models
+    assert "supplier_analysis" in source.read_models
+    for impact in (vendor_upsert, vendor_delete):
+        assert impact.compute_jobs == [
+            "rebuild_vendor_resolution",
+            "recalculate_supplier_rollups",
+        ]
+
+
+def test_upstream_dependency_gates_never_write_fake_outputs() -> None:
+    vendor_cursor = _ReplayCursor(None)
+    supplier_cursor = _ReplayCursor(None)
+
+    with pytest.raises(RuntimeError, match="matching persisted leaf projection"):
+        asyncio.run(
+            rebuild_vendor_resolution(
+                vendor_cursor,
+                {
+                    "job_id": "vendor-blocked",
+                    "source_key": "speed",
+                    "source_batch_id": "missing-batch",
+                },
+            )
+        )
+    with pytest.raises(RuntimeError, match="persisted vendor resolution"):
+        asyncio.run(
+            recalculate_supplier_rollups(
+                supplier_cursor,
+                {
+                    "job_id": "supplier-blocked",
+                    "operation_id": "missing-operation",
+                },
+            )
+        )
+
+    assert not any(
+        "insert into business_vendor_resolution_rows" in sql
+        or "insert into business_vendor_resolution_outputs" in sql
+        for sql, _params in vendor_cursor.calls
+    )
+    assert not any(
+        "insert into business_supplier_rollup_rows" in sql
+        or "insert into business_supplier_rollup_outputs" in sql
+        for sql, _params in supplier_cursor.calls
+    )
+
+
+@pytest.mark.parametrize(
+    ("job_type", "result", "manifest", "message"),
+    [
+        (
+            "rebuild_vendor_resolution",
+            VendorResolutionResult(5, 3, 4),
+            {"output_revision": 5, "row_count": 2, "flow_output_revision": 4},
+            "partial vendor resolution manifest",
+        ),
+        (
+            "recalculate_supplier_rollups",
+            SupplierRollupResult(6, 4, 5, 4),
+            {
+                "output_revision": 6,
+                "row_count": 4,
+                "vendor_resolution_revision": 5,
+                "leaf_output_revision": 3,
+            },
+            "partial supplier rollup manifest",
+        ),
+    ],
+)
+def test_typed_completion_rejects_partial_output_manifest(
+    job_type: str,
+    result: VendorResolutionResult | SupplierRollupResult,
+    manifest: dict[str, Any],
+    message: str,
+) -> None:
+    cursor = _ReplayCursor(manifest)
+    with pytest.raises(RuntimeError, match=message):
+        asyncio.run(
+            complete_compute_job(
+                cursor,
+                {
+                    "job_id": f"job-{job_type}",
+                    "job_type": job_type,
+                    "lease_token": "lease-1",
+                },
+                result,
+            )
+        )
+    assert not any("status='succeeded'" in sql for sql, _params in cursor.calls)
+
+
+def test_migration_028_defines_private_typed_vendor_and_supplier_outputs() -> None:
+    sql = Path("business_api/sql/028_vendor_supplier_projection.sql").read_text(
+        encoding="utf-8"
+    ).lower()
+
+    for table in (
+        "business_vendor_resolution_rows",
+        "business_vendor_resolution_outputs",
+        "business_supplier_rollup_rows",
+        "business_supplier_rollup_outputs",
+    ):
+        assert f"create table if not exists public.{table}" in sql
+        assert table in sql
+    assert "recognized_vendor_state text not null" in sql
+    assert "flow_count integer not null" in sql
+    assert "split_amount numeric not null" in sql
+    assert "job_id text not null unique" in sql
+    assert "values('vendor_resolution', 0)" in sql
+    assert "values('supplier_rollup', 0)" in sql
+    assert "revoke all privileges" in sql
+    assert "costflow_business" in sql
+    assert "contract" not in sql
+    assert "payment" not in sql

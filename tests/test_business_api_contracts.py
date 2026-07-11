@@ -3011,6 +3011,8 @@ def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
     assert {item["job_type"] for item in first_result["queued_jobs"]} == {
         "fingerprint_source_rows",
         "rebuild_split_rows",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
         "recalculate_project_rollups",
     }
     assert all(item["source_key"] == "speed_lark" for item in first_result["queued_jobs"])
