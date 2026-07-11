@@ -104,6 +104,31 @@ def _etag_matches(if_none_match: str, etag: str) -> bool:
     return False
 
 
+def _a8_read_model_response(
+    *,
+    response: Response,
+    read_model: str,
+    scope: dict[str, Any],
+    payload: dict[str, Any],
+    if_none_match: str,
+) -> ReadModelEnvelope | Response:
+    etag = f'"{str(payload.get("canonical_hash") or "")}"'
+    headers = {
+        "ETag": etag,
+        "X-Projection-Revision": str(payload.get("projection_revision") or ""),
+    }
+    if _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=headers)
+    for key, value in headers.items():
+        response.headers[key] = value
+    return build_read_model_envelope(
+        read_model,
+        scope=scope,
+        payload=payload,
+        generated_at=str(payload.get("generated_at") or ""),
+    )
+
+
 def _ids(request: Request) -> tuple[str, str]:
     operation_id = getattr(request.state, "operation_id", "")
     diagnostics_id = getattr(request.state, "diagnostics_id", "")
@@ -1165,6 +1190,68 @@ def create_app(
                 "off_process_costs",
                 payload=_scope_project_payload(provider.off_process_costs(), user),
             )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/cost-code-dict", response_model=ReadModelEnvelope)
+    async def read_cost_code_dict(
+        response: Response,
+        user: UserContext = Depends(_require_user),
+        limit: int = Query(default=200, ge=1, le=250),
+        cursor: str = Query(default=""),
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
+        del user
+        provider: ReadModelProvider = app.state.read_model_provider
+        scope = {"limit": limit, "cursor": str(cursor or "")}
+        try:
+            payload = provider.cost_code_dict(limit=limit, cursor=cursor)
+            return _a8_read_model_response(
+                response=response,
+                read_model="cost_code_dict",
+                scope=scope,
+                payload=payload,
+                if_none_match=if_none_match,
+            )
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_cursor", "message": str(exc)},
+            ) from exc
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/worker-roster", response_model=ReadModelEnvelope)
+    async def read_worker_roster(
+        response: Response,
+        user: UserContext = Depends(_require_user),
+        limit: int = Query(default=200, ge=1, le=250),
+        cursor: str = Query(default=""),
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
+        del user
+        provider: ReadModelProvider = app.state.read_model_provider
+        scope = {"limit": limit, "cursor": str(cursor or "")}
+        try:
+            payload = provider.worker_roster(limit=limit, cursor=cursor)
+            return _a8_read_model_response(
+                response=response,
+                read_model="worker_roster",
+                scope=scope,
+                payload=payload,
+                if_none_match=if_none_match,
+            )
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_cursor", "message": str(exc)},
+            ) from exc
         except ReadModelUnavailable as exc:
             raise HTTPException(
                 status_code=503,

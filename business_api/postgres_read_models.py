@@ -341,6 +341,95 @@ class PostgresReadModelProvider:
             "source_keys": list(clean_source_keys),
         }
 
+    def cost_code_dict(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        return self._a8_page(
+            read_model="cost_code_dict",
+            table="cloud_cost_code_dict",
+            select="""
+                code as row_key, code, description, desc_zh, scope_en, scope_zh,
+                level, sort_index, source, revision, updated_at
+            """,
+            order_by="sort_index asc, code asc",
+            cursor_columns=("sort_index", "code"),
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def worker_roster(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        return self._a8_page(
+            read_model="worker_roster",
+            table="cloud_worker_master",
+            select="""
+                id as row_key, id, worker_name, labor_trade, day_rate, hour_rate,
+                scope_cost_code, revision, updated_at
+            """,
+            order_by="worker_name asc, id asc",
+            cursor_columns=("worker_name", "id"),
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def _a8_page(
+        self,
+        *,
+        read_model: str,
+        table: str,
+        select: str,
+        order_by: str,
+        cursor_columns: tuple[str, str],
+        limit: int,
+        cursor: str,
+    ) -> dict[str, Any]:
+        clean_limit = max(1, min(int(limit or 200), 250))
+        revision_row = self._fetchall(
+            f"""
+            select coalesce(max(revision), 0) as revision, coalesce(max(updated_at::text), '') as generated_at
+            from {table}
+            where org_id = %s and coalesce(is_deleted, 0) = 0
+            """,
+            (self._org_id,),
+        )[0]
+        projection_revision = _int(revision_row.get("revision"))
+        generated_at = _text(revision_row.get("generated_at"))
+        scope_hash = _a8_scope_hash(read_model)
+        after = _decode_a8_cursor(cursor, projection_revision=projection_revision, scope_hash=scope_hash)
+        first_column, second_column = cursor_columns
+        where = ""
+        params: tuple[Any, ...] = (self._org_id,)
+        if after:
+            where = f" and ({first_column}, {second_column}) > (%s, %s)"
+            params += after
+        rows = self._fetchall(
+            f"""
+            select {select}
+            from {table}
+            where org_id = %s and coalesce(is_deleted, 0) = 0 {where}
+            order by {order_by}
+            limit %s
+            """,
+            params + (clean_limit + 1,),
+        )
+        has_more = len(rows) > clean_limit
+        page_rows = rows[:clean_limit]
+        next_cursor = ""
+        if has_more and page_rows:
+            last = page_rows[-1]
+            next_cursor = _encode_a8_cursor(
+                projection_revision=projection_revision,
+                scope_hash=scope_hash,
+                key=(_text(last.get(first_column)), _text(last.get(second_column))),
+            )
+        payload = {
+            "schema_version": "a8_read_model.v1",
+            "rows": page_rows,
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "projection_revision": projection_revision,
+            "generated_at": generated_at,
+        }
+        payload["canonical_hash"] = _a8_canonical_hash(payload)
+        return payload
+
     def project_mapping(self, *, source_project_token: str) -> dict[str, Any]:
         token = _text(source_project_token)
         if not token or ":" in token:
@@ -890,6 +979,59 @@ def _decode_flow_cursor(
 
 
 def _flow_canonical_hash(payload: Mapping[str, Any]) -> str:
+    canonical = json.dumps(
+        dict(payload),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _a8_scope_hash(read_model: str) -> str:
+    return hashlib.sha256(_text(read_model).encode("utf-8")).hexdigest()[:16]
+
+
+def _encode_a8_cursor(
+    *,
+    projection_revision: int,
+    scope_hash: str,
+    key: tuple[str, str],
+) -> str:
+    raw = json.dumps(
+        [projection_revision, scope_hash, *key],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_a8_cursor(
+    cursor: str,
+    *,
+    projection_revision: int,
+    scope_hash: str,
+) -> tuple[str, str] | None:
+    clean = _text(cursor)
+    if not clean:
+        return None
+    try:
+        padded = clean + "=" * (-len(clean) % 4)
+        value = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as exc:
+        raise InvalidReadModelCursor("A8 read-model cursor is invalid") from exc
+    if (
+        not isinstance(value, list)
+        or len(value) != 4
+        or _int(value[0]) != projection_revision
+        or _text(value[1]) != scope_hash
+        or not all(_text(item) for item in value[2:])
+    ):
+        raise InvalidReadModelCursor("A8 read-model cursor does not match this revision or scope")
+    return _text(value[2]), _text(value[3])
+
+
+def _a8_canonical_hash(payload: Mapping[str, Any]) -> str:
     canonical = json.dumps(
         dict(payload),
         ensure_ascii=False,

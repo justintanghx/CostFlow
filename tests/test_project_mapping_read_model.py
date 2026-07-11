@@ -23,6 +23,40 @@ class _Auth:
 class _Runner:
     def __call__(self, query: str, params: tuple[object, ...]):
         normalized = " ".join(query.lower().split())
+        if "from cloud_cost_code_dict" in normalized:
+            if "max(revision)" in normalized:
+                return [{"revision": 7, "generated_at": "2026-07-11T12:00:00+00:00"}]
+            return [
+                {
+                    "row_key": "01-00-0010",
+                    "code": "01-00-0010",
+                    "description": "Concrete",
+                    "desc_zh": "混凝土",
+                    "scope_en": "Foundation",
+                    "scope_zh": "基础",
+                    "level": 3,
+                    "sort_index": 1,
+                    "source": "manual",
+                    "revision": 7,
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                }
+            ]
+        if "from cloud_worker_master" in normalized:
+            if "max(revision)" in normalized:
+                return [{"revision": 5, "generated_at": "2026-07-11T12:00:00+00:00"}]
+            return [
+                {
+                    "row_key": "worker-1",
+                    "id": "worker-1",
+                    "worker_name": "Jane",
+                    "labor_trade": "Concrete",
+                    "day_rate": 400,
+                    "hour_rate": 50,
+                    "scope_cost_code": "01-00-0010",
+                    "revision": 5,
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                }
+            ]
         if "from cloud_project_mapping" in normalized:
             return [
                 {
@@ -63,9 +97,13 @@ class _Runner:
 
 def _client() -> TestClient:
     app = create_app(
-        Settings(api_version="0.1.0", min_client_version="2.2.0", supabase_url="x", supabase_anon_key="x"),
+        Settings(
+            api_version="0.1.0", min_client_version="2.2.0", supabase_url="x", supabase_anon_key="x"
+        ),
         auth_backend=_Auth(),
-        read_model_provider=PostgresReadModelProvider("postgresql://offline", query_runner=_Runner()),
+        read_model_provider=PostgresReadModelProvider(
+            "postgresql://offline", query_runner=_Runner()
+        ),
     )
     return TestClient(app)
 
@@ -82,9 +120,38 @@ def test_project_mapping_read_model_is_scoped_revisioned_and_cacheable() -> None
     assert payload["mapping"]["revision"] == 4
     assert payload["affected_sources"] == [{"source_key": "speed", "record_key": "record-1"}]
     assert payload["projection_refresh"]["output_revision"] == 9
-    assert client.get(
-        "/read-models/project-mappings/Project%20Two",
-        headers=_headers("allowed") | {"If-None-Match": first.headers["etag"]},
-    ).status_code == 304
+    assert (
+        client.get(
+            "/read-models/project-mappings/Project%20Two",
+            headers=_headers("allowed") | {"If-None-Match": first.headers["etag"]},
+        ).status_code
+        == 304
+    )
     denied = client.get("/read-models/project-mappings/Project%20Two", headers=_headers("denied"))
     assert denied.status_code == 403
+
+
+def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> None:
+    client = _client()
+
+    codes = client.get("/read-models/cost-code-dict", headers=_headers("allowed"))
+    assert codes.status_code == 200
+    code_payload = codes.json()["payload"]
+    assert code_payload["schema_version"] == "a8_read_model.v1"
+    assert code_payload["projection_revision"] == 7
+    assert code_payload["rows"][0]["code"] == "01-00-0010"
+    assert codes.headers["etag"] == f'"{code_payload["canonical_hash"]}"'
+    assert (
+        client.get(
+            "/read-models/cost-code-dict",
+            headers=_headers("allowed") | {"If-None-Match": codes.headers["etag"]},
+        ).status_code
+        == 304
+    )
+
+    workers = client.get("/read-models/worker-roster", headers=_headers("denied"))
+    assert workers.status_code == 200
+    worker_payload = workers.json()["payload"]
+    assert worker_payload["projection_revision"] == 5
+    assert worker_payload["rows"][0]["worker_name"] == "Jane"
+    assert workers.headers["x-projection-revision"] == "5"

@@ -47,6 +47,12 @@ class ReadModelProvider(Protocol):
     def off_process_costs(self) -> dict[str, Any]:
         """Return off-process cost rows for the staged desktop views."""
 
+    def cost_code_dict(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        """Return one keyset page of the shared cost-code dictionary."""
+
+    def worker_roster(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        """Return one keyset page of the shared worker roster."""
+
     def source_transactions(
         self,
         *,
@@ -148,6 +154,14 @@ class UnavailableReadModelProvider:
         self._raise()
 
     def off_process_costs(self) -> dict[str, Any]:
+        self._raise()
+
+    def cost_code_dict(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        self._raise()
+
+    def worker_roster(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
         self._raise()
 
     def source_transactions(
