@@ -139,7 +139,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Shared field catalog | `costflow/field_catalog.py`, `costflow/views/grid_columns.py` | Define the frozen UI redesign field keys, prefixes, source-column mappings and legacy grid-column bridge so presenters, grids, imports, filters, formulas and reports can share one dictionary. |
 | Master data sync & recognition cache | `costflow/master_data_sync.py`, `costflow/project_map.py`, `costflow/db.py` | Mirror Project/Vendor master rows into local SQLite, including display-only `project_number` / `vendor_number` columns, reuse the existing project/vendor name resolvers, and write automatic recognition results into `flow_transactions.recognized_*` cache columns. `replace_projects()` / `replace_vendors()` now preserve the hidden `project_id` / `vendor_id` when an import keeps the same business name and only changes the visible number, so number edits do not recreate the entity or emit delete tombstones. |
 | Project cost summary / project info redesign services | `costflow/services/project_views.py`, `costflow/services/business_edit_service.py`, `costflow/views/grid_columns.py`, `costflow/views/presenter.py`, `costflow/app/controllers/analysis.py`, `costflow/app/controllers/editing.py`, `costflow/app/controllers/grid_controller.py` | Build Phase 4/5/6 project cost summary and project info presenters from local SQLite mirror tables; expose the cost summary and Project Info PyQt grid views, formula fields, custom-column management, service-backed column preferences, permission-aware editable fields and project profile writes with audit/sync queue entries. Project profile and pending-cost writes now attach cloud-ready `ChangeEnvelope` metadata through `BusinessEditService`, and in staged cloud mode the non-custom `project-info` profile edit path plus the non-custom `cost-summary` profile/pending-cost edit paths now commit through `business_api` instead of writing local SQLite directly. |
-| Unified analysis redesign presenters | `costflow/services/analysis_views.py` | Provide Phase 8 service-level presenters for flow, scope cost-code, contract planning, supplier, fee category and cost metrics views using shared field semantics, leaf split amounts, project/vendor mapping and cost summary formulas. Metrics jump-to-project filters carry project type and cost-owner metadata so the dialog combo boxes filter the selectable project list. |
+| Unified analysis redesign presenters | `business_api/analysis_projections.py`, `business_api/vendor_supplier_jobs.py`, `costflow/services/business_api_read_models.py`, `costflow/app/controllers/analysis.py`, `costflow/app/controllers/grid_controller.py` | Server jobs resolve vendor identities and materialize supplier rollups, while the scoped analysis API publishes cost-code, fee-category, supplier and metrics projections. The desktop loads those projections through the validated encrypted read cache and wires them into the existing analysis grid modes; it does not recompute shared analysis from local flow rows when cloud data is unavailable. Metrics jump-to-project filters retain project type and cost-owner metadata. |
 | Report versions and snapshots | `costflow/services/reports.py`, `costflow/views/report_browser.py`, `costflow/app/controllers/analysis.py` | Generate Phase 9 weekly/monthly report versions, immutable revisions and snapshot payloads for global, project, cost-owner and project-type scopes using the local report mirror tables; expose a real PyQt report browser with scoped generation, time-version/revision browsing, formatted snapshot sections, an editable final report surface, Word/PDF export and automatic generation rule settings. |
 | Auth, permissions and scoped windows | `costflow/services/permissions.py`, `costflow/services/scoped_views.py`, `costflow/views/scoped_workbench_dialog.py` | Provide Phase 10 local Supabase Auth mirror services, account approval, role/project permission checks with allow/deny reasons, and Phase 13 cost-owner/project-type/project scoped presenter filtering plus a non-modal PyQt scoped workbench that reuses existing cost summary, report and analysis services. In the Phase 9A cloud cutover, admin-service write operations require a recently issued Supabase `aal2` token, so account/user/session changes need fresh MFA step-up rather than only a remembered admin session. |
 | Source acquisition metadata | `costflow/services/source_versioning.py` | Retained only for local acquisition metadata, migration diagnostics and tests. It must not publish authoritative source rows or replace cloud source state; production source imports go through `business_api /imports/files`. |
@@ -523,6 +523,11 @@ analysis screens. Flow rows can be grouped by cost owner, project type, project
 id, `flow_cost_code` or time. Scope cost-code rows use `scope_cost_code` as the
 main dimension while preserving flow cost-code details; flow codes that cannot
 resolve through the scope code index are returned in an unmatched scope section.
+The cloud runtime now materializes vendor resolution and supplier rollup
+projections in PostgreSQL and serves supplier, cost-code, fee-category and
+metrics analysis through scoped, revisioned API pages. Desktop analysis modes
+consume those pages through the encrypted read cache; the legacy local
+presenters remain recovery/test references rather than production authority.
 Contract planning rows use linked contract data where available and otherwise
 show leaf split amount as uncontracted payment. Supplier rows prefer
 `cloud_vendor_mapping` and then `flow_transactions.recognized_vendor_*`.
@@ -675,6 +680,10 @@ rows.
 - **View modes**: the toolbar switches between project-level views (cost summary
   and project info) and analytical views (supplier, cost code, contract, fee
   category, metrics), each available as a flat table or a matrix where supported.
+  Supplier, cost-code, fee-category and metrics selections request their cloud
+  analysis projection asynchronously. Live or validated cached rows repaint the
+  shared grid; unavailable or invalid projections show an explicit unavailable
+  state instead of invoking local flow analysis.
   Metrics jump-to-project dialogs keep project type and cost-owner metadata in
   their selectable project choices so both combo filters remain usable after the
   dialog opens.
@@ -1028,12 +1037,12 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 
 | Metric | Count |
 | --- | --- |
-| Clusters (top-level areas) | 7 |
-| Packages (dirs with `__init__.py`) | 10 |
-| Modules (`.py` files) | 227 |
-| Classes | 411 |
-| Module-level functions | 1229 |
-| Methods (functions inside classes) | 2783 |
+| Clusters (top-level areas) | 8 |
+| Packages (dirs with `__init__.py`) | 11 |
+| Modules (`.py` files) | 237 |
+| Classes | 436 |
+| Module-level functions | 1307 |
+| Methods (functions inside classes) | 2906 |
 
 ### Cluster: `costflow (root)`
 
@@ -1076,7 +1085,7 @@ _Application shell: window wiring, bootstrap, legacy adapter._
 | `costflow/app/__init__.py` | 0 | 0 | 0 | Application-layer helpers used while ``CostFlow.py`` remains the entry point. |
 | `costflow/app/bootstrap.py` | 0 | 2 | 0 | Dependency bootstrap for the CostFlow desktop app. |
 | `costflow/app/legacy_adapter.py` | 0 | 6 | 0 | Compatibility bridge from v2 ``Record`` objects to legacy dict rows. |
-| `costflow/app/main_window.py` | 1 | 3 | 188 | CostFlow desktop application window and entry point. |
+| `costflow/app/main_window.py` | 1 | 3 | 190 | CostFlow desktop application window and entry point. |
 
 ### Cluster: `costflow/app/controllers`
 
@@ -1085,17 +1094,17 @@ _MainWindow controller mixins (one responsibility each)._
 | Module | Classes | Funcs | Methods | Summary |
 | --- | --- | --- | --- | --- |
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
-| `costflow/app/controllers/analysis.py` | 1 | 0 | 126 | Summary views, data imports, AI analysis and translation for the main window. |
+| `costflow/app/controllers/analysis.py` | 1 | 0 | 146 | Summary views, data imports, AI analysis and translation for the main window. |
 | `costflow/app/controllers/download_controller.py` | 1 | 2 | 37 | Download workflow and row bridge for the main window. |
 | `costflow/app/controllers/editing.py` | 6 | 0 | 81 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 45 | Filtering, header-state and search behavior for the CostFlow main window. |
-| `costflow/app/controllers/grid_controller.py` | 1 | 0 | 115 | Grid rendering, matrix mode and column-state behavior for the main window. |
+| `costflow/app/controllers/grid_controller.py` | 1 | 0 | 122 | Grid rendering, matrix mode and column-state behavior for the main window. |
 | `costflow/app/controllers/grid_interaction.py` | 1 | 0 | 14 | Unified grid context menu, sort/filter channel wiring for MainWindow. |
 | `costflow/app/controllers/navigation.py` | 1 | 0 | 30 | 导航控制器（大改造 Part1 Phase3 起）。 |
 | `costflow/app/controllers/persistence.py` | 1 | 0 | 24 | Persistence, cache and local-save behavior for the CostFlow main window. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 15 | Project- and vendor-resolution behavior for the CostFlow main window. |
-| `costflow/app/controllers/refresh.py` | 1 | 1 | 26 | Lark / Ramp data-refresh orchestration for the main window. |
-| `costflow/app/controllers/workbook.py` | 1 | 0 | 18 | Workbook loading and v2-state initialization for the main window. |
+| `costflow/app/controllers/refresh.py` | 1 | 3 | 33 | Lark / Ramp data-refresh orchestration for the main window. |
+| `costflow/app/controllers/workbook.py` | 1 | 0 | 29 | Workbook loading and v2-state initialization for the main window. |
 
 ### Cluster: `costflow/integrations`
 
@@ -1118,6 +1127,8 @@ _Background QThread workers (load / split / AI / translate / recalc)._
 | --- | --- | --- | --- | --- |
 | `costflow/workers/__init__.py` | 0 | 0 | 0 | Thin Qt worker wrappers used by the CostFlow application shell. |
 | `costflow/workers/ai_cost_worker.py` | 2 | 0 | 5 | 「AI 分析此流程造价」后台 worker(owner 大改造III, P4·2026-06-25)。 |
+| `costflow/workers/business_api_read_worker.py` | 4 | 0 | 13 | Generation-guarded background reads for Business API models. |
+| `costflow/workers/business_api_source_import_worker.py` | 2 | 0 | 10 | Qt worker for an explicit Business API source-import lifecycle. |
 | `costflow/workers/grid_build_worker.py` | 1 | 0 | 4 | 网格行后台构建 worker(卡顿根治 P1·异步)。 |
 | `costflow/workers/import_worker.py` | 0 | 0 | 0 | Retired Phase 9 data-source import worker module. |
 | `costflow/workers/recalc_worker.py` | 0 | 0 | 0 | Retired workbook recalculation worker module. |
@@ -1139,18 +1150,19 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/browser_runtime.py` | 0 | 4 | 0 | Playwright 浏览器内核解析 —— 让 Lark/Ramp 抓取在「打包件没带 chromium」时也能跑。 |
 | `costflow/services/budget_import.py` | 1 | 11 | 0 | Strict Budget CSV/Excel import. |
 | `costflow/services/budget_recognition.py` | 1 | 18 | 2 | Dictionary-based Cost Code recognition for project-budget rows (Feature 2). |
-| `costflow/services/business_api_client.py` | 5 | 5 | 32 | Desktop client for the CostFlow business API. |
-| `costflow/services/business_api_master_mutations.py` | 10 | 3 | 70 | Desktop adapters for business-api-backed master-data mutations. |
-| `costflow/services/business_api_read_models.py` | 5 | 34 | 0 | Desktop-side helpers for business API read-model adoption. |
+| `costflow/services/business_api_client.py` | 7 | 6 | 35 | Desktop client for the CostFlow business API. |
+| `costflow/services/business_api_master_mutations.py` | 10 | 3 | 72 | Desktop adapters for business-api-backed master-data mutations. |
+| `costflow/services/business_api_read_cache.py` | 6 | 4 | 20 | Encrypted, independent cache for Business API read-model payloads. |
+| `costflow/services/business_api_read_models.py` | 7 | 68 | 0 | Desktop-side helpers for business API read-model adoption. |
 | `costflow/services/business_api_reports.py` | 3 | 9 | 0 | Desktop helpers for storing generated reports in the business API. |
-| `costflow/services/business_api_source_imports.py` | 2 | 0 | 6 | Desktop adapters for business-api-backed source file imports. |
+| `costflow/services/business_api_source_imports.py` | 4 | 1 | 14 | Desktop adapters for business-api-backed source file imports. |
 | `costflow/services/business_edit_service.py` | 1 | 4 | 3 | Cloud-ready envelopes for explicit business edits. |
 | `costflow/services/cache.py` | 2 | 0 | 21 | Auto-cache service (item 14). |
 | `costflow/services/cache_coordinator.py` | 2 | 5 | 9 | Unified presenter / view cache with revision-based invalidation. |
 | `costflow/services/cert_installer.py` | 0 | 3 | 0 | 自签代码签名 CA 检测 + 安装到用户机信任库. |
 | `costflow/services/cloud.py` | 2 | 7 | 70 | Supabase cloud sync + auth (item 13). |
 | `costflow/services/cloud_ai.py` | 6 | 7 | 19 | 客户端 → AI 网关 调用层(大改造III F·req1/5)。 |
-| `costflow/services/cloud_diagnostics.py` | 0 | 18 | 0 | Best-effort cloud diagnostics for the Phase 9 business API client. |
+| `costflow/services/cloud_diagnostics.py` | 0 | 29 | 0 | Best-effort cloud diagnostics for the Phase 9 business API client. |
 | `costflow/services/cloud_migration_bundle_verify.py` | 2 | 5 | 1 | Verify cloud-migration export bundle integrity from its manifest. |
 | `costflow/services/cloud_migration_compare.py` | 3 | 5 | 1 | Compare full-cloud migration export bundles for cutover review. |
 | `costflow/services/cloud_migration_cutover_evidence.py` | 2 | 6 | 1 | Compose full-cloud cutover evidence from readiness and bundle artifacts. |
@@ -1198,7 +1210,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/outline.py` | 0 | 2 | 0 | Excel/WPS 式大纲折叠的纯逻辑 (大改造III B1, 从 budget_sheet 抽出复用)。 |
 | `costflow/services/payment_timeline.py` | 1 | 9 | 0 | 付款视角(需求1)按月支付金额聚合 —— 大改造III Batch C 数据层。 |
 | `costflow/services/pdf_render.py` | 0 | 2 | 0 | PDF 栅格化 —— 从已删的 doc_intelligence/ocr.py 抢救出的纯 pymupdf 实现。 |
-| `costflow/services/perf_log.py` | 0 | 5 | 0 | 性能日志落盘(卡顿根治·真实条件取证)。 |
+| `costflow/services/perf_log.py` | 0 | 4 | 0 | 性能日志落盘(卡顿根治·真实条件取证)。 |
 | `costflow/services/permissions.py` | 4 | 4 | 21 | Local Supabase Auth and permission abstractions for the UI redesign. |
 | `costflow/services/ports.py` | 18 | 0 | 21 | Repository and use-case port contracts for cloud-migration prep. |
 | `costflow/services/project_area_import.py` | 0 | 5 | 0 | 项目面积导入(owner #2 / M8): 解析「竖排」面积表 → 按 Project 列聚合到标准项目。 |
@@ -1209,6 +1221,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/project_restore.py` | 2 | 12 | 0 | 按项目数据恢复(救命功能·owner 第1问·计划 §5/§5.5)—— **只读预览**引擎。 |
 | `costflow/services/project_restore_apply.py` | 2 | 14 | 0 | 按项目数据恢复(救命功能·owner 第1问·计划 §5/§5.5)—— **写回**引擎(末步前向写)。 |
 | `costflow/services/project_views.py` | 12 | 39 | 38 | Project-level presenters and edit services for the UI redesign. |
+| `costflow/services/raw_file_import_client.py` | 7 | 9 | 20 | Streaming raw-body client for the authorization-first import endpoint. |
 | `costflow/services/reconcile.py` | 2 | 9 | 4 | 同步对账 (硬化 C) —— 比对本机与云端每张镜像表的行数, 让「悄悄对不上」看得见。 |
 | `costflow/services/reimport_conflicts.py` | 1 | 6 | 0 | R2 重导取数正确性·缺口B —— 源改 vs 用户手改 冲突分诊(owner D6)。 |
 | `costflow/services/report_export.py` | 0 | 4 | 0 | Cost report export helpers for preview/PDF/Word parity. |
@@ -1218,7 +1231,7 @@ _Service layer (DB cache, AI, translation, cloud, local save, ...)._
 | `costflow/services/session.py` | 1 | 0 | 4 | Session identity — the single source of truth for "who is acting" (Phase 1 登录). |
 | `costflow/services/single_instance.py` | 1 | 4 | 7 | Single-instance guard — at most one CostFlow process per machine + user. |
 | `costflow/services/source_versioning.py` | 0 | 4 | 0 |  |
-| `costflow/services/split_cache.py` | 2 | 23 | 18 | Persistent split-row cache (Phase 1.5). |
+| `costflow/services/split_cache.py` | 2 | 24 | 18 | Persistent split-row cache (Phase 1.5). |
 | `costflow/services/sync_contracts.py` | 2 | 0 | 1 | Shared sync mutation contracts. |
 | `costflow/services/sync_driver.py` | 1 | 0 | 9 | Phase 4 M4.4 同步驱动 —— 定时 + 开/关软件 触发 ``SyncEngine.sync()``, 全程在工作线程(不卡 UI)。 |
 | `costflow/services/sync_engine.py` | 2 | 1 | 30 | 统一同步引擎 (Phase 4 核心) —— 把本地「待同步队列」抽干、推到云端镜像表。 |
@@ -1311,6 +1324,17 @@ _Reusable PyQt widgets, dialogs and the data grid._
 | `costflow/views/undo_history_menu.py` | 2 | 0 | 8 | WPS 式撤销/重做历史下拉 (owner 2026-06-26)。 |
 | `costflow/views/user_management_dialog.py` | 7 | 1 | 34 | Admin user-management dialogs and windows. |
 
+### Cluster: `costflow/recovery`
+
+| Module | Classes | Funcs | Methods | Summary |
+| --- | --- | --- | --- | --- |
+| `costflow/recovery/__init__.py` | 0 | 0 | 0 | Explicit local recovery lanes excluded from normal cloud runtime. |
+| `costflow/recovery/legacy_flow_runtime.py` | 0 | 5 | 0 | Legacy local flow helpers for explicitly disabled Business API sessions. |
+| `costflow/recovery/legacy_master_flow_runtime.py` | 0 | 3 | 0 | Legacy local master-to-flow recognition for explicit recovery sessions. |
+| `costflow/recovery/legacy_master_recognition.py` | 0 | 1 | 0 | Legacy master-data recognition for explicitly disabled cloud read models. |
+| `costflow/recovery/legacy_split_flow_runtime.py` | 0 | 6 | 0 | Legacy local flow-source mapping for the persistent split cache. |
+| `costflow/recovery/runtime_mode.py` | 0 | 1 | 0 | Fail-closed detection for explicitly requested legacy local recovery. |
+
 <!-- END AUTOGEN: structure -->
 <!-- END AUTOGEN: structure -->
 ## 8.5 Symbol index (auto-generated)
@@ -1340,6 +1364,9 @@ Full signatures: see [`SYMBOLS.md`](SYMBOLS.md).
 | `ProjectProfileService.save_profile` | `project_views.py` | Profile/pending-cost writes + audit/sync |
 | `ProjectMappingService.commit` | `project_views.py` | Token mapping + recognition cache updates |
 | `UnifiedAnalysisPresenter.build_view` | `analysis_views.py` | Phase 8 unified analysis views |
+| `read_analysis_projection` | `business_api/analysis_projections.py` | Read one authorized, revisioned analysis projection page |
+| `load_analysis_projection_for_desktop` | `business_api_read_models.py` | Load and validate paged analysis projections for desktop UI/cache consumption |
+| `rebuild_vendor_resolution` / `recalculate_supplier_rollups` | `business_api/vendor_supplier_jobs.py` | Materialize server-authoritative vendor resolution and supplier rollups |
 | `ReportService.generate_report` | `reports.py` | Weekly/monthly snapshot + revision |
 | `PermissionService.check_action` | `permissions.py` | Allow/deny with reason |
 | `FlowRecognitionService.recognize_record` | `master_data_sync.py` | Project/vendor recognition cache writes |
@@ -1447,6 +1474,22 @@ the only full-repo gate, but adds narrower lanes for faster local feedback.
 | Crash guard | — | **None** |
 Every code change ships matching tests: new pure logic → unit test under
 `tests/`; new/changed window behavior → extend `test_mainwindow_smoke.py`.
+### Reality Rebaseline 3 projection and authority coverage
+
+- Cloud analysis projection coverage is provided by
+  `test_analysis_projection_read_model.py`,
+  `test_analysis_projection_desktop_authority.py`,
+  `test_analysis_projection_ui_entry.py`,
+  `test_vendor_supplier_projection_jobs.py` and
+  `test_additional_compute_jobs.py`. Together they cover scoped server
+  projections, vendor/supplier materialization, API pagination/revision/hash
+  validation, encrypted cache revalidation, local-compute prohibition and UI
+  entry/repaint behavior.
+- Cloud runtime recovery retirement is covered by
+  `test_cloud_recovery_retirement.py` and
+  `test_phase9_runtime_authority_audit.py`, including explicit separation of
+  normal authority findings from allowed recovery/diagnostic findings.
+
 Additional cloud-ready sync coverage added in this cycle:
 - `tests/test_cloud_diagnostics.py`, `tests/test_business_api_client.py` and
   `tests/test_business_api_contracts.py` verify Phase 9A structured cloud
