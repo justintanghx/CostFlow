@@ -7,6 +7,7 @@ from costflow.master_data_sync import FlowRecognitionService
 from costflow.project_map import Project, ProjectIndex, VendorIndex
 from costflow.schema import record_id_for_key
 from costflow.services.business_edit_service import CHANGE_ENVELOPE_PAYLOAD_KEY
+from costflow.services.business_api_client import ConditionalReadResult
 from costflow.services.project_views import (
     VIEW_COST_SUMMARY,
     VIEW_PROJECT_INFO,
@@ -484,6 +485,56 @@ class ProjectViewsTest(unittest.TestCase):
         final_envelope = final_payload[CHANGE_ENVELOPE_PAYLOAD_KEY]
         self.assertEqual(final_envelope["action"], "project_mapping.restore_automatic")
         self.assertEqual(final_envelope["patch"]["is_deleted"], 1)
+
+    def test_project_mapping_cloud_authority_skips_local_mirror_and_sync_queue(self):
+        class ApiClient:
+            def __init__(self):
+                self.commits = []
+
+            def is_available(self):
+                return True
+
+            def read_project_mapping(self, token):
+                return ConditionalReadResult(
+                    {
+                        "payload": {
+                            "mapping": {"source_project_token": token, "revision": 4}
+                        }
+                    },
+                    200,
+                    "mapping-v4",
+                    False,
+                )
+
+            def commit_mutation(self, payload):
+                self.commits.append(payload)
+                return {
+                    "authoritative": {
+                        "mapping": {
+                            "source_project_token": payload["entity_id"],
+                            "project_id": payload["payload"].get("project_id", ""),
+                            "revision": 5,
+                        },
+                        "affected_sources": [{"record_key": "7"}],
+                        "projection_refresh": {"output_revision": 9},
+                    }
+                }
+
+        client = ApiClient()
+        service = ProjectMappingService(self.db, business_api_client=client)
+
+        service.add_token_to_project("Project Two", "P2", user_id="tester")
+
+        self.assertEqual(client.commits[0]["operation"], "bind")
+        self.assertEqual(client.commits[0]["entity_type"], "project_mapping")
+        self.assertEqual(client.commits[0]["base_revision"], 4)
+        self.assertEqual(client.commits[0]["payload"], {"project_id": "P2"})
+        self.assertIsNone(
+            self.db.fetchone(
+                "SELECT * FROM cloud_project_mapping WHERE source_project_token='Project Two'"
+            )
+        )
+        self.assertEqual(SyncQueueDAO(self.db).pending(limit=10), [])
 
     def test_project_info_area_formulas_and_cost_summary_area_type_metrics(self):
         info_row = ProjectInfoPresenter(self.db).build_view().confirmed_rows[0]

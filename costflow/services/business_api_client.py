@@ -141,6 +141,22 @@ class BusinessApiClient:
     def read_project_info(self) -> dict[str, Any]:
         return self._request("GET", "/read-models/project-info")
 
+    def read_project_mapping(
+        self,
+        source_project_token: str,
+        *,
+        etag: str = "",
+    ) -> ConditionalReadResult:
+        """Read one canonical project-mapping decision conditionally."""
+        token = str(source_project_token or "").strip()
+        if not token:
+            raise ValueError("source_project_token is required")
+        encoded = urllib.parse.quote(token, safe="")
+        return self.read_model_conditional(
+            f"/read-models/project-mappings/{encoded}",
+            etag=etag,
+        )
+
     def read_cost_summary(
         self,
         *,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
@@ -1229,6 +1230,7 @@ class ProjectMappingService:
         *,
         org_id: str = LOCAL_ORG_ID,
         recognition_service: FlowRecognitionService | None = None,
+        business_api_client: Any | None = None,
     ):
         self.db = db
         self.org_id = org_id
@@ -1236,6 +1238,7 @@ class ProjectMappingService:
         self.audit = AuditLogDAO(db)
         self.sync_queue = SyncQueueDAO(db)
         self.business_edits = BusinessEditService(db, org_id=org_id)
+        self.business_api_client = business_api_client
 
     def add_token_to_project(
         self,
@@ -1244,6 +1247,11 @@ class ProjectMappingService:
         *,
         user_id: str = "local",
     ) -> None:
+        if self.business_api_client is not None:
+            self._commit_authoritative_mapping(
+                "bind", source_project_token, project_id=project_id
+            )
+            return
         project = self.db.fetchone(
             """
             SELECT project_name FROM cloud_project_master
@@ -1290,6 +1298,9 @@ class ProjectMappingService:
         *,
         user_id: str = "local",
     ) -> None:
+        if self.business_api_client is not None:
+            self._commit_authoritative_mapping("unbind", source_project_token)
+            return
         self._upsert_mapping(
             source_project_token,
             "",
@@ -1327,6 +1338,9 @@ class ProjectMappingService:
         *,
         user_id: str = "local",
     ) -> None:
+        if self.business_api_client is not None:
+            self._commit_authoritative_mapping("restore_automatic", source_project_token)
+            return
         now = str(time.time())
         old_row = self.db.fetchone(
             """
@@ -1409,6 +1423,64 @@ class ProjectMappingService:
                 ),
             },
         )
+
+    def _commit_authoritative_mapping(
+        self,
+        operation: str,
+        source_project_token: str,
+        *,
+        project_id: str = "",
+    ) -> None:
+        """Commit through the API, then require its canonical mapping snapshot.
+
+        The desktop mirror and sync queue are deliberately not touched on this
+        path.  The returned mutation carries affected sources and projection
+        refresh jobs; the conditional read verifies the resulting revision for
+        the editor before its caller repaints.
+        """
+        token = _clean_token(source_project_token)
+        if not token:
+            raise ValueError("source_project_token is required")
+        client = self.business_api_client
+        if not bool(client.is_available()):
+            raise RuntimeError(
+                "Business API is unavailable; project mapping changes require an online cloud connection"
+            )
+        before = client.read_project_mapping(token)
+        if before.not_modified or before.envelope is None:
+            raise RuntimeError("Business API did not provide the current project mapping revision")
+        payload = before.envelope.get("payload")
+        mapping = payload.get("mapping") if isinstance(payload, dict) else None
+        base_revision = int(mapping.get("revision") or 0) if isinstance(mapping, dict) else 0
+        mutation_payload: dict[str, Any] = {}
+        if operation == "bind":
+            clean_project_id = str(project_id or "").strip()
+            if not clean_project_id:
+                raise ValueError("project_id is required to bind a project mapping")
+            mutation_payload["project_id"] = clean_project_id
+        committed = client.commit_mutation(
+            {
+                "operation": operation,
+                "entity_type": "project_mapping",
+                "entity_id": token,
+                "base_revision": base_revision,
+                "payload": mutation_payload,
+                "client_mutation_id": uuid.uuid4().hex,
+            }
+        )
+        authoritative = committed.get("authoritative") if isinstance(committed, dict) else None
+        canonical = authoritative.get("mapping") if isinstance(authoritative, dict) else None
+        if not isinstance(canonical, dict) or int(canonical.get("revision") or 0) <= base_revision:
+            refreshed = client.read_project_mapping(token)
+            refreshed_payload = refreshed.envelope.get("payload") if refreshed.envelope else None
+            canonical = (
+                refreshed_payload.get("mapping") if isinstance(refreshed_payload, dict) else None
+            )
+        if not isinstance(canonical, dict) or int(canonical.get("revision") or 0) <= base_revision:
+            raise RuntimeError("Business API mutation did not return a refreshed project mapping")
+        from .business_api_read_models import invalidate_all_read_model_caches
+
+        invalidate_all_read_model_caches(self.db)
 
     def _upsert_mapping(
         self,

@@ -3426,6 +3426,19 @@ class MainWindow(
         return ProjectMappingService(
             self._costflow_db,
             recognition_service=recognition_service,
+            business_api_client=self._v2_project_mapping_business_api_client(),
+        )
+
+    def _v2_project_mapping_business_api_client(self):
+        """Return the online authority client, or fail closed in the mapping service."""
+        from costflow.services.business_api_client import build_business_api_client_from_cloud
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+        if not business_api_read_models_enabled(self._costflow_db):
+            return None
+        return build_business_api_client_from_cloud(
+            self._costflow_db,
+            getattr(self, "_costflow_cloud", None),
         )
 
     def _v2_project_mapping_metadata(self) -> dict:

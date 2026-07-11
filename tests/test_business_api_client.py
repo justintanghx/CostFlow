@@ -56,6 +56,39 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     assert seen["headers"]["X-CostFlow-Actor-Session-Id"]
 
 
+def test_business_api_client_reads_project_mapping_conditionally() -> None:
+    seen = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.update(method=method, url=url, headers=headers, body=body)
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "project_mapping",
+                    "snapshot_version": "project_mapping:abc",
+                    "generated_at": "2026-07-11T00:00:00+00:00",
+                    "scope": {"source_project_token": "Project One"},
+                    "payload": {"mapping": {"revision": 3}},
+                }
+            ),
+            {"etag": '"project_mapping:abc"'},
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+    result = client.read_project_mapping("Project One", etag='"old"')
+
+    assert result.envelope["payload"]["mapping"]["revision"] == 3
+    assert seen["method"] == "GET"
+    assert seen["url"].endswith("/read-models/project-mappings/Project%20One")
+    assert seen["headers"]["If-None-Match"] == '"old"'
+
+
 def test_business_api_client_auth_facade_uses_public_login_and_token_logout() -> None:
     seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
 
