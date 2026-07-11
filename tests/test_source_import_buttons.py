@@ -128,11 +128,7 @@ def test_manual_import_cancelled_is_noop(loaded_window, monkeypatch):
     assert window._manual_import_done is False
 
 
-def test_manual_import_uses_flow_api_adapter_when_enabled(loaded_window, monkeypatch, tmp_path):
-    from PyQt6.QtWidgets import QFileDialog
-
-    from costflow.constants import SOURCE_SPEED_LARK
-
+def test_flow_api_adapter_builder_when_enabled(loaded_window, monkeypatch):
     window = loaded_window
     captured = {}
 
@@ -140,31 +136,6 @@ def test_manual_import_uses_flow_api_adapter_when_enabled(loaded_window, monkeyp
         def __init__(self, db, cloud):
             captured["db"] = db
             captured["cloud"] = cloud
-
-    def _fake_ingest(source_key, path, db, *, import_adapter=None, **_kwargs):
-        captured["source_key"] = source_key
-        captured["path"] = path
-        captured["import_adapter"] = import_adapter
-        return type(
-            "Report",
-            (),
-            {
-                "ok": True,
-                "rows_imported": 1,
-                "new_count": 0,
-                "affected_projects": [],
-                "conflicts_logged": 0,
-                "identity_migrated": 0,
-                "suspicious_amounts": [],
-                "warnings": [],
-            },
-        )()
-
-    path = tmp_path / "speed.xlsx"
-    path.write_text("stub", encoding="utf-8")
-    monkeypatch.setattr(
-        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(path), ""))
-    )
     monkeypatch.setattr(
         "costflow.services.business_api_read_models.business_api_read_models_enabled",
         lambda _db: True,
@@ -173,16 +144,16 @@ def test_manual_import_uses_flow_api_adapter_when_enabled(loaded_window, monkeyp
         "costflow.services.business_api_source_imports.BusinessApiFlowSourceImportAdapter",
         _FakeAdapter,
     )
-    monkeypatch.setattr(
-        "costflow.integrations.source_ingestion.ingest_source_artifact",
-        _fake_ingest,
-    )
 
-    ok = window._import_source_artifact_manual(SOURCE_SPEED_LARK)
+    business_api_mode, adapter, error = window._build_flow_source_import_adapter()
 
-    assert ok is True
-    assert isinstance(captured["import_adapter"], _FakeAdapter)
-    assert captured["source_key"] == SOURCE_SPEED_LARK
+    assert business_api_mode is True
+    assert isinstance(adapter, _FakeAdapter)
+    assert error is None
+    assert captured == {
+        "db": window._costflow_db,
+        "cloud": window._costflow_cloud,
+    }
 
 
 def test_manual_import_blocks_when_flow_api_setup_fails(loaded_window, monkeypatch, tmp_path):

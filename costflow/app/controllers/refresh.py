@@ -56,6 +56,42 @@ def format_ingest_summary(
     return "，".join(parts)
 
 
+def format_source_import_preview(label: str, preview: dict) -> str:
+    """Render aggregate durable-preview facts for the confirm prompt."""
+    report = preview.get("report") if isinstance(preview, dict) else None
+    report = report if isinstance(report, dict) else {}
+    rows = report.get("rows", report.get("rows_imported", report.get("rows_parsed", 0)))
+    rows_skipped = report.get("rows_skipped", report.get("skipped", 0))
+    run_id = str(preview.get("run_id") or "") if isinstance(preview, dict) else ""
+    return (
+        f"{label} was uploaded and parsed as a durable server preview.\n\n"
+        f"Rows in preview: {int(rows or 0)}\n"
+        f"Rows skipped: {int(rows_skipped or 0)}\n"
+        f"Preview ID: {run_id}\n\n"
+        "Confirm this import? Cancel will discard the server preview without refreshing CostFlow."
+    )
+
+
+def format_source_import_failure(error: Exception) -> str:
+    """Expose safe lifecycle diagnostics without credentials or payloads."""
+    import uuid
+
+    code = str(getattr(error, "code", "") or type(error).__name__).strip()
+    diagnostics_id = str(getattr(error, "diagnostics_id", "") or uuid.uuid4().hex).strip()
+    operation_id = str(getattr(error, "operation_id", "") or "").strip()
+    status = int(getattr(error, "status", 0) or 0)
+    lines = [
+        "The server import lifecycle did not complete.",
+        f"Code: {code}",
+        f"Diagnostics ID: {diagnostics_id}",
+    ]
+    if operation_id:
+        lines.append(f"Operation ID: {operation_id}")
+    if status:
+        lines.append(f"HTTP status: {status}")
+    return "\n".join(lines)
+
+
 class RefreshMixin:
     """Sequences Lark/Ramp refresh workers and reacts to their Qt signals."""
 
@@ -119,6 +155,7 @@ class RefreshMixin:
             from costflow.views.startup_dialog import StartupDialog
 
             self._manual_import_done = False
+            self._manual_import_refreshed = False
             dlg = StartupDialog(
                 self,
                 cloud_enabled=False,
@@ -135,9 +172,9 @@ class RefreshMixin:
                 }
                 if selected_sources:
                     self.start_lark_data_refresh(sources=selected_sources)
-                else:
+                elif not getattr(self, "_manual_import_refreshed", False):
                     self.load_default_excel(startup=True)
-            else:
+            elif not getattr(self, "_manual_import_refreshed", False):
                 self.load_default_excel(startup=True)
             return
         except Exception as e:
@@ -172,6 +209,7 @@ class RefreshMixin:
             from costflow.views.startup_dialog import StartupDialog
 
             self._manual_import_done = False
+            self._manual_import_refreshed = False
             dlg = StartupDialog(
                 self,
                 cloud_enabled=False,
@@ -191,7 +229,9 @@ class RefreshMixin:
             if selected_sources:
                 # 勾选了在线下载 → 下载完成后自动重载。
                 self.start_lark_data_refresh(sources=selected_sources)
-            elif getattr(self, "_manual_import_done", False):
+            elif getattr(self, "_manual_import_done", False) and not getattr(
+                self, "_manual_import_refreshed", False
+            ):
                 # 只手动导入了本地文件(没勾下载) → 直接重载展示新数据。
                 self.load_default_excel(startup=False)
             return
@@ -220,21 +260,22 @@ class RefreshMixin:
             self.start_lark_data_refresh(update_lark=True, update_ramp=True)
 
     def _import_source_artifact_manual(self, source_key: str) -> bool:
-        """Upload a user-selected source file to business_api for cloud import.
-
-        Browser automation may still acquire Speed Lark / Payment Lark / Ramp
-        files locally, but the authoritative parse/write boundary is cloud-side
-        POST /imports/files. The desktop must not locally transform and
-        persist source rows as production authority.
-        """
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
+        """Run the explicit server preview/confirm/cancel lifecycle for a source file."""
+        from PyQt6.QtCore import QEventLoop
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
         if getattr(self, "_costflow_db", None) is None:
             QMessageBox.warning(self, "导入数据源", "数据库未初始化。")
             return False
         if self.refresh_active() or getattr(self, "download_active", False):
             QMessageBox.information(self, "导入数据源", "当前有下载/刷新任务在进行，请稍后再导入。")
+            return False
+        if getattr(self, "_manual_source_import_active", False):
+            QMessageBox.information(
+                self,
+                "Import Data Source",
+                "A source import preview is already in progress.",
+            )
             return False
         label = SOURCE_LABELS.get(source_key, source_key)
         if source_key == SOURCE_RAMP:
@@ -246,59 +287,134 @@ class RefreshMixin:
         )
         if not path:
             return False
-        from costflow.integrations.source_ingestion import ingest_source_artifact
-
-        business_api_mode, import_adapter, import_adapter_error = self._build_flow_source_import_adapter()
-        if business_api_mode and import_adapter is None:
+        _business_api_mode, import_adapter, import_adapter_error = (
+            self._build_flow_source_import_adapter()
+        )
+        if import_adapter is None:
             message = "cloud source import setup failed"
             if import_adapter_error is not None:
                 message = f"{message}:\n{import_adapter_error}"
             QMessageBox.warning(self, "Import Data Source", message)
             return False
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            report = ingest_source_artifact(
-                source_key,
-                path,
-                self._costflow_db,
-                import_adapter=import_adapter,
+            lifecycle = import_adapter.begin_import(
+                source_key=source_key,
+                file_path=path,
+                source_detail=os.path.basename(path),
             )
-        except Exception as e:  # pragma: no cover - defensive
-            report = None
-            err = str(e)
-        finally:
-            QApplication.restoreOverrideCursor()
-        if report is None:
-            QMessageBox.warning(self, "导入失败", f"{label} 导入出错：\n{err}")
+        except Exception as exc:  # noqa: BLE001 - show safe setup diagnostics
+            QMessageBox.warning(self, "Import Data Source", format_source_import_failure(exc))
             return False
-        if not report.ok:
-            QMessageBox.warning(
-                self, "导入失败", f"{label} 导入失败：\n" + "\n".join(report.errors)
-            )
-            return False
-        self._manual_import_done = True
-        msg = (
-            format_ingest_summary(
-                label, report.rows_imported, report.new_count, report.affected_projects,
-                conflicts_logged=getattr(report, "conflicts_logged", 0),
-                identity_migrated=getattr(report, "identity_migrated", 0),
-            )
-            + "。\n关闭本窗口后将自动刷新展示。"
+        from costflow.workers.business_api_source_import_worker import (
+            BusinessApiSourceImportWorker,
         )
-        suspicious = getattr(report, "suspicious_amounts", None) or []
-        if suspicious:
-            # owner 2026-06-08: 金额防呆 —— 疑似异常(门牌/邮编误拼进金额)只告警复核, 不自动改值。
-            lines = "\n".join(
-                f"  · 流程 {s.get('request_no', '')}: 金额 {s.get('amount', '')}（{s.get('reason', '')}）"
-                for s in suspicious[:10]
+
+        loop = QEventLoop(self)
+        worker = BusinessApiSourceImportWorker(lifecycle, parent=self)
+        self._manual_source_import_active = True
+        self._manual_source_import_loop = loop
+        self._manual_source_import_worker = worker
+        self._manual_source_import_label = label
+        self._manual_source_import_result = False
+        self._manual_source_import_terminal = False
+        worker.preview_ready.connect(self._on_manual_source_import_preview)
+        worker.confirmed.connect(self._on_manual_source_import_confirmed)
+        worker.cancelled.connect(self._on_manual_source_import_cancelled)
+        worker.failed.connect(self._on_manual_source_import_failed)
+        worker.finished.connect(self._on_manual_source_import_worker_finished)
+        try:
+            worker.start()
+            loop.exec()
+            worker.wait()
+            return bool(self._manual_source_import_result)
+        finally:
+            self._manual_source_import_active = False
+            self._manual_source_import_loop = None
+            self._manual_source_import_worker = None
+            worker.deleteLater()
+
+    def _on_manual_source_import_preview(self, preview: dict) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        worker = getattr(self, "_manual_source_import_worker", None)
+        if worker is None:
+            return
+        label = str(getattr(self, "_manual_source_import_label", "Data source"))
+        try:
+            decision = QMessageBox.question(
+                self,
+                "Confirm Data Source Import",
+                format_source_import_preview(label, preview),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
             )
-            extra = "" if len(suspicious) <= 10 else f"\n  …另有 {len(suspicious) - 10} 条"
-            msg += (
-                f"\n\n⚠ 检测到 {len(suspicious)} 条「流程金额」异常巨大(疑似门牌号/邮编误拼进金额),"
-                f"请在流程视角核对并手动修正:\n{lines}{extra}"
+        except Exception:  # pragma: no cover - defensive UI fallback remains cancel
+            decision = QMessageBox.StandardButton.Cancel
+        if decision == QMessageBox.StandardButton.Yes:
+            worker.confirm_preview()
+        else:
+            worker.cancel_preview()
+
+    def _on_manual_source_import_confirmed(self, response: dict) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        self._manual_source_import_terminal = True
+        self._manual_source_import_result = True
+        self._manual_import_done = True
+        self._manual_import_refreshed = False
+        try:
+            self.load_default_excel(startup=True)
+        except Exception as exc:  # noqa: BLE001 - confirm succeeded; refresh is separately visible
+            QMessageBox.warning(
+                self,
+                "Import Confirmed; Refresh Failed",
+                format_source_import_failure(exc),
             )
-        QMessageBox.information(self, "导入成功", msg)
-        return True
+        else:
+            self._manual_import_refreshed = True
+            revision = str(response.get("revision") or "") if isinstance(response, dict) else ""
+            suffix = f" Server revision: {revision}." if revision else ""
+            QMessageBox.information(
+                self,
+                "Import Confirmed",
+                "The server import was confirmed and CostFlow is refreshing authoritative data."
+                + suffix,
+            )
+        self._quit_manual_source_import_loop()
+
+    def _on_manual_source_import_cancelled(self, _response: dict) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        self._manual_source_import_terminal = True
+        self._manual_source_import_result = False
+        QMessageBox.information(
+            self,
+            "Import Cancelled",
+            "The server preview was cancelled. CostFlow data was not refreshed.",
+        )
+        self._quit_manual_source_import_loop()
+
+    def _on_manual_source_import_failed(self, error: Exception) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        self._manual_source_import_terminal = True
+        self._manual_source_import_result = False
+        QMessageBox.warning(
+            self,
+            "Import Failed",
+            format_source_import_failure(error),
+        )
+        self._quit_manual_source_import_loop()
+
+    def _on_manual_source_import_worker_finished(self) -> None:
+        if not getattr(self, "_manual_source_import_terminal", False):
+            self._manual_source_import_result = False
+            self._quit_manual_source_import_loop()
+
+    def _quit_manual_source_import_loop(self) -> None:
+        loop = getattr(self, "_manual_source_import_loop", None)
+        if loop is not None and loop.isRunning():
+            loop.quit()
 
     def refresh_active(self):
         return (

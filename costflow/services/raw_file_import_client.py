@@ -23,6 +23,32 @@ class RawImportTransport(Protocol):
     ) -> tuple[int, bytes]: ...
 
 
+class HttpxRawImportTransport:
+    """Stream raw request chunks through the desktop's HTTPX runtime."""
+
+    def __init__(self, *, verify: Any = True) -> None:
+        self._verify = verify
+
+    def __call__(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body_chunks: Iterable[bytes],
+        timeout_seconds: float,
+    ) -> tuple[int, bytes]:
+        import httpx
+
+        with httpx.Client(verify=self._verify, timeout=timeout_seconds) as client:
+            response = client.request(
+                method,
+                url,
+                headers=headers,
+                content=body_chunks,
+            )
+        return int(response.status_code), bytes(response.content)
+
+
 class ImportCancelled(RuntimeError):
     pass
 
@@ -264,6 +290,28 @@ class RawFileImportClient:
                 if progress:
                     progress(sent, total)
                 yield chunk
+
+
+def build_raw_file_import_client_from_cloud(
+    db,
+    cloud,
+    *,
+    transport: RawImportTransport | None = None,
+    timeout_seconds: float = 30.0,
+    retries: int = 1,
+) -> RawFileImportClient:
+    """Build the accepted raw lifecycle client from desktop cloud context."""
+    from .business_api_client import load_business_api_url
+    from .cloud import _httpx_verify_value
+
+    token_provider = (lambda: cloud._access_token()) if cloud is not None else (lambda: "")
+    return RawFileImportClient(
+        base_url=load_business_api_url(db),
+        token_provider=token_provider,
+        transport=transport or HttpxRawImportTransport(verify=_httpx_verify_value()),
+        timeout_seconds=timeout_seconds,
+        retries=retries,
+    )
 
 
 class RawFileImportWorker:
