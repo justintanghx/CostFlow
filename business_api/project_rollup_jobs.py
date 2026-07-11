@@ -1,0 +1,204 @@
+"""Typed persisted project rollups for the production compute worker."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from .postgres_read_models import (
+    YES_VALUE,
+    _effective_show_in_cost_summary,
+    _project_info_values,
+    _project_is_sub_row,
+    _summary_values,
+)
+
+ORG_ID = "local"
+PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
+PROJECT_ROLLUP_KEY = "project_rollup"
+
+
+@dataclass(frozen=True)
+class ProjectRollupResult:
+    output_revision: int
+    row_count: int
+
+
+async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollupResult:
+    """Persist the exact current cost-summary values for the job's project scope."""
+    job_id = str(job.get("job_id") or "").strip()
+    project_ids = _project_ids(job)
+    await cur.execute(
+        """
+        select output_revision, row_count
+        from business_project_rollup_outputs
+        where job_id=%s
+        """,
+        (job_id,),
+    )
+    replay = await cur.fetchone()
+    if replay is not None:
+        return ProjectRollupResult(
+            output_revision=int(replay.get("output_revision") or 0),
+            row_count=int(replay.get("row_count") or 0),
+        )
+
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,0,now()) on conflict(projection_key) do nothing
+        """,
+        (PROJECT_ROLLUP_KEY,),
+    )
+    await cur.execute(
+        """
+        select revision from business_projection_revisions
+        where projection_key=%s for update
+        """,
+        (PROJECT_ROLLUP_KEY,),
+    )
+    current = await cur.fetchone()
+    output_revision = int((current or {}).get("revision") or 0) + 1
+
+    await cur.execute(
+        """
+        select
+          p.project_id,
+          coalesce(nullif(p.project_number,''),p.project_id) as project_number,
+          p.project_name,
+          p.raw_json as project_raw_json,
+          coalesce(pm_rev.revision,p.revision,0) as project_revision,
+          pp.project_type, pp.cost_owner, pp.latest_progress, pp.area_type,
+          pp.house_type, pp.floor_count, pp.construction_type, pp.zone,
+          pp.occupancy_group, pp.plot_area, pp.main_living_area,
+          pp.main_floor_1_area, pp.main_floor_2_area, pp.main_floor_3_area,
+          pp.main_garage_area, pp.main_porch_area, pp.main_balcony_deck_area,
+          pp.main_exterior_wall_area, pp.main_roof_area, pp.adu_living_area,
+          pp.adu_garage_area, pp.adu_porch_area, pp.adu_balcony_deck_area,
+          pp.adu_exterior_wall_area, pp.adu_roof_area, pp.show_in_cost_summary,
+          coalesce(profile_rev.revision,pp.revision,0) as profile_revision,
+          coalesce(pending_rev.revision,0) as override_pending_cost_revision,
+          coalesce(pending_note_rev.revision,0) as override_pending_cost_note_revision,
+          coalesce(paid.paid_amount,0) as paid_amount,
+          coalesce(budget.budget_amount,0) as budget_amount,
+          coalesce(dynamic.dynamic_cost,0) as dynamic_cost
+        from cloud_project_master p
+        left join cloud_project_profile pp
+          on pp.org_id=p.org_id and pp.project_id=p.project_id
+         and coalesce(pp.is_deleted,0)=0
+        left join business_revisions pm_rev
+          on pm_rev.entity_key='project_master:' || p.project_id
+        left join business_revisions profile_rev
+          on profile_rev.entity_key='project_profile:' || p.project_id
+        left join business_revisions pending_rev
+          on pending_rev.entity_key=
+             'project_cost_override:' || p.project_id || ':override_pending_cost'
+        left join business_revisions pending_note_rev
+          on pending_note_rev.entity_key=
+             'project_cost_override:' || p.project_id || ':override_pending_cost_note'
+        left join (
+          select recognized_project_id as project_id, sum(split_amount) as paid_amount
+          from split_rows
+          where org_id=%s and coalesce(is_deleted,0)=0
+            and coalesce(recognized_project_id,'')<>''
+          group by recognized_project_id
+        ) paid on paid.project_id=p.project_id
+        left join (
+          select project_id, max(budget_amount) as budget_amount
+          from cloud_project_budget_versions
+          where org_id=%s and coalesce(is_deleted,0)=0
+          group by project_id
+        ) budget on budget.project_id=p.project_id
+        left join (
+          select project_id, sum(total_dynamic) as dynamic_cost
+          from cloud_cost_snapshots
+          where org_id=%s and coalesce(is_deleted,0)=0
+          group by project_id
+        ) dynamic on dynamic.project_id=p.project_id
+        where p.org_id=%s and coalesce(p.is_deleted,0)=0
+          and (cardinality(%s::text[])=0 or p.project_id=any(%s::text[]))
+        order by coalesce(nullif(p.project_number,''),p.project_id),p.project_name
+        """,
+        (ORG_ID, ORG_ID, ORG_ID, ORG_ID, list(project_ids), list(project_ids)),
+    )
+    source_rows = [dict(row) for row in await cur.fetchall()]
+
+    if project_ids:
+        await cur.execute(
+            """delete from business_project_rollup_rows
+            where org_id=%s and project_id=any(%s::text[])""",
+            (ORG_ID, list(project_ids)),
+        )
+    else:
+        await cur.execute(
+            "delete from business_project_rollup_rows where org_id=%s",
+            (ORG_ID,),
+        )
+
+    persisted = 0
+    for row in source_rows:
+        if _project_is_sub_row(row) or _effective_show_in_cost_summary(row) != YES_VALUE:
+            continue
+        project_id = str(row.get("project_id") or "").strip()
+        info = _project_info_values(row)
+        values = _summary_values(
+            row,
+            info=info,
+            budget_amount=float(row.get("budget_amount") or 0),
+            paid_amount=float(row.get("paid_amount") or 0),
+            dynamic_cost=float(row.get("dynamic_cost") or 0),
+        )
+        await cur.execute(
+            """
+            insert into business_project_rollup_rows(
+              org_id,project_id,values,output_revision,updated_at
+            ) values(%s,%s,%s::jsonb,%s,now())
+            on conflict(org_id,project_id) do update set
+              values=excluded.values,
+              output_revision=excluded.output_revision,
+              updated_at=excluded.updated_at
+            """,
+            (
+                ORG_ID,
+                project_id,
+                json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                output_revision,
+            ),
+        )
+        persisted += 1
+
+    await cur.execute(
+        """
+        update business_projection_revisions set revision=%s,updated_at=now()
+        where projection_key=%s
+        """,
+        (output_revision, PROJECT_ROLLUP_KEY),
+    )
+    await cur.execute(
+        """
+        insert into business_project_rollup_outputs(
+          output_revision,job_id,job_type,project_ids,row_count,created_at
+        ) values(%s,%s,%s,%s::jsonb,%s,now())
+        """,
+        (
+            output_revision,
+            job_id,
+            PROJECT_ROLLUP_JOB_TYPE,
+            json.dumps(list(project_ids), separators=(",", ":")),
+            persisted,
+        ),
+    )
+    return ProjectRollupResult(output_revision=output_revision, row_count=persisted)
+
+
+def _project_ids(job: dict[str, Any]) -> tuple[str, ...]:
+    raw = job.get("project_ids") or ()
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = ()
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(str(item or "").strip() for item in raw if str(item or "").strip()))

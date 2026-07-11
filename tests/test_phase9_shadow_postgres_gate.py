@@ -65,7 +65,7 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_019_021_024_025_are_ready(shadow_dsn: str) -> None:
+def test_shadow_migrations_019_021_024_025_026_are_ready(shadow_dsn: str) -> None:
     with _connect(shadow_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
@@ -75,7 +75,9 @@ def test_shadow_migrations_019_021_024_025_are_ready(shadow_dsn: str) -> None:
                 'public.prune_business_diagnostics_events(timestamp with time zone)'
               ) is not null,
               to_regclass('public.file_import_runs') is not null,
-              to_regclass('public.business_audit_history') is not null
+              to_regclass('public.business_audit_history') is not null,
+              to_regclass('public.business_project_rollup_rows') is not null,
+              to_regclass('public.business_project_rollup_outputs') is not null
             """
         ).fetchone()
         lifecycle_columns = connection.execute(
@@ -90,14 +92,14 @@ def test_shadow_migrations_019_021_024_025_are_ready(shadow_dsn: str) -> None:
             """
             select migration_version
             from public.phase9_shadow_migrations
-            where migration_version in ('019','021','024','025')
+            where migration_version in ('019','021','024','025','026')
             order by migration_version
             """
         ).fetchall()
 
-    assert readiness == (True, True, True, True)
+    assert readiness == (True, True, True, True, True, True)
     assert lifecycle_columns == 3
-    assert [row[0] for row in ledger_versions] == ["019", "021", "024", "025"]
+    assert [row[0] for row in ledger_versions] == ["019", "021", "024", "025", "026"]
 
 
 def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str) -> None:
