@@ -61,25 +61,38 @@ class RefreshMixin:
 
     def _build_flow_source_import_adapter(self):
         import_adapter = None
-        business_api_mode = False
+        business_api_mode = True
         import_adapter_error: Exception | None = None
+        db = getattr(self, "_costflow_db", None)
+        if db is None:
+            import_adapter_error = RuntimeError("Business API source refresh requires an initialized database")
+            self._mark_business_api_source_unavailable()
+            return business_api_mode, import_adapter, import_adapter_error
         try:
             from costflow.services.business_api_read_models import business_api_read_models_enabled
 
-            business_api_mode = business_api_read_models_enabled(self._costflow_db)
+            business_api_mode = business_api_read_models_enabled(db)
             if business_api_mode:
                 from costflow.services.business_api_source_imports import (
                     BusinessApiFlowSourceImportAdapter,
                 )
 
                 import_adapter = BusinessApiFlowSourceImportAdapter(
-                    self._costflow_db,
+                    db,
                     getattr(self, "_costflow_cloud", None),
                 )
         except Exception as e:
             import_adapter_error = e
             print(f"source import adapter warning: {e}")
+        if business_api_mode and import_adapter is None:
+            self._mark_business_api_source_unavailable()
         return business_api_mode, import_adapter, import_adapter_error
+
+    def _mark_business_api_source_unavailable(self) -> None:
+        """Keep source refresh fail-closed when the cloud import boundary is unavailable."""
+        marker = getattr(self, "_set_business_api_source_unavailable", None)
+        if callable(marker):
+            marker()
 
     def ask_initial_lark_refresh(self):
         """Startup data-refresh prompt (Batch B2: costflow.StartupDialog)。

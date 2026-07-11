@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from costflow.db import SettingsDAO, open_db
 from costflow.project_map import ProjectIndex, VendorIndex
 from costflow.services import business_api_read_models as read_models
@@ -765,6 +767,175 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
     assert window.excel_path == "business-api://source-transactions"
     assert window.all_records[0]["record_key"] == "speed-live-1"
     assert client.source_transaction_calls == [{"source_keys": (), "limit": 500, "offset": 0}]
+
+
+def test_load_default_excel_uses_validated_cache_without_local_source_authority(
+    main_window, monkeypatch
+) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window._costflow_split_cache = None
+    scope = {"source_keys": ()}
+    read_models.cache_read_model_envelope(
+        window._costflow_db,
+        "source_transactions",
+        {
+            "read_model": "source_transactions",
+            "snapshot_version": "source_transactions:snap-cache",
+            "scope": scope,
+            "payload": {
+                "rows": [
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "speed-cache-window-1",
+                        "flow_type": "Speed Request",
+                        "request_no": "REQ-CACHE",
+                        "desc_cost_code": "01-01-0001",
+                        "source_row": 1,
+                    }
+                ],
+                "has_more": False,
+                "source_keys": [],
+            },
+        },
+        scope=scope,
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    monkeypatch.setattr(
+        "costflow.db.FlowTransactionDAO.all_rows",
+        lambda self: (_ for _ in ()).throw(
+            AssertionError("cached startup must not read local flow authority")
+        ),
+    )
+    monkeypatch.setattr(
+        "costflow.loader.load_flow_transactions",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("cached startup must not call load_flow_transactions")
+        ),
+    )
+
+    window.load_default_excel(startup=True)
+
+    assert [record.record_key for record in window._costflow_records] == [
+        "speed-cache-window-1"
+    ]
+    assert window._business_api_source_runtime_state == "api_cache"
+    assert window._business_api_source_read_only is True
+    assert "cached source rows loaded" in window.lbl_excel_status.text()
+
+
+def test_load_default_excel_unavailable_is_observable_and_never_refreshes_local_source(
+    main_window, monkeypatch
+) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window._costflow_split_cache = None
+    dialogs = []
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: _FakeClient(available=False),
+    )
+    monkeypatch.setattr(
+        "costflow.db.FlowTransactionDAO.all_rows",
+        lambda self: (_ for _ in ()).throw(
+            AssertionError("unavailable startup must not read local flow authority")
+        ),
+    )
+    monkeypatch.setattr(
+        "costflow.loader.load_flow_transactions",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("unavailable startup must not call load_flow_transactions")
+        ),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_refresh_all_views",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("unavailable startup must not refresh local views")
+        ),
+    )
+    from costflow.app.controllers import workbook
+
+    monkeypatch.setattr(
+        workbook.QMessageBox,
+        "information",
+        staticmethod(lambda *args: dialogs.append(args)),
+    )
+
+    window.load_default_excel(startup=False)
+
+    assert window._business_api_source_runtime_state == "unavailable"
+    assert window._business_api_source_read_only is True
+    assert "unavailable (read-only)" in window.lbl_excel_status.text()
+    assert dialogs and dialogs[0][1] == "Cloud data unavailable"
+
+
+def test_refresh_worker_uses_business_api_adapter_without_local_source_authority(
+    main_window, monkeypatch
+) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    adapter_calls = []
+
+    class _ApiImportAdapter:
+        def __init__(self, db, cloud) -> None:
+            adapter_calls.append((db, cloud))
+
+    from costflow.services import business_api_source_imports
+
+    monkeypatch.setattr(
+        business_api_source_imports,
+        "BusinessApiFlowSourceImportAdapter",
+        _ApiImportAdapter,
+    )
+    monkeypatch.setattr(
+        "costflow.db.FlowTransactionDAO.all_rows",
+        lambda self: (_ for _ in ()).throw(
+            AssertionError("refresh setup must not read local flow authority")
+        ),
+    )
+
+    worker = window._create_source_refresh_worker("speed_lark")
+
+    assert adapter_calls == [(window._costflow_db, window._costflow_cloud)]
+    assert isinstance(worker.import_adapter, _ApiImportAdapter)
+
+
+def test_refresh_adapter_failure_marks_source_unavailable_without_local_fallback(
+    main_window, monkeypatch
+) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+
+    class _BrokenApiImportAdapter:
+        def __init__(self, db, cloud) -> None:
+            raise RuntimeError("API import unavailable")
+
+    from costflow.services import business_api_source_imports
+
+    monkeypatch.setattr(
+        business_api_source_imports,
+        "BusinessApiFlowSourceImportAdapter",
+        _BrokenApiImportAdapter,
+    )
+    monkeypatch.setattr(
+        "costflow.db.FlowTransactionDAO.all_rows",
+        lambda self: (_ for _ in ()).throw(
+            AssertionError("failed refresh setup must not read local flow authority")
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="cloud source refresh setup failed"):
+        window._create_source_refresh_worker("speed_lark")
+
+    assert window._business_api_source_runtime_state == "unavailable"
+    assert window._business_api_source_read_only is True
+    assert "unavailable (read-only)" in window.lbl_excel_status.text()
 
 
 def test_on_v2_loaded_uses_business_api_master_indexes_when_flag_enabled(
