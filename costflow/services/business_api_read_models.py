@@ -637,23 +637,29 @@ def load_flow_projection_for_desktop(
     project_ids: tuple[str, ...] = (),
     page_size: int = 200,
     cache: BusinessApiReadCache | None = None,
+    cache_key: ReadCacheKey | None = None,
+    client=None,
+    read_models_enabled: bool | None = None,
 ) -> FlowProjectionReadResult:
     """Load the cloud flow projection without any local-flow compute fallback."""
     clean_project_ids = _clean_project_ids(project_ids)
     clean_page_size = max(1, min(int(page_size or 200), 500))
     cache = cache or _read_cache_for(db)
-    key = flow_projection_cache_key_for_desktop(
-        cloud,
-        project_ids=clean_project_ids,
-        page_size=clean_page_size,
+    key = cache_key or flow_projection_cache_key_for_desktop(
+        cloud, project_ids=clean_project_ids, page_size=clean_page_size
     )
     cached = _safe_cache_entry(cache, key)
-    if not business_api_read_models_enabled(db):
+    enabled = (
+        business_api_read_models_enabled(db)
+        if read_models_enabled is None
+        else bool(read_models_enabled)
+    )
+    if not enabled:
         return _unavailable_flow_projection("business api read models are disabled")
 
     diagnostic = ""
     try:
-        client = build_business_api_client_from_cloud(db, cloud)
+        client = client or build_business_api_client_from_cloud(db, cloud)
         if not client.is_available():
             raise BusinessApiError("business api is unavailable")
         response = fetch_flow_projection_for_cache(

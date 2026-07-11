@@ -43,6 +43,10 @@ ALLOWED_RECOVERY_DIAGNOSTIC_PATHS = (
     "costflow/services/cloud_migration_readiness.py",
 )
 
+BUSINESS_API_GUARDED_RECOVERY_FUNCTIONS = {
+    ("costflow/app/main_window.py", "_v2_source_data_fingerprint"),
+}
+
 LOCAL_RAW_SOURCE_TOKENS = (
     "FlowTransactionDAO",
     "load_flow_transactions",
@@ -110,6 +114,7 @@ class LocalRuntimeFinding:
     token: str
     line: int
     snippet: str
+    function: str = ""
 
 
 @dataclass(frozen=True)
@@ -162,7 +167,11 @@ def _scan_local_raw_source(root: Path) -> tuple[LocalRuntimeFinding, ...]:
         path = root / rel
         if not path.exists():
             continue
+        current_function = ""
         for lineno, line in enumerate(_read_text(path).splitlines(), 1):
+            function_match = re.match(r"\s*def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", line)
+            if function_match:
+                current_function = function_match.group(1)
             for token in LOCAL_RAW_SOURCE_TOKENS:
                 if token in line:
                     findings.append(
@@ -171,10 +180,30 @@ def _scan_local_raw_source(root: Path) -> tuple[LocalRuntimeFinding, ...]:
                             token=token,
                             line=lineno,
                             snippet=line.strip()[:220],
+                            function=current_function,
                         )
                     )
                     break
     return tuple(findings)
+
+
+def _is_business_api_guarded_recovery(root: Path, finding: LocalRuntimeFinding) -> bool:
+    identity = (finding.path, finding.function)
+    if identity not in BUSINESS_API_GUARDED_RECOVERY_FUNCTIONS:
+        return False
+    path = root / finding.path
+    if not path.exists():
+        return False
+    lines = _read_text(path).splitlines()
+    before_finding = "\n".join(lines[: max(0, finding.line - 1)])
+    function_start = before_finding.rfind(f"def {finding.function}(")
+    if function_start < 0:
+        return False
+    function_prefix = before_finding[function_start:]
+    return (
+        "business_api_read_models_enabled(db)" in function_prefix
+        and "return \"\"" in function_prefix
+    )
 
 
 def _retired_runtime_files_present(root: Path) -> tuple[str, ...]:
@@ -209,24 +238,29 @@ def _unclassified_deleted_files(root: Path) -> tuple[str, ...]:
 
 
 def _business_api_routes(root: Path) -> tuple[ApiRoute, ...]:
-    app_path = root / "business_api" / "app.py"
-    if not app_path.exists():
-        return ()
-    text = _read_text(app_path)
     route_re = re.compile(
-        r"@app\.(get|post|put|delete)\(\"([^\"]+)\"[^\n]*\)\s*\n\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)",
+        r"@(?:app|router)\.(get|post|put|delete)\(\"([^\"]+)\"[^\n]*\)\s*\n\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)",
         re.MULTILINE,
     )
     routes: list[ApiRoute] = []
-    for method, path, function in route_re.findall(text):
-        routes.append(
-            ApiRoute(
-                method=method.upper(),
-                path=path,
-                function=function,
-                granularity=_route_granularity(method.upper(), path),
+    seen: set[tuple[str, str, str]] = set()
+    for rel in ("business_api/app.py", "business_api/secure_file_import_router.py"):
+        source = root / rel
+        if not source.exists():
+            continue
+        for method, path, function in route_re.findall(_read_text(source)):
+            identity = (method.upper(), path, function)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            routes.append(
+                ApiRoute(
+                    method=identity[0],
+                    path=path,
+                    function=function,
+                    granularity=_route_granularity(identity[0], path),
+                )
             )
-        )
     return tuple(routes)
 
 
@@ -274,10 +308,15 @@ def build_runtime_authority_report(root: Path = ROOT) -> RuntimeAuthorityReport:
     scanned_findings = _scan_local_raw_source(root)
     allowed_paths = set(ALLOWED_RECOVERY_DIAGNOSTIC_PATHS)
     allowed_findings = tuple(
-        finding for finding in scanned_findings if finding.path in allowed_paths
+        finding
+        for finding in scanned_findings
+        if finding.path in allowed_paths or _is_business_api_guarded_recovery(root, finding)
     )
     local_findings = tuple(
-        finding for finding in scanned_findings if finding.path not in allowed_paths
+        finding
+        for finding in scanned_findings
+        if finding.path not in allowed_paths
+        and not _is_business_api_guarded_recovery(root, finding)
     )
     protected_missing = _protected_live_local_files_missing(root)
     retired_present = _retired_runtime_files_present(root)
