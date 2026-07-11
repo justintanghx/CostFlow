@@ -11,6 +11,7 @@ from business_api.flow_projection_jobs import (
     claim_flow_job,
     complete_flow_job,
     fail_flow_job,
+    lock_running_flow_job,
     rebuild_flow_projection,
     run_flow_projection_jobs,
 )
@@ -128,7 +129,7 @@ def test_failure_retries_with_not_before_then_dead_letters(
 
 
 def test_runner_rolls_back_projection_before_recording_failure() -> None:
-    cursor = _Cursor([_job(), {"running": 1}])
+    cursor = _Cursor([_job(), {"running": 1}, _job(status="running")])
     connection = _Connection(cursor)
 
     async def broken_projection(_cursor, _job_row):
@@ -153,6 +154,7 @@ def test_runner_succeeds_only_with_real_projection_output_revision() -> None:
         [
             _job(),
             {"job_id": "job-1"},
+            _job(status="running"),
             {"revision": 4},
             {"detail_rows": 3, "rollup_rows": 2},
             {"output_revision": 5},
@@ -202,6 +204,88 @@ def test_claim_is_skip_locked_and_reclaims_expired_lease_exclusively() -> None:
     assert "attempts=job.attempts+1" in claim_sql
     assert first_result is not None
     assert second_result is None
+
+
+class _SharedJobLock:
+    def __init__(self) -> None:
+        self.now = 0
+        self.locked_by = ""
+        self.job = _job(status="running", lease_expires_at=5)
+
+
+class _LockingCursor:
+    def __init__(self, state: _SharedJobLock, owner: str) -> None:
+        self.state = state
+        self.owner = owner
+        self.pending: dict[str, Any] | None = None
+        self.rowcount = 1
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        normalized = " ".join(sql.lower().split())
+        if normalized.startswith("select job_id") and "for update" in normalized:
+            job_id, lease_token = params
+            if (
+                self.state.job["job_id"] == job_id
+                and self.state.job["lease_token"] == lease_token
+                and self.state.job["status"] == "running"
+                and not self.state.locked_by
+            ):
+                self.state.locked_by = self.owner
+                self.pending = dict(self.state.job)
+            else:
+                self.pending = None
+            return
+        if normalized.startswith("with candidate"):
+            _job_type, worker_id, lease_token, lease_seconds = params
+            expired = self.state.job["lease_expires_at"] < self.state.now
+            if self.state.locked_by or not expired:
+                self.pending = None
+                return
+            self.state.locked_by = self.owner
+            self.state.job.update(
+                status="leased",
+                lease_owner=worker_id,
+                lease_token=lease_token,
+                lease_expires_at=self.state.now + lease_seconds,
+                attempts=int(self.state.job["attempts"]) + 1,
+            )
+            self.pending = dict(self.state.job)
+            return
+        if normalized.startswith("update business_compute_jobs set heartbeat_at=now()"):
+            self.pending = None
+            return
+        raise AssertionError(f"unexpected SQL in lock fake: {normalized}")
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return self.pending
+
+    def rollback(self) -> None:
+        if self.state.locked_by == self.owner:
+            self.state.locked_by = ""
+
+
+def test_active_projection_row_lock_blocks_expired_reclaim_until_crash_rollback() -> None:
+    state = _SharedJobLock()
+    active = _LockingCursor(state, "connection-a")
+    contender = _LockingCursor(state, "connection-b")
+
+    locked = asyncio.run(lock_running_flow_job(active, state.job))
+    state.now = 10
+    while_active = asyncio.run(
+        claim_flow_job(contender, worker_id="worker-b", lease_seconds=5)
+    )
+
+    assert locked["job_id"] == "job-1"
+    assert while_active is None
+
+    active.rollback()
+    after_crash = asyncio.run(
+        claim_flow_job(contender, worker_id="worker-b", lease_seconds=5)
+    )
+
+    assert after_crash is not None
+    assert after_crash["status"] == "leased"
+    assert after_crash["attempts"] == 2
 
 
 def test_legacy_query_time_executor_cannot_report_fake_success() -> None:

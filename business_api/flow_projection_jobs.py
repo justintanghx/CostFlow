@@ -170,6 +170,31 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     return FlowProjectionResult(output_revision, detail_rows, rollup_rows)
 
 
+async def lock_running_flow_job(cur: Any, job: dict[str, Any]) -> dict[str, Any]:
+    """Hold the job row lock for the entire projection transaction."""
+    job_id = str(job.get("job_id") or "")
+    lease_token = str(job.get("lease_token") or "")
+    await cur.execute(
+        """select job_id, job_type, status, lease_token, attempts, max_attempts,
+                  source_key, source_batch_id
+        from business_compute_jobs
+        where job_id=%s and status='running' and lease_token=%s
+        for update""",
+        (job_id, lease_token),
+    )
+    locked = await cur.fetchone()
+    if locked is None:
+        raise RuntimeError("flow job lease was lost before domain writes")
+    await cur.execute(
+        """update business_compute_jobs set heartbeat_at=now()
+        where job_id=%s and status='running' and lease_token=%s""",
+        (job_id, lease_token),
+    )
+    if cur.rowcount != 1:
+        raise RuntimeError("flow job heartbeat failed after row lock")
+    return dict(locked)
+
+
 async def complete_flow_job(
     cur: Any,
     job: dict[str, Any],
@@ -276,6 +301,7 @@ async def run_flow_projection_jobs(
                     raise RuntimeError("flow job lease was lost before execution")
             await connection.commit()
             async with connection.cursor() as cur:
+                await lock_running_flow_job(cur, job)
                 result = await projection(cur, job)
                 await complete_flow_job(cur, job, result)
             await connection.commit()
