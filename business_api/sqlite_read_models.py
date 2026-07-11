@@ -226,6 +226,22 @@ class SQLiteReadModelProvider:
             "analysis projections require migrations 019/026 and the PostgreSQL provider"
         )
 
+    def project_budget(self, *, project_id: str, limit: int = 100, cursor: str = "") -> dict[str, Any]:
+        del project_id, limit, cursor
+        raise ReadModelUnavailable("project budget read model requires the PostgreSQL provider")
+
+    def contract_ledger(
+        self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        del project_ids, limit, cursor
+        raise ReadModelUnavailable("contract ledger read model requires the PostgreSQL provider")
+
+    def cost_report(
+        self, *, project_ids: tuple[str, ...], limit: int = 100, cursor: str = ""
+    ) -> dict[str, Any]:
+        del project_ids, limit, cursor
+        raise ReadModelUnavailable("cost report read model requires the PostgreSQL provider")
+
     def _custom_columns(
         self, view_key: str, *, include_deleted: bool = False
     ) -> list[dict[str, Any]]:

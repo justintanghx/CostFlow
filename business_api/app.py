@@ -164,6 +164,14 @@ def _require_project_access(project_ids: list[str], user: UserContext) -> None:
         )
 
 
+def _read_model_project_scope(project_ids: list[str], user: UserContext) -> tuple[str, ...]:
+    requested = tuple(sorted({str(value or "").strip() for value in project_ids if str(value or "").strip()}))
+    if requested:
+        _require_project_access(list(requested), user)
+        return requested
+    return tuple(sorted({str(value or "").strip() for value in user.project_ids if str(value or "").strip()}))
+
+
 def _scope_project_payload(payload: Any, user: UserContext) -> Any:
     """Fail closed when returning project-bearing rows to a scoped user."""
     if str(user.role or "").strip() in {"super_admin", "admin"}:
@@ -1390,6 +1398,86 @@ def create_app(
                 status_code=503,
                 detail={"code": "read_model_unavailable", "message": str(exc)},
             ) from exc
+
+    @app.get("/read-models/project-budgets/{project_id}", response_model=ReadModelEnvelope)
+    async def read_project_budget(
+        project_id: str,
+        response: Response,
+        user: UserContext = Depends(_require_user),
+        limit: int = Query(default=100, ge=1, le=250),
+        cursor: str = Query(default=""),
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
+        clean_project_id = str(project_id or "").strip()
+        if not clean_project_id:
+            raise HTTPException(status_code=400, detail={"code": "invalid_project_id"})
+        _require_project_access([clean_project_id], user)
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = provider.project_budget(
+                project_id=clean_project_id, limit=limit, cursor=cursor
+            )
+            return _a8_read_model_response(
+                response=response,
+                read_model="project_budget",
+                scope={"project_id": clean_project_id, "limit": limit, "cursor": str(cursor or "")},
+                payload=payload,
+                if_none_match=if_none_match,
+            )
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}) from exc
+        except ReadModelUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}) from exc
+
+    @app.get("/read-models/contract-ledger", response_model=ReadModelEnvelope)
+    async def read_contract_ledger(
+        response: Response,
+        user: UserContext = Depends(_require_user),
+        project_ids: list[str] = Query(default_factory=list),
+        limit: int = Query(default=200, ge=1, le=250),
+        cursor: str = Query(default=""),
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
+        effective = _read_model_project_scope(project_ids, user)
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = provider.contract_ledger(project_ids=effective, limit=limit, cursor=cursor)
+            return _a8_read_model_response(
+                response=response,
+                read_model="contract_ledger",
+                scope={"project_ids": list(effective), "limit": limit, "cursor": str(cursor or "")},
+                payload=payload,
+                if_none_match=if_none_match,
+            )
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}) from exc
+        except ReadModelUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}) from exc
+
+    @app.get("/read-models/cost-report", response_model=ReadModelEnvelope)
+    async def read_cost_report(
+        response: Response,
+        user: UserContext = Depends(_require_user),
+        project_ids: list[str] = Query(default_factory=list),
+        limit: int = Query(default=100, ge=1, le=250),
+        cursor: str = Query(default=""),
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
+        effective = _read_model_project_scope(project_ids, user)
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = provider.cost_report(project_ids=effective, limit=limit, cursor=cursor)
+            return _a8_read_model_response(
+                response=response,
+                read_model="cost_report",
+                scope={"project_ids": list(effective), "limit": limit, "cursor": str(cursor or "")},
+                payload=payload,
+                if_none_match=if_none_match,
+            )
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(status_code=400, detail={"code": "invalid_cursor", "message": str(exc)}) from exc
+        except ReadModelUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": "read_model_unavailable", "message": str(exc)}) from exc
 
     @app.get("/read-models/analysis/{view_key}", response_model=ReadModelEnvelope)
     async def read_analysis_projection(

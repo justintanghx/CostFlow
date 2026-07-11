@@ -92,6 +92,98 @@ class _Runner:
                     "source_batch_id": "batch-1",
                 }
             ]
+        if "from cloud_project_budget_versions" in normalized:
+            if "max(revision)" in normalized:
+                return [{"revision": 8, "generated_at": "2026-07-11T12:00:00+00:00"}]
+            return [
+                {
+                    "version_id": "budget-v1",
+                    "imported_at": "2026-07-11T11:00:00+00:00",
+                    "imported_by": "user-1",
+                    "budget_amount": 1000,
+                    "source_file_name": "budget.xlsx",
+                    "source_sheet_name": "Project One",
+                    "header_row_number": 1,
+                    "summary_row_index": 10,
+                    "summary_row_manual": 0,
+                    "original_columns_json": {},
+                    "snapshot_json": {"rows": []},
+                    "column_label_map_json": {},
+                    "recognized_json": {},
+                    "is_current": 1,
+                    "revision": 8,
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                }
+            ]
+        if "from cloud_project_budget_tabs" in normalized:
+            return [
+                {
+                    "tab_alias": "Project One",
+                    "tab_order": 0,
+                    "revision": 8,
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                }
+            ]
+        if "from cloud_contract_ledger_lines" in normalized:
+            return [
+                {
+                    "id": "line-1",
+                    "contract_id": "contract-1",
+                    "project_id": "project-allowed",
+                    "scope_cost_code": "01-00-0010",
+                    "split_amount": 100,
+                    "revision": 3,
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                }
+            ]
+        if "from cloud_contract_ledger" in normalized:
+            if "max(revision)" in normalized:
+                return [{"revision": 3, "generated_at": "2026-07-11T12:00:00+00:00"}]
+            return [
+                {
+                    "row_key": "contract-1",
+                    "id": "contract-1",
+                    "project_id": "project-allowed",
+                    "contract_no": "C-1",
+                    "contract_name": "Concrete",
+                    "vendor_id": "vendor-1",
+                    "vendor_name": "Vendor",
+                    "contract_amount": 100,
+                    "payment_terms": "",
+                    "signed_date": "",
+                    "remark": "",
+                    "contract_plan_no": "",
+                    "contract_plan_name": "",
+                    "contract_type": "",
+                    "contract_status": "",
+                    "contract_kind": "",
+                    "contracting_method": "",
+                    "attachment_url": "",
+                    "preview_url": "",
+                    "download_url": "",
+                    "revision": 3,
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                }
+            ]
+        if "from cloud_cost_snapshots" in normalized:
+            if "max(revision)" in normalized:
+                return [{"revision": 6, "generated_at": "2026-07-11T12:00:00+00:00"}]
+            return [
+                {
+                    "row_key": "snapshot-1",
+                    "id": "snapshot-1",
+                    "project_id": "project-allowed",
+                    "label": "July",
+                    "snapshot_json": {"codes": []},
+                    "budget_version_id": "budget-v1",
+                    "author": "user-1",
+                    "total_budget": 1000,
+                    "total_dynamic": 250,
+                    "created_at": "2026-07-11T12:00:00+00:00",
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                    "revision": 6,
+                }
+            ]
         raise AssertionError(normalized)
 
 
@@ -155,3 +247,54 @@ def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> No
     assert worker_payload["projection_revision"] == 5
     assert worker_payload["rows"][0]["worker_name"] == "Jane"
     assert workers.headers["x-projection-revision"] == "5"
+
+
+def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() -> None:
+    client = _client()
+
+    budget = client.get("/read-models/project-budgets/project-allowed", headers=_headers("allowed"))
+    assert budget.status_code == 200
+    budget_payload = budget.json()["payload"]
+    assert budget_payload["versions"][0]["snapshot_json"] == {"rows": []}
+    assert budget_payload["tabs"][0]["tab_alias"] == "Project One"
+    assert budget.headers["etag"] == f'"{budget_payload["canonical_hash"]}"'
+    assert (
+        client.get(
+            "/read-models/project-budgets/project-allowed",
+            headers=_headers("allowed") | {"If-None-Match": budget.headers["etag"]},
+        ).status_code
+        == 304
+    )
+    assert (
+        client.get(
+            "/read-models/project-budgets/project-other", headers=_headers("allowed")
+        ).status_code
+        == 403
+    )
+
+    ledger = client.get("/read-models/contract-ledger", headers=_headers("allowed"))
+    assert ledger.status_code == 200
+    ledger_payload = ledger.json()["payload"]
+    assert ledger_payload["contracts"][0]["id"] == "contract-1"
+    assert ledger_payload["lines"] == [
+        {
+            "id": "line-1",
+            "contract_id": "contract-1",
+            "project_id": "project-allowed",
+            "scope_cost_code": "01-00-0010",
+            "split_amount": 100,
+            "revision": 3,
+            "updated_at": "2026-07-11T12:00:00+00:00",
+        }
+    ]
+
+    report = client.get("/read-models/cost-report", headers=_headers("allowed"))
+    assert report.status_code == 200
+    report_payload = report.json()["payload"]
+    assert report_payload["snapshots"][0]["snapshot_json"] == {"codes": []}
+    assert (
+        client.get(
+            "/read-models/cost-report?project_ids=project-other", headers=_headers("allowed")
+        ).status_code
+        == 403
+    )

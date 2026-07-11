@@ -86,6 +86,21 @@ class ReadModelProvider(Protocol):
     ) -> dict[str, Any]:
         """Return one authorized server analysis-projection page."""
 
+    def project_budget(
+        self, *, project_id: str, limit: int = 100, cursor: str = ""
+    ) -> dict[str, Any]:
+        """Return the project budget history used by the desktop budget view."""
+
+    def contract_ledger(
+        self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        """Return project-scoped contract headers and their active split lines."""
+
+    def cost_report(
+        self, *, project_ids: tuple[str, ...], limit: int = 100, cursor: str = ""
+    ) -> dict[str, Any]:
+        """Return project-scoped cost-report snapshots for desktop rendering."""
+
 
 def _normalize(value: Any) -> Any:
     if is_dataclass(value):
@@ -195,4 +210,20 @@ class UnavailableReadModelProvider:
         granularity: str = "month",
         record_keys: tuple[str, ...] = (),
     ) -> dict[str, Any]:
+        self._raise()
+
+    def project_budget(self, *, project_id: str, limit: int = 100, cursor: str = "") -> dict[str, Any]:
+        del project_id, limit, cursor
+        self._raise()
+
+    def contract_ledger(
+        self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        del project_ids, limit, cursor
+        self._raise()
+
+    def cost_report(
+        self, *, project_ids: tuple[str, ...], limit: int = 100, cursor: str = ""
+    ) -> dict[str, Any]:
+        del project_ids, limit, cursor
         self._raise()

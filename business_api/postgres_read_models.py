@@ -583,6 +583,187 @@ class PostgresReadModelProvider:
         payload["canonical_hash"] = _flow_canonical_hash(payload)
         return payload
 
+    def project_budget(
+        self, *, project_id: str, limit: int = 100, cursor: str = ""
+    ) -> dict[str, Any]:
+        clean_project_id = _text(project_id)
+        clean_limit = max(1, min(int(limit or 100), 250))
+        revision_row = self._fetchall(
+            """select coalesce(max(revision), 0) as revision,
+                      coalesce(max(updated_at::text), '') as generated_at
+               from cloud_project_budget_versions
+               where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0""",
+            (self._org_id, clean_project_id),
+        )[0]
+        projection_revision = _int(revision_row.get("revision"))
+        scope_hash = _a8_scope_hash(f"project_budget:{clean_project_id}")
+        after = _decode_a8_cursor(
+            cursor, projection_revision=projection_revision, scope_hash=scope_hash
+        )
+        where = ""
+        params: tuple[Any, ...] = (self._org_id, clean_project_id)
+        if after:
+            where = " and (coalesce(imported_at::text, ''), version_id) < (%s, %s)"
+            params += after
+        rows = self._fetchall(
+            f"""select version_id, imported_at, imported_by, budget_amount, source_file_name,
+                       source_sheet_name, header_row_number, summary_row_index,
+                       summary_row_manual, original_columns_json, snapshot_json,
+                       column_label_map_json, recognized_json, is_current, revision, updated_at
+                from cloud_project_budget_versions
+                where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0 {where}
+                order by coalesce(imported_at::text, '') desc, version_id desc
+                limit %s""",
+            params + (clean_limit + 1,),
+        )
+        page_rows = [_row_dict(row) for row in rows[:clean_limit]]
+        has_more = len(rows) > clean_limit
+        next_cursor = ""
+        if has_more and page_rows:
+            last = page_rows[-1]
+            next_cursor = _encode_a8_cursor(
+                projection_revision=projection_revision,
+                scope_hash=scope_hash,
+                key=(_text(last.get("imported_at")), _text(last.get("version_id"))),
+            )
+        tabs = self._fetchall(
+            """select tab_alias, tab_order, revision, updated_at
+               from cloud_project_budget_tabs
+               where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0
+               order by tab_order, tab_alias""",
+            (self._org_id, clean_project_id),
+        )
+        payload = {
+            "schema_version": "a8_project_budget.v1",
+            "project_id": clean_project_id,
+            "versions": page_rows,
+            "tabs": [_row_dict(row) for row in tabs],
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "projection_revision": projection_revision,
+            "generated_at": _text(revision_row.get("generated_at")),
+        }
+        payload["canonical_hash"] = _a8_canonical_hash(payload)
+        return payload
+
+    def contract_ledger(
+        self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        payload = self._project_scoped_page(
+            read_model="contract_ledger",
+            project_ids=project_ids,
+            limit=limit,
+            cursor=cursor,
+            table="cloud_contract_ledger",
+            select="""id as row_key, id, project_id, contract_no, contract_name, vendor_id,
+                      vendor_name, contract_amount, payment_terms, signed_date, remark,
+                      contract_plan_no, contract_plan_name, contract_type, contract_status,
+                      contract_kind, contracting_method, attachment_url, preview_url, download_url,
+                      revision, updated_at""",
+            order_by="project_id asc, id asc",
+            cursor_columns=("project_id", "id"),
+            rows_key="contracts",
+        )
+        contract_ids = [_text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))]
+        payload["lines"] = (
+            [
+                _row_dict(row)
+                for row in self._fetchall(
+                    """select id, contract_id, project_id, scope_cost_code, split_amount,
+                              revision, updated_at
+                       from cloud_contract_ledger_lines
+                       where org_id=%s and contract_id=any(%s) and coalesce(is_deleted, 0)=0
+                       order by contract_id, project_id, id""",
+                    (self._org_id, contract_ids),
+                )
+            ]
+            if contract_ids
+            else []
+        )
+        payload["canonical_hash"] = _a8_canonical_hash(
+            {key: value for key, value in payload.items() if key != "canonical_hash"}
+        )
+        return payload
+
+    def cost_report(
+        self, *, project_ids: tuple[str, ...], limit: int = 100, cursor: str = ""
+    ) -> dict[str, Any]:
+        return self._project_scoped_page(
+            read_model="cost_report",
+            project_ids=project_ids,
+            limit=limit,
+            cursor=cursor,
+            table="cloud_cost_snapshots",
+            select="""id as row_key, id, project_id, label, snapshot_json, budget_version_id,
+                      author, total_budget, total_dynamic, created_at, updated_at, revision""",
+            order_by="project_id asc, id asc",
+            cursor_columns=("project_id", "id"),
+            rows_key="snapshots",
+        )
+
+    def _project_scoped_page(
+        self,
+        *,
+        read_model: str,
+        project_ids: tuple[str, ...],
+        limit: int,
+        cursor: str,
+        table: str,
+        select: str,
+        order_by: str,
+        cursor_columns: tuple[str, str],
+        rows_key: str,
+    ) -> dict[str, Any]:
+        project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
+        clean_limit = max(1, min(int(limit or 200), 250))
+        revision_row = self._fetchall(
+            f"""select coalesce(max(revision), 0) as revision,
+                       coalesce(max(updated_at::text), '') as generated_at
+                from {table}
+                where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0""",
+            (self._org_id, list(project_scope)),
+        )[0]
+        projection_revision = _int(revision_row.get("revision"))
+        scope_hash = _a8_scope_hash(f"{read_model}:{','.join(project_scope)}")
+        after = _decode_a8_cursor(
+            cursor, projection_revision=projection_revision, scope_hash=scope_hash
+        )
+        first_column, second_column = cursor_columns
+        where = ""
+        params: tuple[Any, ...] = (self._org_id, list(project_scope))
+        if after:
+            where = f" and ({first_column}, {second_column}) > (%s, %s)"
+            params += after
+        rows = self._fetchall(
+            f"""select {select}
+                from {table}
+                where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0 {where}
+                order by {order_by}
+                limit %s""",
+            params + (clean_limit + 1,),
+        )
+        page_rows = [_row_dict(row) for row in rows[:clean_limit]]
+        has_more = len(rows) > clean_limit
+        next_cursor = ""
+        if has_more and page_rows:
+            last = page_rows[-1]
+            next_cursor = _encode_a8_cursor(
+                projection_revision=projection_revision,
+                scope_hash=scope_hash,
+                key=(_text(last.get(first_column)), _text(last.get(second_column))),
+            )
+        payload = {
+            "schema_version": f"a8_{read_model}.v1",
+            "project_ids": list(project_scope),
+            rows_key: page_rows,
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "projection_revision": projection_revision,
+            "generated_at": _text(revision_row.get("generated_at")),
+        }
+        payload["canonical_hash"] = _a8_canonical_hash(payload)
+        return payload
+
     def analysis_projection(
         self,
         *,
