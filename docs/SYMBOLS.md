@@ -2507,55 +2507,55 @@ _Desktop-side helpers for business API read-model adoption.._
 | function | `load_off_process_costs_for_desktop` | 577 |  |
 | function | `load_source_transactions_for_desktop` | 628 |  |
 | function | `load_flow_projection_for_desktop` | 698 | Load the cloud flow projection without any local-flow compute fallback. |
-| function | `fetch_flow_projection_for_cache` | 769 | Fetch and validate every keyset page before returning a cacheable envelope. |
-| function | `combine_flow_projection_pages` | 812 | Validate pages and build the sole complete aggregate cache envelope. |
-| function | `flow_projection_result_from_entry` | 883 |  |
-| function | `_flow_detail_display_row `(private)`` | 917 |  |
-| function | `_flow_rollup_display_row `(private)`` | 930 |  |
-| function | `_flow_projection_scope `(private)`` | 941 |  |
-| function | `_clean_project_ids `(private)`` | 948 |  |
-| function | `_flow_projection_payload `(private)`` | 954 |  |
-| function | `_flow_projection_has_more `(private)`` | 959 |  |
-| function | `_flow_projection_next_cursor `(private)`` | 963 |  |
-| function | `_safe_cache_entry `(private)`` | 967 |  |
-| function | `_unavailable_flow_projection `(private)`` | 974 |  |
-| function | `load_analysis_projection_for_desktop` | 984 | Load one complete cloud analysis projection with no local compute fallback. |
-| function | `fetch_analysis_projection_for_cache` | 1086 | Fetch and validate every analysis keyset page before returning a snapshot. |
-| function | `combine_analysis_projection_pages` | 1138 | Validate scoped pages and build the only cacheable complete aggregate. |
-| function | `analysis_projection_result_from_entry` | 1266 |  |
-| function | `_analysis_view_key `(private)`` | 1322 |  |
-| function | `_analysis_projection_scope `(private)`` | 1329 |  |
-| function | `_analysis_projection_payload `(private)`` | 1342 |  |
-| function | `_analysis_projection_has_more `(private)`` | 1347 |  |
-| function | `_analysis_projection_next_cursor `(private)`` | 1351 |  |
-| function | `_analysis_page_canonical_hash `(private)`` | 1355 |  |
-| function | `_canonical_json_hash `(private)`` | 1361 |  |
-| function | `_validate_analysis_response_etag `(private)`` | 1371 |  |
-| function | `_analysis_projection_row `(private)`` | 1380 |  |
-| function | `_unavailable_analysis_projection `(private)`` | 1405 |  |
-| function | `_fallback_projects `(private)`` | 1418 |  |
-| function | `_fallback_vendors `(private)`` | 1422 |  |
-| function | `_local_off_process_costs `(private)`` | 1426 |  |
-| function | `_read_cache_for `(private)`` | 1432 | Use a sidecar database so read payloads never enter the business DB. |
-| function | `_read_cache_key `(private)`` | 1444 |  |
-| function | `_cloud_account_id `(private)`` | 1459 |  |
-| function | `_projects_from_envelope `(private)`` | 1468 |  |
-| function | `_vendors_from_envelope `(private)`` | 1489 |  |
-| function | `_payload_rows `(private)`` | 1502 |  |
-| function | `_scope_from_envelope `(private)`` | 1509 |  |
-| function | `_normalize_scope `(private)`` | 1514 |  |
-| function | `_cost_summary_scope `(private)`` | 1528 |  |
-| function | `_presented_view_from_envelope `(private)`` | 1545 |  |
-| function | `_empty_presented_view `(private)`` | 1552 |  |
-| function | `_presented_view_from_payload `(private)`` | 1561 |  |
-| function | `_edit_business_permission_from_envelope `(private)`` | 1586 |  |
-| function | `_off_process_costs_from_envelope `(private)`` | 1608 |  |
-| function | `_source_transactions_scope `(private)`` | 1627 |  |
-| function | `_source_transactions_envelope_from_pages `(private)`` | 1640 |  |
-| function | `_source_transactions_from_envelope `(private)`` | 1662 |  |
-| function | `_records_from_source_transaction_rows `(private)`` | 1681 |  |
-| function | `_lineage_map `(private)`` | 1711 |  |
-| function | `_local_edit_business_permission `(private)`` | 1743 |  |
+| function | `fetch_flow_projection_for_cache` | 771 | Fetch and validate every keyset page before returning a cacheable envelope. |
+| function | `combine_flow_projection_pages` | 814 | Validate pages and build the sole complete aggregate cache envelope. |
+| function | `flow_projection_result_from_entry` | 885 |  |
+| function | `_flow_detail_display_row `(private)`` | 919 |  |
+| function | `_flow_rollup_display_row `(private)`` | 932 |  |
+| function | `_flow_projection_scope `(private)`` | 943 |  |
+| function | `_clean_project_ids `(private)`` | 950 |  |
+| function | `_flow_projection_payload `(private)`` | 956 |  |
+| function | `_flow_projection_has_more `(private)`` | 961 |  |
+| function | `_flow_projection_next_cursor `(private)`` | 965 |  |
+| function | `_safe_cache_entry `(private)`` | 969 |  |
+| function | `_unavailable_flow_projection `(private)`` | 976 |  |
+| function | `load_analysis_projection_for_desktop` | 986 | Load one complete cloud analysis projection with no local compute fallback. |
+| function | `fetch_analysis_projection_for_cache` | 1088 | Fetch and validate every analysis keyset page before returning a snapshot. |
+| function | `combine_analysis_projection_pages` | 1140 | Validate scoped pages and build the only cacheable complete aggregate. |
+| function | `analysis_projection_result_from_entry` | 1268 |  |
+| function | `_analysis_view_key `(private)`` | 1324 |  |
+| function | `_analysis_projection_scope `(private)`` | 1331 |  |
+| function | `_analysis_projection_payload `(private)`` | 1344 |  |
+| function | `_analysis_projection_has_more `(private)`` | 1349 |  |
+| function | `_analysis_projection_next_cursor `(private)`` | 1353 |  |
+| function | `_analysis_page_canonical_hash `(private)`` | 1357 |  |
+| function | `_canonical_json_hash `(private)`` | 1363 |  |
+| function | `_validate_analysis_response_etag `(private)`` | 1373 |  |
+| function | `_analysis_projection_row `(private)`` | 1382 |  |
+| function | `_unavailable_analysis_projection `(private)`` | 1407 |  |
+| function | `_fallback_projects `(private)`` | 1420 |  |
+| function | `_fallback_vendors `(private)`` | 1424 |  |
+| function | `_local_off_process_costs `(private)`` | 1428 |  |
+| function | `_read_cache_for `(private)`` | 1434 | Use a sidecar database so read payloads never enter the business DB. |
+| function | `_read_cache_key `(private)`` | 1446 |  |
+| function | `_cloud_account_id `(private)`` | 1461 |  |
+| function | `_projects_from_envelope `(private)`` | 1470 |  |
+| function | `_vendors_from_envelope `(private)`` | 1491 |  |
+| function | `_payload_rows `(private)`` | 1504 |  |
+| function | `_scope_from_envelope `(private)`` | 1511 |  |
+| function | `_normalize_scope `(private)`` | 1516 |  |
+| function | `_cost_summary_scope `(private)`` | 1530 |  |
+| function | `_presented_view_from_envelope `(private)`` | 1547 |  |
+| function | `_empty_presented_view `(private)`` | 1554 |  |
+| function | `_presented_view_from_payload `(private)`` | 1563 |  |
+| function | `_edit_business_permission_from_envelope `(private)`` | 1588 |  |
+| function | `_off_process_costs_from_envelope `(private)`` | 1610 |  |
+| function | `_source_transactions_scope `(private)`` | 1629 |  |
+| function | `_source_transactions_envelope_from_pages `(private)`` | 1642 |  |
+| function | `_source_transactions_from_envelope `(private)`` | 1664 |  |
+| function | `_records_from_source_transaction_rows `(private)`` | 1683 |  |
+| function | `_lineage_map `(private)`` | 1713 |  |
+| function | `_local_edit_business_permission `(private)`` | 1745 |  |
 
 ### `costflow/services/business_api_reports.py`
 

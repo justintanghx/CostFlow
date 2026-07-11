@@ -196,6 +196,26 @@ def test_flow_projection_304_revalidates_complete_encrypted_cache(tmp_path, monk
     ]
 
 
+def test_flow_projection_304_with_changed_etag_keeps_stale_cache(tmp_path, monkeypatch) -> None:
+    db = _db(tmp_path)
+    cache = _cache(tmp_path, ttl_seconds=0)
+    key = read_models.flow_projection_cache_key_for_desktop(None, project_ids=("P-1",), page_size=2)
+    aggregate = read_models.combine_flow_projection_pages(
+        [_envelope(details=[_detail("r-cache", "9.00")], has_more=False)],
+        project_ids=("P-1",), page_size=2,
+    )
+    cache.put(key, aggregate, etag='"etag-cache"', now=1)
+    client = _PagedClient([ConditionalReadResult(None, 304, '"wrong"', True)])
+    monkeypatch.setattr(read_models, "build_business_api_client_from_cloud", lambda _db, _cloud: client)
+
+    result = read_models.load_flow_projection_for_desktop(
+        db, None, project_ids=("P-1",), page_size=2, cache=cache
+    )
+
+    assert result.source == "api_cache_stale"
+    assert "ETag" in result.diagnostic
+
+
 def test_flow_projection_transport_failure_uses_only_complete_stale_cache(
     tmp_path, monkeypatch
 ) -> None:

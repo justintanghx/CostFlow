@@ -736,6 +736,8 @@ def load_flow_projection_for_desktop(
         if response.not_modified:
             if cached is None:
                 raise BusinessApiError("flow projection returned 304 without a complete cache")
+            if not cached.etag or response.etag != cached.etag:
+                raise BusinessApiError("flow projection 304 ETag does not match cache")
             validated = cache.mark_validated(key)
             if validated is None:
                 raise BusinessApiError("flow projection cache disappeared during validation")
