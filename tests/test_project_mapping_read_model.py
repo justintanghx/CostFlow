@@ -125,6 +125,7 @@ class _Runner:
                 }
             ]
         if "from cloud_contract_ledger_lines" in normalized:
+            assert params == ("local", ["project-allowed"], ["contract-1"])
             return [
                 {
                     "id": "line-1",

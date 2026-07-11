@@ -672,9 +672,10 @@ class PostgresReadModelProvider:
                     """select id, contract_id, project_id, scope_cost_code, split_amount,
                               revision, updated_at
                        from cloud_contract_ledger_lines
-                       where org_id=%s and contract_id=any(%s) and coalesce(is_deleted, 0)=0
+                       where org_id=%s and project_id=any(%s) and contract_id=any(%s)
+                         and coalesce(is_deleted, 0)=0
                        order by contract_id, project_id, id""",
-                    (self._org_id, contract_ids),
+                    (self._org_id, payload["project_ids"], contract_ids),
                 )
             ]
             if contract_ids
