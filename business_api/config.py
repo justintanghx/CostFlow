@@ -39,7 +39,7 @@ class Settings:
     internal_email_domain: str = "costflow.local"
     verify_tls: bool = True
     request_timeout_seconds: int = 10
-    diagnostics_retention_days: int = 90
+    diagnostics_retention_days: int = 180
     audit_retention_days: int = 3650
     max_worker_count: int = 2
     max_inline_compute_ms: int = 1500
