@@ -7,6 +7,8 @@ the API read-model mode off; API failures never opt into that override.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -31,6 +33,7 @@ from costflow.services.project_views import (
 )
 
 from .business_api_client import (
+    ANALYSIS_PROJECTION_VIEW_KEYS,
     BusinessApiError,
     ConditionalReadResult,
     build_business_api_client_from_cloud,
@@ -54,6 +57,24 @@ MASTER_DATA_AFFECTED_READ_MODELS = (
     "permissions_self",
 )
 _READ_CACHES: dict[str, BusinessApiReadCache] = {}
+ANALYSIS_PROJECTION_SCHEMA_VERSION = "analysis_projection.v1"
+ANALYSIS_PROJECTION_VALUE_FIELDS = {
+    "cost_code": frozenset(
+        {"scope_cost_code", "flow_count", "split_amount", "flow_cost_codes"}
+    ),
+    "fee_category": frozenset({"fee_category", "flow_count", "split_amount"}),
+    "metrics": frozenset(
+        {
+            "project_id",
+            "project_name",
+            "area",
+            "budget_amount",
+            "dynamic_cost",
+            "budget_unit_metric",
+            "dynamic_unit_metric",
+        }
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -106,6 +127,22 @@ class FlowProjectionReadResult:
     diagnostic: str = ""
 
 
+@dataclass(frozen=True)
+class AnalysisProjectionReadResult:
+    rows: tuple[dict[str, Any], ...]
+    source: str
+    view_key: str = ""
+    projection_revision: str = ""
+    component_revisions: dict[str, Any] = field(default_factory=dict)
+    project_ids: tuple[str, ...] = ()
+    generated_at: str = ""
+    canonical_hashes: tuple[str, ...] = ()
+    aggregate_hash: str = ""
+    etag: str = ""
+    stale: bool = False
+    diagnostic: str = ""
+
+
 def read_model_cache_for_desktop(db) -> BusinessApiReadCache:
     """Return the isolated encrypted cache backing desktop read models."""
     return _read_cache_for(db)
@@ -146,6 +183,27 @@ def flow_projection_cache_key_for_desktop(
     return _read_cache_key(
         "flow_projection",
         scope=_flow_projection_scope(project_ids=project_ids, page_size=page_size),
+        account_id=_cloud_account_id(cloud),
+        org_id="local",
+    )
+
+
+def analysis_projection_cache_key_for_desktop(
+    cloud: CloudClient | None,
+    *,
+    view_key: str,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 100,
+) -> ReadCacheKey:
+    """Return one cache key for a complete scoped analysis projection."""
+    clean_view_key = _analysis_view_key(view_key)
+    return _read_cache_key(
+        "analysis_projection",
+        scope=_analysis_projection_scope(
+            view_key=clean_view_key,
+            project_ids=project_ids,
+            page_size=page_size,
+        ),
         account_id=_cloud_account_id(cloud),
         org_id="local",
     )
@@ -911,6 +969,440 @@ def _unavailable_flow_projection(diagnostic: str) -> FlowProjectionReadResult:
         detail_rows=(),
         rollup_rows=(),
         source=API_UNAVAILABLE_SOURCE,
+        stale=False,
+        diagnostic=str(diagnostic or "business api is unavailable"),
+    )
+
+
+def load_analysis_projection_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    view_key: str,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 100,
+    cache: BusinessApiReadCache | None = None,
+    cache_key: ReadCacheKey | None = None,
+    client=None,
+    read_models_enabled: bool | None = None,
+) -> AnalysisProjectionReadResult:
+    """Load one complete cloud analysis projection with no local compute fallback."""
+    try:
+        clean_view_key = _analysis_view_key(view_key)
+    except BusinessApiError as exc:
+        return _unavailable_analysis_projection(str(view_key or "").strip(), str(exc))
+    clean_project_ids = _clean_project_ids(project_ids)
+    clean_page_size = max(1, min(int(page_size or 100), 250))
+    cache = cache or _read_cache_for(db)
+    key = cache_key or analysis_projection_cache_key_for_desktop(
+        cloud,
+        view_key=clean_view_key,
+        project_ids=clean_project_ids,
+        page_size=clean_page_size,
+    )
+    cached = _safe_cache_entry(cache, key)
+    enabled = (
+        business_api_read_models_enabled(db)
+        if read_models_enabled is None
+        else bool(read_models_enabled)
+    )
+    if not enabled:
+        return _unavailable_analysis_projection(
+            clean_view_key,
+            "business api read models are disabled",
+        )
+
+    diagnostic = ""
+    try:
+        client = client or build_business_api_client_from_cloud(db, cloud)
+        if not client.is_available():
+            raise BusinessApiError("business api is unavailable")
+        response = fetch_analysis_projection_for_cache(
+            client,
+            view_key=clean_view_key,
+            project_ids=clean_project_ids,
+            page_size=clean_page_size,
+            etag=cached.etag if cached is not None else "",
+        )
+        if response.not_modified:
+            if cached is None:
+                raise BusinessApiError(
+                    "analysis projection returned 304 without a complete cache"
+                )
+            if not cached.etag or response.etag != cached.etag:
+                raise BusinessApiError("analysis projection 304 ETag does not match cache")
+            cached_result = analysis_projection_result_from_entry(
+                cached,
+                source="api_cache",
+            )
+            if cached_result.source == API_UNAVAILABLE_SOURCE:
+                raise BusinessApiError(
+                    "analysis projection returned 304 for an incomplete cache"
+                )
+            validated = cache.mark_validated(key)
+            if validated is None:
+                raise BusinessApiError(
+                    "analysis projection cache disappeared during validation"
+                )
+            return analysis_projection_result_from_entry(validated, source="api_cache")
+        if response.envelope is None:
+            raise BusinessApiError("analysis projection response payload is missing")
+        payload = _analysis_projection_payload(response.envelope)
+        written = cache.put(
+            key,
+            response.envelope,
+            etag=response.etag,
+            revision=str(payload.get("projection_revision") or ""),
+            canonical_hash=str(payload.get("aggregate_hash") or ""),
+        )
+        return analysis_projection_result_from_entry(written, source="api_live")
+    except Exception as exc:  # noqa: BLE001 - fail closed to complete encrypted cache only
+        diagnostic = str(exc) or type(exc).__name__
+
+    cached = _safe_cache_entry(cache, key)
+    if cached is not None:
+        source = "api_cache" if cached.fresh else "api_cache_stale"
+        result = analysis_projection_result_from_entry(
+            cached,
+            source=source,
+            diagnostic=diagnostic,
+        )
+        if result.source != API_UNAVAILABLE_SOURCE:
+            return result
+        diagnostic = result.diagnostic or diagnostic
+    return _unavailable_analysis_projection(
+        clean_view_key,
+        diagnostic or "business api is unavailable",
+    )
+
+
+def fetch_analysis_projection_for_cache(
+    client,
+    *,
+    view_key: str,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 100,
+    etag: str = "",
+) -> ConditionalReadResult:
+    """Fetch and validate every analysis keyset page before returning a snapshot."""
+    clean_view_key = _analysis_view_key(view_key)
+    clean_project_ids = _clean_project_ids(project_ids)
+    clean_page_size = max(1, min(int(page_size or 100), 250))
+    first = client.read_analysis_projection_page(
+        view_key=clean_view_key,
+        project_ids=clean_project_ids,
+        limit=clean_page_size,
+        cursor="",
+        etag=etag,
+    )
+    if first.not_modified:
+        return first
+    if first.envelope is None:
+        raise BusinessApiError("analysis projection first page is missing")
+    _validate_analysis_response_etag(first)
+    pages = [first.envelope]
+    cursor = _analysis_projection_next_cursor(first.envelope)
+    seen_cursors: set[str] = set()
+    while _analysis_projection_has_more(pages[-1]):
+        if not cursor or cursor in seen_cursors:
+            raise BusinessApiError("analysis projection cursor did not advance")
+        seen_cursors.add(cursor)
+        response = client.read_analysis_projection_page(
+            view_key=clean_view_key,
+            project_ids=clean_project_ids,
+            limit=clean_page_size,
+            cursor=cursor,
+            etag="",
+        )
+        if response.not_modified or response.envelope is None:
+            raise BusinessApiError("analysis projection continuation page is missing")
+        _validate_analysis_response_etag(response)
+        pages.append(response.envelope)
+        cursor = _analysis_projection_next_cursor(response.envelope)
+    combined = combine_analysis_projection_pages(
+        pages,
+        view_key=clean_view_key,
+        project_ids=clean_project_ids,
+        page_size=clean_page_size,
+    )
+    return ConditionalReadResult(combined, first.status, first.etag, False)
+
+
+def combine_analysis_projection_pages(
+    envelopes: list[dict[str, Any]],
+    *,
+    view_key: str,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 100,
+) -> dict[str, Any]:
+    """Validate scoped pages and build the only cacheable complete aggregate."""
+    if not envelopes:
+        raise BusinessApiError("analysis projection contains no pages")
+    clean_view_key = _analysis_view_key(view_key)
+    clean_project_ids = _clean_project_ids(project_ids)
+    clean_page_size = max(1, min(int(page_size or 100), 250))
+    projection_revision = ""
+    component_revisions: dict[str, Any] | None = None
+    generated_at = ""
+    effective_project_ids: tuple[str, ...] | None = None
+    expected_cursor = ""
+    seen_row_keys: set[str] = set()
+    rows: list[dict[str, Any]] = []
+    canonical_hashes: list[str] = []
+
+    for index, envelope in enumerate(envelopes):
+        if str(envelope.get("read_model") or "") != "analysis_projection":
+            raise BusinessApiError("unexpected analysis projection read model")
+        scope = envelope.get("scope")
+        payload = envelope.get("payload")
+        if not isinstance(scope, dict) or not isinstance(payload, dict):
+            raise BusinessApiError("analysis projection envelope is malformed")
+        if payload.get("schema_version") != ANALYSIS_PROJECTION_SCHEMA_VERSION:
+            raise BusinessApiError("unsupported analysis projection schema")
+        page_view_key = str(payload.get("view_key") or "")
+        if page_view_key != clean_view_key or str(scope.get("view_key") or "") != clean_view_key:
+            raise BusinessApiError("analysis projection view changed during pagination")
+        page_projects = _clean_project_ids(tuple(payload.get("project_ids") or ()))
+        scope_projects = _clean_project_ids(tuple(scope.get("project_ids") or ()))
+        if page_projects != scope_projects:
+            raise BusinessApiError("analysis projection project scope changed during pagination")
+        if clean_project_ids and page_projects != clean_project_ids:
+            raise BusinessApiError("analysis projection project scope changed during pagination")
+        if effective_project_ids is not None and page_projects != effective_project_ids:
+            raise BusinessApiError("analysis projection project scope changed during pagination")
+        effective_project_ids = page_projects
+        if int(scope.get("limit") or 0) != clean_page_size or int(payload.get("limit") or 0) != clean_page_size:
+            raise BusinessApiError("analysis projection page size changed during pagination")
+        if str(scope.get("cursor") or "") != expected_cursor:
+            raise BusinessApiError("analysis projection cursor scope changed during pagination")
+
+        revision = str(payload.get("projection_revision") or "")
+        if not revision:
+            raise BusinessApiError("analysis projection revision is missing")
+        if projection_revision and revision != projection_revision:
+            raise BusinessApiError("analysis projection revision changed during pagination")
+        projection_revision = revision
+        page_components = payload.get("component_revisions")
+        if not isinstance(page_components, dict) or not page_components:
+            raise BusinessApiError("analysis projection component revisions are missing")
+        if component_revisions is not None and page_components != component_revisions:
+            raise BusinessApiError("analysis projection component revisions changed during pagination")
+        component_revisions = dict(page_components)
+        page_generated_at = str(payload.get("generated_at") or "")
+        if not page_generated_at:
+            raise BusinessApiError("analysis projection timestamp is missing")
+        if generated_at and page_generated_at != generated_at:
+            raise BusinessApiError("analysis projection timestamp changed during pagination")
+        generated_at = page_generated_at
+
+        canonical_hash = str(payload.get("canonical_hash") or "")
+        if not canonical_hash or canonical_hash != _analysis_page_canonical_hash(payload):
+            raise BusinessApiError("analysis projection canonical hash is invalid")
+        canonical_hashes.append(canonical_hash)
+        page_rows = payload.get("rows")
+        if not isinstance(page_rows, list):
+            raise BusinessApiError("analysis projection rows are malformed")
+        for row in page_rows:
+            clean_row = _analysis_projection_row(row, clean_view_key)
+            row_key = clean_row["row_key"]
+            if row_key in seen_row_keys:
+                raise BusinessApiError("analysis projection row repeated during pagination")
+            seen_row_keys.add(row_key)
+            rows.append(clean_row)
+
+        has_more = payload.get("has_more")
+        next_cursor = str(payload.get("next_cursor") or "")
+        if not isinstance(has_more, bool):
+            raise BusinessApiError("analysis projection pagination state is malformed")
+        if has_more:
+            if not next_cursor:
+                raise BusinessApiError("analysis projection cursor did not advance")
+            if index == len(envelopes) - 1:
+                raise BusinessApiError("analysis projection aggregate is incomplete")
+            expected_cursor = next_cursor
+        else:
+            if next_cursor:
+                raise BusinessApiError("analysis projection terminal cursor is not empty")
+            if index != len(envelopes) - 1:
+                raise BusinessApiError("analysis projection ended before the last page")
+            expected_cursor = ""
+
+    aggregate_payload = {
+        "schema_version": ANALYSIS_PROJECTION_SCHEMA_VERSION,
+        "view_key": clean_view_key,
+        "projection_revision": projection_revision,
+        "component_revisions": component_revisions or {},
+        "generated_at": generated_at,
+        "project_ids": list(effective_project_ids or ()),
+        "rows": rows,
+        "limit": clean_page_size,
+        "has_more": False,
+        "next_cursor": "",
+        "page_canonical_hashes": canonical_hashes,
+        "complete": True,
+    }
+    aggregate_payload["aggregate_hash"] = _canonical_json_hash(aggregate_payload)
+    first = envelopes[0]
+    return {
+        "read_model": "analysis_projection",
+        "snapshot_version": str(first.get("snapshot_version") or ""),
+        "generated_at": generated_at,
+        "scope": _analysis_projection_scope(
+            view_key=clean_view_key,
+            project_ids=clean_project_ids,
+            page_size=clean_page_size,
+        ),
+        "payload": aggregate_payload,
+    }
+
+
+def analysis_projection_result_from_entry(
+    entry: ReadCacheEntry,
+    *,
+    source: str,
+    diagnostic: str = "",
+) -> AnalysisProjectionReadResult:
+    payload = _analysis_projection_payload(entry.envelope)
+    view_key = str(payload.get("view_key") or "")
+    try:
+        clean_view_key = _analysis_view_key(view_key)
+        if (
+            payload.get("schema_version") != ANALYSIS_PROJECTION_SCHEMA_VERSION
+            or payload.get("complete") is not True
+            or payload.get("has_more") is not False
+            or str(payload.get("next_cursor") or "")
+        ):
+            raise BusinessApiError("cached analysis projection is incomplete")
+        aggregate_hash = str(payload.get("aggregate_hash") or "")
+        check_payload = dict(payload)
+        check_payload.pop("aggregate_hash", None)
+        if not aggregate_hash or aggregate_hash != _canonical_json_hash(check_payload):
+            raise BusinessApiError("cached analysis projection aggregate hash is invalid")
+        raw_rows = payload.get("rows")
+        if not isinstance(raw_rows, list):
+            raise BusinessApiError("cached analysis projection rows are malformed")
+        rows = tuple(_analysis_projection_row(row, clean_view_key) for row in raw_rows)
+        components = payload.get("component_revisions")
+        if not isinstance(components, dict) or not components:
+            raise BusinessApiError("cached analysis projection component revisions are missing")
+        projection_revision = str(payload.get("projection_revision") or "")
+        generated_at = str(payload.get("generated_at") or "")
+        if not projection_revision or not generated_at:
+            raise BusinessApiError("cached analysis projection revision is missing")
+    except Exception as exc:  # noqa: BLE001 - malformed cache never reaches local fallback
+        return _unavailable_analysis_projection(
+            view_key,
+            str(exc) or "cached analysis projection payload is malformed",
+        )
+    return AnalysisProjectionReadResult(
+        rows=rows,
+        source=source,
+        view_key=clean_view_key,
+        projection_revision=projection_revision,
+        component_revisions=dict(components),
+        project_ids=_clean_project_ids(tuple(payload.get("project_ids") or ())),
+        generated_at=generated_at,
+        canonical_hashes=tuple(
+            str(value) for value in payload.get("page_canonical_hashes") or () if value
+        ),
+        aggregate_hash=aggregate_hash,
+        etag=entry.etag,
+        stale=not entry.fresh,
+        diagnostic=str(diagnostic or ""),
+    )
+
+
+def _analysis_view_key(view_key: str) -> str:
+    clean_view_key = str(view_key or "").strip()
+    if clean_view_key not in ANALYSIS_PROJECTION_VIEW_KEYS:
+        raise BusinessApiError(f"unsupported analysis projection view: {clean_view_key}")
+    return clean_view_key
+
+
+def _analysis_projection_scope(
+    *,
+    view_key: str,
+    project_ids: tuple[str, ...],
+    page_size: int,
+) -> dict[str, Any]:
+    return {
+        "view_key": _analysis_view_key(view_key),
+        "project_ids": _clean_project_ids(project_ids),
+        "page_size": max(1, min(int(page_size or 100), 250)),
+    }
+
+
+def _analysis_projection_payload(envelope: dict[str, Any]) -> dict[str, Any]:
+    payload = envelope.get("payload")
+    return payload if isinstance(payload, dict) else {}
+
+
+def _analysis_projection_has_more(envelope: dict[str, Any]) -> bool:
+    return _analysis_projection_payload(envelope).get("has_more") is True
+
+
+def _analysis_projection_next_cursor(envelope: dict[str, Any]) -> str:
+    return str(_analysis_projection_payload(envelope).get("next_cursor") or "")
+
+
+def _analysis_page_canonical_hash(payload: dict[str, Any]) -> str:
+    canonical_payload = dict(payload)
+    canonical_payload.pop("canonical_hash", None)
+    return _canonical_json_hash(canonical_payload)
+
+
+def _canonical_json_hash(value: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _validate_analysis_response_etag(response: ConditionalReadResult) -> None:
+    if response.envelope is None:
+        raise BusinessApiError("analysis projection response payload is missing")
+    payload = _analysis_projection_payload(response.envelope)
+    canonical_hash = str(payload.get("canonical_hash") or "")
+    if not canonical_hash or response.etag != f'"{canonical_hash}"':
+        raise BusinessApiError("analysis projection ETag does not match canonical hash")
+
+
+def _analysis_projection_row(row: Any, view_key: str) -> dict[str, Any]:
+    if not isinstance(row, dict) or set(row) != {
+        "row_key",
+        "section",
+        "group_key",
+        "values",
+    }:
+        raise BusinessApiError("analysis projection row shape is malformed")
+    row_key = str(row.get("row_key") or "")
+    section = str(row.get("section") or "")
+    group_key = str(row.get("group_key") or "")
+    values = row.get("values")
+    if not row_key or not section or not group_key or not isinstance(values, dict):
+        raise BusinessApiError("analysis projection row shape is malformed")
+    expected_fields = ANALYSIS_PROJECTION_VALUE_FIELDS[_analysis_view_key(view_key)]
+    if set(values) != expected_fields:
+        raise BusinessApiError("analysis projection display aliases are malformed")
+    return {
+        "row_key": row_key,
+        "section": section,
+        "group_key": group_key,
+        "values": dict(values),
+    }
+
+
+def _unavailable_analysis_projection(
+    view_key: str,
+    diagnostic: str,
+) -> AnalysisProjectionReadResult:
+    return AnalysisProjectionReadResult(
+        rows=(),
+        source=API_UNAVAILABLE_SOURCE,
+        view_key=str(view_key or "").strip(),
         stale=False,
         diagnostic=str(diagnostic or "business api is unavailable"),
     )
