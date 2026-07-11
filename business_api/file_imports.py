@@ -70,7 +70,9 @@ def parse_import_file(
     with tempfile.TemporaryDirectory(prefix="costflow_import_") as tmp_dir:
         upload_path = os.path.join(tmp_dir, f"upload{suffix}")
         _write_upload(stream, upload_path, max_bytes=max_bytes)
-        return parse_import_path(import_type=clean_type, filename=safe_name, upload_path=upload_path)
+        return parse_import_path(
+            import_type=clean_type, filename=safe_name, upload_path=upload_path
+        )
 
 
 def parse_import_path(*, import_type: str, filename: str, upload_path: str) -> ParsedImportFile:
@@ -202,7 +204,9 @@ def _normalized_id(value: Any, *, prefix: str = "") -> str:
     return f"{prefix}{out}" if prefix and out and not out.startswith(prefix) else out
 
 
-def _find_header(values: list[list[Any]], aliases: dict[str, tuple[str, ...]]) -> tuple[int, dict[str, int]]:
+def _find_header(
+    values: list[list[Any]], aliases: dict[str, tuple[str, ...]]
+) -> tuple[int, dict[str, int]]:
     best_idx = -1
     best_map: dict[str, int] = {}
     normalized_aliases = {
@@ -322,7 +326,9 @@ def _parse_project_area(sheets: list[tuple[str, list[list[Any]]]]) -> list[dict[
                 best_cols = cols
         if not {"name", "value", "project"}.issubset(best_cols):
             continue
-        parsed = parse_area_rows(values[best_idx + 1 :], best_cols["name"], best_cols["value"], best_cols["project"])
+        parsed = parse_area_rows(
+            values[best_idx + 1 :], best_cols["name"], best_cols["value"], best_cols["project"]
+        )
         for project_name, fields in parsed.items():
             out.append({"source_sheet": sheet_name, "project_name": project_name, **fields})
     return out
@@ -399,7 +405,9 @@ def _parse_project_budget(path: str, safe_name: str) -> list[dict[str, Any]]:
                 "grid": grid,
                 "header_row_number": int(header_row or 1),
                 "original_columns": list(values[header_idx]) if header_idx < len(values) else [],
-                "column_label_map": {str(match.source_index): field for field, match in matches.items()},
+                "column_label_map": {
+                    str(match.source_index): field for field, match in matches.items()
+                },
             }
         )
     return out
@@ -413,10 +421,20 @@ async def apply_business_file_import(
     impact: ImpactRule,
     operation_id: str,
     diagnostics_id: str,
+    idempotency_key: str = "",
+    actor_session_id: str = "",
+    base_revision: int = 0,
 ) -> dict[str, Any]:
     dsn = str(getattr(repository, "_dsn", "") or "").strip()
     if not dsn:
-        return _memory_file_import_response(repository, parsed, impact, operation_id, diagnostics_id)
+        return _memory_file_import_response(
+            repository,
+            parsed,
+            impact,
+            operation_id,
+            diagnostics_id,
+            idempotency_key=idempotency_key,
+        )
 
     from psycopg import AsyncConnection
     from psycopg.rows import dict_row
@@ -477,13 +495,13 @@ async def apply_business_file_import(
                     diagnostics_id,
                     user.user_id,
                     entity_key,
-                    f"{parsed.import_type}-{uuid.uuid4().hex}",
-                    "",
-                    f"{parsed.import_type}-{uuid.uuid4().hex}",
+                    idempotency_key or f"{parsed.import_type}-{uuid.uuid4().hex}",
+                    actor_session_id,
+                    idempotency_key or f"{parsed.import_type}-{uuid.uuid4().hex}",
                     "import",
                     parsed.entity_type,
                     parsed.import_type,
-                    0,
+                    base_revision,
                     revision,
                     Jsonb({}),
                     Jsonb(payload),
@@ -521,12 +539,21 @@ def _memory_file_import_response(
     impact: ImpactRule,
     operation_id: str,
     diagnostics_id: str,
+    *,
+    idempotency_key: str = "",
 ) -> dict[str, Any]:
     entity_key = f"file_import:{parsed.import_type}"
     revisions = getattr(repository, "file_import_revisions", None)
     if revisions is None:
         revisions = {}
         repository.file_import_revisions = revisions
+    responses = getattr(repository, "file_import_responses_by_idempotency_key", None)
+    if responses is None:
+        responses = {}
+        repository.file_import_responses_by_idempotency_key = responses
+    response_key = (entity_key, str(idempotency_key or "").strip())
+    if response_key[1] and response_key in responses:
+        return dict(responses[response_key])
     revision = int(revisions.get(entity_key, 0)) + 1
     revisions[entity_key] = revision
     records = getattr(repository, "file_import_records", None)
@@ -548,7 +575,7 @@ def _memory_file_import_response(
             "rows_imported": len(parsed.rows),
         }
     )
-    return {
+    response = {
         "ok": True,
         "import_type": parsed.import_type,
         "entity_type": parsed.entity_type,
@@ -562,6 +589,9 @@ def _memory_file_import_response(
         "queued_jobs": [],
         "warnings": list(parsed.warnings),
     }
+    if response_key[1]:
+        responses[response_key] = dict(response)
+    return response
 
 
 async def _queue_jobs(
@@ -802,18 +832,41 @@ async def _apply_project_area(cur: Any, rows: list[dict[str, Any]]) -> int:
     count = 0
     now = _now()
     allowed = {
-        "project_type", "construction_type", "zone", "occupancy_group", "floor_count",
-        "plot_area", "main_living_area", "main_floor_1_area", "main_floor_2_area",
-        "main_floor_3_area", "main_garage_area", "main_porch_area", "adu_living_area",
+        "project_type",
+        "construction_type",
+        "zone",
+        "occupancy_group",
+        "floor_count",
+        "plot_area",
+        "main_living_area",
+        "main_floor_1_area",
+        "main_floor_2_area",
+        "main_floor_3_area",
+        "main_garage_area",
+        "main_porch_area",
+        "adu_living_area",
     }
     for row in rows:
-        project_id = await _resolve_project_id(cur, row.get("project_name") or row.get("project_id"))
+        project_id = await _resolve_project_id(
+            cur, row.get("project_name") or row.get("project_id")
+        )
         if not project_id:
             continue
-        fields = {key: row.get(key) for key in allowed if key in row and row.get(key) not in (None, "")}
+        fields = {
+            key: row.get(key) for key in allowed if key in row and row.get(key) not in (None, "")
+        }
         if not fields:
             continue
-        columns = ["org_id", "project_id", *fields.keys(), "created_at", "updated_at", "revision", "is_deleted", "deleted_at"]
+        columns = [
+            "org_id",
+            "project_id",
+            *fields.keys(),
+            "created_at",
+            "updated_at",
+            "revision",
+            "is_deleted",
+            "deleted_at",
+        ]
         values = [ORG_ID, project_id, *fields.values(), now, now, 1, 0, None]
         update = ", ".join(f"{key}=excluded.{key}" for key in fields)
         sql = f"""
@@ -880,7 +933,9 @@ async def _apply_off_process_cost(cur: Any, rows: list[dict[str, Any]]) -> int:
     count = 0
     now = _now()
     for row in rows:
-        project_id = await _resolve_project_id(cur, row.get("project_id") or row.get("project_name"))
+        project_id = await _resolve_project_id(
+            cur, row.get("project_id") or row.get("project_name")
+        )
         if not project_id:
             continue
         payload = _json(row)
@@ -1068,7 +1123,11 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
                 _text(version.get("source_file_name")),
                 _text(version.get("source_sheet_name")),
                 int(version.get("header_row_number") or 1),
-                int(version.get("summary_row_index") if version.get("summary_row_index") is not None else -1),
+                int(
+                    version.get("summary_row_index")
+                    if version.get("summary_row_index") is not None
+                    else -1
+                ),
                 int(bool(version.get("summary_row_manual", 0))),
                 Jsonb(version.get("original_columns") or []),
                 Jsonb(version.get("snapshot") or {}),

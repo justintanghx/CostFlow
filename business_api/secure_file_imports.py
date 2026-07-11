@@ -80,6 +80,8 @@ class ImportRequest:
     actor_session_id: str = ""
     idempotency_key: str = ""
     base_revision: int = 0
+    operation_id: str = ""
+    diagnostics_id: str = ""
 
 
 @dataclass
@@ -166,12 +168,17 @@ class SecureImportService:
         )
         if not decision.allowed:
             raise ImportAuthorizationError(decision.reason)
-        if self._current_revision is not None:
+        has_existing_run = self._has_existing_run(user_id=user.user_id, request=request)
+        if self._current_revision is not None and not has_existing_run:
             revision = await self._current_revision(request)
             if request.base_revision != revision:
                 raise ImportConflictError(
                     f"base_revision {request.base_revision} is stale; current revision is {revision}"
                 )
+
+    def _has_existing_run(self, *, user_id: str, request: ImportRequest) -> bool:
+        key = (request.org_id, user_id, request.import_type, request.idempotency_key)
+        return key in self._runs._keys
 
     async def process(
         self,

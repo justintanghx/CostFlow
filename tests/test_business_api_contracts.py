@@ -2715,19 +2715,40 @@ def _speed_lark_upload(request_no: str = "REQ-1"):
     )
 
 
+def _post_raw_file_import(
+    client: TestClient,
+    *,
+    headers: dict[str, str],
+    import_type: str,
+    idempotency_key: str,
+    upload: tuple[str, bytes, str],
+    base_revision: int = 0,
+):
+    filename, payload, _content_type = upload
+    raw_headers = dict(headers)
+    raw_headers.update(
+        {
+            "X-CostFlow-Org-Id": "local",
+            "X-CostFlow-Import-Type": import_type,
+            "X-CostFlow-Filename": filename,
+            "X-CostFlow-Project-Ids": "",
+            "X-CostFlow-Base-Revision": str(base_revision),
+            "Idempotency-Key": idempotency_key,
+        }
+    )
+    return client.post("/imports/files", headers=raw_headers, content=payload)
+
+
 def test_business_api_file_import_allows_editor_by_default() -> None:
     app = _app()
     client = TestClient(app)
 
-    response = client.post(
-        "/imports/files",
+    response = _post_raw_file_import(
+        client,
         headers=_headers(),
-        data={
-            "import_type": "source_speed_lark",
-            "client_import_id": "requires-admin-import-1",
-            "source_detail": "speed.xlsx",
-        },
-        files={"file": _speed_lark_upload("REQ-1")},
+        import_type="source_speed_lark",
+        idempotency_key="requires-admin-import-1",
+        upload=_speed_lark_upload("REQ-1"),
     )
 
     assert response.status_code == 200
@@ -2742,15 +2763,12 @@ def test_business_api_file_import_respects_import_deny_rule() -> None:
     ]
     client = TestClient(app)
 
-    response = client.post(
-        "/imports/files",
+    response = _post_raw_file_import(
+        client,
         headers=_headers(),
-        data={
-            "import_type": "source_speed_lark",
-            "client_import_id": "deny-rule-import-1",
-            "source_detail": "speed.xlsx",
-        },
-        files={"file": _speed_lark_upload("REQ-1")},
+        import_type="source_speed_lark",
+        idempotency_key="deny-rule-import-1",
+        upload=_speed_lark_upload("REQ-1"),
     )
 
     assert response.status_code == 403
@@ -2767,22 +2785,19 @@ def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
     assert before.status_code == 200
     assert before.json()["revision"] == 0
 
-    data = {
-        "import_type": "source_speed_lark",
-        "client_import_id": "source-import-idempotent-1",
-        "source_detail": "speed.xlsx",
-    }
-    first = client.post(
-        "/imports/files",
+    first = _post_raw_file_import(
+        client,
         headers=_admin_headers(),
-        data=data,
-        files={"file": _speed_lark_upload("REQ-1")},
+        import_type="source_speed_lark",
+        idempotency_key="source-import-idempotent-1",
+        upload=_speed_lark_upload("REQ-1"),
     )
-    duplicate = client.post(
-        "/imports/files",
+    duplicate = _post_raw_file_import(
+        client,
         headers=_admin_headers(),
-        data=data,
-        files={"file": _speed_lark_upload("REQ-1")},
+        import_type="source_speed_lark",
+        idempotency_key="source-import-idempotent-1",
+        upload=_speed_lark_upload("REQ-1"),
     )
 
     assert first.status_code == 200
@@ -2799,15 +2814,13 @@ def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
     assert after.status_code == 200
     assert after.json()["revision"] == 1
 
-    second = client.post(
-        "/imports/files",
+    second = _post_raw_file_import(
+        client,
         headers=_admin_headers(),
-        data={
-            "import_type": "source_speed_lark",
-            "client_import_id": "source-import-idempotent-2",
-            "source_detail": "speed-v2.xlsx",
-        },
-        files={"file": _speed_lark_upload("REQ-2")},
+        import_type="source_speed_lark",
+        idempotency_key="source-import-idempotent-2",
+        upload=_speed_lark_upload("REQ-2"),
+        base_revision=1,
     )
     assert second.status_code == 200
     assert second.json()["revision"] == 2
@@ -2869,15 +2882,12 @@ def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
     app = create_app(settings, auth_backend=FakeAuthBackend())
     client = TestClient(app)
 
-    first = client.post(
-        "/imports/files",
+    first = _post_raw_file_import(
+        client,
         headers=_admin_headers(),
-        data={
-            "import_type": "source_speed_lark",
-            "client_import_id": "source-rows-import-1",
-            "source_detail": "speed.xlsx",
-        },
-        files={"file": _speed_lark_upload("REQ-1")},
+        import_type="source_speed_lark",
+        idempotency_key="source-rows-import-1",
+        upload=_speed_lark_upload("REQ-1"),
     )
 
     assert first.status_code == 200
@@ -2920,15 +2930,13 @@ def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
     assert mutation["entity_type"] == "source_rows"
     assert mutation["entity_id"] == "speed_lark"
 
-    second = client.post(
-        "/imports/files",
+    second = _post_raw_file_import(
+        client,
         headers=_admin_headers(),
-        data={
-            "import_type": "source_speed_lark",
-            "client_import_id": "source-rows-import-2",
-            "source_detail": "speed-v2.xlsx",
-        },
-        files={"file": _speed_lark_upload("REQ-2")},
+        import_type="source_speed_lark",
+        idempotency_key="source-rows-import-2",
+        upload=_speed_lark_upload("REQ-2"),
+        base_revision=1,
     )
 
     assert second.status_code == 200
@@ -2963,9 +2971,7 @@ def test_business_api_phase1_sql_declares_required_tables() -> None:
     assert "actor_session_id text not null default ''" in sql_report
     assert "idempotency_key text not null default ''" in sql_report
 
-    sql_source_meta = Path("business_api/sql/003_data_source_meta.sql").read_text(
-        encoding="utf-8"
-    )
+    sql_source_meta = Path("business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8")
     assert "create table if not exists data_source_meta" in sql_source_meta
     assert "external_cost_snapshots" not in sql_source_meta
     sql_drop_external_costs = Path(
