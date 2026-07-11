@@ -2806,7 +2806,12 @@ class AnalysisMixin:
 
     def _v2_on_business_import_worker_finished(self) -> None:
         if not getattr(self, "_v2_business_import_terminal", False):
-            self._v2_quit_business_import_loop()
+            worker = getattr(self, "_v2_business_import_worker", None)
+            failure = getattr(worker, "failure", None)
+            if failure is not None:
+                self._v2_on_business_import_failed(failure)
+            else:
+                self._v2_quit_business_import_loop()
 
     def _v2_quit_business_import_loop(self) -> None:
         loop = getattr(self, "_v2_business_import_loop", None)

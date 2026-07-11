@@ -34,6 +34,11 @@ class BusinessApiSourceImportWorker(QThread):
         self._decisions: queue.Queue[str] = queue.Queue(maxsize=1)
         self._decision_lock = threading.Lock()
         self._decision_submitted = False
+        self._failure: Exception | None = None
+
+    @property
+    def failure(self) -> Exception | None:
+        return self._failure
 
     def confirm_preview(self) -> None:
         self._submit_decision("confirm")
@@ -57,6 +62,7 @@ class BusinessApiSourceImportWorker(QThread):
             else:
                 self.cancelled.emit(self._lifecycle.cancel_preview())
         except Exception as exc:  # noqa: BLE001 - surface lifecycle diagnostics to UI
+            self._failure = exc
             self.failed.emit(exc)
 
     def _submit_decision(self, decision: str) -> None:
