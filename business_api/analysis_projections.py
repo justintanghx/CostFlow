@@ -11,7 +11,7 @@ from typing import Any
 
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
-ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics"})
+ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier"})
 SCHEMA_VERSION = "analysis_projection.v1"
 FEE_CATEGORY_LABELS = {
     "labor": "人工费",
@@ -77,6 +77,14 @@ def read_analysis_projection(
                 cursor_key=cursor_key,
                 limit=clean_limit + 1,
             )
+        elif view_key == "supplier":
+            fetched = _supplier_rows(
+                fetchall,
+                org_id=org_id,
+                project_ids=clean_projects,
+                cursor_key=cursor_key,
+                limit=clean_limit + 1,
+            )
         else:
             raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
     has_more = len(fetched) > clean_limit
@@ -114,6 +122,52 @@ def _metadata(
     view_key: str,
     project_ids: tuple[str, ...],
 ) -> dict[str, Any]:
+    if view_key == "supplier":
+        rows = fetchall(
+            """
+            select output.output_revision,output.created_at as generated_at,
+              output.vendor_resolution_revision,
+              (select count(*) from cloud_vendor_master vendor
+               where vendor.org_id=%s and coalesce(vendor.is_deleted,0)=0)
+               as vendor_master_count,
+              (select coalesce(sum(coalesce(vendor.revision,0)),0)
+               from cloud_vendor_master vendor
+               where vendor.org_id=%s and coalesce(vendor.is_deleted,0)=0)
+               as vendor_master_revision_sum,
+              (select count(*) from cloud_project_master project
+               where project.org_id=%s and project.project_id=any(%s)
+                 and coalesce(project.is_deleted,0)=0) as project_count,
+              (select coalesce(sum(coalesce(project.revision,0)),0)
+               from cloud_project_master project
+               where project.org_id=%s and project.project_id=any(%s)
+                 and coalesce(project.is_deleted,0)=0)
+               as project_revision_sum
+            from business_supplier_rollup_outputs output
+            order by output.output_revision desc
+            limit 1
+            """,
+            (org_id, org_id, org_id, list(project_ids), org_id, list(project_ids)),
+        )
+        if not rows:
+            raise ReadModelUnavailable("supplier rollup output is unavailable")
+        row = dict(rows[0])
+        output_revision = _int(row.get("output_revision"))
+        generated_at = _text(row.get("generated_at"))
+        if output_revision <= 0 or not generated_at:
+            raise ReadModelUnavailable("supplier rollup revision is unavailable")
+        return {
+            "generated_at": generated_at,
+            "component_revisions": {
+                "supplier_rollup": output_revision,
+                "vendor_resolution": _int(row.get("vendor_resolution_revision")),
+                "vendor_master_count": _int(row.get("vendor_master_count")),
+                "vendor_master_revision_sum": _int(
+                    row.get("vendor_master_revision_sum")
+                ),
+                "project_count": _int(row.get("project_count")),
+                "project_revision_sum": _int(row.get("project_revision_sum")),
+            },
+        }
     if view_key == "metrics":
         rows = fetchall(
             """
@@ -387,6 +441,70 @@ def _metric_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "dynamic_cost": _to_float(row.get("dynamic_cost")),
             "budget_unit_metric": _optional_float(row.get("budget_unit_metric")),
             "dynamic_unit_metric": _optional_float(row.get("dynamic_unit_metric")),
+        },
+    }
+
+
+def _supplier_rows(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    cursor_key: str,
+    limit: int,
+) -> list[dict[str, Any]]:
+    rows = fetchall(
+        """
+        with scoped as (
+          select rollup.group_key,rollup.section,rollup.vendor_id,
+                 rollup.vendor_number,rollup.vendor_name,
+                 rollup.vendor_scope_of_work,rollup.is_master,
+                 rollup.is_unmatched,rollup.flow_count,rollup.split_amount
+          from business_supplier_rollup_rows rollup
+          where rollup.org_id=%s
+            and (rollup.project_id='' or rollup.project_id=any(%s))
+        ), grouped as (
+          select case when bool_or(is_unmatched) then '1:' || lower(max(vendor_name))
+                      else '0:' || lower(max(vendor_name)) || ':' || max(vendor_id)
+                 end as sort_key,
+                 group_key,
+                 case when bool_or(is_unmatched) then 'unconfirmed'
+                      else 'confirmed' end as section,
+                 max(vendor_id) as vendor_id,
+                 max(vendor_number) as vendor_number,
+                 max(vendor_name) as vendor_name,
+                 max(vendor_scope_of_work) as vendor_scope_of_work,
+                 sum(flow_count) as flow_count,
+                 round(sum(split_amount)::numeric,2) as split_amount
+          from scoped
+          group by group_key
+        )
+        select sort_key,group_key,section,vendor_id,vendor_number,vendor_name,
+               vendor_scope_of_work,flow_count,split_amount
+        from grouped
+        where (%s='' or sort_key>%s)
+        order by sort_key
+        limit %s
+        """,
+        (org_id, list(project_ids), cursor_key, cursor_key, limit),
+    )
+    return [_supplier_row(row) for row in rows]
+
+
+def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    group_key = _text(row.get("group_key"))
+    return {
+        "_sort_key": _text(row.get("sort_key")),
+        "row_key": f"supplier:{group_key}",
+        "section": _text(row.get("section")),
+        "group_key": group_key,
+        "values": {
+            "vendor_id": _text(row.get("vendor_id")),
+            "vendor_number": _text(row.get("vendor_number")),
+            "vendor_name": _text(row.get("vendor_name")),
+            "vendor_scope_of_work": _text(row.get("vendor_scope_of_work")),
+            "flow_count": _int(row.get("flow_count")),
+            "split_amount": _to_float(row.get("split_amount")),
         },
     }
 

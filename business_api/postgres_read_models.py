@@ -478,7 +478,7 @@ class PostgresReadModelProvider:
         except Exception as exc:
             if _is_projection_schema_unavailable(exc):
                 raise ReadModelUnavailable(
-                    "analysis projection migrations 019 and 026 are unavailable"
+                    "analysis projection migrations 019, 026, and 028 are unavailable"
                 ) from exc
             raise
 

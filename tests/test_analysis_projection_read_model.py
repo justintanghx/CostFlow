@@ -43,6 +43,15 @@ class _AnalysisRunner:
             "project_count": 2,
             "project_revision_sum": 5,
         }
+        self.supplier_metadata = {
+            "output_revision": 12,
+            "generated_at": "2026-07-11T10:10:00+00:00",
+            "vendor_resolution_revision": 11,
+            "vendor_master_count": 2,
+            "vendor_master_revision_sum": 7,
+            "project_count": 2,
+            "project_revision_sum": 5,
+        }
         self.cost_rows = [
             {
                 "sort_key": "0:01-00-0010",
@@ -108,10 +117,51 @@ class _AnalysisRunner:
                 "dynamic_unit_metric": None,
             },
         ]
+        self.supplier_rows = [
+            {
+                "sort_key": "0:Home Depot:V-1",
+                "group_key": "master:V-1",
+                "section": "confirmed",
+                "vendor_id": "V-1",
+                "vendor_number": "V-001",
+                "vendor_name": "Home Depot",
+                "vendor_scope_of_work": "Materials",
+                "flow_count": 2,
+                "split_amount": 15,
+            },
+            {
+                "sort_key": "0:Zero Flow Vendor:V-2",
+                "group_key": "master:V-2",
+                "section": "confirmed",
+                "vendor_id": "V-2",
+                "vendor_number": "V-002",
+                "vendor_name": "Zero Flow Vendor",
+                "vendor_scope_of_work": "Other",
+                "flow_count": 0,
+                "split_amount": 0,
+            },
+            {
+                "sort_key": "1:Mystery Payee",
+                "group_key": "unmatched:Mystery Payee",
+                "section": "unconfirmed",
+                "vendor_id": "",
+                "vendor_number": "",
+                "vendor_name": "Mystery Payee",
+                "vendor_scope_of_work": "",
+                "flow_count": 1,
+                "split_amount": 7,
+            },
+        ]
 
     def __call__(self, query: str, params: tuple[Any, ...]):
         normalized = " ".join(query.lower().split())
         self.calls.append((normalized, params))
+        if "from business_supplier_rollup_outputs" in normalized:
+            row = dict(self.supplier_metadata)
+            project_ids = next((set(value) for value in params if isinstance(value, list)), set())
+            row["project_count"] = len(project_ids)
+            row["project_revision_sum"] = len(project_ids) * 2
+            return [row]
         if "from business_flow_projection_outputs" in normalized:
             row = dict(self.flow_metadata)
             project_ids = next((set(value) for value in params if isinstance(value, list)), set())
@@ -126,6 +176,8 @@ class _AnalysisRunner:
             return [row]
         if "from business_project_rollup_rows" in normalized:
             return self._page(self.metric_rows, params)
+        if "from business_supplier_rollup_rows" in normalized:
+            return self._page(self.supplier_rows, params)
         if "from business_flow_projection_rows" in normalized:
             if "fee_category_key" in normalized:
                 return self._page(self.fee_rows, params)
@@ -183,7 +235,7 @@ def test_analysis_projection_requires_auth_and_fails_closed_unknown_view() -> No
         headers=_headers("user-1"),
     )
     denied = client.get(
-        "/read-models/analysis/cost_code",
+        "/read-models/analysis/supplier",
         params={"project_ids": "project-1"},
         headers=_headers("user-2"),
     )
@@ -195,6 +247,113 @@ def test_analysis_projection_requires_auth_and_fails_closed_unknown_view() -> No
     assert denied.status_code == 403
     assert denied.json()["code"] == "project_access_denied"
     assert runner.calls == []
+
+
+def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None:
+    runner = _AnalysisRunner()
+    client = _client(runner)
+    params = {"project_ids": "project-1", "limit": 2, "org_id": "other-org"}
+
+    first = client.get(
+        "/read-models/analysis/supplier",
+        params=params,
+        headers=_headers("user-1"),
+    )
+
+    assert first.status_code == 200
+    payload = first.json()["payload"]
+    assert payload["view_key"] == "supplier"
+    assert payload["project_ids"] == ["project-1"]
+    assert payload["component_revisions"] == {
+        "supplier_rollup": 12,
+        "vendor_resolution": 11,
+        "vendor_master_count": 2,
+        "vendor_master_revision_sum": 7,
+        "project_count": 1,
+        "project_revision_sum": 2,
+    }
+    assert payload["has_more"] is True
+    assert payload["next_cursor"]
+    assert payload["rows"] == [
+        {
+            "row_key": "supplier:master:V-1",
+            "section": "confirmed",
+            "group_key": "master:V-1",
+            "values": {
+                "vendor_id": "V-1",
+                "vendor_number": "V-001",
+                "vendor_name": "Home Depot",
+                "vendor_scope_of_work": "Materials",
+                "flow_count": 2,
+                "split_amount": 15.0,
+            },
+        },
+        {
+            "row_key": "supplier:master:V-2",
+            "section": "confirmed",
+            "group_key": "master:V-2",
+            "values": {
+                "vendor_id": "V-2",
+                "vendor_number": "V-002",
+                "vendor_name": "Zero Flow Vendor",
+                "vendor_scope_of_work": "Other",
+                "flow_count": 0,
+                "split_amount": 0.0,
+            },
+        },
+    ]
+    etag = first.headers["etag"]
+    assert etag == f'"{payload["canonical_hash"]}"'
+    cached = client.get(
+        "/read-models/analysis/supplier",
+        params=params,
+        headers=_headers("user-1") | {"If-None-Match": etag},
+    )
+    assert cached.status_code == 304
+
+    second = client.get(
+        "/read-models/analysis/supplier",
+        params={
+            "project_ids": "project-1",
+            "limit": 2,
+            "cursor": payload["next_cursor"],
+        },
+        headers=_headers("user-1"),
+    )
+    assert second.status_code == 200
+    assert second.json()["payload"]["rows"] == [
+        {
+            "row_key": "supplier:unmatched:Mystery Payee",
+            "section": "unconfirmed",
+            "group_key": "unmatched:Mystery Payee",
+            "values": {
+                "vendor_id": "",
+                "vendor_number": "",
+                "vendor_name": "Mystery Payee",
+                "vendor_scope_of_work": "",
+                "flow_count": 1,
+                "split_amount": 7.0,
+            },
+        }
+    ]
+    cross_scope = client.get(
+        "/read-models/analysis/supplier",
+        params={
+            "project_ids": "project-2",
+            "limit": 2,
+            "cursor": payload["next_cursor"],
+        },
+        headers=_headers("user-1"),
+    )
+    assert cross_scope.status_code == 400
+    assert cross_scope.json()["code"] == "invalid_cursor"
+    supplier_sql = next(
+        sql for sql, _params in runner.calls if "business_supplier_rollup_rows" in sql
+    )
+    assert "project_id=any" in supplier_sql.replace(" ", "")
+    assert " offset " not in f" {supplier_sql} "
+    assert " limit %s" in supplier_sql
+    assert all("other-org" not in str(call_params) for _sql, call_params in runner.calls)
 
 
 def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginated() -> None:

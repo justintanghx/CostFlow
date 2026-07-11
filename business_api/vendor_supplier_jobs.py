@@ -1,0 +1,706 @@
+"""Typed persisted vendor resolution and supplier rollups."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from costflow.project_map import VendorIndex, VendorResolver, make_vendor
+from costflow.schema import record_id_for_key
+
+ORG_ID = "local"
+VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
+VENDOR_RESOLUTION_KEY = "vendor_resolution"
+SUPPLIER_ROLLUP_JOB_TYPE = "recalculate_supplier_rollups"
+SUPPLIER_ROLLUP_KEY = "supplier_rollup"
+
+
+@dataclass(frozen=True)
+class VendorResolutionResult:
+    output_revision: int
+    row_count: int
+    flow_output_revision: int
+
+
+@dataclass(frozen=True)
+class SupplierRollupResult:
+    output_revision: int
+    row_count: int
+    vendor_resolution_revision: int
+    leaf_output_revision: int
+
+
+@dataclass(frozen=True)
+class _ResolvedVendor:
+    source_key: str
+    record_key: str
+    record_id: int
+    raw_payee: str
+    vendor_id: str
+    vendor_number: str
+    vendor_name: str
+    state: str
+    method: str
+    score: float
+    is_user_override: bool
+    source_batch_id: str
+    flow_output_revision: int
+
+
+@dataclass
+class _SupplierRollupRow:
+    project_id: str
+    group_key: str
+    section: str
+    vendor_id: str
+    vendor_number: str
+    vendor_name: str
+    vendor_scope_of_work: str
+    is_master: bool
+    is_unmatched: bool
+    flow_count: int = 0
+    split_amount: Decimal = Decimal("0")
+    leaf_output_revision: int = 0
+
+
+async def rebuild_vendor_resolution(
+    cur: Any,
+    job: dict[str, Any],
+) -> VendorResolutionResult:
+    """Resolve each current projected flow against the active vendor master."""
+    job_id = _text(job.get("job_id"))
+    source_key = _text(job.get("source_key"))
+    source_batch_id = _text(job.get("source_batch_id"))
+    await cur.execute(
+        """
+        select output_revision,row_count,flow_output_revision
+        from business_vendor_resolution_outputs
+        where job_id=%s
+        """,
+        (job_id,),
+    )
+    replay = await cur.fetchone()
+    if replay is not None:
+        return VendorResolutionResult(
+            output_revision=int(replay.get("output_revision") or 0),
+            row_count=int(replay.get("row_count") or 0),
+            flow_output_revision=int(replay.get("flow_output_revision") or 0),
+        )
+
+    required_flow_revision = 0
+    if source_batch_id:
+        await cur.execute(
+            """
+            select output_revision
+            from business_flow_projection_outputs
+            where source_key=%s and source_batch_id=%s
+            order by output_revision desc
+            limit 1
+            """,
+            (source_key, source_batch_id),
+        )
+        flow_output = await cur.fetchone()
+        if flow_output is None:
+            raise RuntimeError(
+                "vendor resolution requires the matching persisted leaf projection"
+            )
+        required_flow_revision = int(flow_output.get("output_revision") or 0)
+
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,0,now()) on conflict(projection_key) do nothing
+        """,
+        (VENDOR_RESOLUTION_KEY,),
+    )
+    await cur.execute(
+        """
+        select revision from business_projection_revisions
+        where projection_key=%s for update
+        """,
+        (VENDOR_RESOLUTION_KEY,),
+    )
+    current = await cur.fetchone()
+    output_revision = int((current or {}).get("revision") or 0) + 1
+
+    masters = await _active_vendor_masters(cur)
+    master_by_id = {_text(row.get("vendor_id")): row for row in masters}
+    resolver = VendorResolver(
+        VendorIndex(
+            [
+                make_vendor(
+                    _text(row.get("vendor_id")),
+                    _text(row.get("vendor_name")),
+                    vendor_number=_text(row.get("vendor_number")),
+                )
+                for row in masters
+            ]
+        )
+    )
+    source_rows = await _projected_source_rows(cur, source_key=source_key)
+    record_ids = [record_id_for_key(_text(row.get("record_key"))) for row in source_rows]
+    previous = await _previous_vendor_resolutions(
+        cur,
+        source_key=source_key,
+    )
+    overrides = await _vendor_overrides(cur, record_ids=record_ids)
+
+    if source_key:
+        await cur.execute(
+            "delete from business_vendor_resolution_rows where org_id=%s and source_key=%s",
+            (ORG_ID, source_key),
+        )
+    else:
+        await cur.execute(
+            "delete from business_vendor_resolution_rows where org_id=%s",
+            (ORG_ID,),
+        )
+
+    resolved_rows: list[_ResolvedVendor] = []
+    for row in source_rows:
+        resolved_rows.append(
+            _resolve_row(
+                row,
+                resolver=resolver,
+                master_by_id=master_by_id,
+                previous=previous,
+                overrides=overrides,
+            )
+        )
+    for row in resolved_rows:
+        await _insert_vendor_resolution_row(
+            cur,
+            row,
+            output_revision=output_revision,
+        )
+
+    flow_output_revision = max(
+        [required_flow_revision, *(row.flow_output_revision for row in resolved_rows)],
+        default=0,
+    )
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,%s,now()) on conflict(projection_key) do update
+        set revision=excluded.revision,updated_at=excluded.updated_at
+        """,
+        (VENDOR_RESOLUTION_KEY, output_revision),
+    )
+    await cur.execute(
+        """
+        insert into business_vendor_resolution_outputs(
+          output_revision,job_id,job_type,source_key,source_batch_id,
+          row_count,flow_output_revision,created_at
+        ) values(%s,%s,%s,%s,%s,%s,%s,now())
+        """,
+        (
+            output_revision,
+            job_id,
+            VENDOR_RESOLUTION_JOB_TYPE,
+            source_key,
+            source_batch_id,
+            len(resolved_rows),
+            flow_output_revision,
+        ),
+    )
+    return VendorResolutionResult(
+        output_revision=output_revision,
+        row_count=len(resolved_rows),
+        flow_output_revision=flow_output_revision,
+    )
+
+
+async def recalculate_supplier_rollups(
+    cur: Any,
+    job: dict[str, Any],
+) -> SupplierRollupResult:
+    """Persist project-scoped leaf totals plus one seed for every active vendor."""
+    job_id = _text(job.get("job_id"))
+    operation_id = _text(job.get("operation_id"))
+    project_ids = _project_ids(job)
+    await cur.execute(
+        """
+        select output_revision,row_count,vendor_resolution_revision,leaf_output_revision
+        from business_supplier_rollup_outputs
+        where job_id=%s
+        """,
+        (job_id,),
+    )
+    replay = await cur.fetchone()
+    if replay is not None:
+        return SupplierRollupResult(
+            output_revision=int(replay.get("output_revision") or 0),
+            row_count=int(replay.get("row_count") or 0),
+            vendor_resolution_revision=int(
+                replay.get("vendor_resolution_revision") or 0
+            ),
+            leaf_output_revision=int(replay.get("leaf_output_revision") or 0),
+        )
+
+    await cur.execute(
+        """
+        select output_revision from business_compute_jobs
+        where operation_id=%s and job_type='rebuild_vendor_resolution'
+          and status='succeeded' and output_revision is not null
+        order by finished_at desc,job_id
+        limit 1
+        """,
+        (operation_id,),
+    )
+    upstream = await cur.fetchone()
+    if upstream is None:
+        raise RuntimeError(
+            "supplier rollup requires this operation's persisted vendor resolution"
+        )
+    vendor_resolution_revision = int(upstream.get("output_revision") or 0)
+
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,0,now()) on conflict(projection_key) do nothing
+        """,
+        (SUPPLIER_ROLLUP_KEY,),
+    )
+    await cur.execute(
+        """
+        select revision from business_projection_revisions
+        where projection_key=%s for update
+        """,
+        (SUPPLIER_ROLLUP_KEY,),
+    )
+    current = await cur.fetchone()
+    output_revision = int((current or {}).get("revision") or 0) + 1
+
+    masters = await _active_vendor_masters(cur)
+    leaf_rows = await _resolved_leaf_rows(cur, project_ids=project_ids)
+
+    if project_ids:
+        await cur.execute(
+            """
+            delete from business_supplier_rollup_rows
+            where org_id=%s and (project_id='' or project_id=any(%s::text[]))
+            """,
+            (ORG_ID, list(project_ids)),
+        )
+    else:
+        await cur.execute(
+            "delete from business_supplier_rollup_rows where org_id=%s",
+            (ORG_ID,),
+        )
+
+    grouped = _supplier_rollup_rows(masters=masters, leaf_rows=leaf_rows)
+    leaf_output_revision = max(
+        (int(row.get("leaf_output_revision") or 0) for row in leaf_rows),
+        default=0,
+    )
+    for row in grouped:
+        await _insert_supplier_rollup_row(
+            cur,
+            row,
+            output_revision=output_revision,
+            vendor_resolution_revision=vendor_resolution_revision,
+        )
+
+    await cur.execute(
+        """
+        insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,%s,now()) on conflict(projection_key) do update
+        set revision=excluded.revision,updated_at=excluded.updated_at
+        """,
+        (SUPPLIER_ROLLUP_KEY, output_revision),
+    )
+    await cur.execute(
+        """
+        insert into business_supplier_rollup_outputs(
+          output_revision,job_id,job_type,project_ids,row_count,
+          vendor_resolution_revision,leaf_output_revision,created_at
+        ) values(%s,%s,%s,%s::jsonb,%s,%s,%s,now())
+        """,
+        (
+            output_revision,
+            job_id,
+            SUPPLIER_ROLLUP_JOB_TYPE,
+            json.dumps(list(project_ids), separators=(",", ":")),
+            len(grouped),
+            vendor_resolution_revision,
+            leaf_output_revision,
+        ),
+    )
+    return SupplierRollupResult(
+        output_revision=output_revision,
+        row_count=len(grouped),
+        vendor_resolution_revision=vendor_resolution_revision,
+        leaf_output_revision=leaf_output_revision,
+    )
+
+
+async def _active_vendor_masters(cur: Any) -> list[dict[str, Any]]:
+    await cur.execute(
+        """
+        select vendor_id,coalesce(vendor_number,'') as vendor_number,
+               coalesce(vendor_name,'') as vendor_name,
+               coalesce(scope_of_work,'') as scope_of_work
+        from cloud_vendor_master
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by vendor_id
+        """,
+        (ORG_ID,),
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
+async def _projected_source_rows(
+    cur: Any,
+    *,
+    source_key: str,
+) -> list[dict[str, Any]]:
+    await cur.execute(
+        """
+        select source.source_key,source.record_key,coalesce(source.payee,'') as payee,
+               source.source_batch_id,max(leaf.output_revision) as flow_output_revision
+        from source_transactions source
+        join business_flow_projection_leaf_rows leaf
+          on leaf.org_id=%s and leaf.source_key=source.source_key
+         and leaf.record_key=source.record_key and leaf.is_leaf=true
+        where (%s='' or source.source_key=%s)
+        group by source.source_key,source.record_key,source.payee,source.source_batch_id
+        order by source.source_key,source.record_key
+        """,
+        (ORG_ID, source_key, source_key),
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
+async def _vendor_overrides(
+    cur: Any,
+    *,
+    record_ids: list[int],
+) -> dict[int, dict[str, str]]:
+    if not record_ids:
+        return {}
+    await cur.execute(
+        """
+        select record_id,"column",coalesce(value,'') as value
+        from cell_state
+        where org_id=%s and record_id=any(%s::bigint[])
+          and "column"=any(%s::text[])
+          and coalesce(is_user_modified,0)=1 and coalesce(is_deleted,0)=0
+        order by record_id,"column"
+        """,
+        (
+            ORG_ID,
+            record_ids,
+            ["recognized_vendor_id", "recognized_vendor_name"],
+        ),
+    )
+    values: dict[int, dict[str, str]] = {}
+    for row in await cur.fetchall():
+        record_id = int(row.get("record_id") or 0)
+        values.setdefault(record_id, {})[_text(row.get("column"))] = _text(row.get("value"))
+    return values
+
+
+async def _previous_vendor_resolutions(
+    cur: Any,
+    *,
+    source_key: str,
+) -> dict[int, dict[str, Any]]:
+    await cur.execute(
+        """
+        select record_id,recognized_vendor_id,vendor_number,
+               recognized_vendor_name,recognized_vendor_state,
+               recognized_vendor_method,recognized_vendor_score,is_user_override
+        from business_vendor_resolution_rows
+        where org_id=%s and (%s='' or source_key=%s)
+        order by record_id
+        """,
+        (ORG_ID, source_key, source_key),
+    )
+    return {
+        int(row.get("record_id") or 0): dict(row)
+        for row in await cur.fetchall()
+        if int(row.get("record_id") or 0) > 0
+    }
+
+
+async def _resolved_leaf_rows(
+    cur: Any,
+    *,
+    project_ids: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    await cur.execute(
+        """
+        select leaf.recognized_project_id as project_id,leaf.row_id,
+               resolution.record_id,leaf.split_amount,
+               leaf.output_revision as leaf_output_revision,
+               resolution.raw_payee,resolution.recognized_vendor_id,
+               resolution.vendor_number,resolution.recognized_vendor_name
+        from business_flow_projection_leaf_rows leaf
+        join business_vendor_resolution_rows resolution
+          on resolution.org_id=leaf.org_id
+         and resolution.source_key=leaf.source_key
+         and resolution.record_key=leaf.record_key
+        where leaf.org_id=%s and leaf.is_leaf=true
+          and coalesce(leaf.recognized_project_id,'')<>''
+          and (cardinality(%s::text[])=0
+               or leaf.recognized_project_id=any(%s::text[]))
+        order by leaf.recognized_project_id,leaf.source_key,leaf.record_key,
+                 leaf.sort_order,leaf.row_id
+        """,
+        (ORG_ID, list(project_ids), list(project_ids)),
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
+def _supplier_rollup_rows(
+    *,
+    masters: list[dict[str, Any]],
+    leaf_rows: list[dict[str, Any]],
+) -> list[_SupplierRollupRow]:
+    master_by_id = {_text(row.get("vendor_id")): row for row in masters}
+    grouped: dict[tuple[str, str], _SupplierRollupRow] = {}
+    for master in masters:
+        vendor_id = _text(master.get("vendor_id"))
+        group_key = f"master:{vendor_id}"
+        grouped[("", group_key)] = _master_rollup_row("", master)
+
+    for leaf in leaf_rows:
+        project_id = _text(leaf.get("project_id"))
+        vendor_id = _text(leaf.get("recognized_vendor_id"))
+        master = master_by_id.get(vendor_id)
+        raw_payee = _text(leaf.get("raw_payee"))
+        if master is not None:
+            group_key = f"master:{vendor_id}"
+            row = grouped.setdefault(
+                (project_id, group_key),
+                _master_rollup_row(project_id, master),
+            )
+        elif raw_payee:
+            group_key = f"unmatched:{raw_payee}"
+            row = grouped.setdefault(
+                (project_id, group_key),
+                _SupplierRollupRow(
+                    project_id=project_id,
+                    group_key=group_key,
+                    section="unconfirmed",
+                    vendor_id="",
+                    vendor_number="",
+                    vendor_name=raw_payee,
+                    vendor_scope_of_work="",
+                    is_master=False,
+                    is_unmatched=True,
+                ),
+            )
+        else:
+            group_key = "empty:"
+            row = grouped.setdefault(
+                (project_id, group_key),
+                _SupplierRollupRow(
+                    project_id=project_id,
+                    group_key=group_key,
+                    section="unconfirmed",
+                    vendor_id="",
+                    vendor_number="",
+                    vendor_name="",
+                    vendor_scope_of_work="",
+                    is_master=False,
+                    is_unmatched=True,
+                ),
+            )
+        row.flow_count += 1
+        row.split_amount += _decimal(leaf.get("split_amount"))
+        row.leaf_output_revision = max(
+            row.leaf_output_revision,
+            int(leaf.get("leaf_output_revision") or 0),
+        )
+    return [grouped[key] for key in sorted(grouped)]
+
+
+def _master_rollup_row(
+    project_id: str,
+    master: dict[str, Any],
+) -> _SupplierRollupRow:
+    vendor_id = _text(master.get("vendor_id"))
+    return _SupplierRollupRow(
+        project_id=project_id,
+        group_key=f"master:{vendor_id}",
+        section="confirmed",
+        vendor_id=vendor_id,
+        vendor_number=_text(master.get("vendor_number")),
+        vendor_name=_text(master.get("vendor_name")),
+        vendor_scope_of_work=_text(master.get("scope_of_work")),
+        is_master=True,
+        is_unmatched=False,
+    )
+
+
+def _resolve_row(
+    row: dict[str, Any],
+    *,
+    resolver: VendorResolver,
+    master_by_id: dict[str, dict[str, Any]],
+    previous: dict[int, dict[str, Any]],
+    overrides: dict[int, dict[str, str]],
+) -> _ResolvedVendor:
+    record_key = _text(row.get("record_key"))
+    record_id = record_id_for_key(record_key)
+    raw_payee = _text(row.get("payee"))
+    user_values = overrides.get(record_id, {})
+    user_vendor_id = _text(user_values.get("recognized_vendor_id"))
+    master = master_by_id.get(user_vendor_id)
+    if master is not None:
+        vendor_name = _text(user_values.get("recognized_vendor_name")) or _text(
+            master.get("vendor_name")
+        )
+        return _ResolvedVendor(
+            source_key=_text(row.get("source_key")),
+            record_key=record_key,
+            record_id=record_id,
+            raw_payee=raw_payee,
+            vendor_id=user_vendor_id,
+            vendor_number=_text(master.get("vendor_number")),
+            vendor_name=vendor_name,
+            state="user",
+            method="user",
+            score=1.0,
+            is_user_override=True,
+            source_batch_id=_text(row.get("source_batch_id")),
+            flow_output_revision=int(row.get("flow_output_revision") or 0),
+        )
+
+    prior = previous.get(record_id, {}) if not user_values else {}
+    prior_vendor_id = _text(prior.get("recognized_vendor_id"))
+    prior_master = master_by_id.get(prior_vendor_id)
+    if prior_master is not None:
+        return _ResolvedVendor(
+            source_key=_text(row.get("source_key")),
+            record_key=record_key,
+            record_id=record_id,
+            raw_payee=raw_payee,
+            vendor_id=prior_vendor_id,
+            vendor_number=_text(prior_master.get("vendor_number")),
+            vendor_name=_text(prior.get("recognized_vendor_name"))
+            or _text(prior_master.get("vendor_name")),
+            state=_text(prior.get("recognized_vendor_state")) or "confirmed",
+            method=_text(prior.get("recognized_vendor_method")),
+            score=float(prior.get("recognized_vendor_score") or 0.0),
+            is_user_override=bool(prior.get("is_user_override")),
+            source_batch_id=_text(row.get("source_batch_id")),
+            flow_output_revision=int(row.get("flow_output_revision") or 0),
+        )
+
+    resolution = resolver.resolve(raw_payee)
+    vendor_id = _text(getattr(resolution, "vendor_id", ""))
+    resolved_master = master_by_id.get(vendor_id, {})
+    return _ResolvedVendor(
+        source_key=_text(row.get("source_key")),
+        record_key=record_key,
+        record_id=record_id,
+        raw_payee=raw_payee,
+        vendor_id=vendor_id,
+        vendor_number=_text(resolved_master.get("vendor_number")),
+        vendor_name=_text(getattr(resolution, "vendor_name", "")),
+        state=_text(getattr(resolution, "state", "")) or "unmatched",
+        method=_text(getattr(resolution, "method", "")),
+        score=float(getattr(resolution, "score", 0.0) or 0.0),
+        is_user_override=False,
+        source_batch_id=_text(row.get("source_batch_id")),
+        flow_output_revision=int(row.get("flow_output_revision") or 0),
+    )
+
+
+async def _insert_vendor_resolution_row(
+    cur: Any,
+    row: _ResolvedVendor,
+    *,
+    output_revision: int,
+) -> None:
+    await cur.execute(
+        """
+        insert into business_vendor_resolution_rows(
+          org_id,source_key,record_key,record_id,raw_payee,
+          recognized_vendor_id,vendor_number,recognized_vendor_name,
+          recognized_vendor_state,recognized_vendor_method,recognized_vendor_score,
+          is_user_override,source_batch_id,flow_output_revision,output_revision,
+          created_at,updated_at
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
+        """,
+        (
+            ORG_ID,
+            row.source_key,
+            row.record_key,
+            row.record_id,
+            row.raw_payee,
+            row.vendor_id,
+            row.vendor_number,
+            row.vendor_name,
+            row.state,
+            row.method,
+            row.score,
+            row.is_user_override,
+            row.source_batch_id,
+            row.flow_output_revision,
+            output_revision,
+        ),
+    )
+
+
+async def _insert_supplier_rollup_row(
+    cur: Any,
+    row: _SupplierRollupRow,
+    *,
+    output_revision: int,
+    vendor_resolution_revision: int,
+) -> None:
+    await cur.execute(
+        """
+        insert into business_supplier_rollup_rows(
+          org_id,project_id,group_key,section,vendor_id,vendor_number,vendor_name,
+          vendor_scope_of_work,is_master,is_unmatched,flow_count,split_amount,
+          vendor_resolution_revision,leaf_output_revision,output_revision,
+          created_at,updated_at
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now())
+        """,
+        (
+            ORG_ID,
+            row.project_id,
+            row.group_key,
+            row.section,
+            row.vendor_id,
+            row.vendor_number,
+            row.vendor_name,
+            row.vendor_scope_of_work,
+            row.is_master,
+            row.is_unmatched,
+            row.flow_count,
+            row.split_amount,
+            vendor_resolution_revision,
+            row.leaf_output_revision,
+            output_revision,
+        ),
+    )
+
+
+def _project_ids(job: dict[str, Any]) -> tuple[str, ...]:
+    raw = job.get("project_ids")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            raw = []
+    if not isinstance(raw, (list, tuple)):
+        raw = []
+    return tuple(sorted({_text(value) for value in raw if _text(value)}))
+
+
+def _decimal(value: Any) -> Decimal:
+    try:
+        return Decimal(str(value or "0").replace(",", "").replace("$", ""))
+    except (InvalidOperation, ValueError):
+        return Decimal("0")
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()

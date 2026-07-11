@@ -58,6 +58,8 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         direct_tables=["source_transactions", "source_versions"],
         read_models=[
             "split_rows",
+            "vendor_resolution",
+            "supplier_analysis",
             "project_cost_summary",
             "analysis_views",
             "report_snapshots",
@@ -65,6 +67,8 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         compute_jobs=[
             "fingerprint_source_rows",
             "rebuild_split_rows",
+            "rebuild_vendor_resolution",
+            "recalculate_supplier_rollups",
             "recalculate_project_rollups",
         ],
         cache_scopes=["source", "project", "global"],
