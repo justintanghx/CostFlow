@@ -1,0 +1,146 @@
+"""Real PostgreSQL acceptance for the first typed business mutation slice."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from pathlib import Path
+
+import pytest
+
+from business_api.app import _scope_project_payload
+from business_api.impact import ImpactGraph
+from business_api.models import MutationDryRunRequest, UserContext
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.repository import MutationRejected
+from business_api.sessions import PostgresSessionChecker, SessionCheckError
+
+
+def test_project_read_payload_is_limited_to_authenticated_scope() -> None:
+    payload = {
+        "rows": [
+            {"row_key": "project-1", "values": {"project_id": "project-1"}},
+            {"row_key": "project-2", "values": {"project_id": "project-2"}},
+        ],
+        "entity_revisions": {"project-1": 2, "project-2": 4},
+    }
+    scoped = _scope_project_payload(
+        payload,
+        UserContext(user_id="user-1", role="editor", project_ids=["project-1"]),
+    )
+    assert [row["row_key"] for row in scoped["rows"]] == ["project-1"]
+    assert scoped["entity_revisions"] == {"project-1": 2}
+
+
+@pytest.fixture
+def postgres_dsn():
+    base_dsn = os.environ.get("COSTFLOW_TEST_POSTGRES_DSN")
+    if not base_dsn:
+        pytest.skip("COSTFLOW_TEST_POSTGRES_DSN is required for real PostgreSQL acceptance")
+    from psycopg import Connection, conninfo
+
+    schema = f"costflow_lane_a_{uuid.uuid4().hex}"
+    admin = Connection.connect(base_dsn, autocommit=True)
+    try:
+        admin.execute(f'create schema "{schema}"')
+        dsn = conninfo.make_conninfo(base_dsn, options=f"-c search_path={schema}")
+        with Connection.connect(dsn) as conn:
+            conn.execute(Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
+            conn.execute(
+                Path("business_api/sql/010_business_mutation_write_contract.sql").read_text(
+                    encoding="utf-8"
+                )
+            )
+            conn.execute(
+                """
+                create table cloud_project_master(
+                    org_id text not null, project_id text not null, is_deleted integer not null default 0,
+                    primary key(org_id, project_id)
+                );
+                create table cloud_project_profile(
+                    org_id text not null, project_id text not null, project_type text, cost_owner text,
+                    latest_progress text, area_type text, house_type text, construction_type text, zone text,
+                    occupancy_group text, plot_area numeric, floor_count numeric, main_living_area numeric,
+                    main_floor_1_area numeric, main_floor_2_area numeric, main_floor_3_area numeric,
+                    main_garage_area numeric, main_porch_area numeric, main_balcony_deck_area numeric,
+                    main_exterior_wall_area numeric, main_roof_area numeric, adu_living_area numeric,
+                    adu_garage_area numeric, adu_porch_area numeric, adu_balcony_deck_area numeric,
+                    adu_exterior_wall_area numeric, adu_roof_area numeric, show_in_cost_summary text,
+                    created_at timestamptz, updated_at timestamptz, revision integer not null default 0,
+                    is_deleted integer not null default 0, deleted_at timestamptz,
+                    primary key(org_id, project_id)
+                );
+                create table cloud_sessions(
+                    session_id text primary key, user_id text not null, revoked_at timestamptz
+                );
+                insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
+                insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
+                """
+            )
+        yield dsn
+    finally:
+        admin.execute(f'drop schema if exists "{schema}" cascade')
+        admin.close()
+
+
+def test_project_profile_roundtrip_and_logout_are_cloud_authoritative(postgres_dsn: str) -> None:
+    asyncio.run(_assert_project_profile_roundtrip_and_logout(postgres_dsn))
+
+
+async def _assert_project_profile_roundtrip_and_logout(postgres_dsn: str) -> None:
+    repository = PostgresBusinessRepository(postgres_dsn)
+    user = UserContext(user_id="user-1", role="editor", project_ids=["project-1"])
+    body = MutationDryRunRequest(
+        operation="upsert",
+        entity_type="project_profile",
+        entity_id="project-1",
+        base_revision=0,
+        payload={"field_key": "project_type", "new_value": "Residential"},
+        client_mutation_id="mutation-1",
+        actor_session_id="session-1",
+        idempotency_key="mutation-1",
+    )
+    response = await repository.commit_mutation(
+        body,
+        user=user,
+        impact=ImpactGraph().resolve("upsert", "project_profile"),
+        operation_id="operation-1",
+        diagnostics_id="diagnostics-1",
+    )
+    assert response.revision == 1
+    assert response.authoritative["project_id"] == "project-1"
+    assert response.authoritative["project_type"] == "Residential"
+    assert response.authoritative["authoritative_revision"] == 1
+
+    checker = PostgresSessionChecker(postgres_dsn)
+    await checker.require_active(user=user, session_id="session-1")
+    await checker.end_session(user=user, session_id="session-1")
+    with pytest.raises(SessionCheckError, match="revoked"):
+        await checker.require_active(user=user, session_id="session-1")
+
+
+def test_project_profile_cross_project_write_rolls_back(postgres_dsn: str) -> None:
+    asyncio.run(_assert_cross_project_write_rolls_back(postgres_dsn))
+
+
+async def _assert_cross_project_write_rolls_back(postgres_dsn: str) -> None:
+    repository = PostgresBusinessRepository(postgres_dsn)
+    body = MutationDryRunRequest(
+        operation="upsert",
+        entity_type="project_profile",
+        entity_id="project-1",
+        base_revision=0,
+        payload={"field_key": "project_type", "new_value": "Forbidden"},
+        client_mutation_id="mutation-denied",
+        actor_session_id="session-1",
+        idempotency_key="mutation-denied",
+    )
+    with pytest.raises(MutationRejected, match="cannot edit"):
+        await repository.commit_mutation(
+            body,
+            user=UserContext(user_id="user-2", role="editor", project_ids=["project-2"]),
+            impact=ImpactGraph().resolve("upsert", "project_profile"),
+            operation_id="operation-denied",
+            diagnostics_id="diagnostics-denied",
+        )

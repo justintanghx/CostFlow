@@ -13,8 +13,8 @@ from fastapi.responses import JSONResponse
 
 from .auth import AuthBackend, AuthError, SupabaseAuthBackend
 from .config import Settings
-from .impact import ImpactGraph
 from .file_imports import apply_business_file_import, parse_import_file
+from .impact import ImpactGraph
 from .models import (
     ApiError,
     ClientDiagnosticListResponse,
@@ -114,6 +114,44 @@ def _require_project_access(project_ids: list[str], user: UserContext) -> None:
                 "message": f"missing project access for {', '.join(denied)}",
             },
         )
+
+
+def _scope_project_payload(payload: Any, user: UserContext) -> Any:
+    """Fail closed when returning project-bearing rows to a scoped user."""
+    if str(user.role or "").strip() in {"super_admin", "admin"}:
+        return payload
+    allowed = {str(item or "").strip() for item in user.project_ids if str(item or "").strip()}
+
+    def row_allowed(row: Any) -> bool:
+        if not isinstance(row, dict):
+            return False
+        values = row.get("values") if isinstance(row.get("values"), dict) else row
+        project_id = str(
+            values.get("project_id")
+            or values.get("project_uid")
+            or values.get("summary_project_id")
+            or row.get("row_key")
+            or ""
+        ).strip()
+        return bool(project_id and project_id in allowed)
+
+    if isinstance(payload, list):
+        return [row for row in payload if row_allowed(row)]
+    if not isinstance(payload, dict):
+        return payload
+    scoped = dict(payload)
+    for key in ("rows", "confirmed_rows", "unconfirmed_rows"):
+        rows = scoped.get(key)
+        if isinstance(rows, list):
+            scoped[key] = [row for row in rows if row_allowed(row)]
+    revisions = scoped.get("entity_revisions")
+    if isinstance(revisions, dict):
+        scoped["entity_revisions"] = {
+            key: value
+            for key, value in revisions.items()
+            if any(part in allowed for part in str(key).split(":"))
+        }
+    return scoped
 
 
 def _require_admin_access(user: UserContext, *, feature: str) -> None:
@@ -648,8 +686,17 @@ def create_app(
     @app.post("/auth/logout")
     async def logout(
         request: Request,
+        actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
         user: UserContext = Depends(_require_user),
     ) -> dict[str, bool]:
+        checker: SessionChecker = request.app.state.session_checker
+        try:
+            await checker.end_session(user=user, session_id=actor_session_id)
+        except SessionCheckError as exc:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         await _record_auth_diagnostic(
             request,
             username=user.display_name or user.user_id,
@@ -809,12 +856,12 @@ def create_app(
         )
 
     @app.get("/read-models/projects", response_model=ReadModelEnvelope)
-    async def read_projects(_: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
+    async def read_projects(user: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
         try:
             return build_read_model_envelope(
                 "project_master",
-                payload=provider.project_master(),
+                payload=_scope_project_payload(provider.project_master(), user),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -856,12 +903,12 @@ def create_app(
             ) from exc
 
     @app.get("/read-models/project-info", response_model=ReadModelEnvelope)
-    async def read_project_info(_: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
+    async def read_project_info(user: UserContext = Depends(_require_user)) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
         try:
             return build_read_model_envelope(
                 "project_info",
-                payload=provider.project_info(),
+                payload=_scope_project_payload(provider.project_info(), user),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(

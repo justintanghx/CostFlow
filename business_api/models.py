@@ -110,6 +110,7 @@ class MutationCommitResponse(BaseModel):
     diagnostics_id: str
     impacted: ImpactRule
     queued_jobs: list[QueuedJob]
+    authoritative: dict[str, Any] = Field(default_factory=dict)
 
 
 class SourceImportRequest(BaseModel):

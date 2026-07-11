@@ -37,6 +37,7 @@ from .models import (
     UserContext,
 )
 from .permissions import PermissionRule
+from .postgres_mutations import apply_project_profile_mutation, read_project_profile
 from .repository import (
     ComputeJobNotFound,
     ReportSnapshotNotFound,
@@ -154,6 +155,8 @@ class PostgresBusinessRepository:
                     current_revisions[revision_key] = current_revision
                 next_revision = current_revisions.get(entity_key, 0) + 1
                 audit_id = uuid.uuid4().hex
+                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
+                    await apply_project_profile_mutation(cur, body, user)
                 for revision_key in sorted(current_revisions):
                     await cur.execute(
                         """
@@ -252,6 +255,9 @@ class PostgresBusinessRepository:
                             job.status,
                         ),
                     )
+                authoritative = {}
+                if (body.operation, body.entity_type) == ("upsert", "project_profile"):
+                    authoritative = await read_project_profile(cur, str(body.entity_id or ""))
         return MutationCommitResponse(
             revision=next_revision,
             audit_id=audit_id,
@@ -259,6 +265,7 @@ class PostgresBusinessRepository:
             diagnostics_id=diagnostics_id,
             impacted=impact,
             queued_jobs=queued_jobs,
+            authoritative=authoritative,
         )
 
     async def _mutation_by_idempotency_key(self, cur, idempotency_key: str):
@@ -301,6 +308,9 @@ class PostgresBusinessRepository:
             (audit_id,),
         )
         job_rows = await cur.fetchall()
+        authoritative = {}
+        if (str(row["operation"]), str(row["entity_type"])) == ("upsert", "project_profile"):
+            authoritative = await read_project_profile(cur, str(row["entity_id"] or ""))
         return MutationCommitResponse(
             revision=int(row["revision"] or 0),
             audit_id=audit_id,
@@ -323,6 +333,7 @@ class PostgresBusinessRepository:
                 )
                 for job in job_rows
             ],
+            authoritative=authoritative,
         )
 
     async def _source_import_response_from_row(self, cur, row) -> SourceImportResponse:
