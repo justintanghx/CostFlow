@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Apply the Phase 9 missing-only durable-history delta through injected adapters."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from business_api.durable_history import (  # noqa: E402
+    DurableSourceAdapter,
+    DurableTargetAdapter,
+    PostgresDurableTargetAdapter,
+    SQLiteDurableSourceAdapter,
+    run_durable_delta,
+)
+
+TARGET_DSN_ENV = {
+    "shadow": "PHASE9_SHADOW_DB_DSN",
+    "staging": "PHASE9_STAGING_DB_DSN",
+    "prod": "PHASE9_PROD_DB_DSN",
+}
+
+
+def _load_necessary_conflicts(path: Path | None) -> list[dict[str, Any]]:
+    if path is None:
+        return []
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, list) or not all(isinstance(row, dict) for row in payload):
+        raise ValueError("necessary conflict fixture must be a JSON array of objects")
+    return [dict(row) for row in payload]
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    source_adapter: DurableSourceAdapter | None = None,
+    target_adapter: DurableTargetAdapter | None = None,
+) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-sqlite", type=Path)
+    parser.add_argument("--necessary-conflicts-json", type=Path)
+    parser.add_argument("--target", choices=tuple(TARGET_DSN_ENV), default="shadow")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--i-understand-production", action="store_true")
+    parser.add_argument("--json-out", type=Path)
+    args = parser.parse_args(argv)
+
+    if not args.apply:
+        print("phase9 durable delta: dry-run only; no source or target was opened")
+        return 0
+    if args.target == "prod" and not args.i_understand_production:
+        raise SystemExit("production durable delta requires --i-understand-production")
+    if (source_adapter is None) != (target_adapter is None):
+        raise ValueError("source_adapter and target_adapter must be injected together")
+
+    owned_connections: list[Any] = []
+    if source_adapter is None or target_adapter is None:
+        if args.source_sqlite is None:
+            raise SystemExit("--source-sqlite is required with --apply")
+        dsn_env = TARGET_DSN_ENV[args.target]
+        dsn = str(os.environ.get(dsn_env) or "").strip()
+        if not dsn:
+            raise SystemExit(f"{dsn_env} is missing")
+        source_connection = sqlite3.connect(
+            f"file:{args.source_sqlite.resolve().as_posix()}?mode=ro",
+            uri=True,
+        )
+        source_connection.row_factory = sqlite3.Row
+        from psycopg import connect
+        from psycopg.rows import dict_row
+
+        target_connection = connect(dsn, row_factory=dict_row)
+        owned_connections.extend([source_connection, target_connection])
+        source_adapter = SQLiteDurableSourceAdapter(
+            source_connection,
+            necessary_conflicts=_load_necessary_conflicts(args.necessary_conflicts_json),
+        )
+        target_adapter = PostgresDurableTargetAdapter(target_connection)
+
+    try:
+        result = run_durable_delta(source_adapter, target_adapter)
+        report = asdict(result)
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(
+                json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        print(
+            "phase9 durable delta "
+            f"target={args.target} applied_rows={result.applied_rows} "
+            f"manifest_writes={result.manifest_writes} total_writes={result.total_writes}"
+        )
+        return 0
+    finally:
+        for connection in reversed(owned_connections):
+            connection.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
