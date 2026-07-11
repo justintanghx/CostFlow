@@ -1206,6 +1206,46 @@ def create_app(
                 detail={"code": "read_model_unavailable", "message": str(exc)},
             ) from exc
 
+    @app.get("/read-models/project-mappings/{source_project_token}", response_model=ReadModelEnvelope)
+    async def read_project_mapping(
+        source_project_token: str,
+        response: Response,
+        user: UserContext = Depends(_require_user),
+        if_none_match: str = Header(default="", alias="If-None-Match"),
+    ) -> ReadModelEnvelope | Response:
+        token = str(source_project_token or "").strip()
+        if not token or ":" in token:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_project_mapping_token", "message": "mapping token is invalid"},
+            )
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = provider.project_mapping(source_project_token=token)
+            mapping = payload.get("mapping") or {}
+            project_id = str(mapping.get("project_id") or "").strip()
+            if user.role not in {"super_admin", "admin"}:
+                if not project_id:
+                    raise HTTPException(status_code=404, detail={"code": "mapping_not_found"})
+                _require_project_access([project_id], user)
+            envelope = build_read_model_envelope(
+                "project_mapping",
+                scope={"source_project_token": token},
+                payload=payload,
+                generated_at=str(mapping.get("updated_at") or ""),
+            )
+            etag = f'"{envelope.snapshot_version}"'
+            if _etag_matches(if_none_match, etag):
+                return Response(status_code=304, headers={"ETag": etag})
+            response.headers["ETag"] = etag
+            response.headers["X-Project-Mapping-Revision"] = str(mapping.get("revision") or "")
+            return envelope
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
     @app.get("/read-models/flow-projection", response_model=ReadModelEnvelope)
     async def read_flow_projection(
         user: UserContext = Depends(_require_user),

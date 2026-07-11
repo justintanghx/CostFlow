@@ -12,6 +12,7 @@ from typing import Any
 
 from .analysis_projections import read_analysis_projection
 from .models import UserContext
+from .postgres_mutations import source_project_tokens
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
@@ -338,6 +339,43 @@ class PostgresReadModelProvider:
             "offset": clean_offset,
             "has_more": has_more,
             "source_keys": list(clean_source_keys),
+        }
+
+    def project_mapping(self, *, source_project_token: str) -> dict[str, Any]:
+        token = _text(source_project_token)
+        if not token or ":" in token:
+            raise ReadModelUnavailable("project mapping token is invalid")
+        rows = self._fetchall(
+            """select source_project_token,project_id,mapping_state,mapping_method,
+              confidence,flow_count,split_amount_total,revision,is_deleted,updated_at
+            from cloud_project_mapping
+            where org_id=%s and source_project_token=%s""",
+            (self._org_id, token),
+        )
+        mapping = _row_dict(rows[0]) if rows else {}
+        if not mapping:
+            return {"mapping": {}, "affected_sources": [], "projection_refresh": {}}
+        source_rows = self._fetchall(
+            """select source_key,record_key,desc_project,desc_project_addr,
+              sw_project_addr,raw_json from source_transactions
+            order by source_key,record_key""",
+            (),
+        )
+        affected = [
+            {"source_key": _text(row.get("source_key")), "record_key": _text(row.get("record_key"))}
+            for row in source_rows
+            if token in source_project_tokens(dict(row))
+        ]
+        outputs = self._fetchall(
+            """select output_revision,created_at,source_key,source_batch_id
+            from business_flow_projection_outputs
+            order by output_revision desc limit 1""",
+            (),
+        )
+        return {
+            "mapping": mapping,
+            "affected_sources": affected,
+            "projection_refresh": _row_dict(outputs[0]) if outputs else {},
         }
 
     def flow_projection(

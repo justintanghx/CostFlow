@@ -123,7 +123,7 @@ async def read_authoritative_mutation(cur, body: MutationDryRunRequest) -> dict[
         affected = [
             {"source_key": _stringify(row.get("source_key")), "record_key": _stringify(row.get("record_key"))}
             for row in (dict(item) for item in await cur.fetchall())
-            if token in _source_project_tokens(row)
+            if token in source_project_tokens(row)
         ]
         return {"mapping": mapping, "affected_sources": affected}
     return {}
@@ -858,7 +858,7 @@ def _canonical_mapping_token(body: MutationDryRunRequest) -> str:
     return token
 
 
-def _source_project_tokens(source: dict[str, Any]) -> set[str]:
+def source_project_tokens(source: dict[str, Any]) -> set[str]:
     raw = source.get("raw_json")
     if isinstance(raw, str):
         try:

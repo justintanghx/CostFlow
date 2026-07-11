@@ -56,6 +56,9 @@ class ReadModelProvider(Protocol):
     ) -> dict[str, Any]:
         """Return source workflow rows for the staged desktop flow view."""
 
+    def project_mapping(self, *, source_project_token: str) -> dict[str, Any]:
+        """Return one authoritative mapping decision and its projection refresh identity."""
+
     def flow_projection(
         self,
         *,
@@ -152,6 +155,9 @@ class UnavailableReadModelProvider:
         limit: int = 500,
         offset: int = 0,
     ) -> dict[str, Any]:
+        self._raise()
+
+    def project_mapping(self, *, source_project_token: str) -> dict[str, Any]:
         self._raise()
 
     def flow_projection(
