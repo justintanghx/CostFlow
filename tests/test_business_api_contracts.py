@@ -431,7 +431,7 @@ def test_business_api_compute_job_run_once_requires_admin() -> None:
     assert response.json()["code"] == "admin_access_required"
 
 
-def test_business_api_compute_job_run_once_marks_known_jobs_done() -> None:
+def test_business_api_compute_job_run_once_marks_known_jobs_done_only_with_output() -> None:
     client = _client()
     create = client.post(
         "/mutations",
@@ -454,13 +454,14 @@ def test_business_api_compute_job_run_once_marks_known_jobs_done() -> None:
 
     assert run.status_code == 200
     assert run.json()["attempted"] == 1
-    assert run.json()["completed"] == 1
-    assert run.json()["items"][0]["status"] == "done"
+    assert run.json()["completed"] == 0
+    assert run.json()["failed"] == 1
+    assert run.json()["items"][0]["status"] == "failed"
     assert status.status_code == 200
     assert status.json()["counts"]["queued"] == 0
-    assert status.json()["counts"]["done"] == 1
+    assert status.json()["counts"]["failed"] == 1
     assert job.status_code == 200
-    assert job.json()["status"] == "done"
+    assert job.json()["status"] == "failed"
 
 
 def test_business_api_commit_mutation_requires_actor_session_id() -> None:

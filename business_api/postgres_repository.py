@@ -11,7 +11,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-from .jobs import execute_compute_job
+from .flow_projection_jobs import run_flow_projection_jobs
 from .models import (
     ClientDiagnosticItem,
     ClientDiagnosticListResponse,
@@ -19,7 +19,6 @@ from .models import (
     ClientDiagnosticResponse,
     ComputeJobListResponse,
     ComputeJobResponse,
-    ComputeJobRunItem,
     ComputeJobRunResponse,
     ComputeJobSummary,
     ImpactRule,
@@ -997,10 +996,16 @@ class PostgresBusinessRepository:
             count = int(row["count"])
             if status == "queued":
                 counts.queued = count
+            elif status == "leased":
+                counts.leased = count
             elif status == "running":
                 counts.running = count
             elif status == "failed":
                 counts.failed = count
+            elif status == "succeeded":
+                counts.succeeded = count
+            elif status == "dead":
+                counts.dead = count
             elif status == "done":
                 counts.done = count
         return counts
@@ -1032,6 +1037,8 @@ class PostgresBusinessRepository:
                         source_detail,
                         rows_imported,
                         rows_skipped,
+                        attempts,
+                        output_revision,
                         status,
                         created_at
                     from business_compute_jobs
@@ -1080,6 +1087,8 @@ class PostgresBusinessRepository:
                         source_detail,
                         rows_imported,
                         rows_skipped,
+                        attempts,
+                        output_revision,
                         status,
                         created_at
                     from business_compute_jobs
@@ -1124,55 +1133,13 @@ class PostgresBusinessRepository:
         from psycopg.rows import dict_row
 
         bounded_limit = max(1, min(int(max_jobs or 50), 200))
-        items: list[ComputeJobRunItem] = []
         conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
         async with conn:
-            async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    select job_id, job_type
-                    from business_compute_jobs
-                    where status = 'queued'
-                    order by created_at, job_id
-                    limit %s
-                    for update skip locked
-                    """,
-                    (bounded_limit,),
-                )
-                rows = await cur.fetchall()
-                for row in rows:
-                    result = execute_compute_job(str(row["job_type"] or ""))
-                    job_id = str(row["job_id"] or "")
-                    await cur.execute(
-                        """
-                        update business_compute_jobs
-                        set status = %s,
-                            attempts = attempts + 1,
-                            locked_at = now(),
-                            finished_at = now(),
-                            last_error = %s
-                        where job_id = %s and status = 'queued'
-                        """,
-                        (
-                            result.status,
-                            "" if result.status == "done" else result.detail,
-                            job_id,
-                        ),
-                    )
-                    items.append(
-                        ComputeJobRunItem(
-                            job_id=job_id,
-                            job_type=str(row["job_type"] or ""),
-                            status=result.status,  # type: ignore[arg-type]
-                            detail=result.detail,
-                        )
-                    )
-        return ComputeJobRunResponse(
-            attempted=len(items),
-            completed=sum(1 for item in items if item.status == "done"),
-            failed=sum(1 for item in items if item.status == "failed"),
-            items=items,
-        )
+            return await run_flow_projection_jobs(
+                conn,
+                max_jobs=bounded_limit,
+                worker_id=f"api-worker-{uuid.uuid4().hex}",
+            )
 
     async def _report_by_idempotency_key(self, cur, idempotency_key: str):
         clean_key = str(idempotency_key or "").strip()
@@ -1498,5 +1465,9 @@ def _compute_job_summary(row) -> ComputeJobSummary:
         source_detail=str(row["source_detail"] or ""),
         rows_imported=int(row["rows_imported"] or 0),
         rows_skipped=int(row["rows_skipped"] or 0),
+        attempts=int(row.get("attempts") or 0),
+        output_revision=(
+            int(row["output_revision"]) if row.get("output_revision") is not None else None
+        ),
         created_at=str(row["created_at"] or ""),
     )
