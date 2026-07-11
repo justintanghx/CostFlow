@@ -2739,6 +2739,23 @@ def _post_raw_file_import(
     return client.post("/imports/files", headers=raw_headers, content=payload)
 
 
+def _confirm_raw_file_import(
+    client: TestClient,
+    *,
+    headers: dict[str, str],
+    preview: dict[str, object],
+    base_revision: int,
+):
+    return client.post(
+        f"/imports/files/{preview['run_id']}/confirm",
+        headers=headers,
+        json={
+            "preview_token": preview["preview_token"],
+            "base_revision": base_revision,
+        },
+    )
+
+
 def test_business_api_file_import_allows_editor_by_default() -> None:
     app = _app()
     client = TestClient(app)
@@ -2752,7 +2769,29 @@ def test_business_api_file_import_allows_editor_by_default() -> None:
     )
 
     assert response.status_code == 200
-    assert response.json()["revision"] == 1
+    preview = response.json()
+    assert preview["status"] == "awaiting_confirmation"
+    assert preview["run_id"]
+    assert preview["preview_token"]
+    assert app.state.repository.source_imports == {}
+
+    confirmed = _confirm_raw_file_import(
+        client,
+        headers=_headers(),
+        preview=preview,
+        base_revision=0,
+    )
+    replay = _confirm_raw_file_import(
+        client,
+        headers=_headers(),
+        preview=preview,
+        base_revision=0,
+    )
+
+    assert confirmed.status_code == 200
+    assert confirmed.json()["revision"] == 1
+    assert replay.json() == confirmed.json()
+    assert len(app.state.repository.source_imports) == 1
 
 
 def test_business_api_file_import_respects_import_deny_rule() -> None:
@@ -2785,27 +2824,60 @@ def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
     assert before.status_code == 200
     assert before.json()["revision"] == 0
 
+    duplicate_upload = _speed_lark_upload("REQ-1")
     first = _post_raw_file_import(
         client,
         headers=_admin_headers(),
         import_type="source_speed_lark",
         idempotency_key="source-import-idempotent-1",
-        upload=_speed_lark_upload("REQ-1"),
+        upload=duplicate_upload,
     )
-    duplicate = _post_raw_file_import(
+    duplicate_preview_response = _post_raw_file_import(
         client,
         headers=_admin_headers(),
         import_type="source_speed_lark",
         idempotency_key="source-import-idempotent-1",
-        upload=_speed_lark_upload("REQ-1"),
+        upload=duplicate_upload,
     )
 
     assert first.status_code == 200
-    assert duplicate.status_code == 200
-    assert duplicate.json()["revision"] == first.json()["revision"]
-    assert duplicate.json()["source_batch_id"] == first.json()["source_batch_id"]
+    assert duplicate_preview_response.status_code == 200
+    first_preview = first.json()
+    duplicate_preview = duplicate_preview_response.json()
+    assert first_preview["status"] == "awaiting_confirmation"
+    assert duplicate_preview["status"] == "awaiting_confirmation"
+    still_before_confirm = client.get(
+        "/source/revisions?source_kind=source_rows&source_key=speed_lark",
+        headers=_admin_headers(),
+    )
+    assert still_before_confirm.json()["revision"] == 0
+
+    confirmed = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=first_preview,
+        base_revision=0,
+    )
+    replay = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=first_preview,
+        base_revision=0,
+    )
+    duplicate_confirm = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=duplicate_preview,
+        base_revision=0,
+    )
+    assert confirmed.status_code == 200
+    assert replay.json() == confirmed.json()
+    assert duplicate_confirm.json()["revision"] == confirmed.json()["revision"]
+    assert duplicate_confirm.json()["source_batch_id"] == confirmed.json()[
+        "source_batch_id"
+    ]
     repository = client.app.state.repository
-    assert len(repository.jobs) == len(first.json()["queued_jobs"])
+    assert len(repository.jobs) == len(confirmed.json()["queued_jobs"])
 
     after = client.get(
         "/source/revisions?source_kind=source_rows&source_key=speed_lark",
@@ -2823,7 +2895,24 @@ def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
         base_revision=1,
     )
     assert second.status_code == 200
-    assert second.json()["revision"] == 2
+    second_preview = second.json()
+    assert second_preview["status"] == "awaiting_confirmation"
+    stale_confirm = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=second_preview,
+        base_revision=0,
+    )
+    assert stale_confirm.status_code == 409
+    assert stale_confirm.json()["code"] == "import_conflict"
+    second_confirm = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=second_preview,
+        base_revision=1,
+    )
+    assert second_confirm.status_code == 200
+    assert second_confirm.json()["revision"] == 2
 
 
 def test_business_api_rejects_unknown_source_kind() -> None:
@@ -2891,19 +2980,42 @@ def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
     )
 
     assert first.status_code == 200
-    assert first.json()["revision"] == 1
-    assert first.json()["source_batch_id"]
-    assert first.json()["rows_imported"] == 1
-    assert first.json()["rows_skipped"] == 0
-    assert {item["job_type"] for item in first.json()["queued_jobs"]} == {
+    first_preview = first.json()
+    assert first_preview["status"] == "awaiting_confirmation"
+    assert first_preview["run_id"]
+    assert first_preview["preview_token"]
+    assert db.fetchone("SELECT COUNT(*) AS n FROM source_transactions")["n"] == 0
+    assert db.fetchone("SELECT COUNT(*) AS n FROM source_import_batches")["n"] == 0
+    assert db.fetchone("SELECT COUNT(*) AS n FROM business_mutations")["n"] == 0
+
+    first_confirm = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=first_preview,
+        base_revision=0,
+    )
+    replay = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=first_preview,
+        base_revision=0,
+    )
+    assert first_confirm.status_code == 200
+    assert replay.json() == first_confirm.json()
+    first_result = first_confirm.json()
+    assert first_result["revision"] == 1
+    assert first_result["source_batch_id"]
+    assert first_result["rows_imported"] == 1
+    assert first_result["rows_skipped"] == 0
+    assert {item["job_type"] for item in first_result["queued_jobs"]} == {
         "fingerprint_source_rows",
         "rebuild_split_rows",
         "recalculate_project_rollups",
     }
-    assert all(item["source_key"] == "speed_lark" for item in first.json()["queued_jobs"])
+    assert all(item["source_key"] == "speed_lark" for item in first_result["queued_jobs"])
     assert all(
-        item["source_batch_id"] == first.json()["source_batch_id"]
-        for item in first.json()["queued_jobs"]
+        item["source_batch_id"] == first_result["source_batch_id"]
+        for item in first_result["queued_jobs"]
     )
     assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 0
     assert db.fetchone("SELECT COUNT(*) AS n FROM source_transactions")["n"] == 1
@@ -2914,7 +3026,7 @@ def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
     assert row["request_no"] == "REQ-1"
     batch = db.fetchone(
         "SELECT source_key, rows_imported FROM source_import_batches WHERE source_batch_id=?",
-        (first.json()["source_batch_id"],),
+        (first_result["source_batch_id"],),
     )
     assert batch["source_key"] == "speed_lark"
     assert batch["rows_imported"] == 1
@@ -2940,8 +3052,23 @@ def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
     )
 
     assert second.status_code == 200
-    assert second.json()["revision"] == 2
-    assert second.json()["source_batch_id"] != first.json()["source_batch_id"]
+    second_preview = second.json()
+    assert second_preview["status"] == "awaiting_confirmation"
+    before_second_confirm = db.fetchone(
+        "SELECT request_no FROM source_transactions WHERE source_key=?",
+        ("speed_lark",),
+    )
+    assert before_second_confirm["request_no"] == "REQ-1"
+    second_confirm = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=second_preview,
+        base_revision=1,
+    )
+    assert second_confirm.status_code == 200
+    second_result = second_confirm.json()
+    assert second_result["revision"] == 2
+    assert second_result["source_batch_id"] != first_result["source_batch_id"]
     rows = db.fetchall(
         "SELECT record_key, request_no FROM source_transactions WHERE source_key=? ORDER BY record_key",
         ("speed_lark",),
