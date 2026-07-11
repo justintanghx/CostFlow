@@ -67,11 +67,7 @@ class BusinessApiProjectRepositoryAdapter:
                 "client_mutation_id": uuid.uuid4().hex,
             }
         )
-        updated = dict(row)
-        updated["project_name"] = str(project_name or "").strip()
-        updated["revision"] = base_revision + 1
-        self._store_row(updated)
-        return _project_identity(updated)
+        return self._authoritative_project(project_uid)
 
     def set_project_number(self, *, project_uid: str, project_number: str) -> ProjectIdentity:
         row = self._require_row(project_uid)
@@ -90,11 +86,7 @@ class BusinessApiProjectRepositoryAdapter:
                 "client_mutation_id": uuid.uuid4().hex,
             }
         )
-        updated = dict(row)
-        updated["project_number"] = str(project_number or "").strip()
-        updated["revision"] = base_revision + 1
-        self._store_row(updated)
-        return _project_identity(updated)
+        return self._authoritative_project(project_uid)
 
     def set_project_sub_row(self, *, project_uid: str, is_sub_row: bool) -> ProjectIdentity:
         row = self._require_row(project_uid)
@@ -113,11 +105,48 @@ class BusinessApiProjectRepositoryAdapter:
                 "client_mutation_id": uuid.uuid4().hex,
             }
         )
-        updated = dict(row)
-        updated["explicit_parent_uid"] = row.get("explicit_parent_uid")
-        updated["revision"] = base_revision + 1
-        self._store_row(updated)
-        return _project_identity(updated)
+        return self._authoritative_project(project_uid)
+
+    def create_project(self, *, project_uid: str, project_name: str) -> ProjectIdentity:
+        project_uid = str(project_uid or "").strip()
+        if not project_uid:
+            raise ValueError("project_uid is required")
+        self._client().commit_mutation(
+            {
+                "operation": "upsert",
+                "entity_type": "project_master",
+                "entity_id": project_uid,
+                "base_revision": 0,
+                "payload": {
+                    "project_id": project_uid,
+                    "field_key": "project_info_project_name",
+                    "new_value": str(project_name or "").strip(),
+                    "source_window": "project_info",
+                },
+                "client_mutation_id": uuid.uuid4().hex,
+            }
+        )
+        return self._authoritative_project(project_uid)
+
+    def delete_project(self, *, project_uid: str) -> None:
+        row = self._require_row(project_uid)
+        self._client().commit_mutation(
+            {
+                "operation": "delete",
+                "entity_type": "project_master",
+                "entity_id": project_uid,
+                "base_revision": _revision(row),
+                "payload": {"project_id": project_uid, "source_window": "project_info"},
+                "client_mutation_id": uuid.uuid4().hex,
+            }
+        )
+        self._cached_rows = None
+        if self._row(project_uid) is not None:
+            raise ValueError(f"Cloud project delete was not authoritative: {project_uid}")
+
+    def _authoritative_project(self, project_uid: str) -> ProjectIdentity:
+        self._cached_rows = None
+        return _project_identity(self._require_row(project_uid))
 
     def _client(self):
         client = build_business_api_client_from_cloud(self._db, self._cloud)
@@ -155,17 +184,6 @@ class BusinessApiProjectRepositoryAdapter:
             raise ValueError(f"Unknown project_uid: {project_uid}")
         return row
 
-    def _store_row(self, updated: dict[str, Any]) -> None:
-        project_uid = str(updated.get("project_uid") or updated.get("project_id") or "").strip()
-        rows = self._rows()
-        self._cached_rows = [
-            dict(updated)
-            if str(row.get("project_uid") or row.get("project_id") or "").strip() == project_uid
-            else row
-            for row in rows
-        ]
-
-
 class BusinessApiVendorRepositoryAdapter:
     def __init__(self, db, cloud) -> None:
         self._db = db
@@ -200,17 +218,7 @@ class BusinessApiVendorRepositoryAdapter:
                 "client_mutation_id": uuid.uuid4().hex,
             }
         )
-        created = {
-            "vendor_uid": vendor_uid,
-            "vendor_id": vendor_uid,
-            "vendor_number": clean_number,
-            "vendor_name": clean_name,
-            "payee_name": clean_name,
-            "scope_of_work": "",
-            "revision": 1,
-        }
-        self._append_row(created)
-        return _vendor_identity(created)
+        return self._authoritative_vendor(vendor_uid)
 
     def rename_vendor(self, *, vendor_uid: str, vendor_name: str) -> VendorIdentity:
         row = self._require_row(vendor_uid)
@@ -229,12 +237,7 @@ class BusinessApiVendorRepositoryAdapter:
                 "client_mutation_id": uuid.uuid4().hex,
             }
         )
-        updated = dict(row)
-        updated["vendor_name"] = str(vendor_name or "").strip()
-        updated["payee_name"] = str(vendor_name or "").strip()
-        updated["revision"] = base_revision + 1
-        self._store_row(updated)
-        return _vendor_identity(updated)
+        return self._authoritative_vendor(vendor_uid)
 
     def set_vendor_number(self, *, vendor_uid: str, vendor_number: str) -> VendorIdentity:
         row = self._require_row(vendor_uid)
@@ -253,11 +256,7 @@ class BusinessApiVendorRepositoryAdapter:
                 "client_mutation_id": uuid.uuid4().hex,
             }
         )
-        updated = dict(row)
-        updated["vendor_number"] = str(vendor_number or "").strip()
-        updated["revision"] = base_revision + 1
-        self._store_row(updated)
-        return _vendor_identity(updated)
+        return self._authoritative_vendor(vendor_uid)
 
     def set_vendor_scope(self, *, vendor_uid: str, scope_of_work: str) -> VendorIdentity:
         row = self._require_row(vendor_uid)
@@ -276,11 +275,27 @@ class BusinessApiVendorRepositoryAdapter:
                 "client_mutation_id": uuid.uuid4().hex,
             }
         )
-        updated = dict(row)
-        updated["scope_of_work"] = str(scope_of_work or "").strip()
-        updated["revision"] = base_revision + 1
-        self._store_row(updated)
-        return _vendor_identity(updated)
+        return self._authoritative_vendor(vendor_uid)
+
+    def delete_vendor(self, *, vendor_uid: str) -> None:
+        row = self._require_row(vendor_uid)
+        self._client().commit_mutation(
+            {
+                "operation": "delete",
+                "entity_type": "vendor_master",
+                "entity_id": vendor_uid,
+                "base_revision": _revision(row),
+                "payload": {"vendor_id": vendor_uid, "source_window": "supplier"},
+                "client_mutation_id": uuid.uuid4().hex,
+            }
+        )
+        self._cached_rows = None
+        if self._row(vendor_uid) is not None:
+            raise ValueError(f"Cloud vendor delete was not authoritative: {vendor_uid}")
+
+    def _authoritative_vendor(self, vendor_uid: str) -> VendorIdentity:
+        self._cached_rows = None
+        return _vendor_identity(self._require_row(vendor_uid))
 
     def _client(self):
         client = build_business_api_client_from_cloud(self._db, self._cloud)
@@ -317,21 +332,6 @@ class BusinessApiVendorRepositoryAdapter:
         if row is None:
             raise ValueError(f"Unknown vendor_uid: {vendor_uid}")
         return row
-
-    def _store_row(self, updated: dict[str, Any]) -> None:
-        vendor_uid = str(updated.get("vendor_uid") or updated.get("vendor_id") or "").strip()
-        rows = self._rows()
-        self._cached_rows = [
-            dict(updated)
-            if str(row.get("vendor_uid") or row.get("vendor_id") or "").strip() == vendor_uid
-            else row
-            for row in rows
-        ]
-
-    def _append_row(self, created: dict[str, Any]) -> None:
-        rows = self._rows()
-        self._cached_rows = [dict(created), *rows]
-
 
 class BusinessApiProjectProfileMutationAdapter:
     def __init__(self, db, cloud) -> None:

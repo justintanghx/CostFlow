@@ -15,6 +15,13 @@ def _select(window, projects):
     window._v2_apply_filters(immediate=True)
 
 
+def _enter_recovery_mode(window) -> None:
+    from costflow.db import SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+    SettingsDAO(window._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
+
+
 def _seed_cost_summary_project(window, *, project_id: str = "project-uid"):
     from costflow.db import MasterDataMirrorDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
@@ -116,6 +123,7 @@ def test_supplier_master_rename_persists_and_blocks_duplicate(loaded_window):
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
+    _enter_recovery_mode(window)
     dao = MasterDataMirrorDAO(window._costflow_db)
     dao.upsert_vendor(LOCAL_ORG_ID, "V1", "Acme Co")
     dao.upsert_vendor(LOCAL_ORG_ID, "V2", "Zeta LLC")
@@ -145,6 +153,7 @@ def test_supplier_number_edit_only_updates_display_field(loaded_window, monkeypa
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
+    _enter_recovery_mode(window)
     dao = MasterDataMirrorDAO(window._costflow_db)
     dao.upsert_vendor(LOCAL_ORG_ID, "vendor-uid", "Acme Co", vendor_number="V1")
     window._costflow_vendors = VendorIndex(
@@ -171,6 +180,7 @@ def test_project_master_rename_and_subrow_persist(loaded_window):
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
+    _enter_recovery_mode(window)
     dao = MasterDataMirrorDAO(window._costflow_db)
     dao.upsert_project(LOCAL_ORG_ID, "S0500", "原始名", "")  # 顶层项目
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
@@ -193,6 +203,7 @@ def test_project_number_edit_only_updates_display_field(loaded_window, monkeypat
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
+    _enter_recovery_mode(window)
     db = window._costflow_db
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
@@ -240,6 +251,7 @@ def test_master_add_vendor_inline_blank_row_and_delete(loaded_window, monkeypatc
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
+    _enter_recovery_mode(window)
     dao = MasterDataMirrorDAO(window._costflow_db)
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
 
@@ -304,19 +316,25 @@ def test_master_add_buttons_visible_only_in_master_views(loaded_window):
     assert tb.btn_master_add_row.isVisibleTo(tb)
 
 
-def test_project_master_edit_uses_business_api_authority_when_flag_enabled(
+def test_project_toolbar_add_uses_authoritative_api_without_local_side_effects(
     loaded_window, monkeypatch
 ):
+    from PyQt6.QtWidgets import QInputDialog
+
     from costflow.db import MasterDataMirrorDAO, SettingsDAO
-    from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.services import business_api_read_models as read_models
+    from costflow.services import sync_engine
+    from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
     db = window._costflow_db
-    dao = MasterDataMirrorDAO(db)
-    dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
+    local_before = [dict(row) for row in MasterDataMirrorDAO(db).list_projects("local")]
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    answers = iter([("P-NEW", True), ("New Project", True)])
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *_a, **_k: next(answers)))
 
+    authoritative = []
     commits = []
 
     class _Client:
@@ -324,20 +342,86 @@ def test_project_master_edit_uses_business_api_authority_when_flag_enabled(
             return True
 
         def read_projects(self):
-            return {
-                "payload": [
-                    {
-                        "project_uid": "project-uid",
-                        "project_number": "S0500",
-                        "project_name": "Original Name",
-                        "explicit_parent_uid": "",
-                        "revision": 3,
-                    }
-                ]
-            }
+            return {"payload": [dict(row) for row in authoritative]}
 
         def commit_mutation(self, payload):
             commits.append(payload)
+            authoritative.append(
+                {
+                    "project_uid": payload["entity_id"],
+                    "project_number": payload["entity_id"],
+                    "project_name": payload["payload"]["new_value"],
+                    "explicit_parent_uid": "",
+                    "revision": 1,
+                }
+            )
+            return {"ok": True, "revision": 1}
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client(),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_enqueue_sync",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("sync queue used")),
+    )
+    monkeypatch.setattr(
+        sync_engine,
+        "SyncEngine",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("SyncEngine used")),
+    )
+    repaints = []
+    monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: repaints.append(True))
+
+    window._v2_on_toolbar_action("master.add_row", {})
+
+    assert [(row["project_uid"], row["project_name"]) for row in authoritative] == [
+        ("P-NEW", "New Project")
+    ]
+    assert commits[0]["entity_type"] == "project_master"
+    assert commits[0]["base_revision"] == 0
+    assert [dict(row) for row in MasterDataMirrorDAO(db).list_projects("local")] == local_before
+    assert repaints == [True]
+
+
+def test_project_master_edit_uses_business_api_authority_when_flag_enabled(
+    loaded_window, monkeypatch
+):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.db import MasterDataMirrorDAO, SettingsDAO
+    from costflow.master_data_sync import LOCAL_ORG_ID
+    from costflow.services import business_api_read_models as read_models
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    db = window._costflow_db
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+
+    commits = []
+    authoritative = {
+        "project_uid": "project-uid",
+        "project_number": "S0500",
+        "project_name": "Original Name",
+        "explicit_parent_uid": "",
+        "revision": 3,
+    }
+
+    class _Client:
+        def is_available(self) -> bool:
+            return True
+
+        def read_projects(self):
+            return {"payload": [dict(authoritative)]}
+
+        def commit_mutation(self, payload):
+            commits.append(payload)
+            authoritative["project_name"] = payload["payload"]["new_value"]
+            authoritative["revision"] = 4
             return {
                 "ok": True,
                 "revision": 4,
@@ -359,8 +443,18 @@ def test_project_master_edit_uses_business_api_authority_when_flag_enabled(
         "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
         lambda db, cloud: _Client(),
     )
-    after_calls = []
-    monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: after_calls.append(True))
+    refresh_hints = []
+    monkeypatch.setattr(
+        window,
+        "_v2_apply_master_edit_refresh_hint",
+        lambda hint, *, changed: refresh_hints.append((hint, changed)),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda *args, **_kwargs: warnings.append(str(args[2]))),
+    )
 
     window._v2_save_project_master_field(
         "project-info-project-uid",
@@ -387,7 +481,8 @@ def test_project_master_edit_uses_business_api_authority_when_flag_enabled(
             "client_mutation_id": commits[0]["client_mutation_id"],
         }
     ]
-    assert after_calls == [True]
+    assert warnings == []
+    assert refresh_hints == [("master_data_changed", True)]
 
 
 def test_project_master_edit_does_not_fallback_to_local_write_when_api_is_unavailable(
@@ -423,6 +518,90 @@ def test_project_master_edit_does_not_fallback_to_local_write_when_api_is_unavai
     assert [
         (r["project_id"], r["project_name"]) for r in rows if r["project_id"] == "project-uid"
     ] == [("project-uid", "Original Name")]
+
+
+def test_project_master_api_permission_stale_and_network_errors_are_visible(
+    loaded_window, monkeypatch
+):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.db import MasterDataMirrorDAO, SettingsDAO
+    from costflow.master_data_sync import LOCAL_ORG_ID
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services import repository_adapters, sync_engine
+
+    window = loaded_window
+    db = window._costflow_db
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    current_error = ["permission denied"]
+
+    class _Client:
+        def is_available(self) -> bool:
+            return True
+
+        def read_projects(self):
+            return {
+                "payload": [
+                    {
+                        "project_uid": "project-uid",
+                        "project_number": "S0500",
+                        "project_name": "Original Name",
+                        "explicit_parent_uid": "",
+                        "revision": 3,
+                    }
+                ]
+            }
+
+        def commit_mutation(self, _payload):
+            raise RuntimeError(current_error[0])
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client(),
+    )
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("legacy path used")
+
+    monkeypatch.setattr(repository_adapters, "SQLiteProjectRepositoryAdapter", explode)
+    monkeypatch.setattr(repository_adapters, "SQLiteBusinessMutationAdapter", explode)
+    monkeypatch.setattr(sync_engine, "SyncEngine", explode)
+    warnings = []
+    refreshes = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda *args, **_kwargs: warnings.append(str(args[2]))),
+    )
+    monkeypatch.setattr(window, "_v2_refresh_grid", lambda: refreshes.append(True))
+
+    for error in ("permission denied", "stale revision", "network unavailable"):
+        current_error[0] = error
+        window._v2_save_project_master_field(
+            "project-info-project-uid",
+            "project_info_project_name",
+            "Original Name",
+            "Rejected Name",
+        )
+
+    assert len(warnings) == 3
+    assert all("diagnostic " in warning for warning in warnings)
+    assert [
+        error
+        for error in ("permission denied", "stale revision", "network unavailable")
+        if any(error in warning for warning in warnings)
+    ] == [
+        "permission denied",
+        "stale revision",
+        "network unavailable",
+    ]
+    assert refreshes == [True, True, True]
+    row = next(
+        item for item in dao.list_projects(LOCAL_ORG_ID) if item["project_id"] == "project-uid"
+    )
+    assert row["project_name"] == "Original Name"
 
 
 def test_project_info_profile_edit_uses_business_api_authority_when_flag_enabled(
@@ -3217,26 +3396,25 @@ def test_vendor_master_edit_uses_business_api_authority_when_flag_enabled(
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
 
     commits = []
+    authoritative = {
+        "vendor_uid": "vendor-uid",
+        "vendor_number": "V1",
+        "vendor_name": "Acme Co",
+        "scope_of_work": "",
+        "revision": 5,
+    }
 
     class _Client:
         def is_available(self) -> bool:
             return True
 
         def read_vendors(self):
-            return {
-                "payload": [
-                    {
-                        "vendor_uid": "vendor-uid",
-                        "vendor_number": "V1",
-                        "vendor_name": "Acme Co",
-                        "scope_of_work": "",
-                        "revision": 5,
-                    }
-                ]
-            }
+            return {"payload": [dict(authoritative)]}
 
         def commit_mutation(self, payload):
             commits.append(payload)
+            authoritative["vendor_name"] = payload["payload"]["new_value"]
+            authoritative["revision"] = 6
             return {
                 "ok": True,
                 "revision": 6,
@@ -3261,7 +3439,7 @@ def test_vendor_master_edit_uses_business_api_authority_when_flag_enabled(
     after_calls = []
     monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: after_calls.append(True))
 
-    window._v2_save_vendor_master_field(
+    window._v2_on_cell_edited(
         "supplier-vendor-uid",
         "supplier_name",
         "Acme Co",
@@ -3292,6 +3470,8 @@ def test_vendor_master_edit_uses_business_api_authority_when_flag_enabled(
 def test_vendor_master_blank_create_uses_business_api_authority_when_flag_enabled(
     loaded_window, monkeypatch
 ):
+    from PyQt6.QtWidgets import QMessageBox
+
     from costflow.db import MasterDataMirrorDAO, SettingsDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.project_map import VendorIndex
@@ -3306,16 +3486,26 @@ def test_vendor_master_blank_create_uses_business_api_authority_when_flag_enable
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
 
     commits = []
+    authoritative = []
 
     class _Client:
         def is_available(self) -> bool:
             return True
 
         def read_vendors(self):
-            return {"payload": []}
+            return {"payload": [dict(row) for row in authoritative]}
 
         def commit_mutation(self, payload):
             commits.append(payload)
+            authoritative.append(
+                {
+                    "vendor_uid": payload["entity_id"],
+                    "vendor_number": payload["payload"]["vendor_number"],
+                    "vendor_name": "",
+                    "scope_of_work": "",
+                    "revision": 1,
+                }
+            )
             return {
                 "ok": True,
                 "revision": 1,
@@ -3337,8 +3527,18 @@ def test_vendor_master_blank_create_uses_business_api_authority_when_flag_enable
         "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
         lambda db, cloud: _Client(),
     )
-    after_calls = []
-    monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: after_calls.append(True))
+    refresh_hints = []
+    monkeypatch.setattr(
+        window,
+        "_v2_apply_master_edit_refresh_hint",
+        lambda hint, *, changed: refresh_hints.append((hint, changed)),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda *args, **_kwargs: warnings.append(str(args[2]))),
+    )
 
     window._v2_save_vendor_master_field("supplier-", "vendor_id", "", "VX")
 
@@ -3354,12 +3554,162 @@ def test_vendor_master_blank_create_uses_business_api_authority_when_flag_enable
         "vendor_number": "VX",
         "source_window": "supplier",
     }
-    assert after_calls == [True]
+    assert warnings == []
+    assert refresh_hints == [("master_data_changed", True)]
+
+
+def test_project_toolbar_delete_confirms_then_uses_authoritative_api(loaded_window, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.db import MasterDataMirrorDAO, SettingsDAO
+    from costflow.master_data_sync import LOCAL_ORG_ID
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services import sync_engine
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    db = window._costflow_db
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Alpha", "", project_number="P-001")
+    _enter_recovery_mode(window)
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    model = window._v2_dyn_grid.grid_model()
+    target = next(
+        i for i, row in enumerate(model.rows()) if row.row_id == "project-info-project-uid"
+    )
+    window._v2_dyn_grid.selectRow(target)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+
+    authoritative = [
+        {
+            "project_uid": "project-uid",
+            "project_number": "P-001",
+            "project_name": "Alpha",
+            "explicit_parent_uid": "",
+            "revision": 4,
+        }
+    ]
+    commits = []
+
+    class _Client:
+        def is_available(self) -> bool:
+            return True
+
+        def read_projects(self):
+            return {"payload": [dict(row) for row in authoritative]}
+
+        def commit_mutation(self, payload):
+            commits.append(payload)
+            authoritative.clear()
+            return {"ok": True, "revision": 5}
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client(),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(lambda *_a, **_k: QMessageBox.StandardButton.Yes),
+    )
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("legacy path used")
+
+    monkeypatch.setattr(MasterDataMirrorDAO, "soft_delete_project", explode)
+    monkeypatch.setattr(sync_engine, "SyncEngine", explode)
+    repaints = []
+    monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: repaints.append(True))
+
+    window._v2_on_toolbar_action("master.del_row", {})
+
+    assert authoritative == []
+    assert commits[0]["operation"] == "delete"
+    assert commits[0]["entity_type"] == "project_master"
+    assert commits[0]["base_revision"] == 4
+    assert any(row["project_id"] == "project-uid" for row in dao.list_projects(LOCAL_ORG_ID))
+    assert repaints == [True]
+
+
+def test_vendor_toolbar_delete_confirms_then_uses_authoritative_api(loaded_window, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.db import MasterDataMirrorDAO, SettingsDAO
+    from costflow.master_data_sync import LOCAL_ORG_ID
+    from costflow.project_map import Vendor, VendorIndex
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services import sync_engine
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    db = window._costflow_db
+    dao = MasterDataMirrorDAO(db)
+    dao.upsert_vendor(LOCAL_ORG_ID, "vendor-uid", "Acme", vendor_number="V-001")
+    window._costflow_vendors = VendorIndex(
+        [Vendor(vendor_id="vendor-uid", name="Acme", vendor_number="V-001")]
+    )
+    window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
+    model = window._v2_dyn_grid.grid_model()
+    target = next(i for i, row in enumerate(model.rows()) if row.row_id == "supplier-vendor-uid")
+    window._v2_dyn_grid.selectRow(target)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+
+    authoritative = [
+        {
+            "vendor_uid": "vendor-uid",
+            "vendor_number": "V-001",
+            "vendor_name": "Acme",
+            "scope_of_work": "",
+            "revision": 7,
+        }
+    ]
+    commits = []
+
+    class _Client:
+        def is_available(self) -> bool:
+            return True
+
+        def read_vendors(self):
+            return {"payload": [dict(row) for row in authoritative]}
+
+        def commit_mutation(self, payload):
+            commits.append(payload)
+            authoritative.clear()
+            return {"ok": True, "revision": 8}
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client(),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(lambda *_a, **_k: QMessageBox.StandardButton.Yes),
+    )
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("legacy path used")
+
+    monkeypatch.setattr(MasterDataMirrorDAO, "soft_delete_vendor", explode)
+    monkeypatch.setattr(sync_engine, "SyncEngine", explode)
+    repaints = []
+    monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: repaints.append(True))
+
+    window._v2_on_toolbar_action("master.del_row", {})
+
+    assert authoritative == []
+    assert commits[0]["operation"] == "delete"
+    assert commits[0]["entity_type"] == "vendor_master"
+    assert commits[0]["base_revision"] == 7
+    assert any(row["vendor_id"] == "vendor-uid" for row in dao.list_vendors(LOCAL_ORG_ID))
+    assert repaints == [True]
 
 
 def test_vendor_master_edit_does_not_fallback_to_local_write_when_api_is_unavailable(
     loaded_window, monkeypatch
 ):
+    from PyQt6.QtWidgets import QMessageBox
+
     from costflow.db import MasterDataMirrorDAO, SettingsDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.project_map import Vendor, VendorIndex
@@ -3384,6 +3734,12 @@ def test_vendor_master_edit_does_not_fallback_to_local_write_when_api_is_unavail
         "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
         lambda db, cloud: _OfflineClient(),
     )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda *args, **_kwargs: warnings.append(str(args[2]))),
+    )
 
     window._v2_save_vendor_master_field(
         "supplier-vendor-uid",
@@ -3396,3 +3752,6 @@ def test_vendor_master_edit_does_not_fallback_to_local_write_when_api_is_unavail
     assert [(r["vendor_id"], r["vendor_name"]) for r in rows if r["vendor_id"] == "vendor-uid"] == [
         ("vendor-uid", "Acme Co")
     ]
+    assert len(warnings) == 1
+    assert "diagnostic " in warnings[0]
+    assert "unavailable" in warnings[0]
