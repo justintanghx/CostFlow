@@ -30,8 +30,12 @@ from costflow.services.project_views import (
     ProjectInfoPresenter,
 )
 
-from .business_api_client import BusinessApiError, build_business_api_client_from_cloud
-from .business_api_read_cache import BusinessApiReadCache, ReadCacheKey
+from .business_api_client import (
+    BusinessApiError,
+    ConditionalReadResult,
+    build_business_api_client_from_cloud,
+)
+from .business_api_read_cache import BusinessApiReadCache, ReadCacheEntry, ReadCacheKey
 
 if TYPE_CHECKING:
     from .cloud import CloudClient
@@ -89,6 +93,19 @@ class SourceTransactionsReadResult:
     snapshot_version: str = ""
 
 
+@dataclass(frozen=True)
+class FlowProjectionReadResult:
+    detail_rows: tuple[dict[str, Any], ...]
+    rollup_rows: tuple[dict[str, Any], ...]
+    source: str
+    output_revision: int = 0
+    generated_at: str = ""
+    canonical_hashes: tuple[str, ...] = ()
+    etag: str = ""
+    stale: bool = False
+    diagnostic: str = ""
+
+
 def read_model_cache_for_desktop(db) -> BusinessApiReadCache:
     """Return the isolated encrypted cache backing desktop read models."""
     return _read_cache_for(db)
@@ -117,6 +134,21 @@ def source_transactions_result_from_envelope(
     envelope: dict[str, Any], *, source: str
 ) -> SourceTransactionsReadResult | None:
     return _source_transactions_from_envelope(envelope, source=source)
+
+
+def flow_projection_cache_key_for_desktop(
+    cloud: CloudClient | None,
+    *,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 200,
+) -> ReadCacheKey:
+    """Return one cache key for a complete scoped projection, never a partial page."""
+    return _read_cache_key(
+        "flow_projection",
+        scope=_flow_projection_scope(project_ids=project_ids, page_size=page_size),
+        account_id=_cloud_account_id(cloud),
+        org_id="local",
+    )
 
 
 def business_api_read_models_enabled(db) -> bool:
@@ -595,6 +627,286 @@ def load_source_transactions_for_desktop(
     return SourceTransactionsReadResult(
         records=[],
         source=API_UNAVAILABLE_SOURCE,
+    )
+
+
+def load_flow_projection_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 200,
+    cache: BusinessApiReadCache | None = None,
+) -> FlowProjectionReadResult:
+    """Load the cloud flow projection without any local-flow compute fallback."""
+    clean_project_ids = _clean_project_ids(project_ids)
+    clean_page_size = max(1, min(int(page_size or 200), 500))
+    cache = cache or _read_cache_for(db)
+    key = flow_projection_cache_key_for_desktop(
+        cloud,
+        project_ids=clean_project_ids,
+        page_size=clean_page_size,
+    )
+    cached = _safe_cache_entry(cache, key)
+    if not business_api_read_models_enabled(db):
+        return _unavailable_flow_projection("business api read models are disabled")
+
+    diagnostic = ""
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if not client.is_available():
+            raise BusinessApiError("business api is unavailable")
+        response = fetch_flow_projection_for_cache(
+            client,
+            project_ids=clean_project_ids,
+            page_size=clean_page_size,
+            etag=cached.etag if cached is not None else "",
+        )
+        if response.not_modified:
+            if cached is None:
+                raise BusinessApiError("flow projection returned 304 without a complete cache")
+            validated = cache.mark_validated(key)
+            if validated is None:
+                raise BusinessApiError("flow projection cache disappeared during validation")
+            return flow_projection_result_from_entry(validated, source="api_cache")
+        if response.envelope is None:
+            raise BusinessApiError("flow projection response payload is missing")
+        written = cache.put(
+            key,
+            response.envelope,
+            etag=response.etag,
+            revision=str((response.envelope.get("payload") or {}).get("output_revision") or ""),
+            canonical_hash=str(
+                (response.envelope.get("payload") or {}).get("aggregate_hash") or ""
+            ),
+        )
+        return flow_projection_result_from_entry(written, source="api_live")
+    except Exception as exc:  # noqa: BLE001 - fail closed to complete encrypted cache only
+        diagnostic = str(exc) or type(exc).__name__
+
+    cached = _safe_cache_entry(cache, key)
+    if cached is not None:
+        source = "api_cache" if cached.fresh else "api_cache_stale"
+        return flow_projection_result_from_entry(
+            cached,
+            source=source,
+            diagnostic=diagnostic,
+        )
+    return _unavailable_flow_projection(diagnostic or "business api is unavailable")
+
+
+def fetch_flow_projection_for_cache(
+    client,
+    *,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 200,
+    etag: str = "",
+) -> ConditionalReadResult:
+    """Fetch and validate every keyset page before returning a cacheable envelope."""
+    clean_project_ids = _clean_project_ids(project_ids)
+    clean_page_size = max(1, min(int(page_size or 200), 500))
+    first = client.read_flow_projection_page(
+        project_ids=clean_project_ids,
+        limit=clean_page_size,
+        etag=etag,
+    )
+    if first.not_modified:
+        return first
+    if first.envelope is None:
+        raise BusinessApiError("flow projection first page is missing")
+    pages = [first.envelope]
+    cursor = _flow_projection_next_cursor(first.envelope)
+    seen_cursors: set[str] = set()
+    while _flow_projection_has_more(pages[-1]):
+        if not cursor or cursor in seen_cursors:
+            raise BusinessApiError("flow projection cursor did not advance")
+        seen_cursors.add(cursor)
+        response = client.read_flow_projection_page(
+            project_ids=clean_project_ids,
+            limit=clean_page_size,
+            cursor=cursor,
+        )
+        if response.not_modified or response.envelope is None:
+            raise BusinessApiError("flow projection continuation page is missing")
+        pages.append(response.envelope)
+        cursor = _flow_projection_next_cursor(response.envelope)
+    combined = combine_flow_projection_pages(
+        pages,
+        project_ids=clean_project_ids,
+        page_size=clean_page_size,
+    )
+    return ConditionalReadResult(combined, first.status, first.etag, False)
+
+
+def combine_flow_projection_pages(
+    envelopes: list[dict[str, Any]],
+    *,
+    project_ids: tuple[str, ...] = (),
+    page_size: int = 200,
+) -> dict[str, Any]:
+    """Validate pages and build the sole complete aggregate cache envelope."""
+    if not envelopes:
+        raise BusinessApiError("flow projection contains no pages")
+    clean_project_ids = _clean_project_ids(project_ids)
+    output_revision = 0
+    generated_at = ""
+    effective_project_ids: tuple[str, ...] | None = None
+    details: list[dict[str, Any]] = []
+    rollups: list[dict[str, Any]] = []
+    canonical_hashes: list[str] = []
+    for index, envelope in enumerate(envelopes):
+        if str(envelope.get("read_model") or "") != "flow_projection":
+            raise BusinessApiError("unexpected flow projection read model")
+        payload = envelope.get("payload")
+        if not isinstance(payload, dict) or payload.get("schema_version") != "flow_projection.v1":
+            raise BusinessApiError("unsupported flow projection schema")
+        revision = int(payload.get("output_revision") or 0)
+        if revision <= 0:
+            raise BusinessApiError("flow projection output revision is missing")
+        if output_revision and revision != output_revision:
+            raise BusinessApiError("flow projection output revision changed during pagination")
+        output_revision = revision
+        page_projects = _clean_project_ids(tuple(payload.get("project_ids") or ()))
+        if effective_project_ids is not None and page_projects != effective_project_ids:
+            raise BusinessApiError("flow projection project scope changed during pagination")
+        effective_project_ids = page_projects
+        generated_at = generated_at or str(payload.get("generated_at") or "")
+        if str(payload.get("generated_at") or "") != generated_at:
+            raise BusinessApiError("flow projection timestamp changed during pagination")
+        page_details = payload.get("details")
+        page_rollups = payload.get("rollups")
+        if not isinstance(page_details, list) or not isinstance(page_rollups, list):
+            raise BusinessApiError("flow projection rows are malformed")
+        details.extend(dict(row) for row in page_details if isinstance(row, dict))
+        if index == 0:
+            rollups = [dict(row) for row in page_rollups if isinstance(row, dict)]
+        elif [dict(row) for row in page_rollups if isinstance(row, dict)] != rollups:
+            raise BusinessApiError("flow projection rollups changed during pagination")
+        canonical_hash = str(payload.get("canonical_hash") or "")
+        if not canonical_hash:
+            raise BusinessApiError("flow projection canonical hash is missing")
+        canonical_hashes.append(canonical_hash)
+    first = envelopes[0]
+    return {
+        "read_model": "flow_projection",
+        "snapshot_version": str(first.get("snapshot_version") or ""),
+        "generated_at": generated_at,
+        "scope": _flow_projection_scope(
+            project_ids=clean_project_ids,
+            page_size=page_size,
+        ),
+        "payload": {
+            "schema_version": "flow_projection.v1",
+            "output_revision": output_revision,
+            "generated_at": generated_at,
+            "project_ids": list(effective_project_ids or ()),
+            "details": details,
+            "rollups": rollups,
+            "has_more": False,
+            "next_cursor": "",
+            "page_canonical_hashes": canonical_hashes,
+        },
+    }
+
+
+def flow_projection_result_from_entry(
+    entry: ReadCacheEntry,
+    *,
+    source: str,
+    diagnostic: str = "",
+) -> FlowProjectionReadResult:
+    payload = entry.envelope.get("payload")
+    if not isinstance(payload, dict):
+        return _unavailable_flow_projection("cached flow projection payload is malformed")
+    details = tuple(
+        _flow_detail_display_row(row)
+        for row in payload.get("details") or ()
+        if isinstance(row, dict)
+    )
+    rollups = tuple(
+        _flow_rollup_display_row(row)
+        for row in payload.get("rollups") or ()
+        if isinstance(row, dict)
+    )
+    return FlowProjectionReadResult(
+        detail_rows=details,
+        rollup_rows=rollups,
+        source=source,
+        output_revision=int(payload.get("output_revision") or 0),
+        generated_at=str(payload.get("generated_at") or ""),
+        canonical_hashes=tuple(
+            str(value) for value in payload.get("page_canonical_hashes") or () if value
+        ),
+        etag=entry.etag,
+        stale=not entry.fresh,
+        diagnostic=str(diagnostic or ""),
+    )
+
+
+def _flow_detail_display_row(row: dict[str, Any]) -> dict[str, Any]:
+    project_id = str(row.get("recognized_project_id") or "")
+    cost_code = str(row.get("recognized_cost_code") or "")
+    amount = row.get("split_amount")
+    return {
+        **row,
+        "row_key": str(row.get("record_key") or ""),
+        "project_id": project_id,
+        "cost_code": cost_code,
+        "amount": amount,
+    }
+
+
+def _flow_rollup_display_row(row: dict[str, Any]) -> dict[str, Any]:
+    project_id = str(row.get("recognized_project_id") or "")
+    amount = row.get("split_amount")
+    return {
+        **row,
+        "row_key": project_id,
+        "project_id": project_id,
+        "amount": amount,
+    }
+
+
+def _flow_projection_scope(*, project_ids: tuple[str, ...], page_size: int) -> dict[str, Any]:
+    return {
+        "project_ids": _clean_project_ids(project_ids),
+        "page_size": max(1, min(int(page_size or 200), 500)),
+    }
+
+
+def _clean_project_ids(project_ids: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(
+        sorted({str(value or "").strip() for value in project_ids if str(value or "").strip()})
+    )
+
+
+def _flow_projection_payload(envelope: dict[str, Any]) -> dict[str, Any]:
+    payload = envelope.get("payload")
+    return payload if isinstance(payload, dict) else {}
+
+
+def _flow_projection_has_more(envelope: dict[str, Any]) -> bool:
+    return bool(_flow_projection_payload(envelope).get("has_more"))
+
+
+def _flow_projection_next_cursor(envelope: dict[str, Any]) -> str:
+    return str(_flow_projection_payload(envelope).get("next_cursor") or "")
+
+
+def _safe_cache_entry(cache: BusinessApiReadCache, key: ReadCacheKey) -> ReadCacheEntry | None:
+    try:
+        return cache.get(key)
+    except Exception:
+        return None
+
+
+def _unavailable_flow_projection(diagnostic: str) -> FlowProjectionReadResult:
+    return FlowProjectionReadResult(
+        detail_rows=(),
+        rollup_rows=(),
+        source=API_UNAVAILABLE_SOURCE,
+        stale=False,
+        diagnostic=str(diagnostic or "business api is unavailable"),
     )
 
 
