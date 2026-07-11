@@ -6,6 +6,8 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from costflow.schema import split_multi_token
+
 from .models import MutationDryRunRequest, UserContext
 from .repository import MutationRejected
 
@@ -108,7 +110,73 @@ async def read_authoritative_mutation(cur, body: MutationDryRunRequest) -> dict[
         )
         authoritative["budget_tab"] = dict(await cur.fetchone() or {})
         return authoritative
+    if body.entity_type == "project_mapping":
+        token = _canonical_mapping_token(body)
+        await cur.execute(
+            "select * from cloud_project_mapping where org_id=%s and source_project_token=%s",
+            (ORG_ID, token),
+        )
+        mapping = dict(await cur.fetchone() or {})
+        await cur.execute(
+            "select source_key,record_key,desc_project,desc_project_addr,sw_project_addr,raw_json from source_transactions order by source_key,record_key"
+        )
+        affected = [
+            {"source_key": _stringify(row.get("source_key")), "record_key": _stringify(row.get("record_key"))}
+            for row in (dict(item) for item in await cur.fetchall())
+            if token in _source_project_tokens(row)
+        ]
+        return {"mapping": mapping, "affected_sources": affected}
     return {}
+
+
+async def apply_project_mapping_mutation(
+    cur: Any, body: MutationDryRunRequest, user: UserContext
+) -> None:
+    """Persist one mapping decision; the queued flow job performs re-recognition."""
+    token = _canonical_mapping_token(body)
+    await cur.execute(
+        "select * from cloud_project_mapping where org_id=%s and source_project_token=%s for update",
+        (ORG_ID, token),
+    )
+    existing = dict(await cur.fetchone() or {})
+    operation = str(body.operation or "").strip()
+    if operation == "bind":
+        project_id = str(body.payload.get("project_id") or "").strip()
+        await _require_project(cur, project_id, user)
+        await cur.execute(
+            """insert into cloud_project_mapping(org_id,source_project_token,project_id,mapping_state,
+            mapping_method,confidence,flow_count,split_amount_total,created_at,updated_at,revision,is_deleted,deleted_at)
+            values(%s,%s,%s,'manual_override','manual',1,0,0,now(),now(),1,0,null)
+            on conflict(org_id,source_project_token) do update set project_id=excluded.project_id,
+            mapping_state=excluded.mapping_state,mapping_method=excluded.mapping_method,
+            confidence=excluded.confidence,updated_at=now(),revision=cloud_project_mapping.revision+1,
+            is_deleted=0,deleted_at=null""",
+            (ORG_ID, token, project_id),
+        )
+        return
+    existing_project_id = str(existing.get("project_id") or "").strip()
+    if user.role not in {"super_admin", "admin"}:
+        if not existing_project_id or existing_project_id not in set(user.project_ids):
+            raise MutationRejected(403, "project_access_denied", "user cannot edit this mapping")
+    if not existing:
+        raise MutationRejected(404, "entity_not_found", "project mapping no longer exists")
+    if operation == "unbind":
+        await cur.execute(
+            """update cloud_project_mapping set project_id='',mapping_state='unmatched',
+            mapping_method='manual',confidence=0,updated_at=now(),revision=revision+1,
+            is_deleted=0,deleted_at=null where org_id=%s and source_project_token=%s""",
+            (ORG_ID, token),
+        )
+        return
+    if operation == "restore_automatic":
+        await cur.execute(
+            """update cloud_project_mapping set mapping_state='suggested',mapping_method='automatic',
+            is_deleted=1,deleted_at=now(),updated_at=now(),revision=revision+1
+            where org_id=%s and source_project_token=%s""",
+            (ORG_ID, token),
+        )
+        return
+    raise MutationRejected(400, "unsupported_operation", "unsupported project mapping operation")
 
 
 async def apply_project_profile_mutation(
@@ -761,6 +829,9 @@ def _custom_column_metadata(
 
 
 MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
+    ("bind", "project_mapping"): apply_project_mapping_mutation,
+    ("unbind", "project_mapping"): apply_project_mapping_mutation,
+    ("restore_automatic", "project_mapping"): apply_project_mapping_mutation,
     ("upsert", "project_profile"): apply_project_profile_mutation,
     ("upsert", "project_master"): apply_project_master_mutation,
     ("upsert", "vendor_master"): apply_vendor_master_mutation,
@@ -774,6 +845,40 @@ MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
     ("soft_delete", "project_budget_version"): apply_budget_mutation,
     ("restore", "project_budget_version"): apply_budget_mutation,
 }
+
+
+def _canonical_mapping_token(body: MutationDryRunRequest) -> str:
+    token = str(body.entity_id or "").strip()
+    if not token or ":" in token:
+        raise MutationRejected(400, "invalid_entity_id", "entity_id must be one project token")
+    if "source_project_token" in body.payload and str(
+        body.payload.get("source_project_token") or ""
+    ).strip() != token:
+        raise MutationRejected(400, "entity_id_mismatch", "payload token does not match entity_id")
+    return token
+
+
+def _source_project_tokens(source: dict[str, Any]) -> set[str]:
+    raw = source.get("raw_json")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or "{}")
+        except json.JSONDecodeError:
+            raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    values = [
+        source.get("desc_project"),
+        source.get("desc_project_addr"),
+        source.get("sw_project_addr"),
+        raw.get("source_project_token"),
+        raw.get("source_project_text"),
+    ]
+    return {
+        str(token or "").strip()
+        for value in values
+        for token in split_multi_token(str(value or ""))
+        if str(token or "").strip()
+    }
 
 
 async def _reject_duplicate_master_value(

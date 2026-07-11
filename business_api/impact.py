@@ -11,6 +11,30 @@ from .models import ImpactManifest, ImpactRule
 
 DEFAULT_RULES: tuple[ImpactRule, ...] = (
     ImpactRule(
+        operation="bind",
+        entity_type="project_mapping",
+        direct_tables=["project_mapping"],
+        read_models=["project_resolution", "flow_projection", "analysis_views"],
+        compute_jobs=["rebuild_project_resolution", "recalculate_project_rollups"],
+        cache_scopes=["project", "source"],
+    ),
+    ImpactRule(
+        operation="unbind",
+        entity_type="project_mapping",
+        direct_tables=["project_mapping"],
+        read_models=["project_resolution", "flow_projection", "analysis_views"],
+        compute_jobs=["rebuild_project_resolution", "recalculate_project_rollups"],
+        cache_scopes=["project", "source"],
+    ),
+    ImpactRule(
+        operation="restore_automatic",
+        entity_type="project_mapping",
+        direct_tables=["project_mapping"],
+        read_models=["project_resolution", "flow_projection", "analysis_views"],
+        compute_jobs=["rebuild_project_resolution", "recalculate_project_rollups"],
+        cache_scopes=["project", "source"],
+    ),
+    ImpactRule(
         operation="upsert",
         entity_type="project_master",
         direct_tables=["project_master"],

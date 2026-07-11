@@ -87,6 +87,8 @@ def mutation_action(operation: str, entity_type: str) -> str:
         return ACTION_EDIT_MAPPING
     if clean_entity == "vendor_master":
         return ACTION_EDIT_MAPPING
+    if clean_entity == "project_mapping":
+        return ACTION_EDIT_MAPPING
     if clean_entity == "off_process_cost":
         return ACTION_IMPORT_OFF_PROCESS_COST
     return ACTION_EDIT_BUSINESS

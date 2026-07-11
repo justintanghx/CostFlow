@@ -8,7 +8,7 @@ from typing import Any
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex, classify_level
 from costflow.project_map import ID_CHILD_PATTERN, Project, ProjectIndex
-from costflow.schema import Record, record_id_for_key
+from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.split_engine import SplitEngine, SplitRow
 
 ORG_ID = "local"
@@ -55,6 +55,7 @@ async def rebuild_flow_leaf_projection(
     if not sources:
         return 0
     manual_by_key, manual_by_record_id = await _manual_rows(cur, sources=sources)
+    mappings = await _project_mappings(cur)
     project_index = await _project_index(cur)
     cost_code_index = await _cost_code_index(cur)
     engine = SplitEngine(project_index, cost_code_index)
@@ -74,6 +75,7 @@ async def rebuild_flow_leaf_projection(
                 source,
                 engine.auto_split(record),
                 output_revision=output_revision,
+                mapping=_matching_mapping(source, mappings),
             )
         for row in projection_rows:
             await _insert_leaf_row(cur, row)
@@ -131,6 +133,23 @@ async def _project_index(cur: Any) -> ProjectIndex:
     )
     projects = [_project_from_row(dict(row)) for row in await cur.fetchall()]
     return ProjectIndex(projects)
+
+
+async def _project_mappings(cur: Any) -> dict[str, dict[str, Any]]:
+    await cur.execute(
+        """select mapping.source_project_token,mapping.project_id,mapping.mapping_state,
+          master.project_name
+        from cloud_project_mapping mapping
+        left join cloud_project_master master on master.org_id=mapping.org_id
+          and master.project_id=mapping.project_id and coalesce(master.is_deleted,0)=0
+        where mapping.org_id=%s and coalesce(mapping.is_deleted,0)=0""",
+        (ORG_ID,),
+    )
+    return {
+        _text(row.get("source_project_token")): dict(row)
+        for item in await cur.fetchall()
+        if (row := dict(item)) and _text(row.get("source_project_token"))
+    }
 
 
 async def _cost_code_index(cur: Any) -> CostCodeIndex:
@@ -203,6 +222,7 @@ def _automatic_projection_rows(
     split_rows: list[SplitRow],
     *,
     output_revision: int,
+    mapping: dict[str, Any] | None,
 ) -> list[FlowLeafProjectionRow]:
     parent_ids = {row.parent_row_id for row in split_rows if row.parent_row_id}
     return [
@@ -218,9 +238,9 @@ def _automatic_projection_rows(
             is_leaf=row.row_id not in parent_ids,
             project_name=row.project_name,
             cost_code=row.cost_code,
-            recognized_project_id=row.recognized_project_id,
-            recognized_project_state=row.recognized_project_state,
-            recognized_project_name=row.recognized_project_name,
+            recognized_project_id=_text(mapping.get("project_id")) if mapping else row.recognized_project_id,
+            recognized_project_state=_text(mapping.get("mapping_state")) if mapping else row.recognized_project_state,
+            recognized_project_name=_text(mapping.get("project_name")) if mapping else row.recognized_project_name,
             recognized_cost_code=row.recognized_cost_code,
             recognized_cost_code_state=row.recognized_cost_code_state,
             recognized_cost_code_desc=row.recognized_cost_code_desc,
@@ -231,6 +251,25 @@ def _automatic_projection_rows(
         )
         for row in split_rows
     ]
+
+
+def _matching_mapping(
+    source: dict[str, Any], mappings: dict[str, dict[str, Any]]
+) -> dict[str, Any] | None:
+    raw = _json_dict(source.get("raw_json"))
+    values = [
+        source.get("desc_project"),
+        source.get("desc_project_addr"),
+        source.get("sw_project_addr"),
+        raw.get("source_project_token"),
+        raw.get("source_project_text"),
+    ]
+    for value in values:
+        for token in split_multi_token(str(value or "")):
+            mapping = mappings.get(_text(token))
+            if mapping is not None:
+                return mapping
+    return None
 
 
 def _manual_projection_rows(

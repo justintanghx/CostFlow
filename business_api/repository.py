@@ -469,6 +469,10 @@ def _job_project_ids(body: MutationDryRunRequest) -> tuple[str, ...]:
         entity_id = str(body.entity_id or "").strip()
         if ":" in entity_id:
             values.append(entity_id.split(":", 1)[0].strip())
+    elif entity_type == "project_mapping":
+        value = str(payload.get("project_id") or "").strip()
+        if value:
+            values.append(value)
 
     clean: list[str] = []
     seen: set[str] = set()
