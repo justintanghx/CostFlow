@@ -12,20 +12,16 @@ inside the methods.
 
 from __future__ import annotations
 
-import os
-from datetime import datetime
+import uuid
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
-    QApplication,
     QDialog,
-    QFileDialog,
     QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMenu,
@@ -586,7 +582,8 @@ class AnalysisMixin:
         self._v2_open_scoped_profile_picker("project_type")
 
     def _v2_open_scoped_profile_picker(self, field_key: str) -> None:
-        from costflow.services.i18n import label as _label, t
+        from costflow.services.i18n import label as _label
+        from costflow.services.i18n import t
 
         scope_key = {
             "cost_owner": "nav.cost_owner",
@@ -1926,6 +1923,8 @@ class AnalysisMixin:
         if kind == "off_process":
             self._v2_scroll_to_add_row()  # 末尾空白行直接录入, 不弹窗
             return
+        if kind == "project" and self._v2_business_api_add_project():
+            return
         if kind == "vendor":
             self._v2_scroll_to_add_row()  # 条8: 末尾空白行直接编辑, 不弹窗
             return
@@ -2030,6 +2029,8 @@ class AnalysisMixin:
             != QMessageBox.StandardButton.Yes
         ):
             return
+        if self._v2_business_api_delete_master_rows(kind, ids):
+            return
         labels = {}
         proj_names = {}
         for r in selected:
@@ -2067,6 +2068,74 @@ class AnalysisMixin:
             QMessageBox.warning(self, "删除选中行", f"删除失败：\n{e}")
             return
         self._v2_after_master_data_changed()
+
+    def _v2_business_api_add_project(self) -> bool:
+        """Use the typed API for the project-add QAction in cloud-authoritative mode."""
+        try:
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiProjectRepositoryAdapter,
+            )
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            if not business_api_read_models_enabled(self._costflow_db):
+                return False
+            project_id, accepted = QInputDialog.getText(self, "Add project", "Project ID:")
+            if not accepted:
+                return True
+            project_name, accepted = QInputDialog.getText(self, "Add project", "Project name:")
+            if not accepted:
+                return True
+            BusinessApiProjectRepositoryAdapter(
+                self._costflow_db, getattr(self, "_costflow_cloud", None)
+            ).create_project(project_uid=project_id, project_name=project_name)
+            self._v2_after_master_data_changed()
+            return True
+        except Exception as exc:
+            diagnostic_id = uuid.uuid4().hex
+            QMessageBox.warning(
+                self,
+                "Add project",
+                f"Cloud project creation failed (diagnostic {diagnostic_id}):\n{exc}",
+            )
+            self._v2_refresh_grid()
+            return True
+
+    def _v2_business_api_delete_master_rows(self, kind: str, ids: list[str]) -> bool:
+        """Commit master deletes to cloud authority before any local side effect."""
+        try:
+            from costflow.services.business_api_master_mutations import (
+                BusinessApiProjectRepositoryAdapter,
+                BusinessApiVendorRepositoryAdapter,
+            )
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            if not business_api_read_models_enabled(self._costflow_db):
+                return False
+            adapter = (
+                BusinessApiProjectRepositoryAdapter(
+                    self._costflow_db, getattr(self, "_costflow_cloud", None)
+                )
+                if kind == "project"
+                else BusinessApiVendorRepositoryAdapter(
+                    self._costflow_db, getattr(self, "_costflow_cloud", None)
+                )
+            )
+            for entity_id in ids:
+                if kind == "project":
+                    adapter.delete_project(project_uid=entity_id)
+                else:
+                    adapter.delete_vendor(vendor_uid=entity_id)
+            self._v2_after_master_data_changed()
+            return True
+        except Exception as exc:
+            diagnostic_id = uuid.uuid4().hex
+            QMessageBox.warning(
+                self,
+                "Delete selected rows",
+                f"Cloud delete failed (diagnostic {diagnostic_id}):\n{exc}",
+            )
+            self._v2_refresh_grid()
+            return True
 
     def _v2_log_master_change(
         self,

@@ -1519,7 +1519,12 @@ class EditingMixin:
                 )
             )
         except Exception as e:
-            QMessageBox.warning(self, "Project Info", f"Failed to save project master row:\n{e}")
+            diagnostic_id = uuid.uuid4().hex
+            QMessageBox.warning(
+                self,
+                "Project Info",
+                f"Cloud project save failed (diagnostic {diagnostic_id}):\n{e}",
+            )
             self._v2_refresh_grid()
             return
         if not result.ok:
@@ -1590,7 +1595,12 @@ class EditingMixin:
                 )
             )
         except Exception as e:
-            QMessageBox.warning(self, "Supplier", f"Failed to save supplier row:\n{e}")
+            diagnostic_id = uuid.uuid4().hex
+            QMessageBox.warning(
+                self,
+                "Supplier",
+                f"Cloud supplier save failed (diagnostic {diagnostic_id}):\n{e}",
+            )
             self._v2_refresh_grid()
             return
         if not result.ok:

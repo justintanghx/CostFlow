@@ -375,6 +375,10 @@ class EditingPathLogsTest(unittest.TestCase):
             from costflow.db import MasterDataMirrorDAO
 
             dao = MasterDataMirrorDAO(w._costflow_db)
+            from costflow.db import SettingsDAO
+            from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+            SettingsDAO(w._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
             dao.upsert_vendor("local", "V-TST", "老名")
             # 构一个 fake row 让 _v2_grid_row_by_id 返回它(模拟 supplier 视角行)
             from types import SimpleNamespace
