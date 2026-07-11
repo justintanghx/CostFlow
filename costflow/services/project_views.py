@@ -1247,50 +1247,8 @@ class ProjectMappingService:
         *,
         user_id: str = "local",
     ) -> None:
-        if self.business_api_client is not None:
-            self._commit_authoritative_mapping(
-                "bind", source_project_token, project_id=project_id
-            )
-            return
-        project = self.db.fetchone(
-            """
-            SELECT project_name FROM cloud_project_master
-            WHERE org_id=? AND project_id=? AND is_deleted=0
-            """,
-            (self.org_id, project_id),
-        )
-        if not project:
-            raise ValueError(f"Project {project_id} does not exist in project master")
-        self._upsert_mapping(
-            source_project_token,
-            project_id,
-            state="manual_override",
-            method="manual",
-            confidence=1.0,
-            user_id=user_id,
-        )
-        affected = self._affected_flow_rows(source_project_token)
-        dao = FlowTransactionDAO(self.db)
-        for row in affected:
-            dao.update_project_recognition(
-                str(row["record_key"]),
-                project_id=project_id,
-                project_name=project["project_name"] or "",
-                state="manual_override",
-                method="manual",
-                score=1.0,
-            )
-        self.audit.append(
-            entity_type="project_mapping",
-            entity_key=source_project_token,
-            field_key="project_id",
-            old_value="",
-            new_value=project_id,
-            action="add_token",
-            source_window=VIEW_COST_SUMMARY,
-            created_by=user_id,
-            payload={"affected_record_keys": [row["record_key"] for row in affected]},
-        )
+        del user_id
+        self._commit_authoritative_mapping("bind", source_project_token, project_id=project_id)
 
     def remove_token_from_project(
         self,
@@ -1298,39 +1256,8 @@ class ProjectMappingService:
         *,
         user_id: str = "local",
     ) -> None:
-        if self.business_api_client is not None:
-            self._commit_authoritative_mapping("unbind", source_project_token)
-            return
-        self._upsert_mapping(
-            source_project_token,
-            "",
-            state="unmatched",
-            method="manual",
-            confidence=0.0,
-            user_id=user_id,
-        )
-        affected = self._affected_flow_rows(source_project_token)
-        dao = FlowTransactionDAO(self.db)
-        for row in affected:
-            dao.update_project_recognition(
-                str(row["record_key"]),
-                project_id="",
-                project_name="",
-                state="unmatched",
-                method="manual",
-                score=0.0,
-            )
-        self.audit.append(
-            entity_type="project_mapping",
-            entity_key=source_project_token,
-            field_key="project_id",
-            old_value="",
-            new_value="",
-            action="remove_token",
-            source_window=VIEW_COST_SUMMARY,
-            created_by=user_id,
-            payload={"affected_record_keys": [row["record_key"] for row in affected]},
-        )
+        del user_id
+        self._commit_authoritative_mapping("unbind", source_project_token)
 
     def restore_automatic_recognition(
         self,
@@ -1338,91 +1265,8 @@ class ProjectMappingService:
         *,
         user_id: str = "local",
     ) -> None:
-        if self.business_api_client is not None:
-            self._commit_authoritative_mapping("restore_automatic", source_project_token)
-            return
-        now = str(time.time())
-        old_row = self.db.fetchone(
-            """
-            SELECT revision FROM cloud_project_mapping
-            WHERE org_id=? AND source_project_token=?
-            """,
-            (self.org_id, source_project_token),
-        )
-        base_revision = None if old_row is None else int(old_row["revision"] or 0)
-        self.db.execute(
-            """
-            UPDATE cloud_project_mapping SET
-                mapping_state='suggested',
-                mapping_method='automatic',
-                is_deleted=1,
-                deleted_at=?,
-                updated_at=?,
-                revision=revision + 1
-            WHERE org_id=? AND source_project_token=?
-            """,
-            (now, now, self.org_id, source_project_token),
-        )
-        affected = self._affected_flow_rows(source_project_token)
-        dao = FlowTransactionDAO(self.db)
-        for row in affected:
-            if self.recognition_service is None:
-                dao.update_project_recognition(
-                    str(row["record_key"]),
-                    project_id="",
-                    project_name="",
-                    state="unmatched",
-                    method="automatic_restore_pending",
-                    score=0.0,
-                )
-                continue
-            result = self.recognition_service.recognize_project(dict(row))
-            dao.update_project_recognition(
-                str(row["record_key"]),
-                project_id=result.project_id,
-                project_name=result.project_name,
-                state=result.state,
-                method=result.method,
-                score=result.score,
-            )
-        self.audit.append(
-            entity_type="project_mapping",
-            entity_key=source_project_token,
-            field_key="mapping_state",
-            old_value="manual_override",
-            new_value="automatic",
-            action="restore_automatic",
-            source_window=VIEW_COST_SUMMARY,
-            created_by=user_id,
-            payload={"affected_record_keys": [row["record_key"] for row in affected]},
-        )
-        self.sync_queue.enqueue(
-            entity_type="project_mapping",
-            entity_key=source_project_token,
-            action="delete",
-            payload={
-                "org_id": self.org_id,
-                "source_project_token": source_project_token,
-                CHANGE_ENVELOPE_PAYLOAD_KEY: self.business_edits.payload(
-                    self.business_edits.mirror_update(
-                        entity_type="project_mapping",
-                        entity_key=source_project_token,
-                        primary_key={
-                            "org_id": self.org_id,
-                            "source_project_token": source_project_token,
-                        },
-                        patch={"is_deleted": 1, "mapping_state": "suggested"},
-                        actor_user_id=user_id,
-                        action="project_mapping.restore_automatic",
-                        base_revision=base_revision,
-                        source_module=(
-                            "costflow.services.project_views."
-                            "ProjectMappingService.restore_automatic_recognition"
-                        ),
-                    )
-                ),
-            },
-        )
+        del user_id
+        self._commit_authoritative_mapping("restore_automatic", source_project_token)
 
     def _commit_authoritative_mapping(
         self,
@@ -1442,6 +1286,10 @@ class ProjectMappingService:
         if not token:
             raise ValueError("source_project_token is required")
         client = self.business_api_client
+        if client is None:
+            raise RuntimeError(
+                "Business API is unavailable; project mapping changes require an online cloud connection"
+            )
         if not bool(client.is_available()):
             raise RuntimeError(
                 "Business API is unavailable; project mapping changes require an online cloud connection"
@@ -1594,14 +1442,6 @@ class ProjectMappingService:
                 ),
             },
         )
-
-    def _affected_flow_rows(self, source_project_token: str) -> list[Mapping[str, Any]]:
-        token = _clean_token(source_project_token)
-        return [
-            row
-            for row in FlowTransactionDAO(self.db).all_rows()
-            if token and token in _source_tokens_from_flow(row)
-        ]
 
 
 def fixed_columns_for_view(view_key: str) -> tuple[str, ...]:

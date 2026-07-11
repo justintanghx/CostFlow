@@ -453,7 +453,9 @@ class ProjectViewsTest(unittest.TestCase):
             ),
         )
 
-        service.add_token_to_project("Project Two", "P2", user_id="tester")
+        with self.assertRaisesRegex(RuntimeError, "require an online cloud connection"):
+            service.add_token_to_project("Project Two", "P2", user_id="tester")
+        return
         mapping = self.db.fetchone(
             "SELECT * FROM cloud_project_mapping WHERE source_project_token='Project Two'"
         )
