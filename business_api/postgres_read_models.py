@@ -595,7 +595,16 @@ class PostgresReadModelProvider:
                where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0""",
             (self._org_id, clean_project_id),
         )[0]
-        projection_revision = _int(revision_row.get("revision"))
+        tab_revision = self._fetchall(
+            """select coalesce(max(revision), 0) as revision
+               from cloud_project_budget_tabs
+               where org_id=%s and project_id=%s and coalesce(is_deleted, 0)=0""",
+            (self._org_id, clean_project_id),
+        )[0]
+        projection_revision = _a8_component_revision(
+            "project_budget",
+            {"versions": _int(revision_row.get("revision")), "tabs": _int(tab_revision.get("revision"))},
+        )
         scope_hash = _a8_scope_hash(f"project_budget:{clean_project_id}")
         after = _decode_a8_cursor(
             cursor, projection_revision=projection_revision, scope_hash=scope_hash
@@ -649,6 +658,19 @@ class PostgresReadModelProvider:
     def contract_ledger(
         self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
     ) -> dict[str, Any]:
+        project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
+        line_revision = self._fetchall(
+            """select coalesce(max(revision), 0) as revision
+               from cloud_contract_ledger_lines
+               where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0""",
+            (self._org_id, list(project_scope)),
+        )[0]
+        header_revision = self._fetchall(
+            """select coalesce(max(revision), 0) as revision
+               from cloud_contract_ledger
+               where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0""",
+            (self._org_id, list(project_scope)),
+        )[0]
         payload = self._project_scoped_page(
             read_model="contract_ledger",
             project_ids=project_ids,
@@ -663,6 +685,10 @@ class PostgresReadModelProvider:
             order_by="project_id asc, id asc",
             cursor_columns=("project_id", "id"),
             rows_key="contracts",
+            projection_revision=_a8_component_revision(
+                "contract_ledger",
+                {"headers": _int(header_revision.get("revision")), "lines": _int(line_revision.get("revision"))},
+            ),
         )
         contract_ids = [_text(row.get("id")) for row in payload["contracts"] if _text(row.get("id"))]
         payload["lines"] = (
@@ -714,6 +740,7 @@ class PostgresReadModelProvider:
         order_by: str,
         cursor_columns: tuple[str, str],
         rows_key: str,
+        projection_revision: str = "",
     ) -> dict[str, Any]:
         project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
         clean_limit = max(1, min(int(limit or 200), 250))
@@ -724,7 +751,7 @@ class PostgresReadModelProvider:
                 where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0""",
             (self._org_id, list(project_scope)),
         )[0]
-        projection_revision = _int(revision_row.get("revision"))
+        projection_revision = projection_revision or str(_int(revision_row.get("revision")))
         scope_hash = _a8_scope_hash(f"{read_model}:{','.join(project_scope)}")
         after = _decode_a8_cursor(
             cursor, projection_revision=projection_revision, scope_hash=scope_hash
@@ -1174,9 +1201,14 @@ def _a8_scope_hash(read_model: str) -> str:
     return hashlib.sha256(_text(read_model).encode("utf-8")).hexdigest()[:16]
 
 
+def _a8_component_revision(read_model: str, components: Mapping[str, int]) -> str:
+    canonical = json.dumps([read_model, dict(components)], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+
+
 def _encode_a8_cursor(
     *,
-    projection_revision: int,
+    projection_revision: str,
     scope_hash: str,
     key: tuple[str, str],
 ) -> str:
@@ -1191,7 +1223,7 @@ def _encode_a8_cursor(
 def _decode_a8_cursor(
     cursor: str,
     *,
-    projection_revision: int,
+    projection_revision: str,
     scope_hash: str,
 ) -> tuple[str, str] | None:
     clean = _text(cursor)
@@ -1205,7 +1237,7 @@ def _decode_a8_cursor(
     if (
         not isinstance(value, list)
         or len(value) != 4
-        or _int(value[0]) != projection_revision
+        or _text(value[0]) != _text(projection_revision)
         or _text(value[1]) != scope_hash
         or not all(_text(item) for item in value[2:])
     ):
