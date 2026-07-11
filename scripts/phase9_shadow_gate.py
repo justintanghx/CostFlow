@@ -27,8 +27,8 @@ from phase9_postgres_prepare import DEFAULT_SHADOW_DB  # noqa: E402
 
 DEFAULT_DSN_ENV = "PHASE9_SHADOW_DB_DSN"
 TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
-MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 26))
-MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-5]))_.+[.]sql$")
+MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 27))
+MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-6]))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MIGRATION_LOCK_KEY = int.from_bytes(
     hashlib.sha256(b"costflow-phase9-shadow-migrations-013-025").digest()[:8],

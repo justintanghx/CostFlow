@@ -11,7 +11,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-from .flow_projection_jobs import run_flow_projection_jobs
+from .compute_projection_jobs import run_compute_projection_jobs
 from .models import (
     ClientDiagnosticItem,
     ClientDiagnosticListResponse,
@@ -1135,7 +1135,7 @@ class PostgresBusinessRepository:
         bounded_limit = max(1, min(int(max_jobs or 50), 200))
         conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
         async with conn:
-            return await run_flow_projection_jobs(
+            return await run_compute_projection_jobs(
                 conn,
                 max_jobs=bounded_limit,
                 worker_id=f"api-worker-{uuid.uuid4().hex}",

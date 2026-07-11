@@ -1,0 +1,336 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from business_api.compute_projection_jobs import (
+    PERSISTED_OUTPUT_HANDLERS,
+    complete_compute_job,
+    run_compute_projection_jobs,
+)
+from business_api.flow_projection_jobs import FlowProjectionResult, rebuild_flow_projection
+from business_api.project_rollup_jobs import (
+    ProjectRollupResult,
+    rebuild_project_rollup,
+)
+
+
+class _Cursor:
+    def __init__(
+        self,
+        *,
+        fetchones: list[dict[str, Any] | None] | None = None,
+        fetchalls: list[list[dict[str, Any]]] | None = None,
+    ) -> None:
+        self.fetchones = list(fetchones or [])
+        self.fetchalls = list(fetchalls or [])
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.rowcount = 1
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        self.calls.append((" ".join(sql.split()), tuple(params)))
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return self.fetchones.pop(0) if self.fetchones else None
+
+    async def fetchall(self) -> list[dict[str, Any]]:
+        return self.fetchalls.pop(0) if self.fetchalls else []
+
+
+class _CursorContext:
+    def __init__(self, cursor: _Cursor) -> None:
+        self.cursor = cursor
+
+    async def __aenter__(self) -> _Cursor:
+        return self.cursor
+
+    async def __aexit__(self, *_args) -> None:
+        return None
+
+
+class _Connection:
+    def __init__(self, cursor: _Cursor) -> None:
+        self.cursor_value = cursor
+        self.commits = 0
+        self.rollbacks = 0
+
+    def cursor(self) -> _CursorContext:
+        return _CursorContext(self.cursor_value)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+def _job(job_type: str, **overrides: Any) -> dict[str, Any]:
+    return {
+        "job_id": f"job-{job_type}",
+        "job_type": job_type,
+        "lease_token": "lease-1",
+        "attempts": 1,
+        "max_attempts": 3,
+        "project_ids": ["project-1"],
+        "source_key": "",
+        "source_batch_id": "",
+        **overrides,
+    }
+
+
+def _project_source_row() -> dict[str, Any]:
+    return {
+        "project_id": "project-1",
+        "project_number": "P-001",
+        "project_name": "Project One",
+        "project_raw_json": {},
+        "project_revision": 3,
+        "project_type": "residential",
+        "cost_owner": "owner-1",
+        "latest_progress": "framing",
+        "area_type": "building_area",
+        "house_type": "house",
+        "floor_count": 2,
+        "construction_type": "wood",
+        "zone": "north",
+        "occupancy_group": "R3",
+        "plot_area": 500,
+        "main_living_area": 100,
+        "main_floor_1_area": 60,
+        "main_floor_2_area": 40,
+        "main_floor_3_area": 0,
+        "main_garage_area": 20,
+        "main_porch_area": 5,
+        "main_balcony_deck_area": 5,
+        "main_exterior_wall_area": 80,
+        "main_roof_area": 120,
+        "adu_living_area": 0,
+        "adu_garage_area": 0,
+        "adu_porch_area": 0,
+        "adu_balcony_deck_area": 0,
+        "adu_exterior_wall_area": 0,
+        "adu_roof_area": 0,
+        "show_in_cost_summary": "",
+        "profile_revision": 2,
+        "override_pending_cost_revision": 0,
+        "override_pending_cost_note_revision": 0,
+        "budget_amount": 1000,
+        "paid_amount": 250,
+        "dynamic_cost": 400,
+    }
+
+
+def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
+    assert set(PERSISTED_OUTPUT_HANDLERS) == {
+        "rebuild_split_rows",
+        "rebuild_project_resolution",
+        "recalculate_project_rollups",
+    }
+    assert PERSISTED_OUTPUT_HANDLERS["rebuild_split_rows"] is rebuild_flow_projection
+    assert PERSISTED_OUTPUT_HANDLERS["rebuild_project_resolution"] is rebuild_flow_projection
+    for unsupported in (
+        "fingerprint_source_rows",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
+        "recalculate_contract_rollups",
+        "manual_review_required",
+    ):
+        assert unsupported not in PERSISTED_OUTPUT_HANDLERS
+
+
+def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[[_project_source_row()]],
+    )
+
+    result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    assert result == ProjectRollupResult(output_revision=5, row_count=1)
+    row_insert = next(
+        call for call in cursor.calls if "insert into business_project_rollup_rows" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][2])
+    assert values["summary_project_id"] == "project-1"
+    assert values["summary_area"] == 120.0
+    assert values["summary_budget_amount"] == 1000.0
+    assert values["summary_incurred_cost"] == 250.0
+    assert values["summary_pending_cost"] == 750.0
+    assert values["summary_dynamic_cost"] == 400.0
+    assert values["summary_remaining_payment"] == 150.0
+    assert values["summary_budget_unit_metric"] == pytest.approx(8.33)
+    assert values["summary_paid_dynamic_ratio"] == pytest.approx(0.625)
+    sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
+    assert "business_projection_revisions" in sql
+    assert "insert into business_project_rollup_outputs" in sql
+
+
+def test_project_rollup_same_job_replays_persisted_manifest_without_writes() -> None:
+    cursor = _Cursor(fetchones=[{"output_revision": 7, "row_count": 2}])
+
+    result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    assert result == ProjectRollupResult(output_revision=7, row_count=2)
+    assert len(cursor.calls) == 1
+    assert "business_project_rollup_outputs" in cursor.calls[0][0].lower()
+
+
+def test_project_rollup_completion_requires_its_persisted_manifest() -> None:
+    cursor = _Cursor(fetchones=[None])
+
+    with pytest.raises(RuntimeError, match="persisted project rollup output"):
+        asyncio.run(
+            complete_compute_job(
+                cursor,
+                _job("recalculate_project_rollups"),
+                ProjectRollupResult(output_revision=5, row_count=1),
+            )
+        )
+
+    assert all("status='succeeded'" not in sql.lower() for sql, _params in cursor.calls)
+
+
+@pytest.mark.parametrize(
+    ("job_type", "handler_result"),
+    [
+        (
+            "rebuild_project_resolution",
+            FlowProjectionResult(output_revision=5, detail_rows=3, rollup_rows=2),
+        ),
+        (
+            "recalculate_project_rollups",
+            ProjectRollupResult(output_revision=5, row_count=1),
+        ),
+    ],
+)
+def test_new_registered_types_complete_only_after_typed_output(
+    job_type: str,
+    handler_result: FlowProjectionResult | ProjectRollupResult,
+) -> None:
+    job = _job(job_type)
+    cursor = _Cursor(
+        fetchones=[
+            job,
+            {"job_id": job["job_id"]},
+            job,
+            {"output_revision": handler_result.output_revision},
+        ]
+    )
+    connection = _Connection(cursor)
+
+    async def persisted_handler(_cursor, _job_row):
+        return handler_result
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="worker-1",
+            handlers={job_type: persisted_handler},
+        )
+    )
+
+    assert result.completed == 1
+    assert result.failed == 0
+    assert result.items[0].job_type == job_type
+    assert result.items[0].output_revision == 5
+    assert connection.rollbacks == 0
+    assert connection.commits == 3
+
+
+def test_registered_handler_failure_rolls_back_before_retry_state() -> None:
+    job = _job("recalculate_project_rollups")
+    cursor = _Cursor(fetchones=[job, {"job_id": job["job_id"]}, job])
+    connection = _Connection(cursor)
+
+    async def broken_handler(_cursor, _job_row):
+        raise RuntimeError("typed projection failed")
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="worker-1",
+            handlers={"recalculate_project_rollups": broken_handler},
+        )
+    )
+
+    assert connection.rollbacks == 1
+    assert result.items[0].status == "failed"
+    assert "typed projection failed" in result.items[0].detail
+    assert any("status='failed'" in sql.lower() for sql, _params in cursor.calls)
+
+
+@pytest.mark.parametrize(
+    "job_type",
+    ["rebuild_project_resolution", "recalculate_project_rollups"],
+)
+def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) -> None:
+    job = _job(job_type)
+    cursor = _Cursor(fetchones=[job, {"job_id": job["job_id"]}, None])
+    connection = _Connection(cursor)
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="worker-1",
+        )
+    )
+
+    assert connection.rollbacks == 1
+    assert result.completed == 0
+    assert result.items[0].status == "failed"
+    assert "lease was lost" in result.items[0].detail
+
+
+@pytest.mark.parametrize(
+    "job_type",
+    [
+        "fingerprint_source_rows",
+        "rebuild_vendor_resolution",
+        "recalculate_supplier_rollups",
+        "recalculate_contract_rollups",
+        "manual_review_required",
+        "unknown-job",
+    ],
+)
+def test_no_handler_job_is_claimed_and_fails_visibly(job_type: str) -> None:
+    job = _job(job_type)
+    cursor = _Cursor(fetchones=[job, {"job_id": job["job_id"]}, job])
+    connection = _Connection(cursor)
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="worker-1",
+        )
+    )
+
+    assert connection.rollbacks == 1
+    assert result.completed == 0
+    assert result.items[0].status == "failed"
+    assert "no persisted-output handler" in result.items[0].detail
+
+
+def test_migration_026_defines_only_typed_project_rollup_outputs() -> None:
+    sql = Path("business_api/sql/026_project_rollup_jobs.sql").read_text(
+        encoding="utf-8"
+    ).lower()
+
+    assert "business_project_rollup_rows" in sql
+    assert "business_project_rollup_outputs" in sql
+    assert "values jsonb not null" in sql
+    assert "output_revision bigint not null" in sql
+    assert "job_id text not null unique" in sql
+    assert "values('project_rollup', 0)" in sql
+    assert "revoke all privileges" in sql
+    assert "costflow_business" in sql
+    assert "vendor" not in sql
+    assert "contract" not in sql
+    assert "fingerprint" not in sql

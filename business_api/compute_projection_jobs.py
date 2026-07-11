@@ -1,0 +1,215 @@
+"""Explicit persisted-output registry for production PostgreSQL compute jobs."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
+
+from .flow_projection_jobs import (
+    FLOW_JOB_TYPE,
+    FlowProjectionResult,
+    fail_flow_job,
+    lock_running_flow_job,
+    rebuild_flow_projection,
+)
+from .models import ComputeJobRunItem, ComputeJobRunResponse
+from .project_rollup_jobs import (
+    PROJECT_ROLLUP_JOB_TYPE,
+    ProjectRollupResult,
+    rebuild_project_rollup,
+)
+
+PROJECT_RESOLUTION_JOB_TYPE = "rebuild_project_resolution"
+ProjectionResult = FlowProjectionResult | ProjectRollupResult
+ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
+
+PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
+    FLOW_JOB_TYPE: rebuild_flow_projection,
+    PROJECT_RESOLUTION_JOB_TYPE: rebuild_flow_projection,
+    PROJECT_ROLLUP_JOB_TYPE: rebuild_project_rollup,
+}
+
+
+async def claim_compute_job(
+    cur: Any,
+    *,
+    worker_id: str,
+    lease_seconds: int = 60,
+) -> dict[str, Any] | None:
+    """Claim the next queued job of any type so unsupported work fails visibly."""
+    lease_token = uuid.uuid4().hex
+    await cur.execute(
+        """
+        with candidate as (
+          select job_id
+          from business_compute_jobs
+          where attempts < max_attempts
+            and (
+              (status in ('queued','failed') and not_before <= now())
+              or (status in ('leased','running') and lease_expires_at < now())
+            )
+          order by not_before,created_at,job_id
+          for update skip locked
+          limit 1
+        )
+        update business_compute_jobs job
+        set status='leased',lease_owner=%s,lease_token=%s,
+            lease_expires_at=now() + (%s * interval '1 second'),
+            heartbeat_at=now(),attempts=job.attempts+1,
+            started_at=coalesce(job.started_at,now()),finished_at=null,last_error=null
+        from candidate
+        where job.job_id=candidate.job_id
+        returning job.*
+        """,
+        (worker_id, lease_token, max(1, int(lease_seconds))),
+    )
+    row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def complete_compute_job(
+    cur: Any,
+    job: dict[str, Any],
+    result: ProjectionResult,
+) -> None:
+    """Require the handler's typed persisted output before reporting success."""
+    job_type = str(job.get("job_type") or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    lease_token = str(job.get("lease_token") or "").strip()
+    if result.output_revision <= 0:
+        raise RuntimeError("compute job cannot succeed without an output revision")
+
+    if job_type == PROJECT_ROLLUP_JOB_TYPE:
+        await cur.execute(
+            """
+            select output_revision from business_project_rollup_outputs
+            where job_id=%s and output_revision=%s
+            """,
+            (job_id, result.output_revision),
+        )
+        if await cur.fetchone() is None:
+            raise RuntimeError("compute job cannot succeed without persisted project rollup output")
+        output_detail_sql = "jsonb_build_object('row_count',%s)"
+        output_params: tuple[Any, ...] = (result.row_count,)
+    else:
+        await cur.execute(
+            """select output_revision from business_flow_projection_outputs
+            where output_revision=%s""",
+            (result.output_revision,),
+        )
+        if await cur.fetchone() is None:
+            raise RuntimeError("compute job cannot succeed without persisted flow projection output")
+        output_detail_sql = "jsonb_build_object('detail_rows',%s,'rollup_rows',%s)"
+        output_params = (result.detail_rows, result.rollup_rows)
+
+    await cur.execute(
+        f"""
+        update business_compute_jobs
+        set status='succeeded',output_revision=%s,
+            output_detail={output_detail_sql},
+            finished_at=now(),lease_owner=null,lease_token=null,
+            lease_expires_at=null,heartbeat_at=now(),last_error=null
+        where job_id=%s and status='running' and lease_token=%s
+        """,
+        (result.output_revision, *output_params, job_id, lease_token),
+    )
+    if cur.rowcount != 1:
+        raise RuntimeError("compute job lease was lost before completion")
+
+
+async def run_compute_projection_jobs(
+    connection: Any,
+    *,
+    max_jobs: int = 50,
+    worker_id: str = "",
+    lease_seconds: int = 60,
+    retry_delay_seconds: int = 5,
+    handlers: Mapping[str, ProjectionHandler] | None = None,
+) -> ComputeJobRunResponse:
+    """Run all queued types through the explicit registry; unsupported types fail."""
+    bounded_limit = max(0, min(int(max_jobs), 200))
+    clean_worker_id = str(worker_id or "").strip() or f"worker-{uuid.uuid4().hex}"
+    active_handlers = dict(PERSISTED_OUTPUT_HANDLERS if handlers is None else handlers)
+    items: list[ComputeJobRunItem] = []
+    for _index in range(bounded_limit):
+        async with connection.cursor() as cur:
+            await _dead_letter_expired_compute_jobs(cur)
+            job = await claim_compute_job(
+                cur,
+                worker_id=clean_worker_id,
+                lease_seconds=lease_seconds,
+            )
+        await connection.commit()
+        if job is None:
+            break
+        job_id = str(job.get("job_id") or "")
+        job_type = str(job.get("job_type") or "").strip()
+        try:
+            async with connection.cursor() as cur:
+                await cur.execute(
+                    """
+                    update business_compute_jobs set status='running',heartbeat_at=now(),
+                      lease_expires_at=now() + (%s * interval '1 second')
+                    where job_id=%s and status='leased' and lease_token=%s
+                    returning job_id
+                    """,
+                    (max(1, int(lease_seconds)), job_id, str(job.get("lease_token") or "")),
+                )
+                if await cur.fetchone() is None:
+                    raise RuntimeError("compute job lease was lost before execution")
+            await connection.commit()
+            async with connection.cursor() as cur:
+                await lock_running_flow_job(cur, job)
+                handler = active_handlers.get(job_type)
+                if handler is None:
+                    raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
+                result = await handler(cur, job)
+                await complete_compute_job(cur, job, result)
+            await connection.commit()
+            items.append(
+                ComputeJobRunItem(
+                    job_id=job_id,
+                    job_type=job_type,
+                    status="succeeded",
+                    detail=f"persisted output revision {result.output_revision}",
+                    output_revision=result.output_revision,
+                )
+            )
+        except Exception as exc:
+            await connection.rollback()
+            async with connection.cursor() as cur:
+                status = await fail_flow_job(
+                    cur,
+                    job,
+                    exc,
+                    retry_delay_seconds=retry_delay_seconds,
+                )
+            await connection.commit()
+            items.append(
+                ComputeJobRunItem(
+                    job_id=job_id,
+                    job_type=job_type,
+                    status=status,
+                    detail=str(exc)[:1000],
+                )
+            )
+    return ComputeJobRunResponse(
+        attempted=len(items),
+        completed=sum(item.status == "succeeded" for item in items),
+        failed=sum(item.status in {"failed", "dead"} for item in items),
+        items=items,
+    )
+
+
+async def _dead_letter_expired_compute_jobs(cur: Any) -> None:
+    await cur.execute(
+        """
+        update business_compute_jobs
+        set status='dead',finished_at=now(),
+            last_error='lease expired after maximum attempts',
+            lease_owner=null,lease_token=null,lease_expires_at=null
+        where status in ('leased','running')
+          and lease_expires_at < now() and attempts >= max_attempts
+        """
+    )
