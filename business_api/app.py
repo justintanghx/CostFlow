@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -18,7 +18,7 @@ from .account_security import (
 )
 from .auth import AuthBackend, AuthError, SupabaseAuthBackend
 from .config import Settings
-from .file_imports import apply_business_file_import, parse_import_file
+from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
 from .impact import ImpactGraph
 from .models import (
     ApiError,
@@ -41,7 +41,6 @@ from .models import (
     ReportSnapshotListResponse,
     ReportSnapshotResponse,
     SourceImportRequest,
-    SourceImportResponse,
     SourceRevisionResponse,
     TokenResponse,
     UserContext,
@@ -64,6 +63,8 @@ from .repository import (
     UnknownImpact,
     _job_project_ids,
 )
+from .secure_file_import_router import create_secure_file_import_router
+from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
 
@@ -603,6 +604,23 @@ def create_app(
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(settings)
     app.state.account_security = account_security or _default_account_security(settings)
+
+    async def secure_import_revision(import_request: ImportRequest) -> int:
+        repository: BusinessRepository = app.state.repository
+        source_key = SOURCE_IMPORT_TYPES.get(import_request.import_type)
+        if source_key:
+            return await repository.source_revision(
+                source_kind="source_rows", source_key=source_key
+            )
+        return await repository.source_revision(
+            source_kind="file_import", source_key=import_request.import_type
+        )
+
+    app.state.secure_import_service = SecureImportService(
+        repository=app.state.repository,
+        org_id=ORG_ID,
+        current_revision=secure_import_revision,
+    )
     _validate_production_components(app)
     app.state.login_lockout = (
         app.state.account_security.lockout
@@ -618,15 +636,20 @@ def create_app(
     ) -> Any:
         request.state.operation_id = _request_id(request.headers.get("x-costflow-operation-id"))
         request.state.diagnostics_id = _request_id(request.headers.get("x-costflow-diagnostics-id"))
-        body = await request.body()
-        if settings.max_request_body_bytes and len(body) > settings.max_request_body_bytes:
+        is_secure_file_import = request.method == "POST" and request.url.path == "/imports/files"
+        body = b"" if is_secure_file_import else await request.body()
+        if (
+            not is_secure_file_import
+            and settings.max_request_body_bytes
+            and len(body) > settings.max_request_body_bytes
+        ):
             response = _json_error(
                 request,
                 413,
                 code="request_body_too_large",
                 message="request body exceeds configured limit",
             )
-        else:
+        elif not is_secure_file_import:
             delivered = False
 
             async def receive() -> dict[str, Any]:
@@ -1257,63 +1280,33 @@ def create_app(
             revision=revision,
         )
 
-    @app.post("/imports/files")
-    async def import_file(
-        request: Request,
-        import_type: str = Form(...),
-        client_import_id: str = Form(default=""),
-        source_detail: str = Form(default=""),
-        file: UploadFile = File(...),
-        idempotency_key: str = Header(default="", alias="Idempotency-Key"),
-        actor_session_id: str = Header(default="", alias="X-CostFlow-Actor-Session-Id"),
-        user: UserContext = Depends(_require_user),
-    ) -> dict[str, Any] | SourceImportResponse:
-        active_graph: ImpactGraph = app.state.impact_graph
-        repository: BusinessRepository = app.state.repository
-        operation_id, diagnostics_id = _ids(request)
+    async def resolve_secure_import_user(request: Request) -> UserContext:
+        return await _require_user(
+            request,
+            authorization=request.headers.get("Authorization", ""),
+            actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", ""),
+        )
+
+    async def require_secure_import_session(user: UserContext, session_id: str) -> None:
+        checker: SessionChecker = app.state.session_checker
         try:
-            parsed = parse_import_file(
-                import_type=import_type,
-                filename=file.filename or "upload.bin",
-                stream=file.file,
-            )
-        except ValueError as exc:
+            await checker.require_active(user=user, session_id=session_id)
+        except SessionCheckError as exc:
             raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "invalid_import_file",
-                    "message": str(exc),
-                },
-            ) from exc
-        except Exception as exc:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "import_file_parse_failed",
-                    "message": str(exc),
-                },
+                status_code=401, detail={"code": exc.code, "message": exc.message}
             ) from exc
 
+    async def apply_secure_file_import(parsed, run, idempotency_key: str) -> dict[str, Any]:
+        repository: BusinessRepository = app.state.repository
+        active_graph: ImpactGraph = app.state.impact_graph
+        request = run.request
         if parsed.source_kind == "source_rows":
-            await _require_business_permission(
-                repository,
-                user,
-                action=ACTION_IMPORT_SOURCE_DATA,
-                project_ids=[],
-            )
-            base_revision = await repository.source_revision(
+            body = SourceImportRequest(
                 source_kind=parsed.source_kind,
                 source_key=parsed.source_key,
-            )
-            clean_client_import_id = (
-                str(client_import_id or "").strip() or f"file-import-{uuid.uuid4().hex}"
-            )
-            body = SourceImportRequest(
-                source_kind=parsed.source_kind,  # type: ignore[arg-type]
-                source_key=parsed.source_key,
-                base_revision=base_revision,
-                client_import_id=clean_client_import_id,
-                source_detail=str(source_detail or parsed.source_detail).strip(),
+                base_revision=request.base_revision,
+                client_import_id=idempotency_key,
+                source_detail=parsed.source_detail,
                 source_columns=parsed.source_columns,
                 matched_columns=parsed.matched_columns,
                 rows=parsed.rows,
@@ -1322,82 +1315,45 @@ def create_app(
             _apply_source_import_write_contract(
                 body,
                 idempotency_key=idempotency_key,
-                actor_session_id=actor_session_id,
+                actor_session_id=request.actor_session_id,
             )
-            impacted = active_graph.resolve("import", body.source_kind)
             try:
-                return await repository.import_source(
+                response = await repository.import_source(
                     body,
-                    user=user,
-                    impact=impacted,
-                    operation_id=operation_id,
-                    diagnostics_id=diagnostics_id,
+                    user=UserContext(user_id=run.user_id),
+                    impact=active_graph.resolve("import", body.source_kind),
+                    operation_id=request.operation_id,
+                    diagnostics_id=request.diagnostics_id,
                 )
-            except UnknownImpact as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail={
-                        "code": "unknown_impact_rule",
-                        "message": "file import has no approved impact rule",
-                    },
-                ) from exc
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail={
-                        "code": "invalid_import_file_request",
-                        "message": str(exc),
-                    },
-                ) from exc
             except RevisionConflict as exc:
-                expected_revision = (
-                    exc.expected_revision
-                    if exc.expected_revision is not None
-                    else body.base_revision
-                )
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "code": "revision_conflict",
-                        "message": (
-                            f"base_revision {expected_revision} for {exc.entity_key} is stale; "
-                            f"current revision is {exc.current_revision}"
-                        ),
-                    },
+                raise ImportConflictError(
+                    f"base_revision {request.base_revision} is stale; current revision is {exc.current_revision}"
                 ) from exc
+            return response.model_dump()
 
-        await _require_business_permission(
-            repository,
-            user,
-            action=_permission_for_import_type(parsed.import_type),
-            project_ids=[],
-        )
         impacted = active_graph.resolve("import", parsed.entity_type)
         if impacted.operation == "*":
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "unknown_impact_rule",
-                    "message": f"file import has no approved impact rule: {parsed.import_type}",
-                },
-            )
-        try:
-            return await apply_business_file_import(
-                repository,
-                parsed,
-                user=user,
-                impact=impacted,
-                operation_id=operation_id,
-                diagnostics_id=diagnostics_id,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "invalid_import_file_request",
-                    "message": str(exc),
-                },
-            ) from exc
+            raise ValueError(f"file import has no approved impact rule: {parsed.import_type}")
+        return await apply_business_file_import(
+            repository,
+            parsed,
+            user=UserContext(user_id=run.user_id),
+            impact=impacted,
+            operation_id=request.operation_id,
+            diagnostics_id=request.diagnostics_id,
+            idempotency_key=idempotency_key,
+            actor_session_id=request.actor_session_id,
+            base_revision=request.base_revision,
+        )
+
+    app.include_router(
+        create_secure_file_import_router(
+            app.state.secure_import_service,
+            resolve_user=resolve_secure_import_user,
+            require_session=require_secure_import_session,
+            apply=apply_secure_file_import,
+        )
+    )
 
     @app.post("/reports/generate-snapshot", response_model=ReportSnapshotResponse)
     async def generate_report_snapshot(

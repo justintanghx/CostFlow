@@ -71,4 +71,6 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
         actor_session_id=request.headers.get("X-CostFlow-Actor-Session-Id", "").strip(),
         idempotency_key=request.headers.get("Idempotency-Key", "").strip(),
         base_revision=base_revision,
+        operation_id=str(getattr(request.state, "operation_id", "")).strip(),
+        diagnostics_id=str(getattr(request.state, "diagnostics_id", "")).strip(),
     )
