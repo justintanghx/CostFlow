@@ -29,6 +29,7 @@ LOCAL_RAW_SOURCE_AUDIT_PATHS = (
     "costflow/services/correctness_oracle.py",
     "costflow/services/cloud_migration_readiness.py",
     "costflow/recovery/legacy_master_recognition.py",
+    "costflow/recovery/legacy_flow_runtime.py",
     "costflow/app/main_window.py",
     "costflow/app/controllers/analysis.py",
     "costflow/app/controllers/download_controller.py",
@@ -43,6 +44,7 @@ ALLOWED_RECOVERY_DIAGNOSTIC_PATHS = (
     "costflow/services/correctness_oracle.py",
     "costflow/services/cloud_migration_readiness.py",
     "costflow/recovery/legacy_master_recognition.py",
+    "costflow/recovery/legacy_flow_runtime.py",
 )
 
 BUSINESS_API_GUARDED_RECOVERY_FUNCTIONS = {
