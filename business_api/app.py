@@ -1312,6 +1312,8 @@ def create_app(
         project_ids: list[str] = Query(default_factory=list),
         limit: int = Query(default=100, ge=1, le=250),
         cursor: str = Query(default=""),
+        granularity: str = Query(default="month"),
+        record_keys: list[str] = Query(default_factory=list),
         if_none_match: str = Header(default="", alias="If-None-Match"),
     ) -> ReadModelEnvelope | Response:
         if view_key not in ANALYSIS_VIEW_KEYS:
@@ -1345,11 +1347,16 @@ def create_app(
                 )
             )
         provider: ReadModelProvider = app.state.read_model_provider
+        clean_record_keys = tuple(sorted({str(key or "").strip() for key in record_keys if str(key or "").strip()}))
+        if len(clean_record_keys) > 250:
+            raise HTTPException(status_code=400, detail={"code": "invalid_record_keys", "message": "record_keys exceeds 250"})
         scope = {
             "view_key": view_key,
             "project_ids": list(effective),
             "limit": limit,
             "cursor": str(cursor or ""),
+            "granularity": granularity if view_key == "payment" else "",
+            "record_keys": list(clean_record_keys) if view_key == "payment" else [],
         }
         try:
             payload = provider.analysis_projection(
@@ -1357,6 +1364,8 @@ def create_app(
                 project_ids=effective,
                 limit=limit,
                 cursor=cursor,
+                granularity=granularity,
+                record_keys=clean_record_keys,
             )
             etag = f'"{str(payload.get("canonical_hash") or "")}"'
             projection_revision = str(payload.get("projection_revision") or "")
@@ -1379,6 +1388,8 @@ def create_app(
                 status_code=400,
                 detail={"code": "invalid_cursor", "message": str(exc)},
             ) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail={"code": "invalid_payment_filter", "message": str(exc)}) from exc
         except ReadModelUnavailable as exc:
             raise HTTPException(
                 status_code=503,

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from business_api import create_app
+from business_api.analysis_projections import read_analysis_projection
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
@@ -558,3 +559,21 @@ def test_analysis_projection_empty_authorization_never_queries_domain_rows() -> 
     assert response.status_code == 200
     assert response.json()["payload"]["rows"] == []
     assert not any("business_project_rollup_rows" in sql for sql, _params in runner.calls)
+
+
+def test_payment_projection_is_flat_zero_filled_and_revision_scoped() -> None:
+    def payment_runner(query: str, _params: tuple[Any, ...]):
+        normalized = " ".join(query.lower().split())
+        if "from business_flow_projection_outputs" in normalized:
+            return [{"output_revision": 7, "generated_at": "2026-07-11T10:00:00+00:00", "project_rollup_revision": 3}]
+        if "from business_flow_projection_leaf_rows" in normalized:
+            return [{"project_id": "project-1", "cost_code": "01", "split_amount": 10, "record_key": "r1", "flow_type": "Speed Lark", "status": "Approved", "request_no": "20260105", "dynamic_override": "", "project_name": "Project One", "cost_code_description": "Labor", "cost_code_description_zh": "人工", "budget_amount": "100", "dynamic_cost": "20", "incurred_cost": "10"}]
+        if "from cloud_off_process_cost" in normalized:
+            return []
+        raise AssertionError(normalized)
+
+    payload = read_analysis_projection(payment_runner, org_id="local", view_key="payment", project_ids=("project-1",), limit=10, cursor="", granularity="month", record_keys=("r1",))
+    assert payload["rows"] == [
+        {"row_key": "payment:project-1\x1f01\x1f2026-01-01", "section": "confirmed", "group_key": "project-1", "values": {"project_id": "project-1", "project_name": "Project One", "cost_code": "01", "cost_code_description": "Labor", "cost_code_description_zh": "人工", "budget_amount": 100.0, "dynamic_cost": 20.0, "incurred_cost": 10.0, "period_start": "2026-01-01", "period_label": "26M1", "payment_amount": 10.0}}
+    ]
+    assert payload["component_revisions"] == {"flow": 7, "project_rollup": 3}

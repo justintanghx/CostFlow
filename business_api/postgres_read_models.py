@@ -501,6 +501,8 @@ class PostgresReadModelProvider:
         project_ids: tuple[str, ...],
         limit: int = 100,
         cursor: str = "",
+        granularity: str = "month",
+        record_keys: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         try:
             return read_analysis_projection(
@@ -510,6 +512,8 @@ class PostgresReadModelProvider:
                 project_ids=project_ids,
                 limit=limit,
                 cursor=cursor,
+                granularity=granularity,
+                record_keys=record_keys,
             )
         except (InvalidReadModelCursor, ReadModelUnavailable):
             raise

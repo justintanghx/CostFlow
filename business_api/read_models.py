@@ -75,6 +75,8 @@ class ReadModelProvider(Protocol):
         project_ids: tuple[str, ...],
         limit: int = 100,
         cursor: str = "",
+        granularity: str = "month",
+        record_keys: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         """Return one authorized server analysis-projection page."""
 
@@ -176,5 +178,7 @@ class UnavailableReadModelProvider:
         project_ids: tuple[str, ...],
         limit: int = 100,
         cursor: str = "",
+        granularity: str = "month",
+        record_keys: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         self._raise()
