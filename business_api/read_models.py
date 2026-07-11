@@ -15,6 +15,10 @@ class ReadModelUnavailable(Exception):
     """Raised when no read-model backend is configured."""
 
 
+class InvalidReadModelCursor(ValueError):
+    """Raised when an opaque keyset cursor is invalid for the requested scope."""
+
+
 class ReadModelProvider(Protocol):
     def project_master(self) -> list[dict[str, Any]]:
         """Return the current project master rows."""
@@ -52,6 +56,15 @@ class ReadModelProvider(Protocol):
     ) -> dict[str, Any]:
         """Return source workflow rows for the staged desktop flow view."""
 
+    def flow_projection(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        limit: int = 200,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        """Return authorized persisted flow detail and rollups using keyset pagination."""
+
 
 def _normalize(value: Any) -> Any:
     if is_dataclass(value):
@@ -68,6 +81,7 @@ def build_read_model_envelope(
     *,
     payload: Any,
     scope: dict[str, Any] | None = None,
+    generated_at: str = "",
 ) -> ReadModelEnvelope:
     normalized_payload = _normalize(payload)
     normalized_scope = _normalize(scope or {})
@@ -81,7 +95,7 @@ def build_read_model_envelope(
     return ReadModelEnvelope(
         read_model=read_model,
         snapshot_version=f"{read_model}:{digest}",
-        generated_at=datetime.now(UTC).isoformat(),
+        generated_at=str(generated_at or "").strip() or datetime.now(UTC).isoformat(),
         scope=normalized_scope,
         payload=normalized_payload,
     )
@@ -127,5 +141,14 @@ class UnavailableReadModelProvider:
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
         offset: int = 0,
+    ) -> dict[str, Any]:
+        self._raise()
+
+    def flow_projection(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        limit: int = 200,
+        cursor: str = "",
     ) -> dict[str, Any]:
         self._raise()
