@@ -1743,79 +1743,57 @@ class AnalysisMixin:
             print(f"_v2_reload_master_indexes warning: {e}")
 
     def _v2_rerecognize_after_master_change(self) -> None:
-        """第二批 ④: 主数据(标准项目/供应商)保存后自动重识别未识别叶子行。
-
-        范围(owner 确认): 识别为空 / 无法对应 / 多义 的行重认; 已识别成功(有 id)或用户
-        人工确认(state=user)的冻结、不被覆盖。不做整体重拆(符合稳定性原则),只就地更新
-        识别结果并持久化 + 刷新所有视图。
-        """
+        """Dispatch master-data completion to cloud projection or explicit recovery."""
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return
-        from PyQt6.QtWidgets import QApplication
-
-        # 真实库上重识别未识别叶子可能要几秒(同步) → 等待光标, 避免看起来像卡死。
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            from costflow.db import FlowTransactionDAO
-            from costflow.master_data_sync import rerecognize_unmatched_vendors
-
-            # 1) 用最新主数据重建索引(轻量; _v2_after_master_data_changed 已即时跑过一次让视图即现, 这里
-            #    确保用最新索引重识别)。
-            self._v2_reload_master_indexes()
-            new_vendors = self._costflow_vendors
-
-            # 2) 项目侧(重活): 重识别未识别叶子 → 增量持久化(故本方法防抖跑)。
-            engine = getattr(self, "_costflow_split_engine", None)
-            changed_pids = []
-            if engine is not None:
-                changed_pids = engine.rerecognize_unmatched()
-                if changed_pids:
-                    self._v2_persist_split_records(changed_pids)
-
-            # 3) 供应商侧: 重识别未识别/孤儿流程 → 更新内存 derived + 落库。
-            # 传入 valid_vendor_ids 以识别"指向已删供应商"的孤儿行(① 动态识别)。
-            valid_vids = {str(v.vendor_id) for v in getattr(new_vendors, "all", []) if v.vendor_id}
-            changed_recs = rerecognize_unmatched_vendors(
-                getattr(self, "_costflow_records", None),
-                self._v2_vendor_resolver(),
-                valid_vendor_ids=valid_vids,
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
             )
-            if changed_recs:
-                dao = FlowTransactionDAO(db)
-                with db.transaction():
-                    for rec in changed_recs:
-                        rk = getattr(rec, "record_key", "") or ""
-                        d = getattr(rec, "derived", None) or {}
-                        if not rk:
-                            continue
-                        dao.update_vendor_recognition(
-                            rk,
-                            vendor_id=d.get("recognized_vendor_id", ""),
-                            vendor_name=d.get("recognized_vendor_name", ""),
-                            state=d.get("recognized_vendor_state", ""),
-                            method="auto",
-                            score=1.0,
-                        )
 
-            # 4) 更新项目筛选候选池 + 重算筛选状态，保持以下三者一致:
-            #    _v2_record_recognized_filter_text / _v2_filtered_ids / hide_split_ids
-            # 直接调 _v2_refresh_all_views 会导致 _v2_compute_project_hide_ids 用
-            # 最新识别状态隐藏行，但 _v2_filtered_ids 仍是旧快照 → record 在视图里
-            # 但叶子行全被 hide_split_ids 隐藏 → 行"消失"(② 根因)。
-            # 正确做法: 先更新候选池(含 rec_text 映射), 再重应用筛选让两个快照一致。
-            if hasattr(self, "_refresh_project_filter_candidates"):
-                self._refresh_project_filter_candidates()
-            if hasattr(self, "_v2_apply_filters"):
-                self._v2_apply_filters(immediate=True)
-            print(
-                f"④ 自动重识别: 项目 {len(changed_pids)} 条记录, "
-                f"收款单位 {len(changed_recs)} 条流程"
+            cloud_mode = business_api_read_models_enabled(db)
+        except Exception as exc:  # fail closed: never infer local authority
+            print(f"business api mode check warning: {exc}")
+            cloud_mode = True
+        if cloud_mode:
+            self._v2_schedule_authoritative_flow_projection_refresh()
+            return
+
+        from costflow.recovery.legacy_master_recognition import (
+            rerecognize_after_master_change,
+        )
+
+        rerecognize_after_master_change(self)
+
+    def _v2_schedule_authoritative_flow_projection_refresh(self) -> None:
+        """Mark the cloud projection pending, then queue the existing B5b1 worker."""
+        self._business_api_flow_projection_state = "loading"
+        self._business_api_flow_projection_read_only = True
+        self._business_api_flow_projection_error = ""
+        label = getattr(self, "lbl_excel_status", None)
+        if label is not None:
+            label.setText("Business API flow projection pending (read-only)")
+            label.setStyleSheet("color: #b06000; font-weight: bold;")
+            label.setToolTip(
+                "Master data changed. Cloud projection refresh is queued; "
+                "local flow compute is disabled."
             )
-        except Exception as e:  # noqa: BLE001 — 重识别失败不应阻断保存
-            print(f"_v2_rerecognize_after_master_change warning: {e}")
-        finally:
-            QApplication.restoreOverrideCursor()
+        if hasattr(self, "_v2_refresh_grid"):
+            self._v2_refresh_grid()
+
+        def start_refresh() -> None:
+            try:
+                self._start_business_api_flow_projection_refresh()
+            except Exception as exc:  # noqa: BLE001 - surface transport startup failure
+                self._set_business_api_flow_projection_unavailable(str(exc))
+
+        try:
+            from PyQt6.QtCore import QTimer
+
+            QTimer.singleShot(0, start_refresh)
+        except Exception as exc:  # scheduling failure must stay fail-closed and visible
+            self._set_business_api_flow_projection_unavailable(str(exc))
 
     def _v2_after_master_data_changed(self) -> None:
         """主数据(标准项目/供应商)在视角里被增/删/改/导入后的统一收尾:
@@ -3299,8 +3277,8 @@ class AnalysisMixin:
         rid = int(record_id)
         rec = self._record_by_id(rid) if hasattr(self, "_record_by_id") else None
         if rec is None:
-            # owner 真机报障(2026-06-26): 实库取证证此 record_id **确实可加载**(在 flow_transactions 且
-            # load_flow_transactions 收它)、且科目/流程视角 0 条 record_id 落在 _costflow_records 之外、
+            # owner 真机报障(2026-06-26): 实库取证证此 record_id **确实可加载**，且科目/流程视角
+            # 0 条 record_id 落在 _costflow_records 之外、
             # 0 条无流程成本行 —— 故内存里取不到必是**运行态偶发**(不是数据/逻辑问题, 静态复现不出)。
             # ① 记诊断日志(rid/记录数/rid是否在集合/视角), 一次真机复现即定位真因(替代瞎猜)。
             recs = getattr(self, "_costflow_records", None) or []
