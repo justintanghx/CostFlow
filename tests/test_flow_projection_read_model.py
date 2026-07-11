@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from business_api import create_app
+from business_api.config import Settings
+from business_api.models import TokenResponse, UserContext
+from business_api.postgres_read_models import PostgresReadModelProvider
+
+
+class _Auth:
+    async def sign_in(self, username: str, password: str) -> TokenResponse:
+        raise AssertionError("sign-in is outside this read-model contract")
+
+    async def user_from_bearer(self, token: str) -> UserContext:
+        scopes = {
+            "user-1": ["project-1", "project-2"],
+            "user-2": ["project-2"],
+            "no-projects": [],
+        }
+        return UserContext(
+            user_id=token,
+            role="editor",
+            project_ids=scopes[token],
+        )
+
+
+class _ProjectionRunner:
+    def __init__(self) -> None:
+        self.output = {
+            "output_revision": 7,
+            "source_key": "speed_lark",
+            "source_batch_id": "batch-7",
+            "detail_rows": 4,
+            "rollup_rows": 2,
+            "created_at": "2026-07-11T10:00:00+00:00",
+        }
+        self.details = [
+            {
+                "recognized_project_id": "project-1",
+                "source_key": "speed_lark",
+                "record_key": "r-1",
+                "recognized_cost_code": "01-00",
+                "split_amount": 10,
+                "source_batch_id": "batch-7",
+                "output_revision": 7,
+            },
+            {
+                "recognized_project_id": "project-1",
+                "source_key": "speed_lark",
+                "record_key": "r-2",
+                "recognized_cost_code": "02-00",
+                "split_amount": 20,
+                "source_batch_id": "batch-7",
+                "output_revision": 7,
+            },
+            {
+                "recognized_project_id": "project-1",
+                "source_key": "speed_lark",
+                "record_key": "r-3",
+                "recognized_cost_code": "03-00",
+                "split_amount": 30,
+                "source_batch_id": "batch-7",
+                "output_revision": 7,
+            },
+            {
+                "recognized_project_id": "project-2",
+                "source_key": "speed_lark",
+                "record_key": "r-4",
+                "recognized_cost_code": "04-00",
+                "split_amount": 40,
+                "source_batch_id": "batch-7",
+                "output_revision": 7,
+            },
+        ]
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def __call__(self, query: str, params: tuple[Any, ...]):
+        normalized = " ".join(query.lower().split())
+        self.calls.append((normalized, params))
+        if "from business_flow_projection_outputs" in normalized:
+            return [self.output] if self.output else []
+        project_ids = set(params[1])
+        assert project_ids
+        if "from business_flow_projection_rows" in normalized:
+            rows = [
+                row for row in self.details if row["recognized_project_id"] in project_ids
+            ]
+            rows.sort(
+                key=lambda row: (
+                    row["recognized_project_id"],
+                    row["source_key"],
+                    row["record_key"],
+                )
+            )
+            if len(params) == 6:
+                key = tuple(params[2:5])
+                rows = [
+                    row
+                    for row in rows
+                    if (
+                        row["recognized_project_id"],
+                        row["source_key"],
+                        row["record_key"],
+                    )
+                    > key
+                ]
+            return rows[: int(params[-1])]
+        if "from business_flow_projection_rollups" in normalized:
+            return [
+                {
+                    "recognized_project_id": project_id,
+                    "split_amount": sum(
+                        row["split_amount"]
+                        for row in self.details
+                        if row["recognized_project_id"] == project_id
+                    ),
+                    "row_count": sum(
+                        1
+                        for row in self.details
+                        if row["recognized_project_id"] == project_id
+                    ),
+                    "output_revision": 7,
+                }
+                for project_id in sorted(project_ids)
+            ]
+        raise AssertionError(f"unexpected projection query: {normalized}")
+
+
+def _client(runner: _ProjectionRunner) -> TestClient:
+    provider = PostgresReadModelProvider(
+        "postgresql://offline",
+        query_runner=runner,
+    )
+    app = create_app(
+        Settings(
+            api_version="0.1.0",
+            min_client_version="2.2.0",
+            supabase_url="http://kong:8000",
+            supabase_anon_key="anon",
+        ),
+        auth_backend=_Auth(),
+        read_model_provider=provider,
+    )
+    return TestClient(app)
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        "X-CostFlow-Client-Version": "2.2.0",
+    }
+
+
+def test_flow_projection_empty_filter_uses_user_scope_and_blocks_idor() -> None:
+    runner = _ProjectionRunner()
+    client = _client(runner)
+
+    first = client.get("/read-models/flow-projection", headers=_headers("user-1"))
+    second = client.get("/read-models/flow-projection", headers=_headers("user-2"))
+    denied = client.get(
+        "/read-models/flow-projection",
+        params={"project_ids": "project-1"},
+        headers=_headers("user-2"),
+    )
+
+    assert first.status_code == 200
+    assert {row["recognized_project_id"] for row in first.json()["payload"]["details"]} == {
+        "project-1",
+        "project-2",
+    }
+    assert second.status_code == 200
+    assert {row["recognized_project_id"] for row in second.json()["payload"]["details"]} == {
+        "project-2"
+    }
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "project_access_denied"
+
+
+def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
+    runner = _ProjectionRunner()
+    client = _client(runner)
+
+    first = client.get(
+        "/read-models/flow-projection",
+        params={"project_ids": "project-1", "limit": 2},
+        headers=_headers("user-1"),
+    )
+    replay = client.get(
+        "/read-models/flow-projection",
+        params={"project_ids": "project-1", "limit": 2},
+        headers=_headers("user-1"),
+    )
+    reordered_scope = client.get(
+        "/read-models/flow-projection",
+        params=[("project_ids", "project-2"), ("project_ids", "project-1"), ("limit", "2")],
+        headers=_headers("user-1"),
+    )
+    canonical_scope = client.get(
+        "/read-models/flow-projection",
+        params=[("project_ids", "project-1"), ("project_ids", "project-2"), ("limit", "2")],
+        headers=_headers("user-1"),
+    )
+    cursor = first.json()["payload"]["next_cursor"]
+    second = client.get(
+        "/read-models/flow-projection",
+        params={"project_ids": "project-1", "limit": 2, "cursor": cursor},
+        headers=_headers("user-1"),
+    )
+
+    first_body = first.json()
+    assert first.status_code == 200
+    assert [row["record_key"] for row in first_body["payload"]["details"]] == ["r-1", "r-2"]
+    assert first_body["payload"]["output_revision"] == 7
+    assert first_body["payload"]["schema_version"] == "flow_projection.v1"
+    assert first_body["generated_at"] == "2026-07-11T10:00:00+00:00"
+    assert first_body["snapshot_version"] == replay.json()["snapshot_version"]
+    assert first_body["payload"]["canonical_hash"] == replay.json()["payload"]["canonical_hash"]
+    assert reordered_scope.json()["snapshot_version"] == canonical_scope.json()["snapshot_version"]
+    assert [row["record_key"] for row in second.json()["payload"]["details"]] == ["r-3"]
+    cross_scope = client.get(
+        "/read-models/flow-projection",
+        params={"project_ids": "project-2", "limit": 2, "cursor": cursor},
+        headers=_headers("user-1"),
+    )
+    assert cross_scope.status_code == 400
+    assert cross_scope.json()["code"] == "invalid_cursor"
+    detail_sql = [sql for sql, _params in runner.calls if "projection_rows" in sql]
+    assert all(" offset " not in f" {sql} " for sql in detail_sql)
+    assert any("(recognized_project_id, source_key, record_key) >" in sql for sql in detail_sql)
+
+
+def test_flow_projection_no_authorized_projects_never_queries_domain_rows() -> None:
+    runner = _ProjectionRunner()
+    client = _client(runner)
+
+    response = client.get(
+        "/read-models/flow-projection",
+        headers=_headers("no-projects"),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["payload"]["details"] == []
+    assert response.json()["payload"]["rollups"] == []
+    assert not any("projection_rows" in sql for sql, _params in runner.calls)
+
+
+def test_flow_projection_fails_closed_without_migration_or_output() -> None:
+    class UndefinedTable(Exception):
+        sqlstate = "42P01"
+
+    def missing_migration(_query, _params):
+        raise UndefinedTable("projection table missing")
+
+    missing_provider = PostgresReadModelProvider(
+        "postgresql://offline",
+        query_runner=missing_migration,
+    )
+    missing_app = create_app(
+        Settings(),
+        auth_backend=_Auth(),
+        read_model_provider=missing_provider,
+    )
+    missing = TestClient(missing_app).get(
+        "/read-models/flow-projection",
+        headers=_headers("user-1"),
+    )
+
+    runner = _ProjectionRunner()
+    runner.output = {}
+    unavailable = _client(runner).get(
+        "/read-models/flow-projection",
+        headers=_headers("user-1"),
+    )
+
+    assert missing.status_code == 503
+    assert missing.json()["code"] == "read_model_unavailable"
+    assert unavailable.status_code == 503
+    assert unavailable.json()["code"] == "read_model_unavailable"

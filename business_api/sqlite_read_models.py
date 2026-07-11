@@ -24,6 +24,7 @@ from costflow.services.repository_adapters import (
 )
 
 from .models import UserContext
+from .read_models import ReadModelUnavailable
 
 
 class SQLiteReadModelProvider:
@@ -199,6 +200,18 @@ class SQLiteReadModelProvider:
             "has_more": len(rows) > clean_limit,
             "source_keys": list(clean_source_keys),
         }
+
+    def flow_projection(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        limit: int = 200,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        del project_ids, limit, cursor
+        raise ReadModelUnavailable(
+            "flow projection requires migration 019 and the PostgreSQL read-model provider"
+        )
 
     def _custom_columns(
         self, view_key: str, *, include_deleted: bool = False

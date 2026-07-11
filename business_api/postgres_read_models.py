@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from .models import UserContext
+from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 
@@ -335,6 +339,122 @@ class PostgresReadModelProvider:
             "source_keys": list(clean_source_keys),
         }
 
+    def flow_projection(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        limit: int = 200,
+        cursor: str = "",
+    ) -> dict[str, Any]:
+        clean_project_ids = tuple(
+            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
+        )
+        clean_limit = max(1, min(int(limit or 200), 500))
+
+        def fetch(query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
+            try:
+                return self._fetchall(query, params)
+            except Exception as exc:
+                if _is_projection_schema_unavailable(exc):
+                    raise ReadModelUnavailable(
+                        "flow projection migration 019 is unavailable"
+                    ) from exc
+                raise
+
+        outputs = fetch(
+            """select output_revision, source_key, source_batch_id,
+                      detail_rows, rollup_rows, created_at
+            from business_flow_projection_outputs
+            order by output_revision desc
+            limit 1""",
+            (),
+        )
+        if not outputs:
+            raise ReadModelUnavailable("flow projection output is unavailable")
+        output = outputs[0]
+        output_revision = _int(output.get("output_revision"))
+        if output_revision <= 0:
+            raise ReadModelUnavailable("flow projection output revision is unavailable")
+        generated_at = _text(output.get("created_at"))
+        if not generated_at:
+            raise ReadModelUnavailable("flow projection output timestamp is unavailable")
+        scope_hash = _flow_scope_hash(clean_project_ids)
+        cursor_key = _decode_flow_cursor(
+            cursor,
+            output_revision=output_revision,
+            scope_hash=scope_hash,
+        )
+        details: list[dict[str, Any]] = []
+        rollups: list[dict[str, Any]] = []
+        has_more = False
+        next_cursor = ""
+        if clean_project_ids:
+            detail_query = """
+                select recognized_project_id, source_key, record_key,
+                       recognized_cost_code, split_amount, source_batch_id,
+                       output_revision
+                from business_flow_projection_rows
+                where org_id=%s and recognized_project_id=any(%s)
+            """
+            params: tuple[Any, ...]
+            if cursor_key is not None:
+                detail_query += """
+                  and (recognized_project_id, source_key, record_key) > (%s,%s,%s)
+                """
+                params = (
+                    self._org_id,
+                    list(clean_project_ids),
+                    cursor_key[0],
+                    cursor_key[1],
+                    cursor_key[2],
+                    clean_limit + 1,
+                )
+            else:
+                params = (self._org_id, list(clean_project_ids), clean_limit + 1)
+            detail_query += """
+                order by recognized_project_id, source_key, record_key
+                limit %s
+            """
+            fetched = fetch(detail_query, params)
+            has_more = len(fetched) > clean_limit
+            details = [_flow_detail(row) for row in fetched[:clean_limit]]
+            if has_more and details:
+                last = details[-1]
+                next_cursor = _encode_flow_cursor(
+                    output_revision=output_revision,
+                    scope_hash=scope_hash,
+                    key=(
+                        last["recognized_project_id"],
+                        last["source_key"],
+                        last["record_key"],
+                    ),
+                )
+            rollups = [
+                _flow_rollup(row)
+                for row in fetch(
+                    """select recognized_project_id, sum(split_amount) as split_amount,
+                              sum(row_count) as row_count,
+                              max(output_revision) as output_revision
+                    from business_flow_projection_rollups
+                    where org_id=%s and recognized_project_id=any(%s)
+                    group by recognized_project_id
+                    order by recognized_project_id""",
+                    (self._org_id, list(clean_project_ids)),
+                )
+            ]
+        payload = {
+            "schema_version": "flow_projection.v1",
+            "output_revision": output_revision,
+            "generated_at": generated_at,
+            "project_ids": list(clean_project_ids),
+            "details": details,
+            "rollups": rollups,
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+        }
+        payload["canonical_hash"] = _flow_canonical_hash(payload)
+        return payload
+
     def _project_rows(self, *, include_sub_rows: bool) -> list[dict[str, Any]]:
         rows = self._fetchall(
             """
@@ -635,8 +755,87 @@ def _json_dict(value: Any) -> dict[str, Any]:
     return {}
 
 
+def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "recognized_project_id": _text(row.get("recognized_project_id")),
+        "source_key": _text(row.get("source_key")),
+        "record_key": _text(row.get("record_key")),
+        "recognized_cost_code": _text(row.get("recognized_cost_code")),
+        "split_amount": _to_float(row.get("split_amount")),
+        "source_batch_id": _text(row.get("source_batch_id")),
+        "output_revision": _int(row.get("output_revision")),
+    }
+
+
+def _flow_rollup(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "recognized_project_id": _text(row.get("recognized_project_id")),
+        "split_amount": _to_float(row.get("split_amount")),
+        "row_count": _int(row.get("row_count")),
+        "output_revision": _int(row.get("output_revision")),
+    }
+
+
+def _flow_scope_hash(project_ids: tuple[str, ...]) -> str:
+    canonical = json.dumps(list(project_ids), separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _encode_flow_cursor(
+    *,
+    output_revision: int,
+    scope_hash: str,
+    key: tuple[str, str, str],
+) -> str:
+    raw = json.dumps(
+        [output_revision, scope_hash, *key],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_flow_cursor(
+    cursor: str,
+    *,
+    output_revision: int,
+    scope_hash: str,
+) -> tuple[str, str, str] | None:
+    clean = _text(cursor)
+    if not clean:
+        return None
+    try:
+        padded = clean + "=" * (-len(clean) % 4)
+        value = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as exc:
+        raise InvalidReadModelCursor("flow projection cursor is invalid") from exc
+    if (
+        not isinstance(value, list)
+        or len(value) != 5
+        or _int(value[0]) != output_revision
+        or _text(value[1]) != scope_hash
+        or not all(_text(item) for item in value[2:])
+    ):
+        raise InvalidReadModelCursor("flow projection cursor does not match this revision or scope")
+    return _text(value[2]), _text(value[3]), _text(value[4])
+
+
+def _flow_canonical_hash(payload: Mapping[str, Any]) -> str:
+    canonical = json.dumps(
+        dict(payload),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _is_undefined_table(exc: Exception) -> bool:
     return exc.__class__.__name__ == "UndefinedTable" or getattr(exc, "sqlstate", "") == "42P01"
+
+
+def _is_projection_schema_unavailable(exc: Exception) -> bool:
+    return _is_undefined_table(exc) or getattr(exc, "sqlstate", "") == "42703"
 
 
 def _text(value: Any) -> str:

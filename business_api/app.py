@@ -49,6 +49,7 @@ from .models import (
 )
 from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission, mutation_action
 from .read_models import (
+    InvalidReadModelCursor,
     ReadModelProvider,
     ReadModelUnavailable,
     UnavailableReadModelProvider,
@@ -1187,6 +1188,64 @@ def create_app(
                     user,
                 ),
             )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
+    @app.get("/read-models/flow-projection", response_model=ReadModelEnvelope)
+    async def read_flow_projection(
+        user: UserContext = Depends(_require_user),
+        project_ids: list[str] = Query(default_factory=list),
+        limit: int = Query(default=200, ge=1, le=500),
+        cursor: str = Query(default=""),
+    ) -> ReadModelEnvelope:
+        requested = tuple(
+            sorted(
+                {
+                    str(project_id or "").strip()
+                    for project_id in project_ids
+                    if str(project_id or "").strip()
+                }
+            )
+        )
+        if requested:
+            _require_project_access(list(requested), user)
+            effective = requested
+        else:
+            effective = tuple(
+                sorted(
+                    {
+                        str(project_id or "").strip()
+                        for project_id in user.project_ids
+                        if str(project_id or "").strip()
+                    }
+                )
+            )
+        provider: ReadModelProvider = app.state.read_model_provider
+        scope = {
+            "project_ids": list(effective),
+            "limit": limit,
+            "cursor": str(cursor or ""),
+        }
+        try:
+            payload = provider.flow_projection(
+                project_ids=effective,
+                limit=limit,
+                cursor=cursor,
+            )
+            return build_read_model_envelope(
+                "flow_projection",
+                scope=scope,
+                payload=payload,
+                generated_at=str(payload.get("generated_at") or ""),
+            )
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_cursor", "message": str(exc)},
+            ) from exc
         except ReadModelUnavailable as exc:
             raise HTTPException(
                 status_code=503,
