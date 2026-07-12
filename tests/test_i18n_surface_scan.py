@@ -336,6 +336,7 @@ def _build_ai_cost_actions_surface(request: Any) -> tuple[str, list[str], dict[s
 
 
 def _build_payment_widget_surface(_request: Any) -> tuple[str, list[str], dict[str, list[str]]]:
+    _request.getfixturevalue("qapp")
     reset_debug_tracking()
     widget = PaymentViewWidget()
     data = {f"P{i:02d}": _payment_timeline(f"P{i:02d}") for i in range(30)}
@@ -345,6 +346,7 @@ def _build_payment_widget_surface(_request: Any) -> tuple[str, list[str], dict[s
 
 
 def _build_report_widget_surface(_request: Any) -> tuple[str, list[str], dict[str, list[str]]]:
+    _request.getfixturevalue("qapp")
     reset_debug_tracking()
     report = CostReportWidget()
     report.load_snapshots(
