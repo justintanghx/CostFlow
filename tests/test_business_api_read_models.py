@@ -111,6 +111,7 @@ class FakeReadModelProvider:
                 {
                     "source_key": "speed_lark",
                     "record_key": "speed-1",
+                    "project_id": "project-1",
                     "request_no": "REQ-1",
                     "amount": "10.0",
                 }
