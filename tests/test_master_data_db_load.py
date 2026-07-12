@@ -291,9 +291,12 @@ class MasterDataCrudTest(unittest.TestCase):
         self.assertEqual(p.parent_id, "S1000-00")
 
     def test_recognize_vendors_if_missing_fills_then_noops(self):
-        from costflow.db import FlowTransactionDAO
+        from costflow.db import FlowTransactionDAO, SettingsDAO
         from costflow.master_data_sync import recognize_vendors_if_missing
         from costflow.project_map import Vendor, VendorIndex
+        from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
+        SettingsDAO(self.db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
 
         FlowTransactionDAO(self.db).replace_source(
             "speed_lark",
