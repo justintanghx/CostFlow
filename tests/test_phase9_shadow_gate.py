@@ -108,6 +108,23 @@ class _Connection:
         self.closed = True
 
 
+class _SeededMigrationError(RuntimeError):
+    def __init__(self, *, secret: str, raw_sql: str, sqlstate: str) -> None:
+        self.sqlstate = sqlstate
+        super().__init__(f"migration failed: {secret}; {raw_sql}")
+
+
+class _FailingMigrationConnection(_Connection):
+    def __init__(self, error: _SeededMigrationError) -> None:
+        super().__init__()
+        self.error = error
+
+    def execute(self, sql: str, params=None):
+        if "as migration_marker" in " ".join(sql.lower().split()):
+            raise self.error
+        return super().execute(sql, params)
+
+
 def _output(capsys) -> tuple[str, dict[str, object]]:
     raw = capsys.readouterr().out
     return raw, json.loads(raw)
@@ -282,6 +299,68 @@ def test_checksum_drift_rolls_back_before_any_migration_or_test(tmp_path, capsys
     assert connection.rollbacks == 1
     assert test_calls == []
     assert "secret" not in raw
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "expected_sqlstate"),
+    [("42P01", "42P01"), ("not-safe", mod.UNAVAILABLE)],
+)
+def test_migration_failure_re_raises_after_recording_only_sanitized_fields(
+    tmp_path, sqlstate, expected_sqlstate
+):
+    root, _expected = _migration_root(tmp_path)
+    secret = "postgresql://gate:secret-never-emit@host/costflow_shadow"
+    raw_sql = "drop table private_customer_records"
+    error = _SeededMigrationError(secret=secret, raw_sql=raw_sql, sqlstate=sqlstate)
+    connection = _FailingMigrationConnection(error)
+    failure: dict[str, str] = {}
+
+    with pytest.raises(_SeededMigrationError) as raised:
+        mod._apply_migrations(connection, mod.discover_migrations(root), migration_failure=failure)
+
+    assert raised.value is error
+    assert connection.rollbacks == 1
+    assert failure == {
+        "migration_version": "013",
+        "migration_basename": "013_gate_test.sql",
+        "sqlstate": expected_sqlstate,
+        "exception_class": "_SeededMigrationError",
+        "operation_category": "migration_sql_apply",
+    }
+    assert secret not in json.dumps(failure)
+    assert raw_sql not in json.dumps(failure)
+    assert str(error) not in json.dumps(failure)
+
+
+def test_terminal_migration_failure_emits_only_sanitized_fields(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+    secret = "postgresql://gate:secret-never-emit@host/costflow_shadow"
+    raw_sql = "drop table private_customer_records"
+    error = _SeededMigrationError(secret=secret, raw_sql=raw_sql, sqlstate="42P01")
+    connection = _FailingMigrationConnection(error)
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": secret},
+        connector=lambda _dsn: connection,
+        test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
+    )
+
+    assert exit_code == mod.EXIT_MIGRATION
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "migration_apply_failed"
+    assert payload["migration_failure"] == {
+        "migration_version": "013",
+        "migration_basename": "013_gate_test.sql",
+        "sqlstate": "42P01",
+        "exception_class": "_SeededMigrationError",
+        "operation_category": "migration_sql_apply",
+    }
+    assert connection.rollbacks == 1
+    assert secret not in raw
+    assert raw_sql not in raw
+    assert str(error) not in raw
 
 
 def test_unavailable_advisory_lock_fails_once_without_retry(tmp_path, capsys):

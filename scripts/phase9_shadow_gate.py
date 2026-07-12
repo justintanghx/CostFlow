@@ -30,6 +30,10 @@ TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 30))
 MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+SQLSTATE_RE = re.compile(r"^[A-Za-z0-9]{5}$")
+SAFE_BASENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+SAFE_CLASS_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+UNAVAILABLE = "unavailable_not_recovered"
 MIGRATION_LOCK_KEY = int.from_bytes(
     hashlib.sha256(b"costflow-phase9-shadow-migrations-013-029").digest()[:8],
     byteorder="big",
@@ -150,7 +154,30 @@ def _row_value(row: Any, key: str, index: int) -> Any:
     return row[index]
 
 
-def _apply_migrations(connection: Any, migrations: tuple[Migration, ...]) -> dict[str, Any]:
+def _safe_migration_failure(
+    migration: Migration, exc: Exception, *, operation_category: str
+) -> dict[str, str]:
+    version = str(migration.version)
+    basename = Path(str(migration.filename)).name
+    sqlstate = str(getattr(exc, "sqlstate", "") or "")
+    exception_class = type(exc).__name__
+    return {
+        "migration_version": version if version.isdigit() else UNAVAILABLE,
+        "migration_basename": basename if SAFE_BASENAME_RE.fullmatch(basename) else UNAVAILABLE,
+        "sqlstate": sqlstate if SQLSTATE_RE.fullmatch(sqlstate) else UNAVAILABLE,
+        "exception_class": (
+            exception_class if SAFE_CLASS_NAME_RE.fullmatch(exception_class) else UNAVAILABLE
+        ),
+        "operation_category": operation_category,
+    }
+
+
+def _apply_migrations(
+    connection: Any,
+    migrations: tuple[Migration, ...],
+    *,
+    migration_failure: dict[str, str] | None = None,
+) -> dict[str, Any]:
     with connection.transaction():
         database_row = connection.execute(
             "select current_database() as database_name"
@@ -203,15 +230,33 @@ def _apply_migrations(connection: Any, migrations: tuple[Migration, ...]) -> dic
             if migration.version in existing:
                 already_applied.append(migration.version)
                 continue
-            connection.execute(migration.sql)
-            connection.execute(
-                """
-                insert into public.phase9_shadow_migrations(
-                  migration_version, filename, sha256
-                ) values (%s, %s, %s)
-                """,
-                (migration.version, migration.filename, migration.sha256),
-            )
+            try:
+                connection.execute(migration.sql)
+            except Exception as exc:
+                if migration_failure is not None:
+                    migration_failure.update(
+                        _safe_migration_failure(
+                            migration, exc, operation_category="migration_sql_apply"
+                        )
+                    )
+                raise
+            try:
+                connection.execute(
+                    """
+                    insert into public.phase9_shadow_migrations(
+                      migration_version, filename, sha256
+                    ) values (%s, %s, %s)
+                    """,
+                    (migration.version, migration.filename, migration.sha256),
+                )
+            except Exception as exc:
+                if migration_failure is not None:
+                    migration_failure.update(
+                        _safe_migration_failure(
+                            migration, exc, operation_category="migration_ledger_record"
+                        )
+                    )
+                raise
             applied.append(migration.version)
     return {"applied": applied, "already_applied": already_applied}
 
@@ -343,11 +388,15 @@ def main(
         migrations=migrations,
     )
 
-    def fail(failure: GateFailure) -> int:
+    def fail(
+        failure: GateFailure, *, migration_failure: Mapping[str, str] | None = None
+    ) -> int:
         manifest["status"] = "failed"
         manifest["error_code"] = failure.error_code
         if failure.context:
             manifest["error_context"] = failure.context
+        if migration_failure:
+            manifest["migration_failure"] = dict(migration_failure)
         _emit(manifest, args.json_out)
         return failure.exit_code
 
@@ -369,17 +418,23 @@ def main(
         return fail(failure)
 
     connection = None
+    migration_failure: dict[str, str] = {}
     try:
         try:
             connection = (connector or _default_connector)(dsn)
             manifest["connection_opened"] = True
         except Exception as exc:
             raise GateFailure("connection_failed", EXIT_CONFIG) from exc
-        manifest["migration_result"] = _apply_migrations(connection, migrations)
+        manifest["migration_result"] = _apply_migrations(
+            connection, migrations, migration_failure=migration_failure
+        )
     except GateFailure as failure:
         return fail(failure)
     except Exception:
-        return fail(GateFailure("migration_apply_failed", EXIT_MIGRATION))
+        return fail(
+            GateFailure("migration_apply_failed", EXIT_MIGRATION),
+            migration_failure=migration_failure,
+        )
     finally:
         if connection is not None:
             connection.close()
