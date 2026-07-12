@@ -41,10 +41,6 @@ def _load_necessary_conflicts(path: Path | None) -> list[dict[str, Any]]:
     return [dict(row) for row in payload]
 
 
-def _sha256(path: Path) -> str:
-    return canonical_file_sha256(path)
-
-
 def _validate_nonproduction_baseline(
     path: Path,
     *,
@@ -71,9 +67,9 @@ def _validate_nonproduction_baseline(
         raise ValueError("source SQLite path does not match the frozen baseline fixture")
     if necessary_conflicts.resolve() != (ROOT / conflicts_path).resolve():
         raise ValueError("necessary-conflicts path does not match the frozen baseline fixture")
-    if _sha256(source_sqlite) != str(source.get("sha256") or "").strip().lower():
+    if canonical_file_sha256(source_sqlite) != str(source.get("sha256") or "").strip().lower():
         raise ValueError("source SQLite does not match the frozen baseline hash")
-    if _sha256(necessary_conflicts) != str(conflicts.get("sha256") or "").strip().lower():
+    if canonical_file_sha256(necessary_conflicts) != str(conflicts.get("sha256") or "").strip().lower():
         raise ValueError("necessary-conflicts file does not match the frozen baseline hash")
 
 
