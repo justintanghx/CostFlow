@@ -14,7 +14,7 @@ returns bigint language plpgsql security definer set search_path = public as $$
 declare deleted_count bigint;
 begin
   delete from business_diagnostics_events where created_at < p_now - interval '180 days';
-  get diagnostics row_count = deleted_count;
+  get diagnostics deleted_count = row_count;
   return deleted_count;
 end;
 $$;

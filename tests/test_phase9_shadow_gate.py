@@ -224,17 +224,20 @@ def test_default_plan_lists_ordered_hashes_and_never_opens(tmp_path, capsys):
     assert "secret" not in raw
 
 
-def test_repository_catalog_keeps_023_pg15_do_terminator_and_ordered_hashes():
+def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     migrations = mod.discover_migrations()
 
     assert [migration.version for migration in migrations] == list(mod.MIGRATION_VERSIONS)
-    migration = next(item for item in migrations if item.version == "023")
-    assert migration.filename == "023_import_lifecycle.sql"
-    assert "end;\n$$;" in migration.sql.replace("\r\n", "\n")
-    assert "end $$;" not in migration.sql
-    assert migration.sha256 == hashlib.sha256(
-        (mod.ROOT / "business_api" / "sql" / migration.filename).read_bytes()
-    ).hexdigest()
+    by_version = {migration.version: migration for migration in migrations}
+    assert by_version["021"].filename == "021_unified_diagnostics_retention.sql"
+    assert "get diagnostics deleted_count = row_count;" in by_version["021"].sql
+    assert "get diagnostics row_count = deleted_count;" not in by_version["021"].sql
+    assert by_version["023"].filename == "023_import_lifecycle.sql"
+    assert "end;\n$$;" in by_version["023"].sql.replace("\r\n", "\n")
+    for migration in migrations:
+        assert migration.sha256 == hashlib.sha256(
+            (mod.ROOT / "business_api" / "sql" / migration.filename).read_bytes()
+        ).hexdigest()
 
 
 def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsys):
