@@ -5,7 +5,7 @@ import unittest
 import pandas as pd
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
-from costflow.db import Database, FlowTransactionDAO
+from costflow.db import Database, FlowTransactionDAO, SettingsDAO
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import record_id_for_key
 from costflow.services.analysis_views import (
@@ -25,6 +25,7 @@ class RedesignPhase789Test(unittest.TestCase):
         self.db_path = handle.name
         handle.close()
         self.db = Database(self.db_path)
+        SettingsDAO(self.db).set("cloud.business_api_read_models", "0")
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.cleanup)
         self.seed_master_data()

@@ -251,7 +251,7 @@ class CostSummaryPresenter:
     ):
         self.db = db
         self.org_id = org_id
-        self.flow_projection_rows = tuple(dict(row) for row in flow_projection_rows)
+        self.flow_projection_rows = _presenter_flow_rows(db, flow_projection_rows)
 
     def build_view(
         self,
@@ -2299,6 +2299,22 @@ def _flow_rows_by_record_id(
         if rid and rid not in out:
             out[rid] = row
     return out
+
+
+def _presenter_flow_rows(
+    db: Database, flow_projection_rows: Iterable[Mapping[str, Any]] = ()
+) -> tuple[dict[str, Any], ...]:
+    """Resolve presenter rows without ever falling back in Business-API mode."""
+    rows = tuple(dict(row) for row in flow_projection_rows)
+    if rows:
+        return rows
+    from .business_api_read_models import business_api_read_models_enabled
+
+    if business_api_read_models_enabled(db):
+        return ()
+    from costflow.recovery.legacy_flow_runtime import flow_rows_for_disabled_business_api
+
+    return flow_rows_for_disabled_business_api(db)
 
 
 def _project_mappings(db: Database, org_id: str) -> dict[str, Mapping[str, Any]]:

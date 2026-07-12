@@ -8,19 +8,20 @@ scope-cost-code handling and Phase 4/6 formula results.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..cost_code import CostCodeEntry, CostCodeIndex
 from ..cost_logic import FEE_MATERIAL, FEE_OTHER, FEE_SUBCONTRACTOR, classify_fee_category
-from ..db import Database, FlowTransactionDAO
+from ..db import Database
 from ..master_data_sync import LOCAL_ORG_ID
 from .project_views import (
     CostSummaryPresenter,
     PresentedView,
     _flow_rows_by_record_id,
     _leaf_split_assignments,
+    _presenter_flow_rows,
     _to_float,
 )
 
@@ -57,10 +58,18 @@ class AnalysisView:
 class UnifiedAnalysisPresenter:
     """Build Phase 8 analysis views from the local SQLite cache."""
 
-    def __init__(self, db: Database, cost_codes: CostCodeIndex, *, org_id: str = LOCAL_ORG_ID):
+    def __init__(
+        self,
+        db: Database,
+        cost_codes: CostCodeIndex,
+        *,
+        org_id: str = LOCAL_ORG_ID,
+        flow_projection_rows: Iterable[Mapping[str, Any]] = (),
+    ):
         self.db = db
         self.cost_codes = cost_codes
         self.org_id = org_id
+        self.flow_projection_rows = _presenter_flow_rows(db, flow_projection_rows)
 
     def _cached_view(self, key: str, builder) -> AnalysisView:
         from .cache_coordinator import CacheCoordinator, CacheKey
@@ -231,7 +240,7 @@ class UnifiedAnalysisPresenter:
         return build_cost_metrics_analysis_view(summary)
 
     def _detail_rows(self) -> list[AnalysisRow]:
-        flow_by_record = _flow_rows_by_record_id(FlowTransactionDAO(self.db).all_rows())
+        flow_by_record = _flow_rows_by_record_id(self.flow_projection_rows)
         project_ids = _project_ids(self.db, self.org_id)
         assignments = _leaf_split_assignments(self.db, self.org_id, project_ids)
         profiles = _profiles(self.db, self.org_id)

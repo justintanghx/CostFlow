@@ -1134,7 +1134,10 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
 
 
 def test_scoped_window_and_right_click_service_integration(loaded_window, sample_projects):
+    from costflow.db import SettingsDAO
+
     window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     _select_projects(window, sample_projects)
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
     summary_rows = window._v2_dyn_grid.grid_model().rows()
@@ -1327,6 +1330,7 @@ def test_scoped_window_resolves_project_count_from_ui_overrides(loaded_window, s
     from costflow.db import FlowTransactionDAO, SettingsDAO
 
     window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     db = window._costflow_db
     project_id = "SCOPE-UI-1"
     db.execute(

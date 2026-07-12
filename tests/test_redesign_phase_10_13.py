@@ -3,7 +3,7 @@ import tempfile
 import unittest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
-from costflow.db import Database, FlowTransactionDAO
+from costflow.db import Database, FlowTransactionDAO, SettingsDAO
 from costflow.schema import record_id_for_key
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
 from costflow.services.permissions import (
@@ -37,6 +37,7 @@ class RedesignPhase1013Test(unittest.TestCase):
         self.db_path = handle.name
         handle.close()
         self.db = Database(self.db_path)
+        SettingsDAO(self.db).set("cloud.business_api_read_models", "0")
         self.addCleanup(self.cleanup)
 
     def cleanup(self):

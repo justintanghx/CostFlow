@@ -4,7 +4,14 @@ import tempfile
 import unittest
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
-from costflow.db import SCHEMA_VERSION, AuditLogDAO, ConflictLogDAO, Database, FlowTransactionDAO
+from costflow.db import (
+    SCHEMA_VERSION,
+    AuditLogDAO,
+    ConflictLogDAO,
+    Database,
+    FlowTransactionDAO,
+    SettingsDAO,
+)
 from costflow.services.analysis_views import UnifiedAnalysisPresenter
 from costflow.services.permissions import (
     ROLE_EDITOR,
@@ -29,6 +36,7 @@ class RedesignPhase1415Test(unittest.TestCase):
         self.db_path = handle.name
         handle.close()
         self.db = Database(self.db_path)
+        SettingsDAO(self.db).set("cloud.business_api_read_models", "0")
         self.addCleanup(self.cleanup)
 
     def cleanup(self):

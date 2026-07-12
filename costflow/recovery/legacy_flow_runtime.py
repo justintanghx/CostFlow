@@ -3,6 +3,13 @@
 from __future__ import annotations
 
 
+def flow_rows_for_disabled_business_api(db) -> tuple[dict, ...]:
+    """Read local flow rows only for an explicitly disabled Business API session."""
+    from costflow.db import FlowTransactionDAO
+
+    return tuple(dict(row) for row in FlowTransactionDAO(db).all_rows())
+
+
 def affected_flow_rows(window, token: str) -> list[dict]:
     """Return legacy local flow rows affected by one mapping token."""
     rows = [
