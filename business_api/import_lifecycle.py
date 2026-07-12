@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import time
 import uuid
@@ -214,6 +215,7 @@ class PostgresImportLifecycleStore:
                         base_revision=int(base_revision),
                         file_hash=clean_hash,
                         file_bytes=int(file_bytes),
+                        preview_metadata=preview_metadata,
                     ):
                         raise RuntimeError(
                             "idempotency key was already used for different preview input"
@@ -522,13 +524,25 @@ class PostgresImportLifecycleStore:
         base_revision: int,
         file_hash: str,
         file_bytes: int,
+        preview_metadata: dict[str, Any],
     ) -> bool:
+        if "parsed_fingerprint" not in preview_metadata:
+            return (
+                str(row.get("actor_session_id") or "") == actor_session_id
+                and tuple(str(item) for item in (row.get("project_ids") or []))
+                == tuple(project_ids)
+                and int(row.get("base_revision") or 0) == base_revision
+                and str(row.get("file_hash") or "") == file_hash
+                and int(row.get("file_bytes") or 0) == file_bytes
+            )
         return (
             str(row.get("actor_session_id") or "") == actor_session_id
             and tuple(str(item) for item in (row.get("project_ids") or [])) == tuple(project_ids)
             and int(row.get("base_revision") or 0) == base_revision
-            and str(row.get("file_hash") or "") == file_hash
-            and int(row.get("file_bytes") or 0) == file_bytes
+            and json.dumps(
+                dict(row.get("preview_metadata") or {}), sort_keys=True, separators=(",", ":")
+            )
+            == json.dumps(dict(preview_metadata), sort_keys=True, separators=(",", ":"), default=str)
         )
 
     @staticmethod

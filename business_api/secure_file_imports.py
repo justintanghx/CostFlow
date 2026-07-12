@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import json
 import os
 import secrets
 import tempfile
@@ -99,6 +100,7 @@ class ImportRun:
     parser_version: str
     status: str = "uploaded"
     file_hash: str = ""
+    content_fingerprint: str = ""
     bytes_received: int = 0
     result: dict[str, Any] | None = None
     error: str = ""
@@ -113,15 +115,21 @@ class InMemoryImportRunStore:
         self._keys: dict[tuple[str, str, str, str], str] = {}
 
     def start(
-        self, *, user_id: str, request: ImportRequest, file_hash: str, byte_count: int
+        self,
+        *,
+        user_id: str,
+        request: ImportRequest,
+        file_hash: str,
+        byte_count: int,
+        content_fingerprint: str = "",
     ) -> ImportRun:
         key = (request.org_id, user_id, request.import_type, request.idempotency_key)
         existing_id = self._keys.get(key)
         if existing_id:
             existing = self.runs[existing_id]
-            if existing.file_hash != file_hash:
+            if existing.content_fingerprint != (content_fingerprint or file_hash):
                 raise ImportConflictError(
-                    "idempotency key was already used for different file content"
+                    "idempotency key was already used for different import content"
                 )
             return existing
         run = ImportRun(
@@ -130,6 +138,7 @@ class InMemoryImportRunStore:
             request=request,
             parser_version=PARSER_VERSION,
             file_hash=file_hash,
+            content_fingerprint=content_fingerprint or file_hash,
             bytes_received=byte_count,
             status="validating",
         )
@@ -171,13 +180,30 @@ class SecureImportService:
                     file_hash=file_hash,
                     byte_count=byte_count,
                 )
-            run = self._runs.start(user_id=user.user_id, request=request, file_hash=file_hash, byte_count=byte_count)
-            if run.status == "succeeded" and run.result is not None:
-                return dict(run.result)
             try:
                 parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
+                run = self._runs.start(
+                    user_id=user.user_id,
+                    request=request,
+                    file_hash=file_hash,
+                    byte_count=byte_count,
+                    content_fingerprint=_parsed_fingerprint(parsed),
+                )
+                if run.status == "succeeded" and run.result is not None:
+                    return dict(run.result)
+                existing = self._pending.get(run.run_id)
+                if existing is not None:
+                    lifecycle = self._lifecycle.runs.get(run.run_id)
+                    if lifecycle is not None and lifecycle.status == "awaiting_confirmation":
+                        return {
+                            "run_id": lifecycle.run_id,
+                            "status": lifecycle.status,
+                            "preview_token": lifecycle.preview_token,
+                            "report": lifecycle.report,
+                        }
                 payload = open(staged, "rb").read()
                 lifecycle = self._lifecycle.preview(payload=payload, base_revision=request.base_revision)
+                run.run_id = lifecycle.run_id
                 run.status = "awaiting_confirmation"
                 self._pending[lifecycle.run_id] = (parsed, run, apply)
                 return {"run_id": lifecycle.run_id, "status": lifecycle.status, "preview_token": lifecycle.preview_token, "report": lifecycle.report}
@@ -356,6 +382,8 @@ class SecureImportService:
             payload = source.read()
         report = inspect_archive(payload)
         preview_token = secrets.token_urlsafe(24)
+        request_metadata = asdict(request)
+        parsed_fingerprint = _parsed_fingerprint(parsed)
         persisted = await self._durable_lifecycle.persist_preview(
             org_id=request.org_id,
             user_id=user.user_id,
@@ -369,7 +397,10 @@ class SecureImportService:
             parser_version=PARSER_VERSION,
             preview_token=preview_token,
             preview_report=report,
-            preview_metadata={"request": asdict(request)},
+            preview_metadata={
+                "request": request_metadata,
+                "parsed_fingerprint": parsed_fingerprint,
+            },
             upload_payload=payload,
             parsed_state=asdict(parsed),
         )
@@ -466,6 +497,13 @@ def _request_from_durable(row: dict[str, Any]) -> ImportRequest:
     request_state = dict(metadata.get("request") or {})
     request_state["project_ids"] = tuple(request_state.get("project_ids") or ())
     return ImportRequest(**request_state)
+
+
+def _parsed_fingerprint(parsed: ParsedImportFile) -> str:
+    canonical = json.dumps(
+        asdict(parsed), ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _stage_and_hash(
