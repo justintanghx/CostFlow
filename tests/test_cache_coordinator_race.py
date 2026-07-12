@@ -20,6 +20,7 @@ import time
 import pytest
 
 from costflow.db import Database
+from costflow.services import cache_coordinator
 from costflow.services.cache_coordinator import CacheCoordinator, CacheKey
 
 
@@ -164,6 +165,7 @@ def test_db_write_failure_returns_memory_value(db, monkeypatch):
 def test_different_keys_dont_block_each_other(db, monkeypatch):
     """per-key 锁: 不同 cache_key 并发不互相阻塞 (各自 builder 并行)。"""
     monkeypatch.setenv("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1")
+    assert cache_coordinator._fine_lock_enabled()
     coord = CacheCoordinator(db)
     start_barrier = threading.Barrier(5)
     concurrent_peak = {"n": 0, "cur": 0}

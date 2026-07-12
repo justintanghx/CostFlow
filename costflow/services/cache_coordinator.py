@@ -22,7 +22,10 @@ T = TypeVar("T")
 #      (OS 调度乱序覆盖, 老写自动 no-op, 磁盘永远最新);
 #   C. per-key lockmap 替单一 RLock —— 数学消除 Race C (慢 builder 后覆盖快 builder, 同 key 串行)。
 # flag=0 退回单一 RLock + INSERT OR REPLACE 老行为。
-_FINE_LOCK = os.environ.get("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1") != "0"
+
+def _fine_lock_enabled() -> bool:
+    """Read the coordination mode at the call boundary, not module import time."""
+    return os.environ.get("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1") != "0"
 
 
 def _emit_perf(label: str, **fields) -> None:
@@ -175,7 +178,7 @@ class CacheCoordinator:
         revision = self.current_revision(key.namespace, source_path=source_path)
         storage = key.storage_key()
 
-        if not _FINE_LOCK:
+        if not _fine_lock_enabled():
             # ── flag OFF: 老行为 (单一 RLock 整段持有 + INSERT OR REPLACE) ──
             with self._lock:
                 hit = self._memory.get(storage)
