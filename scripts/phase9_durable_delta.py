@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sqlite3
@@ -24,6 +23,7 @@ from business_api.durable_history import (  # noqa: E402
     SQLiteDurableSourceAdapter,
     run_durable_delta,
 )
+from costflow.services.cloud_migration_bundle_verify import canonical_file_sha256  # noqa: E402
 
 TARGET_DSN_ENV = {
     "shadow": "PHASE9_SHADOW_DB_DSN",
@@ -42,11 +42,7 @@ def _load_necessary_conflicts(path: Path | None) -> list[dict[str, Any]]:
 
 
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    return canonical_file_sha256(path)
 
 
 def _validate_nonproduction_baseline(

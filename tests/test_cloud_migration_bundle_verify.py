@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 from costflow.services.cloud_migration_bundle_verify import (
+    canonical_file_sha256,
     verify_cloud_migration_bundle,
     write_cloud_migration_bundle_verification_report,
 )
@@ -20,7 +20,7 @@ def test_cloud_migration_bundle_verify_accepts_matching_manifest_and_file(tmp_pa
     table_path = tables_dir / "cloud_project_master.jsonl"
     payload = '{"project_id":"proj-1"}\n'
     table_path.write_text(payload, encoding="utf-8")
-    digest = hashlib.sha256(table_path.read_bytes()).hexdigest()
+    digest = canonical_file_sha256(table_path)
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
         json.dumps(
@@ -111,7 +111,7 @@ def test_cloud_migration_bundle_verify_script_runs_from_repo_root(tmp_path) -> N
     table_path = tables_dir / "cloud_project_master.jsonl"
     payload = '{"project_id":"proj-1"}\n'
     table_path.write_text(payload, encoding="utf-8")
-    digest = hashlib.sha256(table_path.read_bytes()).hexdigest()
+    digest = canonical_file_sha256(table_path)
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
         json.dumps(
@@ -153,3 +153,34 @@ def test_cloud_migration_bundle_verify_script_runs_from_repo_root(tmp_path) -> N
     assert result.returncode == 0, result.stderr
     assert "cloud_migration_bundle_verify_20260706T050000Z.json" in result.stdout
     assert "cloud_migration_bundle_verify_20260706T050000Z.md" in result.stdout
+
+
+def test_bundle_verification_normalizes_line_endings_but_rejects_content_changes(tmp_path) -> None:
+    tables_dir = tmp_path / "tables"
+    tables_dir.mkdir()
+    table_path = tables_dir / "cloud_project_master.jsonl"
+    table_path.write_bytes(b'{"project_id":"proj-1"}\r\n')
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "bundle_kind": "inventory",
+                "machine_label": "cross-platform",
+                "tables": [
+                    {
+                        "table_name": "cloud_project_master",
+                        "classification": "cloud_authoritative_now",
+                        "cloud_target": "cloud_project_master",
+                        "row_count": 1,
+                        "file_name": "tables/cloud_project_master.jsonl",
+                        "sha256": canonical_file_sha256(table_path),
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    table_path.write_bytes(b'{"project_id":"proj-1"}\n')
+    assert verify_cloud_migration_bundle(str(manifest_path)).ok is True
+    table_path.write_bytes(b'{"project_id":"proj-2"}\r\n')
+    assert verify_cloud_migration_bundle(str(manifest_path)).ok is False

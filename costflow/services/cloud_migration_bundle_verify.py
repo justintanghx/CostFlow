@@ -12,6 +12,23 @@ from typing import Any
 from ..paths import diagnostics_dir
 
 VALID_BUNDLE_KINDS = {"inventory", "comparison"}
+CANONICAL_TEXT_SUFFIXES = {".json", ".jsonl"}
+
+
+def canonical_file_sha256(path: str | os.PathLike[str]) -> str:
+    """Hash fixture text after LF normalization; binary inputs retain exact bytes."""
+    source = os.fspath(path)
+    with open(source, "rb") as handle:
+        raw = handle.read()
+    if os.path.splitext(source)[1].lower() in CANONICAL_TEXT_SUFFIXES:
+        raw = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _canonical_text_line_count(path: str) -> int:
+    with open(path, "rb") as handle:
+        raw = handle.read().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return raw.count(b"\n") + int(bool(raw) and not raw.endswith(b"\n"))
 
 
 @dataclass(frozen=True)
@@ -202,13 +219,8 @@ def _verify_table_row(
             issues=("referenced table file is missing",),
         )
 
-    digest = hashlib.sha256()
-    actual_row_count = 0
-    with open(table_path, "rb") as handle:
-        for raw_line in handle:
-            digest.update(raw_line)
-            actual_row_count += 1
-    actual_sha256 = digest.hexdigest()
+    actual_sha256 = canonical_file_sha256(table_path)
+    actual_row_count = _canonical_text_line_count(table_path)
     issues: list[str] = []
     if actual_row_count != manifest_row_count:
         issues.append("row_count mismatch")

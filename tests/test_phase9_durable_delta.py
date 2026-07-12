@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from copy import deepcopy
 from pathlib import Path
@@ -367,6 +368,35 @@ def test_nonproduction_baseline_rejects_fixture_or_target_mismatch() -> None:
             source_sqlite=fixture_dir / "durable_source.sqlite",
             necessary_conflicts=fixture_dir / "necessary_conflicts.json",
             target="shadow",
+        )
+
+
+def test_nonproduction_baseline_normalizes_conflict_line_endings_but_rejects_content(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fixture_dir = Path("tests/fixtures/phase9_nonproduction_authority")
+    copied_root = tmp_path / "repo"
+    copied_fixture = copied_root / "tests" / "fixtures" / fixture_dir.name
+    copied_fixture.parent.mkdir(parents=True)
+    shutil.copytree(fixture_dir, copied_fixture)
+    conflicts = copied_fixture / "necessary_conflicts.json"
+    conflicts.write_bytes(conflicts.read_bytes().replace(b"\n", b"\r\n"))
+    monkeypatch.setattr("scripts.phase9_durable_delta.ROOT", copied_root)
+
+    _validate_nonproduction_baseline(
+        copied_fixture / "baseline.json",
+        source_sqlite=copied_fixture / "durable_source.sqlite",
+        necessary_conflicts=conflicts,
+        target="staging",
+    )
+    conflicts.write_bytes(conflicts.read_bytes().replace(b"server-1", b"server-2"))
+    with pytest.raises(ValueError, match="frozen baseline hash"):
+        _validate_nonproduction_baseline(
+            copied_fixture / "baseline.json",
+            source_sqlite=copied_fixture / "durable_source.sqlite",
+            necessary_conflicts=conflicts,
+            target="staging",
         )
 
 
