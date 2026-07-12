@@ -35,7 +35,11 @@ def test_preview_confirm_idempotency_and_cancel() -> None:
         store.confirm(run_id=cancelled.run_id, token=cancelled.preview_token, base_revision=3, apply=lambda: {})
 
 
-@pytest.mark.parametrize("payload,limits", [(_xlsx(sheets=2), {"sheets": 1}), (_xlsx(rows=3), {"rows": 2}), (_xlsx(columns=3), {"columns": 2})])
+@pytest.mark.parametrize(
+    "payload,limits",
+    [(_xlsx(sheets=2), {"sheets": 1}), (_xlsx(rows=3), {"rows": 2}), (_xlsx(columns=3), {"columns": 2})],
+    ids=("sheets_over_limit", "rows_over_limit", "columns_over_limit"),
+)
 def test_preview_rejects_sheet_row_column_limits(payload: bytes, limits: dict[str, int]) -> None:
     with pytest.raises(ImportArchiveRejected):
         ImportLifecycleStore().preview(payload=payload, base_revision=0, limits=limits)
