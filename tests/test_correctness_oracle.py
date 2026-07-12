@@ -37,8 +37,9 @@ _DB = _real_db_path()
 
 
 @pytest.mark.skipif(_DB is None, reason="无真实库(CI 跳过); 本地放 data/costflow.db 即跑")
-def test_oracle_snapshot_nonempty_and_deterministic():
+def test_oracle_snapshot_nonempty_and_deterministic(monkeypatch):
     """裁判能算出真值, 且同一库连算两次分毫相等(确定性=裁判可信的前提)。"""
+    monkeypatch.setenv("COSTFLOW_BUSINESS_API_READ_MODELS", "0")
     ctx = load_headless(_DB)
     assert ctx is not None, "加载真实库失败"
     assert len(ctx.records) > 0, "未加载到任何流程记录"

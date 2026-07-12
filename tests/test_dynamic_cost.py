@@ -81,13 +81,15 @@ def test_display_flag():
 
 def test_cost_summary_gated_by_include_in_dynamic_and_user_override(tmp_path):
     """成本汇总只统计「是否计入动态=是」的叶子; 用户覆盖可把不计入的改成计入(owner 2026-06-07)。"""
-    from costflow.db import CellStateDAO, Database, FlowTransactionDAO
+    from costflow.db import CellStateDAO, Database, FlowTransactionDAO, SettingsDAO
     from costflow.schema import record_id_for_key
+    from costflow.services import business_api_read_models as read_models
     from costflow.services.cache_coordinator import CacheCoordinator
     from costflow.services.project_views import CostSummaryPresenter
 
     db = Database(str(tmp_path / "cs_dyn.db"))
     try:
+        SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         db.execute(
             "INSERT INTO cloud_project_master(org_id, project_id, project_name, created_at, updated_at) "
             "VALUES('local','P1','Proj One','1','1')"

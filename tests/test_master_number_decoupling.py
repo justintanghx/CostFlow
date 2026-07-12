@@ -30,6 +30,9 @@ class _PushCloud:
 
 
 def test_project_number_edit_skips_full_refresh_and_split_rewrite(main_window, monkeypatch):
+    from costflow.db import SettingsDAO
+    from costflow.services import business_api_read_models as read_models
+
     window = main_window
     db = window._costflow_db
     dao = MasterDataMirrorDAO(db)
@@ -53,8 +56,41 @@ def test_project_number_edit_skips_full_refresh_and_split_rewrite(main_window, m
         "VALUES('local', 'project-uid', 'Budget A', 1, '1.0', '1.0', 1, 0)"
     )
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     after_calls = []
     monkeypatch.setattr(window, "_v2_after_master_data_changed", lambda: after_calls.append(True))
+    refresh_hints = []
+    monkeypatch.setattr(
+        window,
+        "_v2_apply_master_edit_refresh_hint",
+        lambda hint, *, changed: refresh_hints.append((hint, changed)),
+    )
+    authoritative = {
+        "project_uid": "project-uid",
+        "project_number": "S0500",
+        "project_name": "100 Main St",
+        "explicit_parent_uid": "",
+        "revision": 3,
+    }
+    commits = []
+
+    class _Client:
+        def is_available(self) -> bool:
+            return True
+
+        def read_projects(self):
+            return {"payload": [dict(authoritative)]}
+
+        def commit_mutation(self, payload):
+            commits.append(payload)
+            authoritative["project_number"] = payload["payload"]["new_value"]
+            authoritative["revision"] = 4
+            return {"ok": True, "revision": 4}
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client(),
+    )
     before_split = [
         dict(row)
         for row in db.fetchall(
@@ -71,10 +107,19 @@ def test_project_number_edit_skips_full_refresh_and_split_rewrite(main_window, m
     )
 
     assert after_calls == []
+    assert refresh_hints == [("current_row_only", True)]
+    assert authoritative["project_uid"] == "project-uid"
+    assert authoritative["project_number"] == "S0999"
+    assert commits[0]["entity_id"] == "project-uid"
+    assert commits[0]["payload"] == {
+        "field_key": "project_info_project_id",
+        "new_value": "S0999",
+        "source_window": "project_info",
+    }
     assert [
         (row["project_id"], row["project_number"], row["project_name"])
         for row in dao.list_projects(LOCAL_ORG_ID)
-    ] == [("project-uid", "S0999", "100 Main St")]
+    ] == [("project-uid", "S0500", "100 Main St")]
     assert [
         dict(row)
         for row in db.fetchall(
