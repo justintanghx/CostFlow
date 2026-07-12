@@ -23,12 +23,14 @@ SCRIPTS = ROOT / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
-from phase9_postgres_prepare import DEFAULT_SHADOW_DB  # noqa: E402
+from phase9_postgres_prepare import DEFAULT_SHADOW_DB, DEFAULT_STAGING_DB  # noqa: E402
 
 DEFAULT_RUNTIME_DSN_ENV = "PHASE9_SHADOW_DB_DSN"
 DEFAULT_MIGRATION_DSN_ENV = "PHASE9_SHADOW_MIGRATION_DSN"
 TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 TEST_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
+TEST_TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
+TARGET_DATABASES = {"shadow": DEFAULT_SHADOW_DB, "staging": DEFAULT_STAGING_DB}
 MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 31))
 MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]|30))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -152,15 +154,20 @@ def discover_migrations(root: Path = ROOT) -> tuple[Migration, ...]:
     return tuple(found[version] for version in MIGRATION_VERSIONS)
 
 
-def validate_shadow_dsn(dsn: str) -> None:
+def validate_target_dsn(dsn: str, *, database: str) -> None:
     try:
         parsed = urlsplit(str(dsn or "").strip())
     except ValueError as exc:
         raise GateFailure("invalid_shadow_dsn", EXIT_CONFIG) from exc
     if parsed.scheme not in {"postgres", "postgresql"}:
         raise GateFailure("invalid_shadow_dsn", EXIT_CONFIG)
-    if unquote(parsed.path) != f"/{DEFAULT_SHADOW_DB}":
+    if unquote(parsed.path) != f"/{database}":
         raise GateFailure("invalid_shadow_dsn", EXIT_CONFIG)
+
+
+def validate_shadow_dsn(dsn: str) -> None:
+    """Preserve the shadow-only validator for legacy callers."""
+    validate_target_dsn(dsn, database=DEFAULT_SHADOW_DB)
 
 
 def _row_value(row: Any, key: str, index: int) -> Any:
@@ -219,6 +226,7 @@ def _apply_migrations(
     connection: Any,
     migrations: tuple[Migration, ...],
     *,
+    database: str = DEFAULT_SHADOW_DB,
     migration_failure: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     def capture(exc: Exception, *, operation_category: str, migration: Migration | None = None) -> None:
@@ -233,9 +241,7 @@ def _apply_migrations(
                 database_row = connection.execute(
                     "select current_database() as database_name"
                 ).fetchone()
-                if not database_row or str(_row_value(database_row, "database_name", 0)) != (
-                    DEFAULT_SHADOW_DB
-                ):
+                if not database_row or str(_row_value(database_row, "database_name", 0)) != database:
                     raise GateFailure("connected_database_rejected", EXIT_CONFIG)
             except Exception as exc:
                 capture(exc, operation_category="database_identity_check")
@@ -364,6 +370,7 @@ def _run_tests(
     admin_dsn: str,
     runtime_dsn_env: str,
     migration_dsn_env: str,
+    target: str,
     environ: Mapping[str, str],
     root: Path,
     test_runner: Callable[..., Any],
@@ -382,6 +389,7 @@ def _run_tests(
         child_env.pop(name, None)
     child_env[TEST_DSN_ENV] = runtime_dsn
     child_env[TEST_ADMIN_DSN_ENV] = admin_dsn
+    child_env[TEST_TARGET_ENV] = target
     command = [
         sys.executable,
         "-m",
@@ -411,6 +419,7 @@ def _base_manifest(
     *,
     mode: str,
     target: str,
+    database: str,
     runtime_dsn_env: str,
     migration_dsn_env: str,
     migrations: tuple[Migration, ...],
@@ -419,7 +428,7 @@ def _base_manifest(
         "schema_version": 1,
         "mode": mode,
         "target": target,
-        "database": DEFAULT_SHADOW_DB,
+        "database": database,
         "runtime_dsn_env": runtime_dsn_env,
         "migration_dsn_env": migration_dsn_env,
         "status": "planned" if mode == "plan" else "running",
@@ -459,11 +468,13 @@ def main(
     migrations = discover_migrations(root)
     mode = "apply" if args.apply else "plan"
     target = str(args.target or "").strip().lower()
+    database = TARGET_DATABASES.get(target, "")
     runtime_dsn_env = str(args.runtime_dsn_env or "").strip()
     migration_dsn_env = str(args.migration_dsn_env or "").strip()
     manifest = _base_manifest(
         mode=mode,
         target=target,
+        database=database,
         runtime_dsn_env=runtime_dsn_env,
         migration_dsn_env=migration_dsn_env,
         migrations=migrations,
@@ -481,7 +492,7 @@ def main(
         _emit(manifest, args.json_out)
         return failure.exit_code
 
-    if target != "shadow":
+    if not database:
         return fail(GateFailure("target_rejected", EXIT_CONFIG))
     if not args.apply:
         _emit(manifest, args.json_out)
@@ -501,8 +512,8 @@ def main(
     if runtime_dsn == migration_dsn:
         return fail(GateFailure("dual_role_dsn_identity_rejected", EXIT_CONFIG))
     try:
-        validate_shadow_dsn(runtime_dsn)
-        validate_shadow_dsn(migration_dsn)
+        validate_target_dsn(runtime_dsn, database=database)
+        validate_target_dsn(migration_dsn, database=database)
     except GateFailure as failure:
         return fail(failure)
 
@@ -515,7 +526,7 @@ def main(
         except Exception as exc:
             raise GateFailure("connection_failed", EXIT_CONFIG) from exc
         manifest["migration_result"] = _apply_migrations(
-            connection, migrations, migration_failure=migration_failure
+            connection, migrations, database=database, migration_failure=migration_failure
         )
     except GateFailure as failure:
         return fail(failure, migration_failure=migration_failure)
@@ -534,6 +545,7 @@ def main(
             admin_dsn=migration_dsn,
             runtime_dsn_env=runtime_dsn_env,
             migration_dsn_env=migration_dsn_env,
+            target=target,
             environ=current_env,
             root=root,
             test_runner=test_runner or _default_test_runner,

@@ -21,6 +21,8 @@ from business_api.import_lifecycle import PostgresImportLifecycleStore
 
 _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 _ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
+_TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
+_TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
 
 
 def _run_async(coro):
@@ -35,22 +37,43 @@ def _run_async(coro):
         asyncio.set_event_loop_policy(previous_policy)
 
 
+def _expected_target_database(target: str | None = None) -> str:
+    value = str(os.environ.get(_TARGET_ENV, "shadow") if target is None else target).strip().casefold()
+    try:
+        return _TARGET_DATABASES[value]
+    except KeyError as exc:
+        raise ValueError(f"{_TARGET_ENV} must be shadow or staging") from exc
+
+
+@pytest.mark.parametrize(
+    ("target", "database"), (("shadow", "costflow_shadow"), ("staging", "costflow_staging"))
+)
+def test_real_postgres_target_allowlist(target: str, database: str) -> None:
+    assert _expected_target_database(target) == database
+    with pytest.raises(ValueError, match="shadow or staging"):
+        _expected_target_database("production")
+
+
 @pytest.fixture(scope="module")
 def shadow_dsn() -> str:
+    try:
+        expected_database = _expected_target_database()
+    except ValueError as exc:
+        pytest.fail(str(exc))
     dsn = str(os.environ.get(_RUNTIME_DSN_ENV) or "").strip()
     if not dsn:
         pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
     parsed = urlsplit(dsn)
     if parsed.scheme not in {"postgres", "postgresql"}:
         pytest.fail("COSTFLOW_TEST_POSTGRES_DSN must be a PostgreSQL URL")
-    if unquote(parsed.path) != "/costflow_shadow":
-        pytest.fail("COSTFLOW_TEST_POSTGRES_DSN must target costflow_shadow")
+    if unquote(parsed.path) != f"/{expected_database}":
+        pytest.fail(f"COSTFLOW_TEST_POSTGRES_DSN must target {expected_database}")
 
     from psycopg import Connection
 
     with Connection.connect(dsn, autocommit=True) as connection:
-        if connection.execute("select current_database()").fetchone()[0] != "costflow_shadow":
-            pytest.fail("connected PostgreSQL database is not costflow_shadow")
+        if connection.execute("select current_database()").fetchone()[0] != expected_database:
+            pytest.fail(f"connected PostgreSQL database is not {expected_database}")
         if connection.execute("select current_user").fetchone()[0] != "costflow_business":
             pytest.fail("runtime PostgreSQL binding must use costflow_business")
     return dsn
@@ -58,6 +81,10 @@ def shadow_dsn() -> str:
 
 @pytest.fixture(scope="module")
 def shadow_admin_dsn() -> str:
+    try:
+        expected_database = _expected_target_database()
+    except ValueError as exc:
+        pytest.fail(str(exc))
     dsn = str(os.environ.get(_ADMIN_DSN_ENV) or "").strip()
     if not dsn:
         if not str(os.environ.get(_RUNTIME_DSN_ENV) or "").strip():
@@ -66,11 +93,13 @@ def shadow_admin_dsn() -> str:
     if dsn == str(os.environ.get(_RUNTIME_DSN_ENV) or "").strip():
         pytest.fail("runtime and admin PostgreSQL bindings must be distinct")
     parsed = urlsplit(dsn)
-    if parsed.scheme not in {"postgres", "postgresql"} or unquote(parsed.path) != "/costflow_shadow":
-        pytest.fail("admin PostgreSQL binding must target costflow_shadow")
+    if parsed.scheme not in {"postgres", "postgresql"} or unquote(parsed.path) != f"/{expected_database}":
+        pytest.fail(f"admin PostgreSQL binding must target {expected_database}")
     from psycopg import Connection
 
     with Connection.connect(dsn, autocommit=True) as connection:
+        if connection.execute("select current_database()").fetchone()[0] != expected_database:
+            pytest.fail(f"connected PostgreSQL database is not {expected_database}")
         if connection.execute("select current_user = 'costflow_business'").fetchone()[0]:
             pytest.fail("admin PostgreSQL binding must not use costflow_business")
     return dsn

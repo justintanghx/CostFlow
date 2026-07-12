@@ -29,6 +29,8 @@ from business_api.sessions import PostgresSessionChecker, SessionCheckError
 _SHADOW_SCHEMA_RE = re.compile(r"^costflow_lane_a_[0-9a-f]+$")
 _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 _ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
+_TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
+_TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
 
 
 def _run_async(coro):
@@ -43,12 +45,23 @@ def _run_async(coro):
         asyncio.set_event_loop_policy(previous_policy)
 
 
-def _shadow_test_target(dsn: str, schema: str = "") -> tuple[str, bool]:
+def _expected_target_database(target: str | None = None) -> str:
+    value = str(os.environ.get(_TARGET_ENV, "shadow") if target is None else target).strip().casefold()
+    try:
+        return _TARGET_DATABASES[value]
+    except KeyError as exc:
+        raise ValueError(f"{_TARGET_ENV} must be shadow or staging") from exc
+
+
+def _postgres_test_target(
+    dsn: str, schema: str = "", *, expected_database: str | None = None
+) -> tuple[str, bool]:
+    expected_database = expected_database or _expected_target_database()
     parsed = urlsplit(dsn)
     if parsed.scheme not in {"postgres", "postgresql"}:
         raise ValueError("COSTFLOW_TEST_POSTGRES_DSN must be a PostgreSQL URL")
-    if unquote(parsed.path) != "/costflow_shadow":
-        raise ValueError("COSTFLOW_TEST_POSTGRES_DSN must target costflow_shadow")
+    if unquote(parsed.path) != f"/{expected_database}":
+        raise ValueError(f"COSTFLOW_TEST_POSTGRES_DSN must target {expected_database}")
     if schema and not _SHADOW_SCHEMA_RE.fullmatch(schema):
         raise ValueError("COSTFLOW_TEST_POSTGRES_SCHEMA is not an approved lane A schema")
     return (schema or f"costflow_lane_a_{uuid.uuid4().hex}", bool(schema))
@@ -70,15 +83,29 @@ def test_project_read_payload_is_limited_to_authenticated_scope() -> None:
     assert scoped["entity_revisions"] == {"project-1": 2}
 
 
-def test_shadow_postgres_target_rejects_non_shadow_database_and_bad_schema() -> None:
-    with pytest.raises(ValueError, match="costflow_shadow"):
-        _shadow_test_target("postgresql://user:pass@localhost/costflow_production")
+@pytest.mark.parametrize(
+    ("target", "database"), (("shadow", "costflow_shadow"), ("staging", "costflow_staging"))
+)
+def test_postgres_target_allowlist_accepts_expected_database_and_rejects_mismatch(
+    target: str, database: str
+) -> None:
+    assert _expected_target_database(target) == database
+    with pytest.raises(ValueError, match=database):
+        _postgres_test_target(
+            "postgresql://user:pass@localhost/costflow_production", expected_database=database
+        )
     with pytest.raises(ValueError, match="approved lane A schema"):
-        _shadow_test_target("postgresql://user:pass@localhost/costflow_shadow", "public")
-    assert _shadow_test_target(
-        "postgresql://user:pass@localhost/costflow_shadow",
+        _postgres_test_target(f"postgresql://user:pass@localhost/{database}", "public", expected_database=database)
+    assert _postgres_test_target(
+        f"postgresql://user:pass@localhost/{database}",
         "costflow_lane_a_abcdef",
+        expected_database=database,
     ) == ("costflow_lane_a_abcdef", True)
+
+
+def test_postgres_target_allowlist_rejects_unknown_target() -> None:
+    with pytest.raises(ValueError, match="shadow or staging"):
+        _expected_target_database("production")
 
 
 def test_authoritative_json_dump_normalizes_postgres_scalars() -> None:
@@ -106,17 +133,19 @@ def postgres_dsn():
         pytest.fail(f"{_ADMIN_DSN_ENV} is required for isolated schema setup and cleanup")
     if admin_dsn == base_dsn:
         pytest.fail("runtime and admin PostgreSQL bindings must be distinct")
-    schema, precreated_schema = _shadow_test_target(
+    expected_database = _expected_target_database()
+    schema, precreated_schema = _postgres_test_target(
         base_dsn,
         os.environ.get("COSTFLOW_TEST_POSTGRES_SCHEMA", "").strip(),
+        expected_database=expected_database,
     )
     from psycopg import Connection, conninfo
 
     admin = Connection.connect(admin_dsn, autocommit=True)
     try:
         current_database = admin.execute("select current_database()").fetchone()[0]
-        if current_database != "costflow_shadow":
-            raise RuntimeError("connected PostgreSQL database is not costflow_shadow")
+        if current_database != expected_database:
+            raise RuntimeError(f"connected PostgreSQL database is not {expected_database}")
         if admin.execute("select current_user = 'costflow_business'").fetchone()[0]:
             raise RuntimeError("admin PostgreSQL binding must not use costflow_business")
         admin.execute("set lock_timeout = '2s'")

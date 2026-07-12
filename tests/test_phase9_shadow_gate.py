@@ -410,6 +410,54 @@ def test_apply_rejects_every_production_target_before_env_or_connection(target, 
     assert payload["connection_opened"] is False
 
 
+def test_apply_accepts_staging_target_and_binds_its_database(tmp_path, capsys):
+    root, expected = _migration_root(tmp_path)
+    connection = _Connection(database="costflow_staging")
+
+    exit_code = mod.main(
+        [
+            "--apply",
+            "--target",
+            "staging",
+            "--runtime-dsn-env",
+            "STAGING_RUNTIME_DSN",
+            "--migration-dsn-env",
+            "STAGING_MIGRATION_DSN",
+        ],
+        root=root,
+        environ={
+            "STAGING_RUNTIME_DSN": "postgresql://costflow_business:runtime@db/costflow_staging",
+            "STAGING_MIGRATION_DSN": "postgresql://migrator:admin@db/costflow_staging",
+        },
+        connector=lambda _dsn: connection,
+        test_runner=lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=b"", stderr=b""
+        ),
+    )
+
+    assert exit_code == mod.EXIT_OK
+    _raw, payload = _output(capsys)
+    assert payload["database"] == "costflow_staging"
+    assert payload["migration_result"]["applied"] == [item[0] for item in expected]
+
+
+@pytest.mark.parametrize(
+    ("target", "dsn", "expected"),
+    (
+        ("shadow", "postgresql://u:p@db/costflow_shadow", True),
+        ("staging", "postgresql://u:p@db/costflow_staging", True),
+        ("staging", "postgresql://u:p@db/costflow_shadow", False),
+    ),
+)
+def test_target_dsn_validation_is_allowlisted_and_fails_closed(target, dsn, expected):
+    database = mod.TARGET_DATABASES[target]
+    if expected:
+        mod.validate_target_dsn(dsn, database=database)
+    else:
+        with pytest.raises(mod.GateFailure, match="invalid_shadow_dsn"):
+            mod.validate_target_dsn(dsn, database=database)
+
+
 @pytest.mark.parametrize(
     "secret",
     [
