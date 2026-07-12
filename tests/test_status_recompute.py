@@ -12,8 +12,9 @@ import os
 import tempfile
 import unittest
 
-from costflow.db import Database, FlowTransactionDAO
+from costflow.db import Database, FlowTransactionDAO, SettingsDAO
 from costflow.schema import record_id_for_key
+from costflow.services import business_api_read_models as read_models
 from costflow.services.project_views import CostSummaryPresenter
 from costflow.services.split_cache import invalidate_source_split_cache
 
@@ -24,6 +25,7 @@ class StatusRecomputeTest(unittest.TestCase):
         self.db_path = handle.name
         handle.close()
         self.db = Database(self.db_path)
+        SettingsDAO(self.db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         self.addCleanup(self._cleanup)
         self.db.execute(
             """
