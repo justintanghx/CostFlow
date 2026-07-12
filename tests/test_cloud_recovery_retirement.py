@@ -179,7 +179,6 @@ def test_b5b4_leaves_only_project_views_authority_findings() -> None:
     root = Path(__file__).resolve().parents[1]
     report = build_runtime_authority_report(root)
 
-    assert len(report.local_raw_source_findings) == 10
-    assert {finding.path for finding in report.local_raw_source_findings} == {
-        "costflow/services/project_views.py"
-    }
+    assert report.ready is True
+    assert report.local_raw_source_findings == ()
+    assert report.retired_runtime_files_present == ()
