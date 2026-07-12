@@ -2847,6 +2847,8 @@ def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
     duplicate_preview = duplicate_preview_response.json()
     assert first_preview["status"] == "awaiting_confirmation"
     assert duplicate_preview["status"] == "awaiting_confirmation"
+    assert duplicate_preview["run_id"] == first_preview["run_id"]
+    assert duplicate_preview["preview_token"] == first_preview["preview_token"]
     still_before_confirm = client.get(
         "/source/revisions?source_kind=source_rows&source_key=speed_lark",
         headers=_admin_headers(),

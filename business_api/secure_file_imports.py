@@ -180,6 +180,7 @@ class SecureImportService:
                     file_hash=file_hash,
                     byte_count=byte_count,
                 )
+            run = None
             try:
                 parsed = parse_import_path(import_type=request.import_type, filename=request.filename, upload_path=staged)
                 run = self._runs.start(
@@ -208,8 +209,9 @@ class SecureImportService:
                 self._pending[lifecycle.run_id] = (parsed, run, apply)
                 return {"run_id": lifecycle.run_id, "status": lifecycle.status, "preview_token": lifecycle.preview_token, "report": lifecycle.report}
             except Exception as exc:
-                run.status = "failed"
-                run.error = str(exc)
+                if run is not None:
+                    run.status = "failed"
+                    run.error = str(exc)
                 raise
 
     async def confirm(
@@ -500,9 +502,12 @@ def _request_from_durable(row: dict[str, Any]) -> ImportRequest:
 
 
 def _parsed_fingerprint(parsed: ParsedImportFile) -> str:
-    canonical = json.dumps(
-        asdict(parsed), ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
-    )
+    state = asdict(parsed)
+    for row in state.get("rows", []):
+        if isinstance(row, dict):
+            for key in ("source_artifact_path", "imported_at", "updated_at"):
+                row.pop(key, None)
+    canonical = json.dumps(state, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
