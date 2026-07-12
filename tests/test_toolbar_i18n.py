@@ -29,15 +29,15 @@ class ToolbarI18nTest(unittest.TestCase):
         self.assertIn("Export", self.tb.btn_export.text())
         self.assertIn("Undo", self.tb.btn_undo.text())
         self.assertIn("Columns", self.tb.btn_columns.text())
-        self.assertIn("Save/Sync", self.tb.btn_save.text())
+        self.assertFalse(hasattr(self.tb, "btn_save"))
 
     def test_menu_actions_translate(self):
         set_language("en")
         self.tb.retranslate()
         texts = [a.text() for a, _ in self.tb._i18n_actions]
-        self.assertTrue(any("Export Current View (Excel)" == t for t in texts), texts)
-        self.assertTrue(any("Show Split Rows" == t for t in texts), texts)
-        self.assertTrue(any("Upload Changes to Cloud" == t for t in texts), texts)
+        self.assertIn("Export Current View (Excel)", texts)
+        self.assertIn("Show Split Rows", texts)
+        self.assertNotIn("Upload Changes to Cloud", texts)
 
     def test_counter_format_follows_language(self):
         set_language("en")

@@ -524,11 +524,12 @@ def _build_recognition_mapping_surface(
 ) -> tuple[str, list[str], dict[str, list[str]]]:
     from PyQt6.QtWidgets import QDialog
 
-    from costflow.db import FlowTransactionDAO
+    from costflow.db import FlowTransactionDAO, SettingsDAO
     from costflow.project_map import Project, ProjectIndex, VendorIndex
 
     window = request.getfixturevalue("loaded_window")
     db = window._costflow_db
+    SettingsDAO(db).set("cloud.business_api_read_models", "0")
     window._costflow_projects = ProjectIndex([Project(project_id="AUTO-1", name="Raw Token")])
     window._costflow_vendors = VendorIndex([])
     db.execute(

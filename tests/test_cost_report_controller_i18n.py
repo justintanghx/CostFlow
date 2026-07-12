@@ -240,6 +240,9 @@ def test_cost_report_export_dialogs_are_english(main_window, monkeypatch):
 
 
 def test_cost_report_history_dialog_is_english(main_window, monkeypatch):
+    from costflow.db import SettingsDAO
+
+    SettingsDAO(main_window._costflow_db).set("cloud.business_api_read_models", "0")
     dao = ReportVersionDAO(main_window._costflow_db)
     dao.create_version(
         "local",
