@@ -34,6 +34,18 @@ SQLSTATE_RE = re.compile(r"^[A-Za-z0-9]{5}$")
 SAFE_BASENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 SAFE_CLASS_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 UNAVAILABLE = "unavailable_not_recovered"
+OPERATION_CATEGORIES = frozenset(
+    {
+        "transaction_entry",
+        "database_identity_check",
+        "advisory_lock_setup",
+        "set_local_setup",
+        "ledger_initialization",
+        "ledger_inventory_read",
+        "migration_sql_apply",
+        "migration_ledger_record",
+    }
+)
 MIGRATION_LOCK_KEY = int.from_bytes(
     hashlib.sha256(b"costflow-phase9-shadow-migrations-013-029").digest()[:8],
     byteorder="big",
@@ -154,11 +166,14 @@ def _row_value(row: Any, key: str, index: int) -> Any:
     return row[index]
 
 
-def _safe_migration_failure(
-    migration: Migration, exc: Exception, *, operation_category: str
+def _safe_failure(
+    exc: Exception,
+    *,
+    operation_category: str,
+    migration: Migration | None = None,
 ) -> dict[str, str]:
-    version = str(migration.version)
-    basename = Path(str(migration.filename)).name
+    version = str(migration.version) if migration is not None else ""
+    basename = Path(str(migration.filename)).name if migration is not None else ""
     sqlstate = str(getattr(exc, "sqlstate", "") or "")
     exception_class = type(exc).__name__
     return {
@@ -168,7 +183,9 @@ def _safe_migration_failure(
         "exception_class": (
             exception_class if SAFE_CLASS_NAME_RE.fullmatch(exception_class) else UNAVAILABLE
         ),
-        "operation_category": operation_category,
+        "operation_category": (
+            operation_category if operation_category in OPERATION_CATEGORIES else UNAVAILABLE
+        ),
     }
 
 
@@ -178,87 +195,109 @@ def _apply_migrations(
     *,
     migration_failure: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    with connection.transaction():
-        database_row = connection.execute(
-            "select current_database() as database_name"
-        ).fetchone()
-        if not database_row or str(_row_value(database_row, "database_name", 0)) != (
-            DEFAULT_SHADOW_DB
-        ):
-            raise GateFailure("connected_database_rejected", EXIT_CONFIG)
-        lock_row = connection.execute(
-            "select pg_try_advisory_xact_lock(%s) as acquired",
-            (MIGRATION_LOCK_KEY,),
-        ).fetchone()
-        if not lock_row or not bool(_row_value(lock_row, "acquired", 0)):
-            raise GateFailure("concurrent_gate", EXIT_LOCKED)
-
-        connection.execute("set local lock_timeout = '2s'")
-        connection.execute("set local statement_timeout = '120s'")
-        connection.execute("set local application_name = 'costflow-phase9-shadow-gate'")
-        connection.execute(LEDGER_SQL)
-        rows = connection.execute(
-            """
-            select migration_version, filename, sha256
-            from public.phase9_shadow_migrations
-            order by migration_version
-            """
-        ).fetchall()
-        existing = {
-            str(_row_value(row, "migration_version", 0)): (
-                str(_row_value(row, "filename", 1)),
-                str(_row_value(row, "sha256", 2)),
+    def capture(exc: Exception, *, operation_category: str, migration: Migration | None = None) -> None:
+        if migration_failure is not None:
+            migration_failure.update(
+                _safe_failure(exc, operation_category=operation_category, migration=migration)
             )
-            for row in rows
-        }
 
-        for migration in migrations:
-            recorded = existing.get(migration.version)
-            if recorded is not None and recorded != (
-                migration.filename,
-                migration.sha256,
-            ):
-                raise GateFailure(
-                    "migration_checksum_drift",
-                    EXIT_MIGRATION,
-                    context={"version": migration.version},
-                )
-
-        applied: list[str] = []
-        already_applied: list[str] = []
-        for migration in migrations:
-            if migration.version in existing:
-                already_applied.append(migration.version)
-                continue
+    try:
+        with connection.transaction():
             try:
-                connection.execute(migration.sql)
+                database_row = connection.execute(
+                    "select current_database() as database_name"
+                ).fetchone()
+                if not database_row or str(_row_value(database_row, "database_name", 0)) != (
+                    DEFAULT_SHADOW_DB
+                ):
+                    raise GateFailure("connected_database_rejected", EXIT_CONFIG)
             except Exception as exc:
-                if migration_failure is not None:
-                    migration_failure.update(
-                        _safe_migration_failure(
-                            migration, exc, operation_category="migration_sql_apply"
-                        )
-                    )
+                capture(exc, operation_category="database_identity_check")
                 raise
             try:
-                connection.execute(
+                lock_row = connection.execute(
+                    "select pg_try_advisory_xact_lock(%s) as acquired",
+                    (MIGRATION_LOCK_KEY,),
+                ).fetchone()
+                if not lock_row or not bool(_row_value(lock_row, "acquired", 0)):
+                    raise GateFailure("concurrent_gate", EXIT_LOCKED)
+            except Exception as exc:
+                capture(exc, operation_category="advisory_lock_setup")
+                raise
+            try:
+                connection.execute("set local lock_timeout = '2s'")
+                connection.execute("set local statement_timeout = '120s'")
+                connection.execute("set local application_name = 'costflow-phase9-shadow-gate'")
+            except Exception as exc:
+                capture(exc, operation_category="set_local_setup")
+                raise
+            try:
+                connection.execute(LEDGER_SQL)
+            except Exception as exc:
+                capture(exc, operation_category="ledger_initialization")
+                raise
+            try:
+                rows = connection.execute(
                     """
-                    insert into public.phase9_shadow_migrations(
-                      migration_version, filename, sha256
-                    ) values (%s, %s, %s)
-                    """,
-                    (migration.version, migration.filename, migration.sha256),
-                )
-            except Exception as exc:
-                if migration_failure is not None:
-                    migration_failure.update(
-                        _safe_migration_failure(
-                            migration, exc, operation_category="migration_ledger_record"
-                        )
+                    select migration_version, filename, sha256
+                    from public.phase9_shadow_migrations
+                    order by migration_version
+                    """
+                ).fetchall()
+                existing = {
+                    str(_row_value(row, "migration_version", 0)): (
+                        str(_row_value(row, "filename", 1)),
+                        str(_row_value(row, "sha256", 2)),
                     )
+                    for row in rows
+                }
+            except Exception as exc:
+                capture(exc, operation_category="ledger_inventory_read")
                 raise
-            applied.append(migration.version)
-    return {"applied": applied, "already_applied": already_applied}
+
+            for migration in migrations:
+                recorded = existing.get(migration.version)
+                if recorded is not None and recorded != (
+                    migration.filename,
+                    migration.sha256,
+                ):
+                    failure = GateFailure(
+                        "migration_checksum_drift",
+                        EXIT_MIGRATION,
+                        context={"version": migration.version},
+                    )
+                    capture(failure, operation_category="ledger_inventory_read", migration=migration)
+                    raise failure
+
+            applied: list[str] = []
+            already_applied: list[str] = []
+            for migration in migrations:
+                if migration.version in existing:
+                    already_applied.append(migration.version)
+                    continue
+                try:
+                    connection.execute(migration.sql)
+                except Exception as exc:
+                    capture(exc, operation_category="migration_sql_apply", migration=migration)
+                    raise
+                try:
+                    connection.execute(
+                        """
+                        insert into public.phase9_shadow_migrations(
+                          migration_version, filename, sha256
+                        ) values (%s, %s, %s)
+                        """,
+                        (migration.version, migration.filename, migration.sha256),
+                    )
+                except Exception as exc:
+                    capture(exc, operation_category="migration_ledger_record", migration=migration)
+                    raise
+                applied.append(migration.version)
+            return {"applied": applied, "already_applied": already_applied}
+    except Exception as exc:
+        if migration_failure is not None and not migration_failure:
+            capture(exc, operation_category="transaction_entry")
+        raise
 
 
 def _default_connector(dsn: str):
@@ -429,7 +468,7 @@ def main(
             connection, migrations, migration_failure=migration_failure
         )
     except GateFailure as failure:
-        return fail(failure)
+        return fail(failure, migration_failure=migration_failure)
     except Exception:
         return fail(
             GateFailure("migration_apply_failed", EXIT_MIGRATION),

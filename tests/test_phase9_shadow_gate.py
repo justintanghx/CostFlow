@@ -125,6 +125,41 @@ class _FailingMigrationConnection(_Connection):
         return super().execute(sql, params)
 
 
+class _FailingTransaction(_Transaction):
+    def __init__(self, connection: _Connection, error: _SeededMigrationError) -> None:
+        super().__init__(connection)
+        self.error = error
+
+    def __enter__(self):
+        self.connection.transactions += 1
+        raise self.error
+
+
+class _FailingSetupConnection(_Connection):
+    def __init__(self, error: _SeededMigrationError, boundary: str) -> None:
+        super().__init__()
+        self.error = error
+        self.boundary = boundary
+
+    def transaction(self):
+        if self.boundary == "transaction_entry":
+            return _FailingTransaction(self, self.error)
+        return super().transaction()
+
+    def execute(self, sql: str, params=None):
+        normalized = " ".join(sql.lower().split())
+        matches = {
+            "database_identity_check": normalized.startswith("select current_database()"),
+            "advisory_lock_setup": "pg_try_advisory_xact_lock" in normalized,
+            "set_local_setup": normalized.startswith("set local"),
+            "ledger_initialization": normalized.startswith("create table if not exists"),
+            "ledger_inventory_read": normalized.startswith("select migration_version"),
+        }
+        if matches.get(self.boundary):
+            raise self.error
+        return super().execute(sql, params)
+
+
 def _output(capsys) -> tuple[str, dict[str, object]]:
     raw = capsys.readouterr().out
     return raw, json.loads(raw)
@@ -358,6 +393,88 @@ def test_terminal_migration_failure_emits_only_sanitized_fields(tmp_path, capsys
         "operation_category": "migration_sql_apply",
     }
     assert connection.rollbacks == 1
+    assert secret not in raw
+    assert raw_sql not in raw
+    assert str(error) not in raw
+
+
+@pytest.mark.parametrize(
+    ("boundary", "expected_rollbacks"),
+    [
+        ("transaction_entry", 0),
+        ("database_identity_check", 1),
+        ("advisory_lock_setup", 1),
+        ("set_local_setup", 1),
+        ("ledger_initialization", 1),
+        ("ledger_inventory_read", 1),
+    ],
+)
+def test_pre_migration_failure_re_raises_with_sanitized_setup_category(
+    tmp_path, boundary, expected_rollbacks
+):
+    root, _expected = _migration_root(tmp_path)
+    secret = "postgresql://gate:setup-secret-never-emit@host/costflow_shadow"
+    raw_sql = "drop table private_setup_records"
+    error = _SeededMigrationError(secret=secret, raw_sql=raw_sql, sqlstate="not-safe")
+    connection = _FailingSetupConnection(error, boundary)
+    failure: dict[str, str] = {}
+
+    with pytest.raises(_SeededMigrationError) as raised:
+        mod._apply_migrations(connection, mod.discover_migrations(root), migration_failure=failure)
+
+    assert raised.value is error
+    assert connection.rollbacks == expected_rollbacks
+    assert failure == {
+        "migration_version": mod.UNAVAILABLE,
+        "migration_basename": mod.UNAVAILABLE,
+        "sqlstate": mod.UNAVAILABLE,
+        "exception_class": "_SeededMigrationError",
+        "operation_category": boundary,
+    }
+    assert secret not in json.dumps(failure)
+    assert raw_sql not in json.dumps(failure)
+    assert str(error) not in json.dumps(failure)
+
+
+@pytest.mark.parametrize(
+    ("boundary", "expected_rollbacks"),
+    [
+        ("transaction_entry", 0),
+        ("database_identity_check", 1),
+        ("advisory_lock_setup", 1),
+        ("set_local_setup", 1),
+        ("ledger_initialization", 1),
+        ("ledger_inventory_read", 1),
+    ],
+)
+def test_terminal_pre_migration_failure_never_emits_seeded_details(
+    tmp_path, capsys, boundary, expected_rollbacks
+):
+    root, _expected = _migration_root(tmp_path)
+    secret = "postgresql://gate:terminal-secret-never-emit@host/costflow_shadow"
+    raw_sql = "drop table private_terminal_records"
+    error = _SeededMigrationError(secret=secret, raw_sql=raw_sql, sqlstate="42P01")
+    connection = _FailingSetupConnection(error, boundary)
+
+    exit_code = mod.main(
+        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        root=root,
+        environ={"SHADOW_DSN_REF": secret},
+        connector=lambda _dsn: connection,
+        test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
+    )
+
+    assert exit_code == mod.EXIT_MIGRATION
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "migration_apply_failed"
+    assert payload["migration_failure"] == {
+        "migration_version": mod.UNAVAILABLE,
+        "migration_basename": mod.UNAVAILABLE,
+        "sqlstate": "42P01",
+        "exception_class": "_SeededMigrationError",
+        "operation_category": boundary,
+    }
+    assert connection.rollbacks == expected_rollbacks
     assert secret not in raw
     assert raw_sql not in raw
     assert str(error) not in raw
