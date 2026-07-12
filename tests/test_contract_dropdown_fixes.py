@@ -162,9 +162,10 @@ def test_contract_options_for_project_scoped_and_rich(loaded_window):
 
 def test_attributed_contract_clear_is_force_empty(loaded_window):
     # bug2: 清空(Delete/清空选项)→ 强制空覆盖 [](而非删除覆盖=恢复自动), 软件不再自动填回。
-    from costflow.db import ContractRowOverrideDAO
+    from costflow.db import ContractRowOverrideDAO, SettingsDAO
 
     w = loaded_window
+    SettingsDAO(w._costflow_db).set("cloud.business_api_read_models", "0")
     w._v2_save_attributed_contract("leaf-x", "")
     ov = ContractRowOverrideDAO(w._costflow_db).all_overrides("local")
     assert "leaf-x" in ov  # 覆盖存在...
@@ -173,9 +174,10 @@ def test_attributed_contract_clear_is_force_empty(loaded_window):
 
 def test_attributed_contract_save_maps_rich_label_to_cid(loaded_window):
     # bug5: 选中富标签 → 解析回 contract id 写入覆盖。
-    from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO
+    from costflow.db import ContractLedgerDAO, ContractRowOverrideDAO, SettingsDAO
 
     w = loaded_window
+    SettingsDAO(w._costflow_db).set("cloud.business_api_read_models", "0")
     cid_a = ContractLedgerDAO(w._costflow_db).upsert_contract(
         "local",
         contract_name="基础工程",
