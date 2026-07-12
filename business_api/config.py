@@ -30,7 +30,7 @@ def _bool(name: str, default: bool) -> bool:
 @dataclass(frozen=True)
 class Settings:
     api_version: str = "0.1.0"
-    min_client_version: str = "2.2.0"
+    min_client_version: str = "2.2.1"
     service_name: str = "costflow-business-api"
     supabase_url: str = "http://kong:8000"
     supabase_anon_key: str = ""

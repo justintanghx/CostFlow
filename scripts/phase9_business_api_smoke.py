@@ -632,7 +632,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--client-version",
-        default="2.2.0",
+        default="2.2.1",
         help="Client version header used for smoke requests.",
     )
     parser.add_argument(

@@ -25,9 +25,9 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+import phase9_encoding_guard  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 from phase9_release_reproducibility import collect_reproducibility_evidence  # noqa: E402
-import phase9_encoding_guard  # noqa: E402
 
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 
@@ -195,7 +195,7 @@ def _login(
     result = _request(
         "POST",
         f"{base_url}/auth/login",
-        headers={"X-CostFlow-Client-Version": "2.2.0"},
+        headers={"X-CostFlow-Client-Version": "2.2.1"},
         json_body={"username": username, "password": password},
         ssl_context=ssl_context,
     )

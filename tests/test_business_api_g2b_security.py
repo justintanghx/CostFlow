@@ -82,7 +82,7 @@ def _app(
 def _headers(token: str) -> dict[str, str]:
     return {
         "Authorization": f"Bearer {token}",
-        "X-CostFlow-Client-Version": "2.2.0",
+        "X-CostFlow-Client-Version": "2.2.1",
         "X-CostFlow-Actor-Session-Id": "session-current",
     }
 

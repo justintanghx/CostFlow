@@ -41,7 +41,7 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     client = BusinessApiClient(
         base_url="https://example.test/business-api",
         token_provider=lambda: "token-1",
-        version_provider=lambda: "2.2.0",
+        version_provider=lambda: "2.2.1",
         transport=transport,
     )
     response = client.read_projects()
@@ -50,7 +50,7 @@ def test_business_api_client_reads_projects_and_sets_headers() -> None:
     assert seen["method"] == "GET"
     assert seen["url"] == "https://example.test/business-api/read-models/projects"
     assert seen["headers"]["Authorization"] == "Bearer token-1"
-    assert seen["headers"]["X-CostFlow-Client-Version"] == "2.2.0"
+    assert seen["headers"]["X-CostFlow-Client-Version"] == "2.2.1"
     assert seen["headers"]["X-CostFlow-Operation-Id"]
     assert seen["headers"]["X-CostFlow-Diagnostics-Id"]
     assert seen["headers"]["X-CostFlow-Actor-Session-Id"]
@@ -112,7 +112,7 @@ def test_business_api_client_auth_facade_uses_public_login_and_token_logout() ->
     client = BusinessApiClient(
         base_url="https://example.test/business-api",
         token_provider=lambda: "token-1",
-        version_provider=lambda: "2.2.0",
+        version_provider=lambda: "2.2.1",
         transport=transport,
     )
 
@@ -157,7 +157,7 @@ def test_business_api_client_uploads_api_request_diagnostics(monkeypatch) -> Non
     client = BusinessApiClient(
         base_url="https://example.test/business-api",
         token_provider=lambda: "token-1",
-        version_provider=lambda: "2.2.0",
+        version_provider=lambda: "2.2.1",
         transport=transport,
         diagnostics_enabled=True,
     )

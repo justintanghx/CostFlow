@@ -6,7 +6,7 @@
 # Required remote env:
 #   BUSINESS_DB_DSN                         authoritative Postgres DSN
 # Optional remote env / literals:
-#   MIN_CLIENT_VERSION                      defaults to 2.2.0
+#   MIN_CLIENT_VERSION                      defaults to 2.2.1
 #   BUSINESS_API_ENABLE_DOCS                defaults to 0
 #   BUSINESS_API_MAX_REQUEST_BODY_BYTES     defaults to 1048576
 #   BUSINESS_API_LOGIN_FAILURE_LIMIT        defaults to 5
@@ -25,7 +25,7 @@
       SUPABASE_URL: "http://kong:8000"
       SUPABASE_ANON_KEY: "${ANON_KEY}"
       BUSINESS_DB_DSN: "${BUSINESS_DB_DSN}"
-      MIN_CLIENT_VERSION: "${MIN_CLIENT_VERSION:-2.2.0}"
+      MIN_CLIENT_VERSION: "${MIN_CLIENT_VERSION:-2.2.1}"
       BUSINESS_API_ENABLE_DOCS: "${BUSINESS_API_ENABLE_DOCS:-0}"
       BUSINESS_API_MAX_REQUEST_BODY_BYTES: "${BUSINESS_API_MAX_REQUEST_BODY_BYTES:-1048576}"
       BUSINESS_API_LOGIN_FAILURE_LIMIT: "${BUSINESS_API_LOGIN_FAILURE_LIMIT:-5}"
