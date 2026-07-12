@@ -178,11 +178,17 @@ def test_secure_router_exposes_only_raw_body_import_path() -> None:
     included_routers = [
         route.original_router for route in app.router.routes if hasattr(route, "original_router")
     ]
+    # FastAPI versions either retain the included router or flatten its routes
+    # onto the application router. Assert the same public route contract for
+    # both representations instead of coupling this security check to an
+    # internal router implementation detail.
+    candidate_routes = (
+        [route for router in included_routers for route in router.routes]
+        if included_routers
+        else app.router.routes
+    )
     import_routes = [
-        route
-        for router in included_routers
-        for route in router.routes
-        if getattr(route, "path", "").startswith("/imports/")
+        route for route in candidate_routes if getattr(route, "path", "").startswith("/imports/")
     ]
     assert [(route.path, route.methods) for route in import_routes] == [
         ("/imports/files", {"POST"})
