@@ -108,6 +108,14 @@ def _authoritative_json_dump(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=default)
 
 
+def _normalize_authoritative_snapshot(value: object) -> dict[str, object]:
+    """Keep first-write and idempotent-replay audit snapshots type-identical."""
+    normalized = json.loads(_authoritative_json_dump(value))
+    if not isinstance(normalized, dict):
+        raise TypeError("authoritative mutation snapshot must be a JSON object")
+    return normalized
+
+
 class PostgresBusinessRepository:
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
@@ -189,7 +197,9 @@ class PostgresBusinessRepository:
                         """,
                         (current_revisions[revision_key] + 1, revision_key),
                     )
-                authoritative = await read_authoritative_mutation(cur, body)
+                authoritative = _normalize_authoritative_snapshot(
+                    await read_authoritative_mutation(cur, body)
+                )
                 await cur.execute(
                     """
                     insert into business_mutations(
@@ -230,7 +240,7 @@ class PostgresBusinessRepository:
                         Jsonb(guard_revisions),
                         Jsonb(body.payload),
                         Jsonb(impact.model_dump()),
-                        Jsonb(authoritative, dumps=_authoritative_json_dump),
+                        Jsonb(authoritative),
                     ),
                 )
                 queued_jobs: list[QueuedJob] = []

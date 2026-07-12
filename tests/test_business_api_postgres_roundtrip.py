@@ -18,7 +18,11 @@ from business_api.account_security import PostgresAccountSecurityStore
 from business_api.app import _scope_project_payload
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, UserContext
-from business_api.postgres_repository import PostgresBusinessRepository, _authoritative_json_dump
+from business_api.postgres_repository import (
+    PostgresBusinessRepository,
+    _authoritative_json_dump,
+    _normalize_authoritative_snapshot,
+)
 from business_api.repository import MutationRejected, RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 
@@ -83,6 +87,13 @@ def test_authoritative_json_dump_normalizes_postgres_scalars() -> None:
     )
 
     assert encoded == '{"amount":"1.25","at":"2026-07-12T00:00:00+00:00","id":"00000000-0000-0000-0000-000000000001"}'
+    assert _normalize_authoritative_snapshot(
+        {"amount": Decimal("1.25"), "at": datetime(2026, 7, 12, tzinfo=UTC), "id": uuid.UUID(int=1)}
+    ) == {
+        "amount": "1.25",
+        "at": "2026-07-12T00:00:00+00:00",
+        "id": "00000000-0000-0000-0000-000000000001",
+    }
 
 
 @pytest.fixture
