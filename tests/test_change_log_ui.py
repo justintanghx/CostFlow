@@ -46,11 +46,12 @@ def test_dialog_restore_button_calls_callback(qapp):
 def test_master_delete_is_logged_and_restorable(loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    from costflow.db import ChangeLogDAO, MasterDataMirrorDAO
+    from costflow.db import ChangeLogDAO, MasterDataMirrorDAO, SettingsDAO
     from costflow.project_map import Vendor, VendorIndex
     from costflow.views.grid_columns import ViewMode
 
     win = loaded_window
+    SettingsDAO(win._costflow_db).set("cloud.business_api_read_models", "0")
     dao = MasterDataMirrorDAO(win._costflow_db)
     dao.upsert_vendor("local", "VX", "Acme Co")
     win._costflow_vendors = VendorIndex([Vendor(vendor_id="VX", name="Acme Co")])
