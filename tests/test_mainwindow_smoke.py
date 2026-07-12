@@ -678,9 +678,10 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window, 
 
 
 def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_window):
-    from costflow.db import FlowTransactionDAO
+    from costflow.db import FlowTransactionDAO, SettingsDAO
 
     window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     db = window._costflow_db
     db.execute(
         """
@@ -736,7 +737,10 @@ def test_cost_summary_modify_details_formatter_shows_formula_lineage(loaded_wind
 
 
 def test_project_info_view_edits_profile_fields(loaded_window):
+    from costflow.db import SettingsDAO
+
     window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     window._costflow_db.execute(
         """
         INSERT OR IGNORE INTO cloud_project_master(
@@ -775,7 +779,10 @@ def test_project_info_view_edits_profile_fields(loaded_window):
 
 
 def test_project_info_area_edit_refreshes_cost_summary_metric(loaded_window):
+    from costflow.db import SettingsDAO
+
     window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     db = window._costflow_db
     db.execute(
         """
@@ -813,6 +820,7 @@ def test_project_info_area_edit_refreshes_cost_summary_metric(loaded_window):
 
 
 def test_project_info_custom_columns_preferences_and_formula_details(loaded_window):
+    from costflow.db import SettingsDAO
     from costflow.services.project_views import (
         VIEW_PROJECT_INFO,
         ColumnPreferenceService,
@@ -820,6 +828,7 @@ def test_project_info_custom_columns_preferences_and_formula_details(loaded_wind
     )
 
     window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     db = window._costflow_db
     db.execute(
         """
@@ -970,15 +979,50 @@ def test_project_info_permission_denies_edit_visibility_and_save(loaded_window):
     assert saved is None
 
 
-def test_project_mapping_editor_commits_service_layer(loaded_window):
+def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch):
     from PyQt6.QtWidgets import QDialog, QListWidget, QPushButton
 
-    from costflow.db import FlowTransactionDAO
+    from costflow.db import FlowTransactionDAO, SettingsDAO, SyncQueueDAO
     from costflow.project_map import Project, ProjectIndex, VendorIndex
     from costflow.services.i18n import set_language
 
     window = loaded_window
     db = window._costflow_db
+    monkeypatch.setenv("COSTFLOW_BUSINESS_API_READ_MODELS", "0")
+    SettingsDAO(db).set("cloud.business_api_read_models", "0")
+    from costflow.services.business_api_client import ConditionalReadResult
+
+    class _MappingClient:
+        def __init__(self):
+            self.commits = []
+
+        def is_available(self):
+            return True
+
+        def read_project_mapping(self, token):
+            return ConditionalReadResult(
+                {"payload": {"mapping": {"source_project_token": token, "revision": 4}}},
+                200,
+                "mapping-v4",
+                False,
+            )
+
+        def commit_mutation(self, payload):
+            self.commits.append(payload)
+            return {
+                "authoritative": {
+                    "mapping": {
+                        "source_project_token": payload["entity_id"],
+                        "project_id": payload["payload"].get("project_id", ""),
+                        "revision": 5,
+                    }
+                },
+                "affected_sources": [{"record_key": "PMAP-FLOW-1"}],
+                "projection_refresh": {"output_revision": 5},
+            }
+
+    mapping_client = _MappingClient()
+    monkeypatch.setattr(window, "_v2_project_mapping_business_api_client", lambda: mapping_client)
     window._costflow_projects = ProjectIndex([Project(project_id="AUTO-1", name="Raw Token")])
     window._costflow_vendors = VendorIndex([])
     window._costflow_db.execute(
@@ -1018,6 +1062,17 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
             }
         ],
     )
+    FlowTransactionDAO(db).update_project_recognition(
+        "PMAP-FLOW-1",
+        project_id="PMAP-1",
+        project_name="Project Mapping Smoke",
+        state="manual_override",
+        method="manual",
+        score=1.0,
+    )
+
+    monkeypatch.delenv("COSTFLOW_BUSINESS_API_READ_MODELS", raising=False)
+    SettingsDAO(db).set("cloud.business_api_read_models", "1")
 
     warnings = window._v2_commit_project_mapping_service_changes(
         "PMAP-1",
@@ -1033,8 +1088,12 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
         WHERE org_id='local' AND source_project_token='Raw Token'
         """
     )
-    assert mapping["project_id"] == "PMAP-1"
-    assert mapping["mapping_state"] == "manual_override"
+    assert mapping is None
+    assert SyncQueueDAO(db).pending(limit=10) == []
+    assert mapping_client.commits[0]["operation"] == "bind"
+    assert mapping_client.commits[0]["entity_type"] == "project_mapping"
+    assert mapping_client.commits[0]["base_revision"] == 4
+    assert mapping_client.commits[0]["payload"] == {"project_id": "PMAP-1"}
     flow_row = window._costflow_db.fetchone(
         """
         SELECT recognized_project_id, recognized_project_state, recognized_project_method
@@ -1059,16 +1118,35 @@ def test_project_mapping_editor_commits_service_layer(loaded_window):
         WHERE record_key='PMAP-FLOW-1'
         """
     )
-    assert restored_flow_row["recognized_project_id"] == "AUTO-1"
-    assert restored_flow_row["recognized_project_method"] != "automatic_restore_pending"
+    assert restored_flow_row["recognized_project_id"] == "PMAP-1"
+    assert restored_flow_row["recognized_project_method"] == "manual"
+    assert mapping_client.commits[1]["operation"] == "restore_automatic"
     audit_count = window._costflow_db.fetchone(
         """
         SELECT COUNT(*) AS count FROM audit_log
         WHERE entity_type='project_mapping' AND entity_key='Raw Token'
         """
     )["count"]
-    assert audit_count >= 2
+    assert audit_count == 0
 
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
+
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key="PMAP-1",
+                section="confirmed",
+                values={"summary_project_id": "PMAP-1", "summary_project_name": "Project Mapping Smoke"},
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda *_a, **_k: read_models.ReadModelViewResult(view=api_view, source="api_live"),
+    )
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
     window._v2_apply_summary_display_filter(project_ids={"PMAP-1"}, persist=False)
     summary_row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "PMAP-1")
