@@ -144,13 +144,12 @@ def test_real_app_raw_business_import_is_idempotent_and_keeps_request_ids(monkey
 
 def test_real_app_has_one_raw_import_route() -> None:
     app = _app()
-    included_routers = [
-        route.original_router for route in app.router.routes if hasattr(route, "original_router")
-    ]
     routes = [
         route
-        for router in included_routers
-        for route in router.routes
+        for mounted_route in app.routes
+        for route in getattr(
+            getattr(mounted_route, "original_router", None), "routes", (mounted_route,)
+        )
         if getattr(route, "path", "") == "/imports/files"
     ]
     assert [(route.path, route.methods) for route in routes] == [("/imports/files", {"POST"})]
