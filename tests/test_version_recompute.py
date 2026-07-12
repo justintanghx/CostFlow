@@ -46,7 +46,7 @@ def test_old_version_marks_pending(qapp, tmp_path, monkeypatch):
         window.close()
 
 
-def test_pending_triggers_force_resplit_on_load(main_window, sample_workbook, monkeypatch):
+def test_pending_triggers_force_resplit_on_load(main_window, sample_source_bundle, monkeypatch):
     """挂起重算时, 数据加载完成(_on_v2_loaded)应以 auto=True 调 force_resplit, 并消费挂起标记。"""
     window = main_window
     assert window._v2_pending_version_recompute is True  # 全新库

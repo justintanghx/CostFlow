@@ -249,9 +249,11 @@ def test_translation_worker_runs(qapp, monkeypatch):
 def test_maybe_start_split_precompute_skips_worker_when_cache_fresh(
     main_window, sample_source_bundle, monkeypatch
 ):
+    from costflow.db import SettingsDAO
     from costflow.services.split_cache import SplitCacheService
     from costflow.split_engine import SplitEngine
     window = main_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     bundle = sample_source_bundle
     engine = SplitEngine(bundle.projects, bundle.cost_codes)
     for rec in bundle.records:
