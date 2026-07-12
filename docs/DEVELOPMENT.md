@@ -324,6 +324,12 @@ flowchart LR
    source workbook directly and returns canonical Lark/Ramp analysis rows.
    `business_api /imports/files` maps those rows into cloud `source_transactions`; there is no
    `legacy_output.xlsx`/`Lark&Ramp_total` staging file in the normal Excel path.
+   The manual desktop entry runs the server preview/confirm/cancel lifecycle in
+   `BusinessApiSourceImportWorker`; only the confirmation prompt and the
+   authoritative repaint run on the UI thread. Each callback is bound to its
+   originating worker so a stale terminal callback cannot affect a later import.
+   Cloud flow-projection repaint also clears local split engine/cache state before
+   presenting the read-only authoritative projection.
    `source_ingestion.find_suspicious_amounts` flags rows whose 流程金额 is
    implausibly large (door/zip digits concatenated into the amount by the frozen
    transformer, > `SUSPICIOUS_AMOUNT_THRESHOLD`) into `SourceIngestionReport`; the

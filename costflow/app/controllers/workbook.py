@@ -341,6 +341,10 @@ class WorkbookMixin:
 
             if not business_api_read_models_enabled(db):
                 return False
+            # Flow projections are authoritative in cloud mode; a cache created
+            # during startup must not remain available to any later local path.
+            self._costflow_split_engine = None
+            self._costflow_split_cache = None
             cloud = getattr(self, "_costflow_cloud", None)
             cache_key = flow_projection_cache_key_for_desktop(cloud)
             entry = read_model_cache_for_desktop(db).get(cache_key)

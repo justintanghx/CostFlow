@@ -317,11 +317,31 @@ class RefreshMixin:
         self._manual_source_import_label = label
         self._manual_source_import_result = False
         self._manual_source_import_terminal = False
-        worker.preview_ready.connect(self._on_manual_source_import_preview)
-        worker.confirmed.connect(self._on_manual_source_import_confirmed)
-        worker.cancelled.connect(self._on_manual_source_import_cancelled)
-        worker.failed.connect(self._on_manual_source_import_failed)
-        worker.finished.connect(self._on_manual_source_import_worker_finished)
+        worker.preview_ready.connect(
+            lambda preview, source_worker=worker: self._on_manual_source_import_preview(
+                source_worker, preview
+            )
+        )
+        worker.confirmed.connect(
+            lambda response, source_worker=worker: self._on_manual_source_import_confirmed(
+                source_worker, response
+            )
+        )
+        worker.cancelled.connect(
+            lambda response, source_worker=worker: self._on_manual_source_import_cancelled(
+                source_worker, response
+            )
+        )
+        worker.failed.connect(
+            lambda error, source_worker=worker: self._on_manual_source_import_failed(
+                source_worker, error
+            )
+        )
+        worker.finished.connect(
+            lambda source_worker=worker: self._on_manual_source_import_worker_finished(
+                source_worker
+            )
+        )
         try:
             worker.start()
             loop.exec()
@@ -333,11 +353,10 @@ class RefreshMixin:
             self._manual_source_import_worker = None
             worker.deleteLater()
 
-    def _on_manual_source_import_preview(self, preview: dict) -> None:
+    def _on_manual_source_import_preview(self, worker, preview: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
-        worker = getattr(self, "_manual_source_import_worker", None)
-        if worker is None:
+        if worker is not getattr(self, "_manual_source_import_worker", None):
             return
         label = str(getattr(self, "_manual_source_import_label", "Data source"))
         try:
@@ -355,9 +374,11 @@ class RefreshMixin:
         else:
             worker.cancel_preview()
 
-    def _on_manual_source_import_confirmed(self, response: dict) -> None:
+    def _on_manual_source_import_confirmed(self, worker, response: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
+        if worker is not getattr(self, "_manual_source_import_worker", None):
+            return
         self._manual_source_import_terminal = True
         self._manual_source_import_result = True
         self._manual_import_done = True
@@ -382,9 +403,11 @@ class RefreshMixin:
             )
         self._quit_manual_source_import_loop()
 
-    def _on_manual_source_import_cancelled(self, _response: dict) -> None:
+    def _on_manual_source_import_cancelled(self, worker, _response: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
+        if worker is not getattr(self, "_manual_source_import_worker", None):
+            return
         self._manual_source_import_terminal = True
         self._manual_source_import_result = False
         QMessageBox.information(
@@ -394,9 +417,11 @@ class RefreshMixin:
         )
         self._quit_manual_source_import_loop()
 
-    def _on_manual_source_import_failed(self, error: Exception) -> None:
+    def _on_manual_source_import_failed(self, worker, error: Exception) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
+        if worker is not getattr(self, "_manual_source_import_worker", None):
+            return
         self._manual_source_import_terminal = True
         self._manual_source_import_result = False
         QMessageBox.warning(
@@ -406,7 +431,9 @@ class RefreshMixin:
         )
         self._quit_manual_source_import_loop()
 
-    def _on_manual_source_import_worker_finished(self) -> None:
+    def _on_manual_source_import_worker_finished(self, worker) -> None:
+        if worker is not getattr(self, "_manual_source_import_worker", None):
+            return
         if not getattr(self, "_manual_source_import_terminal", False):
             self._manual_source_import_result = False
             self._quit_manual_source_import_loop()

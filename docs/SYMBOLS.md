@@ -1706,34 +1706,34 @@ _Lark / Ramp data-refresh orchestration for the main window.._
 | method | `RefreshMixin.ask_initial_lark_refresh` | 133 | Startup data-refresh prompt (Batch B2: costflow.StartupDialog)。 |
 | method | `RefreshMixin.ask_manual_data_refresh` | 206 | Manual data-refresh prompt (Batch B2: costflow.StartupDialog). |
 | method | `RefreshMixin._import_source_artifact_manual `(private)`` | 262 | Run the explicit server preview/confirm/cancel lifecycle for a source file. |
-| method | `RefreshMixin._on_manual_source_import_preview `(private)`` | 336 |  |
-| method | `RefreshMixin._on_manual_source_import_confirmed `(private)`` | 358 |  |
-| method | `RefreshMixin._on_manual_source_import_cancelled `(private)`` | 385 |  |
-| method | `RefreshMixin._on_manual_source_import_failed `(private)`` | 397 |  |
-| method | `RefreshMixin._on_manual_source_import_worker_finished `(private)`` | 409 |  |
-| method | `RefreshMixin._quit_manual_source_import_loop `(private)`` | 414 |  |
-| method | `RefreshMixin.refresh_active` | 419 |  |
-| method | `RefreshMixin._r13_all_flow_keys `(private)`` | 426 | 全部流程 record_key(R13 online: 刷新前后 diff 出新增)。 |
-| method | `RefreshMixin._r13_projects_for_keys `(private)`` | 455 | 这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。 |
-| method | `RefreshMixin.start_lark_data_refresh` | 492 |  |
-| method | `RefreshMixin._start_next_lark_source_refresh `(private)`` | 595 |  |
-| method | `RefreshMixin._create_source_refresh_worker `(private)`` | 628 |  |
-| method | `RefreshMixin.set_refresh_ui` | 643 |  |
-| method | `RefreshMixin.restore_after_refresh` | 658 |  |
-| method | `RefreshMixin.on_lark_refresh_progress` | 663 |  |
-| method | `RefreshMixin.update_lark_refresh_stage` | 672 |  |
-| method | `RefreshMixin.on_lark_source_refresh_progress` | 680 |  |
-| method | `RefreshMixin.set_source_refresh_progress` | 693 |  |
-| method | `RefreshMixin.on_ramp_refresh_progress` | 716 |  |
-| method | `RefreshMixin.update_ramp_refresh_stage` | 725 |  |
-| method | `RefreshMixin.show_lark_refresh_login_warning` | 733 |  |
-| method | `RefreshMixin.show_ramp_refresh_action_warning` | 740 |  |
-| method | `RefreshMixin.confirm_ramp_manual_download_link` | 749 |  |
-| method | `RefreshMixin.on_source_refresh_succeeded` | 758 |  |
-| method | `RefreshMixin.on_source_refresh_failed` | 788 |  |
-| method | `RefreshMixin.schedule_refresh_reload` | 806 |  |
-| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 813 |  |
-| method | `RefreshMixin.finish_combined_refresh_if_ready` | 821 |  |
+| method | `RefreshMixin._on_manual_source_import_preview `(private)`` | 356 |  |
+| method | `RefreshMixin._on_manual_source_import_confirmed `(private)`` | 377 |  |
+| method | `RefreshMixin._on_manual_source_import_cancelled `(private)`` | 406 |  |
+| method | `RefreshMixin._on_manual_source_import_failed `(private)`` | 420 |  |
+| method | `RefreshMixin._on_manual_source_import_worker_finished `(private)`` | 434 |  |
+| method | `RefreshMixin._quit_manual_source_import_loop `(private)`` | 441 |  |
+| method | `RefreshMixin.refresh_active` | 446 |  |
+| method | `RefreshMixin._r13_all_flow_keys `(private)`` | 453 | 全部流程 record_key(R13 online: 刷新前后 diff 出新增)。 |
+| method | `RefreshMixin._r13_projects_for_keys `(private)`` | 482 | 这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。 |
+| method | `RefreshMixin.start_lark_data_refresh` | 519 |  |
+| method | `RefreshMixin._start_next_lark_source_refresh `(private)`` | 622 |  |
+| method | `RefreshMixin._create_source_refresh_worker `(private)`` | 655 |  |
+| method | `RefreshMixin.set_refresh_ui` | 670 |  |
+| method | `RefreshMixin.restore_after_refresh` | 685 |  |
+| method | `RefreshMixin.on_lark_refresh_progress` | 690 |  |
+| method | `RefreshMixin.update_lark_refresh_stage` | 699 |  |
+| method | `RefreshMixin.on_lark_source_refresh_progress` | 707 |  |
+| method | `RefreshMixin.set_source_refresh_progress` | 720 |  |
+| method | `RefreshMixin.on_ramp_refresh_progress` | 743 |  |
+| method | `RefreshMixin.update_ramp_refresh_stage` | 752 |  |
+| method | `RefreshMixin.show_lark_refresh_login_warning` | 760 |  |
+| method | `RefreshMixin.show_ramp_refresh_action_warning` | 767 |  |
+| method | `RefreshMixin.confirm_ramp_manual_download_link` | 776 |  |
+| method | `RefreshMixin.on_source_refresh_succeeded` | 785 |  |
+| method | `RefreshMixin.on_source_refresh_failed` | 815 |  |
+| method | `RefreshMixin.schedule_refresh_reload` | 833 |  |
+| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 840 |  |
+| method | `RefreshMixin.finish_combined_refresh_if_ready` | 848 |  |
 
 ### `costflow/app/controllers/workbook.py`
 
@@ -1749,28 +1749,28 @@ _Workbook loading and v2-state initialization for the main window.._
 | method | `WorkbookMixin.load_default_excel` | 303 |  |
 | method | `WorkbookMixin._set_business_api_source_unavailable `(private)`` | 317 | Expose a fail-closed source state without consulting local authority. |
 | method | `WorkbookMixin._load_business_api_flow_projection_snapshot `(private)`` | 327 | Paint a complete cached projection, then validate it off the UI thread. |
-| method | `WorkbookMixin._start_business_api_flow_projection_refresh `(private)`` | 361 |  |
-| method | `WorkbookMixin._on_business_api_flow_projection_loaded `(private)`` | 403 |  |
-| method | `WorkbookMixin._on_business_api_flow_projection_failed `(private)`` | 409 |  |
-| method | `WorkbookMixin._set_business_api_flow_projection_unavailable `(private)`` | 415 |  |
-| method | `WorkbookMixin._apply_business_api_flow_projection_result `(private)`` | 430 |  |
-| method | `WorkbookMixin._load_business_api_default_source_snapshot `(private)`` | 461 |  |
-| method | `WorkbookMixin._start_business_api_source_refresh `(private)`` | 490 | Validate the current source scope off the UI thread. |
-| method | `WorkbookMixin._on_business_api_source_read_loaded `(private)`` | 527 |  |
-| method | `WorkbookMixin._on_business_api_source_read_failed `(private)`` | 545 |  |
-| method | `WorkbookMixin._apply_business_api_source_result `(private)`` | 556 |  |
-| method | `WorkbookMixin.set_loading_state` | 596 |  |
-| method | `WorkbookMixin._on_v2_loaded `(private)`` | 607 | Apply an already-authorized cloud/in-memory source snapshot to the UI. |
-| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 761 | First grid paint after load — skip heavy scan when no project is selected. |
-| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 772 | Hydrate persisted splits, then background-precompute only missing records. |
-| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 887 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
-| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 937 |  |
-| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 954 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
-| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 968 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
-| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 984 |  |
-| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 991 |  |
-| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 1036 |  |
-| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 1062 |  |
+| method | `WorkbookMixin._start_business_api_flow_projection_refresh `(private)`` | 365 |  |
+| method | `WorkbookMixin._on_business_api_flow_projection_loaded `(private)`` | 407 |  |
+| method | `WorkbookMixin._on_business_api_flow_projection_failed `(private)`` | 413 |  |
+| method | `WorkbookMixin._set_business_api_flow_projection_unavailable `(private)`` | 419 |  |
+| method | `WorkbookMixin._apply_business_api_flow_projection_result `(private)`` | 434 |  |
+| method | `WorkbookMixin._load_business_api_default_source_snapshot `(private)`` | 465 |  |
+| method | `WorkbookMixin._start_business_api_source_refresh `(private)`` | 494 | Validate the current source scope off the UI thread. |
+| method | `WorkbookMixin._on_business_api_source_read_loaded `(private)`` | 531 |  |
+| method | `WorkbookMixin._on_business_api_source_read_failed `(private)`` | 549 |  |
+| method | `WorkbookMixin._apply_business_api_source_result `(private)`` | 560 |  |
+| method | `WorkbookMixin.set_loading_state` | 600 |  |
+| method | `WorkbookMixin._on_v2_loaded `(private)`` | 611 | Apply an already-authorized cloud/in-memory source snapshot to the UI. |
+| method | `WorkbookMixin._v2_startup_apply_filters `(private)`` | 765 | First grid paint after load — skip heavy scan when no project is selected. |
+| method | `WorkbookMixin._maybe_start_split_precompute `(private)`` | 776 | Hydrate persisted splits, then background-precompute only missing records. |
+| method | `WorkbookMixin._v2_scope_resplit_to_synced_sources `(private)`` | 891 | C3+ Stage B(信息数据网络): 把后台重拆窄化到「同步刚变化的来源」的记录。 |
+| method | `WorkbookMixin._show_split_precompute_status `(private)`` | 941 |  |
+| method | `WorkbookMixin._v2_store_recompute_version `(private)`` | 958 | 记下「已用当前版本完整重算过」—— 供下次启动判断软件是否又更新了(则再强制重算)。 |
+| method | `WorkbookMixin._v2_run_pending_source_reload `(private)`` | 972 | 完整重算结束后, 补做期间被推迟的「同步拉到新源」的重导(见 _on_background_sync_finished)。 |
+| method | `WorkbookMixin._on_split_precompute_progress `(private)`` | 988 |  |
+| method | `WorkbookMixin._on_split_precompute_finished `(private)`` | 995 |  |
+| method | `WorkbookMixin._on_split_precompute_failed `(private)`` | 1040 |  |
+| method | `WorkbookMixin._on_v2_load_failed `(private)`` | 1066 |  |
 
 ## Cluster: `costflow/integrations` {#cluster-costflow-integrations}
 
