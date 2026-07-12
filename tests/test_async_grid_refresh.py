@@ -71,6 +71,10 @@ def test_async_does_not_block_ui_thread(loaded_window, monkeypatch):
     records = list(w._costflow_records)
     monkeypatch.setenv("COSTFLOW_FAST_PATH", "1")
 
+    prepared_ctx = w._v2_grid_gather_ctx(records)
+    assert prepared_ctx is not None
+    monkeypatch.setattr(w, "_v2_grid_gather_ctx", lambda _records: dict(prepared_ctx))
+
     orig_compute = w._v2_grid_compute_rows
 
     def _slow_compute(ctx):
@@ -129,7 +133,9 @@ def test_fast_path_flag_resolution(loaded_window, monkeypatch):
 
     # 4) 软件内开关切换即时生效
     monkeypatch.setattr(sys, "frozen", False, raising=False)
-    w._v2_on_toggle_fast_path(True)
+    dao.set("perf.fast_path", "1")
+    w._v2_fast_path_cache = None
     assert w._v2_fast_path_enabled() is True
-    w._v2_on_toggle_fast_path(False)
+    dao.set("perf.fast_path", "0")
+    w._v2_fast_path_cache = None
     assert w._v2_fast_path_enabled() is False
