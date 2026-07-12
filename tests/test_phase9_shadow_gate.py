@@ -63,10 +63,14 @@ class _Connection:
         *,
         database: str = "costflow_shadow",
         lock_acquired: bool = True,
+        restricted_role: bool = False,
+        migration_capable: bool = True,
         ledger=None,
     ) -> None:
         self.database = database
         self.lock_acquired = lock_acquired
+        self.restricted_role = restricted_role
+        self.migration_capable = migration_capable
         self.ledger = dict(ledger or {})
         self.calls: list[tuple[str, object]] = []
         self.migration_order: list[str] = []
@@ -83,6 +87,15 @@ class _Connection:
         self.calls.append((normalized, params))
         if normalized.startswith("select current_database()"):
             return _Result([(self.database,)])
+        if "as restricted_role" in normalized and "as migration_capable" in normalized:
+            return _Result(
+                [
+                    {
+                        "restricted_role": self.restricted_role,
+                        "migration_capable": self.migration_capable,
+                    }
+                ]
+            )
         if "pg_try_advisory_xact_lock" in normalized:
             return _Result([(self.lock_acquired,)])
         if normalized.startswith("select migration_version"):
@@ -165,6 +178,23 @@ def _output(capsys) -> tuple[str, dict[str, object]]:
     return raw, json.loads(raw)
 
 
+def _apply_args() -> list[str]:
+    return [
+        "--apply",
+        "--runtime-dsn-env",
+        "SHADOW_DSN_REF",
+        "--migration-dsn-env",
+        "SHADOW_MIGRATION_DSN_REF",
+    ]
+
+
+def _shadow_env(runtime_dsn: str) -> dict[str, str]:
+    return {
+        "SHADOW_DSN_REF": runtime_dsn,
+        "SHADOW_MIGRATION_DSN_REF": "postgresql://migrator:separate-secret@db/costflow_shadow",
+    }
+
+
 def test_default_plan_lists_ordered_hashes_and_never_opens(tmp_path, capsys):
     root, expected = _migration_root(tmp_path)
 
@@ -196,7 +226,8 @@ def test_default_plan_lists_ordered_hashes_and_never_opens(tmp_path, capsys):
 
 def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsys):
     root, expected = _migration_root(tmp_path)
-    secret = "postgresql://gate_user:super-secret@db/costflow_shadow"
+    runtime_secret = "postgresql://costflow_business:runtime-secret@db/costflow_shadow"
+    migration_secret = "postgresql://migrator:migration-secret@db/costflow_shadow"
     connection = _Connection()
     observed: dict[str, object] = {}
 
@@ -209,14 +240,18 @@ def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsy
         return subprocess.CompletedProcess(
             command,
             0,
-            stdout=f"private output {secret}".encode(),
+            stdout=f"private output {runtime_secret}".encode(),
             stderr=b"",
         )
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": secret, "KEEP_ME": "safe"},
+        environ={
+            "SHADOW_DSN_REF": runtime_secret,
+            "SHADOW_MIGRATION_DSN_REF": migration_secret,
+            "KEEP_ME": "safe",
+        },
         connector=connector,
         test_runner=test_runner,
     )
@@ -229,14 +264,83 @@ def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsy
     assert sum("pg_try_advisory_xact_lock" in sql for sql, _ in connection.calls) == 1
     assert connection.transactions == connection.commits == 1
     assert connection.closed is True
-    assert observed["connector_dsn"] == secret
-    assert secret not in observed["command"]
-    assert observed["env"]["COSTFLOW_TEST_POSTGRES_DSN"] == secret
+    assert observed["connector_dsn"] == migration_secret
+    assert migration_secret not in observed["command"]
+    assert observed["env"]["COSTFLOW_TEST_POSTGRES_DSN"] == runtime_secret
     assert "SHADOW_DSN_REF" not in observed["env"]
+    assert "SHADOW_MIGRATION_DSN_REF" not in observed["env"]
     assert observed["env"]["KEEP_ME"] == "safe"
-    assert secret not in raw
-    assert "super-secret" not in json.dumps(payload)
+    assert runtime_secret not in raw
+    assert migration_secret not in raw
+    assert "runtime-secret" not in json.dumps(payload)
+    assert "migration-secret" not in json.dumps(payload)
     assert payload["test_result"]["stdout_bytes"] > 0
+
+
+def test_apply_rejects_missing_migration_binding_without_runtime_fallback(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("missing migration binding must fail before external access")
+
+    exit_code = mod.main(
+        _apply_args(),
+        root=root,
+        environ={"SHADOW_DSN_REF": "postgresql://costflow_business:runtime@db/costflow_shadow"},
+        connector=forbidden,
+        test_runner=forbidden,
+    )
+
+    assert exit_code == mod.EXIT_CONFIG
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "migration_dsn_env_missing"
+    assert "costflow_business:runtime@" not in raw
+
+
+def test_apply_rejects_migration_session_using_runtime_business_role(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+    runtime_secret = "postgresql://costflow_business:runtime@db/costflow_shadow"
+    connection = _Connection(restricted_role=True, migration_capable=True)
+
+    exit_code = mod.main(
+        _apply_args(),
+        root=root,
+        environ=_shadow_env(runtime_secret),
+        connector=lambda _dsn: connection,
+        test_runner=lambda *_args, **_kwargs: pytest.fail("business tests must not run"),
+    )
+
+    assert exit_code == mod.EXIT_CONFIG
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "migration_role_rejected"
+    assert payload["migration_failure"]["operation_category"] == "migration_role_classification"
+    assert connection.rollbacks == 1
+    assert runtime_secret not in raw
+    assert "costflow_business" not in raw
+
+
+def test_apply_rejects_migration_binding_with_non_shadow_target(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("invalid migration target must fail before connection")
+
+    exit_code = mod.main(
+        _apply_args(),
+        root=root,
+        environ={
+            "SHADOW_DSN_REF": "postgresql://costflow_business:runtime@db/costflow_shadow",
+            "SHADOW_MIGRATION_DSN_REF": "postgresql://migrator:secret@db/costflow_prod",
+        },
+        connector=forbidden,
+        test_runner=forbidden,
+    )
+
+    assert exit_code == mod.EXIT_CONFIG
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "invalid_shadow_dsn"
+    assert "costflow_business:runtime@" not in raw
+    assert "migrator" not in raw
 
 
 @pytest.mark.parametrize("target", ["production", "prod"])
@@ -275,9 +379,9 @@ def test_apply_rejects_non_shadow_dsn_without_emitting_it(secret, tmp_path, caps
         raise AssertionError("invalid DSN must be rejected before connection")
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": secret},
+        environ=_shadow_env(secret),
         connector=forbidden,
         test_runner=forbidden,
     )
@@ -295,9 +399,9 @@ def test_apply_rejects_actual_non_shadow_database_before_lock(tmp_path, capsys):
     connection = _Connection(database="costflow_prod")
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": "postgresql://u:secret@db/costflow_shadow"},
+        environ=_shadow_env("postgresql://costflow_business:secret@db/costflow_shadow"),
         connector=lambda _dsn: connection,
         test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
     )
@@ -319,9 +423,9 @@ def test_checksum_drift_rolls_back_before_any_migration_or_test(tmp_path, capsys
     test_calls: list[object] = []
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": "postgresql://u:secret@db/costflow_shadow"},
+        environ=_shadow_env("postgresql://costflow_business:secret@db/costflow_shadow"),
         connector=lambda _dsn: connection,
         test_runner=lambda *args, **kwargs: test_calls.append((args, kwargs)),
     )
@@ -375,9 +479,9 @@ def test_terminal_migration_failure_emits_only_sanitized_fields(tmp_path, capsys
     connection = _FailingMigrationConnection(error)
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": secret},
+        environ=_shadow_env(secret),
         connector=lambda _dsn: connection,
         test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
     )
@@ -457,9 +561,9 @@ def test_terminal_pre_migration_failure_never_emits_seeded_details(
     connection = _FailingSetupConnection(error, boundary)
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": secret},
+        environ=_shadow_env(secret),
         connector=lambda _dsn: connection,
         test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
     )
@@ -485,9 +589,9 @@ def test_unavailable_advisory_lock_fails_once_without_retry(tmp_path, capsys):
     connection = _Connection(lock_acquired=False)
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": "postgresql://u:secret@db/costflow_shadow"},
+        environ=_shadow_env("postgresql://costflow_business:secret@db/costflow_shadow"),
         connector=lambda _dsn: connection,
         test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
     )
@@ -515,9 +619,9 @@ def test_test_failure_returns_child_exit_without_emitting_child_output(tmp_path,
         )
 
     exit_code = mod.main(
-        ["--apply", "--dsn-env", "SHADOW_DSN_REF"],
+        _apply_args(),
         root=root,
-        environ={"SHADOW_DSN_REF": secret},
+        environ=_shadow_env(secret),
         connector=lambda _dsn: connection,
         test_runner=failing_runner,
     )

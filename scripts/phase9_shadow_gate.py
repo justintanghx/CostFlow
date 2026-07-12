@@ -25,7 +25,8 @@ if str(SCRIPTS) not in sys.path:
 
 from phase9_postgres_prepare import DEFAULT_SHADOW_DB  # noqa: E402
 
-DEFAULT_DSN_ENV = "PHASE9_SHADOW_DB_DSN"
+DEFAULT_RUNTIME_DSN_ENV = "PHASE9_SHADOW_DB_DSN"
+DEFAULT_MIGRATION_DSN_ENV = "PHASE9_SHADOW_MIGRATION_DSN"
 TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 30))
 MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]))_.+[.]sql$")
@@ -38,6 +39,7 @@ OPERATION_CATEGORIES = frozenset(
     {
         "transaction_entry",
         "database_identity_check",
+        "migration_role_classification",
         "advisory_lock_setup",
         "set_local_setup",
         "ledger_initialization",
@@ -166,6 +168,29 @@ def _row_value(row: Any, key: str, index: int) -> Any:
     return row[index]
 
 
+def _validate_migration_identity(connection: Any) -> None:
+    row = connection.execute(
+        """
+        select
+          current_user = 'costflow_business' as restricted_role,
+          coalesce(
+            (
+              select rolsuper or rolcreaterole or rolcreatedb
+              from pg_roles
+              where rolname = current_user
+            ),
+            false
+          ) as migration_capable
+        """
+    ).fetchone()
+    if not row:
+        raise GateFailure("migration_identity_unavailable", EXIT_CONFIG)
+    if bool(_row_value(row, "restricted_role", 0)) or not bool(
+        _row_value(row, "migration_capable", 1)
+    ):
+        raise GateFailure("migration_role_rejected", EXIT_CONFIG)
+
+
 def _safe_failure(
     exc: Exception,
     *,
@@ -213,6 +238,11 @@ def _apply_migrations(
                     raise GateFailure("connected_database_rejected", EXIT_CONFIG)
             except Exception as exc:
                 capture(exc, operation_category="database_identity_check")
+                raise
+            try:
+                _validate_migration_identity(connection)
+            except Exception as exc:
+                capture(exc, operation_category="migration_role_classification")
                 raise
             try:
                 lock_row = connection.execute(
@@ -330,18 +360,21 @@ def _stream_summary(payload: bytes | str | None) -> tuple[int, str]:
 def _run_tests(
     *,
     dsn: str,
-    dsn_env: str,
+    runtime_dsn_env: str,
+    migration_dsn_env: str,
     environ: Mapping[str, str],
     root: Path,
     test_runner: Callable[..., Any],
 ) -> dict[str, Any]:
     child_env = {str(key): str(value) for key, value in environ.items()}
     for name in (
-        DEFAULT_DSN_ENV,
+        DEFAULT_RUNTIME_DSN_ENV,
+        DEFAULT_MIGRATION_DSN_ENV,
         "PHASE9_STAGING_DB_DSN",
         "PHASE9_PROD_DB_DSN",
         TEST_DSN_ENV,
-        dsn_env,
+        runtime_dsn_env,
+        migration_dsn_env,
     ):
         child_env.pop(name, None)
     child_env[TEST_DSN_ENV] = dsn
@@ -374,7 +407,8 @@ def _base_manifest(
     *,
     mode: str,
     target: str,
-    dsn_env: str,
+    runtime_dsn_env: str,
+    migration_dsn_env: str,
     migrations: tuple[Migration, ...],
 ) -> dict[str, Any]:
     return {
@@ -382,7 +416,8 @@ def _base_manifest(
         "mode": mode,
         "target": target,
         "database": DEFAULT_SHADOW_DB,
-        "dsn_env": dsn_env,
+        "runtime_dsn_env": runtime_dsn_env,
+        "migration_dsn_env": migration_dsn_env,
         "status": "planned" if mode == "plan" else "running",
         "connection_opened": False,
         "migrations": [migration.public_dict() for migration in migrations],
@@ -412,18 +447,21 @@ def main(
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--target", default="shadow")
-    parser.add_argument("--dsn-env", default=DEFAULT_DSN_ENV)
+    parser.add_argument("--runtime-dsn-env", "--dsn-env", dest="runtime_dsn_env", default=DEFAULT_RUNTIME_DSN_ENV)
+    parser.add_argument("--migration-dsn-env", default=DEFAULT_MIGRATION_DSN_ENV)
     parser.add_argument("--json-out", type=Path)
     args = parser.parse_args(argv)
 
     migrations = discover_migrations(root)
     mode = "apply" if args.apply else "plan"
     target = str(args.target or "").strip().lower()
-    dsn_env = str(args.dsn_env or "").strip()
+    runtime_dsn_env = str(args.runtime_dsn_env or "").strip()
+    migration_dsn_env = str(args.migration_dsn_env or "").strip()
     manifest = _base_manifest(
         mode=mode,
         target=target,
-        dsn_env=dsn_env,
+        runtime_dsn_env=runtime_dsn_env,
+        migration_dsn_env=migration_dsn_env,
         migrations=migrations,
     )
 
@@ -444,15 +482,21 @@ def main(
     if not args.apply:
         _emit(manifest, args.json_out)
         return EXIT_OK
-    if not ENV_NAME_RE.fullmatch(dsn_env):
-        return fail(GateFailure("invalid_dsn_env_reference", EXIT_CONFIG))
+    if not ENV_NAME_RE.fullmatch(runtime_dsn_env):
+        return fail(GateFailure("invalid_runtime_dsn_env_reference", EXIT_CONFIG))
+    if not ENV_NAME_RE.fullmatch(migration_dsn_env) or migration_dsn_env == runtime_dsn_env:
+        return fail(GateFailure("invalid_migration_dsn_env_reference", EXIT_CONFIG))
 
     current_env = os.environ if environ is None else environ
-    dsn = str(current_env.get(dsn_env) or "").strip()
-    if not dsn:
-        return fail(GateFailure("dsn_env_missing", EXIT_CONFIG))
+    runtime_dsn = str(current_env.get(runtime_dsn_env) or "").strip()
+    if not runtime_dsn:
+        return fail(GateFailure("runtime_dsn_env_missing", EXIT_CONFIG))
+    migration_dsn = str(current_env.get(migration_dsn_env) or "").strip()
+    if not migration_dsn:
+        return fail(GateFailure("migration_dsn_env_missing", EXIT_CONFIG))
     try:
-        validate_shadow_dsn(dsn)
+        validate_shadow_dsn(runtime_dsn)
+        validate_shadow_dsn(migration_dsn)
     except GateFailure as failure:
         return fail(failure)
 
@@ -460,7 +504,7 @@ def main(
     migration_failure: dict[str, str] = {}
     try:
         try:
-            connection = (connector or _default_connector)(dsn)
+            connection = (connector or _default_connector)(migration_dsn)
             manifest["connection_opened"] = True
         except Exception as exc:
             raise GateFailure("connection_failed", EXIT_CONFIG) from exc
@@ -480,8 +524,9 @@ def main(
 
     try:
         test_result = _run_tests(
-            dsn=dsn,
-            dsn_env=dsn_env,
+            dsn=runtime_dsn,
+            runtime_dsn_env=runtime_dsn_env,
+            migration_dsn_env=migration_dsn_env,
             environ=current_env,
             root=root,
             test_runner=test_runner or _default_test_runner,
