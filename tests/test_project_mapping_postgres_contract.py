@@ -117,5 +117,9 @@ def test_mapping_typed_write_migration_restricts_role_and_operation_set() -> Non
     assert "to_regclass('public.cloud_project_mapping')" in migration
     assert "grant select, insert, update on cloud_project_mapping to costflow_business" in migration
     assert "grant delete" not in migration
-    assert "create policy costflow_business_all on public.cloud_project_mapping" in migration
-    assert "for all to costflow_business using (true) with check (true)" in migration
+    assert "revoke delete on cloud_project_mapping from costflow_business" in migration
+    assert "create policy costflow_business_all on public.cloud_project_mapping" not in migration
+    assert "for all to costflow_business" not in migration
+    assert "for select to costflow_business using (true)" in migration
+    assert "for insert to costflow_business with check (true)" in migration
+    assert "for update to costflow_business using (true) with check (true)" in migration

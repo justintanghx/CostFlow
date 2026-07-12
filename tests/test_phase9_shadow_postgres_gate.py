@@ -134,6 +134,39 @@ def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_dsn: str
     ]
 
 
+def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(shadow_dsn: str) -> None:
+    with _connect(shadow_dsn, autocommit=True) as connection:
+        privileges = connection.execute(
+            """
+            select
+              has_table_privilege('costflow_business', 'public.cloud_project_mapping', 'SELECT'),
+              has_table_privilege('costflow_business', 'public.cloud_project_mapping', 'INSERT'),
+              has_table_privilege('costflow_business', 'public.cloud_project_mapping', 'UPDATE'),
+              has_table_privilege('costflow_business', 'public.cloud_project_mapping', 'DELETE')
+            """
+        ).fetchone()
+        policies = connection.execute(
+            """
+            select cmd
+            from pg_policies
+            where schemaname='public' and tablename='cloud_project_mapping'
+              and policyname like 'costflow_business_mapping_%'
+            order by cmd
+            """
+        ).fetchall()
+        ledger = connection.execute(
+            """
+            select migration_version
+            from public.phase9_shadow_migrations
+            where migration_version='029'
+            """
+        ).fetchone()
+
+    assert privileges == (True, True, True, False)
+    assert [row[0] for row in policies] == ["INSERT", "SELECT", "UPDATE"]
+    assert ledger == ("029",)
+
+
 def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str) -> None:
     token = uuid.uuid4().hex
     audit_id = f"shadow-gate-audit-{token}"
