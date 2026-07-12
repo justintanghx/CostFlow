@@ -206,5 +206,6 @@ def test_b5b3_removes_main_refresh_normal_authority_findings() -> None:
         }
     }
 
+    assert report.ready is True
     assert targeted == set()
-    assert len(report.local_raw_source_findings) == 23
+    assert report.local_raw_source_findings == ()
