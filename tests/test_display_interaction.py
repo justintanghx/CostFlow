@@ -27,19 +27,22 @@ def test_d1_nonproject_scope_keeps_key(main_window):
     assert "Alice" in win._v2_content_subtitle.text()
 
 
-def test_d3_sync_applied_invalidates_name_cache(main_window):
+def test_d3_master_refresh_invalidates_name_cache(main_window, monkeypatch):
     # #8 收尾: 云端同步拉到新主数据(applied>0)→ 项目名缓存失效, 下次取即显最新名。
     win = main_window
     win._nav_pid_names_cache = {"X": "stale"}
-    win._v2_on_background_sync_finished({"pull": {"applied": 1}})
+    monkeypatch.setattr(win, "_v2_reload_master_indexes", lambda: None)
+    monkeypatch.setattr(win, "_v2_refresh_grid", lambda: None)
+    monkeypatch.setattr(win, "_v2_schedule_rerecognize", lambda: None)
+    win._v2_after_master_data_changed()
     assert win._nav_pid_names_cache is None
 
 
-def test_d3_sync_no_change_keeps_cache(main_window):
+def test_d3_cloud_refresh_does_not_use_legacy_sync_callback(main_window):
     # 对照: 一轮 sync 啥也没拉到(applied=0)→ 不动缓存(无谓失效=每 20 秒白重算)。
     win = main_window
     win._nav_pid_names_cache = {"X": "kept"}
-    win._v2_on_background_sync_finished({"pull": {"applied": 0}})
+    assert not hasattr(win, "_v2_on_background_sync_finished")
     assert win._nav_pid_names_cache == {"X": "kept"}
 
 
