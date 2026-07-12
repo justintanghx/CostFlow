@@ -27,6 +27,7 @@ ALLOWED_DUPLICATE_STATUSES = {
     "keep_primary",
     "compat_fallback",
     "legacy_pending_removal",
+    "retired",
     "test_only",
     "blocked_do_not_touch",
 }
