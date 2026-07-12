@@ -1109,7 +1109,7 @@ def create_app(
         try:
             return build_read_model_envelope(
                 "vendor_master",
-                payload=_scope_project_payload(provider.vendor_master(), user),
+                payload=provider.vendor_master(),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
