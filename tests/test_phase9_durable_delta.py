@@ -16,7 +16,12 @@ from business_api.durable_history import (
     classify_history,
     run_durable_delta,
 )
-from scripts.phase9_durable_delta import main as durable_delta_main
+from scripts.phase9_durable_delta import (
+    _validate_nonproduction_baseline,
+)
+from scripts.phase9_durable_delta import (
+    main as durable_delta_main,
+)
 
 
 class FixtureSource:
@@ -309,12 +314,25 @@ def test_postgres_apply_is_parameterized_missing_only_and_manifest_upsert_is_cha
 def test_phase9_durable_delta_script_runs_through_injected_adapters_without_external_access(
     tmp_path,
 ):
+    fixture_dir = Path("tests/fixtures/phase9_nonproduction_authority")
     source = FixtureSource(_source_rows(), {"conflict_log": []})
     target = FixtureTarget()
     report_path = tmp_path / "durable-delta.json"
 
     exit_code = durable_delta_main(
-        ["--apply", "--json-out", str(report_path)],
+        [
+            "--apply",
+            "--target",
+            "staging",
+            "--source-sqlite",
+            str(fixture_dir / "durable_source.sqlite"),
+            "--necessary-conflicts-json",
+            str(fixture_dir / "necessary_conflicts.json"),
+            "--baseline-manifest",
+            str(fixture_dir / "baseline.json"),
+            "--json-out",
+            str(report_path),
+        ],
         source_adapter=source,
         target_adapter=target,
     )
@@ -325,6 +343,31 @@ def test_phase9_durable_delta_script_runs_through_injected_adapters_without_exte
     assert report["manifest_writes"] == 4
     assert report["archive"]["source_name"] == "conflict_log"
     assert report["tables"][0]["source_metrics"]["content_hash"]
+
+
+def test_nonproduction_baseline_rejects_fixture_or_target_mismatch() -> None:
+    fixture_dir = Path("tests/fixtures/phase9_nonproduction_authority")
+    baseline = fixture_dir / "baseline.json"
+    _validate_nonproduction_baseline(
+        baseline,
+        source_sqlite=fixture_dir / "durable_source.sqlite",
+        necessary_conflicts=fixture_dir / "necessary_conflicts.json",
+        target="staging",
+    )
+    with pytest.raises(ValueError, match="source SQLite"):
+        _validate_nonproduction_baseline(
+            baseline,
+            source_sqlite=baseline,
+            necessary_conflicts=fixture_dir / "necessary_conflicts.json",
+            target="staging",
+        )
+    with pytest.raises(ValueError, match="target"):
+        _validate_nonproduction_baseline(
+            baseline,
+            source_sqlite=fixture_dir / "durable_source.sqlite",
+            necessary_conflicts=fixture_dir / "necessary_conflicts.json",
+            target="shadow",
+        )
 
 
 def test_migration_025_creates_durable_targets_and_change_only_manifest_columns():

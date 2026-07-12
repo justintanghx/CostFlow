@@ -1,0 +1,23 @@
+{
+  "baseline_kind": "repository_nonproduction_authority",
+  "provenance": "Rows use the default single-row manifest fixture pattern from tests/test_phase9_data_authority_audit.py. Durable delta uses the existing injected-adapter fixture in tests/test_phase9_durable_delta.py; no production or user data is represented.",
+  "authority_manifest": "tests/fixtures/phase9_nonproduction_authority/authority_manifest.json",
+  "comparison_manifest": "tests/fixtures/phase9_nonproduction_authority/comparison_manifest.json",
+  "import_plan": "tests/fixtures/phase9_nonproduction_authority/import_plan.json",
+  "necessary_conflicts": {
+    "path": "tests/fixtures/phase9_nonproduction_authority/necessary_conflicts.json",
+    "sha256": "54766070baa76a160ea38bf95435f921e2942339fe65f1ad3a3252847db6e5e7"
+  },
+  "durable_source": {
+    "path": "tests/fixtures/phase9_nonproduction_authority/durable_source.sqlite",
+    "sha256": "6478b544c39fd509a453964f73d99fa83392622cf6fda5ac772428e00213ad77",
+    "target": "staging"
+  },
+  "expected": {
+    "five_layer_table_count": 5,
+    "five_layer_row_count": 5,
+    "authority_vs_comparison_differences": 0,
+    "durable_delta": {"first_apply": {"applied_rows": 4, "manifest_writes": 4, "total_writes": 8}, "zero_write_rerun": {"applied_rows": 0, "manifest_writes": 0, "total_writes": 0}},
+    "production_66_233_451_6": "unavailable_not_recovered"
+  }
+}

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -40,6 +41,46 @@ def _load_necessary_conflicts(path: Path | None) -> list[dict[str, Any]]:
     return [dict(row) for row in payload]
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _validate_nonproduction_baseline(
+    path: Path,
+    *,
+    source_sqlite: Path | None,
+    necessary_conflicts: Path | None,
+    target: str,
+) -> None:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("baseline manifest must be a JSON object")
+    source = payload.get("durable_source")
+    conflicts = payload.get("necessary_conflicts")
+    if not isinstance(source, dict) or not isinstance(conflicts, dict):
+        raise ValueError("baseline manifest must declare durable_source and necessary_conflicts")
+    if str(source.get("target") or "").strip() != target:
+        raise ValueError("baseline target does not match requested durable delta target")
+    if source_sqlite is None or necessary_conflicts is None:
+        raise ValueError("baseline durable delta requires source SQLite and necessary-conflicts paths")
+    source_path = Path(str(source.get("path") or ""))
+    conflicts_path = Path(str(conflicts.get("path") or ""))
+    if source_path.is_absolute() or conflicts_path.is_absolute():
+        raise ValueError("baseline fixture paths must be repository-relative")
+    if source_sqlite.resolve() != (ROOT / source_path).resolve():
+        raise ValueError("source SQLite path does not match the frozen baseline fixture")
+    if necessary_conflicts.resolve() != (ROOT / conflicts_path).resolve():
+        raise ValueError("necessary-conflicts path does not match the frozen baseline fixture")
+    if _sha256(source_sqlite) != str(source.get("sha256") or "").strip().lower():
+        raise ValueError("source SQLite does not match the frozen baseline hash")
+    if _sha256(necessary_conflicts) != str(conflicts.get("sha256") or "").strip().lower():
+        raise ValueError("necessary-conflicts file does not match the frozen baseline hash")
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -53,6 +94,7 @@ def main(
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--i-understand-production", action="store_true")
     parser.add_argument("--json-out", type=Path)
+    parser.add_argument("--baseline-manifest", type=Path)
     args = parser.parse_args(argv)
 
     if not args.apply:
@@ -60,6 +102,13 @@ def main(
         return 0
     if args.target == "prod" and not args.i_understand_production:
         raise SystemExit("production durable delta requires --i-understand-production")
+    if args.baseline_manifest is not None:
+        _validate_nonproduction_baseline(
+            args.baseline_manifest,
+            source_sqlite=args.source_sqlite,
+            necessary_conflicts=args.necessary_conflicts_json,
+            target=args.target,
+        )
     if (source_adapter is None) != (target_adapter is None):
         raise ValueError("source_adapter and target_adapter must be injected together")
 

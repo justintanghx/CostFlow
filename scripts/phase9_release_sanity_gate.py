@@ -416,6 +416,7 @@ def _check_business_api_mode_static() -> GateCheck:
 
 def _check_cloud_file_import_surface_static() -> GateCheck:
     app = _read_text(ROOT / "business_api" / "app.py")
+    router = _read_text(ROOT / "business_api" / "secure_file_import_router.py")
     imports = _read_text(ROOT / "business_api" / "file_imports.py")
     desktop = _read_text(ROOT / "costflow" / "services" / "business_api_source_imports.py")
     refresh = _read_text(ROOT / "costflow" / "app" / "controllers" / "refresh.py")
@@ -423,8 +424,13 @@ def _check_cloud_file_import_surface_static() -> GateCheck:
         ROOT / "tests" / "test_workers.py"
     )
     required = [
-        ("business_api/app.py", '@app.post("/imports/files")', app),
-        ("business_api/app.py", "parse_import_file", app),
+        ("business_api/app.py", "create_secure_file_import_router", app),
+        ("business_api/app.py", "apply_secure_file_import", app),
+        ("business_api/secure_file_import_router.py", '@router.post("/imports/files")', router),
+        ("business_api/secure_file_import_router.py", "_import_request_from_headers", router),
+        ("business_api/secure_file_import_router.py", "require_session", router),
+        ("business_api/secure_file_import_router.py", "preview_async_stream", router),
+        ("business_api/secure_file_import_router.py", "ImportAuthorizationError", router),
         ("business_api/app.py", "_apply_source_import_write_contract", app),
         ("business_api/app.py", "_permission_for_import_type", app),
         ("business_api/file_imports.py", "MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024", imports),
@@ -444,8 +450,8 @@ def _check_cloud_file_import_surface_static() -> GateCheck:
         ("business_api_source_imports.py", "SOURCE_FILE_IMPORT_TYPES", desktop),
         ("business_api_source_imports.py", "BUSINESS_FILE_IMPORT_TYPES", desktop),
         ("business_api_source_imports.py", "client.import_file", desktop),
-        ("refresh.py", "ingest_source_artifact", refresh),
-        ("refresh.py", "import_adapter=import_adapter", refresh),
+        ("refresh.py", "BusinessApiFlowSourceImportAdapter", refresh),
+        ("refresh.py", "begin_import", refresh),
         ("tests", "test_business_api_file_import_is_idempotent_and_advances_revision", tests),
         ("tests", "test_business_api_source_import_service_uploads_raw_file", tests),
         ("tests", "test_business_api_source_import_service_has_no_prepared_row_method", tests),
@@ -1392,7 +1398,7 @@ def _missing_acceptance_evidence_refs(
 
 
 def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) -> GateCheck:
-    jobs = _read_text(ROOT / "business_api" / "jobs.py")
+    jobs = _read_text(ROOT / "business_api" / "compute_projection_jobs.py")
     models = _read_text(ROOT / "business_api" / "models.py")
     app = _read_text(ROOT / "business_api" / "app.py")
     repository = _read_text(ROOT / "business_api" / "repository.py")
@@ -1403,8 +1409,9 @@ def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) 
         ROOT / "costflow" / "workers" / "recalc_worker.py"
     )
     required = [
-        ("jobs.py", "EXECUTABLE_QUERY_TIME_JOB_TYPES", jobs),
-        ("jobs.py", "def execute_compute_job", jobs),
+        ("compute_projection_jobs.py", "PERSISTED_OUTPUT_HANDLERS", jobs),
+        ("compute_projection_jobs.py", "async def run_compute_projection_jobs", jobs),
+        ("compute_projection_jobs.py", "for update skip locked", jobs),
         ("models.py", "class ComputeJobRunResponse", models),
         ("app.py", '@app.post("/jobs/run-once"', app),
         ("app.py", 'feature="compute job runner"', app),
@@ -1412,7 +1419,7 @@ def _check_cloud_compute_job_execution_static(artifact_dir: Path | None = None) 
         ("sqlite_repository.py", "async def run_queued_compute_jobs", sqlite),
         ("sqlite_repository.py", "UPDATE business_compute_jobs", sqlite),
         ("postgres_repository.py", "async def run_queued_compute_jobs", postgres),
-        ("postgres_repository.py", "for update skip locked", postgres),
+        ("postgres_repository.py", "run_compute_projection_jobs", postgres),
         (
             "test_business_api_contracts.py",
             "test_business_api_compute_job_run_once_requires_admin",

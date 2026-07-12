@@ -1,0 +1,9 @@
+{
+  "tables": [
+    {"source_table": "flow_transactions", "target_table": "source_transactions", "row_count": 1, "status": "ready"},
+    {"source_table": "split_rows", "target_table": "split_rows", "row_count": 1, "status": "ready"},
+    {"source_table": "cloud_project_master", "target_table": "cloud_project_master", "row_count": 1, "status": "ready"},
+    {"source_table": "cloud_vendor_master", "target_table": "cloud_vendor_master", "row_count": 1, "status": "ready"},
+    {"source_table": "cloud_contract_ledger", "target_table": "cloud_contract_ledger", "row_count": 1, "status": "ready"}
+  ]
+}

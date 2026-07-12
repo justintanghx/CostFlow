@@ -125,8 +125,7 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[19].status == "pass"
     assert by_id[20].status == "pass"
     assert by_id[21].status == "pass"
-    assert by_id[22].status == "fail"
-    assert "cloud compute jobs" in by_id[22].detail
+    assert by_id[22].status == "pass"
     assert by_id[23].status == "fail"
     assert by_id[24].status == "fail"
     assert by_id[25].status == "fail"
@@ -334,6 +333,20 @@ def test_release_sanity_gate_rejects_old_source_import_route(monkeypatch) -> Non
     assert "/source/import route" in check.observed
 
 
+def test_release_sanity_gate_accepts_authorization_first_file_import_router() -> None:
+    check = mod._check_cloud_file_import_surface_static()
+
+    assert check.status == "pass"
+    assert "server-side parsing" in check.detail
+
+
+def test_release_sanity_gate_accepts_persisted_compute_projection_runner() -> None:
+    check = mod._check_cloud_compute_job_execution_static()
+
+    assert check.status == "pass"
+    assert "cloud-job ready" in check.detail
+
+
 def test_release_sanity_gate_requires_all_cloud_file_import_types(monkeypatch) -> None:
     def fake_read_text(path: Path) -> str:
         if path.name == "app.py":
@@ -494,8 +507,12 @@ def test_release_sanity_gate_waives_cloud_job_scope_only_with_explicit_exception
     def fake_read_text(path: Path) -> str:
         if path.suffix == ".json":
             return path.read_text(encoding="utf-8")
-        if path.name == "jobs.py":
-            return "EXECUTABLE_QUERY_TIME_JOB_TYPES\ndef execute_compute_job(): pass"
+        if path.name == "compute_projection_jobs.py":
+            return (
+                "PERSISTED_OUTPUT_HANDLERS\n"
+                "async def run_compute_projection_jobs(): pass\n"
+                "for update skip locked"
+            )
         if path.name == "models.py":
             return "class ComputeJobRunResponse: pass"
         if path.name == "app.py":
@@ -505,7 +522,7 @@ def test_release_sanity_gate_waives_cloud_job_scope_only_with_explicit_exception
         if path.name == "sqlite_repository.py":
             return "async def run_queued_compute_jobs(): pass\nUPDATE business_compute_jobs"
         if path.name == "postgres_repository.py":
-            return "async def run_queued_compute_jobs(): pass\nfor update skip locked"
+            return "async def run_queued_compute_jobs(): pass\nrun_compute_projection_jobs"
         if path.name == "test_business_api_contracts.py":
             return "\n".join(
                 [

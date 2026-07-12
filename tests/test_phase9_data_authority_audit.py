@@ -5,6 +5,9 @@ import json
 import sys
 from pathlib import Path
 
+from costflow.services.cloud_migration_bundle_verify import verify_cloud_migration_bundle
+from costflow.services.cloud_migration_compare import compare_cloud_migration_bundles
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -157,3 +160,20 @@ def test_write_authority_audit_outputs_json_and_markdown(tmp_path: Path) -> None
     assert payload["ready"] is True
     assert "# Phase 9 Data Authority Audit" in markdown
     assert "One business fact is stored once" in markdown
+
+
+def test_repository_nonproduction_authority_baseline_is_hash_verified_and_comparable() -> None:
+    fixture_dir = ROOT / "tests" / "fixtures" / "phase9_nonproduction_authority"
+    authority = fixture_dir / "authority_manifest.json"
+    comparison = fixture_dir / "comparison_manifest.json"
+    plan = fixture_dir / "import_plan.json"
+    baseline = json.loads((fixture_dir / "baseline.json").read_text(encoding="utf-8"))
+
+    assert verify_cloud_migration_bundle(str(authority)).ok is True
+    assert verify_cloud_migration_bundle(str(comparison)).ok is True
+    diff = compare_cloud_migration_bundles(str(authority), str(comparison))
+    assert diff.differing_table_count == baseline["expected"]["authority_vs_comparison_differences"]
+    report = build_authority_audit(authority, import_plan_path=plan)
+    assert report.ready is True
+    assert report.table_count == baseline["expected"]["five_layer_table_count"]
+    assert report.imported_authoritative_rows == baseline["expected"]["five_layer_row_count"]

@@ -1,0 +1,11 @@
+{
+  "bundle_kind": "inventory",
+  "machine_label": "repository-nonproduction-authority",
+  "tables": [
+    {"table_name": "flow_transactions", "classification": "migration_required_user_data", "cloud_target": "source_transactions", "row_count": 1, "file_name": "tables/flow_transactions.jsonl", "sha256": "b9f74c0d632fa99c767e9b810b8d4d62159ce24e45c712a1b926b88bdac93556"},
+    {"table_name": "split_rows", "classification": "migration_required_user_data", "cloud_target": "split_rows", "row_count": 1, "file_name": "tables/split_rows.jsonl", "sha256": "ec1f045c36c3aa4bbe7ad7e62ff633635c05c8d713a173a07ff262686daf43ff"},
+    {"table_name": "cloud_project_master", "classification": "cloud_authoritative_now", "cloud_target": "cloud_project_master", "row_count": 1, "file_name": "tables/cloud_project_master.jsonl", "sha256": "4545af96bb5579b8119ea488fe3d62492fe3761234ebdb7d8dff4de0ebcb9ed7"},
+    {"table_name": "cloud_vendor_master", "classification": "cloud_authoritative_now", "cloud_target": "cloud_vendor_master", "row_count": 1, "file_name": "tables/cloud_vendor_master.jsonl", "sha256": "d7de7ea52c251abbaadfbe0682e112affa319d69c7861c79ae6c0f69c8e0cffc"},
+    {"table_name": "cloud_contract_ledger", "classification": "migration_required_user_data", "cloud_target": "cloud_contract_ledger", "row_count": 1, "file_name": "tables/cloud_contract_ledger.jsonl", "sha256": "e73ac46e8512a842494cede90fd8af02ca5069ccd56049db9e70227c45219ea6"}
+  ]
+}
