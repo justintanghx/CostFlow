@@ -351,7 +351,7 @@ def _production_app(
 def _entry_headers(*, user_id: str = "user-1", key: str = "restart-1") -> dict[str, str]:
     return {
         "Authorization": f"Bearer {user_id}",
-        "X-CostFlow-Client-Version": "2.2.0",
+        "X-CostFlow-Client-Version": "2.2.1",
         "X-CostFlow-Actor-Session-Id": "session-1",
         "X-CostFlow-Org-Id": "local",
         "X-CostFlow-Import-Type": "project_master",

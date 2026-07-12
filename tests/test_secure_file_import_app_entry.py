@@ -64,7 +64,7 @@ def _headers(**overrides: str) -> dict[str, str]:
         "X-CostFlow-Project-Ids": "",
         "X-CostFlow-Base-Revision": "0",
         "Idempotency-Key": "import-1",
-        "X-CostFlow-Client-Version": "2.2.0",
+        "X-CostFlow-Client-Version": "2.2.1",
         "X-CostFlow-Operation-Id": "op-import",
         "X-CostFlow-Diagnostics-Id": "diag-import",
     }
