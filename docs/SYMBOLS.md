@@ -2208,15 +2208,15 @@ _Unified analysis presenters for the UI redesign.._
 | method | `UnifiedAnalysisPresenter.build_cost_metrics_view` | 235 |  |
 | method | `UnifiedAnalysisPresenter._build_cost_metrics_view_uncached `(private)`` | 238 |  |
 | method | `UnifiedAnalysisPresenter._detail_rows `(private)`` | 242 |  |
-| method | `UnifiedAnalysisPresenter._scope_entry `(private)`` | 285 |  |
-| method | `UnifiedAnalysisPresenter._flow_sort_key `(private)`` | 295 |  |
-| function | `build_cost_metrics_analysis_view` | 301 |  |
-| function | `_flow_cost_code_for_split `(private)`` | 325 |  |
-| function | `_project_ids `(private)`` | 331 |  |
-| function | `_profiles `(private)`` | 341 |  |
-| function | `_vendor_for_flow `(private)`` | 351 |  |
-| function | `_contract_rows_by_split `(private)`` | 359 |  |
-| function | `_time_key `(private)`` | 371 |  |
+| method | `UnifiedAnalysisPresenter._scope_entry `(private)`` | 287 |  |
+| method | `UnifiedAnalysisPresenter._flow_sort_key `(private)`` | 297 |  |
+| function | `build_cost_metrics_analysis_view` | 303 |  |
+| function | `_flow_cost_code_for_split `(private)`` | 327 |  |
+| function | `_project_ids `(private)`` | 333 |  |
+| function | `_profiles `(private)`` | 343 |  |
+| function | `_vendor_for_flow `(private)`` | 353 |  |
+| function | `_contract_rows_by_split `(private)`` | 361 |  |
+| function | `_time_key `(private)`` | 373 |  |
 
 ### `costflow/services/audit_sync.py`
 
