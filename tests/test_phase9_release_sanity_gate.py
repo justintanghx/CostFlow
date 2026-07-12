@@ -125,8 +125,8 @@ def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(
     assert by_id[19].status == "pass"
     assert by_id[20].status == "pass"
     assert by_id[21].status == "pass"
-    assert by_id[22].status == "pass"
-    assert "cloud-job ready" in by_id[22].detail
+    assert by_id[22].status == "fail"
+    assert "cloud compute jobs" in by_id[22].detail
     assert by_id[23].status == "fail"
     assert by_id[24].status == "fail"
     assert by_id[25].status == "fail"
