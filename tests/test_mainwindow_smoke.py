@@ -351,7 +351,6 @@ def test_account_menu_prompts_retranslate_to_english(main_window, monkeypatch):
         win._v2_ai_gateway_admin()
         win._v2_online_sessions()
         win._v2_change_password()
-        win._v2_show_reconcile()
         win._v2_logout()
     finally:
         set_language("zh")

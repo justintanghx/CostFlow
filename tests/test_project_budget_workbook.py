@@ -218,15 +218,34 @@ def test_workbook_widget_builds(qapp, db):
         wb.deleteLater()
 
 
-def test_workbook_retranslate_updates_summary_labels(qapp, db):
+def test_workbook_retranslate_updates_summary_labels(qapp, db, monkeypatch):
     import types
 
+    from costflow.services import business_api_read_models as read_models
     from costflow.services.i18n import set_language
+    from costflow.services.project_views import PresentedRow, PresentedView
     from costflow.views.budget_workbook import BudgetSummaryWidget, ProjectBudgetWorkbookWidget
 
     MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
     ProjectBudgetVersionDAO(db).add_version(LOCAL_ORG_ID, "P1", _sample_version())
-    window = types.SimpleNamespace(_costflow_db=db)
+    api_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key="P1",
+                section="confirmed",
+                values={"project_id": "P1", "project_number": "P1", "project_name": "Main"},
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda db, cloud, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view, source="api_live", snapshot_version="project_info:budget-retranslate"
+        ),
+    )
+    window = types.SimpleNamespace(_costflow_db=db, _costflow_cloud=object())
     wb = ProjectBudgetWorkbookWidget(window=window)
     try:
         set_language("en")
@@ -1212,19 +1231,36 @@ def test_summary_proxy_numeric_sort(qapp):
     assert names == ["B", "A", "C"]  # 2000 > 100 > 30 (numeric, not string "30">"2000")
 
 
-def test_summary_widget_reload_populates(qapp, db):
+def test_summary_widget_reload_populates(qapp, db, monkeypatch):
     import types
 
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
     from costflow.views.budget_workbook import BudgetSummaryWidget
-    from costflow.views.presenter import build_project_info_rows
 
     MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
     ProjectBudgetVersionDAO(db).add_version(LOCAL_ORG_ID, "P1", _sample_version())
-    w = BudgetSummaryWidget(window=types.SimpleNamespace(_costflow_db=db))
+    api_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key="P1",
+                section="confirmed",
+                values={"project_id": "P1", "project_number": "P1", "project_name": "Main"},
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda db, cloud, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view, source="api_live", snapshot_version="project_info:budget-reload"
+        ),
+    )
+    w = BudgetSummaryWidget(window=types.SimpleNamespace(_costflow_db=db, _costflow_cloud=object()))
     try:
-        expected = len(build_project_info_rows(db))
-        assert w.src.rowCount() == expected
-        assert w.proxy.rowCount() == expected  # no filter → all rows visible
+        assert w.src.rowCount() == 1
+        assert w.proxy.rowCount() == 1  # no filter → all rows visible
     finally:
         w.deleteLater()
 
@@ -1275,15 +1311,34 @@ def test_summary_widget_prefers_business_api_project_info_when_flag_enabled(qapp
         w.deleteLater()
 
 
-def test_summary_widget_footer_totals(qapp, db):
+def test_summary_widget_footer_totals(qapp, db, monkeypatch):
     # 条7(owner): 汇总表底部固定合计行, 预算金额按可见行求和(此处 1 项目=3000)。
     import types
 
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
     from costflow.views.budget_workbook import BudgetSummaryWidget, _summary_num
 
     MasterDataMirrorDAO(db).upsert_project(LOCAL_ORG_ID, "P1", "100 Main St")
     ProjectBudgetVersionDAO(db).add_version(LOCAL_ORG_ID, "P1", _sample_version())  # amount 3000
-    w = BudgetSummaryWidget(window=types.SimpleNamespace(_costflow_db=db))
+    api_view = PresentedView(
+        view_key="project_info",
+        rows=(
+            PresentedRow(
+                row_key="P1",
+                section="confirmed",
+                values={"project_id": "P1", "project_number": "P1", "project_name": "Main"},
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda db, cloud, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view, source="api_live", snapshot_version="project_info:budget-footer"
+        ),
+    )
+    w = BudgetSummaryWidget(window=types.SimpleNamespace(_costflow_db=db, _costflow_cloud=object()))
     try:
         assert w.footer_model.item(0, 0).text()  # 合计标签非空
         assert _summary_num(w.footer_model.item(0, 7).text()) == 3000.0  # 预算金额合计

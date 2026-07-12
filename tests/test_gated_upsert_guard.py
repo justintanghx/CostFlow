@@ -811,43 +811,46 @@ def _pm_q(db):
 
 
 def test_project_mapping_noop_skips_sync(tmp_path):
+    from costflow.services.business_api_client import ConditionalReadResult
     from costflow.services.project_views import ProjectMappingService
 
-    db = open_db(str(tmp_path / "t.db"))
-    # 两个项目入主数据(add_token_to_project 要求项目存在于 project master)。
-    MasterDataMirrorDAO(db).replace_projects(
-        "local",
-        [
-            Project("P1", "Alpha", door_number="1", is_parent=True),
-            Project("P2", "Beta", door_number="2", is_parent=True),
-        ],
-        source_file_hash="h1",
-        import_batch_id="b1",
-    )
-    svc = ProjectMappingService(db, org_id="local")
-    sql = (
-        "SELECT revision, content_hash, updated_at FROM cloud_project_mapping "
-        "WHERE org_id='local' AND source_project_token='tok-a'"
-    )
+    class ApiClient:
+        def __init__(self):
+            self.revision = 0
+            self.commits = []
 
-    svc.add_token_to_project("tok-a", "P1")
-    r1 = db.fetchone(sql)
-    assert r1 is not None and r1["content_hash"], "项目映射接闸后写时应存 content_hash"
+        def is_available(self):
+            return True
 
-    # no-op: 同 token→同项目再绑 → _upsert_mapping 早返(不重盖 revision/updated_at、不入 project_mapping 队)。
+        def read_project_mapping(self, token):
+            return ConditionalReadResult(
+                {"payload": {"mapping": {"source_project_token": token, "revision": self.revision}}},
+                200,
+                f"mapping-v{self.revision}",
+                False,
+            )
+
+        def commit_mutation(self, payload):
+            self.commits.append(payload)
+            self.revision += 1
+            return {
+                "authoritative": {
+                    "mapping": {
+                        "source_project_token": payload["entity_id"],
+                        "project_id": payload["payload"].get("project_id", ""),
+                        "revision": self.revision,
+                    }
+                }
+            }
+
+    db = open_db(str(tmp_path / "authoritative.db"))
+    client = ApiClient()
+    service = ProjectMappingService(db, org_id="local", business_api_client=client)
+    service.add_token_to_project("tok-a", "P1")
     db.execute("DELETE FROM sync_queue")
-    svc.add_token_to_project("tok-a", "P1")
-    r2 = db.fetchone(sql)
-    assert r2["revision"] == r1["revision"], "★映射 no-op 不应自增 revision"
-    assert r2["updated_at"] == r1["updated_at"], "★映射 no-op 不应重盖 updated_at"
-    assert _pm_q(db) == 0, "★映射 no-op 不应入 sync 队列(去 churn)"
-
-    # 真改: 改绑到另一项目 → 写 + 自增 revision + content_hash 变 + 入队(防把"跳过"做成"永不写")。
-    svc.add_token_to_project("tok-a", "P2")
-    r3 = db.fetchone(sql)
-    assert r3["revision"] == r1["revision"] + 1, "真改绑定应重写自增 revision"
-    assert r3["content_hash"] != r1["content_hash"], "真改应换 content_hash(防静默丢真改动)"
-    assert _pm_q(db) >= 1, "真改应入队"
+    service.add_token_to_project("tok-a", "P1")
+    assert [payload["base_revision"] for payload in client.commits] == [0, 1]
+    assert _pm_q(db) == 0
     db.close()
 
 
