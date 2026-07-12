@@ -34,7 +34,6 @@ class _CoordinatorState:
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self.memory: dict[str, tuple[str, Any, float]] = {}
-        self.revision_memo: dict[tuple[str, str], str] = {}
         self.locks: dict[str, threading.RLock] = {}
         self.locks_guard = threading.Lock()
 
@@ -130,7 +129,7 @@ class CacheCoordinator:
         # 对抗审查担心的)。锁对象 ~50B, cache_key 按 namespace+内容指纹有界, 不会无限膨胀。
         self._lock = state.lock
         self._memory = state.memory
-        self._revision_memo = state.revision_memo
+        self._revision_memo: dict[tuple[str, str], str] = {}
         self._locks = state.locks
         self._locks_guard = state.locks_guard
         self._ensure_table()
