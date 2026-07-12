@@ -14,7 +14,7 @@ from typing import Any
 
 from ..cost_code import CostCodeEntry, CostCodeIndex
 from ..cost_logic import FEE_MATERIAL, FEE_OTHER, FEE_SUBCONTRACTOR, classify_fee_category
-from ..db import Database
+from ..db import Database, FlowTransactionDAO
 from ..master_data_sync import LOCAL_ORG_ID
 from .project_views import (
     CostSummaryPresenter,
@@ -231,7 +231,7 @@ class UnifiedAnalysisPresenter:
         return build_cost_metrics_analysis_view(summary)
 
     def _detail_rows(self) -> list[AnalysisRow]:
-        flow_by_record = _flow_rows_by_record_id(self.db)
+        flow_by_record = _flow_rows_by_record_id(FlowTransactionDAO(self.db).all_rows())
         project_ids = _project_ids(self.db, self.org_id)
         assignments = _leaf_split_assignments(self.db, self.org_id, project_ids)
         profiles = _profiles(self.db, self.org_id)
