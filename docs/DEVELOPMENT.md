@@ -1492,6 +1492,10 @@ Every code change ships matching tests: new pure logic → unit test under
   `test_cloud_recovery_retirement.py` and
   `test_phase9_runtime_authority_audit.py`, including explicit separation of
   normal authority findings from allowed recovery/diagnostic findings.
+- The Phase 9 shadow gate uses distinct PostgreSQL bindings: the restricted
+  `costflow_business` runtime binding executes business contracts, while the
+  migration/admin binding is limited to isolated-fixture setup, migration
+  metadata inspection and cleanup. Missing or identical bindings fail closed.
 
 Additional cloud-ready sync coverage added in this cycle:
 - `tests/test_cloud_diagnostics.py`, `tests/test_business_api_client.py` and

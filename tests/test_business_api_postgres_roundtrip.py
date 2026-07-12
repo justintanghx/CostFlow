@@ -20,6 +20,8 @@ from business_api.repository import MutationRejected, RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 
 _SHADOW_SCHEMA_RE = re.compile(r"^costflow_lane_a_[0-9a-f]+$")
+_RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
+_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 
 
 def _shadow_test_target(dsn: str, schema: str = "") -> tuple[str, bool]:
@@ -62,27 +64,34 @@ def test_shadow_postgres_target_rejects_non_shadow_database_and_bad_schema() -> 
 
 @pytest.fixture
 def postgres_dsn():
-    base_dsn = os.environ.get("COSTFLOW_TEST_POSTGRES_DSN")
+    base_dsn = os.environ.get(_RUNTIME_DSN_ENV)
     if not base_dsn:
-        pytest.skip("COSTFLOW_TEST_POSTGRES_DSN is required for real PostgreSQL acceptance")
+        pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
+    admin_dsn = os.environ.get(_ADMIN_DSN_ENV)
+    if not admin_dsn:
+        pytest.fail(f"{_ADMIN_DSN_ENV} is required for isolated schema setup and cleanup")
+    if admin_dsn == base_dsn:
+        pytest.fail("runtime and admin PostgreSQL bindings must be distinct")
     schema, precreated_schema = _shadow_test_target(
         base_dsn,
         os.environ.get("COSTFLOW_TEST_POSTGRES_SCHEMA", "").strip(),
     )
     from psycopg import Connection, conninfo
 
-    admin = Connection.connect(base_dsn, autocommit=True)
+    admin = Connection.connect(admin_dsn, autocommit=True)
     try:
         current_database = admin.execute("select current_database()").fetchone()[0]
         if current_database != "costflow_shadow":
             raise RuntimeError("connected PostgreSQL database is not costflow_shadow")
+        if admin.execute("select current_user = 'costflow_business'").fetchone()[0]:
+            raise RuntimeError("admin PostgreSQL binding must not use costflow_business")
         admin.execute("set lock_timeout = '2s'")
         admin.execute("set statement_timeout = '15s'")
         admin.execute("set application_name = 'costflow-lane-a-tests'")
         if not precreated_schema:
             admin.execute(f'create schema "{schema}"')
-        dsn = conninfo.make_conninfo(base_dsn, options=f"-c search_path={schema}")
-        with Connection.connect(dsn) as conn:
+        admin_schema_dsn = conninfo.make_conninfo(admin_dsn, options=f"-c search_path={schema}")
+        with Connection.connect(admin_schema_dsn) as conn:
             conn.execute("set lock_timeout = '2s'")
             conn.execute("set statement_timeout = '15s'")
             conn.execute("set application_name = 'costflow-lane-a-tests'")
@@ -161,6 +170,20 @@ def postgres_dsn():
                     encoding="utf-8"
                 )
             )
+        admin.execute(f'grant usage on schema "{schema}" to costflow_business')
+        admin.execute(
+            f'grant select, insert, update on all tables in schema "{schema}" to costflow_business'
+        )
+        admin.execute(
+            f'grant usage, select on all sequences in schema "{schema}" to costflow_business'
+        )
+        admin.execute(
+            f'grant execute on all functions in schema "{schema}" to costflow_business'
+        )
+        dsn = conninfo.make_conninfo(base_dsn, options=f"-c search_path={schema}")
+        with Connection.connect(dsn) as runtime:
+            if runtime.execute("select current_user").fetchone()[0] != "costflow_business":
+                raise RuntimeError("runtime PostgreSQL binding must use costflow_business")
         yield dsn
     finally:
         if not precreated_schema:

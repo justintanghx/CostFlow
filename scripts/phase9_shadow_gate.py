@@ -28,6 +28,7 @@ from phase9_postgres_prepare import DEFAULT_SHADOW_DB  # noqa: E402
 DEFAULT_RUNTIME_DSN_ENV = "PHASE9_SHADOW_DB_DSN"
 DEFAULT_MIGRATION_DSN_ENV = "PHASE9_SHADOW_MIGRATION_DSN"
 TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
+TEST_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 30))
 MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -359,7 +360,8 @@ def _stream_summary(payload: bytes | str | None) -> tuple[int, str]:
 
 def _run_tests(
     *,
-    dsn: str,
+    runtime_dsn: str,
+    admin_dsn: str,
     runtime_dsn_env: str,
     migration_dsn_env: str,
     environ: Mapping[str, str],
@@ -373,11 +375,13 @@ def _run_tests(
         "PHASE9_STAGING_DB_DSN",
         "PHASE9_PROD_DB_DSN",
         TEST_DSN_ENV,
+        TEST_ADMIN_DSN_ENV,
         runtime_dsn_env,
         migration_dsn_env,
     ):
         child_env.pop(name, None)
-    child_env[TEST_DSN_ENV] = dsn
+    child_env[TEST_DSN_ENV] = runtime_dsn
+    child_env[TEST_ADMIN_DSN_ENV] = admin_dsn
     command = [
         sys.executable,
         "-m",
@@ -494,6 +498,8 @@ def main(
     migration_dsn = str(current_env.get(migration_dsn_env) or "").strip()
     if not migration_dsn:
         return fail(GateFailure("migration_dsn_env_missing", EXIT_CONFIG))
+    if runtime_dsn == migration_dsn:
+        return fail(GateFailure("dual_role_dsn_identity_rejected", EXIT_CONFIG))
     try:
         validate_shadow_dsn(runtime_dsn)
         validate_shadow_dsn(migration_dsn)
@@ -524,7 +530,8 @@ def main(
 
     try:
         test_result = _run_tests(
-            dsn=runtime_dsn,
+            runtime_dsn=runtime_dsn,
+            admin_dsn=migration_dsn,
             runtime_dsn_env=runtime_dsn_env,
             migration_dsn_env=migration_dsn_env,
             environ=current_env,

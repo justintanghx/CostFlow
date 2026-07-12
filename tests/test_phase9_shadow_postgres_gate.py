@@ -19,11 +19,15 @@ from business_api.durable_history import (
 from business_api.import_lifecycle import PostgresImportLifecycleStore
 
 
+_RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
+_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
+
+
 @pytest.fixture(scope="module")
 def shadow_dsn() -> str:
-    dsn = str(os.environ.get("COSTFLOW_TEST_POSTGRES_DSN") or "").strip()
+    dsn = str(os.environ.get(_RUNTIME_DSN_ENV) or "").strip()
     if not dsn:
-        pytest.skip("COSTFLOW_TEST_POSTGRES_DSN is required for real PostgreSQL acceptance")
+        pytest.skip(f"{_RUNTIME_DSN_ENV} is required for real PostgreSQL acceptance")
     parsed = urlsplit(dsn)
     if parsed.scheme not in {"postgres", "postgresql"}:
         pytest.fail("COSTFLOW_TEST_POSTGRES_DSN must be a PostgreSQL URL")
@@ -35,6 +39,28 @@ def shadow_dsn() -> str:
     with Connection.connect(dsn, autocommit=True) as connection:
         if connection.execute("select current_database()").fetchone()[0] != "costflow_shadow":
             pytest.fail("connected PostgreSQL database is not costflow_shadow")
+        if connection.execute("select current_user").fetchone()[0] != "costflow_business":
+            pytest.fail("runtime PostgreSQL binding must use costflow_business")
+    return dsn
+
+
+@pytest.fixture(scope="module")
+def shadow_admin_dsn() -> str:
+    dsn = str(os.environ.get(_ADMIN_DSN_ENV) or "").strip()
+    if not dsn:
+        if not str(os.environ.get(_RUNTIME_DSN_ENV) or "").strip():
+            pytest.skip("real PostgreSQL bindings are required for shadow acceptance")
+        pytest.fail(f"{_ADMIN_DSN_ENV} is required for metadata and cleanup")
+    if dsn == str(os.environ.get(_RUNTIME_DSN_ENV) or "").strip():
+        pytest.fail("runtime and admin PostgreSQL bindings must be distinct")
+    parsed = urlsplit(dsn)
+    if parsed.scheme not in {"postgres", "postgresql"} or unquote(parsed.path) != "/costflow_shadow":
+        pytest.fail("admin PostgreSQL binding must target costflow_shadow")
+    from psycopg import Connection
+
+    with Connection.connect(dsn, autocommit=True) as connection:
+        if connection.execute("select current_user = 'costflow_business'").fetchone()[0]:
+            pytest.fail("admin PostgreSQL binding must not use costflow_business")
     return dsn
 
 
@@ -65,8 +91,8 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_dsn: str) -> None:
-    with _connect(shadow_dsn, autocommit=True) as connection:
+def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_admin_dsn: str) -> None:
+    with _connect(shadow_admin_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
             select
@@ -134,8 +160,8 @@ def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_dsn: str
     ]
 
 
-def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(shadow_dsn: str) -> None:
-    with _connect(shadow_dsn, autocommit=True) as connection:
+def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(shadow_admin_dsn: str) -> None:
+    with _connect(shadow_admin_dsn, autocommit=True) as connection:
         privileges = connection.execute(
             """
             select
@@ -167,7 +193,7 @@ def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(shad
     assert ledger == ("029",)
 
 
-def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str) -> None:
+def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str, shadow_admin_dsn: str) -> None:
     token = uuid.uuid4().hex
     audit_id = f"shadow-gate-audit-{token}"
     job_id = f"shadow-gate-job-{token}"
@@ -246,7 +272,7 @@ def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str) -> None:
             if connection is not None:
                 connection.rollback()
                 connection.close()
-        with _connect(shadow_dsn, autocommit=True) as cleanup:
+        with _connect(shadow_admin_dsn, autocommit=True) as cleanup:
             cleanup.execute(
                 "delete from business_flow_projection_outputs where output_revision=%s",
                 (output_revision,),
@@ -254,7 +280,7 @@ def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str) -> None:
             cleanup.execute("delete from business_mutations where audit_id=%s", (audit_id,))
 
 
-def test_import_lifecycle_active_lease_then_expired_reclaim(shadow_dsn: str) -> None:
+def test_import_lifecycle_active_lease_then_expired_reclaim(shadow_dsn: str, shadow_admin_dsn: str) -> None:
     token = uuid.uuid4().hex
     org_id = f"shadow-gate-org-{token}"
     run_id = ""
@@ -314,11 +340,11 @@ def test_import_lifecycle_active_lease_then_expired_reclaim(shadow_dsn: str) -> 
     try:
         asyncio.run(scenario())
     finally:
-        with _connect(shadow_dsn, autocommit=True) as cleanup:
+        with _connect(shadow_admin_dsn, autocommit=True) as cleanup:
             cleanup.execute("delete from file_import_runs where org_id=%s", (org_id,))
 
 
-def test_diagnostics_advisory_lock_and_real_prune(shadow_dsn: str) -> None:
+def test_diagnostics_advisory_lock_and_real_prune(shadow_dsn: str, shadow_admin_dsn: str) -> None:
     token = uuid.uuid4().hex
     old_id = f"shadow-gate-old-{token}"
     fresh_id = f"shadow-gate-fresh-{token}"
@@ -355,17 +381,18 @@ def test_diagnostics_advisory_lock_and_real_prune(shadow_dsn: str) -> None:
     finally:
         try:
             holder.execute("select pg_advisory_unlock(%s)", (lock_key,))
-            holder.execute(
-                "delete from business_diagnostics_events where diagnostics_id in (%s,%s)",
-                (old_id, fresh_id),
-            )
+            with _connect(shadow_admin_dsn, autocommit=True) as cleanup:
+                cleanup.execute(
+                    "delete from business_diagnostics_events where diagnostics_id in (%s,%s)",
+                    (old_id, fresh_id),
+                )
         finally:
             contender.rollback()
             contender.close()
             holder.close()
 
 
-def test_durable_missing_only_rerun_is_zero_write(shadow_dsn: str) -> None:
+def test_durable_missing_only_rerun_is_zero_write(shadow_dsn: str, shadow_admin_dsn: str) -> None:
     from psycopg.rows import dict_row
 
     source_key = f"shadow-gate-{uuid.uuid4().hex}"
@@ -400,7 +427,7 @@ def test_durable_missing_only_rerun_is_zero_write(shadow_dsn: str) -> None:
     finally:
         connection.rollback()
         connection.close()
-        with _connect(shadow_dsn, autocommit=True) as cleanup:
+        with _connect(shadow_admin_dsn, autocommit=True) as cleanup:
             cleanup.execute(
                 "delete from business_audit_history where source_key=%s",
                 (source_key,),

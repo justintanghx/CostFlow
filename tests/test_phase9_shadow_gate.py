@@ -283,6 +283,7 @@ def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsy
     assert observed["connector_dsn"] == migration_secret
     assert migration_secret not in observed["command"]
     assert observed["env"]["COSTFLOW_TEST_POSTGRES_DSN"] == runtime_secret
+    assert observed["env"]["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"] == migration_secret
     assert "SHADOW_DSN_REF" not in observed["env"]
     assert "SHADOW_MIGRATION_DSN_REF" not in observed["env"]
     assert observed["env"]["KEEP_ME"] == "safe"
@@ -310,6 +311,30 @@ def test_apply_rejects_missing_migration_binding_without_runtime_fallback(tmp_pa
     assert exit_code == mod.EXIT_CONFIG
     raw, payload = _output(capsys)
     assert payload["error_code"] == "migration_dsn_env_missing"
+    assert "costflow_business:runtime@" not in raw
+
+
+def test_apply_rejects_identical_runtime_and_admin_bindings(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+    same_secret = "postgresql://costflow_business:runtime@db/costflow_shadow"
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("identical role bindings must fail before external access")
+
+    exit_code = mod.main(
+        _apply_args(),
+        root=root,
+        environ={
+            "SHADOW_DSN_REF": same_secret,
+            "SHADOW_MIGRATION_DSN_REF": same_secret,
+        },
+        connector=forbidden,
+        test_runner=forbidden,
+    )
+
+    assert exit_code == mod.EXIT_CONFIG
+    raw, payload = _output(capsys)
+    assert payload["error_code"] == "dual_role_dsn_identity_rejected"
     assert "costflow_business:runtime@" not in raw
 
 
@@ -627,6 +652,7 @@ def test_test_failure_returns_child_exit_without_emitting_child_output(tmp_path,
 
     def failing_runner(command, *, env, cwd):
         assert env["COSTFLOW_TEST_POSTGRES_DSN"] == secret
+        assert env["COSTFLOW_TEST_POSTGRES_ADMIN_DSN"] != secret
         return subprocess.CompletedProcess(
             command,
             7,
