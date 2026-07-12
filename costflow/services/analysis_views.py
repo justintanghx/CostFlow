@@ -242,7 +242,9 @@ class UnifiedAnalysisPresenter:
     def _detail_rows(self) -> list[AnalysisRow]:
         flow_by_record = _flow_rows_by_record_id(self.flow_projection_rows)
         project_ids = _project_ids(self.db, self.org_id)
-        assignments = _leaf_split_assignments(self.db, self.org_id, project_ids)
+        assignments = _leaf_split_assignments(
+            self.db, self.org_id, project_ids, flow_rows=flow_by_record.values()
+        )
         profiles = _profiles(self.db, self.org_id)
         rows = []
         for assignment in assignments:
