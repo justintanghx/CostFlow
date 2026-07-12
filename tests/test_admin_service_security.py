@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from admin_service.app import (
     _validate_recent_aal2,
     app,
-    require_user,
     require_sensitive_admin,
+    require_user,
     validate_password_policy,
 )
 
