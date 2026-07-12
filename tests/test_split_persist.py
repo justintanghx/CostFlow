@@ -7,8 +7,9 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from costflow.db import Database, FlowTransactionDAO
+from costflow.db import Database, FlowTransactionDAO, SettingsDAO
 from costflow.schema import record_id_for_key
+from costflow.services import business_api_read_models as read_models
 from costflow.services.scoped_views import SCOPE_PROJECT_ID_KEY, Scope, ScopedViewService
 from costflow.services.split_cache import persist_engine_splits
 from costflow.split_engine import SplitRow
@@ -20,6 +21,7 @@ class SplitPersistTest(unittest.TestCase):
         self.db_path = handle.name
         handle.close()
         self.db = Database(self.db_path)
+        SettingsDAO(self.db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         self.addCleanup(self.cleanup)
 
     def cleanup(self):

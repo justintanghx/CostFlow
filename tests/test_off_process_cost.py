@@ -173,13 +173,15 @@ class PersistenceSkipTest(unittest.TestCase):
         import tempfile
 
         from costflow.cost_code import CostCodeIndex
-        from costflow.db import Database, SplitRowDAO
+        from costflow.db import Database, SettingsDAO, SplitRowDAO
         from costflow.project_map import ProjectIndex
+        from costflow.services import business_api_read_models as read_models
         from costflow.services.split_cache import SplitCacheService
         from costflow.split_engine import SplitEngine, SplitRow
 
         tmp = tempfile.mkdtemp()
         db = Database(os.path.join(tmp, "c.db"))
+        SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         self.addCleanup(db.close)
         eng = SplitEngine(ProjectIndex([]), CostCodeIndex([]))
         real = SplitRow("9-L0", 9, None, 0, 0, cost_code="06-11-0010", split_amount=50.0)

@@ -2,10 +2,11 @@ import os
 import tempfile
 import unittest
 
-from costflow.db import Database, FlowTransactionDAO, MasterDataMirrorDAO
+from costflow.db import Database, FlowTransactionDAO, MasterDataMirrorDAO, SettingsDAO
 from costflow.master_data_sync import FlowRecognitionService, sync_master_indexes_to_local
 from costflow.project_map import Project, ProjectIndex, Vendor, VendorIndex
 from costflow.schema import Record
+from costflow.services import business_api_read_models as read_models
 
 
 def make_project_index():
@@ -34,6 +35,7 @@ class MasterDataSyncTest(unittest.TestCase):
         self.db_path = handle.name
         handle.close()
         self.db = Database(self.db_path)
+        SettingsDAO(self.db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         self.addCleanup(self.cleanup_db)
 
     def cleanup_db(self):

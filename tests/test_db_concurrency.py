@@ -14,8 +14,9 @@ import time
 import unittest
 
 from costflow.cost_code import CostCodeIndex
-from costflow.db import Database
+from costflow.db import Database, SettingsDAO
 from costflow.project_map import ProjectIndex
+from costflow.services import business_api_read_models as read_models
 from costflow.services.split_cache import SplitCacheService
 from costflow.split_engine import SplitEngine, SplitRow
 
@@ -47,6 +48,7 @@ class DbConcurrencyTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = Database(os.path.join(self.tmp.name, "cache.db"))
+        SettingsDAO(self.db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         self.addCleanup(self.db.close)
         self.service = SplitCacheService(self.db)
         self.excel_path = os.path.join(self.tmp.name, "wb.xlsx")

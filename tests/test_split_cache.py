@@ -3,9 +3,10 @@ import tempfile
 import unittest
 
 from costflow.cost_code import CostCodeIndex
-from costflow.db import Database, FlowTransactionDAO, SplitRowDAO
+from costflow.db import Database, FlowTransactionDAO, SettingsDAO, SplitRowDAO
 from costflow.project_map import ProjectIndex
 from costflow.schema import Record, record_id_for_key
+from costflow.services import business_api_read_models as read_models
 from costflow.services.split_cache import (
     SQLITE_FLOW_SOURCE,
     SplitCacheService,
@@ -22,6 +23,7 @@ class SplitCacheServiceTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db = Database(os.path.join(self.tmp.name, "cache.db"))
+        SettingsDAO(self.db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         self.addCleanup(self.db.close)
         self.service = SplitCacheService(self.db)
         self.excel_path = os.path.join(self.tmp.name, "workbook.xlsx")
