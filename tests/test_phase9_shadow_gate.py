@@ -21,7 +21,7 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     sql_dir = tmp_path / "business_api" / "sql"
     sql_dir.mkdir(parents=True)
     expected: list[tuple[str, str, str]] = []
-    for number in range(13, 30):
+    for number in range(13, 31):
         version = f"{number:03d}"
         name = f"{version}_gate_test.sql"
         payload = f"select '{version}' as migration_marker;\n"
@@ -234,6 +234,10 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "get diagnostics row_count = deleted_count;" not in by_version["021"].sql
     assert by_version["023"].filename == "023_import_lifecycle.sql"
     assert "end;\n$$;" in by_version["023"].sql.replace("\r\n", "\n")
+    assert by_version["030"].filename == "030_business_runtime_write_contract.sql"
+    assert "grant select, insert, update" in by_version["030"].sql
+    assert "revoke delete" in by_version["030"].sql
+    assert "prune_business_diagnostics_events" in by_version["030"].sql
     for migration in migrations:
         assert migration.sha256 == hashlib.sha256(
             (mod.ROOT / "business_api" / "sql" / migration.filename).read_bytes()

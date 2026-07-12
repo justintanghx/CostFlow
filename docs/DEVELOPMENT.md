@@ -176,6 +176,13 @@ uploads are kept in a short-term local JSONL queue. Admin users can query
 `GET /diagnostics/client-events`; ordinary users cannot. Passwords, tokens,
 service keys, DSNs, PFX material and full local paths are redacted before
 upload.
+Phase 9A PostgreSQL runtime contract note: the `costflow_business` runtime role
+can select, insert and update the typed mutation, compute-job, flow-output,
+diagnostics and durable-history relations needed by the API and workers, but
+cannot create schema objects or directly delete those rows. Migration/admin
+identities remain separate for schema setup, migration metadata and cleanup;
+diagnostic pruning runs through its security-definer function rather than a
+runtime DELETE grant.
 Phase 9A write-contract note: business API mutation commits, file imports and report-snapshot creation now require an actor session and an idempotency key. Mutation commits carry guarded revisions; source file imports use `/imports/files` plus server-side import revision checks for source replacement; report snapshots are append-only, so their retry contract is duplicate prevention rather than stale-overwrite prevention. `BusinessApiClient` sends `X-CostFlow-Actor-Session-Id` and `Idempotency-Key` for `/mutations`, `/imports/files` and `/reports/generate-snapshot`, and the API stores the cleaned actor/idempotency values before repository execution.
 imports and report-snapshot creation now require an actor session and an
 idempotency key. Mutation and source-import writes also carry `base_revision`;
@@ -1496,6 +1503,9 @@ Every code change ships matching tests: new pure logic → unit test under
   `costflow_business` runtime binding executes business contracts, while the
   migration/admin binding is limited to isolated-fixture setup, migration
   metadata inspection and cleanup. Missing or identical bindings fail closed.
+  Its ordered 013–030 catalog hashes every migration, and its real-PostgreSQL
+  contract tests select the Windows-compatible asyncio loop before opening
+  psycopg asynchronous runtime connections.
 
 Additional cloud-ready sync coverage added in this cycle:
 - `tests/test_cloud_diagnostics.py`, `tests/test_business_api_client.py` and

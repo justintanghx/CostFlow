@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -22,6 +23,18 @@ from business_api.sessions import PostgresSessionChecker, SessionCheckError
 _SHADOW_SCHEMA_RE = re.compile(r"^costflow_lane_a_[0-9a-f]+$")
 _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 _ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
+
+
+def _run_async(coro):
+    """Use psycopg's Windows-compatible loop only for real-PG test calls."""
+    if sys.platform != "win32":
+        return asyncio.run(coro)
+    previous_policy = asyncio.get_event_loop_policy()
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    try:
+        return asyncio.run(coro)
+    finally:
+        asyncio.set_event_loop_policy(previous_policy)
 
 
 def _shadow_test_target(dsn: str, schema: str = "") -> tuple[str, bool]:
@@ -192,7 +205,7 @@ def postgres_dsn():
 
 
 def test_project_profile_roundtrip_and_logout_are_cloud_authoritative(postgres_dsn: str) -> None:
-    asyncio.run(_assert_project_profile_roundtrip_and_logout(postgres_dsn))
+    _run_async(_assert_project_profile_roundtrip_and_logout(postgres_dsn))
 
 
 async def _assert_project_profile_roundtrip_and_logout(postgres_dsn: str) -> None:
@@ -255,7 +268,7 @@ async def _assert_project_profile_roundtrip_and_logout(postgres_dsn: str) -> Non
 
 
 def test_project_profile_cross_project_write_rolls_back(postgres_dsn: str) -> None:
-    asyncio.run(_assert_cross_project_write_rolls_back(postgres_dsn))
+    _run_async(_assert_cross_project_write_rolls_back(postgres_dsn))
 
 
 async def _assert_cross_project_write_rolls_back(postgres_dsn: str) -> None:
@@ -281,7 +294,7 @@ async def _assert_cross_project_write_rolls_back(postgres_dsn: str) -> None:
 
 
 def test_postgres_login_lockout_is_durable_under_concurrent_failures(postgres_dsn: str) -> None:
-    asyncio.run(_assert_postgres_login_lockout(postgres_dsn))
+    _run_async(_assert_postgres_login_lockout(postgres_dsn))
 
 
 async def _assert_postgres_login_lockout(postgres_dsn: str) -> None:
@@ -303,7 +316,7 @@ async def _assert_postgres_login_lockout(postgres_dsn: str) -> None:
 def test_postgres_password_change_clears_force_revokes_other_sessions_and_audits(
     postgres_dsn: str,
 ) -> None:
-    asyncio.run(_assert_postgres_password_change_security(postgres_dsn))
+    _run_async(_assert_postgres_password_change_security(postgres_dsn))
 
 
 async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
@@ -350,11 +363,11 @@ async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
 
 
 def test_postgres_master_mutations_are_typed_idempotent_and_fail_closed(postgres_dsn: str) -> None:
-    asyncio.run(_assert_postgres_master_mutations(postgres_dsn))
+    _run_async(_assert_postgres_master_mutations(postgres_dsn))
 
 
 def test_postgres_budget_override_and_custom_payloads_are_typed(postgres_dsn: str) -> None:
-    asyncio.run(_assert_postgres_budget_custom(postgres_dsn))
+    _run_async(_assert_postgres_budget_custom(postgres_dsn))
 
 
 async def _assert_postgres_budget_custom(postgres_dsn: str) -> None:

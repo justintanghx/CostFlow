@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,9 +19,20 @@ from business_api.durable_history import (
 )
 from business_api.import_lifecycle import PostgresImportLifecycleStore
 
-
 _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 _ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
+
+
+def _run_async(coro):
+    """Use psycopg's Windows-compatible loop only for real-PG test calls."""
+    if sys.platform != "win32":
+        return asyncio.run(coro)
+    previous_policy = asyncio.get_event_loop_policy()
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    try:
+        return asyncio.run(coro)
+    finally:
+        asyncio.set_event_loop_policy(previous_policy)
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +103,7 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_admin_dsn: str) -> None:
+def test_shadow_migrations_019_021_024_025_026_027_028_030_are_ready(shadow_admin_dsn: str) -> None:
     with _connect(shadow_admin_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
@@ -129,7 +141,7 @@ def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_admin_ds
             """
             select migration_version
             from public.phase9_shadow_migrations
-            where migration_version in ('019','021','024','025','026','027','028')
+            where migration_version in ('019','021','024','025','026','027','028','030')
             order by migration_version
             """
         ).fetchall()
@@ -157,6 +169,7 @@ def test_shadow_migrations_019_021_024_025_026_027_028_are_ready(shadow_admin_ds
         "026",
         "027",
         "028",
+        "030",
     ]
 
 
@@ -338,7 +351,7 @@ def test_import_lifecycle_active_lease_then_expired_reclaim(shadow_dsn: str, sha
         assert reclaimed["apply_attempt_count"] == 2
 
     try:
-        asyncio.run(scenario())
+        _run_async(scenario())
     finally:
         with _connect(shadow_admin_dsn, autocommit=True) as cleanup:
             cleanup.execute("delete from file_import_runs where org_id=%s", (org_id,))
