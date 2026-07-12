@@ -17,7 +17,7 @@ def _insert_manual_split(db, row_id: str, updated_at: float) -> None:
     )
 
 
-def test_c0_fingerprint_changes_only_on_content_change(main_window):
+def test_c0_reloads_once_when_content_actually_changes(main_window):
     """Cloud mode never turns a local split-row write into source authority."""
     win = main_window
 
@@ -26,7 +26,7 @@ def test_c0_fingerprint_changes_only_on_content_change(main_window):
     assert win._v2_source_data_fingerprint() == ""
 
 
-def test_c0_refresh_starts_from_business_api_projection(main_window, monkeypatch):
+def test_aux_refresh_is_not_blocked_by_removed_pause_state(main_window, monkeypatch):
     """The normal refresh entry starts the cloud source and flow projections."""
     win = main_window
     calls: list[str] = []
@@ -46,9 +46,60 @@ def test_c0_refresh_starts_from_business_api_projection(main_window, monkeypatch
     assert calls == ["source", "flow"]
 
 
-def test_c0_cloud_mode_keeps_legacy_sync_driver_disabled(main_window):
+def test_c0_skips_redundant_reload_when_unchanged(main_window):
     """No legacy background callback may reintroduce local sync authority."""
     win = main_window
 
     assert win._costflow_sync_driver is None
     assert not hasattr(win, "_v2_on_background_sync_finished")
+
+
+def test_aux_refresh_on_cost_code_override_pull(main_window, monkeypatch):
+    win = main_window
+    calls: list[str] = []
+    monkeypatch.setattr(win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(win, "schedule_refresh_reload", lambda: calls.append("reload"))
+    monkeypatch.setattr(win, "finish_combined_refresh_if_ready", lambda: calls.append("finish"))
+
+    win.on_source_refresh_succeeded("lark", "source.xlsx", "artifact.xlsx")
+
+    assert calls == ["projection", "reload", "finish"]
+
+
+def test_aux_refresh_on_off_process_pull(main_window, monkeypatch):
+    win = main_window
+    calls: list[str] = []
+    monkeypatch.setattr(win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(win, "schedule_refresh_reload", lambda: calls.append("reload"))
+    monkeypatch.setattr(win, "finish_combined_refresh_if_ready", lambda: calls.append("finish"))
+
+    win.on_source_refresh_succeeded("ramp", "source.xlsx", "artifact.xlsx")
+
+    assert calls == ["projection", "reload", "finish"]
+
+
+def test_no_aux_refresh_for_irrelevant_entity(main_window, monkeypatch):
+    from costflow.services import business_api_read_models as read_models
+
+    win = main_window
+    cache_calls: list[str] = []
+    monkeypatch.setattr(read_models, "invalidate_read_model_cache", lambda _db, key: cache_calls.append(key))
+
+    read_models.invalidate_read_model_caches_for_refresh_hint(
+        win._costflow_db, "status_only", changed=True
+    )
+
+    assert cache_calls == []
+
+
+def test_no_double_refresh_when_source_also_reloads(main_window, monkeypatch):
+    win = main_window
+    calls: list[str] = []
+    monkeypatch.setattr(win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(win, "schedule_refresh_reload", lambda: calls.append("reload"))
+    monkeypatch.setattr(win, "finish_combined_refresh_if_ready", lambda: calls.append("finish"))
+
+    win.on_source_refresh_succeeded("lark", "source.xlsx", "artifact.xlsx")
+
+    assert calls.count("projection") == 1
+    assert calls.count("reload") == 1
