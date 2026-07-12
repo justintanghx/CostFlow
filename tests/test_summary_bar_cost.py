@@ -93,6 +93,7 @@ def test_scope_cost_totals_sums_project_pending_cost(main_window, monkeypatch):
     # 2026-06-26 口径: 状态栏待发生直接汇总成本汇总行的 summary_pending_cost,
     # 与科目视角/成本汇总已算好的 Σ二级待发生保持一致。
     import costflow.services.project_views as pv
+    from costflow.db import SettingsDAO
 
     class _Row:
         def __init__(self, pid, b, i, p):
@@ -108,6 +109,7 @@ def test_scope_cost_totals_sums_project_pending_cost(main_window, monkeypatch):
 
     monkeypatch.setattr(pv.CostSummaryPresenter, "build_view", lambda self, **k: _View())
     win = main_window
+    SettingsDAO(win._costflow_db).set("cloud.business_api_read_models", "0")
     win._nav_scope = None  # 全局 = 全部项目
     b, i, u, d = win._v2_scope_cost_totals()
     assert (b, i) == (150.0, 110.0)
