@@ -130,7 +130,7 @@ def test_deploy_env_updates_pick_prod_dsn_and_defaults():
     )
 
     assert updates["BUSINESS_DB_DSN"] == "postgresql://prod"
-    assert updates["MIN_CLIENT_VERSION"] == "2.2.0"
+    assert updates["MIN_CLIENT_VERSION"] == "2.2.1"
     assert updates["BUSINESS_API_ENABLE_DOCS"] == "0"
     assert updates["DIAGNOSTICS_RETENTION_DAYS"] == "180"
     assert updates["AUDIT_RETENTION_DAYS"] == "3650"
@@ -145,7 +145,7 @@ def test_deploy_env_updates_skip_blank_business_db_dsn():
     )
 
     assert "BUSINESS_DB_DSN" not in updates
-    assert updates["MIN_CLIENT_VERSION"] == "2.2.0"
+    assert updates["MIN_CLIENT_VERSION"] == "2.2.1"
 
 
 def test_mask_sensitive_diff_hides_dsn_values():
