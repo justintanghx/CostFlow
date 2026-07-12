@@ -1545,6 +1545,18 @@ def test_off_process_delete_does_not_fallback_to_local_write_when_api_is_unavail
         include_in_dynamic="是",
     )
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    monkeypatch.setattr(
+        read_models,
+        "load_off_process_costs_for_desktop",
+        lambda _db, _cloud: read_models.OffProcessCostReadResult(
+            rows=[{"id": "opc-1", "project_id": "project-uid", "project_name": "Alpha",
+                   "cost_code": "03-32", "amount": "100", "cost_item": "Permit",
+                   "cost_desc": "", "vendor_id": "", "payee": "Acme Co",
+                   "pay_date": "20260701", "include_in_dynamic": "是"}],
+            source="api_live",
+            snapshot_version="off_process_costs:offline-delete",
+        ),
+    )
 
     class _OfflineClient:
         def is_available(self) -> bool:
@@ -1808,7 +1820,6 @@ def test_off_process_import_uses_business_api_authority_when_flag_enabled(
     loaded_window, monkeypatch
 ):
     from costflow.db import SettingsDAO
-    from costflow.schema import off_process_stable_id
     from costflow.services import business_api_read_models as read_models
 
     window = loaded_window
@@ -1869,57 +1880,32 @@ def test_off_process_import_uses_business_api_authority_when_flag_enabled(
     )
     monkeypatch.setattr(window, "_v2_recalc_and_refresh", lambda: recalc_calls.append(True))
     monkeypatch.setattr(window, "_v2_log_bulk_import", lambda **kwargs: bulk_calls.append(kwargs))
+    lifecycle_calls = []
+    refresh_calls = []
+    monkeypatch.setattr(
+        window,
+        "_v2_run_business_import_file_lifecycle",
+        lambda **kwargs: (lifecycle_calls.append(kwargs) or ("confirmed", {"rows_imported": 1})),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_refresh_after_business_import",
+        lambda import_type: refresh_calls.append(import_type),
+    )
 
     window._v2_import_off_process_cost()
 
-    expected_row_id = off_process_stable_id(
-        "project-uid",
-        "03-32",
-        "150",
-        "20260701",
-        "Acme Co",
-        "Permit",
-        "City permit",
-    )
     after_count = int(
         db.fetchone("SELECT COUNT(1) AS c FROM cloud_off_process_cost WHERE org_id='local'")["c"]
     )
     assert after_count == before_count
     assert full_sync_calls == []
-    assert recalc_calls == [True]
-    assert bulk_calls == [
-        {
-            "entity_type": "off_process_cost",
-            "row_count": 1,
-            "file_name": "off-process.xlsx",
-            "view_label": "无流程成本导入",
-            "label": "无流程成本导入·1 条",
-        }
-    ]
-    assert mark_imported_calls == [("off_process", [expected_row_id])]
-    assert commits == [
-        {
-            "operation": "upsert",
-            "entity_type": "off_process_cost",
-            "entity_id": expected_row_id,
-            "base_revision": 0,
-            "payload": {
-                "row_id": expected_row_id,
-                "project_id": "project-uid",
-                "project_name": "Alpha",
-                "cost_code": "03-32",
-                "amount": "150",
-                "cost_item": "Permit",
-                "cost_desc": "City permit",
-                "vendor_id": "vendor-uid",
-                "payee": "Acme Co",
-                "pay_date": "20260701",
-                "include_in_dynamic": "是",
-                "source_window": "off_process_import",
-            },
-            "client_mutation_id": commits[0]["client_mutation_id"],
-        }
-    ]
+    assert recalc_calls == []
+    assert bulk_calls == []
+    assert mark_imported_calls == []
+    assert commits == []
+    assert lifecycle_calls[0]["import_type"] == "off_process_cost"
+    assert refresh_calls == ["off_process_cost"]
 
 
 def test_off_process_import_does_not_fallback_to_local_write_when_api_is_unavailable(
@@ -1981,7 +1967,8 @@ def test_off_process_import_does_not_fallback_to_local_write_when_api_is_unavail
     assert recalc_calls == []
     assert bulk_calls == []
     assert len(warnings) == 1
-    assert "online cloud authority" in warnings[0][0][2]
+    assert "Code: BusinessApiUnavailable" in warnings[0][0][2]
+    assert "Diagnostics ID:" in warnings[0][0][2]
 
 
 def test_project_budget_import_uses_business_api_authority_when_flag_enabled(
