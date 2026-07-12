@@ -381,7 +381,10 @@ def test_nonproduction_baseline_normalizes_conflict_line_endings_but_rejects_con
     copied_fixture.parent.mkdir(parents=True)
     shutil.copytree(fixture_dir, copied_fixture)
     conflicts = copied_fixture / "necessary_conflicts.json"
-    conflicts.write_bytes(conflicts.read_bytes().replace(b"\n", b"\r\n"))
+    canonical_conflicts = (
+        conflicts.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    )
+    conflicts.write_bytes(canonical_conflicts.replace(b"\n", b"\r\n"))
     monkeypatch.setattr("scripts.phase9_durable_delta.ROOT", copied_root)
 
     _validate_nonproduction_baseline(
