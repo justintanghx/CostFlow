@@ -27,6 +27,8 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+import pytest
+
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.db import Database
 from costflow.project_map import ProjectIndex
@@ -38,6 +40,12 @@ from costflow.services.split_cache import (
     compute_cache_fingerprint,
 )
 from costflow.split_engine import SplitEngine
+
+
+@pytest.fixture(autouse=True)
+def _enable_legacy_local_recovery(monkeypatch):
+    """This oracle verifies split-cache behavior only in explicit recovery mode."""
+    monkeypatch.setenv("COSTFLOW_BUSINESS_API_READ_MODELS", "0")
 
 
 # --- 一个让 vendor_key 落到「归一原名」基准的最小 resolver(合同侧与流程侧同基准) ----------
