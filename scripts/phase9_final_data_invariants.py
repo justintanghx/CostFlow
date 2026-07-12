@@ -32,7 +32,24 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 from phase9_postgres_prepare import _docker_cmd, _ssh_base  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 
-csv.field_size_limit(sys.maxsize)
+
+def _configure_csv_field_size_limit(maximum: int = sys.maxsize) -> int:
+    """Set the largest CSV field limit accepted by this Python runtime."""
+    accepted = 0
+    rejected = maximum + 1
+    while accepted + 1 < rejected:
+        candidate = (accepted + rejected) // 2
+        try:
+            csv.field_size_limit(candidate)
+        except OverflowError:
+            rejected = candidate
+        else:
+            accepted = candidate
+    csv.field_size_limit(accepted)
+    return accepted
+
+
+_configure_csv_field_size_limit()
 
 DEFAULT_LOCAL_DB = Path.home() / "AppData" / "Roaming" / "CostFlow" / "costflow.db"
 DEFAULT_ARTIFACT_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover" / "artifacts"

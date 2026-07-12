@@ -9,6 +9,21 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import phase9_final_data_invariants as mod  # noqa: E402
 
 
+def test_csv_field_limit_falls_back_to_largest_runtime_value(monkeypatch) -> None:
+    accepted: list[int] = []
+
+    def field_size_limit(value: int) -> int:
+        if value > 4096:
+            raise OverflowError("C long overflow")
+        accepted.append(value)
+        return value
+
+    monkeypatch.setattr(mod.csv, "field_size_limit", field_size_limit)
+
+    assert mod._configure_csv_field_size_limit(10_000) == 4096
+    assert accepted[-1] == 4096
+
+
 def test_compare_table_normalizes_numeric_values() -> None:
     spec = mod.TableSpec(
         "split_rows",
