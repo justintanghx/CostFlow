@@ -11,4 +11,5 @@ do $$ begin
     alter table public.file_import_runs add constraint file_import_runs_lifecycle_status_check
       check (status in ('uploaded','validating','awaiting_confirmation','applying','succeeded','failed','cancelled')) not valid;
   end if;
-end $$;
+end;
+$$;
