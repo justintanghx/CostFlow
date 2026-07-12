@@ -80,9 +80,6 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
             "contract.xlsx",
             "areas.xlsx",
             "codes.xlsx",
-            "budget-1.xlsx",
-            "budget-2.xlsx",
-            "budget-3.xlsx",
         )
     }
     for path in paths.values():
@@ -100,9 +97,6 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
             ),
             failure_stage="preview",
         ),
-        paths["budget-1.xlsx"]: _Lifecycle(rows=4),
-        paths["budget-2.xlsx"]: _Lifecycle(rows=5),
-        paths["budget-3.xlsx"]: _Lifecycle(rows=6, skipped=2),
     }
     begin_calls: list[tuple[str, str]] = []
 
@@ -123,24 +117,12 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
 
     dialog_calls: list[tuple[str, str]] = []
     selected_single = {"path": paths["contract.xlsx"]}
-    selected_multi = {
-        "paths": [
-            paths["budget-1.xlsx"],
-            paths["budget-2.xlsx"],
-            paths["budget-3.xlsx"],
-        ]
-    }
 
     def get_one(_parent, title, *_args, **_kwargs):
         dialog_calls.append(("one", title))
         return selected_single["path"], ""
 
-    def get_many(_parent, title, *_args, **_kwargs):
-        dialog_calls.append(("many", title))
-        return list(selected_multi["paths"]), ""
-
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(get_one))
-    monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(get_many))
 
     decisions: list[QMessageBox.StandardButton] = []
     prompts: list[tuple[int, str]] = []
@@ -231,43 +213,7 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     assert "diag-business" in warnings[-1]
     assert "failed=1" in information[-1]
 
-    # Multi-file budget import prompts and completes every selected file serially.
-    refreshes.clear()
-    decisions[:] = [
-        QMessageBox.StandardButton.Yes,
-        QMessageBox.StandardButton.Cancel,
-        QMessageBox.StandardButton.Yes,
-    ]
-    before = len(begin_calls)
-    window._v2_import_project_budget()
-    budget_calls = begin_calls[before:]
-    assert budget_calls == [
-        ("project_budget", paths["budget-1.xlsx"]),
-        ("project_budget", paths["budget-2.xlsx"]),
-        ("project_budget", paths["budget-3.xlsx"]),
-    ]
-    assert [name for name, _thread in lifecycles[paths["budget-1.xlsx"]].calls] == [
-        "preview",
-        "confirm",
-    ]
-    assert [name for name, _thread in lifecycles[paths["budget-2.xlsx"]].calls] == [
-        "preview",
-        "cancel",
-    ]
-    assert [name for name, _thread in lifecycles[paths["budget-3.xlsx"]].calls] == [
-        "preview",
-        "confirm",
-    ]
-    for file_path in selected_multi["paths"]:
-        assert all(thread_id != ui_thread for _name, thread_id in lifecycles[file_path].calls)
-    assert refreshes == [("recalc", ui_thread)]
-    assert "selected=3" in information[-1]
-    assert "confirmed=2" in information[-1]
-    assert "cancelled=1" in information[-1]
-    assert "failed=0" in information[-1]
-    assert all(thread_id == ui_thread for thread_id, _text in prompts)
-
-    # All eight existing UI entries still route through the one shared lifecycle method.
+    # The seven generic UI entries route through the one shared lifecycle method.
     routed = []
     monkeypatch.setattr(
         window,
@@ -279,7 +225,6 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     window._v2_import_worker_roster()
     window._v2_import_off_process_cost()
     window._v2_import_scope_file()
-    window._v2_import_project_budget()
     master_kind = {"value": "project"}
     monkeypatch.setattr(window, "_v2_master_view_kind", lambda: master_kind["value"])
     window._v2_master_import_excel()
@@ -291,10 +236,7 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
         "cost_code_dict",
         "off_process_cost",
         "project_area",
-        "project_budget",
         "project_master",
         "vendor_master",
         "worker_roster",
     }
-    budget_route = next(item for item in routed if item["import_type"] == "project_budget")
-    assert budget_route["allow_multiple"] is True
