@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 
 from .compute_projection_jobs import run_compute_projection_jobs
 from .models import (
@@ -90,6 +91,21 @@ FLOW_TRANSACTION_COLUMNS = (
     "updated_at",
     "raw_json",
 )
+
+
+def _authoritative_json_dump(value: object) -> str:
+    """Encode PostgreSQL scalar values before writing the JSONB audit snapshot."""
+
+    def default(item: object) -> str:
+        if isinstance(item, (date, datetime)):
+            return item.isoformat()
+        if isinstance(item, Decimal):
+            return str(item)
+        if isinstance(item, uuid.UUID):
+            return str(item)
+        raise TypeError(f"unsupported authoritative JSON value: {type(item).__name__}")
+
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=default)
 
 
 class PostgresBusinessRepository:
@@ -214,7 +230,7 @@ class PostgresBusinessRepository:
                         Jsonb(guard_revisions),
                         Jsonb(body.payload),
                         Jsonb(impact.model_dump()),
-                        Jsonb(authoritative),
+                        Jsonb(authoritative, dumps=_authoritative_json_dump),
                     ),
                 )
                 queued_jobs: list[QueuedJob] = []

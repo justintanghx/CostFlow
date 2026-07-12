@@ -7,6 +7,8 @@ import os
 import re
 import sys
 import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -16,7 +18,7 @@ from business_api.account_security import PostgresAccountSecurityStore
 from business_api.app import _scope_project_payload
 from business_api.impact import ImpactGraph
 from business_api.models import MutationDryRunRequest, UserContext
-from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.postgres_repository import PostgresBusinessRepository, _authoritative_json_dump
 from business_api.repository import MutationRejected, RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 
@@ -73,6 +75,14 @@ def test_shadow_postgres_target_rejects_non_shadow_database_and_bad_schema() -> 
         "postgresql://user:pass@localhost/costflow_shadow",
         "costflow_lane_a_abcdef",
     ) == ("costflow_lane_a_abcdef", True)
+
+
+def test_authoritative_json_dump_normalizes_postgres_scalars() -> None:
+    encoded = _authoritative_json_dump(
+        {"amount": Decimal("1.25"), "at": datetime(2026, 7, 12, tzinfo=UTC), "id": uuid.UUID(int=1)}
+    )
+
+    assert encoded == '{"amount":"1.25","at":"2026-07-12T00:00:00+00:00","id":"00000000-0000-0000-0000-000000000001"}'
 
 
 @pytest.fixture

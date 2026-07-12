@@ -183,6 +183,9 @@ cannot create schema objects or directly delete those rows. Migration/admin
 identities remain separate for schema setup, migration metadata and cleanup;
 diagnostic pruning runs through its security-definer function rather than a
 runtime DELETE grant.
+Authoritative PostgreSQL mutation snapshots normalize database time, decimal and
+UUID scalars before they are written to JSONB audit history, so the committed
+audit row remains replayable across typed project/profile and master writes.
 Phase 9A write-contract note: business API mutation commits, file imports and report-snapshot creation now require an actor session and an idempotency key. Mutation commits carry guarded revisions; source file imports use `/imports/files` plus server-side import revision checks for source replacement; report snapshots are append-only, so their retry contract is duplicate prevention rather than stale-overwrite prevention. `BusinessApiClient` sends `X-CostFlow-Actor-Session-Id` and `Idempotency-Key` for `/mutations`, `/imports/files` and `/reports/generate-snapshot`, and the API stores the cleaned actor/idempotency values before repository execution.
 imports and report-snapshot creation now require an actor session and an
 idempotency key. Mutation and source-import writes also carry `base_revision`;
