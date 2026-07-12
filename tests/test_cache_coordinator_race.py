@@ -168,23 +168,32 @@ def test_different_keys_dont_block_each_other(db, monkeypatch):
     assert cache_coordinator._fine_lock_enabled()
     coord = CacheCoordinator(db)
     start_barrier = threading.Barrier(5)
+    builder_barrier = threading.Barrier(5)
     concurrent_peak = {"n": 0, "cur": 0}
     peak_lock = threading.Lock()
+    errors: list[Exception] = []
+    errors_lock = threading.Lock()
 
     def builder():
         with peak_lock:
             concurrent_peak["cur"] += 1
             concurrent_peak["n"] = max(concurrent_peak["n"], concurrent_peak["cur"])
-        time.sleep(0.05)
-        with peak_lock:
-            concurrent_peak["cur"] -= 1
+        try:
+            builder_barrier.wait(timeout=30)
+        finally:
+            with peak_lock:
+                concurrent_peak["cur"] -= 1
         return {"v": 1}
 
     def worker(i):
-        start_barrier.wait()
-        coord.get(
-            CacheKey("ns", f"key{i}"), builder, serializer=json.dumps, deserializer=json.loads
-        )
+        try:
+            start_barrier.wait()
+            coord.get(
+                CacheKey("ns", f"key{i}"), builder, serializer=json.dumps, deserializer=json.loads
+            )
+        except Exception as exc:
+            with errors_lock:
+                errors.append(exc)
 
     threads = [threading.Thread(target=worker, args=(i,)) for i in range(5)]
     for t in threads:
@@ -192,7 +201,50 @@ def test_different_keys_dont_block_each_other(db, monkeypatch):
     for t in threads:
         t.join()
 
+    assert errors == []
     # 不同 key 应并行 → peak 并发 > 1 (若全局锁串行则 peak=1)
     assert concurrent_peak["n"] >= 2, (
         f"不同 key 应并行, 实测峰值并发 {concurrent_peak['n']} (=1 说明被全局锁串行了)"
     )
+
+
+def test_coordinators_for_one_database_share_same_key_lock(db, monkeypatch):
+    """Fresh coordinators retain same-key serialization for one live database."""
+    monkeypatch.setenv("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1")
+    first = CacheCoordinator(db)
+    second = CacheCoordinator(db)
+    calls = {"n": 0}
+    calls_lock = threading.Lock()
+    first_builder_started = threading.Event()
+    second_key_lock_called = threading.Event()
+    release_first_builder = threading.Event()
+
+    original_key_lock = second._key_lock
+
+    def second_key_lock(storage):
+        second_key_lock_called.set()
+        return original_key_lock(storage)
+
+    monkeypatch.setattr(second, "_key_lock", second_key_lock)
+
+    def builder():
+        with calls_lock:
+            calls["n"] += 1
+        first_builder_started.set()
+        release_first_builder.wait(timeout=2)
+        return {"v": 1}
+
+    def worker(coordinator):
+        coordinator.get(CacheKey("ns", "shared"), builder, serializer=json.dumps, deserializer=json.loads)
+
+    first_thread = threading.Thread(target=worker, args=(first,))
+    second_thread = threading.Thread(target=worker, args=(second,))
+    first_thread.start()
+    assert first_builder_started.wait(timeout=2)
+    second_thread.start()
+    assert second_key_lock_called.wait(timeout=2)
+    release_first_builder.set()
+    first_thread.join()
+    second_thread.join()
+
+    assert calls["n"] == 1

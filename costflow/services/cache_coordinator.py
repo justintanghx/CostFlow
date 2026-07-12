@@ -28,6 +28,17 @@ def _fine_lock_enabled() -> bool:
     return os.environ.get("COSTFLOW_PRESENTER_CACHE_FINE_LOCK", "1") != "0"
 
 
+class _CoordinatorState:
+    """Mutable coordination owned by one live database handle."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.memory: dict[str, tuple[str, Any, float]] = {}
+        self.revision_memo: dict[tuple[str, str], str] = {}
+        self.locks: dict[str, threading.RLock] = {}
+        self.locks_guard = threading.Lock()
+
+
 def _emit_perf(label: str, **fields) -> None:
     try:
         from costflow.services import perf_log as _pl
@@ -104,17 +115,24 @@ class CacheKey:
 class CacheCoordinator:
     """Process-local LRU + SQLite-backed materialized presenter payloads."""
 
+    _state_init_lock = threading.Lock()
+
     def __init__(self, db: Database, *, max_entries: int = 64):
         self.db = db
         self._max_entries = max(8, int(max_entries))
-        self._lock = threading.RLock()  # 保护 _memory dict 的短临界区 (+ flag OFF 时的整段)
-        self._memory: dict[str, tuple[str, Any, float]] = {}
-        self._revision_memo: dict[tuple[str, str], str] = {}
+        with self._state_init_lock:
+            state = getattr(db, "_presenter_cache_coordinator_state", None)
+            if state is None:
+                state = _CoordinatorState()
+                db._presenter_cache_coordinator_state = state
         # 修#5-C: per-key 锁。同 cache_key 串行 (builder + 写盘), 不同 key 并行 (不再全局抢锁)。
         # _locks 不主动清理 (清理 while-held 会致同 key 两线程拿到不同锁对象 → 失去互斥, 这正是
         # 对抗审查担心的)。锁对象 ~50B, cache_key 按 namespace+内容指纹有界, 不会无限膨胀。
-        self._locks: dict[str, threading.RLock] = {}
-        self._locks_guard = threading.Lock()  # 只保护 _locks dict 自身的 get-or-create
+        self._lock = state.lock
+        self._memory = state.memory
+        self._revision_memo = state.revision_memo
+        self._locks = state.locks
+        self._locks_guard = state.locks_guard
         self._ensure_table()
 
     def _key_lock(self, storage: str) -> threading.RLock:
@@ -297,7 +315,9 @@ class CacheCoordinator:
                 _emit_perf("cache.invalidate.presenter_all")
                 return
             prefix = f"{namespace}:"
-            self._memory = {k: v for k, v in self._memory.items() if not k.startswith(prefix)}
+            retained = {k: v for k, v in self._memory.items() if not k.startswith(prefix)}
+            self._memory.clear()
+            self._memory.update(retained)
             self.db.execute("DELETE FROM presenter_cache WHERE namespace=?", (namespace,))
             if namespace in {"cost_summary", "project_info"}:
                 try:
