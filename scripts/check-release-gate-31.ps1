@@ -15,11 +15,24 @@ function Get-JunitNodeId([System.Xml.XmlElement]$case) {
 }
 
 function Normalize-NodeId([string]$node) {
-    $parts = @($node -split '::')
-    if ($parts.Count -lt 2) { throw "unexpected pytest node id: $node" }
-    $module = ($parts[0] -replace '/', '.' -replace '\.py$', '')
-    if ($parts.Count -gt 2) { $module = $module + '.' + (($parts[1..($parts.Count - 2)]) -join '.') }
-    return "$module::$($parts[-1])"
+    $first = $node.IndexOf('::')
+    if ($first -lt 1) { throw "unexpected pytest node id: $node" }
+    $module = ($node.Substring(0, $first) -replace '/', '.' -replace '\.py$', '')
+    $rest = $node.Substring($first + 2)
+    $paramIndex = $rest.IndexOf('[')
+    if ($paramIndex -ge 0) {
+        $beforeParams = $rest.Substring(0, $paramIndex)
+        $bracket = $rest.Substring($paramIndex, 1)
+        $params = $rest.Substring($paramIndex + 1)
+    } else {
+        $beforeParams = $rest
+        $bracket = ''
+        $params = ''
+    }
+    $members = @($beforeParams -split '::')
+    if ($members.Count -eq 2) { $module = $module + '.' + $members[0] }
+    elseif ($members.Count -ne 1) { throw "unexpected pytest node id: $node" }
+    return "$module::$($members[-1])$bracket$params"
 }
 
 function Write-ProgressLine($jobs, $entryTotal, $nodeTotal, $failed, $start, $outputRoot) {
@@ -90,7 +103,9 @@ try {
     while (@($jobs | Where-Object { -not $_.Processed }).Count -gt 0) {
         foreach ($item in @($jobs | Where-Object { -not $_.Processed -and $_.Job.State -in @('Completed', 'Failed', 'Stopped') })) {
             Receive-Job $item.Job -ErrorAction SilentlyContinue | Write-Output
-            if ($item.Job.State -ne 'Completed' -or $item.Job.ChildJobs[0].JobStateInfo.State -ne 'Completed') { $failed++; $item.Processed = $true; continue }
+            # Start-Job marks its child Stopped after `exit`, even for exit 0;
+            # parent completion plus the JUnit verdict is the authoritative result.
+            if ($item.Job.State -ne 'Completed') { $failed++; $item.Processed = $true; continue }
             if (-not (Test-Path -LiteralPath $item.XmlFile)) { $failed++; $item.Processed = $true; continue }
             python scripts/ci_check_pytest.py $item.XmlFile
             if ($LASTEXITCODE) { $failed++; $item.Processed = $true; continue }
