@@ -50,6 +50,8 @@ class _Cursor:
 
     async def fetchall(self) -> list[dict[str, Any]]:
         normalized = self.current_sql.lower()
+        if "from cloud_project_mapping" in normalized:
+            return []
         if "from source_transactions" in normalized:
             return self.sources
         if "from cloud_project_master" in normalized:
