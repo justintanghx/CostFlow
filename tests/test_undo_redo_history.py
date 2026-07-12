@@ -34,6 +34,9 @@ def _vendor_names(dao):
 def test_vendor_rename_is_undoable_roundtrip(loaded_window):
     """供应商改名(原本不进撤销栈)现可撤销: 改→撤→旧值, 重做→新值。"""
     window = loaded_window
+    from costflow.db import SettingsDAO
+
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     dao = _seed_vendor(window)
 
     before = window._v2_undo_stack.count()
@@ -49,11 +52,12 @@ def test_vendor_rename_is_undoable_roundtrip(loaded_window):
 
 
 def test_project_info_rename_is_undoable(loaded_window):
-    from costflow.db import MasterDataMirrorDAO
+    from costflow.db import MasterDataMirrorDAO, SettingsDAO
     from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.views.grid_columns import ViewMode
 
     window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     dao = MasterDataMirrorDAO(window._costflow_db)
     dao.upsert_project(LOCAL_ORG_ID, "S0500", "原始名", "")
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
