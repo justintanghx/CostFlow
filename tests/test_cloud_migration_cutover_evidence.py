@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import subprocess
 import sys
 from pathlib import Path
 
+from costflow.services.cloud_migration_bundle_verify import canonical_file_sha256
 from costflow.services.cloud_migration_cutover_evidence import (
     build_cloud_migration_cutover_evidence,
     write_cloud_migration_cutover_evidence_report,
@@ -23,7 +23,7 @@ def test_cloud_migration_cutover_evidence_marks_ready_when_artifacts_are_clean(t
     table_payload = '{"project_id":"proj-1"}\n'
     table_path = tables_dir / "cloud_project_master.jsonl"
     table_path.write_text(table_payload, encoding="utf-8")
-    digest = hashlib.sha256(table_path.read_bytes()).hexdigest()
+    digest = canonical_file_sha256(table_path)
     readiness_json.write_text(
         json.dumps(
             {
