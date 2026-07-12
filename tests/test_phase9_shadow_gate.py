@@ -230,7 +230,7 @@ def test_repository_catalog_keeps_023_pg15_do_terminator_and_ordered_hashes():
     assert [migration.version for migration in migrations] == list(mod.MIGRATION_VERSIONS)
     migration = next(item for item in migrations if item.version == "023")
     assert migration.filename == "023_import_lifecycle.sql"
-    assert "end;\n$$;" in migration.sql
+    assert "end;\n$$;" in migration.sql.replace("\r\n", "\n")
     assert "end $$;" not in migration.sql
     assert migration.sha256 == hashlib.sha256(
         (mod.ROOT / "business_api" / "sql" / migration.filename).read_bytes()
