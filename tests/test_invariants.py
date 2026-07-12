@@ -184,16 +184,15 @@ def test_cloud_read_model_mode_ignores_local_flow_transaction_cache(tmp_path):
 def test_runtime_flow_transaction_reads_are_cloud_mode_guarded():
     import pathlib
 
-    guarded_files = [
-        pathlib.Path("costflow/app/main_window.py"),
-        pathlib.Path("costflow/app/controllers/refresh.py"),
-        pathlib.Path("costflow/app/controllers/grid_controller.py"),
-        pathlib.Path("costflow/app/controllers/download_controller.py"),
-    ]
-    for path in guarded_files:
+    guarded_files = {
+        pathlib.Path("costflow/app/main_window.py"): True,
+        pathlib.Path("costflow/app/controllers/refresh.py"): False,
+        pathlib.Path("costflow/app/controllers/grid_controller.py"): False,
+    }
+    for path, retains_legacy_token in guarded_files.items():
         text = path.read_text(encoding="utf-8")
-        assert "flow_transactions" in text
         assert "business_api_read_models_enabled" in text
+        assert ("flow_transactions" in text) is retains_legacy_token
 
     sqlite_repository = pathlib.Path("business_api/sqlite_repository.py").read_text(
         encoding="utf-8"

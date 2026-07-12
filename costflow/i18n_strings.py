@@ -123,6 +123,16 @@ TOOLBAR: dict[str, dict[str, str]] = {
         "zh": "删除当前选中的标准项目/标准供应商行(软删除)",
         "en": "Soft-delete the selected master project / vendor row.",
     },
+    "tb.master.import_excel": {"zh": "从 Excel 导入…", "en": "Import from Excel…"},
+    "tb.master.import_excel.tip": {
+        "zh": "从 Excel 导入当前主数据表",
+        "en": "Import the current master table from Excel.",
+    },
+    "tb.master.changelog": {"zh": "变更记录", "en": "Change Log"},
+    "tb.master.changelog.tip": {
+        "zh": "查看当前主数据表的变更记录",
+        "en": "View change history for the current master table.",
+    },
     "tb.master.import": {"zh": "从 Excel 导入…", "en": "Import from Excel…"},
     "tb.master.import.tip": {
         "zh": "从含 Project / Vendor 工作表的 Excel 批量导入标准项目与供应商",

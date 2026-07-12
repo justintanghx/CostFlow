@@ -192,15 +192,15 @@ def _build_toolbar_sidebar_surface(request: Any) -> tuple[str, list[str], dict[s
     toolbar = TopToolbar()
     texts = [
         toolbar.btn_export.text(),
-        toolbar.btn_save.text(),
-        toolbar.btn_recalc.text(),
         toolbar.btn_view_cost_summary.text(),
         toolbar.btn_view_project_info.text(),
         toolbar.btn_view_flow.text(),
+        toolbar.btn_view_costcode.text(),
+        toolbar.btn_view_supplier.text(),
         toolbar.btn_view_metrics.text(),
+        toolbar.btn_view_fee_category.text(),
         toolbar.btn_hide_splits.text(),
         toolbar.btn_export.toolTip(),
-        toolbar.btn_save.toolTip(),
         toolbar.label_counter.text(),
     ]
     texts.extend(action.text() for action, _key in toolbar._i18n_actions)

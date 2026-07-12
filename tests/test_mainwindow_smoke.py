@@ -585,9 +585,14 @@ def test_cost_summary_applies_service_column_preferences(loaded_window):
     ]
 
 
-def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window):
+def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window, monkeypatch):
+    from costflow.db import SettingsDAO
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
+
     window = loaded_window
     db = window._costflow_db
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     db.execute(
         """
         INSERT OR REPLACE INTO cloud_profiles(
@@ -624,6 +629,38 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window):
             can_generate_reports, created_at, updated_at, is_deleted
         ) VALUES('local', 'local', 'RO-1', 1, 0, 0, 0, 0, 0, '1', '1', 0)
         """
+    )
+
+    api_view = PresentedView(
+        view_key="cost_summary",
+        rows=(
+            PresentedRow(
+                row_key="RO-1",
+                section="confirmed",
+                values={
+                    "summary_project_id": "RO-1",
+                    "summary_project_name": "Read Only Project",
+                    "summary_pending_cost": 100.0,
+                },
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_cost_summary_view_for_desktop",
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: read_models.ReadModelViewResult(
+            view=api_view, source="api_live", snapshot_version="cost_summary:permission-denied"
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_edit_business_permission_for_desktop",
+        lambda db, cloud, user_id, project_uid: read_models.EditBusinessPermissionResult(
+            allowed=False,
+            reason="api denied",
+            source="api_live",
+            snapshot_version="permissions:permission-denied",
+        ),
     )
 
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)

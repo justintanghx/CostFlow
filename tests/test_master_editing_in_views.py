@@ -622,7 +622,6 @@ def test_project_info_profile_edit_uses_business_api_authority_when_flag_enabled
         ("local", "project-uid", "Local Owner", "1", "1", 3, 0),
     )
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
-
     commits = []
 
     class _Client:
@@ -1422,6 +1421,29 @@ def test_off_process_delete_uses_business_api_authority_when_flag_enabled(
         include_in_dynamic="是",
     )
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    monkeypatch.setattr(
+        read_models,
+        "load_off_process_costs_for_desktop",
+        lambda db, cloud: read_models.OffProcessCostReadResult(
+            rows=[
+                {
+                    "id": "opc-1",
+                    "project_id": "project-uid",
+                    "project_name": "Alpha",
+                    "cost_code": "03-32",
+                    "amount": "100",
+                    "cost_item": "Permit",
+                    "cost_desc": "",
+                    "vendor_id": "",
+                    "payee": "Acme Co",
+                    "pay_date": "20260701",
+                    "include_in_dynamic": "是",
+                }
+            ],
+            source="api_live",
+            snapshot_version="off_process_costs:delete",
+        ),
+    )
 
     commits = []
 
