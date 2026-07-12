@@ -7,9 +7,10 @@ import unittest
 
 from costflow import ui_colors
 from costflow.cost_code import CostCodeIndex
-from costflow.db import Database, FlowTransactionDAO
+from costflow.db import Database, FlowTransactionDAO, SettingsDAO
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
+from costflow.services import business_api_read_models as read_models
 from costflow.services.split_cache import compute_source_revision
 from costflow.split_engine import SplitEngine
 from costflow.views.grid_columns import ViewMode
@@ -367,6 +368,7 @@ class SplitRevisionFreezeTest(unittest.TestCase):
         self.db_path = handle.name
         handle.close()
         self.db = Database(self.db_path)
+        SettingsDAO(self.db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
         self.addCleanup(self._cleanup)
 
     def _cleanup(self):
