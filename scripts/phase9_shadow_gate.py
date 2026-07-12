@@ -27,11 +27,11 @@ from phase9_postgres_prepare import DEFAULT_SHADOW_DB  # noqa: E402
 
 DEFAULT_DSN_ENV = "PHASE9_SHADOW_DB_DSN"
 TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
-MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 29))
-MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-8]))_.+[.]sql$")
+MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 30))
+MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MIGRATION_LOCK_KEY = int.from_bytes(
-    hashlib.sha256(b"costflow-phase9-shadow-migrations-013-025").digest()[:8],
+    hashlib.sha256(b"costflow-phase9-shadow-migrations-013-029").digest()[:8],
     byteorder="big",
     signed=True,
 )
@@ -46,6 +46,7 @@ LOCAL_CONTRACT_TESTS = (
     "tests/test_postgres_diagnostics_store.py",
     "tests/test_phase9_durable_delta.py",
     "tests/test_durable_history.py",
+    "tests/test_project_mapping_postgres_contract.py",
 )
 
 EXIT_OK = 0

@@ -107,3 +107,15 @@ def test_mapping_identity_and_automatic_projection_matching_are_fail_closed() ->
     )
     assert mapping and mapping["project_id"] == "P2"
     assert _matching_mapping({"sw_project_addr": "Unknown", "raw_json": {}}, {}) is None
+
+
+def test_mapping_typed_write_migration_restricts_role_and_operation_set() -> None:
+    migration = open(
+        "business_api/sql/029_project_mapping_typed_write.sql", encoding="utf-8"
+    ).read().lower()
+
+    assert "to_regclass('public.cloud_project_mapping')" in migration
+    assert "grant select, insert, update on cloud_project_mapping to costflow_business" in migration
+    assert "grant delete" not in migration
+    assert "create policy costflow_business_all on public.cloud_project_mapping" in migration
+    assert "for all to costflow_business using (true) with check (true)" in migration
