@@ -1730,10 +1730,10 @@ _Lark / Ramp data-refresh orchestration for the main window.._
 | method | `RefreshMixin.show_ramp_refresh_action_warning` | 740 |  |
 | method | `RefreshMixin.confirm_ramp_manual_download_link` | 749 |  |
 | method | `RefreshMixin.on_source_refresh_succeeded` | 758 |  |
-| method | `RefreshMixin.on_source_refresh_failed` | 780 |  |
-| method | `RefreshMixin.schedule_refresh_reload` | 798 |  |
-| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 805 |  |
-| method | `RefreshMixin.finish_combined_refresh_if_ready` | 813 |  |
+| method | `RefreshMixin.on_source_refresh_failed` | 788 |  |
+| method | `RefreshMixin.schedule_refresh_reload` | 806 |  |
+| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 813 |  |
+| method | `RefreshMixin.finish_combined_refresh_if_ready` | 821 |  |
 
 ### `costflow/app/controllers/workbook.py`
 

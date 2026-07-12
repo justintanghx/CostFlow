@@ -774,6 +774,14 @@ class RefreshMixin:
             self.update_lark_refresh_stage(f"{label} 数据已保存", 100)
             self.set_source_refresh_progress(source_key, "数据已保存", 100, visible=True)
             self._start_next_lark_source_refresh()
+        db = getattr(self, "_costflow_db", None)
+        if db is not None:
+            from costflow.services.business_api_read_models import business_api_read_models_enabled
+
+            if business_api_read_models_enabled(db) and hasattr(
+                self, "_start_business_api_flow_projection_refresh"
+            ):
+                self._start_business_api_flow_projection_refresh()
         self.schedule_refresh_reload()
         self.finish_combined_refresh_if_ready()
 

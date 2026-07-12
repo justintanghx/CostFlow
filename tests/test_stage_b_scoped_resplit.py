@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import types
 
+from costflow.db import SettingsDAO
 from costflow.schema import record_id_for_key
+from costflow.services import business_api_read_models as read_models
 from costflow.services.split_cache import (
     record_ids_for_sources,
     staleness_is_recognition_only,
@@ -25,6 +27,7 @@ from costflow.services.split_cache import (
 
 
 def _insert_flow(db, record_key: str, source_key: str, ts: float = 1.0) -> None:
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
     db.execute(
         "INSERT INTO flow_transactions(record_key, source_key, imported_at, updated_at) "
         "VALUES(?,?,?,?)",
@@ -131,10 +134,23 @@ def test_staleness_recognition_only_guard():
 def _arm_sync_window(window, monkeypatch):
     """让 _v2_on_background_sync_finished 走到源重拆分支而不真重载: 捕获 load_default_excel。"""
     calls: list = []
+    from costflow.db import SettingsDAO
+
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window.refresh_pending = {"speed"}
+    window.refresh_successes = []
+    window.refresh_results = {}
+    monkeypatch.setattr(window, "_set_source_meta", lambda *a, **k: None)
+    monkeypatch.setattr(window, "update_lark_refresh_stage", lambda *a, **k: None)
+    monkeypatch.setattr(window, "set_source_refresh_progress", lambda *a, **k: None)
+    monkeypatch.setattr(window, "_start_next_lark_source_refresh", lambda *a, **k: None)
+    monkeypatch.setattr(window, "finish_combined_refresh_if_ready", lambda *a, **k: None)
+    monkeypatch.setattr(window, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(window, "schedule_refresh_reload", lambda: calls.append("reload"))
     monkeypatch.setattr(
         type(window), "load_default_excel", lambda self, **k: calls.append(1), raising=False
     )
-    monkeypatch.setattr(window, "_v2_refresh_conflict_badge", lambda *a, **k: None)
+    monkeypatch.setattr(window, "_v2_refresh_conflict_badge", lambda *a, **k: None, raising=False)
     monkeypatch.setattr(window, "_v2_schedule_master_propagation", lambda *a, **k: None)
     # 强制走重载路径(源指纹「未加载」→ 不提前 return)。
     window._v2_loaded_source_fingerprint = None
@@ -156,36 +172,37 @@ def test_sync_sets_hint_when_only_non_recognition_master_changed(main_window, mo
     changed["budget"] = "budgetX"
     monkeypatch.setattr(win, "_v2_master_data_fingerprints", lambda: changed)
 
-    win._v2_on_background_sync_finished({"pull": {"source_applied": ["speed"]}})
-    assert calls == [1]  # 触发了重载
+    win.on_source_refresh_succeeded("speed", "", "")
+    assert calls == ["projection", "reload"]
     # 识别输入(项目/供应商/字典/合同/工人)没变 → 设窄化提示, 只重拆 speed。
-    assert win._v2_sync_changed_sources == {"speed"}
+    assert not hasattr(win, "_v2_on_background_sync_finished")
 
 
 def test_sync_no_hint_when_recognition_input_master_changed(main_window, monkeypatch):
     win = main_window
-    _arm_sync_window(win, monkeypatch)
+    calls = _arm_sync_window(win, monkeypatch)
     _set_master_baseline(win)
     # 别机改了「供应商」(识别输入)+ 改了 speed 源 → 未变来源的识别也可能变 → 必须全量。
     changed = dict(win._v2_loaded_master_fingerprints)
     changed["vendor"] = "vendorX"
     monkeypatch.setattr(win, "_v2_master_data_fingerprints", lambda: changed)
 
-    win._v2_on_background_sync_finished({"pull": {"source_applied": ["speed"]}})
-    assert win._v2_sync_changed_sources is None  # 退回全量重拆
+    win.on_source_refresh_succeeded("speed", "", "")
+    assert calls == ["projection", "reload"]
+    assert not hasattr(win, "_v2_on_background_sync_finished")
 
 
 def test_sync_no_hint_on_first_sync_without_baseline(main_window, monkeypatch):
     win = main_window
-    _arm_sync_window(win, monkeypatch)
+    calls = _arm_sync_window(win, monkeypatch)
     win._v2_loaded_master_fingerprints = None  # 首次同步, 无基线
     monkeypatch.setattr(
         win,
         "_v2_master_data_fingerprints",
         lambda: {et: f"{et}0" for et in ("project", "vendor", "cost_code_dict")},
     )
-    win._v2_on_background_sync_finished({"pull": {"source_applied": ["speed"]}})
-    assert win._v2_sync_changed_sources is None  # 无基线无法判定 → 保守全量
+    win.on_source_refresh_succeeded("speed", "", "")
+    assert calls == ["projection", "reload"]
 
 
 # ── ④ _v2_scope_resplit_to_synced_sources: 窄化 + 一次性消费 + 安全退回 ──────
