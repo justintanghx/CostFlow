@@ -2928,14 +2928,99 @@ class AnalysisMixin:
             )
 
     def _v2_import_project_budget(self) -> None:
+        """Import budget workbooks through the authoritative version mutation seam."""
         from costflow.services.permissions import ACTION_IMPORT_BUDGET
 
-        if self._v2_guard_import(ACTION_IMPORT_BUDGET, "project budget import"):
-            self._v2_upload_import_file_to_cloud(
-                import_type="project_budget",
-                title="Import project budget",
-                allow_multiple=True,
+        if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "project budget import"):
+            return
+        if self._costflow_db is None:
+            return
+        import uuid
+
+        from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox
+
+        from costflow.db import MasterDataMirrorDAO, ProjectBudgetVersionDAO
+        from costflow.services.business_api_master_mutations import (
+            BusinessApiProjectBudgetVersionMutationAdapter,
+        )
+        from costflow.services.business_api_read_models import business_api_read_models_enabled
+        from costflow.services.project_budget_workbook import (
+            build_version_payload,
+            scan_budget_files,
+        )
+        from costflow.views.budget_workbook import BudgetProjectMatchDialog
+
+        paths, _ = QFileDialog.getOpenFileNames(
+            self,
+            "选择预算文件(可多选)",
+            self.script_dir(),
+            "Excel/CSV (*.xlsx *.xls *.xlsm *.csv)",
+        )
+        if not paths:
+            return
+        resolver = self._v2_project_resolver() if hasattr(self, "_v2_project_resolver") else None
+        try:
+            scans = scan_budget_files(self._costflow_db, paths, resolver)
+        except Exception as exc:  # noqa: BLE001 - visible import failure
+            QMessageBox.warning(self, "导入预算", f"读取预算文件失败：\n{exc}")
+            return
+        if not scans:
+            QMessageBox.information(self, "导入预算", "未在所选文件里找到工作表。")
+            return
+        projects = [
+            (str(row["project_id"]), str(row["project_name"] or ""))
+            for row in MasterDataMirrorDAO(self._costflow_db).list_projects("local")
+        ]
+        dialog = BudgetProjectMatchDialog(scans, projects, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selections = dialog.selections()
+        if not selections:
+            QMessageBox.information(self, "导入预算", "没有可导入的工作表。")
+            return
+        api_adapter = None
+        if business_api_read_models_enabled(self._costflow_db):
+            api_adapter = BusinessApiProjectBudgetVersionMutationAdapter(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
             )
+        local_dao = ProjectBudgetVersionDAO(self._costflow_db)
+        user = self._v2_current_user_name() if hasattr(self, "_v2_current_user_name") else "local"
+        imported = 0
+        for scan, project_id, project_name in selections:
+            try:
+                payload = build_version_payload(
+                    scan,
+                    project_id,
+                    project_name,
+                    self._costflow_cost_codes,
+                    imported_by=user,
+                )
+                payload["version_id"] = str(uuid.uuid4())
+                payload["tab_alias"] = project_name or project_id
+                if api_adapter is not None:
+                    api_adapter.import_version(project_uid=project_id, version=payload)
+                else:
+                    local_dao.add_version("local", project_id, payload)
+                imported += 1
+                self._v2_log_bulk_import(
+                    entity_type="budget",
+                    row_count=1,
+                    file_name=os.path.basename(str(scan.get("path") or paths[0])),
+                    view_label="项目预算导入",
+                    label=f"项目预算导入·{imported} 个项目",
+                )
+            except Exception as exc:  # noqa: BLE001 - one sheet must not write locally on failure
+                QMessageBox.warning(self, "导入预算", f"导入预算失败：\n{exc}")
+        if not imported:
+            return
+        from costflow.views.grid_columns import ViewMode
+
+        self._v2_on_view_mode_changed(ViewMode.PROJECT_BUDGET)
+        workbook = getattr(self, "_v2_budget_workbook", None)
+        if workbook is not None:
+            workbook.reload()
+        QMessageBox.information(self, "导入预算", f"已导入 {imported} 个项目预算。")
 
     def _v2_ledger_delete_selected(self) -> None:
         """删除当前选中的合同(含其全部 Cost Code 明细, 软删)。"""

@@ -27,6 +27,7 @@ def _seed_cost_summary_project(window, *, project_id: str = "project-uid"):
     from costflow.master_data_sync import LOCAL_ORG_ID
     from costflow.views.grid_columns import ViewMode
 
+    _enter_recovery_mode(window)
     db = window._costflow_db
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project(LOCAL_ORG_ID, project_id, "Summary Project", "", project_number="S0500")

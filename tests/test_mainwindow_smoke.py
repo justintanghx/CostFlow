@@ -441,7 +441,8 @@ def test_cost_summary_uses_redesign_fixed_columns(loaded_window, sample_projects
 
 
 def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_window):
-    from costflow.db import FlowTransactionDAO
+    from costflow.db import FlowTransactionDAO, SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
     from costflow.services.project_views import (
         VIEW_COST_SUMMARY,
         ColumnPreferenceService,
@@ -450,6 +451,7 @@ def test_cost_summary_redesign_service_edit_filter_and_custom_column(loaded_wind
 
     window = loaded_window
     db = window._costflow_db
+    SettingsDAO(db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
     db.execute(
         """
         INSERT OR IGNORE INTO cloud_project_master(
@@ -876,8 +878,12 @@ def test_project_info_applies_service_column_preferences(loaded_window):
 
 
 def test_project_info_permission_denies_edit_visibility_and_save(loaded_window):
+    from costflow.db import SettingsDAO
+    from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
+
     window = loaded_window
     db = window._costflow_db
+    SettingsDAO(db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
     db.execute(
         """
         INSERT OR REPLACE INTO cloud_profiles(
