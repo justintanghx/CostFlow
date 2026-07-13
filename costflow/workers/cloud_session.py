@@ -36,7 +36,58 @@ class CloudSessionLoginWorker(QThread):
                 remember=self._remember,
                 remember_password=self._remember_password,
             )
+            if self.isInterruptionRequested():
+                return
+            ready = dict(result or {})
+            if ready.get("active") is not True:
+                from costflow.services.cloud import CloudSessionReadyError
+
+                raise CloudSessionReadyError(
+                    "server did not confirm an active session",
+                    code="session_not_active",
+                )
+            user_id = str(self._client.current_user_id() or "").strip()
+            role = str(self._client.current_role() or "").strip()
+            org_id = str(self._client.current_org_id() or "").strip()
+            project_ids = tuple(self._client.current_project_ids())
+            heartbeat_user_id = str(ready.get("user_id") or "").strip()
+            heartbeat_org_id = str(ready.get("org_id") or "").strip()
+            heartbeat_project_ids = ready.get("project_ids")
+            if (
+                not user_id
+                or user_id == "local"
+                or not role
+                or not org_id
+                or heartbeat_user_id != user_id
+                or not heartbeat_org_id
+                or org_id != heartbeat_org_id
+                or not isinstance(heartbeat_project_ids, list)
+                or set(project_ids)
+                != {
+                    str(project_id or "").strip()
+                    for project_id in heartbeat_project_ids
+                    if str(project_id or "").strip()
+                }
+            ):
+                from costflow.services.cloud import CloudSessionReadyError
+
+                raise CloudSessionReadyError(
+                    "authentication response omitted authoritative identity",
+                    code="identity_incomplete",
+                )
+            needs_admin_mfa = bool(self._client.current_user_needs_admin_mfa_enrollment())
+            ready.update(
+                {
+                    "user_id": user_id,
+                    "role": role,
+                    "org_id": org_id,
+                    "project_ids": list(project_ids),
+                    "needs_admin_mfa_enrollment": needs_admin_mfa,
+                }
+            )
         except Exception as exc:  # noqa: BLE001 - exception is marshalled to the UI
+            if self.isInterruptionRequested():
+                return
             message = str(exc) or type(exc).__name__
             code = str(getattr(exc, "code", "") or "")
             if code:
@@ -46,4 +97,5 @@ class CloudSessionLoginWorker(QThread):
             return
         finally:
             self._password = ""
-        self.ready.emit(dict(result or {}))
+        if not self.isInterruptionRequested():
+            self.ready.emit(ready)

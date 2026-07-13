@@ -79,17 +79,78 @@ class _Adapter:
         yield from stream
 
 
-def _scope():
+def _scope(*, project_id="p1", view_key="flow"):
     from costflow.services.cloud_runtime import CloudScope
 
-    return CloudScope(account_id="u1", org_id="org1", project_id="p1", view_key="flow")
+    return CloudScope(
+        account_id="u1",
+        org_id="org1",
+        project_id=project_id,
+        view_key=view_key,
+    )
 
 
-def _manifest(revision: str, payload: dict, sequence: int):
+_WIDGET_UNSET = object()
+
+
+def _ui_payload(
+    values_rows,
+    *,
+    view_key="flow",
+    project_id="p1",
+    project_ids=("p1", "p2"),
+    widget_payload=_WIDGET_UNSET,
+):
+    rows = []
+    for index, values in enumerate(values_rows, start=1):
+        values = dict(values)
+        entity_id = str(values.get("id") or f"row-{index}")
+        rows.append(
+            {
+                "row_key": f"{view_key}:{entity_id}",
+                "entity_type": view_key,
+                "entity_id": entity_id,
+                "row_revision": index,
+                "values": values,
+                "field_revisions": {},
+                "editable_fields": [],
+                "field_mutations": {},
+                "row_actions": {},
+            }
+        )
+    metadata = (
+        {"project_ids": list(project_ids)}
+        if project_id == "__org__"
+        else {"project_id": project_id}
+    )
+    presentation = {
+        "kind": view_key,
+        "source_schema_version": f"{view_key}.v1",
+        "metadata": metadata,
+    }
+    if widget_payload is not _WIDGET_UNSET:
+        presentation["widget_payload"] = widget_payload
+    return {
+        "schema_version": "cloud_ui_snapshot.v1",
+        "view_key": view_key,
+        "complete": True,
+        "projection_revision": f"{view_key}:r1",
+        "generated_at": "2026-07-14T00:00:00+00:00",
+        "rows": rows,
+        "presentation": presentation,
+        "preferences": {
+            "view_key": view_key,
+            "preferences": {},
+            "revision": "preferences:r1",
+        },
+    }
+
+
+def _manifest(revision: str, payload, sequence: int, *, scope=None):
     from costflow.services.cloud_runtime import SnapshotManifest, canonical_content_hash
 
     return SnapshotManifest(
-        scope=_scope(),
+        scope=scope or _scope(),
         revision=revision,
         content_hash=canonical_content_hash(payload),
         event_sequence=sequence,
@@ -109,8 +170,8 @@ def test_validated_cache_requires_online_manifest_and_switches_atomically(tmp_pa
         VerifiedSnapshotStore,
     )
 
-    payload_v1 = {"rows": [{"id": "1", "amount": "10"}]}
-    payload_v2 = {"rows": [{"id": "1", "amount": "20"}]}
+    payload_v1 = _ui_payload([{"id": "1", "amount": "10"}])
+    payload_v2 = _ui_payload([{"id": "1", "amount": "20"}])
     m1 = _manifest("r1", payload_v1, 1)
     m2 = _manifest("r2", payload_v2, 2)
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
@@ -143,7 +204,7 @@ def test_validated_cache_requires_online_manifest_and_switches_atomically(tmp_pa
 def test_matching_online_manifest_may_publish_verified_cache_without_redownload(tmp_path):
     from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
 
-    payload = {"rows": [{"id": "1"}]}
+    payload = _ui_payload([{"id": "1"}])
     manifest = _manifest("r1", payload, 7)
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     store.activate(_envelope(manifest, payload))
@@ -156,7 +217,197 @@ def test_matching_online_manifest_may_publish_verified_cache_without_redownload(
     assert adapter.snapshot_calls == 0
 
 
-def test_authoritative_snapshot_accepts_list_payload_with_same_canonical_hash_rule(tmp_path):
+@pytest.mark.parametrize(
+    "case",
+    [
+        "schema_version",
+        "view_key",
+        "complete",
+        "projection_revision",
+        "rows",
+        "presentation",
+        "presentation_kind",
+        "source_schema_version",
+        "metadata",
+        "project_identity",
+        "preferences",
+    ],
+)
+def test_ui_snapshot_contract_fails_closed_before_cache_activation(tmp_path, case):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "1", "amount": "10"}])
+    if case == "schema_version":
+        payload["schema_version"] = "generic_rows.v1"
+    elif case == "view_key":
+        payload["view_key"] = "supplier"
+    elif case == "complete":
+        payload["complete"] = False
+    elif case == "projection_revision":
+        payload["projection_revision"] = ""
+    elif case == "rows":
+        payload["rows"] = [{"id": "generic-row"}]
+    elif case == "presentation":
+        payload["presentation"] = []
+    elif case == "presentation_kind":
+        payload["presentation"]["kind"] = "supplier"
+    elif case == "source_schema_version":
+        payload["presentation"]["source_schema_version"] = ""
+    elif case == "metadata":
+        payload["presentation"]["metadata"] = []
+    elif case == "project_identity":
+        payload["presentation"]["metadata"]["project_id"] = "p2"
+    elif case == "preferences":
+        payload["preferences"] = {}
+    manifest = _manifest("r-invalid", payload, 1)
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=store,
+    )
+
+    with pytest.raises(SnapshotVerificationError):
+        runtime.load_authoritative_snapshot(_scope())
+
+    assert store.load(manifest) is None
+
+
+@pytest.mark.parametrize("view_key", ["payment", "project_budget", "metrics", "cost_report"])
+def test_composite_widget_snapshot_requires_nonempty_widget_payload(tmp_path, view_key):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    scope = _scope(view_key=view_key)
+    for invalid_widget in (_WIDGET_UNSET, {}):
+        payload = _ui_payload(
+            [],
+            view_key=view_key,
+            widget_payload=invalid_widget,
+        )
+        manifest = _manifest("r-invalid", payload, 1, scope=scope)
+        runtime = HttpCloudRuntime(
+            _Adapter([manifest], [_envelope(manifest, payload)]),
+            cache=VerifiedSnapshotStore(
+                tmp_path / f"{view_key}-{invalid_widget is _WIDGET_UNSET}.sqlite",
+                protector=_Protector(),
+            ),
+        )
+        with pytest.raises(SnapshotVerificationError, match="widget payload"):
+            runtime.load_authoritative_snapshot(scope)
+
+    valid = _ui_payload(
+        [],
+        view_key=view_key,
+        widget_payload={"schema_version": f"{view_key}.widget.v1"},
+    )
+    manifest = _manifest("r-valid", valid, 2, scope=scope)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, valid)]),
+        cache=VerifiedSnapshotStore(
+            tmp_path / f"{view_key}-valid.sqlite",
+            protector=_Protector(),
+        ),
+    )
+    assert runtime.load_authoritative_snapshot(scope).payload == valid
+
+
+def test_grid_snapshot_rejects_composite_widget_payload(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload(
+        [],
+        view_key="flow",
+        widget_payload={"schema_version": "flow.widget.v1"},
+    )
+    manifest = _manifest("r-invalid", payload, 1)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=VerifiedSnapshotStore(tmp_path / "grid.sqlite", protector=_Protector()),
+    )
+
+    with pytest.raises(SnapshotVerificationError, match="must not include"):
+        runtime.load_authoritative_snapshot(_scope())
+
+
+def test_org_snapshot_project_identity_must_match_authorized_session_scope(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    scope = _scope(project_id="__org__")
+    valid = _ui_payload([], project_id="__org__", project_ids=("p1", "p2"))
+    manifest = _manifest("r1", valid, 1, scope=scope)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, valid)]),
+        cache=VerifiedSnapshotStore(tmp_path / "valid.sqlite", protector=_Protector()),
+        authorized_project_ids=("p1", "p2"),
+    )
+    assert runtime.load_authoritative_snapshot(scope).payload == valid
+
+    mismatched = _ui_payload([], project_id="__org__", project_ids=("p1",))
+    manifest = _manifest("r2", mismatched, 2, scope=scope)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, mismatched)]),
+        cache=VerifiedSnapshotStore(tmp_path / "mismatch.sqlite", protector=_Protector()),
+        authorized_project_ids=("p1", "p2"),
+    )
+    with pytest.raises(SnapshotVerificationError, match="project identity"):
+        runtime.load_authoritative_snapshot(scope)
+
+
+def test_snapshot_scope_rejects_empty_project_identity_before_transport(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    adapter = _Adapter([], [])
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+    )
+
+    with pytest.raises(SnapshotVerificationError, match="scope identity"):
+        runtime.load_authoritative_snapshot(_scope(project_id=""))
+
+    assert adapter.manifest_calls == 0
+
+
+def test_matching_but_invalid_cached_ui_snapshot_is_cleared_and_rejected(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([])
+    payload["complete"] = False
+    manifest = _manifest("r-invalid", payload, 1)
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    store.activate(_envelope(manifest, payload))
+    runtime = HttpCloudRuntime(_Adapter([manifest], []), cache=store)
+
+    with pytest.raises(SnapshotVerificationError, match="incomplete"):
+        runtime.load_authoritative_snapshot(_scope())
+
+    assert store.load(manifest) is None
+
+
+def test_non_ui_adapter_snapshot_accepts_list_payload_with_same_canonical_hash_rule(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
         SnapshotEnvelope,
@@ -166,8 +417,9 @@ def test_authoritative_snapshot_accepts_list_payload_with_same_canonical_hash_ru
     )
 
     payload = [{"id": "1", "amount": "10"}, {"id": "2", "amount": "20"}]
+    scope = _scope(view_key="runtime_test")
     manifest = SnapshotManifest(
-        scope=_scope(),
+        scope=scope,
         revision="r-list",
         content_hash=canonical_content_hash(payload),
         event_sequence=3,
@@ -177,7 +429,7 @@ def test_authoritative_snapshot_accepts_list_payload_with_same_canonical_hash_ru
         cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
     )
 
-    assert runtime.load_authoritative_snapshot(_scope()).payload == payload
+    assert runtime.load_authoritative_snapshot(scope).payload == payload
 
 
 def test_sse_gap_and_hash_mismatch_force_authoritative_snapshot_reload(tmp_path):
@@ -187,7 +439,7 @@ def test_sse_gap_and_hash_mismatch_force_authoritative_snapshot_reload(tmp_path)
         VerifiedSnapshotStore,
     )
 
-    payload = {"rows": [{"id": "1"}]}
+    payload = _ui_payload([{"id": "1"}])
     manifest = _manifest("r5", payload, 5)
     gap = ChangeEvent(
         sequence=5,
@@ -219,8 +471,8 @@ def test_sse_previous_hash_mismatch_reloads_even_without_sequence_gap(tmp_path):
         VerifiedSnapshotStore,
     )
 
-    payload_v1 = {"rows": [{"id": "1", "amount": "1"}]}
-    payload_v2 = {"rows": [{"id": "1", "amount": "2"}]}
+    payload_v1 = _ui_payload([{"id": "1", "amount": "1"}])
+    payload_v2 = _ui_payload([{"id": "1", "amount": "2"}])
     m1 = _manifest("r1", payload_v1, 1)
     m2 = _manifest("r2", payload_v2, 2)
     event = ChangeEvent(
@@ -305,8 +557,8 @@ class _HttpClient:
 
 
 class _StreamResponse(_Response):
-    def __init__(self, lines):
-        super().__init__(200, {})
+    def __init__(self, lines, *, status=200, payload=None):
+        super().__init__(status, payload or {})
         self._lines = list(lines)
 
     def __enter__(self):
@@ -328,6 +580,27 @@ class _StreamingHttpClient(_HttpClient):
     def stream(self, method, url, **kwargs):
         self.stream_calls.append((method, url, kwargs))
         return self._stream_response
+
+
+class _SequencedStreamingHttpClient(_HttpClient):
+    def __init__(self, responses):
+        super().__init__([])
+        self._stream_responses = list(responses)
+        self.stream_calls = []
+
+    def stream(self, method, url, **kwargs):
+        self.stream_calls.append((method, url, kwargs))
+        return self._stream_responses.pop(0)
+
+
+class _FailingStreamResponse(_StreamResponse):
+    def __init__(self, error):
+        super().__init__([])
+        self._error = error
+
+    def iter_lines(self):
+        raise self._error
+        yield  # pragma: no cover
 
 
 def test_session_unknown_reregisters_and_retries_exactly_once():
@@ -591,6 +864,45 @@ def test_revision_conflict_exposes_authoritative_value_revision_and_actor():
     assert caught.value.diagnostics_id == "diag-conflict"
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"payload": {}, "content_hash": "h1", "event_sequence": 1},
+        {"revision": "r1", "payload": {}, "event_sequence": 1},
+        {"revision": "r1", "payload": {}, "content_hash": "h1"},
+        {"revision": "r1", "content_hash": "h1", "event_sequence": 1},
+    ],
+)
+def test_successful_mutation_requires_complete_authoritative_response(response):
+    from costflow.services.cloud_runtime import (
+        HttpxCloudRuntimeAdapter,
+        MutationCommand,
+        SessionReady,
+        SnapshotVerificationError,
+    )
+
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=_HttpClient([_Response(200, response)]),
+    )
+    command = MutationCommand(
+        operation="update_field",
+        entity_type="flow",
+        entity_id="row-1",
+        field_key="description",
+        expected_revision="field-r7",
+        payload={"value": "my-value"},
+        idempotency_key="idem-1",
+        client_mutation_id="cm-1",
+    )
+
+    with pytest.raises(SnapshotVerificationError, match="mutation response"):
+        adapter.submit_mutation(command)
+
+
 def test_http_sse_sends_last_event_id_and_parses_sequence():
     from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
 
@@ -616,10 +928,132 @@ def test_http_sse_sends_last_event_id_and_parses_sequence():
     assert client.stream_calls[0][2]["headers"]["Last-Event-ID"] == "8"
 
 
+def test_http_sse_session_unknown_reregisters_and_retries_exactly_once():
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
+
+    client = _SequencedStreamingHttpClient(
+        [
+            _StreamResponse(
+                [],
+                status=401,
+                payload={"code": "session_unknown", "message": "register again"},
+            ),
+            _StreamResponse(
+                [
+                    "id: 9",
+                    "event: mutation",
+                    'data: {"sequence":9,"revision":"r9","content_hash":"h9","payload":{}}',
+                    "",
+                ]
+            ),
+        ]
+    )
+    registrations = []
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: registrations.append(True)
+        or SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+
+    event = next(adapter.stream_scope_changes(_scope(), last_event_id=8))
+
+    assert event.sequence == 9
+    assert registrations == [True]
+    assert len(client.stream_calls) == 2
+
+
+def test_http_sse_repeated_session_unknown_does_not_reregister_twice():
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeAuthError,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+    )
+
+    rejected = _StreamResponse(
+        [],
+        status=401,
+        payload={"code": "session_unknown", "message": "register again"},
+    )
+    client = _SequencedStreamingHttpClient([rejected, rejected])
+    registrations = []
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: registrations.append(True)
+        or SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+
+    with pytest.raises(CloudRuntimeAuthError) as caught:
+        next(adapter.stream_scope_changes(_scope(), last_event_id=8))
+
+    assert caught.value.code == "session_unknown"
+    assert registrations == [True]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _FailingStreamResponse(OSError("connection reset")),
+        _StreamResponse(["data: not-json", ""]),
+    ],
+)
+def test_http_sse_transport_and_parse_errors_are_normalized_for_reconnect(response):
+    from costflow.services.cloud_runtime import CloudRuntimeError, HttpxCloudRuntimeAdapter
+
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: pytest.fail("transport errors must not re-register session"),
+        client=_SequencedStreamingHttpClient([response]),
+        sse_read_timeout_seconds=0.2,
+    )
+
+    with pytest.raises(CloudRuntimeError, match="SSE"):
+        next(adapter.stream_scope_changes(_scope(), last_event_id=8))
+
+    assert adapter._client.stream_calls[0][2]["timeout"] == 0.2
+
+
+def test_incomplete_change_event_reloads_authoritative_snapshot(tmp_path):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+    )
+
+    payload = _ui_payload([{"id": "1", "amount": "2"}])
+    manifest = _manifest("r2", payload, 2)
+    incomplete = ChangeEvent(
+        sequence=2,
+        scope=_scope(),
+        revision="",
+        content_hash="",
+        event_type="mutation",
+        payload=None,
+    )
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)], [[incomplete]]),
+        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+        reconnect_delay_seconds=0,
+    )
+
+    event = next(runtime.subscribe_scope_changes(_scope(), last_event_id=1))
+
+    assert event.event_type == "snapshot_reloaded"
+    assert event.revision == "r2"
+    assert event.payload == payload
+
+
 def test_memory_runtime_implements_same_five_capabilities():
     from costflow.services.cloud_runtime import JobCommand, MemoryCloudRuntime, MutationCommand
 
-    payload = {"rows": []}
+    payload = _ui_payload([])
     manifest = _manifest("r1", payload, 1)
     runtime = MemoryCloudRuntime([_envelope(manifest, payload)])
 
@@ -667,3 +1101,45 @@ def test_runtime_factory_uses_public_endpoint_unless_dev_override_is_explicit(tm
     finally:
         production._adapter.close()
         development._adapter.close()
+
+
+def test_runtime_factory_preserves_structured_reregistration_failure(tmp_path):
+    from costflow.services.cloud import CloudSessionReadyError
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeAuthError,
+        VerifiedSnapshotStore,
+        build_cloud_runtime,
+    )
+
+    class _Cloud:
+        is_session_ready = True
+
+        def current_user_id(self):
+            return "u1"
+
+        def session_id(self):
+            return "s1"
+
+        def current_project_ids(self):
+            return ("p1",)
+
+        def ensure_active_session(self, *, force=False):
+            assert force is True
+            raise CloudSessionReadyError(
+                "scope mismatch",
+                code="session_scope_mismatch",
+                diagnostics_id="diag-scope-2",
+            )
+
+        def _access_token(self):
+            return "token"
+
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    runtime = build_cloud_runtime(None, _Cloud(), cache=store)
+    try:
+        with pytest.raises(CloudRuntimeAuthError) as exc_info:
+            runtime._adapter._session_registrar()
+        assert exc_info.value.code == "session_scope_mismatch"
+        assert exc_info.value.diagnostics_id == "diag-scope-2"
+    finally:
+        runtime._adapter.close()

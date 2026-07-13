@@ -24,6 +24,29 @@ from costflow.paths import state_dir
 
 from .business_api_read_cache import DpapiPayloadProtector, PayloadProtector
 
+CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
+CLOUD_UI_VIEW_KEYS = frozenset(
+    {
+        "cost_summary",
+        "project_info",
+        "cost_code",
+        "flow",
+        "supplier",
+        "metrics",
+        "fee_category",
+        "cost_code_dict",
+        "project_budget",
+        "contract_ledger",
+        "worker_roster",
+        "payment",
+        "cost_report",
+        "off_process_cost",
+    }
+)
+COMPOSITE_WIDGET_VIEW_KEYS = frozenset(
+    {"payment", "project_budget", "metrics", "cost_report"}
+)
+
 
 class CloudRuntimeError(RuntimeError):
     """Base error for fail-closed cloud-runtime operations."""
@@ -311,11 +334,23 @@ class HttpCloudRuntime:
         adapter: CloudRuntimeAdapter,
         *,
         cache: VerifiedSnapshotStore | None = None,
+        authorized_project_ids: Iterable[str] | None = None,
         reconnect_delay_seconds: float = 0.25,
         max_reconnect_attempts: int | None = None,
     ) -> None:
         self._adapter = adapter
         self._cache = cache or VerifiedSnapshotStore()
+        self._authorized_project_ids = (
+            None
+            if authorized_project_ids is None
+            else tuple(
+                dict.fromkeys(
+                    str(project_id or "").strip()
+                    for project_id in authorized_project_ids
+                    if str(project_id or "").strip()
+                )
+            )
+        )
         self._reconnect_delay_seconds = max(0.0, float(reconnect_delay_seconds))
         self._max_reconnect_attempts = (
             None if max_reconnect_attempts is None else max(0, int(max_reconnect_attempts))
@@ -332,17 +367,36 @@ class HttpCloudRuntime:
         return ready
 
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
-        self.ensure_session_ready()
+        ready = self.ensure_session_ready()
+        _validate_requested_scope(
+            scope,
+            ready_user_id=ready.user_id,
+            authorized_project_ids=self._authorized_project_ids,
+        )
         manifest = self._adapter.fetch_snapshot_manifest(scope)
         _validate_manifest(manifest)
         if manifest.scope != scope:
             raise SnapshotVerificationError("snapshot manifest scope mismatch")
         cached = self._cache.load(manifest)
         if cached is not None:
+            try:
+                _validate_authoritative_snapshot_payload(
+                    cached,
+                    expected_scope=scope,
+                    authorized_project_ids=self._authorized_project_ids,
+                )
+            except SnapshotVerificationError:
+                self._cache.clear_scope(scope)
+                raise
             self._known_hashes[_scope_key(scope)] = manifest.content_hash
             return cached
         downloaded = self._adapter.fetch_snapshot(manifest)
         _verify_snapshot(downloaded, expected=manifest)
+        _validate_authoritative_snapshot_payload(
+            downloaded,
+            expected_scope=scope,
+            authorized_project_ids=self._authorized_project_ids,
+        )
         activated = self._cache.activate(downloaded)
         self._known_hashes[_scope_key(scope)] = manifest.content_hash
         return activated
@@ -351,8 +405,7 @@ class HttpCloudRuntime:
         self.ensure_session_ready()
         _validate_mutation(command)
         result = self._adapter.submit_mutation(command)
-        if not result.revision:
-            raise CloudRuntimeError("mutation response omitted authoritative revision")
+        _validate_mutation_result(result)
         return result
 
     def start_job(self, command: JobCommand) -> JobStatus:
@@ -386,6 +439,7 @@ class HttpCloudRuntime:
                     stop_event=stop_event,
                 ):
                     reconnect_attempts = 0
+                    _validate_change_event(event)
                     if event.scope != scope:
                         raise SnapshotVerificationError("change event scope mismatch")
                     if event.sequence <= last_sequence:
@@ -415,6 +469,20 @@ class HttpCloudRuntime:
                     yield event
                 if stop_event is not None and stop_event.is_set():
                     return
+            except SnapshotVerificationError:
+                known_hash = self._known_hashes.get(_scope_key(scope), "")
+                snapshot = self.load_authoritative_snapshot(scope)
+                last_sequence = snapshot.manifest.event_sequence
+                reconnect_attempts = 0
+                yield ChangeEvent(
+                    sequence=last_sequence,
+                    scope=scope,
+                    revision=snapshot.manifest.revision,
+                    content_hash=snapshot.manifest.content_hash,
+                    event_type="snapshot_reloaded",
+                    payload=snapshot.payload,
+                    previous_content_hash=known_hash,
+                )
             except CloudRuntimeAuthError:
                 raise
             except CloudRuntimeError:
@@ -445,12 +513,14 @@ class HttpxCloudRuntimeAdapter:
         client=None,
         verify: bool | Any = True,
         timeout_seconds: float = 30.0,
+        sse_read_timeout_seconds: float = 2.0,
     ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider
         self._session_id_provider = session_id_provider
         self._session_registrar = session_registrar
         self._session_ready_provider = session_ready_provider or session_registrar
+        self._sse_read_timeout_seconds = max(0.1, float(sse_read_timeout_seconds))
         if client is None:
             import httpx
 
@@ -533,12 +603,22 @@ class HttpxCloudRuntimeAdapter:
             },
             idempotency_key=command.idempotency_key,
         )
-        return MutationResult(
-            revision=str(payload.get("revision") or payload.get("current_revision") or ""),
+        if "payload" in payload:
+            authoritative = payload["payload"]
+        elif "authoritative" in payload:
+            authoritative = payload["authoritative"]
+        else:
+            raise SnapshotVerificationError("mutation response omitted authoritative payload")
+        if not isinstance(authoritative, dict):
+            raise SnapshotVerificationError("mutation response authoritative payload is invalid")
+        result = MutationResult(
+            revision=str(payload.get("revision") or ""),
             content_hash=str(payload.get("content_hash") or ""),
             event_sequence=int(payload.get("event_sequence") or 0),
-            payload=dict(payload.get("payload") or payload.get("authoritative") or {}),
+            payload=dict(authoritative),
         )
+        _validate_mutation_result(result)
+        return result
 
     def start_job(self, command: JobCommand) -> JobStatus:
         payload = self._request(
@@ -567,6 +647,23 @@ class HttpxCloudRuntimeAdapter:
         last_event_id: int,
         stop_event: threading.Event | None = None,
     ) -> Iterable[ChangeEvent]:
+        yield from self._stream_scope_changes(
+            scope,
+            last_event_id=last_event_id,
+            stop_event=stop_event,
+            session_retry=True,
+        )
+
+    def _stream_scope_changes(
+        self,
+        scope: CloudScope,
+        *,
+        last_event_id: int,
+        stop_event: threading.Event | None,
+        session_retry: bool,
+    ) -> Iterable[ChangeEvent]:
+        if stop_event is not None and stop_event.is_set():
+            return
         headers = self._headers()
         headers["Accept"] = "text/event-stream"
         headers["Cache-Control"] = "no-cache"
@@ -575,16 +672,43 @@ class HttpxCloudRuntimeAdapter:
         stream = getattr(self._client, "stream", None)
         if not callable(stream):
             raise CloudRuntimeError("HTTP client does not support SSE streaming")
-        with stream(
-            "GET",
-            self._base_url + "/events",
-            headers=headers,
-            params=_scope_params(scope),
-        ) as response:
-            if int(response.status_code) >= 400:
-                payload = _response_payload(response)
-                raise self._error_from_response(int(response.status_code), payload)
-            yield from _iter_sse_events(response.iter_lines(), scope, stop_event=stop_event)
+        try:
+            with stream(
+                "GET",
+                self._base_url + "/events",
+                headers=headers,
+                params=_scope_params(scope),
+                timeout=self._sse_read_timeout_seconds,
+            ) as response:
+                status = int(response.status_code)
+                if status >= 400:
+                    payload = _response_payload(response)
+                    code = str(payload.get("code") or "http_error")
+                    if status == 401 and code == "session_unknown" and session_retry:
+                        ready = self._session_registrar()
+                        if not ready.active:
+                            raise CloudRuntimeAuthError(
+                                "active cloud session was not re-established",
+                                code="session_not_active",
+                                diagnostics_id=str(payload.get("diagnostics_id") or ""),
+                            )
+                        yield from self._stream_scope_changes(
+                            scope,
+                            last_event_id=last_event_id,
+                            stop_event=stop_event,
+                            session_retry=False,
+                        )
+                        return
+                    raise self._error_from_response(status, payload)
+                yield from _iter_sse_events(
+                    response.iter_lines(),
+                    scope,
+                    stop_event=stop_event,
+                )
+        except CloudRuntimeError:
+            raise
+        except Exception as exc:
+            raise CloudRuntimeError(f"SSE stream unavailable: {exc}") from exc
 
     def _request(
         self,
@@ -685,20 +809,54 @@ class HttpxCloudRuntimeAdapter:
 class MemoryCloudRuntime:
     """In-memory implementation for UI tests; it shares the production contract."""
 
-    def __init__(self, snapshots: Iterable[SnapshotEnvelope] = ()) -> None:
-        self._snapshots = {_scope_key(item.manifest.scope): item for item in snapshots}
+    def __init__(
+        self,
+        snapshots: Iterable[SnapshotEnvelope] = (),
+        *,
+        authorized_project_ids: Iterable[str] | None = None,
+    ) -> None:
+        snapshot_items = list(snapshots)
+        self._snapshots = {_scope_key(item.manifest.scope): item for item in snapshot_items}
         self._jobs: dict[str, JobStatus] = {}
         self._events: list[ChangeEvent] = []
-        self._session = SessionReady(user_id="memory-user", session_id="memory-session", active=True)
+        user_id = (
+            str(snapshot_items[0].manifest.scope.account_id or "")
+            if snapshot_items
+            else "memory-user"
+        )
+        self._session = SessionReady(user_id=user_id, session_id="memory-session", active=True)
+        self._authorized_project_ids = (
+            None
+            if authorized_project_ids is None
+            else tuple(
+                dict.fromkeys(
+                    str(project_id or "").strip()
+                    for project_id in authorized_project_ids
+                    if str(project_id or "").strip()
+                )
+            )
+        )
 
     def ensure_session_ready(self) -> SessionReady:
         return self._session
 
     def load_authoritative_snapshot(self, scope: CloudScope) -> SnapshotEnvelope:
         try:
-            return self._snapshots[_scope_key(scope)]
+            envelope = self._snapshots[_scope_key(scope)]
         except KeyError as exc:
             raise CloudRuntimeError("memory snapshot is unavailable") from exc
+        _validate_requested_scope(
+            scope,
+            ready_user_id=self._session.user_id,
+            authorized_project_ids=self._authorized_project_ids,
+        )
+        _verify_snapshot(envelope, expected=envelope.manifest)
+        _validate_authoritative_snapshot_payload(
+            envelope,
+            expected_scope=scope,
+            authorized_project_ids=self._authorized_project_ids,
+        )
+        return envelope
 
     def submit_mutation(self, command: MutationCommand) -> MutationResult:
         _validate_mutation(command)
@@ -768,7 +926,14 @@ def build_cloud_runtime(
     def reregister() -> SessionReady:
         if cloud is None:
             raise CloudRuntimeAuthError("cloud client is unavailable", code="session_not_ready")
-        result = cloud.ensure_active_session(force=True)
+        try:
+            result = cloud.ensure_active_session(force=True)
+        except Exception as exc:
+            raise CloudRuntimeAuthError(
+                str(exc) or "active cloud session was not re-established",
+                code=str(getattr(exc, "code", "") or "session_registration_failed"),
+                diagnostics_id=str(getattr(exc, "diagnostics_id", "") or ""),
+            ) from exc
         return SessionReady(
             user_id=str(cloud.current_user_id() or ""),
             session_id=str(result.get("session_id") or cloud.session_id() or ""),
@@ -783,7 +948,14 @@ def build_cloud_runtime(
         session_ready_provider=current_ready,
         verify=_httpx_verify_value() if verify is None else verify,
     )
-    return HttpCloudRuntime(adapter, cache=cache)
+    authorized_project_ids = None
+    if cloud is not None:
+        authorized_project_ids = tuple(cloud.current_project_ids())
+    return HttpCloudRuntime(
+        adapter,
+        cache=cache,
+        authorized_project_ids=authorized_project_ids,
+    )
 
 
 def canonical_content_hash(payload: Any) -> str:
@@ -829,6 +1001,167 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
         raise SnapshotVerificationError("downloaded snapshot content hash mismatch")
 
 
+def _validate_requested_scope(
+    scope: CloudScope,
+    *,
+    ready_user_id: str,
+    authorized_project_ids: tuple[str, ...] | None,
+) -> None:
+    account_id = str(scope.account_id or "").strip()
+    org_id = str(scope.org_id or "").strip()
+    project_id = str(scope.project_id or "").strip()
+    view_key = str(scope.view_key or "").strip()
+    if not account_id or not org_id or not project_id or not view_key:
+        raise SnapshotVerificationError("snapshot scope identity is incomplete")
+    if not str(ready_user_id or "").strip() or account_id != str(ready_user_id).strip():
+        raise SnapshotVerificationError("snapshot account identity is not the active session")
+    if authorized_project_ids is None:
+        return
+    authorized = set(authorized_project_ids)
+    if project_id == "__org__":
+        if not authorized:
+            raise SnapshotVerificationError("snapshot project identity is empty")
+        return
+    if project_id not in authorized:
+        raise SnapshotVerificationError("snapshot project identity is unauthorized")
+
+
+def _validate_authoritative_snapshot_payload(
+    envelope: SnapshotEnvelope,
+    *,
+    expected_scope: CloudScope,
+    authorized_project_ids: tuple[str, ...] | None,
+) -> None:
+    """Reject incomplete normalized UI snapshots before cache/UI publication."""
+    if envelope.manifest.scope != expected_scope:
+        raise SnapshotVerificationError("snapshot authority scope mismatch")
+    view_key = str(expected_scope.view_key or "").strip()
+    if view_key not in CLOUD_UI_VIEW_KEYS:
+        return
+    payload = envelope.payload
+    if not isinstance(payload, dict):
+        raise SnapshotVerificationError("cloud UI snapshot payload is malformed")
+    if payload.get("schema_version") != CLOUD_UI_SNAPSHOT_SCHEMA:
+        raise SnapshotVerificationError("cloud UI snapshot schema is unsupported")
+    if str(payload.get("view_key") or "") != view_key:
+        raise SnapshotVerificationError("cloud UI snapshot view key mismatch")
+    if payload.get("complete") is not True:
+        raise SnapshotVerificationError("cloud UI snapshot is incomplete")
+    if not str(payload.get("projection_revision") or "").strip():
+        raise SnapshotVerificationError("cloud UI snapshot projection revision is missing")
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        raise SnapshotVerificationError("cloud UI snapshot rows are malformed")
+    for row in rows:
+        _validate_cloud_ui_row(row)
+    presentation = payload.get("presentation")
+    if not isinstance(presentation, dict):
+        raise SnapshotVerificationError("cloud UI snapshot presentation is malformed")
+    if str(presentation.get("kind") or "") != view_key:
+        raise SnapshotVerificationError("cloud UI snapshot presentation kind mismatch")
+    if not str(presentation.get("source_schema_version") or "").strip():
+        raise SnapshotVerificationError(
+            "cloud UI snapshot presentation source schema is missing"
+        )
+    metadata = presentation.get("metadata")
+    if not isinstance(metadata, dict):
+        raise SnapshotVerificationError("cloud UI snapshot authority metadata is malformed")
+    _validate_presentation_project_identity(
+        expected_scope,
+        metadata,
+        authorized_project_ids=authorized_project_ids,
+    )
+    if view_key in COMPOSITE_WIDGET_VIEW_KEYS:
+        widget_payload = presentation.get("widget_payload")
+        if not isinstance(widget_payload, dict) or not widget_payload:
+            raise SnapshotVerificationError(
+                "cloud UI snapshot widget payload is missing or malformed"
+            )
+    elif "widget_payload" in presentation:
+        raise SnapshotVerificationError(
+            "cloud UI snapshot grid presentation must not include widget payload"
+        )
+    preferences = payload.get("preferences")
+    if not isinstance(preferences, dict):
+        raise SnapshotVerificationError("cloud UI snapshot preferences are malformed")
+    if str(preferences.get("view_key") or "") != view_key:
+        raise SnapshotVerificationError("cloud UI snapshot preference view key mismatch")
+    if not isinstance(preferences.get("preferences"), dict):
+        raise SnapshotVerificationError("cloud UI snapshot preference values are malformed")
+    if not str(preferences.get("revision") or "").strip():
+        raise SnapshotVerificationError("cloud UI snapshot preference revision is missing")
+
+
+def _validate_cloud_ui_row(row: Any) -> None:
+    if not isinstance(row, dict):
+        raise SnapshotVerificationError("cloud UI snapshot row is malformed")
+    identity_keys = ("row_key", "entity_type", "entity_id")
+    if not all(str(row.get(key) or "").strip() for key in identity_keys):
+        raise SnapshotVerificationError("cloud UI snapshot row identity is malformed")
+    revision = row.get("row_revision")
+    if revision is None or isinstance(revision, bool) or not str(revision).strip():
+        raise SnapshotVerificationError("cloud UI snapshot row revision is missing")
+    values = row.get("values")
+    field_revisions = row.get("field_revisions")
+    editable_fields = row.get("editable_fields")
+    field_mutations = row.get("field_mutations")
+    if not isinstance(values, dict) or not isinstance(field_revisions, dict):
+        raise SnapshotVerificationError("cloud UI snapshot row values are malformed")
+    if not isinstance(editable_fields, list) or any(
+        not isinstance(field, str) or not field for field in editable_fields
+    ):
+        raise SnapshotVerificationError("cloud UI snapshot editable fields are malformed")
+    if not isinstance(field_mutations, dict):
+        raise SnapshotVerificationError("cloud UI snapshot field mutations are malformed")
+    for field_key in editable_fields:
+        descriptor = field_mutations.get(field_key)
+        if (
+            field_key not in values
+            or field_key not in field_revisions
+            or not isinstance(descriptor, dict)
+        ):
+            raise SnapshotVerificationError(
+                "cloud UI snapshot editable field authority is incomplete"
+            )
+        if (
+            not str(descriptor.get("operation") or "").strip()
+            or not str(descriptor.get("entity_type") or "").strip()
+            or not str(descriptor.get("entity_id") or "").strip()
+            or str(descriptor.get("field_key") or "") != field_key
+            or not isinstance(descriptor.get("payload"), dict)
+        ):
+            raise SnapshotVerificationError(
+                "cloud UI snapshot field mutation descriptor is malformed"
+            )
+
+
+def _validate_presentation_project_identity(
+    scope: CloudScope,
+    metadata: dict[str, Any],
+    *,
+    authorized_project_ids: tuple[str, ...] | None,
+) -> None:
+    project_id = str(scope.project_id or "").strip()
+    if project_id != "__org__":
+        if str(metadata.get("project_id") or "").strip() != project_id:
+            raise SnapshotVerificationError(
+                "cloud UI snapshot project identity does not match authority scope"
+            )
+        return
+    raw_project_ids = metadata.get("project_ids")
+    if not isinstance(raw_project_ids, list):
+        raise SnapshotVerificationError("cloud UI snapshot project identity is malformed")
+    project_ids = {
+        str(item or "").strip() for item in raw_project_ids if str(item or "").strip()
+    }
+    if not project_ids:
+        raise SnapshotVerificationError("cloud UI snapshot project identity is empty")
+    if authorized_project_ids is not None and project_ids != set(authorized_project_ids):
+        raise SnapshotVerificationError(
+            "cloud UI snapshot project identity does not match authorized scope"
+        )
+
+
 def _validate_mutation(command: MutationCommand) -> None:
     if not command.operation or not command.entity_type or not command.entity_id:
         raise ValueError("mutation operation, entity type and entity id are required")
@@ -836,6 +1169,26 @@ def _validate_mutation(command: MutationCommand) -> None:
         raise ValueError("mutation expected revision is required")
     if not command.idempotency_key or not command.client_mutation_id:
         raise ValueError("mutation idempotency key and client mutation id are required")
+
+
+def _validate_mutation_result(result: MutationResult) -> None:
+    if not result.revision:
+        raise SnapshotVerificationError("mutation response omitted authoritative revision")
+    if not result.content_hash:
+        raise SnapshotVerificationError("mutation response omitted authoritative content hash")
+    if result.event_sequence <= 0:
+        raise SnapshotVerificationError("mutation response omitted authoritative event sequence")
+    if not isinstance(result.payload, dict):
+        raise SnapshotVerificationError("mutation response omitted authoritative payload")
+
+
+def _validate_change_event(event: ChangeEvent) -> None:
+    if event.sequence <= 0:
+        raise SnapshotVerificationError("change event sequence is invalid")
+    if not event.revision or not event.content_hash or not event.event_type:
+        raise SnapshotVerificationError("change event omitted authoritative metadata")
+    if event.payload is None:
+        raise SnapshotVerificationError("change event omitted authoritative payload")
 
 
 def _scope_params(scope: CloudScope) -> dict[str, str]:
@@ -899,17 +1252,31 @@ def _iter_sse_events(
         line = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
         if not line:
             if data_lines:
-                payload = json.loads("\n".join(data_lines))
-                sequence = int(payload.get("sequence") or event_id or 0)
-                yield ChangeEvent(
+                try:
+                    payload = json.loads("\n".join(data_lines))
+                except (TypeError, ValueError) as exc:
+                    raise SnapshotVerificationError("SSE event payload is invalid JSON") from exc
+                if not isinstance(payload, dict):
+                    raise SnapshotVerificationError("SSE event payload is not an object")
+                if "payload" not in payload:
+                    raise SnapshotVerificationError(
+                        "SSE event omitted authoritative payload"
+                    )
+                try:
+                    sequence = int(payload.get("sequence") or event_id or 0)
+                except (TypeError, ValueError) as exc:
+                    raise SnapshotVerificationError("SSE event sequence is invalid") from exc
+                event = ChangeEvent(
                     sequence=sequence,
                     scope=scope,
                     revision=str(payload.get("revision") or ""),
                     content_hash=str(payload.get("content_hash") or ""),
                     event_type=str(payload.get("event_type") or event_name),
-                    payload=payload.get("payload") if "payload" in payload else {},
+                    payload=payload["payload"],
                     previous_content_hash=str(payload.get("previous_content_hash") or ""),
                 )
+                _validate_change_event(event)
+                yield event
             event_id = ""
             event_name = "message"
             data_lines = []

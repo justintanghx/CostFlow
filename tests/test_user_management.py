@@ -80,6 +80,23 @@ def test_admin_api_url_defaults_to_embedded(tmp_path):
     db.close()
 
 
+def test_admin_api_url_ignores_stale_local_production_override(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client._save_setting("cloud.admin_api_url", "https://124.223.205.189:8443/admin-api")
+
+    assert client.admin_api_url() == DEFAULT_ADMIN_API_URL.rstrip("/")
+    db.close()
+
+
+def test_admin_api_url_allows_only_explicit_dev_test_injection(tmp_path):
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db, admin_api_url="https://admin.test.invalid")
+
+    assert client.admin_api_url() == "https://admin.test.invalid"
+    db.close()
+
+
 def test_admin_list_users_sends_caller_token_not_master_key(tmp_path, monkeypatch):
     client, db = _client_with_token(tmp_path)
     _patch_httpx(monkeypatch, _FakeResp(200, {"users": [{"username": "a"}, {"username": "b"}]}))

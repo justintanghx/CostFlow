@@ -20,6 +20,47 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+_DETACHED_LOGIN_WORKERS: set[object] = set()
+
+
+def _disconnect_login_worker(worker) -> None:
+    for signal_name in ("ready", "failed", "finished"):
+        try:
+            getattr(worker, signal_name).disconnect()
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+
+
+def _release_detached_login_worker(worker) -> None:
+    _DETACHED_LOGIN_WORKERS.discard(worker)
+    try:
+        worker.deleteLater()
+    except RuntimeError:
+        pass
+
+
+def _cancel_login_worker(owner) -> None:
+    """Detach a closing login surface from its exact originating worker."""
+    worker = getattr(owner, "_login_worker", None)
+    if worker is None:
+        return
+    owner._login_worker = None
+    _disconnect_login_worker(worker)
+    try:
+        worker.setParent(None)
+        _DETACHED_LOGIN_WORKERS.add(worker)
+        worker.finished.connect(
+            lambda worker=worker: _release_detached_login_worker(worker)
+        )
+        worker.requestInterruption()
+        worker.quit()
+        stopped = not worker.isRunning()
+    except RuntimeError:
+        _DETACHED_LOGIN_WORKERS.discard(worker)
+        return
+    if stopped:
+        _release_detached_login_worker(worker)
+
 
 class CloudLoginDialog(QDialog):
     def __init__(self, client=None, parent=None):
@@ -30,6 +71,7 @@ class CloudLoginDialog(QDialog):
         self.setMinimumWidth(420)
         self._client = client  # may be None
         self._login_worker = None
+        self.session_result: dict[str, object] | None = None
         self._build_ui()
         self._restore_config()
 
@@ -108,6 +150,8 @@ class CloudLoginDialog(QDialog):
         )
 
     def _on_login(self) -> None:
+        if self._login_worker is not None:
+            return
         if self._client is None:
             QMessageBox.warning(
                 self,
@@ -134,29 +178,50 @@ class CloudLoginDialog(QDialog):
             parent=self,
         )
         self._login_worker = worker
-        worker.ready.connect(self._legacy_login_ready)
-        worker.failed.connect(self._legacy_login_failed)
-        worker.finished.connect(self._login_worker_finished)
+        worker.ready.connect(
+            lambda result, worker=worker: self._legacy_login_ready(worker, result)
+        )
+        worker.failed.connect(
+            lambda message, diagnostics_id, worker=worker: self._legacy_login_failed(
+                worker,
+                message,
+                diagnostics_id,
+            )
+        )
+        worker.finished.connect(lambda worker=worker: self._login_worker_finished(worker))
         worker.start()
 
-    def _legacy_login_ready(self, result: object) -> None:
-        if not isinstance(result, dict) or result.get("active") is not True:
-            self._legacy_login_failed("服务器未确认活动会话。", "")
+    def _legacy_login_ready(self, worker, result: object) -> None:
+        if worker is not self._login_worker:
             return
+        if not isinstance(result, dict) or result.get("active") is not True:
+            self._legacy_login_failed(worker, "服务器未确认活动会话。", "")
+            return
+        self.session_result = dict(result)
         self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
         QMessageBox.information(self, "登录成功", "云端账号已登录。")
         self.accept()
 
-    def _legacy_login_failed(self, message: str, diagnostics_id: str) -> None:
+    def _legacy_login_failed(self, worker, message: str, diagnostics_id: str) -> None:
+        if worker is not self._login_worker:
+            return
         self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
         suffix = f"\n诊断编号：{diagnostics_id}" if diagnostics_id else ""
         QMessageBox.warning(self, "登录失败", f"{message}{suffix}")
 
-    def _login_worker_finished(self) -> None:
-        worker = self._login_worker
+    def _login_worker_finished(self, worker) -> None:
+        if worker is not self._login_worker:
+            return
         self._login_worker = None
-        if worker is not None:
-            worker.deleteLater()
+        worker.deleteLater()
+
+    def reject(self) -> None:
+        _cancel_login_worker(self)
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        _cancel_login_worker(self)
+        super().closeEvent(event)
 
 
 # 浅色「高级感」登录表单（大改造 Part1 Phase2）：白底漂浮卡片(#Gate 圆角+细边)，圆润浅灰
@@ -205,6 +270,7 @@ class LoginForm(QWidget):
         super().__init__(parent)
         self._client = client
         self._login_worker = None
+        self.session_result: dict[str, object] | None = None
         self.offline_login = False  # compatibility flag; full-cloud login never sets it
         self.setObjectName("Gate")
         self.setStyleSheet(_GATE_QSS)
@@ -371,6 +437,8 @@ class LoginForm(QWidget):
         self.adjustSize()
 
     def _on_login(self) -> None:
+        if self._login_worker is not None:
+            return
         if not self._client.is_configured:
             self._error("尚未连接服务器，暂时无法登录，请联系管理员。")
             return
@@ -392,16 +460,31 @@ class LoginForm(QWidget):
             parent=self,
         )
         self._login_worker = worker
-        worker.ready.connect(lambda result, name=username: self._login_ready(result, name))
-        worker.failed.connect(self._login_failed)
-        worker.finished.connect(self._login_worker_finished)
+        worker.ready.connect(
+            lambda result, worker=worker, name=username: self._login_ready(
+                worker,
+                result,
+                name,
+            )
+        )
+        worker.failed.connect(
+            lambda message, diagnostics_id, worker=worker: self._login_failed(
+                worker,
+                message,
+                diagnostics_id,
+            )
+        )
+        worker.finished.connect(lambda worker=worker: self._login_worker_finished(worker))
         worker.start()
 
-    def _login_ready(self, result: object, username: str) -> None:
+    def _login_ready(self, worker, result: object, username: str) -> None:
+        if worker is not self._login_worker:
+            return
         self.btn_login.setEnabled(True)
         if not isinstance(result, dict) or result.get("active") is not True:
-            self._login_failed("服务器未确认活动会话。", "")
+            self._login_failed(worker, "服务器未确认活动会话。", "")
             return
+        self.session_result = dict(result)
         try:
             from costflow.services import cloud_diagnostics
             from costflow.services.business_api_client import build_business_api_client_from_cloud
@@ -427,16 +510,25 @@ class LoginForm(QWidget):
             pass
         self.submitted.emit()
 
-    def _login_failed(self, message: str, diagnostics_id: str) -> None:
+    def _login_failed(self, worker, message: str, diagnostics_id: str) -> None:
+        if worker is not self._login_worker:
+            return
         self.btn_login.setEnabled(True)
         suffix = f"（诊断编号：{diagnostics_id}）" if diagnostics_id else ""
         self._error(f"登录失败：{message}{suffix}")
 
-    def _login_worker_finished(self) -> None:
-        worker = self._login_worker
+    def _login_worker_finished(self, worker) -> None:
+        if worker is not self._login_worker:
+            return
         self._login_worker = None
-        if worker is not None:
-            worker.deleteLater()
+        worker.deleteLater()
+
+    def cancel_login(self) -> None:
+        _cancel_login_worker(self)
+
+    def closeEvent(self, event) -> None:
+        self.cancel_login()
+        super().closeEvent(event)
 
 
 class LoginGateDialog(QDialog):
@@ -467,6 +559,10 @@ class LoginGateDialog(QDialog):
         return self.form.offline_login
 
     @property
+    def session_result(self) -> dict[str, object] | None:
+        return self.form.session_result
+
+    @property
     def edt_username(self):
         return self.form.edt_username
 
@@ -485,27 +581,43 @@ class LoginGateDialog(QDialog):
     def _on_offline(self) -> None:
         self.form._on_offline()
 
+    def reject(self) -> None:
+        self.form.cancel_login()
+        super().reject()
 
-def _apply_session(window, user_id: str, username: str, *, offline: bool) -> None:
+    def closeEvent(self, event) -> None:
+        self.form.cancel_login()
+        super().closeEvent(event)
+
+
+def _apply_session(
+    window,
+    user_id: str,
+    username: str,
+    *,
+    role: str,
+    offline: bool,
+) -> None:
     """Apply the online cloud identity without creating local authority rows."""
-    cloud = getattr(window, "_costflow_cloud", None)
-    role = ""
-    if not offline and cloud is not None:
-        try:
-            role = str(cloud.current_role() or "").strip()
-        except Exception:
-            role = ""
+    clean_user_id = str(user_id or "").strip()
+    clean_role = str(role or "").strip()
+    if offline or not clean_user_id or clean_user_id == "local" or not clean_role:
+        raise RuntimeError("authoritative cloud identity is incomplete")
     sess = getattr(window, "session", None)
-    if sess is not None:
-        try:
-            sess.apply_login(
-                user_id=user_id or "local",
-                username=username or "",
-                roles=(role,) if role else (),
-                is_offline=offline,
-            )
-        except Exception as e:
-            print(f"apply session warning: {e}")
+    if sess is None:
+        raise RuntimeError("session context is unavailable")
+    sess.apply_login(
+        user_id=clean_user_id,
+        username=username or "",
+        roles=(clean_role,),
+        is_offline=False,
+    )
+    if (
+        str(getattr(sess, "user_id", "") or "") != clean_user_id
+        or clean_role not in tuple(getattr(sess, "roles", ()) or ())
+        or bool(getattr(sess, "is_offline", False))
+    ):
+        raise RuntimeError("session context did not retain authoritative identity")
 
 
 def _apply_session_readonly_reason(window, reason: str) -> None:
@@ -514,6 +626,42 @@ def _apply_session_readonly_reason(window, reason: str) -> None:
         window._costflow_session_readonly_reason = reason or None
     except Exception as e:
         print(f"session readonly reason warning: {e}")
+
+
+def _configure_cloud_authority(window, cloud, login_result: dict[str, object]) -> None:
+    """Bind the deep runtime to the server-issued account and tenant scope."""
+    account_id = str(login_result.get("user_id") or "").strip()
+    org_id = str(login_result.get("org_id") or "").strip()
+    raw_project_ids = login_result.get("project_ids")
+    if not account_id or account_id == "local" or not org_id:
+        raise RuntimeError("authoritative cloud account and organization are required")
+    if not isinstance(raw_project_ids, list):
+        raise RuntimeError("authoritative project scope is required")
+    project_ids = tuple(
+        dict.fromkeys(
+            str(project_id or "").strip()
+            for project_id in raw_project_ids
+            if str(project_id or "").strip()
+        )
+    )
+    if not project_ids:
+        raise RuntimeError("authoritative project scope is empty")
+    configure = getattr(window, "_v2_configure_cloud_runtime", None)
+    if not callable(configure):
+        raise RuntimeError("cloud authority controller is unavailable")
+    from costflow.services.cloud_runtime import build_cloud_runtime
+
+    runtime = build_cloud_runtime(getattr(window, "_costflow_db", None), cloud)
+    ready = runtime.ensure_session_ready()
+    if not ready.active or ready.user_id != account_id:
+        raise RuntimeError("cloud runtime identity does not match the active login")
+    configure(
+        runtime,
+        account_id=account_id,
+        org_id=org_id,
+        project_id="__org__",
+        authorized_project_ids=project_ids,
+    )
 
 
 def run_login_gate(window, *, login_parent="use_window") -> bool:
@@ -526,13 +674,18 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     ``window.session`` and returns ``True``; 取消/退出 returns ``False`` so ``main()``
     exits without showing the main window.
     """
-    import os
-
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return True
     cloud = getattr(window, "_costflow_cloud", None)
     if cloud is None or not cloud.is_configured:
-        return True  # offline single-machine — keep current behaviour
+        _apply_session_readonly_reason(
+            window,
+            "Cloud business data requires an active online session.",
+        )
+        QMessageBox.warning(
+            window,
+            "Cloud login unavailable",
+            "CostFlow 2.2.2 requires the configured cloud service and cannot use a local identity.",
+        )
+        return False
 
     # Phase 2 登录窗: 整屏左右分栏(左=LoginForm 表单, 右=仿真看板)。复用同一套认证逻辑。
     from costflow.views.shell.login_window import LoginWindow
@@ -543,6 +696,10 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     parent = window if login_parent == "use_window" else login_parent
     dlg = LoginWindow(cloud, parent=parent)
     if dlg.exec() != QDialog.DialogCode.Accepted:
+        _apply_session_readonly_reason(
+            window,
+            "Cloud business data requires an active online session.",
+        )
         return False
     if getattr(dlg, "offline_login", False):
         clear_live_session = getattr(cloud, "clear_live_session", None)
@@ -553,39 +710,92 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
             "Cloud business data requires an active online session.",
         )
         return False
-    else:
-        _apply_session_readonly_reason(window, "")
-        if cloud.current_user_requires_password_change():
-            from costflow.views.account_dialogs import ChangePasswordDialog
+    login_result = getattr(dlg, "session_result", None)
+    if not isinstance(login_result, dict) or login_result.get("active") is not True:
+        clear_live_session = getattr(cloud, "clear_live_session", None)
+        if callable(clear_live_session):
+            clear_live_session()
+        _apply_session_readonly_reason(
+            window,
+            "Cloud business data requires an active online session.",
+        )
+        return False
+    user_id = str(login_result.get("user_id") or "").strip()
+    role = str(login_result.get("role") or "").strip()
+    org_id = str(login_result.get("org_id") or "").strip()
+    project_ids = login_result.get("project_ids")
+    if (
+        not user_id
+        or user_id == "local"
+        or not role
+        or not org_id
+        or not isinstance(project_ids, list)
+        or "needs_admin_mfa_enrollment" not in login_result
+    ):
+        clear_live_session = getattr(cloud, "clear_live_session", None)
+        if callable(clear_live_session):
+            clear_live_session()
+        _apply_session_readonly_reason(
+            window,
+            "Cloud login did not return an authoritative identity.",
+        )
+        return False
+    if cloud.current_user_requires_password_change():
+        from costflow.views.account_dialogs import ChangePasswordDialog
 
-            if ChangePasswordDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
-                clear_live_session = getattr(cloud, "clear_live_session", None)
-                if callable(clear_live_session):
-                    clear_live_session()
-                return False
-        try:
-            needs_admin_mfa = bool(
-                getattr(cloud, "current_user_needs_admin_mfa_enrollment", lambda: False)()
-            )
-        except Exception as e:
-            from costflow.services.i18n import t
-
-            QMessageBox.warning(
-                window,
-                t("dlg.account.admin_mfa.title"),
-                t("dlg.account.admin_mfa.err_check").format(error=e),
-            )
+        if ChangePasswordDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
             clear_live_session = getattr(cloud, "clear_live_session", None)
             if callable(clear_live_session):
                 clear_live_session()
+            _apply_session_readonly_reason(
+                window,
+                "Cloud business data requires an active online session.",
+            )
             return False
-        if needs_admin_mfa:
-            from costflow.views.account_dialogs import AdminMfaEnrollmentDialog
+    if bool(login_result["needs_admin_mfa_enrollment"]):
+        from costflow.views.account_dialogs import AdminMfaEnrollmentDialog
 
-            if AdminMfaEnrollmentDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
-                clear_live_session = getattr(cloud, "clear_live_session", None)
-                if callable(clear_live_session):
-                    clear_live_session()
-                return False
-        _apply_session(window, cloud.current_user_id(), cloud.current_username(), offline=False)
+        if AdminMfaEnrollmentDialog(cloud, parent=window).exec() != QDialog.DialogCode.Accepted:
+            clear_live_session = getattr(cloud, "clear_live_session", None)
+            if callable(clear_live_session):
+                clear_live_session()
+            _apply_session_readonly_reason(
+                window,
+                "Cloud business data requires an active online session.",
+            )
+            return False
+    try:
+        _apply_session(
+            window,
+            user_id,
+            cloud.current_username(),
+            role=role,
+            offline=False,
+        )
+    except Exception as exc:
+        clear_live_session = getattr(cloud, "clear_live_session", None)
+        if callable(clear_live_session):
+            clear_live_session()
+        _apply_session_readonly_reason(
+            window,
+            "Cloud identity could not be applied to the desktop session.",
+        )
+        QMessageBox.warning(window, "Cloud login failed", str(exc))
+        return False
+    try:
+        _configure_cloud_authority(window, cloud, login_result)
+    except Exception as exc:
+        clear_live_session = getattr(cloud, "clear_live_session", None)
+        if callable(clear_live_session):
+            clear_live_session()
+        reset_local = getattr(getattr(window, "session", None), "reset_local", None)
+        if callable(reset_local):
+            reset_local()
+        _apply_session_readonly_reason(
+            window,
+            "Cloud authority scope could not be attached to the desktop.",
+        )
+        QMessageBox.warning(window, "Cloud login failed", str(exc))
+        return False
+    _apply_session_readonly_reason(window, "")
     return True

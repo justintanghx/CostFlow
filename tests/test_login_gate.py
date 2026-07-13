@@ -1,11 +1,11 @@
 """Phase 1 (登录/权限/同步) — login-gate foundations.
 
 These tests guard the behaviour-preserving split of the DB-open path out of the
-heavy costflow warm-up (``ensure_db_only`` vs ``ensure_costflow``), and — in
-later commits — the session identity and the login-gate bypasses.
+heavy costflow warm-up (``ensure_db_only`` vs ``ensure_costflow``), the session
+identity boundary, and the fail-closed login gate.
 
 They must never block on a dialog: the gate lives in ``main()`` (which the GUI
-fixtures never call) and every gate path honours ``PYTEST_CURRENT_TEST``.
+fixtures never call), while direct gate tests replace the modal login window.
 """
 
 from __future__ import annotations
@@ -13,6 +13,34 @@ from __future__ import annotations
 import ssl
 import sys
 import types
+
+
+def _authoritative_login_result(
+    *, user_id: str = "u1", role: str = "editor", needs_admin_mfa: bool = False
+) -> dict[str, object]:
+    return {
+        "active": True,
+        "session_id": "s1",
+        "user_id": user_id,
+        "role": role,
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
+        "needs_admin_mfa_enrollment": needs_admin_mfa,
+    }
+
+
+class _RuntimeReadyCloudMixin:
+    is_session_ready = True
+
+    def session_id(self):
+        return "s1"
+
+    def current_project_ids(self):
+        return ("p1", "p2")
+
+
+def _capture_runtime_binding(window, runtime, **kwargs):
+    window.runtime_binding = (runtime, kwargs)
 
 
 def test_ensure_db_only_is_lightweight_and_composable(qapp, tmp_path, monkeypatch):
@@ -212,6 +240,8 @@ def _patch_business_api_login(client, seen=None, **overrides):
         "user_id": "uid-1",
         "email": "zhangsan@costflow.local",
         "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
         "force_password_change": False,
         "password_policy_version": "phase9a-strong-v1",
     }
@@ -228,6 +258,9 @@ def _patch_business_api_login(client, seen=None, **overrides):
         "ok": True,
         "active": True,
         "session_id": client.session_id(),
+        "user_id": "uid-1",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
     }
 
 
@@ -456,6 +489,62 @@ def test_secret_protect_roundtrip():
     assert _unprotect_secret("garbage") == ""
 
 
+def test_legacy_reversible_password_blob_is_rejected_and_removed(tmp_path):
+    import base64
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CONFIG_KEYS, CloudClient
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = CloudClient(db)
+    client._save_setting(CONFIG_KEYS["remember_pw"], "1")
+    client._save_setting(
+        CONFIG_KEYS["password_enc"],
+        "p:" + base64.b64encode(b"legacy-plaintext").decode("ascii"),
+    )
+
+    assert client.remembered_password() is None
+    assert client._setting(CONFIG_KEYS["remember_pw"]) == "0"
+    assert client._setting(CONFIG_KEYS["password_enc"]) == ""
+    db.close()
+
+
+def test_dpapi_failure_rejects_login_without_partial_credential_persistence(
+    tmp_path, monkeypatch
+):
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services import cloud as cloud_mod
+
+    db = open_db(str(tmp_path / "t.db"))
+    client = cloud_mod.CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon-key")
+    _patch_business_api_login(client, email="justin@costflow.local")
+    monkeypatch.setattr(
+        cloud_mod,
+        "_protect_secret",
+        lambda _password: (_ for _ in ()).throw(
+            cloud_mod.SecretProtectionError("DPAPI unavailable")
+        ),
+    )
+
+    with pytest.raises(cloud_mod.CloudSessionReadyError, match="secure credential"):
+        client.login_with_username("justin", "s3cret!", remember_password=True)
+
+    persisted = {
+        row["key"]: row["value"]
+        for row in db.fetchall(
+            "SELECT key, value FROM settings WHERE key LIKE 'cloud.%' ORDER BY key"
+        )
+    }
+    assert "cloud.user_id" not in persisted
+    assert "cloud.username" not in persisted
+    assert "cloud.password_enc" not in persisted
+    assert client.is_session_ready is False
+    db.close()
+
+
 def test_cloud_tls_helpers_use_system_ca_and_hostname_verification():
     from costflow.services.cloud import _cloud_ssl_context, _cloud_tls_ca_pem, _httpx_verify_value
 
@@ -583,8 +672,8 @@ def test_login_form_has_no_phase9a_registration_entry(qapp):
         form.close()
 
 
-def test_run_login_gate_bypasses_when_not_configured(qapp, tmp_path, monkeypatch):
-    """Unconfigured server (offline single-machine) → gate passes, session stays local."""
+def test_run_login_gate_fails_closed_when_not_configured(qapp, tmp_path, monkeypatch):
+    """An unconfigured cloud endpoint cannot admit a legacy local identity."""
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)  # exercise real logic
     import CostFlow
     from costflow.services import cloud as cloud_mod
@@ -598,10 +687,69 @@ def test_run_login_gate_bypasses_when_not_configured(qapp, tmp_path, monkeypatch
         w.ensure_db_only()
         assert w._costflow_cloud is not None
         assert not w._costflow_cloud.is_configured
-        assert run_login_gate(w) is True
+        assert run_login_gate(w) is False
         assert w.session.is_local  # unchanged
     finally:
         w.close()
+
+
+def test_run_login_gate_blocks_when_session_context_rejects_identity(qapp, monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+
+    class _Cloud(_RuntimeReadyCloudMixin):
+        is_configured = True
+
+        def __init__(self):
+            self.clear_count = 0
+
+        def current_user_requires_password_change(self):
+            return False
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            raise AssertionError("MFA status must come from the completed login worker")
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_username(self):
+            return "justin"
+
+        def current_role(self):
+            return "editor"
+
+        def clear_live_session(self):
+            self.clear_count += 1
+
+    class _RejectingSession:
+        def apply_login(self, **_kwargs):
+            raise RuntimeError("session apply rejected")
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+        session = _RejectingSession()
+        _costflow_session_readonly_reason = None
+
+    class _LoginWindow:
+        offline_login = False
+        session_result = _authoritative_login_result()
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+
+    window = _Window()
+    assert gate_mod.run_login_gate(window) is False
+    assert window._costflow_cloud.clear_count == 1
+    assert window._costflow_session_readonly_reason
 
 
 def test_run_login_gate_always_shows_dialog_even_when_remembered(qapp, tmp_path, monkeypatch):
@@ -735,7 +883,7 @@ def test_login_gate_online_clears_session_readonly(qapp, monkeypatch):
     import costflow.views.shell.login_window as login_window_mod
     from costflow.services.session import SessionContext
 
-    class _Cloud:
+    class _Cloud(_RuntimeReadyCloudMixin):
         is_configured = True
 
         def current_user_requires_password_change(self):
@@ -753,8 +901,12 @@ def test_login_gate_online_clears_session_readonly(qapp, monkeypatch):
         _costflow_db = None
         _costflow_session_readonly_reason = "readonly"
 
+        def _v2_configure_cloud_runtime(self, runtime, **kwargs):
+            _capture_runtime_binding(self, runtime, **kwargs)
+
     class _LoginWindow:
         offline_login = False
+        session_result = _authoritative_login_result()
 
         def __init__(self, client, parent=None):
             self.client = client
@@ -770,6 +922,88 @@ def test_login_gate_online_clears_session_readonly(qapp, monkeypatch):
     assert window.session.user_id == "u1"
     assert window.session.is_offline is False
     assert window._costflow_session_readonly_reason is None
+    assert window.runtime_binding[1] == {
+        "account_id": "u1",
+        "org_id": "org1",
+        "project_id": "__org__",
+        "authorized_project_ids": ("p1", "p2"),
+    }
+
+
+def test_login_gate_fails_closed_when_cloud_authority_controller_is_missing(
+    qapp, monkeypatch
+):
+    from PyQt6.QtWidgets import QDialog
+
+    import costflow.views.cloud_login_dialog as gate_mod
+    import costflow.views.shell.login_window as login_window_mod
+    from costflow.services.session import SessionContext
+
+    class _Cloud(_RuntimeReadyCloudMixin):
+        is_configured = True
+
+        def __init__(self):
+            self.clear_count = 0
+
+        def current_user_requires_password_change(self):
+            return False
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_username(self):
+            return "justin"
+
+        def clear_live_session(self):
+            self.clear_count += 1
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+        _costflow_db = None
+        session = SessionContext()
+        _costflow_session_readonly_reason = None
+
+    class _LoginWindow:
+        offline_login = False
+        session_result = _authoritative_login_result()
+
+        def __init__(self, client, parent=None):
+            self.client = client
+            self.parent = parent
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
+
+    window = _Window()
+    assert gate_mod.run_login_gate(window) is False
+    assert window._costflow_cloud.clear_count == 1
+    assert window.session.is_local
+    assert window._costflow_session_readonly_reason
+
+
+def test_cloud_authority_composition_rejects_empty_server_project_scope():
+    import pytest
+
+    from costflow.views.cloud_login_dialog import _configure_cloud_authority
+
+    class _Window:
+        _costflow_db = None
+
+        def _v2_configure_cloud_runtime(self, *_args, **_kwargs):
+            raise AssertionError("empty project authority must fail before composition")
+
+    with pytest.raises(RuntimeError, match="project scope is empty"):
+        _configure_cloud_authority(
+            _Window(),
+            object(),
+            {
+                "user_id": "u1",
+                "org_id": "org1",
+                "project_ids": [],
+            },
+        )
 
 
 def test_run_login_gate_returns_false_when_dialog_cancelled(qapp, tmp_path, monkeypatch):
@@ -800,7 +1034,7 @@ def test_run_login_gate_requires_password_change_before_session_apply(qapp, monk
 
     applied = []
 
-    class _Cloud:
+    class _Cloud(_RuntimeReadyCloudMixin):
         is_configured = True
 
         def current_user_requires_password_change(self):
@@ -817,9 +1051,14 @@ def test_run_login_gate_requires_password_change_before_session_apply(qapp, monk
 
     class _Window:
         _costflow_cloud = _Cloud()
+        _costflow_db = None
+
+        def _v2_configure_cloud_runtime(self, runtime, **kwargs):
+            _capture_runtime_binding(self, runtime, **kwargs)
 
     class _LoginWindow:
         offline_login = False
+        session_result = _authoritative_login_result()
 
         def __init__(self, client, parent=None):
             self.client = client
@@ -841,11 +1080,13 @@ def test_run_login_gate_requires_password_change_before_session_apply(qapp, monk
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+        lambda window, user_id, username, *, role, offline: applied.append(
+            (user_id, username, role, offline)
+        ),
     )
 
     assert gate_mod.run_login_gate(_Window()) is True
-    assert applied == [("u1", "justin", False)]
+    assert applied == [("u1", "justin", "editor", False)]
 
 
 def test_run_login_gate_requires_admin_mfa_enrollment_before_session_apply(qapp, monkeypatch):
@@ -858,7 +1099,7 @@ def test_run_login_gate_requires_admin_mfa_enrollment_before_session_apply(qapp,
 
     applied = []
 
-    class _Cloud:
+    class _Cloud(_RuntimeReadyCloudMixin):
         is_configured = True
 
         def current_user_requires_password_change(self):
@@ -875,9 +1116,18 @@ def test_run_login_gate_requires_admin_mfa_enrollment_before_session_apply(qapp,
 
     class _Window:
         _costflow_cloud = _Cloud()
+        _costflow_db = None
+
+        def _v2_configure_cloud_runtime(self, runtime, **kwargs):
+            _capture_runtime_binding(self, runtime, **kwargs)
 
     class _LoginWindow:
         offline_login = False
+        session_result = _authoritative_login_result(
+            user_id="admin-1",
+            role="admin",
+            needs_admin_mfa=True,
+        )
 
         def __init__(self, client, parent=None):
             self.client = client
@@ -899,11 +1149,13 @@ def test_run_login_gate_requires_admin_mfa_enrollment_before_session_apply(qapp,
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+        lambda window, user_id, username, *, role, offline: applied.append(
+            (user_id, username, role, offline)
+        ),
     )
 
     assert gate_mod.run_login_gate(_Window()) is True
-    assert applied == [("admin-1", "admin", False)]
+    assert applied == [("admin-1", "admin", "admin", False)]
 
 
 def test_run_login_gate_returns_false_when_admin_mfa_cancelled(qapp, monkeypatch):
@@ -939,6 +1191,11 @@ def test_run_login_gate_returns_false_when_admin_mfa_cancelled(qapp, monkeypatch
 
     class _LoginWindow:
         offline_login = False
+        session_result = _authoritative_login_result(
+            user_id="admin-1",
+            role="admin",
+            needs_admin_mfa=True,
+        )
 
         def __init__(self, client, parent=None):
             self.client = client
@@ -961,7 +1218,9 @@ def test_run_login_gate_returns_false_when_admin_mfa_cancelled(qapp, monkeypatch
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+        lambda window, user_id, username, *, role, offline: applied.append(
+            (user_id, username, role, offline)
+        ),
     )
 
     assert gate_mod.run_login_gate(_Window()) is False
@@ -999,6 +1258,7 @@ def test_run_login_gate_returns_false_when_forced_password_change_cancelled(qapp
 
     class _LoginWindow:
         offline_login = False
+        session_result = _authoritative_login_result()
 
         def __init__(self, client, parent=None):
             self.client = client
@@ -1021,7 +1281,9 @@ def test_run_login_gate_returns_false_when_forced_password_change_cancelled(qapp
     monkeypatch.setattr(
         gate_mod,
         "_apply_session",
-        lambda window, user_id, username, offline: applied.append((user_id, username, offline)),
+        lambda window, user_id, username, *, role, offline: applied.append(
+            (user_id, username, role, offline)
+        ),
     )
 
     assert gate_mod.run_login_gate(_Window()) is False
@@ -1031,7 +1293,7 @@ def test_run_login_gate_returns_false_when_forced_password_change_cancelled(qapp
 
 def test_ensure_default_config_embeds_server_without_ui(tmp_path, monkeypatch):
     """Embedded URL + anon key auto-configure the client (so the UI shows no server
-    fields); an empty embedded anon key keeps the app offline (gate auto-passes)."""
+    fields); an empty embedded anon key leaves the cloud gate unconfigured."""
     from costflow.db import open_db
     from costflow.services import cloud as cloud_mod
 

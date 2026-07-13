@@ -4,6 +4,16 @@ import threading
 import time
 
 
+def _server_ready():
+    return {
+        "active": True,
+        "session_id": "s1",
+        "user_id": "u1",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
+    }
+
+
 def _wait(qapp, predicate, timeout_ms=1500):
     deadline = time.monotonic() + timeout_ms / 1000
     while time.monotonic() < deadline:
@@ -20,6 +30,7 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
 
     ui_thread = threading.get_ident()
     calls = []
+    mfa_calls = []
 
     class _Client:
         is_configured = True
@@ -33,7 +44,23 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
         def login_and_establish_session(self, username, password, **options):
             calls.append((threading.get_ident(), username, password, options))
             time.sleep(0.05)
-            return {"active": True, "session_id": "s1"}
+            return _server_ready()
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_role(self):
+            return "editor"
+
+        def current_org_id(self):
+            return "org1"
+
+        def current_project_ids(self):
+            return ("p1", "p2")
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            mfa_calls.append(threading.get_ident())
+            return False
 
     form = LoginForm(_Client())
     submitted = []
@@ -47,6 +74,16 @@ def test_login_form_authenticates_and_establishes_active_session_off_ui_thread(q
         assert submitted == []
         assert _wait(qapp, lambda: bool(submitted))
         assert calls[0][0] != ui_thread
+        assert mfa_calls == [calls[0][0]]
+        assert form.session_result == {
+            "active": True,
+            "session_id": "s1",
+            "user_id": "u1",
+            "role": "editor",
+            "org_id": "org1",
+            "project_ids": ["p1", "p2"],
+            "needs_admin_mfa_enrollment": False,
+        }
         assert form.btn_login.isEnabled() is True
     finally:
         form.close()
@@ -112,6 +149,173 @@ def test_legacy_login_dialog_without_cloud_client_fails_closed(qapp, monkeypatch
         dialog.close()
 
 
+def test_login_form_rejects_active_heartbeat_without_authoritative_identity(qapp):
+    from costflow.views.cloud_login_dialog import LoginForm
+
+    class _Client:
+        is_configured = True
+
+        def remembered_user(self):
+            return None
+
+        def remembered_password(self):
+            return None
+
+        def login_and_establish_session(self, username, password, **options):
+            return _server_ready()
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_role(self):
+            return ""
+
+        def current_org_id(self):
+            return "org1"
+
+        def current_project_ids(self):
+            return ("p1", "p2")
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            raise AssertionError("MFA lookup must not run without an authoritative role")
+
+    form = LoginForm(_Client())
+    submitted = []
+    form.submitted.connect(lambda: submitted.append(True))
+    try:
+        form.edt_username.setText("justin")
+        form.edt_password.setText("Secret1!")
+        form._on_login()
+
+        assert _wait(qapp, lambda: form.btn_login.isEnabled())
+        assert submitted == []
+        assert "identity" in form.lbl_error.text().lower()
+    finally:
+        form.close()
+
+
+def test_login_form_ignores_repeat_submit_while_worker_is_in_flight(qapp):
+    from PyQt6.QtCore import QThread
+
+    from costflow.views.cloud_login_dialog import LoginForm
+
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    class _Client:
+        is_configured = True
+
+        def remembered_user(self):
+            return None
+
+        def remembered_password(self):
+            return None
+
+        def login_and_establish_session(self, username, password, **options):
+            calls.append((username, password, options))
+            started.set()
+            release.wait(1)
+            return _server_ready()
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_role(self):
+            return "editor"
+
+        def current_org_id(self):
+            return "org1"
+
+        def current_project_ids(self):
+            return ("p1", "p2")
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            return False
+
+    form = LoginForm(_Client())
+    submitted = []
+    form.submitted.connect(lambda: submitted.append(True))
+    try:
+        form.edt_username.setText("justin")
+        form.edt_password.setText("Secret1!")
+        form._on_login()
+        form._on_login()
+
+        assert _wait(qapp, started.is_set)
+        workers = form.findChildren(QThread)
+        release.set()
+        assert _wait(
+            qapp,
+            lambda: submitted == [True]
+            and all(not worker.isRunning() for worker in workers),
+        )
+        assert len(calls) == 1
+        assert submitted == [True]
+    finally:
+        release.set()
+        form.close()
+
+
+def test_closing_login_form_cancels_worker_callbacks_without_stale_submit(qapp):
+    from costflow.views.cloud_login_dialog import LoginForm
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class _Client:
+        is_configured = True
+
+        def remembered_user(self):
+            return None
+
+        def remembered_password(self):
+            return None
+
+        def login_and_establish_session(self, username, password, **options):
+            started.set()
+            release.wait(1)
+            return _server_ready()
+
+        def current_user_id(self):
+            return "u1"
+
+        def current_role(self):
+            return "editor"
+
+        def current_org_id(self):
+            return "org1"
+
+        def current_project_ids(self):
+            return ("p1", "p2")
+
+        def current_user_needs_admin_mfa_enrollment(self):
+            return False
+
+    form = LoginForm(_Client())
+    submitted = []
+    form.submitted.connect(lambda: submitted.append(True))
+    form.edt_username.setText("justin")
+    form.edt_password.setText("Secret1!")
+    form._on_login()
+    assert _wait(qapp, started.is_set)
+    worker = form._login_worker
+
+    close_started = time.perf_counter()
+    form.close()
+    assert time.perf_counter() - close_started < 0.15
+    release.set()
+
+    def _worker_stopped():
+        try:
+            return worker is None or not worker.isRunning()
+        except RuntimeError:
+            return True
+
+    assert _wait(qapp, _worker_stopped)
+    assert submitted == []
+
+
 def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat(tmp_path):
     from costflow.db import open_db
     from costflow.services.cloud import CloudClient
@@ -125,12 +329,14 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
     }
     observed = []
 
     def heartbeat():
         observed.append(client.is_session_ready)
-        return {"ok": True, "active": True, "session_id": "s1"}
+        return _server_ready()
 
     client.session_heartbeat = heartbeat
     try:
@@ -138,6 +344,82 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
         assert observed == [False]
         assert result["active"] is True
         assert client.is_session_ready is True
+        assert client.current_org_id() == "org1"
+        assert client.current_project_ids() == ("p1", "p2")
+    finally:
+        db.close()
+
+
+def test_cloud_client_rejects_login_and_heartbeat_scope_mismatch(tmp_path):
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    client._business_api_auth_login = lambda _u, _p: {
+        "access_token": "token-1",
+        "refresh_token": "refresh-1",
+        "user_id": "u1",
+        "email": "justin@costflow.local",
+        "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1"],
+    }
+    client.session_heartbeat = lambda: {
+        "active": True,
+        "session_id": "s1",
+        "user_id": "u1",
+        "org_id": "org2",
+        "project_ids": ["p1"],
+        "diagnostics_id": "diag-scope-1",
+    }
+    try:
+        with pytest.raises(CloudSessionReadyError) as exc_info:
+            client.login_and_establish_session("justin", "Secret1!")
+        assert exc_info.value.code == "session_scope_mismatch"
+        assert exc_info.value.diagnostics_id == "diag-scope-1"
+        assert client.is_session_ready is False
+        assert client.is_logged_in is False
+    finally:
+        db.close()
+
+
+def test_cloud_client_rejects_login_and_heartbeat_user_mismatch(tmp_path):
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    client._business_api_auth_login = lambda _u, _p: {
+        "access_token": "token-1",
+        "refresh_token": "refresh-1",
+        "user_id": "u1",
+        "email": "justin@costflow.local",
+        "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1"],
+    }
+    client.session_heartbeat = lambda: {
+        "active": True,
+        "session_id": "s1",
+        "user_id": "u2",
+        "org_id": "org1",
+        "project_ids": ["p1"],
+        "diagnostics_id": "diag-user-1",
+    }
+    try:
+        with pytest.raises(CloudSessionReadyError) as exc_info:
+            client.login_and_establish_session("justin", "Secret1!")
+        assert exc_info.value.code == "session_scope_mismatch"
+        assert exc_info.value.diagnostics_id == "diag-user-1"
+        assert client.is_session_ready is False
+        assert client.is_logged_in is False
     finally:
         db.close()
 
@@ -157,6 +439,8 @@ def test_cloud_client_rejects_heartbeat_without_explicit_active_and_clears_live_
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
     }
     client.session_heartbeat = lambda: {"ok": True}
     try:

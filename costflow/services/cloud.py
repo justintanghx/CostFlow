@@ -78,13 +78,16 @@ COMMON_WEAK_PASSWORDS = {
 }
 
 
+class SecretProtectionError(RuntimeError):
+    """The requested credential could not be protected with Windows DPAPI."""
+
+
 def _protect_secret(text: str) -> str:
     """Encrypt the login password for at-rest storage (记住密码).
 
     Windows: DPAPI (CryptProtectData) ties the ciphertext to the current OS user
     account — it is useless on another machine/account, and the plaintext never
-    hits disk. Off-Windows (dev/test) falls back to reversible base64 obfuscation.
-    The result is prefixed (``d:`` DPAPI / ``p:`` plain) so decrypt knows the scheme.
+    hits disk. There is deliberately no reversible fallback.
     """
     if not text:
         return ""
@@ -108,8 +111,8 @@ def _protect_secret(text: str) -> str:
         enc = ctypes.string_at(blob_out.pbData, int(blob_out.cbData))
         ctypes.windll.kernel32.LocalFree(blob_out.pbData)
         return "d:" + base64.b64encode(enc).decode("ascii")
-    except Exception:
-        return "p:" + base64.b64encode(text.encode("utf-8")).decode("ascii")
+    except Exception as exc:
+        raise SecretProtectionError("secure credential storage is unavailable") from exc
 
 
 def _unprotect_secret(blob: str) -> str:
@@ -121,8 +124,6 @@ def _unprotect_secret(blob: str) -> str:
     scheme, _, payload = blob.partition(":")
     try:
         raw = base64.b64decode(payload)
-        if scheme == "p":
-            return raw.decode("utf-8")
         if scheme != "d":
             return ""
         import ctypes
@@ -254,8 +255,9 @@ class CloudClient:
     dependency lazy (the app must remain runnable without it).
     """
 
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, *, admin_api_url: str | None = None):
         self.db = db
+        self._admin_api_url_override = str(admin_api_url or "").strip().rstrip("/")
         self._client = None
         self._user_id: Optional[str] = None
         self._user_email: Optional[str] = None
@@ -263,6 +265,8 @@ class CloudClient:
         self._user_force_password_change = False
         self._user_metadata: dict[str, Any] = {}
         self._user_role: Optional[str] = None  # 从登录 JWT app_metadata.role 取(Phase 5 角色传播)
+        self._org_id = ""
+        self._project_ids: tuple[str, ...] = ()
         self._business_access_token = ""
         self._business_refresh_token = ""
         self._session_ready = False
@@ -379,8 +383,25 @@ class CloudClient:
     ) -> bool:
         access_token = str(payload.get("access_token") or "").strip()
         user_id = str(payload.get("user_id") or "").strip()
-        if not access_token or not user_id:
+        role = str(payload.get("role") or "").strip()
+        org_id = str(payload.get("org_id") or "").strip()
+        raw_project_ids = payload.get("project_ids")
+        if (
+            not access_token
+            or not user_id
+            or user_id == "local"
+            or not role
+            or not org_id
+            or not isinstance(raw_project_ids, list)
+        ):
             return False
+        project_ids = tuple(
+            dict.fromkeys(
+                str(project_id or "").strip()
+                for project_id in raw_project_ids
+                if str(project_id or "").strip()
+            )
+        )
         self._business_access_token = access_token
         self._business_refresh_token = str(payload.get("refresh_token") or "")
         self._session_ready = False
@@ -396,7 +417,9 @@ class CloudClient:
         self._user_email = str(
             payload.get("email") or username_to_email(username) or username or ""
         )
-        self._user_role = str(payload.get("role") or "editor")
+        self._user_role = role
+        self._org_id = org_id
+        self._project_ids = project_ids
         self._user_metadata = {
             "force_password_change": bool(payload.get("force_password_change")),
             "password_policy_version": str(payload.get("password_policy_version") or ""),
@@ -420,6 +443,7 @@ class CloudClient:
     ) -> None:
         """Commit remembered identity only after the online login contract succeeds."""
         user_id = str(self._user_id or "")
+        protected_password = _protect_secret(password) if remember_password else ""
         self._save_setting(CONFIG_KEYS["user_id"], user_id)
         self._save_setting(CONFIG_KEYS["user_email"], self._user_email or "")
         self._save_setting(
@@ -430,7 +454,7 @@ class CloudClient:
         self._save_setting(CONFIG_KEYS["username"], self._username or "")
         self._save_setting(CONFIG_KEYS["remember"], "1" if (remember or remember_password) else "0")
         if remember_password:
-            self._save_setting(CONFIG_KEYS["password_enc"], _protect_secret(password))
+            self._save_setting(CONFIG_KEYS["password_enc"], protected_password)
             self._save_setting(CONFIG_KEYS["remember_pw"], "1")
         else:
             self._save_setting(CONFIG_KEYS["password_enc"], "")
@@ -441,6 +465,29 @@ class CloudClient:
 
         client = build_business_api_client(self.db, lambda: "")
         return client.auth_login(username, password)
+
+    def _validate_session_scope(self, heartbeat: dict[str, Any]) -> None:
+        heartbeat_user_id = str(heartbeat.get("user_id") or "").strip()
+        heartbeat_org_id = str(heartbeat.get("org_id") or "").strip()
+        heartbeat_project_ids = heartbeat.get("project_ids")
+        if (
+            not heartbeat_user_id
+            or heartbeat_user_id != self.current_user_id()
+            or not heartbeat_org_id
+            or heartbeat_org_id != self.current_org_id()
+            or not isinstance(heartbeat_project_ids, list)
+            or {
+                str(project_id or "").strip()
+                for project_id in heartbeat_project_ids
+                if str(project_id or "").strip()
+            }
+            != set(self.current_project_ids())
+        ):
+            raise CloudSessionReadyError(
+                "server session scope did not match the authenticated identity",
+                code="session_scope_mismatch",
+                diagnostics_id=str(heartbeat.get("diagnostics_id") or ""),
+            )
 
     def login(self, email: str, password: str) -> bool:
         """Compatibility wrapper that still enforces the active-session barrier."""
@@ -521,12 +568,24 @@ class CloudClient:
                 code="session_not_active",
                 diagnostics_id=diagnostics_id,
             )
+        try:
+            self._validate_session_scope(heartbeat)
+        except CloudSessionReadyError:
+            self.clear_live_session()
+            raise
         self._session_ready = True
-        self._persist_business_auth_settings(
-            remember=remember,
-            remember_password=remember_password,
-            password=password,
-        )
+        try:
+            self._persist_business_auth_settings(
+                remember=remember,
+                remember_password=remember_password,
+                password=password,
+            )
+        except SecretProtectionError as exc:
+            self.clear_live_session()
+            raise CloudSessionReadyError(
+                "secure credential persistence failed",
+                code="credential_protection_failed",
+            ) from exc
         return dict(heartbeat)
 
     def ensure_active_session(self, *, force: bool = False) -> dict[str, Any]:
@@ -540,6 +599,8 @@ class CloudClient:
                 "active": True,
                 "session_id": self.session_id(),
                 "user_id": self.current_user_id(),
+                "org_id": self.current_org_id(),
+                "project_ids": list(self.current_project_ids()),
             }
         if not self._business_access_token or not self._user_id:
             raise CloudSessionReadyError(
@@ -558,6 +619,11 @@ class CloudClient:
                 code="session_not_active",
                 diagnostics_id=str(heartbeat.get("diagnostics_id") or ""),
             )
+        try:
+            self._validate_session_scope(heartbeat)
+        except CloudSessionReadyError:
+            self.clear_live_session()
+            raise
         self._session_ready = True
         return dict(heartbeat)
 
@@ -583,6 +649,8 @@ class CloudClient:
         self._user_email = None
         self._username = None
         self._user_role = None
+        self._org_id = ""
+        self._project_ids = ()
         self._user_force_password_change = False
         self._user_metadata = {}
         self._save_setting(CONFIG_KEYS["remember"], "0")
@@ -604,6 +672,8 @@ class CloudClient:
         self._user_email = None
         self._username = None
         self._user_role = None
+        self._org_id = ""
+        self._project_ids = ()
         self._user_force_password_change = False
         self._user_metadata = {}
 
@@ -625,7 +695,15 @@ class CloudClient:
         """
         if self._setting(CONFIG_KEYS["remember_pw"]) != "1":
             return None
-        pw = _unprotect_secret(self._setting(CONFIG_KEYS["password_enc"]) or "")
+        encrypted = self._setting(CONFIG_KEYS["password_enc"]) or ""
+        if not encrypted.startswith("d:"):
+            self._save_setting(CONFIG_KEYS["password_enc"], "")
+            self._save_setting(CONFIG_KEYS["remember_pw"], "0")
+            return None
+        pw = _unprotect_secret(encrypted)
+        if not pw:
+            self._save_setting(CONFIG_KEYS["password_enc"], "")
+            self._save_setting(CONFIG_KEYS["remember_pw"], "0")
         return pw or None
 
     def current_username(self) -> str:
@@ -640,6 +718,14 @@ class CloudClient:
         """Role from the login JWT (``app_metadata.role``), e.g. ``super_admin`` / ``special_editor``
         / ``guest``. Empty when logged out / offline / no role assigned (Phase 5 角色传播)。"""
         return str(self._user_role or "")
+
+    def current_org_id(self) -> str:
+        """Server-authoritative organization id for the active login."""
+        return str(self._org_id or "")
+
+    def current_project_ids(self) -> tuple[str, ...]:
+        """Authorized project ids returned by the active server login."""
+        return tuple(self._project_ids or ())
 
     def current_user_requires_password_change(self) -> bool:
         return bool(self._user_force_password_change)
@@ -820,7 +906,7 @@ class CloudClient:
     # ---- admin user management (Phase 2, via server-side admin helper) ----
     def admin_api_url(self) -> str:
         """Base URL of the server-side admin helper (admin_service/)."""
-        return (self._setting(CONFIG_KEYS["admin_api"]) or DEFAULT_ADMIN_API_URL).rstrip("/")
+        return self._admin_api_url_override or DEFAULT_ADMIN_API_URL.rstrip("/")
 
     def _access_token(self) -> str:
         """Current login access token (the caller's own JWT), or "" if offline.

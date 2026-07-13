@@ -69,6 +69,18 @@ class LoginWindow(QDialog):
     def offline_login(self) -> bool:
         return self.form.offline_login
 
+    @property
+    def session_result(self) -> dict[str, object] | None:
+        return self.form.session_result
+
+    def reject(self) -> None:
+        self.form.cancel_login()
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        self.form.cancel_login()
+        super().closeEvent(event)
+
     def _resize_to_screen(self) -> None:
         """开成与软件界面相称的大尺寸，并居中（不超过当前屏幕可用区）。"""
         try:
