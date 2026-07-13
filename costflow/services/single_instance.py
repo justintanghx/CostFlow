@@ -44,6 +44,7 @@ import tempfile
 from pathlib import Path
 
 _ERROR_ALREADY_EXISTS = 183
+_VELOPACK_APP_USER_MODEL_ID = "velopack.CostFlow"
 
 
 def _user() -> str:
@@ -221,6 +222,106 @@ def show_existing_instance_message() -> None:
         pass
 
 
+def set_process_app_user_model_id() -> bool:
+    """Bind frozen windows to the declared Velopack taskbar identity."""
+
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        setter = ctypes.WinDLL("shell32", use_last_error=True).SetCurrentProcessExplicitAppUserModelID
+        setter.argtypes = [ctypes.c_wchar_p]
+        setter.restype = ctypes.c_long
+        return int(setter(_VELOPACK_APP_USER_MODEL_ID)) >= 0
+    except Exception:  # noqa: BLE001 - taskbar identity must not block startup
+        return False
+
+
+def _configure_activation_api(user32, kernel32, callback_type) -> None:
+    """Declare pointer-sized Win32 signatures used by foreground activation."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowThreadProcessId.argtypes = [
+        wintypes.HWND,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.SetActiveWindow.argtypes = [wintypes.HWND]
+    user32.SetActiveWindow.restype = wintypes.HWND
+    user32.SetFocus.argtypes = [wintypes.HWND]
+    user32.SetFocus.restype = wintypes.HWND
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+
+def _same_hwnd(first, second) -> bool:
+    """Compare HWND values without narrowing 64-bit handles."""
+
+    return int(first or 0) == int(second or 0)
+
+
+def _is_eligible_window(user32, hwnd, expected_pid: int) -> bool:
+    """Accept only an ownerless, visible, titled top-level window for the holder."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    if not user32.IsWindowVisible(hwnd) or user32.GetWindowTextLengthW(hwnd) <= 0:
+        return False
+    window_pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
+    return window_pid.value == int(expected_pid) and not user32.GetWindow(hwnd, 4)
+
+
+def _activate_window_handle(user32, kernel32, hwnd) -> bool:
+    """Restore one eligible HWND and return true only after foreground verification."""
+
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)
+
+    foreground = user32.GetForegroundWindow()
+    current_thread = kernel32.GetCurrentThreadId()
+    foreground_thread = user32.GetWindowThreadProcessId(foreground, None)
+    target_thread = user32.GetWindowThreadProcessId(hwnd, None)
+    attached: list[int] = []
+    for thread_id in {foreground_thread, target_thread}:
+        if thread_id and thread_id != current_thread:
+            if user32.AttachThreadInput(current_thread, thread_id, True):
+                attached.append(thread_id)
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetActiveWindow(hwnd)
+        user32.SetForegroundWindow(hwnd)
+        user32.SetFocus(hwnd)
+        return _same_hwnd(user32.GetForegroundWindow(), hwnd)
+    finally:
+        for thread_id in reversed(attached):
+            user32.AttachThreadInput(current_thread, thread_id, False)
+
+
 def activate_existing_window(pid: int | None) -> bool:
     """Bring the already-running instance's main window to the foreground.
 
@@ -237,25 +338,22 @@ def activate_existing_window(pid: int | None) -> bool:
         import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        _configure_activation_api(user32, kernel32, callback_type)
         SW_RESTORE = 9
-        GW_OWNER = 4
 
         hwnds: list[int] = []
 
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        @callback_type
         def _enum(hwnd, _lparam):
             if not user32.IsWindowVisible(hwnd):
                 return True
             wpid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
             # 只认目标进程、且有标题的顶层窗口(过滤掉无标题的辅助/隐藏窗口)。
-            if (
-                wpid.value == int(pid)
-                and user32.GetWindowTextLengthW(hwnd) > 0
-                and not user32.GetWindow(hwnd, GW_OWNER)
-            ):
+            if _is_eligible_window(user32, hwnd, int(pid)):
                 hwnds.append(hwnd)
             return True
 
@@ -264,6 +362,8 @@ def activate_existing_window(pid: int | None) -> bool:
             return False
 
         for hwnd in hwnds:
+            if _activate_window_handle(user32, kernel32, hwnd):
+                return True
             if user32.IsIconic(hwnd):  # 最小化 → 还原
                 user32.ShowWindow(hwnd, SW_RESTORE)
             # 绕过 Windows 的"前台锁": 把当前前台线程的输入临时附加到本线程, 再 SetForegroundWindow,

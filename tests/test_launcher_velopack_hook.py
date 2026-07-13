@@ -35,10 +35,16 @@ def test_velopack_lifecycle_hook_exits_before_app_bootstrap(tmp_path):
 @pytest.mark.parametrize(
     ("activation_result", "expected_events"),
     [
-        (True, ["install_requirements", "preacquire", "activate"]),
+        (True, ["install_requirements", "aumid", "preacquire", "activate"]),
         (
             False,
-            ["install_requirements", "preacquire", "activate", "fallback_message"],
+            [
+                "install_requirements",
+                "aumid",
+                "preacquire",
+                "activate",
+                "fallback_message",
+            ],
         ),
     ],
 )
@@ -51,6 +57,7 @@ def test_contended_launcher_activates_before_heavy_main_window_import(
     bootstrap = types.ModuleType("costflow.app.bootstrap")
     bootstrap.install_requirements = lambda: events.append("install_requirements")
     singleton = types.ModuleType("costflow.services.single_instance")
+    singleton.set_process_app_user_model_id = lambda: events.append("aumid") or True
     singleton.preacquire_single_instance = lambda _app_id: (
         events.append("preacquire") or (False, 4321)
     )

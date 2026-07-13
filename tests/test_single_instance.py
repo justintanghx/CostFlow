@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import ctypes
 import sys
 from pathlib import Path
 
@@ -94,3 +95,89 @@ def test_launcher_preacquires_before_importing_heavy_main_window() -> None:
     )
 
     assert guarded_call.lineno < main_window_import_line
+
+
+class _EligibleWindowUser32:
+    def IsWindowVisible(self, _hwnd) -> bool:
+        return True
+
+    def GetWindowThreadProcessId(self, _hwnd, pid_ref) -> int:
+        pid_ref._obj.value = 777
+        return 11
+
+    def GetWindowTextLengthW(self, _hwnd) -> int:
+        return 10
+
+    def GetWindow(self, _hwnd, _command) -> int:
+        return 0
+
+
+class _ActivationUser32:
+    def __init__(self, target: int, foreground: int) -> None:
+        self.target = target
+        self.foreground = foreground
+        self.attached: list[tuple[int, int, bool]] = []
+
+    def IsIconic(self, _hwnd) -> bool:
+        return False
+
+    def GetForegroundWindow(self) -> int:
+        return self.foreground
+
+    def GetWindowThreadProcessId(self, hwnd, _pid_ref) -> int:
+        return 31 if hwnd == self.target else 41
+
+    def AttachThreadInput(self, first, second, attach) -> bool:
+        self.attached.append((first, second, bool(attach)))
+        return True
+
+    def BringWindowToTop(self, _hwnd) -> bool:
+        return True
+
+    def SetForegroundWindow(self, hwnd) -> bool:
+        self.foreground = hwnd
+        return True
+
+    def SetActiveWindow(self, _hwnd) -> bool:
+        return True
+
+    def SetFocus(self, _hwnd) -> bool:
+        return True
+
+
+class _ActivationKernel32:
+    def GetCurrentThreadId(self) -> int:
+        return 51
+
+
+def test_ownerless_visible_qt_window_is_eligible_and_activation_verifies_foreground() -> None:
+    hwnd = 0x1_0000_0042
+    user32 = _EligibleWindowUser32()
+
+    assert single_instance._is_eligible_window(user32, hwnd, 777)
+
+    activation_user32 = _ActivationUser32(target=hwnd, foreground=0x1234)
+    assert single_instance._activate_window_handle(
+        activation_user32, _ActivationKernel32(), hwnd
+    )
+    assert activation_user32.GetForegroundWindow() == hwnd
+    assert (51, 31, True) in activation_user32.attached
+    assert (51, 41, True) in activation_user32.attached
+
+
+def test_explicit_app_user_model_id_uses_declared_velopack_identity(monkeypatch) -> None:
+    calls: list[str] = []
+
+    class _Setter:
+        def __call__(self, app_id: str) -> int:
+            calls.append(app_id)
+            return 0
+
+    class _Shell32:
+        SetCurrentProcessExplicitAppUserModelID = _Setter()
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: _Shell32())
+
+    assert single_instance.set_process_app_user_model_id()
+    assert calls == ["velopack.CostFlow"]

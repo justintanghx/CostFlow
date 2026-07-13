@@ -62,9 +62,11 @@ def _run_single_instance_preflight() -> None:
         from costflow.services.single_instance import (
             activate_existing_window,
             preacquire_single_instance,
+            set_process_app_user_model_id,
             show_existing_instance_message,
         )
 
+        set_process_app_user_model_id()
         acquired, holder_pid = preacquire_single_instance("CostFlow")
     except Exception:  # noqa: BLE001 - a guard failure must not block startup
         _append_early_update_log("single_instance_preflight unavailable")
