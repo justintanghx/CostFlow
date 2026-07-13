@@ -271,7 +271,9 @@ def _discover_remote_server_paths(values: dict[str, str]) -> None:
 
 
 def _discover_remote_supabase(values: dict[str, str]) -> None:
-    _maybe_set(values, "PHASE9_SUPABASE_URL", DEFAULT_PUBLIC_SUPABASE_URL)
+    # 2.2.2 has one production ingress.  Replace any persisted 2.2.1 IP/Kong
+    # endpoint instead of preserving it as an accidental release fallback.
+    values["PHASE9_SUPABASE_URL"] = DEFAULT_PUBLIC_SUPABASE_URL
     _discover_remote_server_paths(values)
     server_dir = (values.get("PHASE9_SERVER_SUPABASE_DIR") or "").strip().rstrip("/")
     if not server_dir:

@@ -88,6 +88,7 @@ def test_remote_discovery_uses_filed_public_domain_not_ssh_ip(monkeypatch) -> No
     values = {
         "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
         "PHASE9_SSH_HOST": "124.223.205.189",
+        "PHASE9_SUPABASE_URL": "https://124.223.205.189:8443",
     }
     outputs = {
         "cat /srv/supabase/docker/.env": (
