@@ -4,7 +4,8 @@ The application itself lives in the :mod:`costflow` package. This file stays
 intentionally small so the familiar ``python CostFlow.py`` keeps working:
 
 1. bootstrap optional runtime dependencies (pip + Playwright kernel on first run);
-2. hand off to :mod:`costflow.app.main_window`.
+2. acquire the lightweight single-instance guard;
+3. hand off to :mod:`costflow.app.main_window`.
 
 ``MainWindow`` is re-exported for backward compatibility (tests and any external
 scripts that referenced ``CostFlow.MainWindow``).
@@ -50,6 +51,40 @@ if __name__ == "__main__" and _is_velopack_lifecycle_hook(sys.argv[1:]):
 from costflow.app.bootstrap import install_requirements  # noqa: E402
 
 install_requirements()
+
+
+def _run_single_instance_preflight() -> None:
+    """Activate an existing window before importing the heavy desktop module."""
+
+    if "--self-test" in sys.argv or sys.platform != "win32":
+        return
+    try:
+        from costflow.services.single_instance import (
+            activate_existing_window,
+            preacquire_single_instance,
+            show_existing_instance_message,
+        )
+
+        acquired, holder_pid = preacquire_single_instance("CostFlow")
+    except Exception:  # noqa: BLE001 - a guard failure must not block startup
+        _append_early_update_log("single_instance_preflight unavailable")
+        return
+    if acquired:
+        return
+    try:
+        import pyi_splash
+
+        pyi_splash.close()
+    except Exception:
+        pass
+    activated = activate_existing_window(holder_pid)
+    if not activated:
+        show_existing_instance_message()
+    raise SystemExit(0)
+
+
+if __name__ == "__main__":
+    _run_single_instance_preflight()
 
 # Imported after bootstrap so a fresh machine installs deps before the heavy
 # GUI/automation modules load.

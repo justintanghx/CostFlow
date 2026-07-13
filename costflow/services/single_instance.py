@@ -179,6 +179,48 @@ class SingleInstanceGuard:
                 pass
 
 
+_preacquired_guard: SingleInstanceGuard | None = None
+
+
+def preacquire_single_instance(app_id: str = "CostFlow") -> tuple[bool, int | None]:
+    """Acquire the guard before importing the heavy desktop module."""
+
+    global _preacquired_guard
+    guard = SingleInstanceGuard(instance_app_id(app_id))
+    if guard.try_acquire():
+        _preacquired_guard = guard
+        return True, None
+    return False, guard.holder_pid()
+
+
+def take_preacquired_guard() -> SingleInstanceGuard | None:
+    """Transfer launcher ownership of the acquired guard to QApplication."""
+
+    global _preacquired_guard
+    guard = _preacquired_guard
+    _preacquired_guard = None
+    return guard
+
+
+def show_existing_instance_message() -> None:
+    """Show a taskbar-independent Win32 fallback when activation is denied."""
+
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        flags = 0x00010000 | 0x00040000  # MB_SETFOREGROUND | MB_TOPMOST
+        ctypes.windll.user32.MessageBoxW(
+            None,
+            "CostFlow is already running. Please use the existing window.",
+            "CostFlow",
+            flags,
+        )
+    except Exception:  # noqa: BLE001 - last-resort notification only
+        pass
+
+
 def activate_existing_window(pid: int | None) -> bool:
     """Bring the already-running instance's main window to the foreground.
 

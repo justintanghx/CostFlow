@@ -6995,21 +6995,24 @@ def main():
             SingleInstanceGuard,
             activate_existing_window,
             instance_app_id,
+            take_preacquired_guard,
         )
 
-        _si_guard = SingleInstanceGuard(instance_app_id("CostFlow"))
-        if not _si_guard.try_acquire():
-            # 像微信/Chrome: 直接把已开着的窗口拉到前台(最小化则还原), 不弹框、不再多开。
-            # 万一定位不到老窗口(极端情况)再回退到提示框, 至少告诉用户它已在运行。
-            if not activate_existing_window(_si_guard.holder_pid()):
-                from PyQt6.QtWidgets import QMessageBox
+        _si_guard = take_preacquired_guard()
+        if _si_guard is None:
+            _si_guard = SingleInstanceGuard(instance_app_id("CostFlow"))
+            if not _si_guard.try_acquire():
+                # 像微信/Chrome: 直接把已开着的窗口拉到前台(最小化则还原), 不弹框、不再多开。
+                # 万一定位不到老窗口(极端情况)再回退到提示框, 至少告诉用户它已在运行。
+                if not activate_existing_window(_si_guard.holder_pid()):
+                    from PyQt6.QtWidgets import QMessageBox
 
-                QMessageBox.information(
-                    None,
-                    "CostFlow",
-                    "CostFlow 已经在运行。\n请使用任务栏里已打开的窗口，不要重复打开。",
-                )
-            return
+                    QMessageBox.information(
+                        None,
+                        "CostFlow",
+                        "CostFlow 已经在运行。\n请使用任务栏里已打开的窗口，不要重复打开。",
+                    )
+                return
         # 挂到 app 上, 锁随进程存活, 进程退出/对象析构时自动释放。
         app._costflow_single_instance = _si_guard
     except Exception as e:  # noqa: BLE001 - guard must never block legit startup
