@@ -7,12 +7,14 @@ compute jobs derived from the impact graph in the same transaction.
 
 from __future__ import annotations
 
+import base64
 import json
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from .compute_projection_jobs import run_compute_projection_jobs
+from .jobs import KNOWN_JOB_TYPES
 from .models import (
     ClientDiagnosticItem,
     ClientDiagnosticListResponse,
@@ -21,6 +23,7 @@ from .models import (
     ComputeJobListResponse,
     ComputeJobResponse,
     ComputeJobRunResponse,
+    ComputeJobStartRequest,
     ComputeJobSummary,
     ImpactRule,
     MutationCommitResponse,
@@ -46,6 +49,7 @@ from .repository import (
     StoredReportSnapshot,
     UnknownImpact,
     _entity_key,
+    _expected_revision_value,
     _guard_revisions,
     _job_project_ids,
     _job_source_scope,
@@ -103,6 +107,8 @@ def _authoritative_json_dump(value: object) -> str:
             return str(item)
         if isinstance(item, uuid.UUID):
             return str(item)
+        if isinstance(item, bytes):
+            return base64.b64encode(item).decode("ascii")
         raise TypeError(f"unsupported authoritative JSON value: {type(item).__name__}")
 
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=default)
@@ -114,6 +120,81 @@ def _normalize_authoritative_snapshot(value: object) -> dict[str, object]:
     if not isinstance(normalized, dict):
         raise TypeError("authoritative mutation snapshot must be a JSON object")
     return normalized
+
+
+def _authoritative_content_hash(value: object) -> str:
+    import hashlib
+
+    return hashlib.sha256(_authoritative_json_dump(value).encode("utf-8")).hexdigest()
+
+
+def _event_scope_key(body: MutationDryRunRequest) -> str:
+    payload = body.payload if isinstance(body.payload, dict) else {}
+    project_id = str(
+        payload.get("project_id")
+        or payload.get("project_uid")
+        or (body.entity_id if body.entity_type.startswith("project_") else "")
+        or ""
+    ).strip()
+    return project_id if project_id else "__org__"
+
+
+async def _append_change_event(
+    cur,
+    *,
+    body: MutationDryRunRequest,
+    user: UserContext,
+    audit_id: str,
+    operation_id: str,
+    diagnostics_id: str,
+    revision: int,
+    authoritative: dict[str, object],
+    content_hash: str,
+) -> int:
+    from psycopg.types.json import Jsonb
+
+    event_id = uuid.uuid4().hex
+    await cur.execute(
+        """
+        insert into business_change_events(
+            event_id,org_id,scope_key,audit_id,operation_id,diagnostics_id,
+            operation,entity_type,entity_id,field_key,revision_scope,revision,
+            actor_id,actor_display_name,authoritative_result,content_hash,is_deleted
+        ) values (%s,'local',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        returning event_sequence
+        """,
+        (
+            event_id,
+            _event_scope_key(body),
+            audit_id,
+            operation_id,
+            diagnostics_id,
+            body.operation,
+            body.entity_type,
+            str(body.entity_id or ""),
+            str(body.field_key or body.payload.get("field_key") or ""),
+            str(body.revision_scope or "row"),
+            int(revision),
+            user.user_id,
+            str(user.display_name or user.user_id),
+            Jsonb(authoritative),
+            content_hash,
+            body.operation in {"delete", "soft_delete", "hard_delete"},
+        ),
+    )
+    row = await cur.fetchone()
+    event_sequence = int(row["event_sequence"] if row else 0)
+    await cur.execute("select pg_notify('costflow_business_events', %s)", (str(event_sequence),))
+    return event_sequence
+
+
+async def _event_sequence_for_audit(cur, audit_id: str) -> int:
+    await cur.execute(
+        "select event_sequence from business_change_events where audit_id=%s",
+        (audit_id,),
+    )
+    row = await cur.fetchone()
+    return int(row["event_sequence"] if row else 0)
 
 
 class PostgresBusinessRepository:
@@ -145,7 +226,7 @@ class PostgresBusinessRepository:
                 400, "unregistered_typed_mutation", "mutation is not implemented for PostgreSQL"
             )
         guard_revisions = dict(_guard_revisions(body, primary_entity_key=entity_key))
-        expected_revisions = {entity_key: int(body.base_revision), **guard_revisions}
+        expected_revisions = {entity_key: _expected_revision_value(body), **guard_revisions}
         conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
         async with conn:
             async with conn.cursor() as cur:
@@ -179,10 +260,19 @@ class PostgresBusinessRepository:
                     current_revision = int(row["revision"]) if row else 0
                     expected_revision = expected_revisions[revision_key]
                     if expected_revision != current_revision:
+                        await cur.execute(
+                            """select current_value,modified_by,modified_at
+                            from business_revisions where entity_key=%s""",
+                            (revision_key,),
+                        )
+                        conflict_row = await cur.fetchone() or {}
                         raise RevisionConflict(
                             current_revision,
                             entity_key=revision_key,
                             expected_revision=expected_revision,
+                            current_value=conflict_row.get("current_value"),
+                            current_actor=str(conflict_row.get("modified_by") or ""),
+                            current_modified_at=str(conflict_row.get("modified_at") or ""),
                         )
                     current_revisions[revision_key] = current_revision
                 next_revision = current_revisions.get(entity_key, 0) + 1
@@ -198,7 +288,27 @@ class PostgresBusinessRepository:
                         (current_revisions[revision_key] + 1, revision_key),
                     )
                 authoritative = _normalize_authoritative_snapshot(
-                    await read_authoritative_mutation(cur, body)
+                    await read_authoritative_mutation(cur, body, user=user)
+                )
+                content_hash = _authoritative_content_hash(authoritative)
+                revision_scope = str(body.revision_scope or "row")
+                field_key = str(body.field_key or body.payload.get("field_key") or "").strip()
+                current_value = body.payload.get("new_value", authoritative)
+                await cur.execute(
+                    """update business_revisions
+                    set revision_scope=%s,entity_type=%s,entity_id=%s,field_key=%s,
+                        current_value=%s,modified_by=%s,modified_at=now(),content_hash=%s
+                    where entity_key=%s""",
+                    (
+                        revision_scope,
+                        body.entity_type,
+                        str(body.entity_id or ""),
+                        field_key,
+                        Jsonb(current_value),
+                        str(user.display_name or user.user_id),
+                        content_hash,
+                        entity_key,
+                    ),
                 )
                 await cur.execute(
                     """
@@ -219,9 +329,12 @@ class PostgresBusinessRepository:
                         guard_revisions,
                         payload,
                         impact,
-                        authoritative_result
+                        authoritative_result,
+                        expected_revision,
+                        revision_scope,
+                        field_key
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         audit_id,
@@ -241,7 +354,21 @@ class PostgresBusinessRepository:
                         Jsonb(body.payload),
                         Jsonb(impact.model_dump()),
                         Jsonb(authoritative),
+                        _expected_revision_value(body),
+                        revision_scope,
+                        field_key,
                     ),
+                )
+                event_sequence = await _append_change_event(
+                    cur,
+                    body=body,
+                    user=user,
+                    audit_id=audit_id,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    revision=next_revision,
+                    authoritative=authoritative,
+                    content_hash=content_hash,
                 )
                 queued_jobs: list[QueuedJob] = []
                 project_ids = list(_job_project_ids(body))
@@ -299,6 +426,11 @@ class PostgresBusinessRepository:
             impacted=impact,
             queued_jobs=queued_jobs,
             authoritative=authoritative,
+            entity_key=entity_key,
+            revision_scope=revision_scope,
+            field_key=field_key,
+            event_sequence=event_sequence,
+            content_hash=content_hash,
         )
 
     async def _mutation_by_idempotency_key(self, cur, idempotency_key: str):
@@ -364,6 +496,13 @@ class PostgresBusinessRepository:
                 for job in job_rows
             ],
             authoritative=dict(row["authoritative_result"] or {}),
+            entity_key=str(row.get("entity_key") or ""),
+            revision_scope=str(row.get("revision_scope") or "row"),
+            field_key=str(row.get("field_key") or ""),
+            event_sequence=await _event_sequence_for_audit(cur, audit_id),
+            content_hash=_authoritative_content_hash(
+                dict(row.get("authoritative_result") or {})
+            ),
         )
 
     async def _source_import_response_from_row(self, cur, row) -> SourceImportResponse:
@@ -417,7 +556,7 @@ class PostgresBusinessRepository:
         await cur.execute(
             """
             select source_key, updated_at, status, detail, excel_path
-            from data_source_meta
+            from business_source_metadata
             where source_key = %s
             """,
             (source_key,),
@@ -665,9 +804,12 @@ class PostgresBusinessRepository:
                         base_revision,
                         revision,
                         payload,
-                        impact
+                        impact,
+                        expected_revision,
+                        revision_scope,
+                        field_key
                     )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         audit_id,
@@ -685,13 +827,19 @@ class PostgresBusinessRepository:
                         next_revision,
                         Jsonb(payload),
                         Jsonb(impact.model_dump()),
+                        int(body.base_revision),
+                        "collection",
+                        "",
                     ),
                 )
                 await cur.execute(
-                    "delete from source_transactions where source_key = %s",
-                    (source_key,),
+                    """update source_transactions
+                    set revision=%s,is_deleted=1,deleted_at=now()
+                    where source_key=%s and coalesce(is_deleted,0)=0""",
+                    (next_revision, source_key),
                 )
                 rows_imported = 0
+                affected_record_keys: list[str] = []
                 for import_row in body.rows:
                     record_key = str(import_row.get("record_key") or "").strip()
                     if not record_key:
@@ -737,13 +885,51 @@ class PostgresBusinessRepository:
                             imported_at,
                             updated_at,
                             raw_json,
-                            source_batch_id
+                            source_batch_id,
+                            revision,
+                            is_deleted,
+                            deleted_at
                         )
                         values (
                             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                            %s, %s, %s
+                            %s, %s, %s, %s, 0, null
                         )
+                        on conflict(source_key,record_key) do update set
+                            flow_type=excluded.flow_type,
+                            request_no=excluded.request_no,
+                            status=excluded.status,
+                            desc_project=excluded.desc_project,
+                            has_attachment=excluded.has_attachment,
+                            url=excluded.url,
+                            attachment_count=excluded.attachment_count,
+                            desc_reason=excluded.desc_reason,
+                            desc_details=excluded.desc_details,
+                            desc_cost_code=excluded.desc_cost_code,
+                            sw_cost_code=excluded.sw_cost_code,
+                            payer=excluded.payer,
+                            payee=excluded.payee,
+                            amount=excluded.amount,
+                            flow_split_amount=excluded.flow_split_amount,
+                            sw_split_amount=excluded.sw_split_amount,
+                            d_door_numbers=excluded.d_door_numbers,
+                            fg_door_numbers=excluded.fg_door_numbers,
+                            desc_project_addr=excluded.desc_project_addr,
+                            sw_project_addr=excluded.sw_project_addr,
+                            split_row_type=excluded.split_row_type,
+                            split_basis=excluded.split_basis,
+                            remark=excluded.remark,
+                            source_artifact_path=excluded.source_artifact_path,
+                            source_sheet=excluded.source_sheet,
+                            source_row=excluded.source_row,
+                            source_record_id=excluded.source_record_id,
+                            imported_at=excluded.imported_at,
+                            updated_at=excluded.updated_at,
+                            raw_json=excluded.raw_json,
+                            source_batch_id=excluded.source_batch_id,
+                            revision=excluded.revision,
+                            is_deleted=0,
+                            deleted_at=null
                         """,
                         (
                             source_key,
@@ -779,9 +965,11 @@ class PostgresBusinessRepository:
                             _flow_float(normalized.get("updated_at"), current_ts),
                             Jsonb(raw_json),
                             source_batch_id,
+                            next_revision,
                         ),
                     )
                     rows_imported += 1
+                    affected_record_keys.append(record_key)
                 await cur.execute(
                     """
                     insert into source_import_batches(
@@ -829,7 +1017,7 @@ class PostgresBusinessRepository:
                 )
                 await cur.execute(
                     """
-                    insert into data_source_meta(
+                    insert into business_source_metadata(
                         source_key,
                         updated_at,
                         status,
@@ -841,7 +1029,10 @@ class PostgresBusinessRepository:
                         updated_at = excluded.updated_at,
                         status = excluded.status,
                         detail = excluded.detail,
-                        excel_path = excluded.excel_path
+                        excel_path = excluded.excel_path,
+                        revision = business_source_metadata.revision + 1,
+                        is_deleted = 0,
+                        deleted_at = null
                     """,
                     (
                         source_meta.source_key,
@@ -850,6 +1041,114 @@ class PostgresBusinessRepository:
                         source_meta.detail,
                         source_meta.excel_path,
                     ),
+                )
+                client_id = str(body.client_import_id or idempotency_key).strip()
+                await cur.execute(
+                    """insert into cloud_source_import_versions(
+                        org_id,source_key,version_id,client_id,imported_at,
+                        affected_record_keys,rollback_payload_ref,created_at,updated_at,
+                        revision,is_deleted,deleted_at,raw_json
+                    ) values('local',%s,%s,%s,%s,%s,'',now()::text,now()::text,1,0,null,%s)
+                    on conflict(org_id,source_key,version_id,client_id) do update set
+                        imported_at=excluded.imported_at,
+                        affected_record_keys=excluded.affected_record_keys,
+                        updated_at=now()::text,
+                        revision=cloud_source_import_versions.revision+1,
+                        is_deleted=0,deleted_at=null,raw_json=excluded.raw_json""",
+                    (
+                        source_key,
+                        source_batch_id,
+                        client_id,
+                        datetime.now(UTC).isoformat(),
+                        json.dumps(
+                            sorted(set(affected_record_keys)),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                        json.dumps(
+                            {
+                                "operation_id": operation_id,
+                                "diagnostics_id": diagnostics_id,
+                                "rows_imported": rows_imported,
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                    ),
+                )
+                await cur.execute(
+                    f"""select {', '.join(FLOW_TRANSACTION_COLUMNS)},source_batch_id
+                    from source_transactions where source_key=%s
+                      and coalesce(is_deleted,0)=0
+                    order by source_key,record_key""",
+                    (source_key,),
+                )
+                authoritative_rows = [dict(item) for item in await cur.fetchall()]
+                source_content_hash = _authoritative_content_hash(authoritative_rows)
+                await cur.execute(
+                    """insert into business_source_snapshot_manifests(
+                        source_key,revision,content_hash,row_count,source_batch_id,generated_at
+                    ) values (%s,%s,%s,%s,%s,now())
+                    on conflict(source_key) do update set
+                        revision=excluded.revision,content_hash=excluded.content_hash,
+                        row_count=excluded.row_count,source_batch_id=excluded.source_batch_id,
+                        generated_at=excluded.generated_at""",
+                    (
+                        source_key,
+                        next_revision,
+                        source_content_hash,
+                        len(authoritative_rows),
+                        source_batch_id,
+                    ),
+                )
+                await cur.execute(
+                    """update business_revisions set revision_scope='collection',
+                    entity_type=%s,entity_id=%s,field_key='',current_value=%s,
+                    modified_by=%s,modified_at=now(),content_hash=%s
+                    where entity_key=%s""",
+                    (
+                        source_kind,
+                        source_key,
+                        Jsonb(
+                            {
+                                "source_key": source_key,
+                                "source_batch_id": source_batch_id,
+                                "row_count": len(authoritative_rows),
+                                "content_hash": source_content_hash,
+                            }
+                        ),
+                        str(user.display_name or user.user_id),
+                        source_content_hash,
+                        entity_key,
+                    ),
+                )
+                await _append_change_event(
+                    cur,
+                    body=MutationDryRunRequest(
+                        operation="import",
+                        entity_type=source_kind,
+                        entity_id=source_key,
+                        base_revision=int(body.base_revision),
+                        expected_revision=int(body.base_revision),
+                        revision_scope="collection",
+                        payload={"source_key": source_key, "source_batch_id": source_batch_id},
+                        client_mutation_id=str(body.client_import_id or idempotency_key),
+                        actor_session_id=str(body.actor_session_id or ""),
+                        idempotency_key=idempotency_key,
+                    ),
+                    user=user,
+                    audit_id=audit_id,
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                    revision=next_revision,
+                    authoritative={
+                        "source_key": source_key,
+                        "source_batch_id": source_batch_id,
+                        "row_count": len(authoritative_rows),
+                        "content_hash": source_content_hash,
+                    },
+                    content_hash=source_content_hash,
                 )
                 queued_jobs: list[QueuedJob] = []
                 for job_type in impact.compute_jobs:
@@ -1035,6 +1334,91 @@ class PostgresBusinessRepository:
             elif status == "done":
                 counts.done = count
         return counts
+
+    async def queue_compute_job(
+        self,
+        body: ComputeJobStartRequest,
+        *,
+        user: UserContext,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> ComputeJobResponse:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+        from psycopg.types.json import Jsonb
+
+        clean_job_type = str(body.job_type or "").strip()
+        if clean_job_type not in KNOWN_JOB_TYPES:
+            raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
+        project_ids = body.resolved_project_ids()
+        if not _user_can_access_compute_job(project_ids, user):
+            raise MutationRejected(403, "project_access_denied", "user cannot start this compute job")
+        idempotency_key = str(body.idempotency_key or "").strip()
+        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select * from business_compute_jobs where idempotency_key=%s",
+                    (idempotency_key,),
+                )
+                existing = await cur.fetchone()
+                if existing is not None:
+                    return ComputeJobResponse(**_compute_job_summary(existing).model_dump())
+                audit_id = uuid.uuid4().hex
+                job_id = uuid.uuid4().hex
+                source_key = body.resolved_source_key()
+                source_batch_id = body.resolved_source_batch_id()
+                entity_key = f"job:{clean_job_type}:{','.join(project_ids) or source_key or '__org__'}"
+                payload = body.model_dump(mode="python")
+                await cur.execute(
+                    """insert into business_mutations(
+                        audit_id,operation_id,diagnostics_id,user_id,entity_key,
+                        client_mutation_id,actor_session_id,idempotency_key,operation,
+                        entity_type,entity_id,base_revision,revision,guard_revisions,
+                        payload,impact,authoritative_result,expected_revision,
+                        revision_scope,field_key
+                    ) values (%s,%s,%s,%s,%s,%s,'',%s,'start','compute_job',%s,
+                              0,0,'{}'::jsonb,%s,'{}'::jsonb,%s,0,'collection','')""",
+                    (
+                        audit_id,
+                        operation_id,
+                        diagnostics_id,
+                        user.user_id,
+                        entity_key,
+                        idempotency_key,
+                        idempotency_key,
+                        job_id,
+                        Jsonb(payload),
+                        Jsonb({"job_id": job_id, "status": "queued"}),
+                    ),
+                )
+                await cur.execute(
+                    """insert into business_compute_jobs(
+                        job_id,audit_id,operation_id,diagnostics_id,job_type,
+                        cache_scopes,project_ids,source_key,source_batch_id,
+                        source_detail,rows_imported,rows_skipped,status,idempotency_key,
+                        request_scope,request_payload,client_job_id
+                    ) values (%s,%s,%s,%s,%s,'[]'::jsonb,%s,%s,%s,'',0,0,'queued',%s,%s,%s,%s)
+                    returning *""",
+                    (
+                        job_id,
+                        audit_id,
+                        operation_id,
+                        diagnostics_id,
+                        clean_job_type,
+                        Jsonb(list(project_ids)),
+                        source_key,
+                        source_batch_id,
+                        idempotency_key,
+                        Jsonb(body.scope),
+                        Jsonb(body.payload),
+                        str(body.client_job_id or "").strip(),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError("compute job insert returned no row")
+        return ComputeJobResponse(**_compute_job_summary(row).model_dump())
 
     async def get_compute_job(
         self,

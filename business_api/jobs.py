@@ -12,6 +12,7 @@ KNOWN_JOB_TYPES = {
     "recalculate_contract_rollups",
     "recalculate_project_rollups",
     "recalculate_supplier_rollups",
+    "capture_cost_report_snapshot",
 }
 
 

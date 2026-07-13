@@ -51,6 +51,50 @@ Login lockout is intentionally temporary. A username or source IP is locked for
 1 hour. The API returns generic login failures so backend details, stack traces,
 paths, and keys are not exposed to callers.
 
+## 2.2.2 cloud runtime authority
+
+Migration `031_cloud_runtime_authority.sql` closes the server side of the final
+cloud-only desktop runtime:
+
+- authenticated sessions have a server-enforced seven-day absolute age;
+- `/runtime/snapshots` publishes one complete, revision-bound
+  `cloud_ui_snapshot.v1` envelope instead of exposing a partial 500-row page;
+- `/events` replays durable PostgreSQL change events from `Last-Event-ID` and
+  streams new `LISTEN/NOTIFY` events without proxy buffering;
+- typed mutations use field/row/collection revisions, idempotency keys and
+  authoritative conflict metadata;
+- every registered compute job has a persisted-output handler, including
+  source fingerprints, contract rollups and server-created cost-report
+  snapshots;
+- the four composite desktop widgets receive explicit JSON presentation
+  payloads. Retained metrics edits carry typed cloud mutation descriptors and
+  never write a local dictionary or SQLite row;
+- bounded PostgreSQL reads report pool-wait/query timings; source transaction
+  pages use revision-bound keyset cursors and reject the retired nonzero offset;
+- change-event history and diagnostics are pruned at 180 days.
+
+Migration 031 is deliberately an additive release migration, not a replacement
+for the approved production business-schema baseline. It creates only the
+explicitly measured schema gaps (`business_source_metadata`, the knowledge,
+reconciliation and AI-analysis targets, source version/import history, report
+definition/revision/snapshot targets, and labor rules/entries) and adds the
+2.2.2 revision/tombstone columns to bridge tables. Production readiness then
+machine-checks the exact 25-table authority baseline contract enumerated in
+`business_api.app`; it does not infer readiness from a partial or similarly
+named schema. The policy-driven real-PostgreSQL cutover matrix must prove all
+39 target tables, primary keys, required insert columns, and tombstone
+capability on a schema clone before cutover.
+
+The operator-only cutover journal stores both before-image and post-apply
+content hashes. A committed rollback must first prove every current target row
+still equals the recorded post-apply hash; a mismatch is a mandatory stop, not
+a best-effort restore. The journal has no desktop API route or runtime-role
+grant.
+
+Keep `MIN_CLIENT_VERSION=2.2.1` during the backward-compatible server rollout.
+Raise it to `2.2.2` only after the signed 2.2.2 feed is reachable and both
+isolated clients pass post-update smoke.
+
 ## Local run
 
 ```powershell
@@ -62,6 +106,7 @@ Apply `business_api/sql/001_phase1_schema.sql` before setting
 `BUSINESS_DB_DSN`. Without `BUSINESS_DB_DSN`, the service uses an in-memory
 repository for offline contract tests only.
 
-The desktop client should treat offline mode as read-only. Edits must go
-through this API with a `base_revision`; the API rejects stale writes before
-accepting a mutation.
+The 2.2.2 desktop must fail closed when the session or manifest cannot be
+validated. It may not display unverified business cache data or fall back to a
+local business write. Edits go through this API with an expected granular
+revision; the API rejects stale writes before accepting a mutation.

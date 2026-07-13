@@ -8,8 +8,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from .account_security import (
     AccountSecurityStore,
@@ -18,6 +19,15 @@ from .account_security import (
 )
 from .analysis_projections import ANALYSIS_VIEW_KEYS
 from .auth import AuthBackend, AuthError, SupabaseAuthBackend
+from .change_events import (
+    ORG_SCOPE_KEY,
+    ChangeEventStore,
+    InMemoryChangeEventStore,
+    PostgresChangeEventStore,
+    canonical_content_hash,
+    normalize_scope_key,
+    sse_event_stream,
+)
 from .config import Settings
 from .file_imports import ORG_ID, SOURCE_IMPORT_TYPES, apply_business_file_import
 from .impact import ImpactGraph
@@ -30,6 +40,7 @@ from .models import (
     ComputeJobListResponse,
     ComputeJobResponse,
     ComputeJobRunResponse,
+    ComputeJobStartRequest,
     HealthInfo,
     ImpactManifest,
     LoginRequest,
@@ -42,6 +53,9 @@ from .models import (
     ReportSnapshotCreateRequest,
     ReportSnapshotListResponse,
     ReportSnapshotResponse,
+    RuntimeProjectionManifest,
+    RuntimeSnapshotEnvelope,
+    RuntimeSnapshotManifest,
     SourceImportRequest,
     SourceRevisionResponse,
     TokenResponse,
@@ -65,6 +79,11 @@ from .repository import (
     RevisionConflict,
     UnknownImpact,
     _job_project_ids,
+)
+from .runtime_snapshots import (
+    canonical_view_key,
+    merge_runtime_pages,
+    normalize_runtime_snapshot,
 )
 from .secure_file_import_router import create_secure_file_import_router
 from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
@@ -457,10 +476,13 @@ def _json_error(
     message: str,
     retryable: bool = False,
     headers: dict[str, str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> JSONResponse:
+    payload = _error_payload(request, code=code, message=message, retryable=retryable)
+    payload.update(extra or {})
     response = JSONResponse(
         status_code=status_code,
-        content=_error_payload(request, code=code, message=message, retryable=retryable),
+        content=payload,
     )
     for key, value in (headers or {}).items():
         response.headers[key] = value
@@ -551,6 +573,83 @@ async def _require_postgres_ready(dsn: str) -> None:
                     to_regclass('business_login_lockouts') is not null as lockouts_ready,
                     to_regclass('business_user_security') is not null as user_security_ready,
                     to_regclass('business_auth_audit') is not null as auth_audit_ready,
+                    to_regclass('business_change_events') is not null as events_ready,
+                    to_regclass('business_source_snapshot_manifests') is not null as manifests_ready,
+                    to_regclass('business_source_metadata') is not null as source_metadata_ready,
+                    to_regclass('cloud_knowledge_base_entries') is not null as knowledge_ready,
+                    to_regclass('cloud_reconciliation_results') is not null as reconciliation_ready,
+                    to_regclass('cloud_source_version_records') is not null as source_versions_ready,
+                    to_regclass('cloud_source_import_versions') is not null
+                      as source_import_versions_ready,
+                    to_regclass('business_cutover_runs') is not null as cutover_runs_ready,
+                    to_regclass('business_cutover_before_images') is not null
+                      as cutover_before_images_ready,
+                    exists(
+                        select 1 from pg_catalog.pg_attribute
+                        where attrelid=to_regclass('business_cutover_before_images')
+                          and attname='applied_content_hash' and not attisdropped
+                    ) as cutover_applied_hash_ready,
+                    to_regclass('business_report_capture_outputs') is not null
+                      as report_capture_outputs_ready,
+                    to_regclass('cloud_cost_snapshots') is not null
+                      as cost_snapshots_ready,
+                    to_regprocedure('prune_business_change_events(timestamptz)') is not null
+                      as event_prune_ready,
+                    exists(
+                        select 1 from information_schema.columns
+                        where table_schema = current_schema()
+                          and table_name = 'cloud_sessions'
+                          and column_name = 'login_at'
+                    ) as absolute_session_age_ready,
+                    exists(
+                        select 1 from information_schema.columns
+                        where table_schema = current_schema()
+                          and table_name = 'business_compute_jobs'
+                          and column_name = 'request_scope'
+                    ) as job_scope_ready,
+                    exists(
+                        select 1 from information_schema.columns
+                        where table_schema = current_schema()
+                          and table_name = 'source_transactions'
+                          and column_name = 'is_deleted'
+                    ) as source_tombstones_ready,
+                    not exists (
+                        select 1
+                        from unnest(array[
+                            'cell_state',
+                            'cloud_budget_import_batches',
+                            'cloud_budget_rows',
+                            'cloud_contract_ledger',
+                            'cloud_contract_ledger_lines',
+                            'cloud_contract_row_overrides',
+                            'cloud_cost_code_dict',
+                            'cloud_cost_code_overrides',
+                            'cloud_custom_cell_values',
+                            'cloud_custom_columns',
+                            'cloud_filter_synonyms',
+                            'cloud_off_process_cost',
+                            'cloud_project_budget_tabs',
+                            'cloud_project_budget_versions',
+                            'cloud_project_cost_overrides',
+                            'cloud_project_mapping',
+                            'cloud_project_master',
+                            'cloud_project_profile',
+                            'cloud_report_revision_versions',
+                            'cloud_report_snapshots',
+                            'cloud_report_versions',
+                            'cloud_vendor_mapping',
+                            'cloud_vendor_master',
+                            'cloud_worker_master',
+                            'split_rows'
+                        ]) as required_baseline(table_name)
+                        where to_regclass('public.' || required_baseline.table_name) is null
+                    ) as external_business_baseline_ready,
+                    exists(
+                        select 1 from information_schema.columns
+                        where table_schema = current_schema()
+                          and table_name = 'ai_cost_analysis'
+                          and column_name = 'content_hash'
+                    ) as ai_content_hash_ready,
                     not has_table_privilege('anon', 'business_mutations', 'select') as anon_denied,
                     not has_table_privilege('authenticated', 'business_mutations', 'select') as authenticated_denied
                 """
@@ -564,7 +663,12 @@ def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
     if settings.business_db_dsn:
         from .postgres_read_models import PostgresReadModelProvider
 
-        return PostgresReadModelProvider(settings.business_db_dsn)
+        return PostgresReadModelProvider(
+            settings.business_db_dsn,
+            pool_min_size=settings.postgres_read_pool_min_size,
+            pool_max_size=settings.postgres_read_pool_max_size,
+            pool_timeout_seconds=settings.postgres_read_pool_timeout_seconds,
+        )
     if settings.business_read_db_path:
         from .sqlite_read_models import SQLiteReadModelProvider
 
@@ -579,6 +683,191 @@ def _default_session_checker(settings: Settings) -> SessionChecker:
             enabled=settings.active_session_enforcement_enabled,
         )
     return NoopSessionChecker()
+
+
+def _require_runtime_scope_access(scope_key: str, user: UserContext) -> str:
+    scope = normalize_scope_key(scope_key)
+    if scope != ORG_SCOPE_KEY:
+        _require_project_access([scope], user)
+    return scope
+
+
+async def _runtime_snapshot_payload(
+    provider: ReadModelProvider,
+    *,
+    view_key: str,
+    scope_key: str,
+    user: UserContext,
+    cursor: str = "",
+    limit: int = 1000,
+    source_keys: tuple[str, ...] = (),
+) -> Any:
+    """Route the cloud runtime seam to the same authoritative provider as read-model APIs."""
+    clean_view = canonical_view_key(view_key)
+    if scope_key != ORG_SCOPE_KEY:
+        project_ids = (scope_key,)
+    elif user.project_ids:
+        project_ids = tuple(dict.fromkeys(str(value) for value in user.project_ids if str(value)))
+    elif user.role in {"super_admin", "admin"}:
+        projects = await run_in_threadpool(provider.project_master)
+        project_ids = tuple(
+            dict.fromkeys(
+                str(row.get("project_uid") or row.get("project_id") or "").strip()
+                for row in projects
+                if str(row.get("project_uid") or row.get("project_id") or "").strip()
+            )
+        )
+    else:
+        project_ids = ()
+    bounded = max(1, min(int(limit), 1000))
+    if clean_view in {"projects", "project_master"}:
+        return _scope_project_payload(await run_in_threadpool(provider.project_master), user)
+    if clean_view in {"vendors", "vendor_master"}:
+        return await run_in_threadpool(provider.vendor_master)
+    if clean_view in {"permissions", "permission_self"}:
+        return await run_in_threadpool(
+            lambda: provider.permission_self(
+                user=user,
+                project_uid="" if scope_key == ORG_SCOPE_KEY else scope_key,
+            )
+        )
+    if clean_view == "project_info":
+        return _scope_project_payload(await run_in_threadpool(provider.project_info), user)
+    if clean_view == "cost_summary":
+        return await run_in_threadpool(
+            lambda: provider.cost_summary(user=user, project_ids=project_ids)
+        )
+    if clean_view in {"off_process_cost", "off_process_costs"}:
+        return _scope_project_payload(await run_in_threadpool(provider.off_process_costs), user)
+    if clean_view == "cost_code_dict":
+        return await run_in_threadpool(
+            lambda: provider.cost_code_dict(limit=bounded, cursor=cursor)
+        )
+    if clean_view in {"worker_roster", "worker_master"}:
+        return await run_in_threadpool(
+            lambda: provider.worker_roster(limit=bounded, cursor=cursor)
+        )
+    if clean_view == "source_transactions":
+        return await run_in_threadpool(
+            lambda: provider.source_transactions(
+                source_keys=source_keys,
+                limit=bounded,
+                cursor=cursor,
+            )
+        )
+    if clean_view in {"flow", "flow_projection"}:
+        return await run_in_threadpool(
+            lambda: provider.flow_projection(
+                project_ids=project_ids,
+                limit=bounded,
+                cursor=cursor,
+            )
+        )
+    if clean_view in {"project_budget", "project_budgets"}:
+        if scope_key == ORG_SCOPE_KEY:
+            raise ValueError("project_budget requires a project scope_key")
+        return await run_in_threadpool(
+            lambda: provider.project_budget(
+                project_id=scope_key,
+                limit=bounded,
+                cursor=cursor,
+            )
+        )
+    if clean_view in {"contract", "contracts", "contract_ledger"}:
+        return await run_in_threadpool(
+            lambda: provider.contract_ledger(
+                project_ids=project_ids,
+                limit=bounded,
+                cursor=cursor,
+            )
+        )
+    if clean_view in {"cost_report", "cost_reports"}:
+        return await run_in_threadpool(
+            lambda: provider.cost_report(
+                project_ids=project_ids,
+                limit=bounded,
+                cursor=cursor,
+            )
+        )
+    if clean_view == "source_metadata":
+        return await run_in_threadpool(
+            lambda: provider.source_metadata(limit=bounded, cursor=cursor)
+        )
+    if clean_view == "knowledge_base":
+        return await run_in_threadpool(
+            lambda: provider.knowledge_base(limit=bounded, cursor=cursor)
+        )
+    if clean_view == "reconciliation_results":
+        return await run_in_threadpool(
+            lambda: provider.reconciliation_results(limit=bounded, cursor=cursor)
+        )
+    if clean_view == "ai_cost_analysis":
+        return await run_in_threadpool(
+            lambda: provider.ai_cost_analysis(limit=bounded, cursor=cursor)
+        )
+    if clean_view == "source_versions":
+        return await run_in_threadpool(
+            lambda: provider.source_versions(limit=bounded, cursor=cursor)
+        )
+    if clean_view == "source_import_versions":
+        return await run_in_threadpool(
+            lambda: provider.source_import_versions(limit=bounded, cursor=cursor)
+        )
+    if clean_view in ANALYSIS_VIEW_KEYS:
+        return await run_in_threadpool(
+            lambda: provider.analysis_projection(
+                view_key=clean_view,
+                project_ids=project_ids,
+                limit=bounded,
+                cursor=cursor,
+            )
+        )
+    raise ValueError(f"unknown runtime view_key {view_key!r}")
+
+
+async def _runtime_complete_snapshot_payload(
+    provider: ReadModelProvider,
+    *,
+    view_key: str,
+    scope_key: str,
+    user: UserContext,
+    cursor: str = "",
+    limit: int = 1000,
+    source_keys: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Aggregate every revision-bound provider page before publishing a UI snapshot."""
+    if str(cursor or "").strip():
+        raise ValueError("runtime snapshots are complete and do not accept a page cursor")
+    pages: list[Any] = []
+    page_cursor = ""
+    for _page_index in range(10_000):
+        page = await _runtime_snapshot_payload(
+            provider,
+            view_key=view_key,
+            scope_key=scope_key,
+            user=user,
+            cursor=page_cursor,
+            limit=limit,
+            source_keys=source_keys,
+        )
+        pages.append(page)
+        if not isinstance(page, dict) or not bool(page.get("has_more")):
+            break
+        next_cursor = str(page.get("next_cursor") or "").strip()
+        if not next_cursor or next_cursor == page_cursor:
+            raise ReadModelUnavailable("runtime snapshot pagination did not advance")
+        page_cursor = next_cursor
+    else:
+        raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
+    merged = merge_runtime_pages(view_key, pages)
+    preference_reader = getattr(provider, "user_column_preferences", None)
+    if callable(preference_reader):
+        preferences = await run_in_threadpool(
+            lambda: preference_reader(user_id=user.user_id, view_key=canonical_view_key(view_key))
+        )
+    else:
+        preferences = {}
+    return normalize_runtime_snapshot(view_key, merged, preferences=preferences)
 
 
 async def _require_user(
@@ -635,6 +924,7 @@ def create_app(
     read_model_provider: ReadModelProvider | None = None,
     session_checker: SessionChecker | None = None,
     account_security: AccountSecurityStore | None = None,
+    change_event_store: ChangeEventStore | None = None,
     import_lifecycle_store: PostgresImportLifecycleStore | None = None,
     secure_import_apply: Callable[[Any, Any, str], Awaitable[dict[str, Any]]] | None = None,
 ) -> FastAPI:
@@ -655,6 +945,18 @@ def create_app(
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
     app.state.session_checker = session_checker or _default_session_checker(settings)
     app.state.account_security = account_security or _default_account_security(settings)
+    app.state.change_event_store = change_event_store or (
+        PostgresChangeEventStore(settings.business_db_dsn)
+        if settings.business_db_dsn
+        else InMemoryChangeEventStore()
+    )
+
+    async def close_postgres_read_pool() -> None:
+        close = getattr(app.state.read_model_provider, "close", None)
+        if callable(close):
+            await run_in_threadpool(close)
+
+    app.router.add_event_handler("shutdown", close_postgres_read_pool)
     app.state.import_lifecycle_store = import_lifecycle_store
     if app.state.import_lifecycle_store is None and settings.is_production:
         app.state.import_lifecycle_store = PostgresImportLifecycleStore(
@@ -744,9 +1046,21 @@ def create_app(
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
         detail = exc.detail
+        extra: dict[str, Any] = {}
         if isinstance(detail, dict):
             code = str(detail.get("code") or "http_error")
             message = str(detail.get("message") or detail)
+            extra = {
+                key: detail[key]
+                for key in (
+                    "current_value",
+                    "current_revision",
+                    "modified_by",
+                    "modified_at",
+                    "entity_key",
+                )
+                if key in detail
+            }
         else:
             code = "http_error"
             message = str(detail)
@@ -756,6 +1070,7 @@ def create_app(
             code=code,
             message=message,
             headers=getattr(exc, "headers", None),
+            extra=extra,
         )
 
     @app.exception_handler(RequestValidationError)
@@ -808,6 +1123,18 @@ def create_app(
             min_client_version=settings.min_client_version,
             features=list(settings.features),
         )
+
+    @app.get("/admin/read-model-metrics")
+    async def read_model_metrics(
+        user: UserContext = Depends(_require_user),
+    ) -> dict[str, Any]:
+        _require_admin_access(user, feature="read-model metrics")
+        provider: ReadModelProvider = app.state.read_model_provider
+        snapshot = getattr(provider, "metrics_snapshot", None)
+        if not callable(snapshot):
+            return {"ok": True, "available": False, "metrics": {}}
+        metrics = await run_in_threadpool(snapshot)
+        return {"ok": True, "available": True, "metrics": dict(vars(metrics))}
 
     @app.post("/auth/login", response_model=TokenResponse)
     async def login(body: LoginRequest, request: Request) -> TokenResponse:
@@ -945,6 +1272,139 @@ def create_app(
         active_graph: ImpactGraph = app.state.impact_graph
         return active_graph.manifest()
 
+    @app.get("/runtime/snapshots/manifest", response_model=RuntimeSnapshotManifest)
+    async def runtime_snapshot_manifest(
+        view_key: str,
+        scope_key: str = ORG_SCOPE_KEY,
+        cursor: str = "",
+        limit: int = Query(default=1000, ge=1, le=1000),
+        source_keys: list[str] = Query(default_factory=list),
+        user: UserContext = Depends(_require_user),
+    ) -> RuntimeSnapshotManifest:
+        scope = _require_runtime_scope_access(scope_key, user)
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = await _runtime_complete_snapshot_payload(
+                provider,
+                view_key=view_key,
+                scope_key=scope,
+                user=user,
+                cursor=cursor,
+                limit=limit,
+                source_keys=tuple(source_keys),
+            )
+        except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "runtime_snapshot_unavailable", "message": str(exc)},
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
+            ) from exc
+        event_store: ChangeEventStore = app.state.change_event_store
+        event_sequence = await event_store.latest_event_sequence(scope_key=scope)
+        content_hash = canonical_content_hash(payload)
+        projection_revision = str(
+            payload.get("projection_revision")
+            if isinstance(payload, dict)
+            else ""
+        ).strip() or f"{view_key}:{event_sequence}:{content_hash[:16]}"
+        generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
+        return RuntimeSnapshotManifest(
+            scope_key=scope,
+            revision=projection_revision,
+            content_hash=content_hash,
+            event_sequence=event_sequence,
+            generated_at=generated_at,
+            projections=[
+                RuntimeProjectionManifest(
+                    view_key=str(view_key),
+                    revision=projection_revision,
+                    content_hash=content_hash,
+                    event_sequence=event_sequence,
+                )
+            ],
+        )
+
+    @app.get("/runtime/snapshots", response_model=RuntimeSnapshotEnvelope)
+    async def runtime_snapshot(
+        view_key: str,
+        scope_key: str = ORG_SCOPE_KEY,
+        cursor: str = "",
+        limit: int = Query(default=1000, ge=1, le=1000),
+        source_keys: list[str] = Query(default_factory=list),
+        user: UserContext = Depends(_require_user),
+    ) -> RuntimeSnapshotEnvelope:
+        scope = _require_runtime_scope_access(scope_key, user)
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = await _runtime_complete_snapshot_payload(
+                provider,
+                view_key=view_key,
+                scope_key=scope,
+                user=user,
+                cursor=cursor,
+                limit=limit,
+                source_keys=tuple(source_keys),
+            )
+        except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "runtime_snapshot_unavailable", "message": str(exc)},
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
+            ) from exc
+        event_store: ChangeEventStore = app.state.change_event_store
+        event_sequence = await event_store.latest_event_sequence(scope_key=scope)
+        content_hash = canonical_content_hash(payload)
+        revision = str(
+            payload.get("projection_revision")
+            if isinstance(payload, dict)
+            else ""
+        ).strip() or f"{view_key}:{event_sequence}:{content_hash[:16]}"
+        generated_at = str(payload.get("generated_at") if isinstance(payload, dict) else "")
+        return RuntimeSnapshotEnvelope(
+            view_key=str(view_key),
+            scope_key=scope,
+            revision=revision,
+            content_hash=content_hash,
+            event_sequence=event_sequence,
+            generated_at=generated_at,
+            payload=payload,
+        )
+
+    @app.get("/events")
+    async def change_event_stream(
+        request: Request,
+        scope_key: str = ORG_SCOPE_KEY,
+        last_event_id: int = Query(default=0, ge=0),
+        user: UserContext = Depends(_require_user),
+    ) -> StreamingResponse:
+        scope = _require_runtime_scope_access(scope_key, user)
+        header_event_id = str(request.headers.get("last-event-id") or "").strip()
+        try:
+            cursor = int(header_event_id) if header_event_id else int(last_event_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_last_event_id", "message": "Last-Event-ID must be numeric"},
+            ) from exc
+        store: ChangeEventStore = app.state.change_event_store
+        return StreamingResponse(
+            sse_event_stream(store, scope_key=scope, after_event_id=cursor),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+                "Connection": "keep-alive",
+            },
+        )
+
     @app.post("/mutations/validate", response_model=MutationDryRunResponse)
     async def validate_mutation(
         body: MutationDryRunRequest,
@@ -1026,7 +1486,11 @@ def create_app(
                 expected_revision = (
                     exc.expected_revision
                     if exc.expected_revision is not None
-                    else body.base_revision
+                    else (
+                        body.expected_revision
+                        if body.expected_revision is not None
+                        else body.base_revision
+                    )
                 )
                 message = (
                     f"base_revision {expected_revision} for {exc.entity_key} is stale; "
@@ -1042,6 +1506,11 @@ def create_app(
                 detail={
                     "code": "revision_conflict",
                     "message": message,
+                    "entity_key": exc.entity_key,
+                    "current_revision": exc.current_revision,
+                    "current_value": exc.current_value,
+                    "modified_by": exc.current_actor,
+                    "modified_at": exc.current_modified_at,
                 },
             ) from exc
         except MutationRejected as exc:
@@ -1095,7 +1564,9 @@ def create_app(
         try:
             return build_read_model_envelope(
                 "project_master",
-                payload=_scope_project_payload(provider.project_master(), user),
+                payload=_scope_project_payload(
+                    await run_in_threadpool(provider.project_master), user
+                ),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -1109,7 +1580,7 @@ def create_app(
         try:
             return build_read_model_envelope(
                 "vendor_master",
-                payload=provider.vendor_master(),
+                payload=await run_in_threadpool(provider.vendor_master),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -1124,7 +1595,9 @@ def create_app(
     ) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            payload = provider.permission_self(user=user, project_uid=project_uid)
+            payload = await run_in_threadpool(
+                lambda: provider.permission_self(user=user, project_uid=project_uid)
+            )
             return build_read_model_envelope(
                 "permission_self",
                 scope={"project_uid": project_uid},
@@ -1142,7 +1615,9 @@ def create_app(
         try:
             return build_read_model_envelope(
                 "project_info",
-                payload=_scope_project_payload(provider.project_info(), user),
+                payload=_scope_project_payload(
+                    await run_in_threadpool(provider.project_info), user
+                ),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -1168,13 +1643,15 @@ def create_app(
             "cached_only": cached_only,
         }
         try:
-            payload = provider.cost_summary(
-                user=user,
-                project_ids=tuple(project_ids),
-                project_types=tuple(project_types),
-                cost_owners=tuple(cost_owners),
-                include_unconfirmed=include_unconfirmed,
-                cached_only=cached_only,
+            payload = await run_in_threadpool(
+                lambda: provider.cost_summary(
+                    user=user,
+                    project_ids=tuple(project_ids),
+                    project_types=tuple(project_types),
+                    cost_owners=tuple(cost_owners),
+                    include_unconfirmed=include_unconfirmed,
+                    cached_only=cached_only,
+                )
             )
             payload = _scope_project_payload(payload, user)
             return build_read_model_envelope(
@@ -1196,7 +1673,9 @@ def create_app(
         try:
             return build_read_model_envelope(
                 "off_process_costs",
-                payload=_scope_project_payload(provider.off_process_costs(), user),
+                payload=_scope_project_payload(
+                    await run_in_threadpool(provider.off_process_costs), user
+                ),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -1216,7 +1695,9 @@ def create_app(
         provider: ReadModelProvider = app.state.read_model_provider
         scope = {"limit": limit, "cursor": str(cursor or "")}
         try:
-            payload = provider.cost_code_dict(limit=limit, cursor=cursor)
+            payload = await run_in_threadpool(
+                lambda: provider.cost_code_dict(limit=limit, cursor=cursor)
+            )
             return _a8_read_model_response(
                 response=response,
                 read_model="cost_code_dict",
@@ -1247,7 +1728,9 @@ def create_app(
         provider: ReadModelProvider = app.state.read_model_provider
         scope = {"limit": limit, "cursor": str(cursor or "")}
         try:
-            payload = provider.worker_roster(limit=limit, cursor=cursor)
+            payload = await run_in_threadpool(
+                lambda: provider.worker_roster(limit=limit, cursor=cursor)
+            )
             return _a8_read_model_response(
                 response=response,
                 read_model="worker_roster",
@@ -1272,7 +1755,19 @@ def create_app(
         source_keys: list[str] = Query(default_factory=list),
         limit: int = Query(default=500, ge=1, le=1000),
         offset: int = Query(default=0, ge=0),
+        cursor: str = Query(default=""),
     ) -> ReadModelEnvelope:
+        if offset:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "invalid_cursor",
+                    "message": (
+                        "source transactions uses revision-bound keyset cursors; "
+                        "offset pagination is retired"
+                    ),
+                },
+            )
         provider: ReadModelProvider = app.state.read_model_provider
         clean_source_keys = tuple(
             str(item or "").strip() for item in source_keys if str(item or "").strip()
@@ -1280,21 +1775,35 @@ def create_app(
         scope = {
             "source_keys": list(clean_source_keys),
             "limit": limit,
-            "offset": offset,
         }
+        if str(cursor or "").strip():
+            scope["cursor"] = str(cursor).strip()
         try:
-            return build_read_model_envelope(
-                "source_transactions",
-                scope=scope,
-                payload=_scope_project_payload(
-                    provider.source_transactions(
+            payload = _scope_project_payload(
+                await run_in_threadpool(
+                    lambda: provider.source_transactions(
                         source_keys=clean_source_keys,
                         limit=limit,
                         offset=offset,
-                    ),
-                    user,
+                        cursor=cursor,
+                    )
                 ),
+                user,
             )
+            envelope = build_read_model_envelope(
+                "source_transactions",
+                scope=scope,
+                payload=payload,
+            )
+            projection_revision = str(payload.get("projection_revision") or "").strip()
+            if projection_revision:
+                envelope.snapshot_version = projection_revision
+            return envelope
+        except InvalidReadModelCursor as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_cursor", "message": str(exc)},
+            ) from exc
         except ReadModelUnavailable as exc:
             raise HTTPException(
                 status_code=503,
@@ -1316,7 +1825,9 @@ def create_app(
             )
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            payload = provider.project_mapping(source_project_token=token)
+            payload = await run_in_threadpool(
+                lambda: provider.project_mapping(source_project_token=token)
+            )
             mapping = payload.get("mapping") or {}
             project_id = str(mapping.get("project_id") or "").strip()
             if user.role not in {"super_admin", "admin"}:
@@ -1379,10 +1890,12 @@ def create_app(
             "cursor": str(cursor or ""),
         }
         try:
-            payload = provider.flow_projection(
-                project_ids=effective,
-                limit=limit,
-                cursor=cursor,
+            payload = await run_in_threadpool(
+                lambda: provider.flow_projection(
+                    project_ids=effective,
+                    limit=limit,
+                    cursor=cursor,
+                )
             )
             return _a8_read_model_response(
                 response=response,
@@ -1417,8 +1930,10 @@ def create_app(
         _require_project_access([clean_project_id], user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            payload = provider.project_budget(
-                project_id=clean_project_id, limit=limit, cursor=cursor
+            payload = await run_in_threadpool(
+                lambda: provider.project_budget(
+                    project_id=clean_project_id, limit=limit, cursor=cursor
+                )
             )
             return _a8_read_model_response(
                 response=response,
@@ -1444,7 +1959,11 @@ def create_app(
         effective = _read_model_project_scope(project_ids, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            payload = provider.contract_ledger(project_ids=effective, limit=limit, cursor=cursor)
+            payload = await run_in_threadpool(
+                lambda: provider.contract_ledger(
+                    project_ids=effective, limit=limit, cursor=cursor
+                )
+            )
             return _a8_read_model_response(
                 response=response,
                 read_model="contract_ledger",
@@ -1469,7 +1988,11 @@ def create_app(
         effective = _read_model_project_scope(project_ids, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
-            payload = provider.cost_report(project_ids=effective, limit=limit, cursor=cursor)
+            payload = await run_in_threadpool(
+                lambda: provider.cost_report(
+                    project_ids=effective, limit=limit, cursor=cursor
+                )
+            )
             return _a8_read_model_response(
                 response=response,
                 read_model="cost_report",
@@ -1537,13 +2060,15 @@ def create_app(
             "record_keys": list(clean_record_keys) if view_key == "payment" else [],
         }
         try:
-            payload = provider.analysis_projection(
-                view_key=view_key,
-                project_ids=effective,
-                limit=limit,
-                cursor=cursor,
-                granularity=granularity,
-                record_keys=clean_record_keys,
+            payload = await run_in_threadpool(
+                lambda: provider.analysis_projection(
+                    view_key=view_key,
+                    project_ids=effective,
+                    limit=limit,
+                    cursor=cursor,
+                    granularity=granularity,
+                    record_keys=clean_record_keys,
+                )
             )
             etag = f'"{str(payload.get("canonical_hash") or "")}"'
             projection_revision = str(payload.get("projection_revision") or "")
@@ -1607,6 +2132,37 @@ def create_app(
             limit=limit,
             offset=offset,
         )
+
+    @app.post("/jobs", response_model=ComputeJobResponse)
+    async def start_compute_job(
+        body: ComputeJobStartRequest,
+        request: Request,
+        user: UserContext = Depends(_require_user),
+    ) -> ComputeJobResponse:
+        requested_account_id = str(body.scope.get("account_id") or "").strip()
+        if requested_account_id and requested_account_id != user.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "account_scope_denied",
+                    "message": "job account scope does not match the authenticated user",
+                },
+            )
+        _require_project_access(list(body.resolved_project_ids()), user)
+        repository: BusinessRepository = app.state.repository
+        operation_id, diagnostics_id = _ids(request)
+        try:
+            return await repository.queue_compute_job(
+                body,
+                user=user,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+            )
+        except MutationRejected as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
 
     @app.post("/jobs/run-once", response_model=ComputeJobRunResponse)
     async def run_compute_jobs_once(

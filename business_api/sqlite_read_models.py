@@ -170,7 +170,12 @@ class SQLiteReadModelProvider:
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
+        if str(cursor or "").strip():
+            raise ReadModelUnavailable(
+                "revision-bound source pagination requires the PostgreSQL provider"
+            )
         clean_source_keys = tuple(
             dict.fromkeys(str(item or "").strip() for item in source_keys if str(item or "").strip())
         )
@@ -241,6 +246,34 @@ class SQLiteReadModelProvider:
     ) -> dict[str, Any]:
         del project_ids, limit, cursor
         raise ReadModelUnavailable("cost report read model requires the PostgreSQL provider")
+
+    def source_metadata(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        raise ReadModelUnavailable("source metadata requires the PostgreSQL provider")
+
+    def knowledge_base(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        raise ReadModelUnavailable("knowledge base requires the PostgreSQL provider")
+
+    def reconciliation_results(
+        self, *, limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        del limit, cursor
+        raise ReadModelUnavailable("reconciliation results require the PostgreSQL provider")
+
+    def ai_cost_analysis(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        raise ReadModelUnavailable("AI cost analysis requires the PostgreSQL provider")
+
+    def source_versions(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        raise ReadModelUnavailable("source versions require the PostgreSQL provider")
+
+    def source_import_versions(
+        self, *, limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        del limit, cursor
+        raise ReadModelUnavailable("source import versions require the PostgreSQL provider")
 
     def _custom_columns(
         self, view_key: str, *, include_deleted: bool = False

@@ -170,6 +170,30 @@ class _PatchRecordingRestClient:
         return _RestResponse(204, {})
 
 
+class _HeartbeatRestClient:
+    """PostgREST double for the public session-ready contract."""
+
+    existing_payload = []
+
+    def __init__(self, *args, **kwargs) -> None:
+        self.get_count = 0
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    async def get(self, url, **kwargs):
+        self.get_count += 1
+        if self.get_count == 1:
+            return _RestResponse(200, list(self.existing_payload))
+        return _RestResponse(200, [])
+
+    async def post(self, url, **kwargs):
+        return _RestResponse(201, {})
+
+
 def test_session_heartbeat_rejects_revoked_session(monkeypatch) -> None:
     from admin_service import app as admin_app
 
@@ -194,6 +218,73 @@ def test_session_heartbeat_rejects_revoked_session(monkeypatch) -> None:
 
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "session_revoked"
+
+
+def test_session_heartbeat_returns_explicit_active_ready_contract(monkeypatch) -> None:
+    from admin_service import app as admin_app
+
+    _HeartbeatRestClient.existing_payload = []
+    admin_app.app.dependency_overrides[require_user] = lambda: {
+        "user_id": "user-1",
+        "username": "alice",
+        "org_id": "local",
+        "project_ids": ["project-1"],
+    }
+    monkeypatch.setattr(admin_app.httpx, "AsyncClient", _HeartbeatRestClient)
+    try:
+        response = TestClient(app).post(
+            "/sessions/heartbeat",
+            json={
+                "session_id": "sid-ready",
+                "device_name": "desktop",
+                "machine_id": "machine-1",
+                "app_version": "2.2.2",
+            },
+        )
+    finally:
+        admin_app.app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert response.json()["active"] is True
+    assert response.json()["user_id"] == "user-1"
+    assert response.json()["org_id"] == "local"
+    assert response.json()["project_ids"] == ["project-1"]
+
+
+def test_session_heartbeat_rejects_absolute_age_over_seven_days(monkeypatch) -> None:
+    from admin_service import app as admin_app
+
+    _HeartbeatRestClient.existing_payload = [
+        {
+            "session_id": "sid-old",
+            "revoked_at": None,
+            "login_at": "2000-01-01T00:00:00+00:00",
+        }
+    ]
+    admin_app.app.dependency_overrides[require_user] = lambda: {
+        "user_id": "user-1",
+        "username": "alice",
+    }
+    monkeypatch.setattr(admin_app.httpx, "AsyncClient", _HeartbeatRestClient)
+    try:
+        response = TestClient(app).post(
+            "/sessions/heartbeat",
+            json={
+                "session_id": "sid-old",
+                "device_name": "desktop",
+                "machine_id": "machine-1",
+                "app_version": "2.2.2",
+            },
+        )
+    finally:
+        admin_app.app.dependency_overrides.clear()
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == {
+        "code": "session_expired",
+        "message": "session exceeded the seven day absolute age limit",
+    }
 
 
 def test_force_offline_revokes_session_instead_of_deleting(monkeypatch) -> None:

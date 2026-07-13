@@ -1,0 +1,679 @@
+"""Complete, UI-facing cloud snapshot envelopes.
+
+Provider read models intentionally keep their own keyset pagination and native
+shapes.  This module is the single boundary that turns those internal pages
+into one complete, revision-bound payload for the desktop runtime.  The UI does
+not infer entity identity, editable fields, or mutation routes.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from .widget_projections import cost_report_widget_payload, project_budget_widget_payload
+
+SCHEMA_VERSION = "cloud_ui_snapshot.v1"
+
+VIEW_ALIASES = {
+    "contracts": "contract_ledger",
+    "contract": "contract_ledger",
+    "cost_reports": "cost_report",
+    "off_process_costs": "off_process_cost",
+    "project_budgets": "project_budget",
+    "projects": "project_master",
+    "vendors": "vendor_master",
+    "worker_master": "worker_roster",
+}
+
+PAGED_COLLECTIONS: dict[str, tuple[str, ...]] = {
+    "ai_cost_analysis": ("rows",),
+    "contract_ledger": ("contracts", "lines"),
+    "cost_code": ("rows",),
+    "cost_code_dict": ("rows",),
+    "cost_report": ("snapshots",),
+    "fee_category": ("rows",),
+    "flow": ("details",),
+    "flow_projection": ("details",),
+    "knowledge_base": ("rows",),
+    "metrics": ("rows",),
+    "payment": ("rows",),
+    "project_budget": ("versions",),
+    "reconciliation_results": ("rows",),
+    "source_import_versions": ("rows",),
+    "source_metadata": ("rows",),
+    "source_transactions": ("rows",),
+    "source_versions": ("rows",),
+    "supplier": ("rows",),
+    "worker_roster": ("rows",),
+}
+
+PROJECT_INFO_PROFILE_FIELDS = {
+    "project_info_project_type": "project_type",
+    "project_info_cost_owner": "cost_owner",
+    "project_info_latest_progress": "latest_progress",
+    "project_info_area_type": "area_type",
+    "project_info_house_type": "house_type",
+    "project_info_floor_count": "floor_count",
+    "project_info_construction_type": "construction_type",
+    "project_info_zone": "zone",
+    "project_info_occupancy_group": "occupancy_group",
+    "project_info_plot_area": "plot_area",
+    "project_info_main_living_area": "main_living_area",
+    "project_info_main_floor_1_area": "main_floor_1_area",
+    "project_info_main_floor_2_area": "main_floor_2_area",
+    "project_info_main_floor_3_area": "main_floor_3_area",
+    "project_info_main_garage_area": "main_garage_area",
+    "project_info_main_porch_area": "main_porch_area",
+    "project_info_main_balcony_deck_area": "main_balcony_deck_area",
+    "project_info_main_exterior_wall_area": "main_exterior_wall_area",
+    "project_info_main_roof_area": "main_roof_area",
+    "project_info_adu_living_area": "adu_living_area",
+    "project_info_adu_garage_area": "adu_garage_area",
+    "project_info_adu_porch_area": "adu_porch_area",
+    "project_info_adu_balcony_deck_area": "adu_balcony_deck_area",
+    "project_info_adu_exterior_wall_area": "adu_exterior_wall_area",
+    "project_info_adu_roof_area": "adu_roof_area",
+    "project_info_show_in_cost_summary": "show_in_cost_summary",
+}
+
+
+def canonical_view_key(view_key: str) -> str:
+    clean = str(view_key or "").strip().replace("-", "_")
+    return VIEW_ALIASES.get(clean, clean)
+
+
+def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
+    """Merge provider pages without duplicating non-paged presentation metadata."""
+    if not pages:
+        return {}
+    first = pages[0]
+    if not isinstance(first, dict):
+        if len(pages) != 1:
+            raise ValueError("non-object runtime snapshot cannot be paginated")
+        return first
+    merged = dict(first)
+    collections = PAGED_COLLECTIONS.get(canonical_view_key(view_key), ())
+    for key in collections:
+        merged[key] = list(first.get(key) or [])
+    expected_revision = str(first.get("projection_revision") or "")
+    for page in pages[1:]:
+        if not isinstance(page, dict):
+            raise ValueError("runtime snapshot page shape changed during pagination")
+        if str(page.get("projection_revision") or "") != expected_revision:
+            raise ValueError("runtime snapshot revision changed during pagination")
+        for key in collections:
+            values = page.get(key) or []
+            if not isinstance(values, list):
+                raise ValueError(f"runtime snapshot collection {key!r} is not a list")
+            merged[key].extend(values)
+    merged["has_more"] = False
+    merged["next_cursor"] = ""
+    merged["complete"] = True
+    merged.pop("canonical_hash", None)
+    clean_view = canonical_view_key(view_key)
+    if clean_view == "project_budget":
+        merged["widget_payload"] = project_budget_widget_payload(merged)
+    elif clean_view == "cost_report":
+        merged["widget_payload"] = cost_report_widget_payload(merged)
+    return merged
+
+
+def normalize_runtime_snapshot(
+    view_key: str,
+    payload: Any,
+    *,
+    preferences: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return one stable, complete UI projection with server-declared mutation routes."""
+    clean_view = canonical_view_key(view_key)
+    native = dict(payload) if isinstance(payload, dict) else {"rows": list(payload or [])}
+    if clean_view == "project_budget" and "widget_payload" not in native:
+        native["widget_payload"] = project_budget_widget_payload(native)
+    elif clean_view == "cost_report" and "widget_payload" not in native:
+        native["widget_payload"] = cost_report_widget_payload(native)
+    source_rows = _source_rows(clean_view, native)
+    rows = [_normalize_row(clean_view, row, native) for row in source_rows]
+    pref = dict(preferences or {})
+    pref_payload = _json_object(pref.get("preferences") or pref.get("preferences_json"))
+    presentation = _presentation(clean_view, native)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "view_key": clean_view,
+        "complete": True,
+        "projection_revision": (
+            str(native.get("projection_revision"))
+            if native.get("projection_revision") is not None
+            else "0"
+        ),
+        "generated_at": str(native.get("generated_at") or ""),
+        "rows": rows,
+        "presentation": presentation,
+        "preferences": {
+            "view_key": clean_view,
+            "preferences": pref_payload,
+            "revision": _int(pref.get("revision")),
+        },
+    }
+
+
+def _source_rows(view_key: str, native: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if view_key == "contract_ledger":
+        rows = [dict(row, row_kind="contract") for row in native.get("contracts") or []]
+        rows.extend(dict(row, row_kind="line") for row in native.get("lines") or [])
+        return rows
+    key = {
+        "cost_report": "snapshots",
+        "flow": "details",
+        "flow_projection": "details",
+        "project_budget": "versions",
+    }.get(view_key, "rows")
+    return [dict(row) for row in native.get(key) or [] if isinstance(row, Mapping)]
+
+
+def _normalize_row(
+    view_key: str,
+    raw: Mapping[str, Any],
+    native: Mapping[str, Any],
+) -> dict[str, Any]:
+    row = dict(raw)
+    values = dict(row.get("values") or row)
+    row_key = _row_key(view_key, row, values)
+    entity_type, entity_id = _entity_identity(view_key, row, values, row_key)
+    row_revision = _row_revision(view_key, row, native, entity_id)
+    mutations = _field_mutations(
+        view_key,
+        row,
+        values,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        row_revision=row_revision,
+        native=native,
+    )
+    field_revisions = {
+        field: _int(descriptor.get("expected_revision", row_revision))
+        for field, descriptor in mutations.items()
+    }
+    row_actions = _row_actions(
+        view_key,
+        row,
+        values,
+        entity_id=entity_id,
+        row_revision=row_revision,
+        native=native,
+    )
+    return {
+        "row_key": row_key,
+        "values": values,
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+        "row_revision": row_revision,
+        "field_revisions": field_revisions,
+        "editable_fields": list(mutations),
+        "field_mutations": mutations,
+        "row_actions": row_actions,
+    }
+
+
+def _row_key(view_key: str, row: Mapping[str, Any], values: Mapping[str, Any]) -> str:
+    candidates = {
+        "contract_ledger": ("row_key", "id"),
+        "cost_code_dict": ("row_key", "code"),
+        "flow": ("row_id", "row_key", "record_key"),
+        "flow_projection": ("row_id", "row_key", "record_key"),
+        "off_process_cost": ("row_key", "id"),
+        "project_budget": ("row_key", "version_id"),
+        "project_info": ("row_key", "project_id"),
+        "project_master": ("row_key", "project_uid", "project_id"),
+        "vendor_master": ("row_key", "vendor_uid", "vendor_id"),
+        "worker_roster": ("row_key", "id"),
+    }.get(view_key, ("row_key", "id", "record_key"))
+    for key in candidates:
+        value = row.get(key, values.get(key))
+        if str(value or "").strip():
+            return str(value).strip()
+    raise ValueError(f"runtime {view_key!r} row has no stable identity")
+
+
+def _entity_identity(
+    view_key: str,
+    row: Mapping[str, Any],
+    values: Mapping[str, Any],
+    row_key: str,
+) -> tuple[str, str]:
+    if view_key == "contract_ledger":
+        return (
+            ("contract_ledger_line", row_key)
+            if row.get("row_kind") == "line"
+            else ("contract_ledger", row_key)
+        )
+    mapping = {
+        "cost_code_dict": "cost_code_dict",
+        "cost_summary": "project_profile",
+        "flow": "split_row",
+        "flow_projection": "split_row",
+        "off_process_cost": "off_process_cost",
+        "project_budget": "project_budget_version",
+        "project_info": "project_profile",
+        "project_master": "project_master",
+        "vendor_master": "vendor_master",
+        "worker_roster": "worker_master",
+    }
+    if view_key == "supplier" and str(values.get("vendor_id") or "").strip():
+        return "vendor_master", str(values["vendor_id"]).strip()
+    return mapping.get(view_key, "projection_row"), row_key
+
+
+def _row_revision(
+    view_key: str,
+    row: Mapping[str, Any],
+    native: Mapping[str, Any],
+    entity_id: str,
+) -> int:
+    revisions = native.get("entity_revisions") or {}
+    if isinstance(revisions, Mapping) and entity_id in revisions:
+        return _int(revisions.get(entity_id))
+    for key in ("row_revision", "revision", "output_revision"):
+        if row.get(key) is not None:
+            return _int(row.get(key))
+    return 0
+
+
+def _field_mutations(
+    view_key: str,
+    row: Mapping[str, Any],
+    values: Mapping[str, Any],
+    *,
+    entity_type: str,
+    entity_id: str,
+    row_revision: int,
+    native: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    if view_key == "project_info":
+        return _project_info_mutations(entity_id, row, values, native, row_revision)
+    if view_key == "cost_summary":
+        return _cost_summary_mutations(entity_id, row, values, native, row_revision)
+    if view_key in {"project_master", "vendor_master"}:
+        fields = (
+            {
+                "project_info_project_id": "project_info_project_id",
+                "project_info_project_name": "project_info_project_name",
+                "project_info_is_sub_row": "project_info_is_sub_row",
+            }
+            if view_key == "project_master"
+            else {
+                "vendor_id": "vendor_id",
+                "supplier_name": "supplier_name",
+                "vendor_scope_of_work": "vendor_scope_of_work",
+            }
+        )
+        return {
+            column: _descriptor(
+                entity_type=entity_type,
+                entity_id=entity_id,
+                field_key=field,
+                expected_revision=row_revision,
+                payload={"field_key": field},
+            )
+            for column, field in fields.items()
+        }
+    if view_key == "supplier" and entity_type == "vendor_master":
+        return {
+            column: _descriptor(
+                entity_type="vendor_master",
+                entity_id=entity_id,
+                field_key=column,
+                expected_revision=row_revision,
+                payload={"field_key": column},
+            )
+            for column in ("vendor_id", "supplier_name", "vendor_scope_of_work")
+        }
+    if view_key == "cost_code_dict":
+        fields = {
+            "ccd_desc": "description",
+            "ccd_desc_zh": "desc_zh",
+            "ccd_scope_en": "scope_en",
+            "ccd_scope_zh": "scope_zh",
+        }
+        return {
+            column: _descriptor(
+                entity_type="cost_code_dict",
+                entity_id=entity_id,
+                field_key=field,
+                expected_revision=row_revision,
+                payload={"code": entity_id, "field_key": field},
+            )
+            for column, field in fields.items()
+        }
+    if view_key == "worker_roster":
+        return {
+            column: _descriptor(
+                entity_type="worker_master",
+                entity_id=entity_id,
+                field_key=field,
+                expected_revision=row_revision,
+                payload={"id": entity_id, "field_key": field},
+            )
+            for column, field in {
+                "wk_name": "worker_name",
+                "wk_trade": "labor_trade",
+                "wk_cost_code": "scope_cost_code",
+                "wk_recognized_name": "recognized_name",
+            }.items()
+        }
+    if view_key == "off_process_cost":
+        project_id = str(values.get("project_id") or "")
+        return {
+            column: _descriptor(
+                entity_type="off_process_cost",
+                entity_id=entity_id,
+                field_key=field,
+                expected_revision=row_revision,
+                payload={"row_id": entity_id, "project_id": project_id, "field_key": field},
+            )
+            for column, field in {
+                "op_project": "project_id",
+                "op_cost_code": "cost_code",
+                "op_payee": "payee",
+                "op_amount": "amount",
+                "op_cost_item": "cost_item",
+                "op_cost_desc": "cost_desc",
+                "op_pay_date": "pay_date",
+                "op_include_dynamic": "include_in_dynamic",
+            }.items()
+        }
+    if view_key in {"flow", "flow_projection"}:
+        return _flow_mutations(row, values, row_revision)
+    if view_key == "contract_ledger":
+        return _contract_mutations(row, values, entity_type, entity_id, row_revision)
+    return {}
+
+
+def _row_actions(
+    view_key: str,
+    row: Mapping[str, Any],
+    values: Mapping[str, Any],
+    *,
+    entity_id: str,
+    row_revision: int,
+    native: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    del row
+    if view_key == "project_budget":
+        project_id = str(native.get("project_id") or "")
+        return {
+            "budget_version": {
+                "entity_type": "project_budget_version",
+                "entity_id": project_id,
+                "expected_revision": row_revision,
+                "operations": [
+                    "upsert",
+                    "set_current",
+                    "update_current",
+                    "soft_delete",
+                    "restore",
+                    "hard_delete",
+                    "rename",
+                ],
+                "payload": {"project_id": project_id, "version_id": entity_id},
+            }
+        }
+    if view_key == "cost_report":
+        project_id = str(values.get("project_id") or native.get("project_id") or "")
+        return {
+            "snapshot_lifecycle": {
+                "entity_type": "cost_report_snapshot",
+                "entity_id": entity_id,
+                "expected_revision": row_revision,
+                "operations": ["delete", "restore"],
+                "payload": {"project_id": project_id},
+            }
+        }
+    return {}
+
+
+def _project_info_mutations(
+    project_id: str,
+    row: Mapping[str, Any],
+    values: Mapping[str, Any],
+    native: Mapping[str, Any],
+    row_revision: int,
+) -> dict[str, dict[str, Any]]:
+    mutations: dict[str, dict[str, Any]] = {}
+    master_revision = _int(row.get("project_revision", row_revision))
+    for column in (
+        "project_info_project_id",
+        "project_info_project_name",
+        "project_info_is_sub_row",
+    ):
+        mutations[column] = _descriptor(
+            entity_type="project_master",
+            entity_id=project_id,
+            field_key=column,
+            expected_revision=master_revision,
+            payload={"field_key": column},
+        )
+    for column, field in PROJECT_INFO_PROFILE_FIELDS.items():
+        mutations[column] = _descriptor(
+            entity_type="project_profile",
+            entity_id=project_id,
+            field_key=field,
+            expected_revision=_int(row.get("profile_revision", row_revision)),
+            payload={"field_key": field},
+        )
+    _add_custom_mutations(mutations, "project_info", project_id, native)
+    return mutations
+
+
+def _cost_summary_mutations(
+    project_id: str,
+    row: Mapping[str, Any],
+    values: Mapping[str, Any],
+    native: Mapping[str, Any],
+    row_revision: int,
+) -> dict[str, dict[str, Any]]:
+    mutations = {
+        column: _descriptor(
+            entity_type="project_profile",
+            entity_id=project_id,
+            field_key=field,
+            expected_revision=_int(row.get("profile_revision", row_revision)),
+            payload={"field_key": field},
+        )
+        for column, field in {
+            "summary_project_type": "project_type",
+            "summary_cost_owner": "cost_owner",
+            "summary_latest_progress": "latest_progress",
+            "summary_area_type": "area_type",
+        }.items()
+    }
+    revisions = native.get("entity_revisions") or {}
+    for column, field in {
+        "summary_pending_cost": "override_pending_cost",
+        "summary_pending_cost_note": "override_pending_cost_note",
+    }.items():
+        override_id = f"{project_id}:{field}"
+        mutations[column] = _descriptor(
+            entity_type="project_cost_override",
+            entity_id=override_id,
+            field_key=field,
+            expected_revision=_int(revisions.get(override_id)) if isinstance(revisions, Mapping) else 0,
+            payload={"project_id": project_id, "field_key": field},
+        )
+    _add_custom_mutations(mutations, "cost_summary", project_id, native)
+    return mutations
+
+
+def _add_custom_mutations(
+    target: dict[str, dict[str, Any]],
+    view_key: str,
+    row_key: str,
+    native: Mapping[str, Any],
+) -> None:
+    revisions = native.get("entity_revisions") or {}
+    for column in native.get("custom_columns") or []:
+        column_key = str((column or {}).get("column_key") or "").strip()
+        if not column_key:
+            continue
+        entity_id = f"{view_key}:{row_key}:{column_key}"
+        target[column_key] = _descriptor(
+            entity_type="custom_cell_value",
+            entity_id=entity_id,
+            field_key=column_key,
+            expected_revision=(
+                _int(revisions.get(f"{row_key}:{column_key}"))
+                if isinstance(revisions, Mapping)
+                else 0
+            ),
+            payload={
+                "view_key": view_key,
+                "row_key": row_key,
+                "column_key": column_key,
+                "project_id": row_key,
+            },
+        )
+
+
+def _flow_mutations(
+    row: Mapping[str, Any], values: Mapping[str, Any], row_revision: int
+) -> dict[str, dict[str, Any]]:
+    row_id = str(row.get("row_id") or values.get("row_id") or "")
+    project_id = str(values.get("recognized_project_id") or "")
+    mutations = {
+        column: _descriptor(
+            entity_type="split_row",
+            entity_id=row_id,
+            field_key=field,
+            expected_revision=row_revision,
+            operation="update",
+            payload={"row_id": row_id, "project_id": project_id, "field_key": field},
+        )
+        for column, field in {
+            "project_name": "project_name",
+            "cost_code": "cost_code",
+            "split_amount": "split_amount",
+            "split_basis": "split_basis",
+        }.items()
+    }
+    record_id = _int(values.get("record_id"))
+    if record_id:
+        mutations["include_in_dynamic"] = _descriptor(
+            entity_type="cell_state",
+            entity_id=f"{record_id}:include_in_dynamic",
+            field_key="include_in_dynamic",
+            expected_revision=_int(values.get("cell_state_revision")),
+            payload={
+                "record_id": record_id,
+                "column": "include_in_dynamic",
+                "project_id": project_id,
+            },
+        )
+    mutations["attributed_contract"] = _descriptor(
+        entity_type="contract_row_override",
+        entity_id=row_id,
+        field_key="contract_ids",
+        expected_revision=_int(values.get("contract_override_revision")),
+        payload={"row_id": row_id, "project_id": project_id},
+    )
+    return mutations
+
+
+def _contract_mutations(
+    row: Mapping[str, Any],
+    values: Mapping[str, Any],
+    entity_type: str,
+    entity_id: str,
+    row_revision: int,
+) -> dict[str, dict[str, Any]]:
+    if entity_type == "contract_ledger_line":
+        fields = {
+            "led_split_project": "project_id",
+            "led_scope_code": "scope_cost_code",
+            "led_scope_split_amount": "split_amount",
+        }
+        base = {"id": entity_id, "contract_id": str(values.get("contract_id") or "")}
+    else:
+        fields = {
+            "led_projects": "project_id",
+            "led_scope": "contract_name",
+            "led_vendor_name": "vendor_name",
+            "led_contracting_method": "contracting_method",
+            "led_award_status": "award_status",
+            "led_contract_amount": "contract_amount",
+            "led_signed_date": "signed_date",
+            "led_remark": "remark",
+        }
+        base = {"id": entity_id, "project_id": str(values.get("project_id") or "")}
+    return {
+        column: _descriptor(
+            entity_type=entity_type,
+            entity_id=entity_id,
+            field_key=field,
+            expected_revision=row_revision,
+            payload={**base, "field_key": field},
+        )
+        for column, field in fields.items()
+    }
+
+
+def _descriptor(
+    *,
+    entity_type: str,
+    entity_id: str,
+    field_key: str,
+    expected_revision: int,
+    payload: Mapping[str, Any],
+    operation: str = "upsert",
+) -> dict[str, Any]:
+    return {
+        "operation": operation,
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+        "field_key": field_key,
+        "expected_revision": expected_revision,
+        "payload": dict(payload),
+    }
+
+
+def _presentation(view_key: str, native: Mapping[str, Any]) -> dict[str, Any]:
+    row_keys = set(PAGED_COLLECTIONS.get(view_key, ())) | {
+        "canonical_hash",
+        "complete",
+        "has_more",
+        "next_cursor",
+        "rows",
+        "tabs",
+    }
+    metadata = {key: value for key, value in native.items() if key not in row_keys}
+    metadata.pop("projection_revision", None)
+    metadata.pop("generated_at", None)
+    metadata.pop("schema_version", None)
+    widget_payload = metadata.pop("widget_payload", None)
+    presentation = {
+        "kind": view_key,
+        "source_schema_version": str(native.get("schema_version") or "provider_native.v1"),
+        "metadata": metadata,
+    }
+    if widget_payload is not None:
+        presentation["widget_payload"] = widget_payload
+    return presentation
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return dict(parsed) if isinstance(parsed, Mapping) else {}
+    return {}
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0

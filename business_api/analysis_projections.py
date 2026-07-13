@@ -576,7 +576,8 @@ def _payment_rows(
         left join cloud_cost_code_dict dict on dict.org_id=leaf.org_id and dict.code=leaf.recognized_cost_code
           and coalesce(dict.is_deleted,0)=0
         left join business_project_rollup_rows rollup on rollup.org_id=leaf.org_id and rollup.project_id=leaf.recognized_project_id
-        where leaf.org_id=%s and leaf.is_leaf=true and leaf.recognized_project_id=any(%s)
+        where leaf.org_id=%s and leaf.is_leaf=true
+          and coalesce(source.is_deleted,0)=0 and leaf.recognized_project_id=any(%s)
           and (%s::text[] = '{}'::text[] or source.record_key=any(%s))""",
         (org_id, list(project_ids), list(record_keys), list(record_keys)),
     )

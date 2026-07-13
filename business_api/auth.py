@@ -77,6 +77,7 @@ class SupabaseAuthBackend:
             username=str(username or "").strip(),
             role=str(app_metadata.get("role") or "editor"),
             display_name=str(metadata.get("display_name") or ""),
+            org_id=str(app_metadata.get("org_id") or "local"),
             project_ids=project_ids,
             force_password_change=bool(metadata.get("force_password_change")),
             password_policy_version=str(metadata.get("password_policy_version") or ""),
@@ -118,6 +119,7 @@ class SupabaseAuthBackend:
             user_id=user_id,
             role=str(app_metadata.get("role") or "editor"),
             display_name=str(metadata.get("display_name") or ""),
+            org_id=str(app_metadata.get("org_id") or "local"),
             project_ids=project_ids,
             force_password_change=bool(metadata.get("force_password_change")),
         )

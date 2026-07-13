@@ -7,13 +7,22 @@ import binascii
 import hashlib
 import json
 import re
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from .analysis_projections import read_analysis_projection
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
+from .widget_projections import (
+    cost_report_widget_payload,
+    metrics_widget_payload,
+    payment_widget_payload,
+    project_budget_widget_payload,
+)
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 
@@ -43,6 +52,16 @@ PROFILE_NUMERIC_FIELDS = (
 )
 
 
+@dataclass(frozen=True)
+class PostgresReadMetrics:
+    query_count: int
+    query_failure_count: int
+    pool_wait_seconds_total: float
+    pool_wait_seconds_max: float
+    query_seconds_total: float
+    query_seconds_max: float
+
+
 class PostgresReadModelProvider:
     def __init__(
         self,
@@ -50,10 +69,83 @@ class PostgresReadModelProvider:
         *,
         org_id: str = ORG_ID,
         query_runner: QueryRunner | None = None,
+        pool_min_size: int = 1,
+        pool_max_size: int = 8,
+        pool_timeout_seconds: int = 5,
+        connection_pool: Any | None = None,
     ) -> None:
         self._dsn = dsn
         self._org_id = org_id
         self._query_runner = query_runner
+        self._pool_min_size = max(1, int(pool_min_size))
+        self._pool_max_size = max(self._pool_min_size, int(pool_max_size))
+        self._pool_timeout_seconds = max(1, int(pool_timeout_seconds))
+        self._pool = connection_pool
+        self._pool_lock = threading.Lock()
+        self._metrics_lock = threading.Lock()
+        self._query_count = 0
+        self._query_failure_count = 0
+        self._pool_wait_seconds_total = 0.0
+        self._pool_wait_seconds_max = 0.0
+        self._query_seconds_total = 0.0
+        self._query_seconds_max = 0.0
+
+    def metrics_snapshot(self) -> PostgresReadMetrics:
+        with self._metrics_lock:
+            return PostgresReadMetrics(
+                query_count=self._query_count,
+                query_failure_count=self._query_failure_count,
+                pool_wait_seconds_total=self._pool_wait_seconds_total,
+                pool_wait_seconds_max=self._pool_wait_seconds_max,
+                query_seconds_total=self._query_seconds_total,
+                query_seconds_max=self._query_seconds_max,
+            )
+
+    def close(self) -> None:
+        with self._pool_lock:
+            pool = self._pool
+            self._pool = None
+        if pool is not None:
+            pool.close()
+
+    def _connection_pool(self) -> Any:
+        if self._pool is not None:
+            return self._pool
+        with self._pool_lock:
+            if self._pool is None:
+                from psycopg.rows import dict_row
+                from psycopg_pool import ConnectionPool
+
+                pool = ConnectionPool(
+                    conninfo=self._dsn,
+                    min_size=self._pool_min_size,
+                    max_size=self._pool_max_size,
+                    timeout=self._pool_timeout_seconds,
+                    kwargs={"row_factory": dict_row},
+                    open=False,
+                    name="costflow-read-models",
+                )
+                pool.open(wait=True, timeout=self._pool_timeout_seconds)
+                self._pool = pool
+        return self._pool
+
+    def _record_query_metrics(
+        self,
+        *,
+        pool_wait_seconds: float,
+        query_seconds: float,
+        failed: bool,
+    ) -> None:
+        with self._metrics_lock:
+            self._query_count += 1
+            self._query_failure_count += int(failed)
+            self._pool_wait_seconds_total += pool_wait_seconds
+            self._pool_wait_seconds_max = max(
+                self._pool_wait_seconds_max,
+                pool_wait_seconds,
+            )
+            self._query_seconds_total += query_seconds
+            self._query_seconds_max = max(self._query_seconds_max, query_seconds)
 
     def project_master(self) -> list[dict[str, Any]]:
         rows = self._fetchall(
@@ -154,6 +246,8 @@ class PostgresReadModelProvider:
                     "section": "confirmed",
                     "values": values,
                     "lineage": {},
+                    "project_revision": _int(row.get("project_revision")),
+                    "profile_revision": _int(row.get("profile_revision")),
                 }
             )
             entity_revisions[project_id] = _int(row.get("profile_revision"))
@@ -220,6 +314,8 @@ class PostgresReadModelProvider:
                     "section": "confirmed",
                     "values": values,
                     "lineage": {},
+                    "project_revision": _int(row.get("project_revision")),
+                    "profile_revision": _int(row.get("profile_revision")),
                 }
             )
             entity_revisions[f"{project_id}:override_pending_cost"] = _int(
@@ -279,15 +375,70 @@ class PostgresReadModelProvider:
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
         clean_source_keys = tuple(dict.fromkeys(_text(item) for item in source_keys if _text(item)))
         clean_limit = max(1, min(int(limit or 500), 1000))
-        clean_offset = max(0, int(offset or 0))
-        where = ""
+        if int(offset or 0) != 0:
+            raise InvalidReadModelCursor(
+                "source transactions requires revision-bound keyset cursor pagination"
+            )
+        manifest_where = ""
+        manifest_params: tuple[Any, ...] = ()
+        if clean_source_keys:
+            manifest_where = "where source_key = any(%s)"
+            manifest_params = (list(clean_source_keys),)
+        manifest_rows = self._fetchall(
+            f"""
+            select source_key,revision,content_hash,row_count,source_batch_id,generated_at
+            from business_source_snapshot_manifests
+            {manifest_where}
+            order by source_key
+            """,
+            manifest_params,
+        )
+        if clean_source_keys and {
+            _text(row.get("source_key")) for row in manifest_rows
+        } != set(clean_source_keys):
+            raise ReadModelUnavailable(
+                "source transaction snapshot manifest is incomplete for the requested scope"
+            )
+        manifest_canonical = json.dumps(
+            [
+                {
+                    "source_key": _text(row.get("source_key")),
+                    "revision": _int(row.get("revision")),
+                    "content_hash": _text(row.get("content_hash")),
+                    "row_count": _int(row.get("row_count")),
+                    "source_batch_id": _text(row.get("source_batch_id")),
+                }
+                for row in manifest_rows
+            ],
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        aggregate_hash = hashlib.sha256(manifest_canonical.encode("utf-8")).hexdigest()
+        if len(manifest_rows) == 1:
+            projection_revision = (
+                f"source_transactions:{_int(manifest_rows[0].get('revision'))}"
+            )
+        else:
+            projection_revision = f"source_transactions:{aggregate_hash[:24]}"
+        scope_hash = _source_scope_hash(clean_source_keys)
+        after = _decode_source_cursor(
+            cursor,
+            projection_revision=projection_revision,
+            scope_hash=scope_hash,
+        )
+        where = "where coalesce(is_deleted,0)=0"
         params: list[Any] = []
         if clean_source_keys:
-            where = "where source_key = any(%s)"
+            where += " and source_key = any(%s)"
             params.append(list(clean_source_keys))
+        if after:
+            where += " and (source_key, record_key) > (%s, %s)"
+            params.extend(after)
         rows = self._fetchall_optional(
             f"""
             select
@@ -326,20 +477,37 @@ class PostgresReadModelProvider:
                 source_batch_id
             from source_transactions
             {where}
-            order by source_key asc, imported_at desc, source_row asc nulls last, record_key asc
-            limit %s offset %s
+            order by source_key asc, record_key asc
+            limit %s
             """,
-            tuple(params + [clean_limit + 1, clean_offset]),
+            tuple(params + [clean_limit + 1]),
         )
         has_more = len(rows) > clean_limit
         page_rows = rows[:clean_limit]
-        return {
+        next_cursor = ""
+        if has_more and page_rows:
+            last = page_rows[-1]
+            next_cursor = _encode_source_cursor(
+                projection_revision=projection_revision,
+                scope_hash=scope_hash,
+                key=(_text(last.get("source_key")), _text(last.get("record_key"))),
+            )
+        payload = {
+            "schema_version": "source_transactions.v2",
             "rows": [_row_dict(row) for row in page_rows],
             "limit": clean_limit,
-            "offset": clean_offset,
             "has_more": has_more,
+            "next_cursor": next_cursor,
             "source_keys": list(clean_source_keys),
+            "projection_revision": projection_revision,
+            "aggregate_hash": aggregate_hash,
+            "generated_at": max(
+                (_text(row.get("generated_at")) for row in manifest_rows),
+                default="",
+            ),
         }
+        payload["canonical_hash"] = _a8_canonical_hash(payload)
+        return payload
 
     def cost_code_dict(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
         return self._a8_page(
@@ -447,6 +615,7 @@ class PostgresReadModelProvider:
         source_rows = self._fetchall(
             """select source_key,record_key,desc_project,desc_project_addr,
               sw_project_addr,raw_json from source_transactions
+            where coalesce(is_deleted,0)=0
             order by source_key,record_key""",
             (),
         )
@@ -518,25 +687,49 @@ class PostgresReadModelProvider:
         next_cursor = ""
         if clean_project_ids:
             detail_query = """
-                select flow.recognized_project_id, flow.source_key, flow.record_key,
-                       flow.recognized_cost_code, flow.split_amount, flow.source_batch_id,
-                       flow.output_revision, coalesce(source.payee, '') as raw_payee,
+                select leaf.recognized_project_id, leaf.source_key, leaf.record_key,
+                       leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
+                       leaf.sort_order, leaf.is_leaf, leaf.project_name, leaf.cost_code,
+                       leaf.recognized_project_state, leaf.recognized_project_name,
+                       leaf.recognized_cost_code, leaf.recognized_cost_code_state,
+                       leaf.recognized_cost_code_desc, leaf.split_amount,
+                       coalesce(manual.split_basis, '') as split_basis,
+                       coalesce(manual.warning_flags, '') as warning_flags,
+                       leaf.is_user_modified, leaf.source_batch_id, leaf.output_revision,
+                       coalesce(manual.revision, leaf.output_revision, 0) as row_revision,
+                       coalesce(cell.value, '') as include_in_dynamic,
+                       coalesce(cell.revision, 0) as cell_state_revision,
+                       coalesce(override.contract_ids_json, '[]') as contract_ids_json,
+                       coalesce(override.revision, 0) as contract_override_revision,
+                       coalesce(source.payee, '') as raw_payee,
                        coalesce(vendor.recognized_vendor_id, '') as vendor_id,
                        coalesce(vendor.recognized_vendor_name, '') as vendor_name,
                        coalesce(source.desc_reason, '') as desc_reason,
                        coalesce(source.desc_details, '') as desc_details
-                from business_flow_projection_rows flow
+                from business_flow_projection_leaf_rows leaf
                 join source_transactions source
-                  on source.source_key=flow.source_key and source.record_key=flow.record_key
+                  on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+                 and coalesce(source.is_deleted,0)=0
                 left join business_vendor_resolution_rows vendor
-                  on vendor.org_id=flow.org_id and vendor.source_key=flow.source_key
-                 and vendor.record_key=flow.record_key
-                where flow.org_id=%s and flow.recognized_project_id=any(%s)
+                  on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
+                 and vendor.record_key=leaf.record_key
+                left join split_rows manual
+                  on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+                 and coalesce(manual.is_deleted,0)=0
+                left join cell_state cell
+                  on cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
+                 and coalesce(cell.is_deleted,0)=0
+                left join cloud_contract_row_overrides override
+                  on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+                 and coalesce(override.is_deleted,0)=0
+                where leaf.org_id=%s and leaf.recognized_project_id=any(%s)
+                  and leaf.is_leaf=true
             """
             params: tuple[Any, ...]
             if cursor_key is not None:
                 detail_query += """
-                  and (recognized_project_id, source_key, record_key) > (%s,%s,%s)
+                  and (leaf.recognized_project_id, leaf.source_key,
+                       leaf.record_key, leaf.row_id) > (%s,%s,%s,%s)
                 """
                 params = (
                     self._org_id,
@@ -544,12 +737,14 @@ class PostgresReadModelProvider:
                     cursor_key[0],
                     cursor_key[1],
                     cursor_key[2],
+                    cursor_key[3],
                     clean_limit + 1,
                 )
             else:
                 params = (self._org_id, list(clean_project_ids), clean_limit + 1)
             detail_query += """
-                order by recognized_project_id, source_key, record_key
+                order by leaf.recognized_project_id, leaf.source_key,
+                         leaf.record_key, leaf.row_id
                 limit %s
             """
             fetched = fetch(detail_query, params)
@@ -564,16 +759,16 @@ class PostgresReadModelProvider:
                         last["recognized_project_id"],
                         last["source_key"],
                         last["record_key"],
+                        last["row_id"],
                     ),
                 )
             rollups = [
                 _flow_rollup(row)
                 for row in fetch(
                     """select recognized_project_id, sum(split_amount) as split_amount,
-                              sum(row_count) as row_count,
-                              max(output_revision) as output_revision
-                    from business_flow_projection_rollups
-                    where org_id=%s and recognized_project_id=any(%s)
+                              count(*) as row_count, max(output_revision) as output_revision
+                    from business_flow_projection_leaf_rows
+                    where org_id=%s and recognized_project_id=any(%s) and is_leaf=true
                     group by recognized_project_id
                     order by recognized_project_id""",
                     (self._org_id, list(clean_project_ids)),
@@ -662,6 +857,7 @@ class PostgresReadModelProvider:
             "projection_revision": projection_revision,
             "generated_at": _text(revision_row.get("generated_at")),
         }
+        payload["widget_payload"] = project_budget_widget_payload(payload)
         payload["canonical_hash"] = _a8_canonical_hash(payload)
         return payload
 
@@ -725,18 +921,27 @@ class PostgresReadModelProvider:
     def cost_report(
         self, *, project_ids: tuple[str, ...], limit: int = 100, cursor: str = ""
     ) -> dict[str, Any]:
-        return self._project_scoped_page(
+        payload = self._project_scoped_page(
             read_model="cost_report",
             project_ids=project_ids,
             limit=limit,
             cursor=cursor,
             table="cloud_cost_snapshots",
             select="""id as row_key, id, project_id, label, snapshot_json, budget_version_id,
-                      author, total_budget, total_dynamic, created_at, updated_at, revision""",
+                      author, total_budget, total_dynamic, created_at, updated_at, revision,
+                      coalesce((select project_name from cloud_project_master project
+                        where project.org_id=cloud_cost_snapshots.org_id
+                          and project.project_id=cloud_cost_snapshots.project_id
+                          and coalesce(project.is_deleted,0)=0 limit 1),'') as project_name""",
             order_by="project_id asc, id asc",
             cursor_columns=("project_id", "id"),
             rows_key="snapshots",
         )
+        payload["widget_payload"] = cost_report_widget_payload(payload)
+        payload["canonical_hash"] = _a8_canonical_hash(
+            {key: value for key, value in payload.items() if key != "canonical_hash"}
+        )
+        return payload
 
     def _project_scoped_page(
         self,
@@ -813,7 +1018,7 @@ class PostgresReadModelProvider:
         record_keys: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         try:
-            return read_analysis_projection(
+            payload = read_analysis_projection(
                 self._fetchall,
                 org_id=self._org_id,
                 view_key=view_key,
@@ -823,6 +1028,24 @@ class PostgresReadModelProvider:
                 granularity=granularity,
                 record_keys=record_keys,
             )
+            if view_key == "payment":
+                payload["widget_payload"] = payment_widget_payload(
+                    self._fetchall,
+                    org_id=self._org_id,
+                    project_ids=project_ids,
+                )
+            elif view_key == "metrics":
+                payload["widget_payload"] = metrics_widget_payload(
+                    self._fetchall,
+                    org_id=self._org_id,
+                    project_ids=project_ids,
+                    project_info=self.project_info(),
+                )
+            if "widget_payload" in payload:
+                payload["canonical_hash"] = _a8_canonical_hash(
+                    {key: value for key, value in payload.items() if key != "canonical_hash"}
+                )
+            return payload
         except (InvalidReadModelCursor, ReadModelUnavailable):
             raise
         except Exception as exc:
@@ -977,17 +1200,236 @@ class PostgresReadModelProvider:
         )
         return {_text(row.get("entity_key")): _int(row.get("revision")) for row in rows}
 
+    def source_metadata(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        return self._authority_page(
+            read_model="source_metadata",
+            table="business_source_metadata",
+            select_columns=(
+                "source_key,updated_at,status,detail,excel_path,revision,"
+                "source_key as cursor_key"
+            ),
+            cursor_expression="source_key",
+            where_sql="coalesce(is_deleted,0)=0",
+            params=(),
+            revision_expression="coalesce(max(revision),0)::text",
+            generated_expression="coalesce(max(updated_at),0)::text",
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def knowledge_base(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        return self._authority_page(
+            read_model="knowledge_base",
+            table="cloud_knowledge_base_entries",
+            select_columns=(
+                "id,title,content,tags,encode(embedding,'base64') as embedding,"
+                "embed_model,author,created_at,updated_at,revision,id::text as cursor_key"
+            ),
+            cursor_expression="id::text",
+            where_sql="org_id=%s and coalesce(is_deleted,0)=0",
+            params=(self._org_id,),
+            revision_expression="coalesce(max(revision),0)::text",
+            generated_expression="coalesce(max(updated_at),0)::text",
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def reconciliation_results(
+        self, *, limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        return self._authority_page(
+            read_model="reconciliation_results",
+            table="cloud_reconciliation_results",
+            select_columns=(
+                "record_id,status,confidence,payload,source_file,updated_at,revision,"
+                "record_id::text as cursor_key"
+            ),
+            cursor_expression="record_id::text",
+            where_sql="org_id=%s and coalesce(is_deleted,0)=0",
+            params=(self._org_id,),
+            revision_expression="coalesce(max(revision),0)::text",
+            generated_expression="coalesce(max(updated_at),0)::text",
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def ai_cost_analysis(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        return self._authority_page(
+            read_model="ai_cost_analysis",
+            table="ai_cost_analysis",
+            select_columns=(
+                "id,record_id,project_id,status,reported_total,rows_json,advice,"
+                "warnings_json,created_by,created_at,updated_at,revision,content_hash,"
+                "id as cursor_key"
+            ),
+            cursor_expression="id",
+            where_sql="org_id=%s and coalesce(is_deleted,0)=0",
+            params=(self._org_id,),
+            revision_expression="coalesce(max(revision),0)::text",
+            generated_expression="coalesce(max(updated_at),'')::text",
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def source_versions(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        cursor_expression = "source_key || chr(31) || version_id"
+        return self._authority_page(
+            read_model="source_versions",
+            table="cloud_source_version_records",
+            select_columns=(
+                "source_key,version_id,source_updated_at,artifact_name,artifact_hash,"
+                "row_count,insert_count,update_count,delete_or_missing_count,"
+                "row_fingerprint_hash,created_by,created_at,updated_at,revision,"
+                f"{cursor_expression} as cursor_key"
+            ),
+            cursor_expression=cursor_expression,
+            where_sql="org_id=%s and coalesce(is_deleted,0)=0",
+            params=(self._org_id,),
+            revision_expression="coalesce(max(revision),0)::text",
+            generated_expression="coalesce(max(updated_at),'')::text",
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def source_import_versions(
+        self, *, limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        cursor_expression = "source_key || chr(31) || version_id || chr(31) || client_id"
+        return self._authority_page(
+            read_model="source_import_versions",
+            table="cloud_source_import_versions",
+            select_columns=(
+                "source_key,version_id,client_id,imported_at,affected_record_keys,"
+                "rollback_payload_ref,created_at,updated_at,revision,"
+                f"{cursor_expression} as cursor_key"
+            ),
+            cursor_expression=cursor_expression,
+            where_sql="org_id=%s and coalesce(is_deleted,0)=0",
+            params=(self._org_id,),
+            revision_expression="coalesce(max(revision),0)::text",
+            generated_expression="coalesce(max(updated_at),'')::text",
+            limit=limit,
+            cursor=cursor,
+        )
+
+    def user_column_preferences(self, *, user_id: str, view_key: str) -> dict[str, Any]:
+        rows = self._fetchall_optional(
+            """select view_key,preferences_json,revision,updated_at
+               from cloud_user_column_preferences
+               where org_id=%s and user_id=%s and view_key=%s
+                 and coalesce(is_deleted,0)=0""",
+            (self._org_id, _text(user_id), _text(view_key)),
+        )
+        if not rows:
+            return {"view_key": _text(view_key), "preferences": {}, "revision": 0}
+        row = _row_dict(rows[0])
+        return {
+            "view_key": _text(row.get("view_key")),
+            "preferences": _json_dict(row.get("preferences_json")),
+            "revision": _int(row.get("revision")),
+            "updated_at": _text(row.get("updated_at")),
+        }
+
+    def _authority_page(
+        self,
+        *,
+        read_model: str,
+        table: str,
+        select_columns: str,
+        cursor_expression: str,
+        where_sql: str,
+        params: tuple[Any, ...],
+        revision_expression: str,
+        generated_expression: str,
+        limit: int,
+        cursor: str,
+    ) -> dict[str, Any]:
+        clean_limit = max(1, min(int(limit or 200), 250))
+        manifest = self._fetchall(
+            f"""select {revision_expression} as revision,
+                       {generated_expression} as generated_at
+                from {table} where {where_sql}""",
+            params,
+        )[0]
+        projection_revision = _text(manifest.get("revision")) or "0"
+        scope_hash = _a8_scope_hash(read_model)
+        decoded = _decode_a8_cursor(
+            cursor,
+            projection_revision=projection_revision,
+            scope_hash=scope_hash,
+        )
+        after = decoded[0] if decoded else ""
+        cursor_where = f" and {cursor_expression} > %s" if after else ""
+        query_params = params + ((after,) if after else ()) + (clean_limit + 1,)
+        rows = self._fetchall(
+            f"""select {select_columns}
+                from {table}
+                where {where_sql}{cursor_where}
+                order by {cursor_expression}
+                limit %s""",
+            query_params,
+        )
+        has_more = len(rows) > clean_limit
+        page_rows = rows[:clean_limit]
+        next_cursor = ""
+        if has_more and page_rows:
+            next_cursor = _encode_a8_cursor(
+                projection_revision=projection_revision,
+                scope_hash=scope_hash,
+                key=(_text(page_rows[-1].get("cursor_key")), "authority"),
+            )
+        normalized_rows: list[dict[str, Any]] = []
+        for row in page_rows:
+            normalized = _row_dict(row)
+            normalized.pop("cursor_key", None)
+            normalized_rows.append(normalized)
+        payload = {
+            "schema_version": "cloud_authority.v1",
+            "rows": normalized_rows,
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "projection_revision": projection_revision,
+            "generated_at": _text(manifest.get("generated_at")),
+        }
+        payload["canonical_hash"] = _a8_canonical_hash(payload)
+        return payload
+
     def _fetchall(self, query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
         if self._query_runner is not None:
-            return [_row_dict(row) for row in self._query_runner(query, params)]
-        from psycopg import Connection
-        from psycopg.rows import dict_row
-
-        conn = Connection.connect(self._dsn, row_factory=dict_row)
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute(query, params)
-                return [_row_dict(row) for row in cur.fetchall()]
+            started = time.perf_counter()
+            failed = False
+            try:
+                return [_row_dict(row) for row in self._query_runner(query, params)]
+            except Exception:
+                failed = True
+                raise
+            finally:
+                self._record_query_metrics(
+                    pool_wait_seconds=0.0,
+                    query_seconds=time.perf_counter() - started,
+                    failed=failed,
+                )
+        pool_wait_started = time.perf_counter()
+        pool_wait_seconds = 0.0
+        query_started = pool_wait_started
+        failed = False
+        try:
+            pool = self._connection_pool()
+            with pool.connection(timeout=self._pool_timeout_seconds) as conn:
+                pool_wait_seconds = time.perf_counter() - pool_wait_started
+                query_started = time.perf_counter()
+                with conn.cursor() as cur:
+                    cur.execute(query, params)
+                    return [_row_dict(row) for row in cur.fetchall()]
+        except Exception:
+            failed = True
+            raise
+        finally:
+            self._record_query_metrics(
+                pool_wait_seconds=pool_wait_seconds,
+                query_seconds=max(0.0, time.perf_counter() - query_started),
+                failed=failed,
+            )
 
     def _fetchall_optional(self, query: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
         try:
@@ -1137,10 +1579,30 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "recognized_project_id": _text(row.get("recognized_project_id")),
         "source_key": _text(row.get("source_key")),
         "record_key": _text(row.get("record_key")),
+        "record_id": _int(row.get("record_id")),
+        "row_id": _text(row.get("row_id")),
+        "parent_row_id": _text(row.get("parent_row_id")),
+        "level": _int(row.get("level")),
+        "sort_order": _int(row.get("sort_order")),
+        "is_leaf": bool(row.get("is_leaf")),
+        "project_name": _text(row.get("project_name")),
+        "cost_code": _text(row.get("cost_code")),
+        "recognized_project_state": _text(row.get("recognized_project_state")),
+        "recognized_project_name": _text(row.get("recognized_project_name")),
         "recognized_cost_code": _text(row.get("recognized_cost_code")),
+        "recognized_cost_code_state": _text(row.get("recognized_cost_code_state")),
+        "recognized_cost_code_desc": _text(row.get("recognized_cost_code_desc")),
         "split_amount": _to_float(row.get("split_amount")),
+        "split_basis": _text(row.get("split_basis")),
+        "warning_flags": _json_value(row.get("warning_flags")),
+        "is_user_modified": bool(row.get("is_user_modified")),
         "source_batch_id": _text(row.get("source_batch_id")),
         "output_revision": _int(row.get("output_revision")),
+        "row_revision": _int(row.get("row_revision")),
+        "include_in_dynamic": _text(row.get("include_in_dynamic")),
+        "cell_state_revision": _int(row.get("cell_state_revision")),
+        "contract_ids": _json_value(row.get("contract_ids_json")),
+        "contract_override_revision": _int(row.get("contract_override_revision")),
         "raw_payee": _text(row.get("raw_payee")),
         "vendor_id": _text(row.get("vendor_id")),
         "vendor_name": _text(row.get("vendor_name")),
@@ -1163,11 +1625,57 @@ def _flow_scope_hash(project_ids: tuple[str, ...]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
+def _source_scope_hash(source_keys: tuple[str, ...]) -> str:
+    canonical = json.dumps(list(source_keys), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _encode_source_cursor(
+    *,
+    projection_revision: str,
+    scope_hash: str,
+    key: tuple[str, str],
+) -> str:
+    raw = json.dumps(
+        [projection_revision, scope_hash, *key],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _decode_source_cursor(
+    cursor: str,
+    *,
+    projection_revision: str,
+    scope_hash: str,
+) -> tuple[str, str] | None:
+    clean = _text(cursor)
+    if not clean:
+        return None
+    try:
+        padded = clean + "=" * (-len(clean) % 4)
+        value = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeError, binascii.Error, json.JSONDecodeError) as exc:
+        raise InvalidReadModelCursor("source transaction cursor is invalid") from exc
+    if (
+        not isinstance(value, list)
+        or len(value) != 4
+        or _text(value[0]) != projection_revision
+        or _text(value[1]) != scope_hash
+        or not all(_text(item) for item in value[2:])
+    ):
+        raise InvalidReadModelCursor(
+            "source transaction cursor does not match this revision or scope"
+        )
+    return _text(value[2]), _text(value[3])
+
+
 def _encode_flow_cursor(
     *,
     output_revision: int,
     scope_hash: str,
-    key: tuple[str, str, str],
+    key: tuple[str, str, str, str],
 ) -> str:
     raw = json.dumps(
         [output_revision, scope_hash, *key],
@@ -1182,7 +1690,7 @@ def _decode_flow_cursor(
     *,
     output_revision: int,
     scope_hash: str,
-) -> tuple[str, str, str] | None:
+) -> tuple[str, str, str, str] | None:
     clean = _text(cursor)
     if not clean:
         return None
@@ -1193,13 +1701,13 @@ def _decode_flow_cursor(
         raise InvalidReadModelCursor("flow projection cursor is invalid") from exc
     if (
         not isinstance(value, list)
-        or len(value) != 5
+        or len(value) != 6
         or _int(value[0]) != output_revision
         or _text(value[1]) != scope_hash
         or not all(_text(item) for item in value[2:])
     ):
         raise InvalidReadModelCursor("flow projection cursor does not match this revision or scope")
-    return _text(value[2]), _text(value[3]), _text(value[4])
+    return _text(value[2]), _text(value[3]), _text(value[4]), _text(value[5])
 
 
 def _flow_canonical_hash(payload: Mapping[str, Any]) -> str:

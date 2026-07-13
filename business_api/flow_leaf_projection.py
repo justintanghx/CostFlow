@@ -86,7 +86,7 @@ async def rebuild_flow_leaf_projection(
 async def _source_rows(cur: Any, *, source_key: str) -> list[dict[str, Any]]:
     await cur.execute(
         """select * from source_transactions
-        where (%s='' or source_key=%s)
+        where coalesce(is_deleted,0)=0 and (%s='' or source_key=%s)
         order by source_key,record_key""",
         (source_key, source_key),
     )

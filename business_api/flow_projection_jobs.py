@@ -117,7 +117,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             order by master.project_id
             limit 1
         ) project on true
-        where (%s='' or source.source_key=%s)
+        where coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)
         """,
         (output_revision, source_key, source_key),
     )

@@ -39,6 +39,9 @@ class Settings:
     internal_email_domain: str = "costflow.local"
     verify_tls: bool = True
     request_timeout_seconds: int = 10
+    postgres_read_pool_min_size: int = 1
+    postgres_read_pool_max_size: int = 8
+    postgres_read_pool_timeout_seconds: int = 5
     diagnostics_retention_days: int = 180
     audit_retention_days: int = 3650
     max_worker_count: int = 2
@@ -78,6 +81,27 @@ class Settings:
             internal_email_domain=_env("INTERNAL_EMAIL_DOMAIN", cls.internal_email_domain),
             verify_tls=_bool("VERIFY_TLS", cls.verify_tls),
             request_timeout_seconds=_int("REQUEST_TIMEOUT_SECONDS", cls.request_timeout_seconds),
+            postgres_read_pool_min_size=max(
+                1,
+                _int(
+                    "BUSINESS_API_POSTGRES_READ_POOL_MIN_SIZE",
+                    cls.postgres_read_pool_min_size,
+                ),
+            ),
+            postgres_read_pool_max_size=max(
+                1,
+                _int(
+                    "BUSINESS_API_POSTGRES_READ_POOL_MAX_SIZE",
+                    cls.postgres_read_pool_max_size,
+                ),
+            ),
+            postgres_read_pool_timeout_seconds=max(
+                1,
+                _int(
+                    "BUSINESS_API_POSTGRES_READ_POOL_TIMEOUT_SECONDS",
+                    cls.postgres_read_pool_timeout_seconds,
+                ),
+            ),
             diagnostics_retention_days=_int(
                 "DIAGNOSTICS_RETENTION_DAYS", cls.diagnostics_retention_days
             ),

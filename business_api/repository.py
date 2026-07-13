@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
-from .jobs import execute_compute_job
+from .jobs import KNOWN_JOB_TYPES, execute_compute_job
 from .models import (
     ClientDiagnosticItem,
     ClientDiagnosticListResponse,
@@ -20,6 +20,7 @@ from .models import (
     ComputeJobResponse,
     ComputeJobRunItem,
     ComputeJobRunResponse,
+    ComputeJobStartRequest,
     ComputeJobSummary,
     ImpactRule,
     MutationCommitResponse,
@@ -45,6 +46,9 @@ class RevisionConflict(Exception):
         *,
         entity_key: str = "",
         expected_revision: int | None = None,
+        current_value: object = None,
+        current_actor: str = "",
+        current_modified_at: str = "",
     ) -> None:
         clean_entity_key = str(entity_key or "").strip()
         if clean_entity_key:
@@ -61,6 +65,9 @@ class RevisionConflict(Exception):
         self.current_revision = current_revision
         self.entity_key = clean_entity_key
         self.expected_revision = expected_revision
+        self.current_value = current_value
+        self.current_actor = str(current_actor or "")
+        self.current_modified_at = str(current_modified_at or "")
 
 
 class UnknownImpact(Exception):
@@ -153,6 +160,16 @@ class BusinessRepository(Protocol):
     ) -> ComputeJobResponse:
         """Load one queued/running/failed/done compute job."""
 
+    async def queue_compute_job(
+        self,
+        body: ComputeJobStartRequest,
+        *,
+        user: UserContext,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> ComputeJobResponse:
+        """Idempotently queue one explicit server-owned compute job."""
+
     async def list_compute_jobs(
         self,
         *,
@@ -216,6 +233,11 @@ class StoredMutation:
     actor_session_id: str = ""
     idempotency_key: str = ""
     guard_revisions: tuple[tuple[str, int], ...] = field(default_factory=tuple)
+    revision_scope: str = "row"
+    field_key: str = ""
+    current_value: object = None
+    actor: str = ""
+    modified_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -248,6 +270,7 @@ class StoredComputeJob:
     rows_imported: int = 0
     rows_skipped: int = 0
     created_at: str = ""
+    idempotency_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -276,7 +299,23 @@ class StoredSourceImport:
 
 def _entity_key(body: MutationDryRunRequest) -> str:
     entity_id = (body.entity_id or "__global__").strip() or "__global__"
+    scope = str(body.revision_scope or "row").strip()
+    if scope == "projection":
+        raise ValueError("projection revision is read-only and cannot guard a mutation")
+    if scope == "field":
+        field_key = str(body.field_key or body.payload.get("field_key") or "").strip()
+        if not field_key:
+            raise ValueError("field_key is required for field revision scope")
+        return f"field:{body.entity_type}:{entity_id}:{field_key}"
+    if scope == "collection":
+        return f"collection:{body.entity_type}:{entity_id}"
     return f"{body.entity_type}:{entity_id}"
+
+
+def _expected_revision_value(body: MutationDryRunRequest) -> int:
+    if body.expected_revision is not None:
+        return int(body.expected_revision)
+    return int(body.base_revision)
 
 
 def _guard_revisions(
@@ -312,7 +351,7 @@ def _expected_revisions(
             raise ValueError(f"guard_revisions[{required_key!r}] is required for rename")
     expected: list[tuple[str, int]] = []
     if primary:
-        expected.append((primary, int(body.base_revision)))
+        expected.append((primary, _expected_revision_value(body)))
     expected.extend(guards)
     return tuple(expected)
 
@@ -536,10 +575,21 @@ class InMemoryBusinessRepository:
             for revision_key, expected_revision in expected_revisions:
                 current_revision = self.revisions.get(revision_key, 0)
                 if expected_revision != current_revision:
+                    latest = next(
+                        (
+                            item
+                            for item in reversed(self.mutations)
+                            if item.entity_key == revision_key
+                        ),
+                        None,
+                    )
                     raise RevisionConflict(
                         current_revision,
                         entity_key=revision_key,
                         expected_revision=expected_revision,
+                        current_value=latest.current_value if latest else None,
+                        current_actor=latest.actor if latest else "",
+                        current_modified_at=latest.modified_at if latest else "",
                     )
                 current_revisions[revision_key] = current_revision
             for revision_key, current_revision in current_revisions.items():
@@ -595,6 +645,11 @@ class InMemoryBusinessRepository:
                         for revision_key, expected_revision in expected_revisions
                         if revision_key != entity_key
                     ),
+                    revision_scope=str(body.revision_scope or "row"),
+                    field_key=str(body.field_key or body.payload.get("field_key") or ""),
+                    current_value=body.payload.get("new_value"),
+                    actor=str(user.display_name or user.user_id),
+                    modified_at=created_at,
                     impact=impact,
                 )
             )
@@ -605,6 +660,9 @@ class InMemoryBusinessRepository:
                 diagnostics_id=diagnostics_id,
                 impacted=impact,
                 queued_jobs=queued_jobs,
+                entity_key=entity_key,
+                revision_scope=str(body.revision_scope or "row"),
+                field_key=str(body.field_key or body.payload.get("field_key") or ""),
             )
             if idempotency_key:
                 self._mutation_responses_by_idempotency_key[idempotency_key] = response
@@ -810,6 +868,43 @@ class InMemoryBusinessRepository:
                 elif job.status == "done":
                     counts.done += 1
         return counts
+
+    async def queue_compute_job(
+        self,
+        body: ComputeJobStartRequest,
+        *,
+        user: UserContext,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> ComputeJobResponse:
+        clean_job_type = str(body.job_type or "").strip()
+        if clean_job_type not in KNOWN_JOB_TYPES:
+            raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
+        project_ids = body.resolved_project_ids()
+        if not _user_can_access_compute_job(project_ids, user):
+            raise MutationRejected(403, "project_access_denied", "user cannot start this compute job")
+        async with self._lock:
+            existing = next(
+                (job for job in self.jobs if job.idempotency_key == body.idempotency_key),
+                None,
+            )
+            if existing is not None:
+                return _compute_job_response(existing)
+            stored = StoredComputeJob(
+                job_id=uuid.uuid4().hex,
+                audit_id=uuid.uuid4().hex,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+                job_type=clean_job_type,
+                status="queued",
+                project_ids=project_ids,
+                source_key=body.resolved_source_key(),
+                source_batch_id=body.resolved_source_batch_id(),
+                created_at=datetime.now(UTC).isoformat(),
+                idempotency_key=str(body.idempotency_key),
+            )
+            self.jobs.append(stored)
+        return _compute_job_response(stored)
 
     async def get_compute_job(
         self,

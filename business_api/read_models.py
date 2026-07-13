@@ -59,6 +59,7 @@ class ReadModelProvider(Protocol):
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
         """Return source workflow rows for the staged desktop flow view."""
 
@@ -100,6 +101,29 @@ class ReadModelProvider(Protocol):
         self, *, project_ids: tuple[str, ...], limit: int = 100, cursor: str = ""
     ) -> dict[str, Any]:
         """Return project-scoped cost-report snapshots for desktop rendering."""
+
+    def source_metadata(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        """Return cloud-authoritative source metadata."""
+
+    def knowledge_base(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        """Return shared knowledge-base entries."""
+
+    def reconciliation_results(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        """Return shared reconciliation results."""
+
+    def ai_cost_analysis(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        """Return shared AI cost-analysis results."""
+
+    def source_versions(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        """Return durable source-version records."""
+
+    def source_import_versions(
+        self, *, limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        """Return durable source-import version records."""
+
+    def user_column_preferences(self, *, user_id: str, view_key: str) -> dict[str, Any]:
+        """Return one authenticated user's cloud-authoritative view preferences."""
 
 
 def _normalize(value: Any) -> Any:
@@ -185,7 +209,9 @@ class UnavailableReadModelProvider:
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict[str, Any]:
+        del source_keys, limit, offset, cursor
         self._raise()
 
     def project_mapping(self, *, source_project_token: str) -> dict[str, Any]:
@@ -226,4 +252,34 @@ class UnavailableReadModelProvider:
         self, *, project_ids: tuple[str, ...], limit: int = 100, cursor: str = ""
     ) -> dict[str, Any]:
         del project_ids, limit, cursor
+        self._raise()
+
+    def source_metadata(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        self._raise()
+
+    def knowledge_base(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        self._raise()
+
+    def reconciliation_results(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        self._raise()
+
+    def ai_cost_analysis(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        self._raise()
+
+    def source_versions(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
+        del limit, cursor
+        self._raise()
+
+    def source_import_versions(
+        self, *, limit: int = 200, cursor: str = ""
+    ) -> dict[str, Any]:
+        del limit, cursor
+        self._raise()
+
+    def user_column_preferences(self, *, user_id: str, view_key: str) -> dict[str, Any]:
+        del user_id, view_key
         self._raise()

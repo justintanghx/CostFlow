@@ -180,12 +180,20 @@ def _simplify(user: dict[str, Any]) -> dict[str, Any]:
     # super-admins even before any role has been written — reflect that in both the
     # listing and the permission checks (require_admin reads this same field).
     role = appm.get("role") or ("super_admin" if uid in ADMIN_USER_IDS else "editor")
+    raw_project_ids = appm.get("project_ids") or []
+    project_ids = (
+        [str(project_id) for project_id in raw_project_ids]
+        if isinstance(raw_project_ids, list)
+        else []
+    )
     return {
         "user_id": uid,
         "username": username,
         "display_name": meta.get("display_name") or "",
         "department": meta.get("department") or "",
         "role": role,
+        "org_id": str(appm.get("org_id") or "local"),
+        "project_ids": project_ids,
         "active": not bool(user.get("banned_until")),
         "created_at": user.get("created_at") or "",
         "last_sign_in_at": user.get("last_sign_in_at") or "",
@@ -689,6 +697,7 @@ async def reject_account_request(
 
 SESSION_ONLINE_SECONDS = 180  # last_seen within this window = "online"
 SESSION_LIST_WINDOW_SECONDS = 1800  # only list sessions seen within this window
+SESSION_MAX_ABSOLUTE_AGE_SECONDS = 7 * 24 * 60 * 60
 SESSIONS_TABLE = "cloud_sessions"
 
 
@@ -696,6 +705,24 @@ def _utcnow():
     from datetime import UTC, datetime
 
     return datetime.now(UTC)
+
+
+def _session_exceeded_absolute_age(login_at: object, *, now=None) -> bool:
+    """Fail closed when an existing session is older than seven days."""
+    from datetime import UTC, datetime, timedelta
+
+    if not login_at:
+        return True
+    try:
+        parsed = datetime.fromisoformat(str(login_at).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    current = now or _utcnow()
+    return current - parsed.astimezone(UTC) > timedelta(
+        seconds=SESSION_MAX_ABSOLUTE_AGE_SECONDS
+    )
 
 
 async def require_user(authorization: str | None = Header(default=None)) -> dict:
@@ -748,7 +775,7 @@ async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_
             f"{REST}/{SESSIONS_TABLE}",
             headers=_rest_headers(),
             params={
-                "select": "session_id,revoked_at",
+                "select": "session_id,revoked_at,login_at",
                 "session_id": f"eq.{body.session_id}",
                 "user_id": f"eq.{caller['user_id']}",
             },
@@ -761,6 +788,14 @@ async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_
                     detail={
                         "code": "session_revoked",
                         "message": "session was revoked by an administrator",
+                    },
+                )
+            if rows and _session_exceeded_absolute_age(rows[0].get("login_at"), now=now):
+                raise HTTPException(
+                    status_code=401,
+                    detail={
+                        "code": "session_expired",
+                        "message": "session exceeded the seven day absolute age limit",
                     },
                 )
         up = await cli.post(
@@ -784,6 +819,10 @@ async def session_heartbeat(body: HeartbeatBody, caller: dict = Depends(require_
     rows = others.json() if others.status_code == 200 else []
     return {
         "ok": True,
+        "active": True,
+        "user_id": str(caller["user_id"]),
+        "org_id": str(caller.get("org_id") or "local"),
+        "project_ids": list(caller.get("project_ids") or []),
         "others_online": len(rows),
         "other_devices": [r.get("device_name") or "" for r in rows],
     }

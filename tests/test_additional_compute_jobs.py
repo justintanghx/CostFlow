@@ -7,6 +7,14 @@ from typing import Any
 
 import pytest
 
+from business_api.authority_jobs import (
+    ContractRollupResult,
+    ReportSnapshotResult,
+    SourceFingerprintResult,
+    capture_cost_report_snapshot,
+    fingerprint_source_rows,
+    recalculate_contract_rollups,
+)
 from business_api.compute_projection_jobs import (
     PERSISTED_OUTPUT_HANDLERS,
     complete_compute_job,
@@ -132,11 +140,14 @@ def _project_source_row() -> dict[str, Any]:
 
 def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
     assert set(PERSISTED_OUTPUT_HANDLERS) == {
+        "fingerprint_source_rows",
         "rebuild_split_rows",
         "rebuild_project_resolution",
         "rebuild_vendor_resolution",
         "recalculate_project_rollups",
         "recalculate_supplier_rollups",
+        "recalculate_contract_rollups",
+        "capture_cost_report_snapshot",
     }
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_split_rows"] is rebuild_flow_projection
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_project_resolution"] is rebuild_flow_projection
@@ -145,12 +156,134 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
         PERSISTED_OUTPUT_HANDLERS["recalculate_supplier_rollups"]
         is recalculate_supplier_rollups
     )
-    for unsupported in (
-        "fingerprint_source_rows",
-        "recalculate_contract_rollups",
-        "manual_review_required",
-    ):
+    assert PERSISTED_OUTPUT_HANDLERS["fingerprint_source_rows"] is fingerprint_source_rows
+    assert (
+        PERSISTED_OUTPUT_HANDLERS["recalculate_contract_rollups"]
+        is recalculate_contract_rollups
+    )
+    assert (
+        PERSISTED_OUTPUT_HANDLERS["capture_cost_report_snapshot"]
+        is capture_cost_report_snapshot
+    )
+    for unsupported in ("manual_review_required",):
         assert unsupported not in PERSISTED_OUTPUT_HANDLERS
+
+
+def test_source_fingerprint_persists_business_content_without_transient_paths() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 2}],
+        fetchalls=[
+            [
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "r1",
+                    "request_no": "REQ-1",
+                    "amount": "10.0",
+                    "raw_json": {"business": "value"},
+                }
+            ]
+        ],
+    )
+
+    result = asyncio.run(
+        fingerprint_source_rows(
+            cursor,
+            _job(
+                "fingerprint_source_rows",
+                source_key="speed_lark",
+                source_batch_id="batch-1",
+            ),
+        )
+    )
+
+    assert result == SourceFingerprintResult(output_revision=3, row_count=1)
+    sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
+    assert "business_source_fingerprint_rows" in sql
+    assert "business_source_fingerprint_outputs" in sql
+    source_select = next(
+        statement.lower()
+        for statement, _params in cursor.calls
+        if "from source_transactions" in statement.lower()
+    )
+    assert "source_artifact_path" not in source_select
+    assert "imported_at" not in source_select
+    assert "updated_at" not in source_select
+
+
+def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [
+                {
+                    "contract_id": "c1",
+                    "project_id": "project-1",
+                    "contract_no": "C-1",
+                    "contract_name": "Framing",
+                    "vendor_id": "v1",
+                    "vendor_name": "Vendor",
+                    "contract_status": "active",
+                    "contract_amount": 100,
+                    "allocated_amount": 75,
+                    "line_count": 2,
+                }
+            ]
+        ],
+    )
+
+    result = asyncio.run(
+        recalculate_contract_rollups(cursor, _job("recalculate_contract_rollups"))
+    )
+
+    assert result == ContractRollupResult(output_revision=5, row_count=1)
+    insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_contract_rollup_rows" in call[0].lower()
+    )
+    values = json.loads(insert[1][3])
+    assert values["allocated_amount"] == 75.0
+    assert values["unallocated_amount"] == 25.0
+
+
+def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
+    cursor = _Cursor(
+        fetchones=[
+            None,
+            {"revision": 6},
+            {
+                "values": {
+                    "summary_budget_amount": 1000,
+                    "summary_dynamic_cost": 400,
+                },
+                "output_revision": 5,
+            },
+        ],
+        fetchalls=[[{"cost_code": "01-100", "dynamic_amount": 400, "row_count": 2}]],
+    )
+
+    result = asyncio.run(
+        capture_cost_report_snapshot(
+            cursor,
+            _job(
+                "capture_cost_report_snapshot",
+                request_payload={"label": "Month end", "report_type": "dynamic"},
+            ),
+        )
+    )
+
+    assert result == ReportSnapshotResult(output_revision=7, row_count=1)
+    snapshot_insert = next(
+        call for call in cursor.calls if "insert into cloud_cost_snapshots" in call[0].lower()
+    )
+    snapshot = json.loads(snapshot_insert[1][4])
+    assert snapshot["project_id"] == "project-1"
+    assert snapshot["project_rollup_revision"] == 5
+    assert snapshot["dynamic_by_cost_code"][0]["dynamic_amount"] == 400
+    assert any(
+        "insert into business_report_capture_outputs" in sql.lower()
+        for sql, _params in cursor.calls
+    )
 
 
 def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> None:
@@ -233,6 +366,18 @@ def test_project_rollup_completion_requires_its_persisted_manifest() -> None:
                 leaf_output_revision=3,
             ),
         ),
+        (
+            "fingerprint_source_rows",
+            SourceFingerprintResult(output_revision=5, row_count=3),
+        ),
+        (
+            "recalculate_contract_rollups",
+            ContractRollupResult(output_revision=5, row_count=2),
+        ),
+        (
+            "capture_cost_report_snapshot",
+            ReportSnapshotResult(output_revision=5, row_count=1),
+        ),
     ],
 )
 def test_new_registered_types_complete_only_after_typed_output(
@@ -242,6 +387,9 @@ def test_new_registered_types_complete_only_after_typed_output(
         | ProjectRollupResult
         | VendorResolutionResult
         | SupplierRollupResult
+        | SourceFingerprintResult
+        | ContractRollupResult
+        | ReportSnapshotResult
     ),
 ) -> None:
     job = _job(job_type)
@@ -257,6 +405,14 @@ def test_new_registered_types_complete_only_after_typed_output(
             "row_count": handler_result.row_count,
             "vendor_resolution_revision": handler_result.vendor_resolution_revision,
             "leaf_output_revision": handler_result.leaf_output_revision,
+        }
+    elif isinstance(
+        handler_result,
+        (SourceFingerprintResult, ContractRollupResult, ReportSnapshotResult),
+    ):
+        manifest = {
+            "output_revision": handler_result.output_revision,
+            "row_count": handler_result.row_count,
         }
     else:
         manifest = {"output_revision": handler_result.output_revision}
@@ -320,10 +476,13 @@ def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str)
 @pytest.mark.parametrize(
     "job_type",
     [
+        "fingerprint_source_rows",
+        "recalculate_contract_rollups",
         "rebuild_project_resolution",
         "recalculate_project_rollups",
         "rebuild_vendor_resolution",
         "recalculate_supplier_rollups",
+        "capture_cost_report_snapshot",
     ],
 )
 def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) -> None:
@@ -348,8 +507,6 @@ def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) 
 @pytest.mark.parametrize(
     "job_type",
     [
-        "fingerprint_source_rows",
-        "recalculate_contract_rollups",
         "manual_review_required",
         "unknown-job",
     ],

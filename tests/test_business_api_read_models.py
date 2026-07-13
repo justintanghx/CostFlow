@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import json
+
 from fastapi.testclient import TestClient
 
 from business_api.app import create_app
@@ -105,8 +108,10 @@ class FakeReadModelProvider:
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
         offset: int = 0,
+        cursor: str = "",
     ) -> dict:
-        return {
+        payload = {
+            "schema_version": "source_transactions.v2",
             "rows": [
                 {
                     "source_key": "speed_lark",
@@ -117,10 +122,22 @@ class FakeReadModelProvider:
                 }
             ],
             "limit": limit,
-            "offset": offset,
             "has_more": False,
+            "next_cursor": "",
             "source_keys": list(source_keys),
+            "projection_revision": "source_transactions:9",
+            "aggregate_hash": "a" * 64,
+            "generated_at": "2026-07-13T00:00:00+00:00",
         }
+        payload["canonical_hash"] = hashlib.sha256(
+            json.dumps(
+                payload,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return payload
 
 
 def _client(read_model_provider=None) -> TestClient:
@@ -215,6 +232,11 @@ def test_read_model_source_transactions_returns_scoped_page() -> None:
 
     response = client.get(
         "/read-models/source-transactions",
+        params={"source_keys": ["speed_lark"], "limit": "25"},
+        headers=_headers(),
+    )
+    legacy = client.get(
+        "/read-models/source-transactions",
         params={"source_keys": ["speed_lark"], "limit": "25", "offset": "50"},
         headers=_headers(),
     )
@@ -222,13 +244,18 @@ def test_read_model_source_transactions_returns_scoped_page() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["read_model"] == "source_transactions"
+    assert body["snapshot_version"] == "source_transactions:9"
     assert body["scope"] == {
         "source_keys": ["speed_lark"],
         "limit": 25,
-        "offset": 50,
     }
+    assert body["payload"]["schema_version"] == "source_transactions.v2"
     assert body["payload"]["rows"][0]["record_key"] == "speed-1"
     assert body["payload"]["source_keys"] == ["speed_lark"]
+    assert body["payload"]["aggregate_hash"] == "a" * 64
+    assert len(body["payload"]["canonical_hash"]) == 64
+    assert legacy.status_code == 400
+    assert legacy.json()["code"] == "invalid_cursor"
 
 
 def test_read_model_unavailable_returns_503() -> None:
@@ -646,8 +673,20 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
                     "is_deleted": 0,
                 }
             ]
+        if "from business_source_snapshot_manifests" in lowered:
+            assert params == (["speed_lark"],)
+            return [
+                {
+                    "source_key": "speed_lark",
+                    "revision": 2,
+                    "content_hash": "a" * 64,
+                    "row_count": 2,
+                    "source_batch_id": "batch-2",
+                    "generated_at": "2026-07-13T00:00:00+00:00",
+                }
+            ]
         if "from source_transactions" in lowered:
-            assert params == (["speed_lark"], 2, 0)
+            assert params == (["speed_lark"], 2)
             return [
                 {
                     "source_key": "speed_lark",
@@ -679,6 +718,53 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
     assert source_rows["rows"][0]["record_key"] == "speed-1"
     assert source_rows["limit"] == 1
     assert source_rows["has_more"] is True
+
+
+def test_postgres_source_transactions_use_revision_bound_keyset_pages() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    observed: list[tuple[str, tuple]] = []
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        observed.append((lowered, params))
+        if "from business_source_snapshot_manifests" in lowered:
+            return [
+                {
+                    "source_key": "speed_lark",
+                    "revision": 9,
+                    "content_hash": "a" * 64,
+                    "row_count": 2,
+                    "source_batch_id": "batch-9",
+                    "generated_at": "2026-07-13T00:00:00+00:00",
+                }
+            ]
+        if "from source_transactions" in lowered:
+            if "(source_key, record_key) >" in lowered:
+                assert params[-3:-1] == ("speed_lark", "speed-1")
+                return [{"source_key": "speed_lark", "record_key": "speed-2"}]
+            return [
+                {"source_key": "speed_lark", "record_key": "speed-1"},
+                {"source_key": "speed_lark", "record_key": "speed-2"},
+            ]
+        return []
+
+    provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
+
+    first = provider.source_transactions(source_keys=("speed_lark",), limit=1)
+    second = provider.source_transactions(
+        source_keys=("speed_lark",), limit=1, cursor=first["next_cursor"]
+    )
+
+    assert first["projection_revision"] == "source_transactions:9"
+    assert first["aggregate_hash"]
+    assert len(first["canonical_hash"]) == 64
+    assert first["has_more"] is True
+    assert first["next_cursor"]
+    assert second["rows"] == [{"source_key": "speed_lark", "record_key": "speed-2"}]
+    assert second["projection_revision"] == first["projection_revision"]
+    assert second["aggregate_hash"] == first["aggregate_hash"]
+    assert all(" offset " not in query for query, _params in observed)
 
 
 def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> None:

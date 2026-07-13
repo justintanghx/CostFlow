@@ -6,6 +6,17 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from .authority_jobs import (
+    CONTRACT_ROLLUP_JOB_TYPE,
+    REPORT_SNAPSHOT_JOB_TYPE,
+    SOURCE_FINGERPRINT_JOB_TYPE,
+    ContractRollupResult,
+    ReportSnapshotResult,
+    SourceFingerprintResult,
+    capture_cost_report_snapshot,
+    fingerprint_source_rows,
+    recalculate_contract_rollups,
+)
 from .flow_projection_jobs import (
     FLOW_JOB_TYPE,
     FlowProjectionResult,
@@ -34,15 +45,21 @@ ProjectionResult = (
     | ProjectRollupResult
     | VendorResolutionResult
     | SupplierRollupResult
+    | SourceFingerprintResult
+    | ContractRollupResult
+    | ReportSnapshotResult
 )
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
 PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
+    SOURCE_FINGERPRINT_JOB_TYPE: fingerprint_source_rows,
     FLOW_JOB_TYPE: rebuild_flow_projection,
     PROJECT_RESOLUTION_JOB_TYPE: rebuild_flow_projection,
     VENDOR_RESOLUTION_JOB_TYPE: rebuild_vendor_resolution,
     PROJECT_ROLLUP_JOB_TYPE: rebuild_project_rollup,
     SUPPLIER_ROLLUP_JOB_TYPE: recalculate_supplier_rollups,
+    CONTRACT_ROLLUP_JOB_TYPE: recalculate_contract_rollups,
+    REPORT_SNAPSHOT_JOB_TYPE: capture_cost_report_snapshot,
 }
 
 
@@ -95,7 +112,49 @@ async def complete_compute_job(
     if result.output_revision <= 0:
         raise RuntimeError("compute job cannot succeed without an output revision")
 
-    if job_type == VENDOR_RESOLUTION_JOB_TYPE:
+    if job_type == SOURCE_FINGERPRINT_JOB_TYPE:
+        await cur.execute(
+            """select output_revision,row_count
+            from business_source_fingerprint_outputs
+            where job_id=%s and output_revision=%s""",
+            (job_id, result.output_revision),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None or int(manifest.get("row_count") or 0) != result.row_count:
+            raise RuntimeError(
+                "compute job cannot succeed without complete persisted source fingerprints"
+            )
+        output_detail_sql = "jsonb_build_object('row_count',%s)"
+        output_params = (result.row_count,)
+    elif job_type == CONTRACT_ROLLUP_JOB_TYPE:
+        await cur.execute(
+            """select output_revision,row_count
+            from business_contract_rollup_outputs
+            where job_id=%s and output_revision=%s""",
+            (job_id, result.output_revision),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None or int(manifest.get("row_count") or 0) != result.row_count:
+            raise RuntimeError(
+                "compute job cannot succeed without complete persisted contract rollups"
+            )
+        output_detail_sql = "jsonb_build_object('row_count',%s)"
+        output_params = (result.row_count,)
+    elif job_type == REPORT_SNAPSHOT_JOB_TYPE:
+        await cur.execute(
+            """select output_revision,row_count
+            from business_report_capture_outputs
+            where job_id=%s and output_revision=%s""",
+            (job_id, result.output_revision),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None or int(manifest.get("row_count") or 0) != result.row_count:
+            raise RuntimeError(
+                "compute job cannot succeed without complete persisted report snapshots"
+            )
+        output_detail_sql = "jsonb_build_object('row_count',%s)"
+        output_params = (result.row_count,)
+    elif job_type == VENDOR_RESOLUTION_JOB_TYPE:
         await cur.execute(
             """
             select output_revision,row_count,flow_output_revision

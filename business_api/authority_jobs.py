@@ -1,0 +1,372 @@
+"""Persisted source fingerprints and contract rollups for cloud authority jobs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+ORG_ID = "local"
+SOURCE_FINGERPRINT_JOB_TYPE = "fingerprint_source_rows"
+CONTRACT_ROLLUP_JOB_TYPE = "recalculate_contract_rollups"
+REPORT_SNAPSHOT_JOB_TYPE = "capture_cost_report_snapshot"
+CONTRACT_ROLLUP_KEY = "contract_rollup"
+
+
+@dataclass(frozen=True)
+class SourceFingerprintResult:
+    output_revision: int
+    row_count: int
+
+
+@dataclass(frozen=True)
+class ContractRollupResult:
+    output_revision: int
+    row_count: int
+
+
+@dataclass(frozen=True)
+class ReportSnapshotResult:
+    output_revision: int
+    row_count: int
+
+
+async def fingerprint_source_rows(
+    cur: Any,
+    job: dict[str, Any],
+) -> SourceFingerprintResult:
+    job_id = _text(job.get("job_id"))
+    source_key = _text(job.get("source_key"))
+    source_batch_id = _text(job.get("source_batch_id"))
+    await cur.execute(
+        """select output_revision,row_count from business_source_fingerprint_outputs
+        where job_id=%s""",
+        (job_id,),
+    )
+    replay = await cur.fetchone()
+    if replay is not None:
+        return SourceFingerprintResult(
+            output_revision=int(replay.get("output_revision") or 0),
+            row_count=int(replay.get("row_count") or 0),
+        )
+
+    projection_key = f"source_fingerprint:{source_key or '__all__'}"
+    output_revision = await _next_projection_revision(cur, projection_key)
+    where = "and source_key=%s" if source_key else ""
+    params: tuple[Any, ...] = (source_key,) if source_key else ()
+    await cur.execute(
+        f"""select source_key,record_key,flow_type,request_no,status,desc_project,
+                   has_attachment,url,attachment_count,desc_reason,desc_details,
+                   desc_cost_code,sw_cost_code,payer,payee,amount,flow_split_amount,
+                   sw_split_amount,d_door_numbers,fg_door_numbers,desc_project_addr,
+                   sw_project_addr,split_row_type,split_basis,remark,source_sheet,
+                   source_row,source_record_id,raw_json
+            from source_transactions
+            where coalesce(is_deleted,0)=0 {where}
+            order by source_key,record_key""",
+        params,
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    if source_key:
+        await cur.execute(
+            "delete from business_source_fingerprint_rows where org_id=%s and source_key=%s",
+            (ORG_ID, source_key),
+        )
+    else:
+        await cur.execute(
+            "delete from business_source_fingerprint_rows where org_id=%s",
+            (ORG_ID,),
+        )
+    for row in rows:
+        await cur.execute(
+            """insert into business_source_fingerprint_rows(
+                org_id,source_key,record_key,row_fingerprint,output_revision,updated_at
+            ) values(%s,%s,%s,%s,%s,now())""",
+            (
+                ORG_ID,
+                _text(row.get("source_key")),
+                _text(row.get("record_key")),
+                _hash(row),
+                output_revision,
+            ),
+        )
+    await _store_projection_revision(cur, projection_key, output_revision)
+    await cur.execute(
+        """insert into business_source_fingerprint_outputs(
+            output_revision,job_id,job_type,source_key,source_batch_id,row_count,created_at
+        ) values(%s,%s,%s,%s,%s,%s,now())""",
+        (
+            output_revision,
+            job_id,
+            SOURCE_FINGERPRINT_JOB_TYPE,
+            source_key,
+            source_batch_id,
+            len(rows),
+        ),
+    )
+    return SourceFingerprintResult(output_revision=output_revision, row_count=len(rows))
+
+
+async def recalculate_contract_rollups(
+    cur: Any,
+    job: dict[str, Any],
+) -> ContractRollupResult:
+    job_id = _text(job.get("job_id"))
+    project_ids = _project_ids(job)
+    await cur.execute(
+        """select output_revision,row_count from business_contract_rollup_outputs
+        where job_id=%s""",
+        (job_id,),
+    )
+    replay = await cur.fetchone()
+    if replay is not None:
+        return ContractRollupResult(
+            output_revision=int(replay.get("output_revision") or 0),
+            row_count=int(replay.get("row_count") or 0),
+        )
+
+    output_revision = await _next_projection_revision(cur, CONTRACT_ROLLUP_KEY)
+    await cur.execute(
+        """select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
+                  c.vendor_id,c.vendor_name,c.contract_amount,c.contract_status,
+                  coalesce(count(l.id),0) as line_count,
+                  coalesce(sum(coalesce(l.split_amount,0)),0) as allocated_amount
+           from cloud_contract_ledger c
+           left join cloud_contract_ledger_lines l
+             on l.org_id=c.org_id and l.contract_id=c.id
+            and coalesce(l.is_deleted,0)=0
+           where c.org_id=%s and coalesce(c.is_deleted,0)=0
+             and (cardinality(%s::text[])=0 or c.project_id=any(%s::text[]))
+           group by c.id,c.project_id,c.contract_no,c.contract_name,c.vendor_id,
+                    c.vendor_name,c.contract_amount,c.contract_status
+           order by c.project_id,c.id""",
+        (ORG_ID, list(project_ids), list(project_ids)),
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    if project_ids:
+        await cur.execute(
+            "delete from business_contract_rollup_rows where org_id=%s and project_id=any(%s::text[])",
+            (ORG_ID, list(project_ids)),
+        )
+    else:
+        await cur.execute(
+            "delete from business_contract_rollup_rows where org_id=%s",
+            (ORG_ID,),
+        )
+    for row in rows:
+        contract_amount = _decimal(row.get("contract_amount"))
+        allocated_amount = _decimal(row.get("allocated_amount"))
+        values = {
+            "contract_id": _text(row.get("contract_id")),
+            "project_id": _text(row.get("project_id")),
+            "contract_no": _text(row.get("contract_no")),
+            "contract_name": _text(row.get("contract_name")),
+            "vendor_id": _text(row.get("vendor_id")),
+            "vendor_name": _text(row.get("vendor_name")),
+            "contract_status": _text(row.get("contract_status")),
+            "contract_amount": float(contract_amount),
+            "allocated_amount": float(allocated_amount),
+            "unallocated_amount": float(contract_amount - allocated_amount),
+            "line_count": int(row.get("line_count") or 0),
+        }
+        await cur.execute(
+            """insert into business_contract_rollup_rows(
+                org_id,contract_id,project_id,values,output_revision,updated_at
+            ) values(%s,%s,%s,%s::jsonb,%s,now())""",
+            (
+                ORG_ID,
+                values["contract_id"],
+                values["project_id"],
+                _json(values),
+                output_revision,
+            ),
+        )
+    await _store_projection_revision(cur, CONTRACT_ROLLUP_KEY, output_revision)
+    await cur.execute(
+        """insert into business_contract_rollup_outputs(
+            output_revision,job_id,job_type,project_ids,row_count,created_at
+        ) values(%s,%s,%s,%s::jsonb,%s,now())""",
+        (
+            output_revision,
+            job_id,
+            CONTRACT_ROLLUP_JOB_TYPE,
+            _json(list(project_ids)),
+            len(rows),
+        ),
+    )
+    return ContractRollupResult(output_revision=output_revision, row_count=len(rows))
+
+
+async def capture_cost_report_snapshot(
+    cur: Any,
+    job: dict[str, Any],
+) -> ReportSnapshotResult:
+    """Persist immutable report inputs computed only from current cloud authority."""
+    job_id = _text(job.get("job_id"))
+    await cur.execute(
+        """select output_revision,row_count from business_report_capture_outputs
+        where job_id=%s""",
+        (job_id,),
+    )
+    replay = await cur.fetchone()
+    if replay is not None:
+        return ReportSnapshotResult(
+            output_revision=int(replay.get("output_revision") or 0),
+            row_count=int(replay.get("row_count") or 0),
+        )
+    project_ids = _project_ids(job)
+    if not project_ids:
+        raise ValueError("capture_cost_report_snapshot requires at least one project_id")
+    request_payload = job.get("request_payload") or {}
+    if isinstance(request_payload, str):
+        try:
+            request_payload = json.loads(request_payload)
+        except json.JSONDecodeError:
+            request_payload = {}
+    request_payload = request_payload if isinstance(request_payload, dict) else {}
+    label = _text(request_payload.get("label")) or "Cost report snapshot"
+    report_type = _text(request_payload.get("report_type")) or "dynamic"
+    output_revision = await _next_projection_revision(cur, "cost_report_snapshot")
+    row_count = 0
+    for project_id in project_ids:
+        await cur.execute(
+            """select values,output_revision from business_project_rollup_rows
+            where org_id=%s and project_id=%s order by output_revision desc limit 1""",
+            (ORG_ID, project_id),
+        )
+        rollup = await cur.fetchone()
+        if rollup is None:
+            raise ValueError(f"authoritative project rollup is unavailable for {project_id!r}")
+        await cur.execute(
+            """select recognized_cost_code as cost_code,
+                      sum(coalesce(split_amount,0)) as dynamic_amount,count(*) as row_count
+            from business_flow_projection_leaf_rows
+            where org_id=%s and recognized_project_id=%s and is_leaf=true
+            group by recognized_cost_code order by recognized_cost_code""",
+            (ORG_ID, project_id),
+        )
+        by_code = [dict(row) for row in await cur.fetchall()]
+        values = rollup.get("values") or {}
+        if isinstance(values, str):
+            try:
+                values = json.loads(values)
+            except json.JSONDecodeError:
+                values = {}
+        snapshot = {
+            "schema_version": "cost_report_snapshot.v1",
+            "report_type": report_type,
+            "project_id": project_id,
+            "project_rollup_revision": int(rollup.get("output_revision") or 0),
+            "project_rollup": values if isinstance(values, dict) else {},
+            "dynamic_by_cost_code": by_code,
+            "captured_by_job_id": job_id,
+            "output_revision": output_revision,
+        }
+        snapshot_id = f"report-{job_id}-{project_id}"
+        total_budget = _decimal((values or {}).get("summary_budget_amount"))
+        total_dynamic = _decimal((values or {}).get("summary_dynamic_cost"))
+        await cur.execute(
+            """insert into cloud_cost_snapshots(
+                id,org_id,project_id,label,snapshot_json,budget_version_id,author,
+                total_budget,total_dynamic,created_at,updated_at,revision,is_deleted,
+                deleted_at,raw_json,content_hash
+            ) values(%s,%s,%s,%s,%s,'','server',%s,%s,now()::text,now()::text,
+                     1,0,null,%s,%s)
+            on conflict(id) do nothing""",
+            (
+                snapshot_id,
+                ORG_ID,
+                project_id,
+                label,
+                _json(snapshot),
+                total_budget,
+                total_dynamic,
+                _json({"job_id": job_id, "report_type": report_type}),
+                _hash(snapshot),
+            ),
+        )
+        row_count += int(cur.rowcount or 0)
+    await _store_projection_revision(cur, "cost_report_snapshot", output_revision)
+    await cur.execute(
+        """insert into business_report_capture_outputs(
+            output_revision,job_id,job_type,project_ids,row_count,created_at
+        ) values(%s,%s,%s,%s::jsonb,%s,now())""",
+        (
+            output_revision,
+            job_id,
+            REPORT_SNAPSHOT_JOB_TYPE,
+            _json(list(project_ids)),
+            row_count,
+        ),
+    )
+    return ReportSnapshotResult(output_revision=output_revision, row_count=row_count)
+
+
+async def _next_projection_revision(cur: Any, projection_key: str) -> int:
+    await cur.execute(
+        """insert into business_projection_revisions(projection_key,revision,updated_at)
+        values(%s,0,now()) on conflict(projection_key) do nothing""",
+        (projection_key,),
+    )
+    await cur.execute(
+        "select revision from business_projection_revisions where projection_key=%s for update",
+        (projection_key,),
+    )
+    row = await cur.fetchone()
+    return int((row or {}).get("revision") or 0) + 1
+
+
+async def _store_projection_revision(cur: Any, projection_key: str, revision: int) -> None:
+    await cur.execute(
+        """update business_projection_revisions set revision=%s,updated_at=now()
+        where projection_key=%s""",
+        (revision, projection_key),
+    )
+
+
+def _project_ids(job: dict[str, Any]) -> tuple[str, ...]:
+    raw = job.get("project_ids") or ()
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = ()
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(_text(item) for item in raw if _text(item)))
+
+
+def _hash(value: Any) -> str:
+    return hashlib.sha256(_json(value).encode("utf-8")).hexdigest()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=_json_default,
+    )
+
+
+def _json_default(value: Any) -> str:
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    return str(value)
+
+
+def _decimal(value: Any) -> Decimal:
+    try:
+        return Decimal(str(value or 0))
+    except (ValueError, ArithmeticError):
+        return Decimal("0")
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()

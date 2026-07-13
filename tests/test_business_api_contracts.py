@@ -225,6 +225,8 @@ def test_business_api_auth_me_and_request_ids() -> None:
 
     assert response.status_code == 200
     assert response.json()["user_id"] == "user-1"
+    assert response.json()["org_id"] == "local"
+    assert response.json()["project_ids"] == ["project-1"]
     assert response.headers["X-CostFlow-Operation-Id"] == "op-test"
     assert response.headers["X-CostFlow-Diagnostics-Id"] == "diag-test"
 
@@ -244,6 +246,7 @@ def test_business_api_login_uses_injected_auth_backend() -> None:
     assert body["user_id"] == "user-alice"
     assert body["username"] == "alice"
     assert body["role"] == "editor"
+    assert body["org_id"] == "local"
     assert body["project_ids"] == ["project-1"]
     assert body["force_password_change"] is False
     assert body["password_policy_version"] == "phase9a-strong-v1"

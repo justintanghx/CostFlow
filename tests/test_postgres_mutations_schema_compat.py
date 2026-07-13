@@ -489,7 +489,15 @@ def test_budget_registry_and_migration_017_cover_typed_operations_and_write_rls(
         operation
         for operation, entity_type in MUTATION_HANDLERS
         if entity_type == "project_budget_version"
-    } == {"upsert", "set_current", "soft_delete", "restore"}
+    } == {
+        "upsert",
+        "set_current",
+        "soft_delete",
+        "restore",
+        "update_current",
+        "hard_delete",
+        "rename",
+    }
 
     migration = Path("business_api/sql/017_budget_custom_typed_write.sql").read_text(
         encoding="utf-8"

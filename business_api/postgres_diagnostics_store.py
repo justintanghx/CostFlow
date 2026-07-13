@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .diagnostics_events import DiagnosticsEvent, sanitize_event
@@ -50,6 +50,17 @@ class DiagnosticsRetentionWorker:
                     else:
                         await cur.execute("select public.prune_business_diagnostics_events(%s) as deleted", (now or datetime.now(UTC),))
                     row = await cur.fetchone()
+                    if dry_run:
+                        await cur.execute(
+                            "select count(*) as deleted from business_change_events where created_at < %s",
+                            ((now or datetime.now(UTC)) - timedelta(days=180),),
+                        )
+                    else:
+                        await cur.execute(
+                            "select public.prune_business_change_events(%s) as deleted",
+                            ((now or datetime.now(UTC)) - timedelta(days=180),),
+                        )
+                    await cur.fetchone()
         return {"dry_run": dry_run, "deleted": int(row["deleted"] if isinstance(row, dict) else row[0])}
 
     async def run_locked(
@@ -72,6 +83,10 @@ class DiagnosticsRetentionWorker:
                         to_regclass('public.business_diagnostics_events') is not null
                         and to_regprocedure(
                             'public.prune_business_diagnostics_events(timestamp with time zone)'
+                        ) is not null
+                        and to_regclass('public.business_change_events') is not null
+                        and to_regprocedure(
+                            'public.prune_business_change_events(timestamp with time zone)'
                         ) is not null
                     ) as ready
                     """,
@@ -108,6 +123,21 @@ class DiagnosticsRetentionWorker:
                         )
                     row = await cur.fetchone()
                     deleted = int(_row_value(row, "deleted", 0) or 0)
+                    if dry_run:
+                        await cur.execute(
+                            """
+                            select count(*) as deleted
+                            from business_change_events
+                            where created_at < %s - interval '180 days'
+                            """,
+                            (now,),
+                        )
+                    else:
+                        await cur.execute(
+                            "select public.prune_business_change_events(%s) as deleted",
+                            (now - timedelta(days=180),),
+                        )
+                    await cur.fetchone()
                     return RetentionExecution(status="succeeded", deleted=max(0, deleted))
                 finally:
                     try:

@@ -45,6 +45,7 @@ class TokenResponse(BaseModel):
     username: str = ""
     role: str = "editor"
     display_name: str = ""
+    org_id: str = "local"
     project_ids: list[str] = Field(default_factory=list)
     force_password_change: bool = False
     password_policy_version: str = ""
@@ -54,6 +55,7 @@ class UserContext(BaseModel):
     user_id: str
     role: str = "editor"
     display_name: str = ""
+    org_id: str = "local"
     project_ids: list[str] = Field(default_factory=list)
     force_password_change: bool = False
 
@@ -79,7 +81,10 @@ class MutationDryRunRequest(BaseModel):
     operation: str = Field(min_length=1)
     entity_type: str = Field(min_length=1)
     entity_id: str | None = None
-    base_revision: int = Field(ge=0)
+    base_revision: int = Field(default=0, ge=0)
+    expected_revision: NonNegativeInt | None = None
+    revision_scope: Literal["field", "row", "collection", "projection"] = "row"
+    field_key: str | None = None
     guard_revisions: dict[str, NonNegativeInt] = Field(default_factory=dict)
     payload: dict[str, Any] = Field(default_factory=dict)
     client_mutation_id: str = Field(min_length=1)
@@ -116,6 +121,11 @@ class MutationCommitResponse(BaseModel):
     impacted: ImpactRule
     queued_jobs: list[QueuedJob]
     authoritative: dict[str, Any] = Field(default_factory=dict)
+    entity_key: str = ""
+    revision_scope: Literal["field", "row", "collection"] = "row"
+    field_key: str = ""
+    event_sequence: int = 0
+    content_hash: str = ""
 
 
 class SourceImportRequest(BaseModel):
@@ -261,6 +271,87 @@ class ComputeJobRunResponse(BaseModel):
     completed: int = 0
     failed: int = 0
     items: list[ComputeJobRunItem] = Field(default_factory=list)
+
+
+class ComputeJobStartRequest(BaseModel):
+    job_type: str = Field(min_length=1)
+    scope: dict[str, str] = Field(default_factory=dict)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    client_job_id: str = ""
+    project_ids: list[str] = Field(default_factory=list)
+    source_key: str = ""
+    source_batch_id: str = ""
+    idempotency_key: str = Field(min_length=1)
+
+    def resolved_project_ids(self) -> tuple[str, ...]:
+        values = list(self.project_ids)
+        values.append(str(self.scope.get("project_id") or ""))
+        return tuple(dict.fromkeys(value.strip() for value in values if value.strip()))
+
+    def resolved_source_key(self) -> str:
+        return str(self.source_key or self.payload.get("source_key") or "").strip()
+
+    def resolved_source_batch_id(self) -> str:
+        return str(
+            self.source_batch_id or self.payload.get("source_batch_id") or ""
+        ).strip()
+
+
+class ChangeEventItem(BaseModel):
+    event_sequence: int = Field(ge=1)
+    event_id: str
+    scope_key: str
+    audit_id: str
+    operation_id: str
+    diagnostics_id: str
+    operation: str
+    entity_type: str
+    entity_id: str = ""
+    field_key: str = ""
+    revision_scope: Literal["field", "row", "collection"] = "row"
+    revision: int = Field(ge=1)
+    actor_id: str
+    actor_display_name: str = ""
+    authoritative: dict[str, Any] = Field(default_factory=dict)
+    content_hash: str
+    is_deleted: bool = False
+    created_at: str = ""
+
+
+class ChangeEventPage(BaseModel):
+    ok: Literal[True] = True
+    scope_key: str
+    items: list[ChangeEventItem] = Field(default_factory=list)
+    last_event_id: int = 0
+    has_more: bool = False
+
+
+class RuntimeProjectionManifest(BaseModel):
+    view_key: str
+    revision: str
+    content_hash: str
+    event_sequence: int = 0
+
+
+class RuntimeSnapshotManifest(BaseModel):
+    ok: Literal[True] = True
+    scope_key: str
+    revision: str
+    content_hash: str
+    event_sequence: int = 0
+    generated_at: str = ""
+    projections: list[RuntimeProjectionManifest] = Field(default_factory=list)
+
+
+class RuntimeSnapshotEnvelope(BaseModel):
+    ok: Literal[True] = True
+    view_key: str
+    scope_key: str
+    revision: str
+    content_hash: str
+    event_sequence: int = 0
+    generated_at: str = ""
+    payload: Any
 
 
 class ReportSnapshotCreateRequest(BaseModel):

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from business_api.diagnostics_events import sanitize_event
 from business_api.diagnostics_retention_scheduler import RetentionRunResult
@@ -46,7 +46,9 @@ async def _retention():
     assert (await worker.run(now=datetime(2026, 1, 1, tzinfo=UTC), dry_run=True))["deleted"] == 2
     assert "count" in c.calls[0][0]
     assert (await worker.run(now=datetime(2026, 1, 1, tzinfo=UTC)))["deleted"] == 2
-    assert "prune_business_diagnostics_events" in c.calls[1][0]
+    sql = [call[0] for call in c.calls]
+    assert sum("prune_business_diagnostics_events" in item for item in sql) == 1
+    assert sum("prune_business_change_events" in item for item in sql) == 1
 
 
 async def _conn(c):
@@ -104,6 +106,7 @@ async def _locked_retention_apply():
     sql = [call[0].lower() for call in cursor.calls]
     assert sum("pg_try_advisory_lock" in item for item in sql) == 1
     assert sum("select public.prune_business_diagnostics_events" in item for item in sql) == 1
+    assert sum("select public.prune_business_change_events" in item for item in sql) == 1
     assert sum("pg_advisory_unlock" in item for item in sql) == 1
     assert sum("set_config" in item and "statement_timeout" in item for item in sql) == 1
     prune_call = next(
@@ -112,6 +115,12 @@ async def _locked_retention_apply():
         if "select public.prune_business_diagnostics_events" in call[0]
     )
     assert prune_call[1] == (now,)
+    change_prune_call = next(
+        call
+        for call in cursor.calls
+        if "select public.prune_business_change_events" in call[0]
+    )
+    assert change_prune_call[1] == (now - timedelta(days=180),)
 
 
 def test_locked_retention_concurrent_skip_never_calls_prune():
@@ -157,6 +166,10 @@ async def _locked_retention_dry_run_boundary():
     count_sql = next(call[0].lower() for call in cursor.calls if "count(*)" in call[0].lower())
     assert "created_at < %s - interval '180 days'" in count_sql
     assert "prune_business_diagnostics_events" not in count_sql
+    assert not any(
+        "select public.prune_business_change_events" in call[0]
+        for call in cursor.calls
+    )
 
 
 def test_locked_retention_fails_closed_when_migration_021_is_not_ready():

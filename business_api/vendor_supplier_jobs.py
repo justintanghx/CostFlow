@@ -364,7 +364,7 @@ async def _projected_source_rows(
         join business_flow_projection_leaf_rows leaf
           on leaf.org_id=%s and leaf.source_key=source.source_key
          and leaf.record_key=source.record_key and leaf.is_leaf=true
-        where (%s='' or source.source_key=%s)
+        where coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)
         group by source.source_key,source.record_key,source.payee,source.source_batch_id
         order by source.source_key,source.record_key
         """,
