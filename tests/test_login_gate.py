@@ -224,11 +224,16 @@ def _patch_business_api_login(client, seen=None, **overrides):
         return dict(payload)
 
     client._business_api_auth_login = fake_login
+    client.session_heartbeat = lambda: {
+        "ok": True,
+        "active": True,
+        "session_id": client.session_id(),
+    }
 
 
 def test_login_with_username_maps_and_remembers(tmp_path):
     """login_with_username calls the business API auth facade and persists
-    remembered identity for the offline gate. The password is never persisted."""
+    remembered identity only after session readiness. The password is never persisted."""
     from costflow.db import open_db
     from costflow.services.cloud import CloudClient
 
@@ -247,7 +252,7 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     assert client.is_logged_in
     assert client.current_username() == "ZhangSan"
 
-    # Remembered identity is available for the offline gate, without a password.
+    # Remembered identity is available only to prefill the next online gate.
     remembered = client.remembered_user()
     assert remembered is not None
     assert remembered["user_id"] == "uid-1"
@@ -260,7 +265,7 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     assert client2.current_username() == "ZhangSan"
     assert client2.remembered_user()["user_id"] == "uid-1"
 
-    # Logout clears the remember flag; no offline auto-admit next launch.
+    # Logout clears the remember flag; no remembered prefill next launch.
     client2.logout()
     assert client2.remembered_user() is None
 
@@ -451,13 +456,14 @@ def test_secret_protect_roundtrip():
     assert _unprotect_secret("garbage") == ""
 
 
-def test_cloud_tls_helpers_return_pinned_context():
+def test_cloud_tls_helpers_use_system_ca_and_hostname_verification():
     from costflow.services.cloud import _cloud_ssl_context, _cloud_tls_ca_pem, _httpx_verify_value
 
-    assert "BEGIN CERTIFICATE" in (_cloud_tls_ca_pem() or "")
+    assert _cloud_tls_ca_pem() is None
     context = _cloud_ssl_context()
     assert isinstance(context, ssl.SSLContext)
-    assert context.check_hostname is False
+    assert context.check_hostname is True
+    assert context.verify_mode == ssl.CERT_REQUIRED
     assert isinstance(_httpx_verify_value(), ssl.SSLContext)
 
 
@@ -489,7 +495,7 @@ def test_login_remember_password_stores_and_clears(tmp_path):
     db.close()
 
 
-def test_cloud_client_builds_supabase_httpx_client_with_pinned_ca(tmp_path, monkeypatch):
+def test_cloud_client_builds_supabase_httpx_client_with_system_ca(tmp_path, monkeypatch):
     from costflow.db import open_db
     from costflow.services.cloud import CloudClient
 
@@ -529,7 +535,8 @@ def test_cloud_client_builds_supabase_httpx_client_with_pinned_ca(tmp_path, monk
     assert seen["url"] == "https://example.invalid:8443"
     assert seen["key"] == "anon-key"
     assert isinstance(seen["verify"], ssl.SSLContext)
-    assert seen["verify"].check_hostname is False
+    assert seen["verify"].check_hostname is True
+    assert seen["verify"].verify_mode == ssl.CERT_REQUIRED
     db.close()
 
 
@@ -621,11 +628,8 @@ def test_run_login_gate_always_shows_dialog_even_when_remembered(qapp, tmp_path,
         w.close()
 
 
-def test_login_gate_dialog_prefills_remembered_and_offers_offline(qapp):
-    """The dialog pre-fills the remembered username and exposes an explicit offline
-    entry button; clicking it flags offline_login and accepts (no auto-admit)."""
-    from PyQt6.QtWidgets import QDialog
-
+def test_login_gate_dialog_prefills_remembered_but_never_offers_offline_authority(qapp):
+    """A remembered username is only a convenience; 2.2.2 still requires cloud."""
     from costflow.views.cloud_login_dialog import LoginGateDialog
 
     class _Cli:
@@ -637,11 +641,11 @@ def test_login_gate_dialog_prefills_remembered_and_offers_offline(qapp):
     dlg = LoginGateDialog(_Cli())
     try:
         assert dlg.edt_username.text() == "lucy"  # pre-filled
-        assert not dlg.btn_offline.isHidden()  # offline entry offered
+        assert dlg.btn_offline.isHidden()
         assert not dlg.offline_login
         dlg._on_offline()
-        assert dlg.offline_login is True
-        assert dlg.result() == QDialog.DialogCode.Accepted
+        assert dlg.offline_login is False
+        assert dlg.form.lbl_error.text()
     finally:
         dlg.close()
 
@@ -674,7 +678,7 @@ def test_login_gate_dialog_hides_offline_when_password_change_required(qapp):
         dlg.close()
 
 
-def test_login_gate_offline_expired_sets_session_readonly(qapp, monkeypatch):
+def test_login_gate_rejects_programmatic_offline_entry(qapp, monkeypatch):
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     from PyQt6.QtWidgets import QDialog
 
@@ -685,11 +689,17 @@ def test_login_gate_offline_expired_sets_session_readonly(qapp, monkeypatch):
     class _Cloud:
         is_configured = True
 
+        def __init__(self):
+            self.clear_count = 0
+
         def remembered_user(self):
             return {"user_id": "u-off", "username": "lucy"}
 
         def offline_relogin_readonly_reason(self):
             return "已超过 7 天未在线重新登录，本次离线进入仅允许只读。"
+
+        def clear_live_session(self):
+            self.clear_count += 1
 
     class _Window:
         _costflow_cloud = _Cloud()
@@ -710,10 +720,11 @@ def test_login_gate_offline_expired_sets_session_readonly(qapp, monkeypatch):
     monkeypatch.setattr(login_window_mod, "LoginWindow", _LoginWindow)
 
     window = _Window()
-    assert gate_mod.run_login_gate(window) is True
-    assert window.session.user_id == "u-off"
-    assert window.session.is_offline is True
+    assert gate_mod.run_login_gate(window) is False
+    assert window.session.is_local
+    assert window.session.is_offline is False
     assert window._costflow_session_readonly_reason
+    assert window._costflow_cloud.clear_count == 1
 
 
 def test_login_gate_online_clears_session_readonly(qapp, monkeypatch):
@@ -1074,6 +1085,7 @@ def test_ensure_default_config_enforces_business_api_cloud_authority(tmp_path, m
         SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK,
         SETTING_BUSINESS_API_READ_MODELS,
     )
+    from costflow.services.cloud_ai import DEFAULT_GATEWAY_URL, SETTING_GATEWAY_URL
 
     monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_URL", "https://server.invalid:8443")
     monkeypatch.setattr(cloud_mod, "DEFAULT_SUPABASE_ANON_KEY", "anon-v2")
@@ -1082,6 +1094,7 @@ def test_ensure_default_config_enforces_business_api_cloud_authority(tmp_path, m
     dao.set(SETTING_BUSINESS_API_READ_MODELS, "0")
     dao.set(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "1")
     dao.set(SETTING_BUSINESS_API_URL, "http://old-local.invalid/business-api")
+    dao.set(SETTING_GATEWAY_URL, "https://124.223.205.189:8443")
 
     c = cloud_mod.CloudClient(db)
     assert c.ensure_default_config() is True
@@ -1089,6 +1102,7 @@ def test_ensure_default_config_enforces_business_api_cloud_authority(tmp_path, m
     assert dao.get(SETTING_BUSINESS_API_URL) == DEFAULT_BUSINESS_API_URL
     assert dao.get(SETTING_BUSINESS_API_READ_MODELS) == "1"
     assert dao.get(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK) == "0"
+    assert dao.get(SETTING_GATEWAY_URL) == DEFAULT_GATEWAY_URL
     db.close()
 
 

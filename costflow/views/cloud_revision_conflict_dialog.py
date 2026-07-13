@@ -1,0 +1,108 @@
+"""Explicit user resolution for authoritative cloud revision conflicts."""
+
+from __future__ import annotations
+
+import json
+from enum import StrEnum
+from typing import Any
+
+from PyQt6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from costflow.services.cloud_runtime import CloudRuntimeConflictError
+
+
+class ConflictDecision(StrEnum):
+    """A conflict is never resolved implicitly."""
+
+    USE_CLOUD = "use_cloud"
+    OVERRIDE = "override"
+    CANCEL = "cancel"
+
+
+class CloudRevisionConflictDialog(QDialog):
+    """Show the authoritative value and require one explicit user decision."""
+
+    def __init__(
+        self,
+        conflict: CloudRuntimeConflictError,
+        proposed_value: Any,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.conflict = conflict
+        self.proposed_value = proposed_value
+        self.decision = ConflictDecision.CANCEL
+        self.setWindowTitle("云端数据已更新")
+        self.setModal(True)
+        self.setMinimumWidth(520)
+
+        layout = QVBoxLayout(self)
+        explanation = QLabel(
+            "同一字段已被其他用户更新。请选择采用云端值，或基于最新修订明确覆盖。",
+            self,
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        details = QFormLayout()
+        self.cloud_value_label = QLabel(_display_value(conflict.current_value), self)
+        self.cloud_value_label.setWordWrap(True)
+        self.proposed_value_label = QLabel(_display_value(proposed_value), self)
+        self.proposed_value_label.setWordWrap(True)
+        details.addRow("当前云端值：", self.cloud_value_label)
+        details.addRow("你的修改：", self.proposed_value_label)
+        details.addRow("云端修订：", QLabel(conflict.current_revision or "—", self))
+        details.addRow("修改人：", QLabel(conflict.modified_by or "—", self))
+        details.addRow("修改时间：", QLabel(conflict.modified_at or "—", self))
+        if conflict.diagnostics_id:
+            details.addRow("诊断编号：", QLabel(conflict.diagnostics_id, self))
+        layout.addLayout(details)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
+        self.use_cloud_button = QPushButton("采用云端值", self)
+        self.override_button = QPushButton("基于最新修订覆盖", self)
+        buttons.addButton(self.use_cloud_button, QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.addButton(self.override_button, QDialogButtonBox.ButtonRole.DestructiveRole)
+        self.use_cloud_button.clicked.connect(self._use_cloud)
+        self.override_button.clicked.connect(self._override)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _use_cloud(self) -> None:
+        self.decision = ConflictDecision.USE_CLOUD
+        self.accept()
+
+    def _override(self) -> None:
+        self.decision = ConflictDecision.OVERRIDE
+        self.accept()
+
+    def reject(self) -> None:
+        self.decision = ConflictDecision.CANCEL
+        super().reject()
+
+
+def resolve_cloud_revision_conflict(
+    parent: QWidget | None,
+    conflict: CloudRuntimeConflictError,
+    proposed_value: Any,
+) -> ConflictDecision:
+    """Run the explicit resolution surface and return the user's decision."""
+    dialog = CloudRevisionConflictDialog(conflict, proposed_value, parent)
+    dialog.exec()
+    return dialog.decision
+
+
+def _display_value(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    if value is None:
+        return "空"
+    return str(value)

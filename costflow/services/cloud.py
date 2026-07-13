@@ -181,49 +181,45 @@ def validate_password_policy(username: str, password: str) -> Optional[str]:
     return None
 
 
-# Embedded server endpoint, baked into the build so users never see/enter server
-# settings. The anon key is semi-public (designed to ship in clients). Empty anon
-# key => stay unconfigured (offline single-machine) and the login gate auto-passes.
-#
-# HTTPS over the server's Kong TLS port. Phase 9A keeps the temporary IP-based
-# rollout but now pins the embedded Kong certificate PEM instead of skipping
-# verification. Hostname checking stays off because the self-signed cert CN is
-# `localhost` rather than the public IP; trust is narrowed to the pinned cert.
-DEFAULT_SUPABASE_URL = "https://124.223.205.189:8443"
+# Filed public production endpoint.  Desktop production traffic uses the
+# platform CA store and mandatory hostname verification; there is no IP or
+# self-signed-certificate fallback.
+DEFAULT_SUPABASE_URL = "https://api.costflowx.com"
 DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNDI1MDQzLCJleHAiOjIwOTY3ODUwNDN9.EjeVZ8LENNhu1zkxpRx7W4WAyBnRlT9UyNKXhs56KPI"
 VERIFY_TLS = True
 
 # Server-side admin helper (admin_service/) — holds the master key, gates privileged
 # user-management (create / reset password / role / disable). Shares Kong's TLS port
 # via the /admin-api route. The master key never reaches the client; we only send the
-# caller's own login token. Change this when the server moves to a filed domain.
-DEFAULT_ADMIN_API_URL = "https://124.223.205.189:8443/admin-api"
+# caller's own login token.
+DEFAULT_ADMIN_API_URL = "https://api.costflowx.com/admin-api"
 
 
-def _cloud_tls_ca_pem() -> Optional[str]:
-    """Pinned Kong TLS certificate PEM for the temporary IP-based rollout."""
-    try:
-        from .gateway_ca import GATEWAY_CA_PEM
-
-        return GATEWAY_CA_PEM or None
-    except Exception:
-        return None
+def _cloud_tls_ca_pem() -> str | None:
+    """Legacy compatibility hook; production no longer embeds a private CA."""
+    return None
 
 
-def _cloud_ssl_context() -> ssl.SSLContext | None:
-    pem = _cloud_tls_ca_pem()
-    if not pem:
-        return None
-    context = ssl.create_default_context(cadata=pem)
-    context.check_hostname = False
+def _cloud_ssl_context(*, ca_pem: str | None = None) -> ssl.SSLContext:
+    """Return a hostname-checking context backed by system or explicit test CA."""
+    context = ssl.create_default_context(cadata=ca_pem or None)
+    context.check_hostname = True
     return context
 
 
 def _httpx_verify_value(*, verify_tls: bool = VERIFY_TLS) -> ssl.SSLContext | bool:
-    context = _cloud_ssl_context()
-    if context is not None:
-        return context
-    return bool(verify_tls)
+    if not verify_tls:
+        return False
+    return _cloud_ssl_context()
+
+
+class CloudSessionReadyError(RuntimeError):
+    """Authentication succeeded but an active server session was not proven."""
+
+    def __init__(self, message: str, *, code: str, diagnostics_id: str = "") -> None:
+        super().__init__(message)
+        self.code = str(code or "session_not_active")
+        self.diagnostics_id = str(diagnostics_id or "")
 
 
 # ---------------------------------------------------------------------------
@@ -269,6 +265,7 @@ class CloudClient:
         self._user_role: Optional[str] = None  # 从登录 JWT app_metadata.role 取(Phase 5 角色传播)
         self._business_access_token = ""
         self._business_refresh_token = ""
+        self._session_ready = False
         self._configured = False
         self._load_config()
 
@@ -324,10 +321,12 @@ class CloudClient:
                 SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK,
                 SETTING_BUSINESS_API_READ_MODELS,
             )
+            from costflow.services.cloud_ai import DEFAULT_GATEWAY_URL, SETTING_GATEWAY_URL
 
             self._save_setting(SETTING_BUSINESS_API_URL, DEFAULT_BUSINESS_API_URL)
             self._save_setting(SETTING_BUSINESS_API_READ_MODELS, "1")
             self._save_setting(SETTING_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "0")
+            self._save_setting(SETTING_GATEWAY_URL, DEFAULT_GATEWAY_URL)
         except Exception as e:
             print(f"default business api authority config warning: {e}")
         return self._configured
@@ -339,6 +338,11 @@ class CloudClient:
     @property
     def is_logged_in(self) -> bool:
         return bool(self._user_id)
+
+    @property
+    def is_session_ready(self) -> bool:
+        """Whether this launch has an explicitly active server session."""
+        return bool(self._session_ready and self._user_id and self._business_access_token)
 
     def _ensure_client(self):
         if self._client:
@@ -371,6 +375,7 @@ class CloudClient:
         remember: bool,
         remember_password: bool,
         password: str,
+        persist: bool = True,
     ) -> bool:
         access_token = str(payload.get("access_token") or "").strip()
         user_id = str(payload.get("user_id") or "").strip()
@@ -378,6 +383,7 @@ class CloudClient:
             return False
         self._business_access_token = access_token
         self._business_refresh_token = str(payload.get("refresh_token") or "")
+        self._session_ready = False
         if self._business_refresh_token:
             try:
                 self._ensure_client().auth.set_session(
@@ -396,15 +402,32 @@ class CloudClient:
             "password_policy_version": str(payload.get("password_policy_version") or ""),
         }
         self._user_force_password_change = bool(payload.get("force_password_change"))
+        self._username = (username or "").strip()
+        if persist:
+            self._persist_business_auth_settings(
+                remember=remember,
+                remember_password=remember_password,
+                password=password,
+            )
+        return True
+
+    def _persist_business_auth_settings(
+        self,
+        *,
+        remember: bool,
+        remember_password: bool,
+        password: str,
+    ) -> None:
+        """Commit remembered identity only after the online login contract succeeds."""
+        user_id = str(self._user_id or "")
         self._save_setting(CONFIG_KEYS["user_id"], user_id)
-        self._save_setting(CONFIG_KEYS["user_email"], self._user_email)
+        self._save_setting(CONFIG_KEYS["user_email"], self._user_email or "")
         self._save_setting(
             CONFIG_KEYS["force_password_change"],
             "1" if self._user_force_password_change else "0",
         )
         self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
-        self._username = (username or "").strip()
-        self._save_setting(CONFIG_KEYS["username"], self._username)
+        self._save_setting(CONFIG_KEYS["username"], self._username or "")
         self._save_setting(CONFIG_KEYS["remember"], "1" if (remember or remember_password) else "0")
         if remember_password:
             self._save_setting(CONFIG_KEYS["password_enc"], _protect_secret(password))
@@ -412,7 +435,6 @@ class CloudClient:
         else:
             self._save_setting(CONFIG_KEYS["password_enc"], "")
             self._save_setting(CONFIG_KEYS["remember_pw"], "0")
-        return True
 
     def _business_api_auth_login(self, username: str, password: str) -> dict[str, Any]:
         from .business_api_client import build_business_api_client
@@ -421,14 +443,9 @@ class CloudClient:
         return client.auth_login(username, password)
 
     def login(self, email: str, password: str) -> bool:
-        payload = self._business_api_auth_login(email, password)
-        return self._apply_business_auth_payload(
-            payload,
-            username=email,
-            remember=True,
-            remember_password=False,
-            password=password,
-        )
+        """Compatibility wrapper that still enforces the active-session barrier."""
+        self.login_and_establish_session(email, password)
+        return True
 
     def login_with_username(
         self,
@@ -438,18 +455,111 @@ class CloudClient:
         remember: bool = True,
         remember_password: bool = False,
     ) -> bool:
-        """Log in through the Phase 9 business API auth facade."""
+        """Log in and publish success only after the active-session heartbeat."""
         username = (username or "").strip()
         if not username or not password:
             return False
-        payload = self._business_api_auth_login(username, password)
-        return self._apply_business_auth_payload(
+        self.login_and_establish_session(
+            username,
+            password,
+            remember=remember,
+            remember_password=remember_password,
+        )
+        return True
+
+    def login_and_establish_session(
+        self,
+        username: str,
+        password: str,
+        *,
+        remember: bool = True,
+        remember_password: bool = False,
+    ) -> dict[str, Any]:
+        """Authenticate, register this launch, then publish the login as ready.
+
+        The auth payload is held in memory until ``/sessions/heartbeat`` returns
+        an explicit ``active=true``.  Therefore startup reads cannot obtain a
+        completed login before the server-side session row exists.
+        """
+        clean_username = str(username or "").strip()
+        if not clean_username or not password:
+            raise CloudSessionReadyError(
+                "username and password are required",
+                code="credentials_required",
+            )
+        payload = self._business_api_auth_login(clean_username, password)
+        if not self._apply_business_auth_payload(
             payload,
-            username=username,
+            username=clean_username,
+            remember=remember,
+            remember_password=remember_password,
+            password=password,
+            persist=False,
+        ):
+            raise CloudSessionReadyError(
+                "authentication response was incomplete",
+                code="authentication_failed",
+            )
+        try:
+            heartbeat = self.session_heartbeat()
+        except CloudSessionReadyError:
+            self.clear_live_session()
+            raise
+        except Exception as exc:
+            diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "")
+            self.clear_live_session()
+            raise CloudSessionReadyError(
+                "active session registration failed",
+                code=str(getattr(exc, "code", "session_registration_failed") or ""),
+                diagnostics_id=diagnostics_id,
+            ) from exc
+        if heartbeat.get("active") is not True:
+            diagnostics_id = str(heartbeat.get("diagnostics_id") or "")
+            self.clear_live_session()
+            raise CloudSessionReadyError(
+                "server did not confirm an active session",
+                code="session_not_active",
+                diagnostics_id=diagnostics_id,
+            )
+        self._session_ready = True
+        self._persist_business_auth_settings(
             remember=remember,
             remember_password=remember_password,
             password=password,
         )
+        return dict(heartbeat)
+
+    def ensure_active_session(self, *, force: bool = False) -> dict[str, Any]:
+        """Return or re-register the active launch session.
+
+        ``force=True`` is reserved for the single exact ``session_unknown``
+        recovery performed by :mod:`costflow.services.cloud_runtime`.
+        """
+        if self.is_session_ready and not force:
+            return {
+                "active": True,
+                "session_id": self.session_id(),
+                "user_id": self.current_user_id(),
+            }
+        if not self._business_access_token or not self._user_id:
+            raise CloudSessionReadyError(
+                "authentication is required before session registration",
+                code="session_not_ready",
+            )
+        try:
+            heartbeat = self.session_heartbeat()
+        except CloudSessionReadyError:
+            self._session_ready = False
+            raise
+        if heartbeat.get("active") is not True:
+            self._session_ready = False
+            raise CloudSessionReadyError(
+                "server did not confirm an active session",
+                code="session_not_active",
+                diagnostics_id=str(heartbeat.get("diagnostics_id") or ""),
+            )
+        self._session_ready = True
+        return dict(heartbeat)
 
     def logout(self) -> None:
         if self._business_access_token:
@@ -468,6 +578,7 @@ class CloudClient:
                 pass
         self._business_access_token = ""
         self._business_refresh_token = ""
+        self._session_ready = False
         self._user_id = None
         self._user_email = None
         self._username = None
@@ -483,6 +594,7 @@ class CloudClient:
         """Drop only the live auth state while preserving remembered identity."""
         self._business_access_token = ""
         self._business_refresh_token = ""
+        self._session_ready = False
         if self._client:
             try:
                 self._client.auth.sign_out()
@@ -747,11 +859,26 @@ class CloudClient:
         except Exception as e:
             raise RuntimeError(f"连接管理服务失败：{e}") from e
         if rsp.status_code >= 400:
-            detail = ""
+            detail: Any = ""
+            code = "http_error"
+            response_headers = getattr(rsp, "headers", {}) or {}
+            diagnostics_id = str(response_headers.get("X-CostFlow-Diagnostics-Id") or "")
             try:
-                detail = rsp.json().get("detail") or ""
+                body = rsp.json()
+                detail = body.get("message") or body.get("detail") or ""
+                code = str(body.get("code") or code)
+                diagnostics_id = str(body.get("diagnostics_id") or diagnostics_id)
             except Exception:
                 detail = (rsp.text or "")[:200]
+            if isinstance(detail, dict):
+                code = str(detail.get("code") or code)
+                detail = detail.get("message") or str(detail)
+            if path == "/sessions/heartbeat":
+                raise CloudSessionReadyError(
+                    str(detail or f"session service returned HTTP {rsp.status_code}"),
+                    code=code,
+                    diagnostics_id=diagnostics_id,
+                )
             raise RuntimeError(detail or f"管理服务返回错误（{rsp.status_code}）。")
         try:
             return rsp.json()
@@ -970,11 +1097,11 @@ class CloudClient:
         return self._admin_request("POST", f"/sessions/{session_id}/force-offline")
 
     def remembered_user(self) -> Optional[dict]:
-        """Cached identity for offline / auto re-login, or ``None``.
+        """Cached identity for online-login username prefill, or ``None``.
 
         Returns ``{"user_id", "username", "email"}`` only when a prior login set
-        the *remember* flag, so the gate can admit the user offline without a
-        password. The password itself is never stored.
+        the *remember* flag. It never establishes a session or authorizes cached
+        business data. The password itself is never stored.
         """
         if self._setting(CONFIG_KEYS["remember"]) != "1":
             return None

@@ -1,12 +1,4 @@
-"""Cloud sync login dialog (Phase 19 — stub).
-
-A simple Supabase login form that defers all real work to
-``costflow.services.cloud.CloudClient``. If the cloud client isn't configured
-yet (no Supabase URL / Anon Key), the dialog exposes a small "高级设置…"
-section where the user can paste those credentials. Both fields are optional
-in the UI — the dialog falls back to a clear "云端同步功能开发中" message if
-the Supabase library isn't installed.
-"""
+"""Online cloud login gates that publish only active server sessions."""
 
 from __future__ import annotations
 
@@ -37,6 +29,7 @@ class CloudLoginDialog(QDialog):
         self.setWindowTitle(_lbl("云端同步登录"))
         self.setMinimumWidth(420)
         self._client = client  # may be None
+        self._login_worker = None
         self._build_ui()
         self._restore_config()
 
@@ -47,8 +40,8 @@ class CloudLoginDialog(QDialog):
 
         intro = QLabel(
             _lbl(
-                "登录后可将本地修改上传至云端，或拉取其他用户的修改。\n"
-                "数据通过 Supabase 同步（仅同步 cell_state / split_rows / contracts / budgets）。"
+                "登录并建立活动会话后，业务数据仅从云端权威服务读取和提交。\n"
+                "离线或会话未就绪时不会展示旧业务数据。"
             )
         )
         intro.setWordWrap(True)
@@ -78,31 +71,21 @@ class CloudLoginDialog(QDialog):
 
         outer.addLayout(form)
 
-        # Advanced — supabase URL + anon key
-        sep = QFrame(self)
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        outer.addWidget(sep)
-
-        adv_form = QFormLayout()
-        adv_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        # Compatibility attributes for old tests/callers. Production endpoint
+        # configuration is embedded and these controls are never shown.
         self.edt_url = QLineEdit(self)
-        self.edt_url.setPlaceholderText("https://your-project.supabase.co")
-        adv_form.addRow("Supabase URL:", self.edt_url)
+        self.edt_url.setVisible(False)
         self.edt_anon = QLineEdit(self)
-        self.edt_anon.setEchoMode(QLineEdit.EchoMode.Password)
-        self.edt_anon.setPlaceholderText("anon public key")
-        adv_form.addRow("Anon Key:", self.edt_anon)
-        outer.addLayout(adv_form)
+        self.edt_anon.setVisible(False)
 
-        btns = QDialogButtonBox(
+        self.btns = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             parent=self,
         )
-        btns.button(QDialogButtonBox.StandardButton.Ok).setText(_lbl("登录"))
-        btns.accepted.connect(self._on_login)
-        btns.rejected.connect(self.reject)
-        outer.addWidget(btns)
+        self.btns.button(QDialogButtonBox.StandardButton.Ok).setText(_lbl("登录"))
+        self.btns.accepted.connect(self._on_login)
+        self.btns.rejected.connect(self.reject)
+        outer.addWidget(self.btns)
 
     def _restore_config(self) -> None:
         if self._client is None:
@@ -126,22 +109,12 @@ class CloudLoginDialog(QDialog):
 
     def _on_login(self) -> None:
         if self._client is None:
-            QMessageBox.information(
+            QMessageBox.warning(
                 self,
-                "云端同步",
-                "云端同步功能开发中，敬请期待。\n（需要先安装 supabase Python 包并配置项目地址）",
+                "登录失败",
+                "云端登录服务不可用；未建立活动会话，应用不会进入业务界面。",
             )
-            self.accept()
             return
-
-        url = self.edt_url.text().strip()
-        key = self.edt_anon.text().strip()
-        if url and key:
-            try:
-                self._client.configure(url, key)
-            except Exception as e:
-                QMessageBox.warning(self, "云端同步", f"无法保存配置：\n{e}")
-                return
 
         email = self.edt_email.text().strip()
         pwd = self.edt_password.text()
@@ -149,17 +122,41 @@ class CloudLoginDialog(QDialog):
             QMessageBox.information(self, "请填写", "请同时填写邮箱与密码后再登录。")
             return
 
-        try:
-            ok = self._client.login_with_username(email, pwd)
-        except Exception as e:
-            QMessageBox.warning(self, "登录失败", str(e))
-            return
+        from costflow.workers.cloud_session import CloudSessionLoginWorker
 
-        if ok:
-            QMessageBox.information(self, "登录成功", "云端账号已登录。")
-            self.accept()
-        else:
-            QMessageBox.warning(self, "登录失败", "邮箱或密码不正确。")
+        self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        worker = CloudSessionLoginWorker(
+            self._client,
+            email,
+            pwd,
+            remember=self.chk_remember.isChecked(),
+            remember_password=False,
+            parent=self,
+        )
+        self._login_worker = worker
+        worker.ready.connect(self._legacy_login_ready)
+        worker.failed.connect(self._legacy_login_failed)
+        worker.finished.connect(self._login_worker_finished)
+        worker.start()
+
+    def _legacy_login_ready(self, result: object) -> None:
+        if not isinstance(result, dict) or result.get("active") is not True:
+            self._legacy_login_failed("服务器未确认活动会话。", "")
+            return
+        self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
+        QMessageBox.information(self, "登录成功", "云端账号已登录。")
+        self.accept()
+
+    def _legacy_login_failed(self, message: str, diagnostics_id: str) -> None:
+        self.btns.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
+        suffix = f"\n诊断编号：{diagnostics_id}" if diagnostics_id else ""
+        QMessageBox.warning(self, "登录失败", f"{message}{suffix}")
+
+    def _login_worker_finished(self) -> None:
+        worker = self._login_worker
+        self._login_worker = None
+        if worker is not None:
+            worker.deleteLater()
 
 
 # 浅色「高级感」登录表单（大改造 Part1 Phase2）：白底漂浮卡片(#Gate 圆角+细边)，圆润浅灰
@@ -199,7 +196,7 @@ class LoginForm(QWidget):
 
     抽成独立 ``QWidget`` 让旧的小弹窗 :class:`LoginGateDialog` 与新的整屏分栏
     :class:`costflow.views.shell.login_window.LoginWindow` 复用同一套认证逻辑。
-    登录成功 / 选「离线进入」时发 :attr:`submitted`，由宿主接住 ``accept()``。
+    登录并完成活动会话登记后发 :attr:`submitted`，由宿主接住 ``accept()``。
     """
 
     submitted = pyqtSignal()
@@ -207,7 +204,8 @@ class LoginForm(QWidget):
     def __init__(self, client, parent=None):
         super().__init__(parent)
         self._client = client
-        self.offline_login = False  # set True when the user picks "离线进入"
+        self._login_worker = None
+        self.offline_login = False  # compatibility flag; full-cloud login never sets it
         self.setObjectName("Gate")
         self.setStyleSheet(_GATE_QSS)
         self.setMinimumWidth(360)
@@ -278,9 +276,11 @@ class LoginForm(QWidget):
         self._prefill_remembered()
 
     def _prefill_remembered(self) -> None:
-        """Pre-fill the username (and offer an explicit offline entry) when a prior
-        login was remembered. The dialog is still always shown — the user must click
-        to enter; nothing auto-admits."""
+        """Pre-fill the username when a prior online login was remembered.
+
+        Remembered identity never admits the user and the compatibility offline
+        control remains hidden.
+        """
         try:
             rem = self._client.remembered_user()
         except Exception:
@@ -290,9 +290,8 @@ class LoginForm(QWidget):
             return
         self.edt_username.setText(name)
         self.edt_password.setFocus()
-        self.btn_offline.setText(f"离线进入（上次账号：{name}）")
         requires_password_change = bool((rem or {}).get("force_password_change"))
-        self.btn_offline.setVisible(not requires_password_change)
+        self.btn_offline.setVisible(False)
         if requires_password_change:
             from costflow.services.i18n import t
 
@@ -308,17 +307,9 @@ class LoginForm(QWidget):
             self.btn_login.setFocus()
 
     def _on_offline(self) -> None:
-        """Enter offline as the remembered identity (explicit click, no password)."""
-        try:
-            if self._client.remembered_user_requires_password_change():
-                from costflow.services.i18n import t
-
-                self._error(t("login.force_password_change.required"))
-                return
-        except Exception:
-            pass
-        self.offline_login = True
-        self.submitted.emit()
+        """2.2.2 is cloud-authoritative and never admits an offline identity."""
+        self.offline_login = False
+        self._error("2.2.2 需要在线验证云端会话；离线时不会展示旧业务数据。")
 
     def _build_signin_page(self) -> QWidget:
         page = QWidget(self)
@@ -361,9 +352,7 @@ class LoginForm(QWidget):
         self.btn_login.clicked.connect(self._on_login)
         v.addWidget(self.btn_login)
 
-        # Offline entry as the last identity — shown only when one was remembered,
-        # so a launch with no network is still possible by an explicit click (never
-        # silently; the user always presses something to enter).
+        # Compatibility-only widget.  Full-cloud production never exposes it.
         self.btn_offline = QPushButton("", page)
         self.btn_offline.setObjectName("Forgot")
         self.btn_offline.setFlat(True)
@@ -392,46 +381,62 @@ class LoginForm(QWidget):
             return
         self.btn_login.setEnabled(False)
         remember_pw = self.chk_remember_pw.isChecked()
-        try:
-            ok = self._client.login_with_username(
-                username,
-                pwd,
-                remember=self.chk_remember.isChecked() or remember_pw,
-                remember_password=remember_pw,
-            )
-        except Exception as e:
-            self.btn_login.setEnabled(True)
-            self._error(f"登录失败：{e}")
-            return
-        self.btn_login.setEnabled(True)
-        if ok:
-            try:
-                from costflow.services import cloud_diagnostics
-                from costflow.services.business_api_client import (
-                    build_business_api_client_from_cloud,
-                )
+        from costflow.workers.cloud_session import CloudSessionLoginWorker
 
-                diagnostics_client = build_business_api_client_from_cloud(
-                    getattr(self._client, "db", None),
-                    self._client,
-                )
-                cloud_diagnostics.set_active_client(diagnostics_client)
-                cloud_diagnostics.upload_event_async(
-                    diagnostics_client,
-                    severity="info",
-                    component="desktop.login",
-                    message="desktop login succeeded",
-                    context={
-                        "event_type": "login",
-                        "outcome": "succeeded",
-                        "username": username,
-                    },
-                )
-            except Exception:
-                pass
-            self.submitted.emit()
-        else:
-            self._error("用户名或密码不正确。")
+        worker = CloudSessionLoginWorker(
+            self._client,
+            username,
+            pwd,
+            remember=self.chk_remember.isChecked() or remember_pw,
+            remember_password=remember_pw,
+            parent=self,
+        )
+        self._login_worker = worker
+        worker.ready.connect(lambda result, name=username: self._login_ready(result, name))
+        worker.failed.connect(self._login_failed)
+        worker.finished.connect(self._login_worker_finished)
+        worker.start()
+
+    def _login_ready(self, result: object, username: str) -> None:
+        self.btn_login.setEnabled(True)
+        if not isinstance(result, dict) or result.get("active") is not True:
+            self._login_failed("服务器未确认活动会话。", "")
+            return
+        try:
+            from costflow.services import cloud_diagnostics
+            from costflow.services.business_api_client import build_business_api_client_from_cloud
+
+            diagnostics_client = build_business_api_client_from_cloud(
+                getattr(self._client, "db", None),
+                self._client,
+            )
+            cloud_diagnostics.set_active_client(diagnostics_client)
+            cloud_diagnostics.upload_event_async(
+                diagnostics_client,
+                severity="info",
+                component="desktop.login",
+                message="desktop login and active-session registration succeeded",
+                context={
+                    "event_type": "login",
+                    "outcome": "session_ready",
+                    "username": username,
+                    "session_id": str(result.get("session_id") or ""),
+                },
+            )
+        except Exception:
+            pass
+        self.submitted.emit()
+
+    def _login_failed(self, message: str, diagnostics_id: str) -> None:
+        self.btn_login.setEnabled(True)
+        suffix = f"（诊断编号：{diagnostics_id}）" if diagnostics_id else ""
+        self._error(f"登录失败：{message}{suffix}")
+
+    def _login_worker_finished(self) -> None:
+        worker = self._login_worker
+        self._login_worker = None
+        if worker is not None:
+            worker.deleteLater()
 
 
 class LoginGateDialog(QDialog):
@@ -439,7 +444,8 @@ class LoginGateDialog(QDialog):
 
     保留此类及其公开属性（``edt_username`` / ``edt_password`` / ``chk_remember_pw`` /
     ``btn_offline`` / ``offline_login`` / ``_on_offline``）是为了向后兼容既有调用方与
-    测试。整屏分栏登录见 :class:`costflow.views.shell.login_window.LoginWindow`
+    测试；离线入口始终隐藏并失败关闭。整屏分栏登录见
+    :class:`costflow.views.shell.login_window.LoginWindow`
     （同样复用 :class:`LoginForm`）。
     """
 
@@ -481,52 +487,25 @@ class LoginGateDialog(QDialog):
 
 
 def _apply_session(window, user_id: str, username: str, *, offline: bool) -> None:
-    """Fill the window's SessionContext after a successful (online/offline) login.
-
-    也把 JWT 里的角色「桥接」进本地库(Phase 5 角色传播): 在线登录写一行 active 的 cloud_profiles
-    + 把该用户角色写进 cloud_user_roles —— 因为 ``PermissionService.check()`` 读的是**本地**这两张表。
-    没有这步, 登录后的非 ``local`` 用户在本机会被判成「没角色」→ 处处被拒。离线登录沿用上次在线
-    登录已存进本地的角色。"""
+    """Apply the online cloud identity without creating local authority rows."""
+    cloud = getattr(window, "_costflow_cloud", None)
+    role = ""
+    if not offline and cloud is not None:
+        try:
+            role = str(cloud.current_role() or "").strip()
+        except Exception:
+            role = ""
     sess = getattr(window, "session", None)
     if sess is not None:
         try:
             sess.apply_login(
                 user_id=user_id or "local",
                 username=username or "",
+                roles=(role,) if role else (),
                 is_offline=offline,
             )
         except Exception as e:
             print(f"apply session warning: {e}")
-    _seed_local_identity(window, user_id, username, offline=offline)
-
-
-def _seed_local_identity(window, user_id: str, username: str, *, offline: bool) -> None:
-    """把登录用户在本机标记为 active + 写入其角色, 让本地权限判定生效(见 ``_apply_session``)。"""
-    db = getattr(window, "_costflow_db", None)
-    uid = (user_id or "").strip()
-    if db is None or not uid or uid == "local":
-        return  # local 兜底用户无需(user_context 直接给 super_admin)
-    try:
-        import time as _t
-
-        from costflow.services.permissions import STATUS_ACTIVE, PermissionService
-
-        now = str(_t.time())
-        # 1) 本地标记该用户「在用(active)」—— user_context 要看 cloud_profiles.status。
-        db.execute(
-            "INSERT INTO cloud_profiles(user_id, org_id, display_name, status, created_at, updated_at) "
-            "VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET "
-            "status=excluded.status, display_name=excluded.display_name, updated_at=excluded.updated_at",
-            (uid, "local", username or uid, STATUS_ACTIVE, now, now),
-        )
-        # 2) 在线登录 → 用 JWT 里的角色刷新本地(管理员经 GoTrue 设的才是权威)。离线 → 不动, 沿用上次。
-        if not offline:
-            cloud = getattr(window, "_costflow_cloud", None)
-            role = cloud.current_role() if cloud is not None else ""
-            if role:
-                PermissionService(db).set_roles(uid, {role}, updated_by=uid)
-    except Exception as e:
-        print(f"seed local identity warning: {e}")
 
 
 def _apply_session_readonly_reason(window, reason: str) -> None:
@@ -541,12 +520,11 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     """Startup login gate (Phase 1 登录). Return ``True`` to proceed, ``False`` to exit.
 
     The login window is **always shown** when a server is configured — even for a
-    remembered user (the username is merely pre-filled). Nothing auto-admits: the
-    user must press 登录 (online) or, when a prior login was remembered, the
-    explicit 离线进入 button. A successful entry fills ``window.session`` and returns
-    ``True``; 取消/退出 returns ``False`` so ``main()`` exits without showing the
-    main window. Bypassed (returns ``True``) only for pytest, no cloud client, or an
-    unconfigured server (offline single-machine — the historical no-login build).
+    remembered user (the username is merely pre-filled). Only an online login
+    followed by an explicit active-session heartbeat can admit the user. Any
+    legacy/programmatic offline selection fails closed. A successful entry fills
+    ``window.session`` and returns ``True``; 取消/退出 returns ``False`` so ``main()``
+    exits without showing the main window.
     """
     import os
 
@@ -567,18 +545,14 @@ def run_login_gate(window, *, login_parent="use_window") -> bool:
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return False
     if getattr(dlg, "offline_login", False):
-        rem = {}
-        try:
-            rem = cloud.remembered_user() or {}
-        except Exception:
-            rem = {}
-        if rem.get("force_password_change"):
-            return False
-        _apply_session(window, rem.get("user_id", ""), rem.get("username", ""), offline=True)
-        try:
-            _apply_session_readonly_reason(window, cloud.offline_relogin_readonly_reason())
-        except Exception:
-            _apply_session_readonly_reason(window, "")
+        clear_live_session = getattr(cloud, "clear_live_session", None)
+        if callable(clear_live_session):
+            clear_live_session()
+        _apply_session_readonly_reason(
+            window,
+            "Cloud business data requires an active online session.",
+        )
+        return False
     else:
         _apply_session_readonly_reason(window, "")
         if cloud.current_user_requires_password_change():

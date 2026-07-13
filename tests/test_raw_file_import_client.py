@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+import ssl
 
 import pytest
 
+from costflow.db import open_db
 from costflow.services.raw_file_import_client import (
     ImportCancelled,
     RawFileImportClient,
     RawFileImportWorker,
     RawImportFailed,
     RawImportRequest,
+    build_raw_file_import_client_from_cloud,
 )
 
 
@@ -326,3 +329,21 @@ def test_worker_is_explicit_preview_then_confirm_or_cancel(tmp_path) -> None:
     assert cancel_worker.run()["status"] == "awaiting_confirmation"
     assert cancel_worker.cancel_preview() == {"run_id": "run-1", "status": "cancelled"}
     assert paths[-1].endswith("/imports/files/run-1/cancel")
+
+
+def test_cloud_import_builder_uses_public_hostname_verifying_tls(tmp_path) -> None:
+    db = open_db(str(tmp_path / "cloud.db"))
+
+    class _Cloud:
+        @staticmethod
+        def _access_token():
+            return "token"
+
+    try:
+        client = build_raw_file_import_client_from_cloud(db, _Cloud())
+        verify = client._transport._verify
+        assert isinstance(verify, ssl.SSLContext)
+        assert verify.check_hostname is True
+        assert verify.verify_mode == ssl.CERT_REQUIRED
+    finally:
+        db.close()

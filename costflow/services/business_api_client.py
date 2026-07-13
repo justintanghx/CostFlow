@@ -15,10 +15,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .cloud import CloudClient, _cloud_tls_ca_pem
+from .cloud import CloudClient
 
 SETTING_BUSINESS_API_URL = "cloud.business_api_url"
-DEFAULT_BUSINESS_API_URL = "https://124.223.205.189:8443/business-api"
+DEFAULT_BUSINESS_API_URL = "https://api.costflowx.com/business-api"
 WRITE_CONTRACT_PATHS = {
     "/mutations",
     "/imports/files",
@@ -606,7 +606,7 @@ class BusinessApiClient:
         if url.lower().startswith("https"):
             if self._ca_cert:
                 context = ssl.create_default_context(cadata=self._ca_cert)
-                context.check_hostname = False
+                context.check_hostname = True
             elif not self._verify_tls:
                 context = ssl._create_unverified_context()
         handlers = [urllib.request.HTTPSHandler(context=context)] if context is not None else []
@@ -700,8 +700,6 @@ def build_business_api_client(
     ca_cert: str | None = None,
     actor_session_id_provider: Callable[[], str] | None = None,
 ) -> BusinessApiClient:
-    if ca_cert is None:
-        ca_cert = _cloud_tls_ca_pem()
     return BusinessApiClient(
         base_url=load_business_api_url(db),
         token_provider=token_provider,

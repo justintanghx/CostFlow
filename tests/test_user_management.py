@@ -91,10 +91,11 @@ def test_admin_list_users_sends_caller_token_not_master_key(tmp_path, monkeypatc
     assert sent["url"].endswith("/admin/users")
     # Caller's own token, never the master key.
     assert sent["headers"]["Authorization"] == "Bearer tok-123"
-    # verify flag is threaded through via the pinned Kong certificate context.
+    # Public TLS uses the system trust store with mandatory hostname verification.
     assert "verify" in sent["init"]
     assert isinstance(sent["init"]["verify"], ssl.SSLContext)
-    assert sent["init"]["verify"].check_hostname is False
+    assert sent["init"]["verify"].check_hostname is True
+    assert sent["init"]["verify"].verify_mode == ssl.CERT_REQUIRED
     db.close()
 
 

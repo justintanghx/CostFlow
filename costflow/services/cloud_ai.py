@@ -85,9 +85,7 @@ class GatewayClient:
         self._transport = transport
         self._timeout = timeout
         self._verify_tls = verify_tls
-        self._ca_cert = (
-            ca_cert  # 钉死的自签证书 PEM(cadata): 只认这张 + 关 check_hostname(安全替代自签)
-        )
+        self._ca_cert = ca_cert
 
     # ---- 可用性 ----
     def _token(self) -> Optional[str]:
@@ -112,9 +110,8 @@ class GatewayClient:
         ctx = None
         if url.lower().startswith("https"):
             if self._ca_cert:
-                # 钉死 owner 自签网关证书(安全): 只信这一张; 证书 CN=localhost 非 IP → 关 check_hostname。
                 ctx = ssl.create_default_context(cadata=self._ca_cert)
-                ctx.check_hostname = False
+                ctx.check_hostname = True
             elif not self._verify_tls:
                 ctx = ssl._create_unverified_context()  # 跳过校验(不安全, 仅 dev 兜底)
         handlers = [urllib.request.HTTPSHandler(context=ctx)] if ctx is not None else []
@@ -285,18 +282,13 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
 
 
 # ---- 配置存取(SettingsDAO; 本窗口自管的网关地址键) ----
-# owner 部署: IP 访问 + 自签证书(不备案 → 长期自签)。默认指向 owner 服务器, 设置里可改。
-DEFAULT_GATEWAY_URL = "https://124.223.205.189:8443"
+# Filed public TLS endpoint.  Production uses system trust and hostname checks.
+DEFAULT_GATEWAY_URL = "https://api.costflowx.com/ai"
 
 
-def _gateway_ca_pem() -> Optional[str]:
-    """钉死的网关自签证书 PEM(随包, 见 gateway_ca.py)。给 ssl cadata 用; 缺失则 None。"""
-    try:
-        from .gateway_ca import GATEWAY_CA_PEM
-
-        return GATEWAY_CA_PEM or None
-    except Exception:  # noqa: BLE001
-        return None
+def _gateway_ca_pem() -> str | None:
+    """Legacy compatibility hook; production no longer embeds a private CA."""
+    return None
 
 
 def load_gateway_url(db) -> str:
@@ -322,6 +314,5 @@ def save_gateway_url(db, url: str) -> None:
 def build_gateway_client(
     db, token_provider: Optional[Callable[[], Optional[str]]] = None, **kwargs
 ) -> GatewayClient:
-    """据本地配置(网关地址)+ token_provider 造客户端; 默认钉死自签证书。未登录 → 退回本地。"""
-    kwargs.setdefault("ca_cert", _gateway_ca_pem())
+    """Build a gateway client; explicit ``ca_cert`` is dev/test-only."""
     return GatewayClient(load_gateway_url(db), token_provider, **kwargs)

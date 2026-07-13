@@ -195,7 +195,7 @@ class GatewayTlsHealthUrlTest(unittest.TestCase):
         c = GatewayClient("https://x:8443", ca_cert="/path/ca.pem")
         self.assertEqual(c._ca_cert, "/path/ca.pem")
 
-    def test_build_defaults_owner_url_and_pinned_cert(self):
+    def test_build_defaults_public_url_and_system_trust(self):
         from costflow.services.cloud_ai import (
             DEFAULT_GATEWAY_URL,
             _gateway_ca_pem,
@@ -203,9 +203,11 @@ class GatewayTlsHealthUrlTest(unittest.TestCase):
         )
 
         c = build_gateway_client(None)
-        self.assertEqual(c._url, DEFAULT_GATEWAY_URL)  # 缺省指 owner 服务器
-        self.assertIn("BEGIN CERTIFICATE", _gateway_ca_pem() or "")  # 自签证书 PEM 随包
-        self.assertEqual(c._ca_cert, _gateway_ca_pem())  # 默认钉死它
+        self.assertEqual(c._url, "https://api.costflowx.com/ai")
+        self.assertEqual(c._url, DEFAULT_GATEWAY_URL)
+        self.assertIsNone(_gateway_ca_pem())
+        self.assertIsNone(c._ca_cert)
+        self.assertTrue(c._verify_tls)
 
 
 if __name__ == "__main__":

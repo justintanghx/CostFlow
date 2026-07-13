@@ -204,11 +204,12 @@ def test_business_api_client_records_client_diagnostic_without_recursive_event(m
     assert calls[0][1].endswith("/diagnostics/client-errors")
 
 
-def test_build_business_api_client_defaults_to_pinned_ca(tmp_path) -> None:
+def test_build_business_api_client_has_no_implicit_embedded_ca(tmp_path) -> None:
     db = open_db(str(tmp_path / "t.db"))
     try:
         client = build_business_api_client(db, lambda: "token-1")
-        assert "BEGIN CERTIFICATE" in (client._ca_cert or "")
+        assert client._ca_cert is None
+        assert client._verify_tls is True
     finally:
         db.close()
 
