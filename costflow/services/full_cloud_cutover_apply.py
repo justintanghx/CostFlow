@@ -392,6 +392,29 @@ def canonical_target_rows_hash(
     return hashlib.sha256("\n".join(row_digests).encode("ascii")).hexdigest()
 
 
+def active_cutover_rows_count(rows: Iterable[dict[str, Any]]) -> int:
+    """Count source-authority rows that must remain active after cutover."""
+
+    active = 0
+    for row in rows:
+        deleted = row.get("is_deleted", 0)
+        if deleted in (None, "", 0, False, "0"):
+            active += 1
+        elif deleted not in (1, True, "1"):
+            raise ValueError(f"invalid is_deleted value in cutover row: {deleted!r}")
+    return active
+
+
+def cutover_parity_columns(table: CutoverApplyTablePlan) -> tuple[str, ...]:
+    """Return every source-bound target column, including injected identities."""
+
+    columns = list(table.target_columns)
+    for name, _value in table.constant_columns:
+        if name not in columns:
+            columns.append(name)
+    return tuple(columns)
+
+
 def apply_cutover_plan(
     plan: CutoverApplyPlan,
     target: CutoverTargetAdapter,
@@ -439,13 +462,20 @@ def apply_cutover_plan(
                     authoritative_org_id=plan.authoritative_org_id,
                 ),
                 primary_key=table.primary_key,
-                columns=table.target_columns,
+                columns=cutover_parity_columns(table),
             )
             if expected_hash != result.verified_content_hash:
                 raise RuntimeError(f"cutover target parity failed: {table.target_table}")
             if (
                 table.cloud_absent_action == "tombstone"
-                and result.active_scope_rows != table.selected_rows
+                and result.active_scope_rows
+                != active_cutover_rows_count(
+                    iter_transformed_rows(
+                        root,
+                        table,
+                        authoritative_org_id=plan.authoritative_org_id,
+                    )
+                )
             ):
                 raise RuntimeError(f"cutover active target count failed: {table.target_table}")
             results.append(result)

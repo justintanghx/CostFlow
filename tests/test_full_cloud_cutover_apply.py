@@ -13,9 +13,11 @@ from costflow.services.full_cloud_cutover_apply import (
     CutoverApplyTablePlan,
     CutoverTargetTableResult,
     TargetTableSchema,
+    active_cutover_rows_count,
     apply_cutover_plan,
     build_cutover_apply_plan,
     canonical_target_rows_hash,
+    cutover_parity_columns,
     transform_cutover_row,
 )
 
@@ -206,7 +208,7 @@ class _FakeTarget:
             verified_content_hash=canonical_target_rows_hash(
                 verified,
                 primary_key=table.primary_key,
-                columns=table.target_columns,
+                columns=cutover_parity_columns(table),
             ),
         )
 
@@ -292,3 +294,42 @@ def test_apply_plan_rejects_bundle_file_change_before_target_begin(tmp_path: Pat
         )
 
     assert target.actions == []
+
+
+def test_cutover_active_count_preserves_source_tombstones() -> None:
+    rows = [
+        {"id": "active", "is_deleted": 0},
+        {"id": "deleted", "is_deleted": 1},
+        {"id": "legacy-active"},
+    ]
+
+    assert active_cutover_rows_count(rows) == 2
+    with pytest.raises(ValueError, match="invalid is_deleted"):
+        active_cutover_rows_count([{"id": "bad", "is_deleted": "yes"}])
+
+
+def test_cutover_parity_hash_includes_injected_organization_identity() -> None:
+    table = CutoverApplyTablePlan(
+        source_table="knowledge_base_entries",
+        target_table="cloud_knowledge_base_entries",
+        file_name="knowledge_base_entries.jsonl",
+        file_sha256="0" * 64,
+        source_columns=("id", "content"),
+        target_columns=("id", "content"),
+        primary_key=("org_id", "id"),
+        selected_rows=1,
+        cloud_absent_action="tombstone",
+        transform="direct",
+        constant_columns=(("org_id", "org-a"),),
+        status="ready",
+        issues=(),
+    )
+    first = {"org_id": "org-a", "id": "1", "content": "same"}
+    second = {"org_id": "org-b", "id": "1", "content": "same"}
+
+    assert cutover_parity_columns(table) == ("id", "content", "org_id")
+    assert canonical_target_rows_hash(
+        [first], primary_key=table.primary_key, columns=cutover_parity_columns(table)
+    ) != canonical_target_rows_hash(
+        [second], primary_key=table.primary_key, columns=cutover_parity_columns(table)
+    )
