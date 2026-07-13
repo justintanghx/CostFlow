@@ -6994,9 +6994,10 @@ def main():
         from costflow.services.single_instance import (
             SingleInstanceGuard,
             activate_existing_window,
+            instance_app_id,
         )
 
-        _si_guard = SingleInstanceGuard("CostFlow")
+        _si_guard = SingleInstanceGuard(instance_app_id("CostFlow"))
         if not _si_guard.try_acquire():
             # 像微信/Chrome: 直接把已开着的窗口拉到前台(最小化则还原), 不弹框、不再多开。
             # 万一定位不到老窗口(极端情况)再回退到提示框, 至少告诉用户它已在运行。

@@ -41,6 +41,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from pathlib import Path
 
 _ERROR_ALREADY_EXISTS = 183
 
@@ -58,6 +59,19 @@ def _safe_id(app_id: str) -> str:
 
 def _pid_path(app_id: str) -> str:
     return os.path.join(tempfile.gettempdir(), f"{_safe_id(app_id)}.instance.pid")
+
+
+def instance_app_id(app_id: str = "CostFlow") -> str:
+    """Keep a portable Velopack extraction independent from installed CostFlow."""
+
+    if not getattr(sys, "frozen", False):
+        return app_id
+    executable = Path(sys.executable).resolve()
+    if executable.parent.name.lower() != "current":
+        return app_id
+    if (executable.parent.parent / ".portable").is_file():
+        return f"{app_id}.Portable"
+    return app_id
 
 
 class SingleInstanceGuard:

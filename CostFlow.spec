@@ -106,7 +106,9 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
-    runtime_hooks=[],
+    # NumPy 2.x stores native dependencies beside the frozen app in numpy.libs.
+    # Register that directory before CostFlow.py imports pandas/numpy.
+    runtime_hooks=["runtime_hooks/pyi_rth_numpy_dll.py"],
     excludes=excludes,
     noarchive=False,
 )

@@ -113,6 +113,53 @@ $appLogEvidenceRoot = Join-Path $evidenceRoot 'app_logs'
 $screenshot = Join-Path $evidenceRoot 'phase9_desktop_after_launch.png'
 Set-Content -LiteralPath (Join-Path $evidenceRoot 'phase9_sandbox_script_started.txt') -Value (Get-Date).ToString('o') -Encoding UTF8
 
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class CostFlowWindowProbe {{
+  public delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr window, EnumWindowsProc callback, IntPtr parameter);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int count);
+  public static string[] VisibleTextFor(int[] processIds) {{
+    var wanted = new HashSet<int>(processIds);
+    var results = new List<string>();
+    EnumWindows((window, parameter) => {{
+      uint processId;
+      GetWindowThreadProcessId(window, out processId);
+      if (!wanted.Contains((int)processId) || !IsWindowVisible(window)) return true;
+      AddText(window, (int)processId, results);
+      EnumChildWindows(window, (child, childParameter) => {{ AddText(child, (int)processId, results); return true; }}, IntPtr.Zero);
+      return true;
+    }}, IntPtr.Zero);
+    return results.ToArray();
+  }}
+  private static void AddText(IntPtr window, int processId, List<string> results) {{
+    var text = new StringBuilder(1024);
+    GetWindowText(window, text, text.Capacity);
+    if (text.Length > 0) results.Add(processId + ":" + text.ToString().Trim());
+  }}
+}}
+'@
+
+function Get-CostFlowLaunchHealth($ProcessIds) {{
+  $texts = @()
+  if (@($ProcessIds).Count -gt 0) {{
+    $texts = @([CostFlowWindowProbe]::VisibleTextFor([int[]]$ProcessIds))
+  }}
+  $failureTexts = @($texts | Where-Object {{ $_ -match '(?i)Unhandled exception in script|numpy|_multiarray_umath' }})
+  $mainWindowTexts = @($texts | Where-Object {{ $_ -match ':CostFlow_X$' }})
+  [ordered]@{{
+    main_window_visible = ($mainWindowTexts.Count -gt 0)
+    failure_dialog_detected = ($failureTexts.Count -gt 0)
+    window_text_count = $texts.Count
+  }}
+}}
+
 function Invoke-ProbeUrl($Name, $Url) {{
   $attempts = @()
   foreach ($attempt in 1..2) {{
@@ -205,6 +252,7 @@ if (Test-Path -LiteralPath $installCertLog) {{
 $launched = $false
 $runningProcessIds = @()
 $startedByScript = $false
+$launchHealth = [ordered]@{{ main_window_visible = $false; failure_dialog_detected = $false; window_text_count = 0 }}
 if (Test-Path -LiteralPath $appExe) {{
   try {{
     $existingProcesses = @(Get-Process -Name CostFlow -ErrorAction SilentlyContinue)
@@ -218,8 +266,9 @@ if (Test-Path -LiteralPath $appExe) {{
     Start-Sleep -Seconds 90
     $runningProcesses = @(Get-Process -Name CostFlow -ErrorAction SilentlyContinue)
     $runningProcessIds = @($runningProcesses | ForEach-Object {{ $_.Id }})
-    $launched = $runningProcessIds.Count -gt 0
-    "CostFlow started_by_script=$startedByScript; root_process_id=$rootProcessId; running_process_ids=$($runningProcessIds -join ','); running=$launched" | Set-Content -LiteralPath $launchLog -Encoding UTF8
+    $launchHealth = Get-CostFlowLaunchHealth $runningProcessIds
+    $launched = ($runningProcessIds.Count -gt 0) -and $launchHealth.main_window_visible -and (-not $launchHealth.failure_dialog_detected)
+    "CostFlow started_by_script=$startedByScript; root_process_id=$rootProcessId; running_process_ids=$($runningProcessIds -join ','); main_window_visible=$($launchHealth.main_window_visible); failure_dialog_detected=$($launchHealth.failure_dialog_detected); ready=$launched" | Set-Content -LiteralPath $launchLog -Encoding UTF8
   }} catch {{
     "launch failed: $($_.Exception.Message)" | Set-Content -LiteralPath $launchLog -Encoding UTF8
   }}
@@ -261,6 +310,9 @@ $probes = @(
     running_after_20s = $launched
     wait_seconds = 90
     running_process_ids = @($runningProcessIds)
+    main_window_visible = $launchHealth.main_window_visible
+    failure_dialog_detected = $launchHealth.failure_dialog_detected
+    window_text_count = $launchHealth.window_text_count
     log_path = $launchLog
     app_log_evidence_root = $appLogEvidenceRoot
   }}
@@ -283,7 +335,7 @@ $probes = @(
     'Full Setup exits with code 0',
     'CostFlow.exe exists under LOCALAPPDATA install root',
     'translation_model and ollama_runtime exist under APPDATA bundles',
-    'first launch keeps CostFlow running for at least 20 seconds',
+    'first launch shows the CostFlow main window and no unhandled-exception or NumPy import dialog',
     'business API TLS health probe succeeds',
     'staging update feed releases.win.json is reachable',
     'desktop screenshot is saved in the evidence folder'

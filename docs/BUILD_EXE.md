@@ -174,6 +174,7 @@ dotnet tool install -g vpk
 # 1. 改 costflow/__init__.py 的 __version__
 # 2. PyInstaller (复用现有 spec)
 python -m PyInstaller CostFlow.spec --noconfirm
+The spec runs `runtime_hooks/pyi_rth_numpy_dll.py` before application imports so the frozen Python 3.14 NumPy runtime can load DLLs from `_internal\numpy.libs`. Package acceptance must require a visible `CostFlow_X` main window and reject an unhandled-exception or NumPy import dialog; a surviving process alone is not a startup-health signal.
 
 # 3. vpk pack 签名打包
 vpk pack `

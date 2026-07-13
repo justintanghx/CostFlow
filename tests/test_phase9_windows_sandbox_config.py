@@ -67,6 +67,10 @@ def test_write_wsb_config_creates_release_dir_and_file(tmp_path: Path) -> None:
     assert "WaitForExit(600000)" in script_text
     assert "Start-Sleep -Seconds 90" in script_text
     assert "Get-Process -Name CostFlow" in script_text
+    assert "CostFlowWindowProbe" in script_text
+    assert "Unhandled exception in script" in script_text
+    assert "main_window_visible" in script_text
+    assert "failure_dialog_detected" in script_text
     assert "Start-Job -ScriptBlock" in script_text
     assert "probe timed out after 45 seconds" in script_text
     assert "started_by_script" in script_text
