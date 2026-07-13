@@ -1,0 +1,358 @@
+"""Fail-closed desktop authority state for the fourteen business views.
+
+This module deliberately knows nothing about HTTP, SQLite, or Qt.  The
+``CloudRuntime`` adapter owns transport/cache validation; this state machine
+adds the UI publication boundary: an active session, exact scope, revision and
+content hash must all validate before a complete snapshot can replace the
+currently displayed one.  A newer generation always wins.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from dataclasses import dataclass
+from typing import Any
+
+from costflow.views.grid_columns import ViewMode
+
+CLOUD_VIEW_KEYS = tuple(mode.value for mode in ViewMode)
+CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
+COMPOSITE_VIEW_KEYS = frozenset(
+    {
+        ViewMode.PROJECT_BUDGET.value,
+        ViewMode.PAYMENT.value,
+        ViewMode.METRICS.value,
+        ViewMode.COST_REPORT.value,
+    }
+)
+
+
+class SnapshotValidationError(RuntimeError):
+    """Raised when a cloud snapshot is not safe to publish to the UI."""
+
+
+@dataclass(frozen=True)
+class ValidatedViewSnapshot:
+    scope: Any
+    revision: str
+    content_hash: str
+    event_sequence: int
+    projection_revision: str
+    payload: dict[str, Any]
+    rows: tuple[dict[str, Any], ...]
+    presentation: dict[str, Any]
+    preferences: dict[str, Any]
+    preferences_revision: str
+
+
+class CloudAuthorityState:
+    """Generation-guarded atomic publication state for cloud business views."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._active_scope_signature: tuple[str, str, str, str] | None = None
+        self._snapshots: dict[tuple[str, str, str, str], ValidatedViewSnapshot] = {}
+
+    def begin(self, scope: Any) -> int:
+        signature = _scope_signature(scope)
+        if signature[3] not in CLOUD_VIEW_KEYS:
+            raise SnapshotValidationError(f"unsupported cloud view: {signature[3]}")
+        with self._lock:
+            self._generation += 1
+            self._active_scope_signature = signature
+            return self._generation
+
+    def cancel(self) -> int:
+        """Invalidate every in-flight load and return the new generation."""
+        with self._lock:
+            self._generation += 1
+            self._active_scope_signature = None
+            return self._generation
+
+    def is_current(self, scope: Any, generation: int) -> bool:
+        signature = _scope_signature(scope)
+        with self._lock:
+            return (
+                int(generation) == self._generation
+                and signature == self._active_scope_signature
+            )
+
+    def current(self, scope: Any) -> ValidatedViewSnapshot | None:
+        with self._lock:
+            return self._snapshots.get(_scope_signature(scope))
+
+    def load(
+        self,
+        runtime: Any,
+        scope: Any,
+        *,
+        generation: int,
+    ) -> ValidatedViewSnapshot:
+        """Load, verify, and atomically publish one complete authoritative snapshot."""
+        if not self.is_current(scope, generation):
+            raise SnapshotValidationError("stale generation cannot load cloud view")
+        ready = runtime.ensure_session_ready()
+        if not bool(getattr(ready, "active", False)):
+            raise SnapshotValidationError("active cloud session is required")
+        envelope = runtime.load_authoritative_snapshot(scope)
+        snapshot = validate_view_snapshot(envelope, expected_scope=scope)
+        with self._lock:
+            if (
+                int(generation) != self._generation
+                or _scope_signature(scope) != self._active_scope_signature
+            ):
+                raise SnapshotValidationError("stale generation cannot publish cloud view")
+            self._snapshots[_scope_signature(scope)] = snapshot
+        return snapshot
+
+
+def validate_view_snapshot(
+    envelope: Any,
+    *,
+    expected_scope: Any,
+) -> ValidatedViewSnapshot:
+    manifest = getattr(envelope, "manifest", None)
+    payload = getattr(envelope, "payload", None)
+    if manifest is None or not isinstance(payload, dict):
+        raise SnapshotValidationError("cloud snapshot envelope is malformed")
+    scope = getattr(manifest, "scope", None)
+    if _scope_signature(scope) != _scope_signature(expected_scope):
+        raise SnapshotValidationError("cloud snapshot scope mismatch")
+    revision = _required_revision(
+        getattr(manifest, "revision", None),
+        "cloud snapshot revision is missing",
+    )
+    content_hash = str(getattr(manifest, "content_hash", "") or "")
+    actual_hash = canonical_content_hash(payload)
+    if not content_hash or content_hash != actual_hash:
+        raise SnapshotValidationError("cloud snapshot content hash mismatch")
+    try:
+        event_sequence = int(getattr(manifest, "event_sequence", -1))
+    except (TypeError, ValueError) as exc:
+        raise SnapshotValidationError("cloud snapshot event sequence is malformed") from exc
+    if event_sequence < 0:
+        raise SnapshotValidationError("cloud snapshot event sequence is missing")
+    if payload.get("schema_version") != CLOUD_UI_SNAPSHOT_SCHEMA:
+        raise SnapshotValidationError("cloud snapshot schema is unsupported")
+    expected_view_key = _scope_signature(expected_scope)[3]
+    if str(payload.get("view_key") or "") != expected_view_key:
+        raise SnapshotValidationError("cloud snapshot view key mismatch")
+    if payload.get("complete") is not True:
+        raise SnapshotValidationError("cloud snapshot is incomplete")
+    projection_revision = _required_revision(
+        payload.get("projection_revision")
+        if "projection_revision" in payload
+        else None,
+        "cloud snapshot projection revision is missing",
+    )
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise SnapshotValidationError("cloud snapshot rows are malformed")
+    validated_rows = tuple(_validate_row(row) for row in rows)
+    presentation = payload.get("presentation")
+    if not isinstance(presentation, dict):
+        raise SnapshotValidationError("cloud snapshot presentation is malformed")
+    if str(presentation.get("kind") or "") != expected_view_key:
+        raise SnapshotValidationError("cloud snapshot presentation kind mismatch")
+    if not str(presentation.get("source_schema_version") or ""):
+        raise SnapshotValidationError("cloud snapshot source schema version is missing")
+    if not isinstance(presentation.get("metadata"), dict):
+        raise SnapshotValidationError("cloud snapshot presentation metadata is malformed")
+    _validate_presentation_scope(
+        presentation["metadata"],
+        expected_project_id=_scope_signature(expected_scope)[2],
+    )
+    widget_payload = presentation.get("widget_payload")
+    if expected_view_key in COMPOSITE_VIEW_KEYS:
+        if not isinstance(widget_payload, dict) or not widget_payload:
+            raise SnapshotValidationError("cloud composite widget payload is malformed")
+    elif "widget_payload" in presentation:
+        raise SnapshotValidationError("cloud grid view must not contain a widget payload")
+    preferences = payload.get("preferences")
+    if not isinstance(preferences, dict):
+        raise SnapshotValidationError("cloud snapshot preferences are malformed")
+    if str(preferences.get("view_key") or "") != expected_view_key:
+        raise SnapshotValidationError("cloud snapshot preference view key mismatch")
+    preference_values = preferences.get("preferences")
+    if not isinstance(preference_values, dict):
+        raise SnapshotValidationError("cloud snapshot preference values are malformed")
+    preferences_revision = _required_revision(
+        preferences.get("revision") if "revision" in preferences else None,
+        "cloud snapshot preference revision is missing",
+    )
+    return ValidatedViewSnapshot(
+        scope=scope,
+        revision=revision,
+        content_hash=content_hash,
+        event_sequence=event_sequence,
+        projection_revision=projection_revision,
+        payload=dict(payload),
+        rows=validated_rows,
+        presentation=dict(presentation),
+        preferences=dict(preference_values),
+        preferences_revision=preferences_revision,
+    )
+
+
+def _validate_row(row: dict[str, Any]) -> dict[str, Any]:
+    row_key = str(row.get("row_key") or "")
+    entity_type = str(row.get("entity_type") or "")
+    entity_id = str(row.get("entity_id") or "")
+    row_revision = _required_revision(
+        row.get("row_revision") if "row_revision" in row else None,
+        "cloud snapshot row identity is malformed",
+    )
+    values = row.get("values")
+    field_revisions = row.get("field_revisions")
+    editable_fields = row.get("editable_fields")
+    field_mutations = row.get("field_mutations")
+    row_actions = row.get("row_actions", {})
+    if not row_key or not entity_type or not entity_id:
+        raise SnapshotValidationError("cloud snapshot row identity is malformed")
+    if not isinstance(values, dict):
+        raise SnapshotValidationError("cloud snapshot row values are malformed")
+    if not isinstance(field_revisions, dict):
+        raise SnapshotValidationError("cloud snapshot field revisions are malformed")
+    if not isinstance(editable_fields, list) or any(
+        not isinstance(field, str) or not field for field in editable_fields
+    ):
+        raise SnapshotValidationError("cloud snapshot editable fields are malformed")
+    if not isinstance(field_mutations, dict):
+        raise SnapshotValidationError("cloud snapshot field mutations are malformed")
+    if not isinstance(row_actions, dict):
+        raise SnapshotValidationError("cloud snapshot row actions are malformed")
+    for field in editable_fields:
+        if field not in values:
+            raise SnapshotValidationError("editable field has no authoritative value")
+        if field not in field_revisions:
+            raise SnapshotValidationError("editable field revision is missing")
+        _required_revision(
+            field_revisions[field],
+            "editable field revision is missing",
+        )
+        descriptor = field_mutations.get(field)
+        if not isinstance(descriptor, dict):
+            raise SnapshotValidationError("editable field mutation descriptor is missing")
+        operation = str(descriptor.get("operation") or "")
+        if not operation or operation == "field.update":
+            raise SnapshotValidationError("editable field mutation operation is unsupported")
+        if not str(descriptor.get("entity_type") or ""):
+            raise SnapshotValidationError("editable field mutation entity type is missing")
+        if not str(descriptor.get("entity_id") or ""):
+            raise SnapshotValidationError("editable field mutation entity id is missing")
+        if str(descriptor.get("field_key") or "") != field:
+            raise SnapshotValidationError("editable field mutation key mismatch")
+        if not isinstance(descriptor.get("payload"), dict):
+            raise SnapshotValidationError("editable field mutation payload is malformed")
+    normalized = dict(row)
+    normalized["row_key"] = row_key
+    normalized["entity_type"] = entity_type
+    normalized["entity_id"] = entity_id
+    normalized["row_revision"] = row_revision
+    normalized["values"] = dict(values)
+    normalized["field_revisions"] = dict(field_revisions)
+    normalized["editable_fields"] = list(editable_fields)
+    normalized["field_mutations"] = {
+        str(field): dict(descriptor)
+        for field, descriptor in field_mutations.items()
+        if isinstance(descriptor, dict)
+    }
+    normalized["row_actions"] = {
+        str(action): _validate_row_action(str(action), descriptor)
+        for action, descriptor in row_actions.items()
+    }
+    return normalized
+
+
+def _validate_row_action(action: str, descriptor: Any) -> dict[str, Any]:
+    if not action or not isinstance(descriptor, dict):
+        raise SnapshotValidationError("cloud snapshot row action is malformed")
+    entity_type = str(descriptor.get("entity_type") or "")
+    entity_id = str(descriptor.get("entity_id") or "")
+    expected_revision = _required_revision(
+        descriptor.get("expected_revision")
+        if "expected_revision" in descriptor
+        else None,
+        "cloud snapshot row action revision is missing",
+    )
+    operations = descriptor.get("operations")
+    payload = descriptor.get("payload")
+    if not entity_type or not entity_id:
+        raise SnapshotValidationError("cloud snapshot row action identity is malformed")
+    if not isinstance(operations, list) or not operations or any(
+        not isinstance(operation, str) or not operation for operation in operations
+    ):
+        raise SnapshotValidationError("cloud snapshot row action operations are malformed")
+    if not isinstance(payload, dict):
+        raise SnapshotValidationError("cloud snapshot row action payload is malformed")
+    normalized = dict(descriptor)
+    normalized["entity_type"] = entity_type
+    normalized["entity_id"] = entity_id
+    normalized["expected_revision"] = expected_revision
+    normalized["operations"] = list(operations)
+    normalized["payload"] = dict(payload)
+    return normalized
+
+
+def _required_revision(value: Any, message: str) -> str:
+    if value is None or isinstance(value, bool):
+        raise SnapshotValidationError(message)
+    revision = str(value).strip()
+    if not revision:
+        raise SnapshotValidationError(message)
+    return revision
+
+
+def _validate_presentation_scope(
+    metadata: dict[str, Any],
+    *,
+    expected_project_id: str,
+) -> None:
+    if not expected_project_id or expected_project_id == "__org__":
+        return
+    if "project_id" in metadata and str(metadata.get("project_id") or "") != (
+        expected_project_id
+    ):
+        raise SnapshotValidationError("cloud snapshot presentation project mismatch")
+    if "project_ids" in metadata:
+        project_ids = metadata["project_ids"]
+        if not isinstance(project_ids, list) or {
+            str(project_id or "") for project_id in project_ids
+        } != {expected_project_id}:
+            raise SnapshotValidationError("cloud snapshot presentation projects mismatch")
+
+
+def canonical_content_hash(value: Any) -> str:
+    canonical = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _scope_signature(scope: Any) -> tuple[str, str, str, str]:
+    if scope is None:
+        return ("", "", "", "")
+    return (
+        str(getattr(scope, "account_id", "") or ""),
+        str(getattr(scope, "org_id", "") or ""),
+        str(getattr(scope, "project_id", "") or ""),
+        str(getattr(scope, "view_key", "") or ""),
+    )
+
+
+__all__ = [
+    "CLOUD_UI_SNAPSHOT_SCHEMA",
+    "COMPOSITE_VIEW_KEYS",
+    "CLOUD_VIEW_KEYS",
+    "CloudAuthorityState",
+    "SnapshotValidationError",
+    "ValidatedViewSnapshot",
+    "canonical_content_hash",
+    "validate_view_snapshot",
+]

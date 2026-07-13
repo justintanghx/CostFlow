@@ -119,6 +119,8 @@ class SourceTransactionsReadResult:
     records: list[Record]
     source: str
     snapshot_version: str = ""
+    content_hash: str = ""
+    diagnostic: str = ""
 
 
 @dataclass(frozen=True)
@@ -647,27 +649,51 @@ def load_source_transactions_for_desktop(
         if client.is_available():
             envelopes: list[dict[str, Any]] = []
             rows: list[dict[str, Any]] = []
-            offset = 0
+            cursor = ""
+            seen_cursors: set[str] = set()
+            snapshot_version = ""
+            aggregate_hash = ""
             clean_page_size = max(1, min(int(page_size or 500), 1000))
             while True:
+                request = {
+                    "source_keys": source_keys,
+                    "limit": clean_page_size,
+                }
+                if cursor:
+                    request["cursor"] = cursor
                 envelope = client.read_source_transactions(
-                    source_keys=source_keys,
-                    limit=clean_page_size,
-                    offset=offset,
+                    **request,
                 )
+                _validate_source_transactions_page(
+                    envelope,
+                    expected_snapshot_version=snapshot_version,
+                    expected_aggregate_hash=aggregate_hash,
+                    expected_source_keys=source_keys,
+                    expected_limit=clean_page_size,
+                )
+                current_snapshot = str(envelope.get("snapshot_version") or "")
+                if not snapshot_version:
+                    snapshot_version = current_snapshot
                 envelopes.append(envelope)
                 payload = envelope.get("payload")
+                if not aggregate_hash:
+                    aggregate_hash = str(payload.get("aggregate_hash") or "")
                 page_rows = payload.get("rows") if isinstance(payload, dict) else []
                 if isinstance(page_rows, list):
                     rows.extend(row for row in page_rows if isinstance(row, dict))
                 has_more = bool(payload.get("has_more")) if isinstance(payload, dict) else False
                 if not has_more:
                     break
-                offset += clean_page_size
+                next_cursor = str(payload.get("next_cursor") or "")
+                if not next_cursor or next_cursor in seen_cursors:
+                    raise BusinessApiError("source transactions cursor did not advance")
+                seen_cursors.add(next_cursor)
+                cursor = next_cursor
             combined = _source_transactions_envelope_from_pages(
                 envelopes,
                 rows=rows,
                 scope=scope,
+                aggregate_hash=aggregate_hash,
             )
             cache_read_model_envelope(
                 db, "source_transactions", combined, scope=scope, account_id=account_id
@@ -676,11 +702,16 @@ def load_source_transactions_for_desktop(
                 records=_records_from_source_transaction_rows(rows),
                 source="api_live",
                 snapshot_version=str(combined.get("snapshot_version") or ""),
+                content_hash=str(combined.get("content_hash") or ""),
             )
     except BusinessApiError as exc:
         print(f"business api source-transactions read warning: {exc}")
+        diagnostic = str(exc)
     except Exception as exc:
         print(f"business api source-transactions unexpected warning: {exc}")
+        diagnostic = str(exc)
+    else:
+        diagnostic = "business api is unavailable"
 
     cached = load_cached_read_model_envelope(
         db, "source_transactions", scope=scope, account_id=account_id
@@ -692,6 +723,7 @@ def load_source_transactions_for_desktop(
     return SourceTransactionsReadResult(
         records=[],
         source=API_UNAVAILABLE_SOURCE,
+        diagnostic=diagnostic,
     )
 
 
@@ -1644,21 +1676,77 @@ def _source_transactions_envelope_from_pages(
     *,
     rows: list[dict[str, Any]],
     scope: dict[str, Any],
+    aggregate_hash: str,
 ) -> dict[str, Any]:
     first = envelopes[0] if envelopes else {}
+    projection_revision = str(first.get("snapshot_version") or "")
+    page_hashes = [
+        str((envelope.get("payload") or {}).get("canonical_hash") or "")
+        for envelope in envelopes
+    ]
+    payload = {
+        "schema_version": "source_transactions.v2",
+        "rows": list(rows),
+        "limit": int(scope.get("page_size") or 0),
+        "has_more": False,
+        "next_cursor": "",
+        "source_keys": list(scope.get("source_keys") or ()),
+        "projection_revision": projection_revision,
+        "aggregate_hash": str(aggregate_hash or ""),
+        "page_canonical_hashes": page_hashes,
+        "complete": True,
+    }
+    payload["cache_hash"] = _canonical_json_hash(payload)
     return {
         "read_model": "source_transactions",
-        "snapshot_version": str(first.get("snapshot_version") or ""),
+        "snapshot_version": projection_revision,
+        "content_hash": str(aggregate_hash or ""),
         "generated_at": str(first.get("generated_at") or ""),
         "scope": dict(scope),
-        "payload": {
-            "rows": list(rows),
-            "limit": len(rows),
-            "offset": 0,
-            "has_more": False,
-            "source_keys": list(scope.get("source_keys") or ()),
-        },
+        "payload": payload,
     }
+
+
+def _validate_source_transactions_page(
+    envelope: dict[str, Any],
+    *,
+    expected_snapshot_version: str,
+    expected_aggregate_hash: str,
+    expected_source_keys: tuple[str, ...],
+    expected_limit: int,
+) -> None:
+    """Fail closed before a keyset page can enter the atomic combined snapshot."""
+    if not isinstance(envelope, dict):
+        raise BusinessApiError("source transactions page is malformed")
+    snapshot_version = str(envelope.get("snapshot_version") or "")
+    if not snapshot_version:
+        raise BusinessApiError("source transactions page revision is missing")
+    if expected_snapshot_version and snapshot_version != expected_snapshot_version:
+        raise BusinessApiError("source transactions revision changed during pagination")
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict) or not isinstance(payload.get("rows"), list):
+        raise BusinessApiError("source transactions page rows are malformed")
+    if str(payload.get("schema_version") or "") != "source_transactions.v2":
+        raise BusinessApiError("source transactions schema version is invalid")
+    if str(payload.get("projection_revision") or "") != snapshot_version:
+        raise BusinessApiError("source transactions projection revision mismatch")
+    aggregate_hash = str(payload.get("aggregate_hash") or "")
+    if not aggregate_hash:
+        raise BusinessApiError("source transactions aggregate hash is missing")
+    if expected_aggregate_hash and aggregate_hash != expected_aggregate_hash:
+        raise BusinessApiError("source transactions aggregate hash changed during pagination")
+    if tuple(payload.get("source_keys") or ()) != tuple(expected_source_keys):
+        raise BusinessApiError("source transactions source scope changed during pagination")
+    if int(payload.get("limit") or 0) != int(expected_limit):
+        raise BusinessApiError("source transactions page size changed during pagination")
+    declared_hash = str(payload.get("canonical_hash") or "")
+    canonical_payload = dict(payload)
+    canonical_payload.pop("canonical_hash", None)
+    actual_hash = _canonical_json_hash(canonical_payload)
+    if not declared_hash or declared_hash != actual_hash:
+        raise BusinessApiError("source transactions canonical hash mismatch")
+    if payload.get("has_more") is True and not str(payload.get("next_cursor") or ""):
+        raise BusinessApiError("source transactions continuation cursor is missing")
 
 
 def _source_transactions_from_envelope(
@@ -1670,13 +1758,34 @@ def _source_transactions_from_envelope(
     if not isinstance(payload, dict):
         return None
     raw_rows = payload.get("rows")
-    if not isinstance(raw_rows, list):
+    if (
+        not isinstance(raw_rows, list)
+        or str(payload.get("schema_version") or "") != "source_transactions.v2"
+        or payload.get("complete") is not True
+        or payload.get("has_more") is not False
+        or str(payload.get("next_cursor") or "")
+    ):
+        return None
+    projection_revision = str(payload.get("projection_revision") or "")
+    aggregate_hash = str(payload.get("aggregate_hash") or "")
+    cache_hash = str(payload.get("cache_hash") or "")
+    check_payload = dict(payload)
+    check_payload.pop("cache_hash", None)
+    if (
+        not projection_revision
+        or projection_revision != str(envelope.get("snapshot_version") or "")
+        or not aggregate_hash
+        or aggregate_hash != str(envelope.get("content_hash") or "")
+        or not cache_hash
+        or cache_hash != _canonical_json_hash(check_payload)
+    ):
         return None
     rows = [dict(row) for row in raw_rows if isinstance(row, dict)]
     return SourceTransactionsReadResult(
         records=_records_from_source_transaction_rows(rows),
         source=source,
         snapshot_version=str(envelope.get("snapshot_version") or ""),
+        content_hash=aggregate_hash,
     )
 
 

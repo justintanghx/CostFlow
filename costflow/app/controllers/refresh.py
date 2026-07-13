@@ -29,6 +29,7 @@ from costflow.integrations import (
     RampDataRefreshWorker,
     SpeedLarkRefreshWorker,
 )
+from costflow.master_data_sync import LOCAL_ORG_ID
 
 
 def format_ingest_summary(
@@ -116,6 +117,14 @@ class RefreshMixin:
                 import_adapter = BusinessApiFlowSourceImportAdapter(
                     db,
                     getattr(self, "_costflow_cloud", None),
+                    org_id=(
+                        str(self.__dict__.get("_v2_cloud_org_id") or "")
+                        if (
+                            hasattr(self, "_v2_cloud_authority_active")
+                            and self._v2_cloud_authority_active()
+                        )
+                        else LOCAL_ORG_ID
+                    ),
                 )
         except Exception as e:
             import_adapter_error = e
@@ -537,6 +546,23 @@ class RefreshMixin:
                 selected_sources.add(SOURCE_RAMP)
         if not selected_sources:
             self.load_default_excel(startup=True)
+            return
+
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            # The legacy browser refresh workers take local snapshots and read
+            # local flow keys before uploading. In authoritative cloud mode
+            # each retained source entry instead uses the explicit server
+            # preview/confirm lifecycle, in deterministic UI order.
+            for source_key in (
+                SOURCE_SPEED_LARK,
+                SOURCE_PAYMENT_LARK,
+                SOURCE_RAMP,
+            ):
+                if source_key in selected_sources:
+                    self._import_source_artifact_manual(source_key)
             return
 
         # 刷新前先生成一份完整快照，便于事后查看保护单元格/冲突或回滚。

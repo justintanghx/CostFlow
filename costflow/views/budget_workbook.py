@@ -49,7 +49,7 @@ def _fmt_ts(value) -> str:
 class ProjectBudgetWorkbookWidget(QWidget):
     """Tabbed workbook: 预算汇总表 + one tab per imported project."""
 
-    def __init__(self, window=None, parent=None):
+    def __init__(self, window=None, parent=None, *, autoload: bool = True):
         super().__init__(parent)
         self._window = window
         layout = QVBoxLayout(self)
@@ -94,7 +94,14 @@ class ProjectBudgetWorkbookWidget(QWidget):
         # UI 重构 Part1·Phase5b: 动态成本级联范围。None=全局(显全部项目标签);
         # set 一个 project_id 集 → reload 只显范围内项目的预算标签。
         self._scope_pids = None
-        self.reload()
+        self._authoritative_payload = None
+        self._authoritative_actions: dict[str, dict] = {}
+        self._authoritative_submit = None
+        # Loading is explicit at the controller authority boundary. Constructing
+        # MainWindow before cloud session admission must not hydrate a hidden
+        # workbook from a legacy local business database.
+        if autoload:
+            self.reload()
 
     def set_project_scope(self, pids) -> None:
         """设置动态成本级联范围(只显这些项目的预算标签); None/空 → 全局显全部。"""
@@ -128,6 +135,14 @@ class ProjectBudgetWorkbookWidget(QWidget):
         )
 
     def _project_name(self, project_id: str) -> str:
+        if self._authoritative_payload is not None:
+            for tab in self._authoritative_payload.get("tabs") or ():
+                if not isinstance(tab, dict):
+                    continue
+                alias = str(tab.get("tab_alias") or "").strip()
+                if alias:
+                    return alias
+            return str(project_id)
         db = self._db()
         if db is not None:
             try:
@@ -147,6 +162,9 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     # ---- rebuild ----
     def reload(self) -> None:
+        if self._authoritative_payload is not None:
+            self._render_authoritative()
+            return
         from costflow.services.i18n import t as _t  # 条28
 
         self.tabs.clear()
@@ -200,6 +218,151 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self._status.setText(
             _t("wd.budget.status_count").format(n=count) if count else _t("wd.budget.status_empty")
         )
+
+    def load_authoritative(
+        self,
+        payload: dict,
+        *,
+        action_descriptors: dict[str, dict],
+        submit_action,
+    ) -> None:
+        """Render one verified cloud project budget without local business reads."""
+        if not isinstance(payload, dict) or payload.get("schema_version") != (
+            "project_budget_widget.v1"
+        ):
+            raise ValueError("project budget widget schema is unsupported")
+        project_id = str(payload.get("project_id") or "")
+        versions = payload.get("versions")
+        tabs = payload.get("tabs")
+        current_version_id = str(payload.get("current_version_id") or "")
+        current_version = payload.get("current_version")
+        summary = payload.get("summary")
+        if (
+            not project_id
+            or not isinstance(versions, list)
+            or any(not isinstance(version, dict) for version in versions)
+            or not isinstance(tabs, list)
+            or any(not isinstance(tab, dict) for tab in tabs)
+            or (current_version is not None and not isinstance(current_version, dict))
+            or not isinstance(summary, dict)
+        ):
+            raise TypeError("project budget widget fields are malformed")
+        version_ids = {str(version.get("version_id") or "") for version in versions}
+        if "" in version_ids:
+            raise ValueError("project budget version identity is missing")
+        if current_version_id:
+            if current_version_id not in version_ids:
+                raise ValueError("current project budget version is not in history")
+            if str((current_version or {}).get("version_id") or "") != current_version_id:
+                raise ValueError("current project budget version identity mismatch")
+        elif current_version is not None:
+            raise ValueError("current project budget version id is missing")
+        if set(action_descriptors) - version_ids:
+            raise ValueError("project budget action identity mismatch")
+        for version_id, descriptor in action_descriptors.items():
+            if not _valid_budget_action_descriptor(
+                descriptor,
+                project_id=project_id,
+                version_id=version_id,
+            ):
+                raise ValueError("project budget action descriptor is malformed")
+        if not callable(submit_action):
+            raise TypeError("project budget action submitter is unavailable")
+        self._authoritative_payload = {
+            **dict(payload),
+            "versions": [dict(version) for version in versions],
+            "tabs": [dict(tab) for tab in tabs],
+            "current_version": (
+                dict(current_version) if current_version is not None else None
+            ),
+            "summary": dict(summary),
+        }
+        self._authoritative_actions = {
+            str(version_id): dict(descriptor)
+            for version_id, descriptor in action_descriptors.items()
+        }
+        self._authoritative_submit = submit_action
+        self._render_authoritative()
+
+    def _render_authoritative(self) -> None:
+        from costflow.services.i18n import t as _t
+
+        payload = self._authoritative_payload
+        if not isinstance(payload, dict):
+            return
+        self.tabs.clear()
+        summary = BudgetSummaryWidget(
+            window=None,
+            workbook=self,
+            parent=self,
+            autoload=False,
+        )
+        summary.load_authoritative(payload)
+        self.tabs.addTab(summary, _t("wd.budget.summary_tab"))
+        project_id = str(payload["project_id"])
+        current = payload.get("current_version")
+        count = 0
+        if isinstance(current, dict):
+            version_id = str(current.get("version_id") or "")
+            descriptor = self._authoritative_actions.get(version_id)
+            editable = bool(
+                descriptor
+                and "update_current" in (descriptor.get("operations") or ())
+            )
+            dao = (
+                _AuthoritativeBudgetMutationAdapter(
+                    descriptor=descriptor,
+                    submit_action=self._authoritative_submit,
+                )
+                if editable
+                else None
+            )
+            sheet = BudgetSheetWidget(
+                parse_version_row(current),
+                parent=self,
+                dao=dao,
+                index=None,
+                org_id="cloud",
+                editable=editable,
+            )
+            sheet.setProperty("project_id", project_id)
+            full = self._tab_label(project_id, "")
+            fm = QFontMetrics(self.tabs.font())
+            index = self.tabs.addTab(
+                sheet,
+                fm.elidedText(full, Qt.TextElideMode.ElideRight, 160),
+            )
+            self.tabs.setTabToolTip(index, full)
+            count = 1
+        self.tabs.setTabVisible(0, current is None)
+        self.btn_summary.setVisible(current is None)
+        if current is not None:
+            self.tabs.setCurrentIndex(1)
+        self.btn_restore.setEnabled(False)
+        self._status.setText(
+            _t("wd.budget.status_count").format(n=count)
+            if count
+            else _t("wd.budget.status_empty")
+        )
+
+    def _submit_authoritative_budget_action(
+        self,
+        version_id: str,
+        operation: str,
+        payload: dict | None = None,
+    ) -> bool:
+        descriptor = self._authoritative_actions.get(str(version_id))
+        if not isinstance(descriptor, dict) or operation not in (
+            descriptor.get("operations") or ()
+        ):
+            QMessageBox.warning(
+                self,
+                "Cloud action unavailable",
+                "The verified cloud budget action is unavailable; local fallback is disabled.",
+            )
+            return False
+        self._authoritative_submit(descriptor, operation, dict(payload or {}))
+        return True
 
     def _go_summary(self) -> None:
         # bug D1(owner 2026-06-23): 汇总表在单项目范围被隐藏 →「汇总」按钮不得跳到隐藏页(否则
@@ -307,6 +470,36 @@ class ProjectBudgetWorkbookWidget(QWidget):
     def open_version_history(self, project_id) -> None:
         from costflow.services.i18n import label as _lbl
 
+        if self._authoritative_payload is not None:
+            versions = [
+                parse_version_row(version)
+                for version in self._authoritative_payload.get("versions") or ()
+                if isinstance(version, dict)
+            ]
+            if not versions:
+                QMessageBox.information(
+                    self,
+                    _lbl("鐗堟湰鍘嗗彶"),
+                    "No cloud budget versions are available.",
+                )
+                return
+
+            def _on_set_current(version_id):
+                if self._submit_authoritative_budget_action(
+                    str(version_id),
+                    "set_current",
+                ):
+                    return versions
+                return None
+
+            BudgetVersionHistoryDialog(
+                versions,
+                self._project_name(project_id),
+                parent=self,
+                on_set_current=_on_set_current,
+            ).exec()
+            return
+
         db = self._db()
         if db is None:
             return
@@ -345,6 +538,25 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     def _rename_tab(self, project_id) -> None:
         from costflow.services.i18n import label as _lbl
+
+        if self._authoritative_payload is not None:
+            current_version_id = str(
+                self._authoritative_payload.get("current_version_id") or ""
+            )
+            target_project_id, ok = QInputDialog.getText(
+                self,
+                "Move cloud budget",
+                "Target project ID (the server validates availability and permissions):",
+            )
+            target_project_id = str(target_project_id or "").strip()
+            if not ok or not target_project_id:
+                return
+            self._submit_authoritative_budget_action(
+                current_version_id,
+                "rename",
+                {"new_project_id": target_project_id},
+            )
+            return
 
         db = self._db()
         if db is None:
@@ -408,6 +620,12 @@ class ProjectBudgetWorkbookWidget(QWidget):
             != QMessageBox.StandardButton.Yes
         ):
             return
+        if self._authoritative_payload is not None:
+            self._submit_authoritative_budget_action(
+                str(self._authoritative_payload.get("current_version_id") or ""),
+                "soft_delete",
+            )
+            return
         db = self._db()
         if db is None:
             return
@@ -442,6 +660,12 @@ class ProjectBudgetWorkbookWidget(QWidget):
             != QMessageBox.StandardButton.Yes
         ):
             return
+        if self._authoritative_payload is not None:
+            self._submit_authoritative_budget_action(
+                str(self._authoritative_payload.get("current_version_id") or ""),
+                "hard_delete",
+            )
+            return
         db = self._db()
         if db is None:
             return
@@ -470,6 +694,15 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
     def _on_restore_clicked(self) -> None:
         from costflow.services.i18n import label as _lbl
+
+        if self._authoritative_payload is not None:
+            QMessageBox.warning(
+                self,
+                "Cloud restore unavailable",
+                "Deleted cloud budget versions are not present in this verified snapshot; "
+                "local fallback is disabled.",
+            )
+            return
 
         db = self._db()
         if db is None:
@@ -531,6 +764,66 @@ def _summary_num(text, default: float = 0.0) -> float:
         return float(s)
     except ValueError:
         return default
+
+
+def _valid_budget_action_descriptor(
+    value,
+    *,
+    project_id: str,
+    version_id: str,
+) -> bool:
+    """Validate the server-owned lifecycle descriptor for one budget version."""
+    return bool(
+        isinstance(value, dict)
+        and value.get("entity_type") == "project_budget_version"
+        and str(value.get("entity_id") or "") == str(project_id)
+        and value.get("expected_revision") is not None
+        and not isinstance(value.get("expected_revision"), bool)
+        and isinstance(value.get("operations"), list)
+        and bool(value["operations"])
+        and all(isinstance(operation, str) and operation for operation in value["operations"])
+        and isinstance(value.get("payload"), dict)
+        and str(value["payload"].get("project_id") or "") == str(project_id)
+        and str(value["payload"].get("version_id") or "") == str(version_id)
+    )
+
+
+class _AuthoritativeBudgetMutationAdapter:
+    """Persist sheet edits through the verified server descriptor only."""
+
+    api_authoritative = True
+    db = None
+
+    def __init__(self, *, descriptor: dict, submit_action):
+        self._descriptor = dict(descriptor)
+        self._submit_action = submit_action
+
+    def update_current(
+        self,
+        _org_id,
+        project_id,
+        *,
+        snapshot,
+        recognized,
+        column_label_map,
+        summary_row_index,
+        summary_row_manual,
+        budget_amount,
+    ) -> None:
+        if str(project_id) != str(self._descriptor["payload"]["project_id"]):
+            raise ValueError("cloud budget project identity changed during edit")
+        self._submit_action(
+            self._descriptor,
+            "update_current",
+            {
+                "snapshot": snapshot,
+                "recognized": recognized,
+                "column_label_map": column_label_map,
+                "summary_row_index": int(summary_row_index),
+                "summary_row_manual": bool(summary_row_manual),
+                "budget_amount": budget_amount,
+            },
+        )
 
 
 class _SummaryFilterProxy(QSortFilterProxyModel):
@@ -613,7 +906,7 @@ class BudgetSummaryWidget(QWidget):
     )
     _NUMERIC_COLS = (5, 6)  # 层数, 面积 (预算金额 col 7 单独处理)
 
-    def __init__(self, window=None, workbook=None, parent=None):
+    def __init__(self, window=None, workbook=None, parent=None, *, autoload: bool = True):
         super().__init__(parent)
         self._window = window
         self._workbook = workbook
@@ -693,7 +986,8 @@ class BudgetSummaryWidget(QWidget):
         self._type_cb.currentIndexChanged.connect(self._apply_filters)
         self._owner_cb.currentIndexChanged.connect(self._apply_filters)
         self._budget_cb.currentIndexChanged.connect(self._apply_filters)
-        self.reload()
+        if autoload:
+            self.reload()
 
     def _db(self):
         return getattr(self._window, "_costflow_db", None) if self._window is not None else None
@@ -758,6 +1052,48 @@ class BudgetSummaryWidget(QWidget):
                 ver_it.setForeground(QBrush(Qt.GlobalColor.blue))
             self.src.appendRow(row_items + [amt_it, ver_it])
         self._repopulate_options(sorted(types_seen), sorted(owners_seen))
+
+    def load_authoritative(self, payload: dict) -> None:
+        """Populate the summary from verified widget data, without a database."""
+        self.src.removeRows(0, self.src.rowCount())
+        project_id = str(payload.get("project_id") or "")
+        current = payload.get("current_version")
+        tabs = payload.get("tabs") or []
+        alias = next(
+            (
+                str(tab.get("tab_alias") or "").strip()
+                for tab in tabs
+                if isinstance(tab, dict) and str(tab.get("tab_alias") or "").strip()
+            ),
+            "",
+        )
+        summary = payload.get("summary") or {}
+        values = [project_id, alias or project_id, "", "", "", "", ""]
+        items = []
+        for column, text in enumerate(values):
+            item = QStandardItem(str(text or ""))
+            item.setEditable(False)
+            item.setData(
+                _summary_num(text) if column in self._NUMERIC_COLS else str(text).casefold(),
+                _SORT_ROLE,
+            )
+            if column == 1:
+                item.setData(project_id, _PID_ROLE)
+                item.setForeground(QBrush(Qt.GlobalColor.blue))
+            items.append(item)
+        amount = summary.get("budget_amount")
+        amount_text = "" if amount is None else f"{float(amount):,.2f}"
+        amount_item = QStandardItem(amount_text)
+        amount_item.setEditable(False)
+        amount_item.setData(float(amount or 0.0), _SORT_ROLE)
+        version_item = QStandardItem("" if current is None else "View versions")
+        version_item.setEditable(False)
+        version_item.setData(project_id, _PID_ROLE)
+        version_item.setData(version_item.text(), _SORT_ROLE)
+        if current is not None:
+            version_item.setForeground(QBrush(Qt.GlobalColor.blue))
+        self.src.appendRow(items + [amount_item, version_item])
+        self._repopulate_options([], [])
 
     def _repopulate_options(self, types, owners) -> None:
         from costflow.services.i18n import label as _lbl

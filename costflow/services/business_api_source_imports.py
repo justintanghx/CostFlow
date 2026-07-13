@@ -75,9 +75,12 @@ class BusinessApiSourceImportLifecycle:
 
 
 class BusinessApiFlowSourceImportAdapter:
-    def __init__(self, db, cloud) -> None:
+    def __init__(self, db, cloud, *, org_id: str = LOCAL_ORG_ID) -> None:
         self._db = db
         self._cloud = cloud
+        self._org_id = str(org_id or "").strip()
+        if not self._org_id:
+            raise ValueError("business API source import requires an explicit org_id")
 
     def import_file(
         self,
@@ -129,7 +132,7 @@ class BusinessApiFlowSourceImportAdapter:
         request = RawImportRequest(
             import_type=import_type,
             file_path=str(file_path),
-            org_id=LOCAL_ORG_ID,
+            org_id=self._org_id,
             actor_session_id=actor_session_id,
             idempotency_key=f"{import_type}-{uuid.uuid4().hex}",
             base_revision=self._source_base_revision(),
@@ -173,9 +176,12 @@ class BusinessApiFlowSourceImportAdapter:
 
 
 class BusinessApiFileImportAdapter:
-    def __init__(self, db, cloud) -> None:
+    def __init__(self, db, cloud, *, org_id: str = LOCAL_ORG_ID) -> None:
         self._db = db
         self._cloud = cloud
+        self._org_id = str(org_id or "").strip()
+        if not self._org_id:
+            raise ValueError("business API file import requires an explicit org_id")
 
     def import_file(
         self,
@@ -225,7 +231,7 @@ class BusinessApiFileImportAdapter:
         request = RawImportRequest(
             import_type=clean_import_type,
             file_path=str(file_path),
-            org_id=LOCAL_ORG_ID,
+            org_id=self._org_id,
             actor_session_id=actor_session_id,
             idempotency_key=f"{clean_import_type}-{uuid.uuid4().hex}",
             base_revision=0,

@@ -1,0 +1,1376 @@
+"""Main-window orchestration for fail-closed cloud business authority."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from costflow.services.cloud_view_authority import CloudAuthorityState
+from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+from costflow.views.grid import GridRow
+from costflow.views.grid_columns import ViewMode, visible_columns
+from costflow.workers.cloud_runtime_worker import (
+    CloudJobWorker,
+    CloudMutationWorker,
+    CloudSnapshotWorker,
+)
+
+
+class CloudAuthorityMixin:
+    """Route business view loads and cell writes through ``CloudRuntime`` only."""
+
+    def _v2_configure_cloud_runtime(
+        self,
+        runtime,
+        *,
+        account_id: str,
+        org_id: str,
+        project_id: str,
+        authorized_project_ids=(),
+        scope_factory=None,
+        mutation_factory=None,
+        job_factory=None,
+        conflict_resolver=None,
+    ) -> None:
+        clean_account_id = str(account_id or "").strip()
+        clean_org_id = str(org_id or "").strip()
+        clean_project_id = str(project_id or "").strip()
+        if runtime is None or not clean_account_id or not clean_org_id or not clean_project_id:
+            raise ValueError(
+                "cloud runtime and authoritative account_id/org_id/project_id scope "
+                "must be configured before any business view can load"
+            )
+        authorized = frozenset(
+            str(value or "").strip()
+            for value in authorized_project_ids
+            if str(value or "").strip()
+        )
+        if clean_project_id != "__org__" and clean_project_id not in authorized:
+            raise ValueError("initial cloud project scope is not authorized")
+        self._v2_cloud_runtime = runtime
+        self._v2_cloud_account_id = clean_account_id
+        self._v2_cloud_org_id = clean_org_id
+        self._v2_cloud_project_id = clean_project_id
+        self._v2_cloud_authorized_project_ids = authorized
+        self._v2_cloud_scope_factory = scope_factory
+        self._v2_cloud_mutation_factory = mutation_factory
+        self._v2_cloud_job_factory = job_factory
+        self._v2_cloud_conflict_resolver = conflict_resolver
+        self._v2_cloud_authority_state = CloudAuthorityState()
+        self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_mutation_worker = None
+        self._v2_cloud_job_worker = None
+        self._v2_cloud_workers = []
+        self._v2_cloud_mutation_generation = 0
+        self._v2_cloud_row_metadata = {}
+        self._v2_cloud_snapshot = None
+        self._v2_install_ui_responsiveness_probe()
+
+    def _v2_set_cloud_project_scope(self, project_id: str) -> None:
+        """Apply an explicit server-authorized project selection and reload.
+
+        ``__org__`` is the server's canonical organization-wide scope token.
+        No empty value and no implicit first-project selection are accepted.
+        """
+        clean_project_id = str(project_id or "").strip()
+        if not clean_project_id:
+            raise ValueError("cloud project scope must be explicit")
+        authorized = self.__dict__.get("_v2_cloud_authorized_project_ids") or frozenset()
+        if clean_project_id != "__org__" and clean_project_id not in authorized:
+            raise ValueError("cloud project scope is not authorized")
+        self._v2_cloud_project_id = clean_project_id
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is not None:
+            state.cancel()
+        self._v2_request_authoritative_view()
+
+    def _v2_install_ui_responsiveness_probe(self) -> None:
+        """Start a cheap timer probe so staging can attest UI gap hard gates."""
+        from PyQt6.QtCore import QTimer
+
+        previous = self.__dict__.get("_v2_ui_gap_timer")
+        if previous is not None:
+            previous.stop()
+        probe = UiEventLoopGapProbe()
+        timer = QTimer(self)
+        timer.setInterval(25)
+        timer.timeout.connect(probe.record)
+        timer.start()
+        self._v2_ui_gap_probe = probe
+        self._v2_ui_gap_timer = timer
+
+    def _v2_ui_responsiveness_stats(self):
+        probe = self.__dict__.get("_v2_ui_gap_probe")
+        return probe.snapshot() if probe is not None else None
+
+    def _v2_cloud_runtime_instance(self):
+        # Runtime attachment is deliberately explicit.  Merely constructing an
+        # HTTP adapter is not enough: account/org scope must come from the active
+        # server session, never from a legacy ``local`` default.
+        return self.__dict__.get("_v2_cloud_runtime")
+
+    def _v2_cloud_authority_active(self) -> bool:
+        return self._v2_cloud_runtime_instance() is not None
+
+    def _v2_cloud_scope_for_mode(self, mode: ViewMode | str):
+        factory = self.__dict__.get("_v2_cloud_scope_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import CloudScope
+
+            factory = CloudScope
+        view_key = str(getattr(mode, "value", mode) or "")
+        return factory(
+            account_id=str(self.__dict__.get("_v2_cloud_account_id") or ""),
+            org_id=str(self.__dict__.get("_v2_cloud_org_id") or ""),
+            project_id=str(self.__dict__.get("_v2_cloud_project_id") or ""),
+            view_key=view_key,
+        )
+
+    def _v2_request_authoritative_view(self, mode: ViewMode | None = None) -> bool:
+        runtime = self._v2_cloud_runtime_instance()
+        grid = getattr(self, "_v2_dyn_grid", None)
+        mode = mode or getattr(self, "_v2_view_mode", None)
+        if runtime is None or grid is None or mode is None:
+            return False
+        if mode == ViewMode.PROJECT_BUDGET and str(
+            self.__dict__.get("_v2_cloud_project_id") or ""
+        ) == "__org__":
+            self._v2_cloud_snapshot = None
+            self._v2_cloud_row_metadata = {}
+            self._v2_publish_cloud_empty_state(
+                mode,
+                "Select one authorized project before loading project budget.",
+            )
+            return True
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is None:
+            state = CloudAuthorityState()
+            self._v2_cloud_authority_state = state
+        prior = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if prior is not None and prior.isRunning():
+            prior.cancel()
+        scope = self._v2_cloud_scope_for_mode(mode)
+        generation = state.begin(scope)
+        self._v2_cloud_snapshot = None
+        self._v2_cloud_row_metadata = {}
+        self._v2_publish_cloud_empty_state(
+            mode,
+            "Loading authoritative cloud snapshot (read-only).",
+        )
+        worker = CloudSnapshotWorker(
+            state=state,
+            runtime=runtime,
+            scope=scope,
+            generation=generation,
+            parent=self,
+        )
+        worker.loaded.connect(self._v2_on_authoritative_view_loaded)
+        worker.failed.connect(self._v2_on_authoritative_view_failed)
+        self._v2_retain_cloud_worker(worker)
+        self._v2_cloud_snapshot_worker = worker
+        worker.start()
+        return True
+
+    def _v2_on_authoritative_view_loaded(self, generation, scope, snapshot) -> None:
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is None or not state.is_current(scope, generation):
+            return
+        mode = ViewMode(str(getattr(scope, "view_key", "")))
+        if mode != getattr(self, "_v2_view_mode", None):
+            return
+        self._v2_cloud_snapshot = snapshot
+        self._v2_hidden_keys = self._v2_cloud_hidden_keys(snapshot, mode)
+        if self._v2_publish_authoritative_composite(snapshot, mode):
+            return
+        rows = self._v2_cloud_grid_rows(snapshot, mode)
+        stack = getattr(self, "_v2_center_stack", None)
+        if stack is not None:
+            stack.setCurrentWidget(self._v2_dyn_grid)
+        self._v2_dyn_grid.apply_authoritative_rows(
+            rows=rows,
+            mode=mode,
+            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+        )
+        self._v2_base_grid_rows = list(rows)
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                f"Cloud authoritative {mode.value}: {len(rows):,} rows / "
+                f"revision {snapshot.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+
+    def _v2_publish_authoritative_composite(
+        self,
+        snapshot,
+        mode: ViewMode,
+    ) -> bool:
+        """Publish composite views only from their explicit server presentation."""
+        composite_modes = {
+            ViewMode.PROJECT_BUDGET,
+            ViewMode.PAYMENT,
+            ViewMode.METRICS,
+            ViewMode.COST_REPORT,
+        }
+        if mode not in composite_modes:
+            return False
+        kind = str((snapshot.presentation or {}).get("kind") or "")
+        if kind != mode.value:
+            self._v2_publish_cloud_empty_state(
+                mode,
+                f"Cloud {mode.value} presentation contract is missing; local fallback disabled.",
+            )
+            return True
+        if mode == ViewMode.COST_REPORT:
+            return self._v2_publish_cloud_cost_report(snapshot)
+        if mode == ViewMode.PAYMENT:
+            return self._v2_publish_cloud_payment(snapshot)
+        if mode == ViewMode.METRICS:
+            return self._v2_publish_cloud_metrics(snapshot)
+        return self._v2_publish_cloud_project_budget(snapshot)
+
+    def _v2_publish_cloud_cost_report(self, snapshot) -> bool:
+        widget = getattr(self, "_v2_cost_report_widget", None)
+        stack = getattr(self, "_v2_center_stack", None)
+        widget_payload = (snapshot.presentation or {}).get("widget_payload")
+        raw_snapshots = (
+            widget_payload.get("snapshots") if isinstance(widget_payload, dict) else None
+        )
+        schema_version = (
+            str(widget_payload.get("schema_version") or "")
+            if isinstance(widget_payload, dict)
+            else ""
+        )
+        capture_action = (
+            widget_payload.get("capture_action") if isinstance(widget_payload, dict) else None
+        )
+        history_action = (
+            widget_payload.get("history_action") if isinstance(widget_payload, dict) else None
+        )
+        export_authority = (
+            str(widget_payload.get("export_authority") or "")
+            if isinstance(widget_payload, dict)
+            else ""
+        )
+        if (
+            widget is None
+            or stack is None
+            or schema_version != "cost_report_widget.v1"
+            or not isinstance(raw_snapshots, list)
+            or not _valid_cost_report_capture_action(capture_action)
+            or not _valid_cost_report_history_action(history_action)
+            or export_authority != "cloud_snapshot_payload"
+        ):
+            self._v2_publish_cloud_empty_state(
+                ViewMode.COST_REPORT,
+                "Cloud cost report presentation is incomplete; local fallback disabled.",
+            )
+            return True
+        row_ids = {
+            str((row.get("values") or {}).get("id") or row.get("entity_id") or "")
+            for row in snapshot.rows
+        }
+        lifecycle_actions: dict[str, dict[str, Any]] = {}
+        for row in snapshot.rows:
+            snapshot_id = str(
+                (row.get("values") or {}).get("id") or row.get("entity_id") or ""
+            )
+            descriptor = (row.get("row_actions") or {}).get("snapshot_lifecycle")
+            project_id = str((row.get("values") or {}).get("project_id") or "")
+            if not _valid_cost_report_lifecycle_action(
+                descriptor,
+                snapshot_id=snapshot_id,
+                project_id=project_id,
+            ):
+                self._v2_publish_cloud_empty_state(
+                    ViewMode.COST_REPORT,
+                    "Cloud cost report lifecycle is malformed; local fallback disabled.",
+                )
+                return True
+            lifecycle_actions[snapshot_id] = dict(descriptor)
+        snapshots = []
+        required = {"id", "project_id", "label", "created_at", "author", "total_dynamic"}
+        for item in raw_snapshots:
+            if not isinstance(item, dict):
+                self._v2_publish_cloud_empty_state(
+                    ViewMode.COST_REPORT,
+                    "Cloud cost report presentation is malformed; local fallback disabled.",
+                )
+                return True
+            values = dict(item)
+            if any(key not in values for key in required):
+                self._v2_publish_cloud_empty_state(
+                    ViewMode.COST_REPORT,
+                    "Cloud cost report presentation is incomplete; local fallback disabled.",
+                )
+                return True
+            if str(values["id"]) not in row_ids:
+                self._v2_publish_cloud_empty_state(
+                    ViewMode.COST_REPORT,
+                    "Cloud cost report identity mismatch; local fallback disabled.",
+                )
+                return True
+            snapshots.append(
+                {
+                    "id": str(values["id"]),
+                    "project_id": str(values["project_id"]),
+                    "project_name": str(
+                        values.get("project_name") or values["project_id"]
+                    ),
+                    "label": str(values.get("label") or ""),
+                    "created_at": values.get("created_at"),
+                    "author": str(values.get("author") or ""),
+                    "total_dynamic": values.get("total_dynamic"),
+                }
+            )
+        if {str(item["id"]) for item in raw_snapshots} != row_ids:
+            self._v2_publish_cloud_empty_state(
+                ViewMode.COST_REPORT,
+                "Cloud cost report rows are incomplete; local fallback disabled.",
+            )
+            return True
+        self._v2_cloud_cost_report_actions = {
+            "capture": dict(capture_action),
+            "history": dict(history_action),
+            "export_authority": export_authority,
+        }
+        self._v2_cloud_cost_report_payloads = {
+            str(item["id"]): dict(item) for item in raw_snapshots
+        }
+        self._v2_cloud_cost_report_lifecycle = lifecycle_actions
+        widget.load_snapshots(snapshots)
+        stack.setCurrentWidget(widget)
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                f"Cloud authoritative cost reports: {len(snapshots):,} / "
+                f"revision {snapshot.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        return True
+
+    def _v2_publish_cloud_payment(self, snapshot) -> bool:
+        widget_payload = (snapshot.presentation or {}).get("widget_payload")
+        widget = getattr(self, "_v2_payment_widget", None)
+        stack = getattr(self, "_v2_center_stack", None)
+        if not isinstance(widget_payload, dict) or widget is None or stack is None:
+            self._v2_publish_cloud_empty_state(
+                ViewMode.PAYMENT,
+                "Cloud payment presentation is incomplete; local fallback disabled.",
+            )
+            return True
+        try:
+            if str(widget_payload.get("schema_version") or "") != "payment_widget.v1":
+                raise ValueError("payment widget schema is unsupported")
+            if str(widget_payload.get("granularity") or "") != "month":
+                raise ValueError("payment canonical granularity must be month")
+            by_granularity = widget_payload.get("timelines_by_granularity")
+            required_granularities = {"month", "week", "half_month", "quarter"}
+            if not isinstance(by_granularity, dict) or set(by_granularity) != required_granularities:
+                raise ValueError("payment granularity projections are incomplete")
+            if widget_payload.get("timelines") != by_granularity["month"]:
+                raise ValueError("payment canonical timeline does not match month projection")
+            selected_granularity = str(widget.current_granularity() or "")
+            if selected_granularity not in required_granularities:
+                raise ValueError("payment selected granularity is unsupported")
+            timelines = _payment_timelines_from_payload(
+                by_granularity[selected_granularity]
+            )
+            _require_mapping_keys(
+                widget_payload,
+                {
+                    "desc_by_code",
+                    "project_names",
+                    "amounts_by_project",
+                    "combined_by_code",
+                    "all_codes",
+                    "budget_total_by_project",
+                    "incurred_total_by_project",
+                },
+            )
+            widget.load(
+                timelines,
+                desc_by_code=dict(widget_payload["desc_by_code"]),
+                project_names=dict(widget_payload["project_names"]),
+                amounts_by_project=dict(widget_payload["amounts_by_project"]),
+                combined_by_code=dict(widget_payload["combined_by_code"]),
+                all_codes=list(widget_payload["all_codes"]),
+                budget_total_by_project=dict(widget_payload["budget_total_by_project"]),
+                incurred_total_by_project=dict(widget_payload["incurred_total_by_project"]),
+            )
+        except (TypeError, ValueError) as exc:
+            self._v2_publish_cloud_empty_state(
+                ViewMode.PAYMENT,
+                f"Cloud payment presentation is invalid; local fallback disabled: {exc}",
+            )
+            return True
+        stack.setCurrentWidget(widget)
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                f"Cloud authoritative payment: {len(timelines):,} projects / "
+                f"revision {snapshot.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        return True
+
+    def _v2_on_payment_granularity_changed(self, _granularity: str) -> None:
+        """Reload payment authority; never aggregate business rows locally in cloud mode."""
+        if self._v2_cloud_authority_active():
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            snapshot_view = str(
+                getattr(getattr(snapshot, "scope", None), "view_key", "") or ""
+            )
+            if snapshot is not None and snapshot_view == ViewMode.PAYMENT.value:
+                self._v2_publish_cloud_payment(snapshot)
+            else:
+                self._v2_request_authoritative_view(ViewMode.PAYMENT)
+            return
+        self._v2_load_payment_view()
+
+    def _v2_publish_cloud_metrics(self, snapshot) -> bool:
+        widget_payload = (snapshot.presentation or {}).get("widget_payload")
+        widget = getattr(self, "_v2_metrics_widget", None)
+        stack = getattr(self, "_v2_center_stack", None)
+        if not isinstance(widget_payload, dict) or widget is None or stack is None:
+            self._v2_publish_cloud_empty_state(
+                ViewMode.METRICS,
+                "Cloud metrics presentation is incomplete; local fallback disabled.",
+            )
+            return True
+        try:
+            if str(widget_payload.get("schema_version") or "") != "metrics_widget.v1":
+                raise ValueError("metrics widget schema is unsupported")
+            required = {"building", "benchmark", "contract", "available_benchmarks"}
+            if any(key not in widget_payload for key in required):
+                raise ValueError("metrics widget payload is incomplete")
+            mutation_descriptors: dict[tuple[str, str, str], dict[str, Any]] = {}
+            building = _metric_table_from_payload(
+                widget_payload["building"],
+                kind="building",
+                mutation_descriptors=mutation_descriptors,
+            )
+            benchmark = _metric_table_from_payload(
+                widget_payload["benchmark"],
+                kind="benchmark",
+                mutation_descriptors=mutation_descriptors,
+            )
+            contract = _metric_table_from_payload(
+                widget_payload["contract"],
+                kind="contract",
+                mutation_descriptors=mutation_descriptors,
+            )
+            benchmarks = widget_payload["available_benchmarks"]
+            if not isinstance(benchmarks, list) or any(
+                not isinstance(value, str) or not value for value in benchmarks
+            ):
+                raise TypeError("metrics benchmark options are malformed")
+        except (TypeError, ValueError) as exc:
+            self._v2_publish_cloud_empty_state(
+                ViewMode.METRICS,
+                f"Cloud metrics presentation is invalid; local fallback disabled: {exc}",
+            )
+            return True
+        self._v2_cloud_metrics_mutations = mutation_descriptors
+        widget.set_benchmark_options(benchmarks)
+        widget.load(building, benchmark, contract)
+        stack.setCurrentWidget(widget)
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                "Cloud authoritative metrics: "
+                f"{sum(len(table.rows) for table in (building, benchmark, contract)):,} rows / "
+                f"revision {snapshot.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        return True
+
+    def _v2_publish_cloud_project_budget(self, snapshot) -> bool:
+        widget_payload = (snapshot.presentation or {}).get("widget_payload")
+        widget = getattr(self, "_v2_budget_workbook", None)
+        stack = getattr(self, "_v2_center_stack", None)
+        if not isinstance(widget_payload, dict) or widget is None or stack is None:
+            self._v2_publish_cloud_empty_state(
+                ViewMode.PROJECT_BUDGET,
+                "Cloud project budget presentation is incomplete; local fallback disabled.",
+            )
+            return True
+        try:
+            if str(widget_payload.get("schema_version") or "") != "project_budget_widget.v1":
+                raise ValueError("project budget widget schema is unsupported")
+            versions = widget_payload.get("versions")
+            if not isinstance(versions, list) or any(
+                not isinstance(version, dict) for version in versions
+            ):
+                raise TypeError("project budget versions are malformed")
+            version_ids = {
+                str(version.get("version_id") or "") for version in versions
+            }
+            if "" in version_ids:
+                raise ValueError("project budget version identity is missing")
+            action_descriptors: dict[str, dict[str, Any]] = {}
+            row_version_ids: set[str] = set()
+            for row in snapshot.rows:
+                version_id = str((row.get("values") or {}).get("version_id") or row["row_key"])
+                row_version_ids.add(version_id)
+                descriptor = (row.get("row_actions") or {}).get("budget_version")
+                if not isinstance(descriptor, dict):
+                    raise ValueError("project budget action descriptor is missing")
+                action_descriptors[version_id] = dict(descriptor)
+            if row_version_ids != version_ids or set(action_descriptors) != version_ids:
+                raise ValueError("project budget row/version identity mismatch")
+            widget.load_authoritative(
+                widget_payload,
+                action_descriptors=action_descriptors,
+                submit_action=self._v2_submit_cloud_descriptor_action,
+            )
+        except (TypeError, ValueError) as exc:
+            self._v2_publish_cloud_empty_state(
+                ViewMode.PROJECT_BUDGET,
+                f"Cloud project budget presentation is invalid; local fallback disabled: {exc}",
+            )
+            return True
+        stack.setCurrentWidget(widget)
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                f"Cloud authoritative project budget / revision {snapshot.revision}"
+            )
+            hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        return True
+
+    def _v2_submit_cloud_descriptor_action(
+        self,
+        descriptor: dict[str, Any],
+        operation: str,
+        payload: dict[str, Any],
+    ) -> bool:
+        """Submit one server-supplied row action without deriving local authority."""
+        allowed = descriptor.get("operations")
+        if (
+            not isinstance(allowed, list)
+            or operation not in allowed
+            or not str(descriptor.get("entity_type") or "")
+            or not str(descriptor.get("entity_id") or "")
+            or not str(descriptor.get("expected_revision") or "")
+            or not isinstance(descriptor.get("payload"), dict)
+        ):
+            raise ValueError("cloud row action descriptor is invalid")
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        operation_id = uuid.uuid4().hex
+        merged_payload = dict(descriptor["payload"])
+        merged_payload.update(dict(payload or {}))
+        kwargs = {
+            "operation": str(operation),
+            "entity_type": str(descriptor["entity_type"]),
+            "entity_id": str(descriptor["entity_id"]),
+            "field_key": "",
+            "expected_revision": str(descriptor["expected_revision"]),
+            "payload": merged_payload,
+            "idempotency_key": operation_id,
+            "client_mutation_id": operation_id,
+        }
+        self._v2_cloud_mutation_context = {
+            "factory": factory,
+            "kwargs": kwargs,
+            "proposed_value": merged_payload,
+        }
+        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
+        return True
+
+    def _v2_submit_cloud_field_descriptor(
+        self,
+        descriptor: dict[str, Any],
+        new_value: Any,
+    ) -> bool:
+        """Submit one composite-widget field descriptor through cloud authority."""
+        field_key = str(descriptor.get("field_key") or "")
+        operation = str(descriptor.get("operation") or "")
+        if not _valid_metric_mutation_descriptor(descriptor, field=field_key):
+            raise ValueError("cloud field mutation descriptor is invalid")
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        operation_id = uuid.uuid4().hex
+        payload = dict(descriptor["payload"])
+        payload["new_value"] = new_value
+        kwargs = {
+            "operation": operation,
+            "entity_type": str(descriptor["entity_type"]),
+            "entity_id": str(descriptor["entity_id"]),
+            "field_key": field_key,
+            "expected_revision": str(descriptor["expected_revision"]),
+            "payload": payload,
+            "idempotency_key": operation_id,
+            "client_mutation_id": operation_id,
+        }
+        self._v2_cloud_mutation_context = {
+            "factory": factory,
+            "kwargs": kwargs,
+            "proposed_value": new_value,
+        }
+        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
+        return True
+
+    def _v2_on_authoritative_view_failed(self, generation, scope, error: str) -> None:
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is None or not state.is_current(scope, generation):
+            return
+        mode = ViewMode(str(getattr(scope, "view_key", "")))
+        self._v2_cloud_snapshot = None
+        self._v2_cloud_row_metadata = {}
+        self._v2_publish_cloud_empty_state(
+            mode,
+            f"Cloud data unavailable; local fallback disabled: {error}",
+        )
+
+    def _v2_publish_cloud_empty_state(self, mode, message: str) -> None:
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if grid is not None:
+            stack = getattr(self, "_v2_center_stack", None)
+            if stack is not None:
+                stack.setCurrentWidget(grid)
+            grid.apply_authoritative_rows(
+                rows=[],
+                mode=mode,
+                hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+            )
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(str(message))
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+
+    def _v2_cloud_grid_rows(self, snapshot, mode: ViewMode) -> list[GridRow]:
+        columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
+        all_keys = {column.key for column in columns}
+        rows: list[GridRow] = []
+        metadata: dict[str, dict[str, Any]] = {}
+        for index, item in enumerate(snapshot.rows):
+            row_key = str(item.get("row_key") or item.get("entity_id") or f"row-{index}")
+            values = item.get("values")
+            if not isinstance(values, dict):
+                values = {
+                    str(key): value
+                    for key, value in item.items()
+                    if key
+                    not in {
+                        "row_key",
+                        "entity_id",
+                        "entity_type",
+                        "field_revisions",
+                        "editable_fields",
+                    }
+                }
+            editable = {
+                str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys
+            }
+            cells = {str(key): _display_value(value) for key, value in values.items()}
+            raw_cells = {str(key): value for key, value in values.items()}
+            row = GridRow(
+                row_id=row_key,
+                record_id=_safe_int(item.get("record_id"), default=-1),
+                level=_safe_int(item.get("level"), default=0),
+                is_group=bool(item.get("is_group")),
+                background=str(item.get("background") or "") or None,
+                cells=cells,
+                raw_cells=raw_cells,
+                editable_override=editable,
+                readonly_override=all_keys - editable,
+                cost_code_level=_safe_int(item.get("cost_code_level"), default=0),
+            )
+            rows.append(row)
+            metadata[row_key] = {
+                "entity_type": str(item.get("entity_type") or mode.value),
+                "entity_id": str(item.get("entity_id") or row_key),
+                "row_revision": str(
+                    item["row_revision"]
+                    if "row_revision" in item
+                    else snapshot.revision
+                ),
+                "field_revisions": dict(item.get("field_revisions") or {}),
+                "field_mutations": dict(item.get("field_mutations") or {}),
+            }
+        self._v2_cloud_row_metadata = metadata
+        return rows
+
+    def _v2_submit_authoritative_cell_edit(
+        self,
+        row_id,
+        col_key,
+        old_value,
+        new_value,
+    ) -> bool:
+        runtime = self._v2_cloud_runtime_instance()
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        meta = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(str(row_id))
+        if runtime is None:
+            return False
+        if snapshot is None or not meta:
+            self._v2_publish_cloud_empty_state(
+                getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                "Cloud snapshot is not validated; edit rejected.",
+            )
+            return True
+        descriptor = (meta.get("field_mutations") or {}).get(str(col_key))
+        if not isinstance(descriptor, dict):
+            self._v2_publish_cloud_empty_state(
+                getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                "Cloud mutation contract is missing; edit rejected.",
+            )
+            return True
+        operation = str(descriptor.get("operation") or "")
+        entity_type = str(descriptor.get("entity_type") or "")
+        entity_id = str(descriptor.get("entity_id") or "")
+        field_key = str(descriptor.get("field_key") or "")
+        base_payload = descriptor.get("payload")
+        if (
+            not operation
+            or operation == "field.update"
+            or not entity_type
+            or not entity_id
+            or field_key != str(col_key)
+            or not isinstance(base_payload, dict)
+        ):
+            self._v2_publish_cloud_empty_state(
+                getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                "Cloud mutation contract is invalid; edit rejected.",
+            )
+            return True
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        field_revisions = meta.get("field_revisions") or {}
+        expected_revision = str(
+            field_revisions[str(col_key)]
+            if str(col_key) in field_revisions
+            else meta["row_revision"]
+        )
+        operation_id = uuid.uuid4().hex
+        payload = dict(base_payload)
+        payload["new_value"] = new_value
+        command = factory(
+            operation=operation,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            field_key=field_key,
+            expected_revision=expected_revision,
+            payload=payload,
+            idempotency_key=operation_id,
+            client_mutation_id=operation_id,
+        )
+        self._v2_cloud_mutation_context = {
+            "factory": factory,
+            "kwargs": {
+                "operation": operation,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "field_key": field_key,
+                "expected_revision": expected_revision,
+                "payload": payload,
+                "idempotency_key": operation_id,
+                "client_mutation_id": operation_id,
+            },
+            "proposed_value": new_value,
+        }
+        self._v2_dispatch_authoritative_mutation(command)
+        return True
+
+    def _v2_cloud_preferences(self, mode: ViewMode | str | None = None) -> dict[str, Any]:
+        """Return only preferences carried by the currently verified snapshot."""
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        if snapshot is None:
+            return {}
+        expected = str(getattr(mode, "value", mode) or "")
+        actual = str(getattr(getattr(snapshot, "scope", None), "view_key", "") or "")
+        if expected and expected != actual:
+            return {}
+        return dict(getattr(snapshot, "preferences", {}) or {})
+
+    def _v2_cloud_hidden_keys(self, snapshot, mode: ViewMode) -> set[str]:
+        defaults = set()
+        default_provider = getattr(self, "_v2_default_hidden_keys_for_mode", None)
+        if callable(default_provider):
+            defaults = set(default_provider(mode) or ())
+        preferences = dict(getattr(snapshot, "preferences", {}) or {})
+        hidden = preferences.get("hidden_columns", ())
+        if not isinstance(hidden, list) or any(not isinstance(key, str) for key in hidden):
+            return defaults
+        return defaults | set(hidden)
+
+    def _v2_submit_cloud_preferences(
+        self,
+        *,
+        view_key: str,
+        preferences: dict[str, Any],
+    ) -> bool:
+        """Persist a complete per-user view preference blob through cloud authority."""
+        runtime = self._v2_cloud_runtime_instance()
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        if runtime is None:
+            return False
+        snapshot_view = str(
+            getattr(getattr(snapshot, "scope", None), "view_key", "") or ""
+        )
+        if snapshot is None or snapshot_view != str(view_key):
+            self._v2_publish_cloud_empty_state(
+                getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                "Cloud preferences are not validated; preference change rejected.",
+            )
+            return True
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        operation_id = uuid.uuid4().hex
+        kwargs = {
+            "operation": "upsert",
+            "entity_type": "user_column_pref",
+            "entity_id": str(view_key),
+            "field_key": "",
+            "expected_revision": str(snapshot.preferences_revision),
+            "payload": {
+                "view_key": str(view_key),
+                "preferences": dict(preferences),
+            },
+            "idempotency_key": operation_id,
+            "client_mutation_id": operation_id,
+        }
+        self._v2_cloud_mutation_context = {
+            "factory": factory,
+            "kwargs": kwargs,
+            "proposed_value": dict(preferences),
+        }
+        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
+        return True
+
+    def _v2_submit_authoritative_action(
+        self,
+        *,
+        operation: str,
+        entity_type: str,
+        entity_id: str,
+        payload: dict[str, Any] | None = None,
+        metadata_row_id: str | None = None,
+        create: bool = False,
+    ) -> bool:
+        """Submit one structural UI action without touching local business state."""
+        runtime = self._v2_cloud_runtime_instance()
+        if runtime is None:
+            return False
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        if snapshot is None:
+            self._v2_publish_cloud_empty_state(
+                getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                "Cloud snapshot is not validated; business action rejected.",
+            )
+            return True
+        metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
+        row_meta = metadata.get(str(metadata_row_id or entity_id))
+        if not create and not row_meta:
+            self._v2_publish_cloud_empty_state(
+                getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                "Cloud row revision is unavailable; business action rejected.",
+            )
+            return True
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        expected_revision = "0" if create else str(row_meta["row_revision"])
+        operation_id = uuid.uuid4().hex
+        kwargs = {
+            "operation": str(operation),
+            "entity_type": str(entity_type),
+            "entity_id": str(entity_id),
+            "field_key": "",
+            "expected_revision": expected_revision,
+            "payload": dict(payload or {}),
+            "idempotency_key": operation_id,
+            "client_mutation_id": operation_id,
+        }
+        self._v2_cloud_mutation_context = {
+            "factory": factory,
+            "kwargs": kwargs,
+            "proposed_value": dict(payload or {}),
+        }
+        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
+        return True
+
+    def _v2_cloud_row_payload(self, row_id: str) -> dict[str, Any]:
+        """Return raw values from the currently verified row, never a local DAO."""
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        if model is None:
+            return {}
+        for row in model.rows():
+            if str(row.row_id) == str(row_id):
+                payload = dict(row.raw_cells or {})
+                payload.setdefault("row_id", str(row.row_id))
+                payload.setdefault("record_id", int(row.record_id))
+                payload.setdefault("level", int(row.level))
+                return payload
+        return {}
+
+    def _v2_cloud_metadata_row_id(self, entity_id: str) -> str:
+        for row_id, metadata in (self.__dict__.get("_v2_cloud_row_metadata") or {}).items():
+            if str(metadata.get("entity_id") or "") == str(entity_id):
+                return str(row_id)
+        return ""
+
+    def _v2_submit_authoritative_action_batch(
+        self,
+        actions: list[dict[str, Any]],
+    ) -> bool:
+        """Run ordered typed mutations in one background worker, never the UI loop."""
+        runtime = self._v2_cloud_runtime_instance()
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        if runtime is None:
+            return False
+        if snapshot is None:
+            self._v2_publish_cloud_empty_state(
+                getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                "Cloud snapshot is not validated; business actions rejected.",
+            )
+            return True
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
+        commands = []
+        for action in actions:
+            create = bool(action.get("create"))
+            entity_id = str(action.get("entity_id") or "")
+            row_id = str(action.get("metadata_row_id") or entity_id)
+            row_meta = metadata.get(row_id)
+            if not create and not row_meta:
+                self._v2_publish_cloud_empty_state(
+                    getattr(self, "_v2_view_mode", ViewMode.FLOW),
+                    "A selected cloud row has no verified revision; batch rejected.",
+                )
+                return True
+            operation_id = uuid.uuid4().hex
+            commands.append(
+                factory(
+                    operation=str(action.get("operation") or ""),
+                    entity_type=str(action.get("entity_type") or ""),
+                    entity_id=entity_id,
+                    field_key="",
+                    expected_revision=("0" if create else str(row_meta["row_revision"])),
+                    payload=dict(action.get("payload") or {}),
+                    idempotency_key=operation_id,
+                    client_mutation_id=operation_id,
+                )
+            )
+        if not commands:
+            return True
+        self._v2_cloud_mutation_context = {}
+        self._v2_dispatch_authoritative_mutation(tuple(commands))
+        return True
+
+    def _v2_dispatch_authoritative_mutation(self, command) -> None:
+        runtime = self._v2_cloud_runtime_instance()
+        if runtime is None:
+            return
+        previous = self.__dict__.get("_v2_cloud_mutation_worker")
+        if previous is not None and previous.isRunning():
+            previous.cancel()
+        self._v2_cloud_mutation_generation = int(
+            self.__dict__.get("_v2_cloud_mutation_generation") or 0
+        ) + 1
+        generation = self._v2_cloud_mutation_generation
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            field_key = str(getattr(command, "field_key", "") or "business change")
+            hint.setText(f"Saving {field_key} to cloud...")
+            hint.setStyleSheet("color: #b06000; font-weight: bold;")
+        worker = CloudMutationWorker(
+            runtime=runtime,
+            command=command,
+            generation=generation,
+            parent=self,
+        )
+        worker.completed.connect(self._v2_on_authoritative_mutation_completed)
+        worker.failed.connect(self._v2_on_authoritative_mutation_failed)
+        self._v2_retain_cloud_worker(worker)
+        self._v2_cloud_mutation_worker = worker
+        worker.start()
+
+    def _v2_on_authoritative_mutation_completed(self, generation, result) -> None:
+        if int(generation) != int(self.__dict__.get("_v2_cloud_mutation_generation") or 0):
+            return
+        self._v2_request_authoritative_view()
+
+    def _v2_on_authoritative_mutation_failed(self, generation, error) -> None:
+        if int(generation) != int(self.__dict__.get("_v2_cloud_mutation_generation") or 0):
+            return
+        if _is_revision_conflict(error):
+            resolver = self.__dict__.get("_v2_cloud_conflict_resolver")
+            if resolver is None:
+                from costflow.views.cloud_revision_conflict_dialog import (
+                    resolve_cloud_revision_conflict,
+                )
+
+                resolver = resolve_cloud_revision_conflict
+            context = self.__dict__.get("_v2_cloud_mutation_context") or {}
+            decision = resolver(
+                self,
+                error,
+                context.get("proposed_value"),
+            )
+            decision_value = str(getattr(decision, "value", decision) or "").casefold()
+            if decision_value == "override":
+                kwargs = dict(context.get("kwargs") or {})
+                operation_id = uuid.uuid4().hex
+                kwargs.update(
+                    expected_revision=str(getattr(error, "current_revision", "") or ""),
+                    idempotency_key=operation_id,
+                    client_mutation_id=operation_id,
+                )
+                factory = context.get("factory")
+                if factory is not None and kwargs["expected_revision"]:
+                    context["kwargs"] = kwargs
+                    self._v2_cloud_mutation_context = context
+                    self._v2_dispatch_authoritative_mutation(factory(**kwargs))
+                    return
+            self._v2_request_authoritative_view()
+            return
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(f"Cloud edit failed; authoritative value will be restored: {error}")
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        self._v2_request_authoritative_view()
+
+    def _v2_start_authoritative_job(self, command) -> bool:
+        runtime = self._v2_cloud_runtime_instance()
+        if runtime is None:
+            return False
+        previous = self.__dict__.get("_v2_cloud_job_worker")
+        if previous is not None and previous.isRunning():
+            previous.cancel()
+        generation = int(self.__dict__.get("_v2_cloud_job_generation") or 0) + 1
+        self._v2_cloud_job_generation = generation
+        worker = CloudJobWorker(
+            runtime=runtime,
+            command=command,
+            generation=generation,
+            parent=self,
+        )
+        worker.progress.connect(self._v2_on_authoritative_job_progress)
+        worker.completed.connect(self._v2_on_authoritative_job_completed)
+        worker.failed.connect(self._v2_on_authoritative_job_failed)
+        self._v2_retain_cloud_worker(worker)
+        self._v2_cloud_job_worker = worker
+        worker.start()
+        return True
+
+    def _v2_start_authoritative_job_type(
+        self,
+        job_type: str,
+        *,
+        payload: dict[str, Any] | None = None,
+    ) -> bool:
+        """Build one idempotent server job for the active authoritative scope."""
+        factory = self.__dict__.get("_v2_cloud_job_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import JobCommand
+
+            factory = JobCommand
+        operation_id = uuid.uuid4().hex
+        mode = getattr(self, "_v2_view_mode", ViewMode.FLOW)
+        command = factory(
+            job_type=str(job_type),
+            scope=self._v2_cloud_scope_for_mode(mode),
+            payload=dict(payload or {}),
+            idempotency_key=operation_id,
+            client_job_id=operation_id,
+        )
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(f"Starting cloud job {job_type}...")
+            hint.setStyleSheet("color: #b06000; font-weight: bold;")
+        return self._v2_start_authoritative_job(command)
+
+    def _v2_on_authoritative_job_progress(self, generation, status) -> None:
+        if int(generation) != int(self.__dict__.get("_v2_cloud_job_generation") or 0):
+            return
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(f"Cloud job: {float(getattr(status, 'progress', 0) or 0):.0%}")
+
+    def _v2_on_authoritative_job_completed(self, generation, status) -> None:
+        if int(generation) != int(self.__dict__.get("_v2_cloud_job_generation") or 0):
+            return
+        self._v2_request_authoritative_view()
+
+    def _v2_on_authoritative_job_failed(self, generation, error: str) -> None:
+        if int(generation) != int(self.__dict__.get("_v2_cloud_job_generation") or 0):
+            return
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(f"Cloud job failed: {error}")
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+
+    def _v2_retain_cloud_worker(self, worker) -> None:
+        """Keep Qt threads alive until their terminal signal; never block the UI."""
+        workers = self.__dict__.setdefault("_v2_cloud_workers", [])
+        workers[:] = [candidate for candidate in workers if candidate.isRunning()]
+        workers.append(worker)
+
+
+def _display_value(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    return str(value)
+
+
+def _safe_int(value: Any, *, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def _is_revision_conflict(error: Any) -> bool:
+    return bool(
+        getattr(error, "current_revision", "")
+        and hasattr(error, "current_value")
+        and hasattr(error, "modified_by")
+        and hasattr(error, "modified_at")
+    )
+
+
+def _require_mapping_keys(payload: dict[str, Any], keys: set[str]) -> None:
+    missing = sorted(key for key in keys if key not in payload)
+    if missing:
+        raise ValueError(f"missing payment fields: {', '.join(missing)}")
+    mapping_keys = keys - {"all_codes"}
+    if any(not isinstance(payload[key], dict) for key in mapping_keys):
+        raise TypeError("payment mapping field is malformed")
+    if not isinstance(payload["all_codes"], list) or any(
+        not isinstance(code, str) for code in payload["all_codes"]
+    ):
+        raise TypeError("payment all_codes is malformed")
+
+
+def _payment_timelines_from_payload(raw_timelines: Any) -> dict[str, Any]:
+    from costflow.services.payment_timeline import MonthlyPaymentTimeline
+
+    if not isinstance(raw_timelines, dict):
+        raise TypeError("payment timelines are malformed")
+    timelines = {}
+    for project_id, raw in raw_timelines.items():
+        if not isinstance(raw, dict):
+            raise TypeError("payment timeline is malformed")
+        clean_project_id = str(project_id or "")
+        months = raw.get("months")
+        by_code = raw.get("by_code")
+        code_total = raw.get("code_total")
+        if (
+            not clean_project_id
+            or not isinstance(months, list)
+            or any(not isinstance(month, str) for month in months)
+            or not isinstance(by_code, dict)
+            or not isinstance(code_total, dict)
+        ):
+            raise TypeError("payment timeline fields are malformed")
+        normalized_by_code = {}
+        for code, period_values in by_code.items():
+            if not isinstance(period_values, dict):
+                raise TypeError("payment period values are malformed")
+            normalized_by_code[str(code)] = {
+                str(period): float(amount or 0.0)
+                for period, amount in period_values.items()
+            }
+        timelines[clean_project_id] = MonthlyPaymentTimeline(
+            project_id=clean_project_id,
+            months=list(months),
+            by_code=normalized_by_code,
+            code_total={
+                str(code): float(amount or 0.0)
+                for code, amount in code_total.items()
+            },
+        )
+    return timelines
+
+
+def _valid_cost_report_capture_action(value: Any) -> bool:
+    return bool(
+        isinstance(value, dict)
+        and value.get("kind") == "server_job"
+        and value.get("method") == "POST"
+        and value.get("path") == "/jobs"
+        and value.get("job_type") == "capture_cost_report_snapshot"
+        and value.get("scope_type") == "project"
+    )
+
+
+def _valid_cost_report_history_action(value: Any) -> bool:
+    return bool(
+        isinstance(value, dict)
+        and value.get("kind") == "cloud_snapshot_history"
+        and value.get("method") == "GET"
+        and value.get("path") == "/runtime/snapshots"
+    )
+
+
+def _valid_cost_report_lifecycle_action(
+    value: Any,
+    *,
+    snapshot_id: str,
+    project_id: str,
+) -> bool:
+    return bool(
+        snapshot_id
+        and project_id
+        and isinstance(value, dict)
+        and value.get("entity_type") == "cost_report_snapshot"
+        and str(value.get("entity_id") or "") == snapshot_id
+        and value.get("expected_revision") is not None
+        and not isinstance(value.get("expected_revision"), bool)
+        and value.get("operations") == ["delete", "restore"]
+        and isinstance(value.get("payload"), dict)
+        and str(value["payload"].get("project_id") or "") == project_id
+    )
+
+
+def _metric_table_from_payload(
+    value: Any,
+    *,
+    kind: str,
+    mutation_descriptors: dict[tuple[str, str, str], dict[str, Any]],
+):
+    from costflow.views.grid_columns import GridColumn
+    from costflow.views.metrics_view import MetricTable
+
+    if not isinstance(value, dict):
+        raise TypeError(f"metrics {kind} table is malformed")
+    required = {"columns", "rows", "group_labels", "mid_labels", "project_meta"}
+    if any(key not in value for key in required):
+        raise ValueError(f"metrics {kind} table is incomplete")
+    raw_columns = value["columns"]
+    raw_rows = value["rows"]
+    group_labels = value["group_labels"]
+    mid_labels = value["mid_labels"]
+    project_meta = value["project_meta"]
+    if (
+        not isinstance(raw_columns, list)
+        or not isinstance(raw_rows, list)
+        or not isinstance(group_labels, dict)
+        or not isinstance(mid_labels, dict)
+        or not isinstance(project_meta, dict)
+    ):
+        raise TypeError(f"metrics {kind} table fields are malformed")
+    columns = []
+    column_keys: set[str] = set()
+    for raw in raw_columns:
+        if not isinstance(raw, dict):
+            raise TypeError("metrics column is malformed")
+        key = str(raw.get("key") or "")
+        label = str(raw.get("label") or "")
+        group_id = str(raw.get("group_id") or "")
+        if not key or not label or not group_id or key in column_keys:
+            raise ValueError("metrics column identity is malformed")
+        column_keys.add(key)
+        columns.append(
+            GridColumn(
+                key=key,
+                label=label,
+                group_id=group_id,
+                editable=False,
+                width=max(40, min(_safe_int(raw.get("width"), default=110), 600)),
+                align="right" if bool(raw.get("is_amount")) else "left",
+                dropdown="area_type" if key in {"mx_benchmark", "mc_benchmark"} else None,
+                is_amount=bool(raw.get("is_amount")),
+            )
+        )
+    rows = []
+    for raw in raw_rows:
+        if not isinstance(raw, dict):
+            raise TypeError("metrics row is malformed")
+        row_id = str(raw.get("row_id") or "")
+        cells = raw.get("cells")
+        raw_cells = raw.get("raw_cells")
+        editable_override = raw.get("editable_override", [])
+        field_mutations = raw.get("field_mutations", {})
+        if (
+            not row_id
+            or not isinstance(cells, dict)
+            or not isinstance(raw_cells, dict)
+            or not isinstance(editable_override, list)
+            or any(not isinstance(key, str) for key in editable_override)
+            or not isinstance(field_mutations, dict)
+        ):
+            raise TypeError("metrics row fields are malformed")
+        if any(str(key) not in column_keys for key in cells):
+            raise ValueError("metrics row contains an unknown column")
+        safe_editable: set[str] = set()
+        for field in editable_override:
+            descriptor = field_mutations.get(field)
+            if not _valid_metric_mutation_descriptor(descriptor, field=field):
+                continue
+            safe_editable.add(field)
+            mutation_descriptors[(kind, row_id, field)] = dict(descriptor)
+        normalized_raw = dict(raw_cells)
+        normalized_raw["_cloud_row_id"] = row_id
+        rows.append(
+            GridRow(
+                row_id=row_id,
+                record_id=-1,
+                level=0,
+                is_group=bool(raw.get("is_group")),
+                cells={str(key): _display_value(item) for key, item in cells.items()},
+                raw_cells=normalized_raw,
+                editable_override=safe_editable,
+                readonly_override=column_keys - safe_editable,
+                cost_code_level=_safe_int(raw.get("cost_code_level"), default=0),
+            )
+        )
+    normalized_mid_labels: dict[str, tuple[str, str]] = {}
+    for key, labels in mid_labels.items():
+        if (
+            str(key) not in column_keys
+            or not isinstance(labels, (list, tuple))
+            or len(labels) != 2
+        ):
+            raise TypeError("metrics middle header is malformed")
+        normalized_mid_labels[str(key)] = (str(labels[0]), str(labels[1]))
+    if any(not isinstance(metadata, dict) for metadata in project_meta.values()):
+        raise TypeError("metrics project metadata is malformed")
+    return MetricTable(
+        columns=columns,
+        rows=rows,
+        group_labels={str(key): str(label or "") for key, label in group_labels.items()},
+        mid_labels=normalized_mid_labels,
+        project_meta={str(key): dict(metadata) for key, metadata in project_meta.items()},
+    )
+
+
+def _valid_metric_mutation_descriptor(value: Any, *, field: str) -> bool:
+    return bool(
+        isinstance(value, dict)
+        and str(value.get("operation") or "")
+        and value.get("operation") != "field.update"
+        and str(value.get("entity_type") or "")
+        and str(value.get("entity_id") or "")
+        and str(value.get("field_key") or "") == field
+        and value.get("expected_revision") is not None
+        and not isinstance(value.get("expected_revision"), bool)
+        and isinstance(value.get("payload"), dict)
+    )
+
+
+__all__ = ["CloudAuthorityMixin"]

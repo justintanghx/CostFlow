@@ -499,6 +499,15 @@ class EditingMixin:
         微秒级开销, 不引入卡顿。"""
         if self._v2_silent_undo:
             return
+        # Cloud-authoritative rows never enter CellStateDAO, split-engine,
+        # local override or sync-queue branches.  The server confirms the
+        # mutation first; repaint then comes from a new validated snapshot.
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+            and self._v2_submit_authoritative_cell_edit(row_id, col_key, old, new)
+        ):
+            return
         import time as _t
 
         _edit_t0 = _t.perf_counter()
@@ -1914,6 +1923,25 @@ class EditingMixin:
         clicked_line_id = clicked_line_id.strip()
         if not cid:
             return
+        if self._v2_cloud_authority_active():
+            new_line_id = uuid.uuid4().hex
+            clicked = self._v2_cloud_row_payload(row_id)
+            self._v2_submit_authoritative_action(
+                operation="upsert",
+                entity_type="contract_ledger_line",
+                entity_id=new_line_id,
+                metadata_row_id=row_id,
+                create=True,
+                payload={
+                    "id": new_line_id,
+                    "contract_id": cid,
+                    "project_id": str(clicked.get("project_id") or ""),
+                    "scope_cost_code": "",
+                    "split_amount": None,
+                    "raw_json": {"user_edited": True},
+                },
+            )
+            return
         dao = ContractLedgerDAO(self._costflow_db)
         cur = next((c for c in dao.list_contracts("local") if str(c["id"]) == cid), None)
         if cur is None:
@@ -1986,6 +2014,23 @@ class EditingMixin:
             body = body[3:]
         cid, _sep, lid = body.partition("::")
         cid, lid = cid.strip(), lid.strip()
+        if self._v2_cloud_authority_active() and cid and lid:
+            current = self._v2_cloud_row_payload(row_id)
+            self._v2_submit_authoritative_action(
+                operation="delete",
+                entity_type="contract_ledger_line",
+                entity_id=lid,
+                metadata_row_id=row_id,
+                payload={
+                    "id": lid,
+                    "contract_id": cid,
+                    "project_id": str(current.get("project_id") or ""),
+                    "scope_cost_code": str(current.get("scope_cost_code") or ""),
+                    "split_amount": current.get("split_amount"),
+                    "raw_json": current.get("raw_json"),
+                },
+            )
+            return
         if not cid or not lid:
             return  # 只删具体明细行(合同头行无 lid)
         try:
@@ -3785,6 +3830,48 @@ class EditingMixin:
             print(f"_mirror_record_to_legacy error: {e}")
 
     def _v2_insert_split_child(self, parent_row_id: str) -> None:
+        if self._v2_cloud_authority_active():
+            import uuid
+
+            if not self._v2_guard_edit(
+                "split row insertion", scope=self._v2_edit_scope_for_row(parent_row_id)
+            ):
+                return
+            parent = self._v2_cloud_row_payload(parent_row_id)
+            new_row_id = f"manual-{uuid.uuid4().hex}"
+            self._v2_submit_authoritative_action(
+                operation="insert",
+                entity_type="split_row",
+                entity_id=new_row_id,
+                metadata_row_id=parent_row_id,
+                create=True,
+                payload={
+                    "row_id": new_row_id,
+                    "record_id": int(parent.get("record_id") or -1),
+                    "parent_row_id": str(parent_row_id),
+                    "level": int(parent.get("level") or 0) + 1,
+                    "sort_order": int(parent.get("sort_order") or 0) + 1,
+                    "project_name": str(parent.get("project_name") or ""),
+                    "cost_code": "",
+                    "split_amount": None,
+                    "split_basis": "",
+                    "warning_flags": [],
+                    "is_user_modified": True,
+                    "recognized_project_id": str(
+                        parent.get("recognized_project_id") or ""
+                    ),
+                    "recognized_project_state": str(
+                        parent.get("recognized_project_state") or ""
+                    ),
+                    "recognized_project_name": str(
+                        parent.get("recognized_project_name") or ""
+                    ),
+                    "recognized_cost_code": "",
+                    "recognized_cost_code_state": "",
+                    "recognized_cost_code_desc": "",
+                },
+            )
+            return
         if not self._v2_guard_edit("插入拆分行", scope=self._v2_edit_scope_for_row(parent_row_id)):
             return
         eng = getattr(self, "_costflow_split_engine", None)
@@ -3813,6 +3900,59 @@ class EditingMixin:
         self._v2_refresh_grid()
 
     def _v2_delete_split_row(self, row_id: str) -> None:
+        if self._v2_cloud_authority_active():
+            if not self._v2_guard_edit(
+                "split row deletion", scope=self._v2_edit_scope_for_row(row_id)
+            ):
+                return
+            reply = QMessageBox.question(
+                self,
+                "Delete split row",
+                "Delete this split row and its descendants from cloud authority?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+            current = self._v2_cloud_row_payload(row_id)
+            self._v2_submit_authoritative_action(
+                operation="delete",
+                entity_type="split_row",
+                entity_id=str(row_id),
+                metadata_row_id=row_id,
+                payload={
+                    "row_id": str(row_id),
+                    "record_id": int(current.get("record_id") or -1),
+                    "parent_row_id": str(current.get("parent_row_id") or ""),
+                    "level": int(current.get("level") or 0),
+                    "sort_order": int(current.get("sort_order") or 0),
+                    "project_name": str(current.get("project_name") or ""),
+                    "cost_code": str(current.get("cost_code") or ""),
+                    "split_amount": current.get("split_amount"),
+                    "split_basis": str(current.get("split_basis") or ""),
+                    "warning_flags": list(current.get("warning_flags") or []),
+                    "is_user_modified": True,
+                    "recognized_project_id": str(
+                        current.get("recognized_project_id") or ""
+                    ),
+                    "recognized_project_state": str(
+                        current.get("recognized_project_state") or ""
+                    ),
+                    "recognized_project_name": str(
+                        current.get("recognized_project_name") or ""
+                    ),
+                    "recognized_cost_code": str(
+                        current.get("recognized_cost_code") or ""
+                    ),
+                    "recognized_cost_code_state": str(
+                        current.get("recognized_cost_code_state") or ""
+                    ),
+                    "recognized_cost_code_desc": str(
+                        current.get("recognized_cost_code_desc") or ""
+                    ),
+                },
+            )
+            return
         if not self._v2_guard_edit("删除拆分行", scope=self._v2_edit_scope_for_row(row_id)):
             return
         eng = getattr(self, "_costflow_split_engine", None)

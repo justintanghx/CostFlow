@@ -54,6 +54,7 @@ from PyQt6.QtWidgets import (
 
 from costflow.app.controllers import (
     AnalysisMixin,
+    CloudAuthorityMixin,
     DownloadMixin,
     EditingMixin,
     FilteringMixin,
@@ -112,6 +113,7 @@ HEADER_FILTER_BLANK_TOKEN = "__cf_header_blank__"
 
 
 class MainWindow(
+    CloudAuthorityMixin,
     ProjectResolutionMixin,
     PersistenceMixin,
     EditingMixin,
@@ -187,6 +189,10 @@ class MainWindow(
         self._costflow_db = None
         self._costflow_cache = None
         self._costflow_cloud = None  # CloudClient (Phase 1 登录), built lazily by ensure_db_only
+        # 2.2.2 authoritative runtime is attached only after session-ready.  Until
+        # then every business view remains empty/read-only; controllers never
+        # infer a local fallback from this placeholder.
+        self._v2_cloud_runtime = None
         self._costflow_sync_driver = (
             None  # SyncDriverService (Phase 4 M4.4), built in ensure_costflow
         )
@@ -1488,8 +1494,8 @@ class MainWindow(
             pass
         # Lock the app: re-run the login gate. Logging in again resumes with the
         # new identity; cancelling closes the program — you can't keep operating
-        # while logged out. (Offline/unconfigured builds have no real login, so
-        # the gate auto-passes and the app simply stays open.)
+        # while logged out. The gate is fail-closed: an active configured cloud
+        # session is required before the normal window can be restored.
         try:
             from costflow.views.cloud_login_dialog import run_login_gate
 
@@ -2365,7 +2371,10 @@ class MainWindow(
             self._v2_center_stack = QStackedWidget(self)
             self._v2_center_stack.addWidget(self._v2_dyn_grid)
             try:
-                self._v2_budget_workbook = ProjectBudgetWorkbookWidget(window=self)
+                self._v2_budget_workbook = ProjectBudgetWorkbookWidget(
+                    window=self,
+                    autoload=False,
+                )
                 self._v2_center_stack.addWidget(self._v2_budget_workbook)
             except Exception as e:
                 print(f"budget workbook init warning: {e}")
@@ -2376,7 +2385,7 @@ class MainWindow(
                 self._v2_payment_widget = PaymentViewWidget(self)
                 # 时间粒度切换 → 按新粒度重新聚合付款时间轴。
                 self._v2_payment_widget.granularity_changed.connect(
-                    lambda _g: self._v2_load_payment_view()
+                    self._v2_on_payment_granularity_changed
                 )
                 self._v2_center_stack.addWidget(self._v2_payment_widget)
             except Exception as e:
@@ -4654,6 +4663,18 @@ class MainWindow(
         from costflow.services.scoped_views import Scope
         from costflow.views.scoped_workbench_dialog import ScopedWorkbenchDialog
 
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            message = (
+                "Scoped workbench requires a normalized cloud scope snapshot; "
+                "local business-data fallback is disabled."
+            )
+            self.lbl_table_hint.setText(message)
+            self.lbl_table_hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            QMessageBox.warning(self, "Cloud scope unavailable", message)
+            return None
         if self._costflow_db is None:
             QMessageBox.warning(self, "独立作用域窗口", "数据库未初始化。")
             return None
@@ -7143,9 +7164,8 @@ def main():
     # 进程启动→窗口就绪之间的所有空白(尤其升级后首次启动新文件未缓存的那几秒)。
     _close_splash()
     # Phase 1 登录: open the DB and run the login gate BEFORE showing the window.
-    # No-op offline / when the server is unconfigured / under pytest — see
-    # run_login_gate; a remembered user is auto-admitted, otherwise the modal
-    # gate is shown and 取消/退出 ends the program without showing the window.
+    # The startup gate owns DB setup and admits the window only after an active
+    # server-confirmed cloud session. Any exception remains fail-closed.
     if not _run_startup_login_gate(window):
         return
     window.show()

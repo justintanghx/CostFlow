@@ -184,13 +184,11 @@ class BusinessApiClient:
         *,
         source_keys: tuple[str, ...] = (),
         limit: int = 500,
-        offset: int = 0,
         cursor: str = "",
     ) -> dict[str, Any]:
         params: list[tuple[str, str]] = []
         params.extend(("source_keys", value) for value in source_keys if value)
         params.append(("limit", str(max(1, min(int(limit or 500), 1000)))))
-        params.append(("offset", str(max(0, int(offset or 0)))))
         if cursor:
             params.append(("cursor", str(cursor)))
         return self._request("GET", "/read-models/source-transactions", params=params)

@@ -49,6 +49,9 @@ class GridMixin:
         同步、不失真。纯聚合, **绝不触发 Excel 重新拆分**(不动 split 缓存)。"""
         # 清掉所有派生缓存(刷新输入 budgets、按码合同、成本汇总)+ 提升代次, 确保
         # 「改了识别/台账/主数据/预算…」后下次刷新全部现算、不出旧数据(owner 关切)。
+        if self._v2_cloud_authority_active():
+            self._v2_request_authoritative_view()
+            return
         if hasattr(self, "_v2_mark_db_dirty"):
             self._v2_mark_db_dirty(refresh_inputs=True, contracts=True)
         else:
@@ -80,6 +83,12 @@ class GridMixin:
             self._v2_force_resplit()
             return
         if clicked is not quick_btn:
+            return
+        if self._v2_cloud_authority_active():
+            self._v2_start_authoritative_job_type(
+                "recalculate_project_rollups",
+                payload={"requested_view": str(self._v2_view_mode.value)},
+            )
             return
         # 快速重算
         if hasattr(self, "_v2_mark_db_dirty"):
@@ -348,6 +357,16 @@ class GridMixin:
         又变了。背景(owner 2026-06-23): 软件更新可能改了算法/代码, 若只更新不重算, 显示的还是旧逻辑
         算出的数(错的)→ 更新后必须强制按新代码完整重算一遍。"""
         from PyQt6.QtWidgets import QMessageBox
+
+        if self._v2_cloud_authority_active():
+            self._v2_start_authoritative_job_type(
+                "rebuild_split_rows",
+                payload={
+                    "automatic": bool(auto),
+                    "requested_view": str(self._v2_view_mode.value),
+                },
+            )
+            return
 
         db = self._costflow_db
         cache = getattr(self, "_costflow_split_cache", None)
@@ -1338,6 +1357,24 @@ class GridMixin:
     def _v2_on_metrics_edited(self, kind, ident, col_key, new_value):
         """指标分析可编辑列回写(大改造III C2h): 合同备注↔合同台账双向同步; 基准指标改选→持久化重算。"""
         ident = ident or {}
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            row_id = str(ident.get("_cloud_row_id") or "")
+            from costflow.views.grid_columns import ViewMode
+
+            descriptor = (
+                getattr(self, "_v2_cloud_metrics_mutations", {}) or {}
+            ).get((str(kind), row_id, str(col_key)))
+            if not isinstance(descriptor, dict):
+                self._v2_publish_cloud_empty_state(
+                    ViewMode.METRICS,
+                    "Cloud metrics mutation descriptor is missing; local fallback disabled.",
+                )
+                return
+            self._v2_submit_cloud_field_descriptor(descriptor, new_value)
+            return
         try:
             if col_key == "mc_remark" and kind == "contract":
                 cid = str(ident.get("contract_id") or "")
@@ -1380,7 +1417,10 @@ class GridMixin:
             return ""
 
     def _v2_load_cost_report_view(self):
-        """成本报告: 列全部历次拍照(最新在前)喂左侧列表。大改造III D-M1c。"""
+        """Load cloud authority or, outside cloud runtime, legacy local snapshots."""
+        if self._v2_cloud_authority_active():
+            self._v2_request_authoritative_view()
+            return
         rw = getattr(self, "_v2_cost_report_widget", None)
         db = getattr(self, "_costflow_db", None)
         if rw is None or db is None:
@@ -1410,10 +1450,74 @@ class GridMixin:
         ]
         rw.load_snapshots(snaps)
 
+    def _v2_cloud_cost_report_action_blocked(self, action: str) -> bool:
+        """Fail closed instead of reaching legacy report DAOs in cloud mode."""
+        if not (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            return False
+        actions = self.__dict__.get("_v2_cloud_cost_report_actions") or {}
+        payloads = self.__dict__.get("_v2_cloud_cost_report_payloads") or {}
+        lifecycle = self.__dict__.get("_v2_cloud_cost_report_lifecycle") or {}
+        available = {
+            "capture": isinstance(actions.get("capture"), dict),
+            "open": bool(payloads),
+            "generate": bool(payloads),
+            "history": isinstance(actions.get("history"), dict),
+            "export": actions.get("export_authority") == "cloud_snapshot_payload",
+            "delete": bool(lifecycle),
+        }.get(str(action), False)
+        if available:
+            return False
+        message = (
+            f"Cloud cost report action {action!r} has no validated server descriptor; "
+            "local fallback is disabled."
+        )
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(message)
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        QMessageBox.warning(self, "Cloud action unavailable", message)
+        return True
+
     def _v2_on_cost_report_capture(self):
         """点「拍照」: 浮层选项目(搜索/单多选/按类型/经办人筛选) → 每个选中项目各拍一张完整定格
         成本快照 → 存库 → 刷新列表。大改造III 反馈5(替原 QInputDialog) + 决策②(多选各拍一张)。"""
+        if self._v2_cloud_cost_report_action_blocked("capture"):
+            return
         from PyQt6.QtWidgets import QDialog, QMessageBox
+
+        if self._v2_cloud_authority_active():
+            project_id = str(self.__dict__.get("_v2_cloud_project_id") or "")
+            if project_id == "__org__":
+                authorized = sorted(
+                    self.__dict__.get("_v2_cloud_authorized_project_ids") or ()
+                )
+                if not authorized:
+                    QMessageBox.warning(
+                        self,
+                        "Cloud snapshot",
+                        "No authorized project is available for snapshot capture.",
+                    )
+                    return
+                project_id, ok = QInputDialog.getItem(
+                    self,
+                    "Cloud snapshot",
+                    "Project ID:",
+                    authorized,
+                    0,
+                    False,
+                )
+                if not ok:
+                    return
+            if not project_id or project_id == "__org__":
+                return
+            self._v2_start_authoritative_job_type(
+                "capture_cost_report_snapshot",
+                payload={"project_id": project_id},
+            )
+            return
 
         from costflow.views.project_picker_dialog import ProjectPickerDialog
 
@@ -1646,9 +1750,183 @@ class GridMixin:
             print(f"_v2_patch_snapshot_budget_for_version warning: {e}")
             return snapshot
 
+    def _v2_cloud_cost_report_records(self) -> list[dict]:
+        """Return copies of the current verified cloud snapshot payloads."""
+        payloads = self.__dict__.get("_v2_cloud_cost_report_payloads") or {}
+        return [dict(value) for value in payloads.values() if isinstance(value, dict)]
+
+    def _v2_render_cloud_cost_reports(self, snapshot_ids) -> bool:
+        """Render reports from verified cloud payloads without reading a local DAO."""
+        import json
+
+        from costflow.services.cost_report_data import _fmt_ts
+        from costflow.services.cost_report_html import (
+            render_dynamic_report_html,
+            render_post_eval_html,
+        )
+
+        rw = getattr(self, "_v2_cost_report_widget", None)
+        records = self._v2_cloud_cost_report_records()
+        by_id = {str(row.get("id") or ""): row for row in records}
+        chosen = [by_id[str(value)] for value in snapshot_ids if str(value) in by_id]
+        if rw is None or not chosen:
+            return False
+
+        def _timestamp(row):
+            value = row.get("created_at")
+            try:
+                return (1, float(value or 0))
+            except (TypeError, ValueError):
+                return (0, str(value or ""))
+
+        def _snapshot(row):
+            value = row.get("snapshot_json")
+            if isinstance(value, dict):
+                return dict(value)
+            if isinstance(value, str) and value.strip():
+                try:
+                    parsed = json.loads(value)
+                except json.JSONDecodeError:
+                    return {}
+                return dict(parsed) if isinstance(parsed, dict) else {}
+            return {}
+
+        projects = []
+        names = []
+        for row in chosen:
+            project_id = str(row.get("project_id") or "")
+            project_rows = [
+                candidate
+                for candidate in records
+                if str(candidate.get("project_id") or "") == project_id
+            ]
+            project_rows.sort(key=_timestamp, reverse=True)
+            current_ts = _timestamp(row)
+            previous = next(
+                (
+                    candidate
+                    for candidate in project_rows
+                    if str(candidate.get("id") or "") != str(row.get("id") or "")
+                    and _timestamp(candidate) < current_ts
+                ),
+                None,
+            )
+            name = str(row.get("project_name") or project_id)
+            names.append(name)
+            projects.append(
+                {
+                    "snapshot": _snapshot(row),
+                    "previous": _snapshot(previous) if previous is not None else None,
+                    "history": [
+                        {
+                            "captured_at": candidate.get("created_at"),
+                            "total_dynamic": candidate.get("total_dynamic"),
+                            "total_budget": candidate.get("total_budget"),
+                        }
+                        for candidate in project_rows
+                    ],
+                    "desc_by_l1": {},
+                    "snapshot_meta": {
+                        "current_snapshot_id": str(row.get("id") or ""),
+                        "current_created_at": str(row.get("created_at") or ""),
+                        "budget_version_id": str(row.get("budget_version_id") or ""),
+                    },
+                }
+            )
+        base = {
+            "generated_by": str(self.__dict__.get("_v2_cloud_account_id") or ""),
+            "generated_at": _fmt_ts(str(time.time())),
+            "projects": projects,
+        }
+        dynamic = dict(base, title=self._v2_report_title(names, "dynamic"))
+        post = dict(base, title=self._v2_report_title(names, "post_eval"))
+        meta = {
+            "report_id": ",".join(str(row.get("id") or "") for row in chosen),
+            "snapshot_version": str(
+                getattr(self.__dict__.get("_v2_cloud_snapshot"), "revision", "") or ""
+            ),
+        }
+        language = current_language()
+        rw.set_report_html(
+            dynamic_html=render_dynamic_report_html(dynamic, language=language),
+            post_html=render_post_eval_html(post, language=language),
+            dynamic_meta=meta,
+            post_meta=meta,
+        )
+        return True
+
+    def _v2_show_cloud_cost_report_history(self) -> None:
+        """Present the already verified cloud history; never merge local versions."""
+        from PyQt6.QtWidgets import QDialogButtonBox, QLabel, QVBoxLayout
+
+        rows = sorted(
+            self._v2_cloud_cost_report_records(),
+            key=lambda row: str(row.get("created_at") or ""),
+            reverse=True,
+        )
+        if not rows:
+            QMessageBox.information(self, "Cloud report history", "No cloud snapshots.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Cloud report history")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Select an authoritative cloud snapshot:", dialog))
+        listing = QListWidget(dialog)
+        for row in rows:
+            item = QListWidgetItem(
+                f"{row.get('project_name') or row.get('project_id') or ''}  "
+                f"{row.get('label') or row.get('created_at') or ''}"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, str(row.get("id") or ""))
+            listing.addItem(item)
+        listing.setCurrentRow(0)
+        layout.addWidget(listing)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Open | QDialogButtonBox.StandardButton.Cancel,
+            parent=dialog,
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        listing.itemDoubleClicked.connect(lambda _item: dialog.accept())
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted and listing.currentItem() is not None:
+            self._v2_render_cloud_cost_reports(
+                [listing.currentItem().data(Qt.ItemDataRole.UserRole)]
+            )
+
     def _v2_on_cost_report_delete_snapshot(self, snapshot_id):
         """右键删除某历次拍照(req#19): 确认 → 软删(不可变只软删, 决策3) → 刷新列表。"""
+        if self._v2_cloud_cost_report_action_blocked("delete"):
+            return
         from PyQt6.QtWidgets import QMessageBox
+
+        if self._v2_cloud_authority_active():
+            snapshot_id = str(snapshot_id or "")
+            descriptor = (
+                self.__dict__.get("_v2_cloud_cost_report_lifecycle") or {}
+            ).get(snapshot_id)
+            payload = (
+                self.__dict__.get("_v2_cloud_cost_report_payloads") or {}
+            ).get(snapshot_id)
+            if not isinstance(descriptor, dict) or not isinstance(payload, dict):
+                QMessageBox.warning(
+                    self,
+                    "Cloud report",
+                    "The authoritative snapshot lifecycle is unavailable; "
+                    "local fallback is disabled.",
+                )
+                return
+            label = str(payload.get("label") or payload.get("created_at") or snapshot_id)
+            answer = QMessageBox.question(
+                self,
+                t("dlg.report_delete_snapshot.title"),
+                t("dlg.report_delete_snapshot.confirm").format(label=label),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self._v2_submit_cloud_descriptor_action(descriptor, "delete", {})
+            return
 
         rw = getattr(self, "_v2_cost_report_widget", None)
         db = getattr(self, "_costflow_db", None)
@@ -1681,6 +1959,16 @@ class GridMixin:
 
     def _v2_on_cost_report_snapshot_selected(self, snapshot_id):
         """选中某历史快照 → 渲染该项目完整动态成本报告(D-M2d: 五节+嵌图+上期对比+历次趋势)。"""
+        if self._v2_cloud_cost_report_action_blocked("open"):
+            return
+        if self._v2_cloud_authority_active():
+            if not self._v2_render_cloud_cost_reports([snapshot_id]):
+                QMessageBox.warning(
+                    self,
+                    "Cloud report",
+                    "The selected authoritative snapshot is unavailable; local fallback is disabled.",
+                )
+            return
         import json
 
         rw = getattr(self, "_v2_cost_report_widget", None)
@@ -1758,6 +2046,28 @@ class GridMixin:
 
     def _v2_on_cost_report_generate(self):
         """点「生成报告」: 弹多项目勾选窗(决策29) → 各取最新快照合并一份 → 渲染。大改造III D-M2e。"""
+        if self._v2_cloud_cost_report_action_blocked("generate"):
+            return
+        from PyQt6.QtWidgets import QMessageBox
+
+        if self._v2_cloud_authority_active():
+            latest: dict[str, dict] = {}
+            for row in self._v2_cloud_cost_report_records():
+                project_id = str(row.get("project_id") or "")
+                current = latest.get(project_id)
+                if current is None or str(row.get("created_at") or "") > str(
+                    current.get("created_at") or ""
+                ):
+                    latest[project_id] = row
+            if not self._v2_render_cloud_cost_reports(
+                [row.get("id") for row in latest.values()]
+            ):
+                QMessageBox.information(
+                    self,
+                    "Cloud report",
+                    "No verified cloud snapshot is available.",
+                )
+            return
         from PyQt6.QtCore import Qt
         from PyQt6.QtWidgets import (
             QDialog,
@@ -2063,6 +2373,8 @@ class GridMixin:
 
     def _v2_on_cost_report_export(self, fmt):
         """导出当前报告: fmt="pdf"→QTextDocument PDF; "word"→HTML兼容Word(.doc)。大改造III D-M3。"""
+        if self._v2_cloud_cost_report_action_blocked("export"):
+            return
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
         from costflow.services.business_api_read_models import business_api_read_models_enabled
@@ -2070,7 +2382,8 @@ class GridMixin:
 
         rw = getattr(self, "_v2_cost_report_widget", None)
         db = getattr(self, "_costflow_db", None)
-        if rw is None or db is None:
+        cloud_mode = self._v2_cloud_authority_active()
+        if rw is None or (not cloud_mode and db is None):
             return
         html = rw.current_report_html()
         if not html:
@@ -2080,7 +2393,7 @@ class GridMixin:
                 t("dlg.report_export.no_report"),
             )
             return
-        if business_api_read_models_enabled(db):
+        if not cloud_mode and business_api_read_models_enabled(db):
             report_meta = dict(rw.current_report_snapshot_meta() or {})
             if (
                 not str(report_meta.get("report_id") or "").strip()
@@ -2135,6 +2448,11 @@ class GridMixin:
 
     def _v2_on_cost_report_history(self):
         """点「历次报告」: 列已缓存/上传云端的报告版本(标题/类型/时间/编制人), 双击回看。反馈6。"""
+        if self._v2_cloud_cost_report_action_blocked("history"):
+            return
+        if self._v2_cloud_authority_active():
+            self._v2_show_cloud_cost_report_history()
+            return
         import json
         from datetime import datetime
 
@@ -2553,6 +2871,15 @@ class GridMixin:
     def _v2_refresh_grid(self, records=None):
         """Rebuild GridRow payloads via presenter and push to the new Grid."""
         if self._v2_dyn_grid is None:
+            return
+        # 2.2.2 cloud authority boundary: once the session-ready runtime is
+        # attached, all fourteen view entries load a validated server snapshot.
+        # The legacy presenter/DAO branches below are unreachable in that mode.
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            self._v2_request_authoritative_view(self._v2_view_mode)
             return
         # Phase6: 指标卡条默认隐藏, 仅成本汇总在下方生成路径里重新显示。
         _strip = getattr(self, "_v2_metric_strip", None)
@@ -3783,6 +4110,12 @@ class GridMixin:
                 mode = cycle[(idx + 1) % len(cycle)]
             if mode == self._v2_view_mode:
                 if (
+                    hasattr(self, "_v2_cloud_authority_active")
+                    and self._v2_cloud_authority_active()
+                ):
+                    self._v2_request_authoritative_view(mode)
+                    return
+                if (
                     hasattr(self, "_v2_prepare_business_api_analysis_projection")
                     and self._v2_prepare_business_api_analysis_projection(mode)
                 ):
@@ -3809,7 +4142,13 @@ class GridMixin:
             # #16b: 切到栈页视图(指标/付款/预算/报告)时立即同步禁用冻结按钮(refresh 对这些视图提前
             # return, 不会走到冻结状态更新)→ 防在指标分析点冻结操作隐藏主 grid 致错乱。
             self._v2_update_freeze_status(self._v2_dyn_grid.frozen_count())
-            if hasattr(self, "_v2_prepare_business_api_analysis_projection"):
+            if (
+                not (
+                    hasattr(self, "_v2_cloud_authority_active")
+                    and self._v2_cloud_authority_active()
+                )
+                and hasattr(self, "_v2_prepare_business_api_analysis_projection")
+            ):
                 self._v2_prepare_business_api_analysis_projection(mode)
             self._v2_refresh_grid()
             # Keep TopToolbar toggle in sync (avoid recursion via blockSignals).
@@ -4336,7 +4675,20 @@ class GridMixin:
     _DISPLAY_PREFS_VIEW_KEY = "__display_prefs__"
 
     def _v2_display_pref_set(self, key: str, value) -> None:
-        """存一条视图显示偏好: 本地缓存(即时/离线兜底) + 云端镜像(跨机同步)。"""
+        """Persist a display preference without a local business-data fallback."""
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            mode = getattr(self, "_v2_view_mode", None)
+            view_key = str(getattr(mode, "value", mode) or "")
+            preferences = self._v2_cloud_preferences(mode)
+            preferences[str(key)] = value
+            self._v2_submit_cloud_preferences(
+                view_key=view_key,
+                preferences=preferences,
+            )
+            return
         cache = getattr(self, "_costflow_cache", None)
         if cache is not None:
             try:
@@ -4357,7 +4709,15 @@ class GridMixin:
             print(f"_v2_display_pref_set cloud warning: {e}")
 
     def _v2_display_pref_get(self, key: str, default=None):
-        """读一条视图显示偏好: 优先云端镜像(别机改过先 pull 进本地镜像表), 取不到再回退本地缓存。"""
+        """Read a display preference from verified cloud state when configured."""
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            preferences = self._v2_cloud_preferences(
+                getattr(self, "_v2_view_mode", None)
+            )
+            return preferences.get(str(key), default)
         db = getattr(self, "_costflow_db", None)
         if db is not None:
             try:
@@ -4576,6 +4936,18 @@ class GridMixin:
 
     def _v2_hidden_keys_for_mode(self, mode) -> set:
         key = getattr(mode, "value", str(mode))
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            hidden = self._v2_default_hidden_keys_for_mode(mode)
+            preferences = self._v2_cloud_preferences(mode)
+            cloud_hidden = preferences.get("hidden_columns", ())
+            if isinstance(cloud_hidden, list) and all(
+                isinstance(column_key, str) for column_key in cloud_hidden
+            ):
+                hidden.update(cloud_hidden)
+            return hidden
         store = getattr(self, "_v2_hidden_keys_by_mode", {}) or {}
         if key in store:
             hidden = set(store.get(key) or [])
@@ -4634,6 +5006,19 @@ class GridMixin:
 
     def _v2_persist_hidden_keys(self):
         """Persist v2 hidden-column set to the costflow cache JSON."""
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            mode = getattr(self, "_v2_view_mode", None)
+            view_key = str(getattr(mode, "value", mode) or "")
+            preferences = self._v2_cloud_preferences(mode)
+            preferences["hidden_columns"] = sorted(self._v2_hidden_keys or set())
+            self._v2_submit_cloud_preferences(
+                view_key=view_key,
+                preferences=preferences,
+            )
+            return
         try:
             if self._costflow_cache is not None:
                 self._v2_remember_hidden_keys_for_mode()

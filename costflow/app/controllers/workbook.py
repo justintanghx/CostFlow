@@ -302,6 +302,16 @@ class WorkbookMixin:
 
     def load_default_excel(self, startup=False, allow_during_refresh=False):
         self.ensure_costflow()
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            # Once the session-ready CloudRuntime is attached, this legacy
+            # workbook entry becomes only a request for the current verified
+            # cloud view. It must never expose read-cache rows before the
+            # runtime's online manifest/revision/hash validation completes.
+            self._v2_request_authoritative_view()
+            return
         source_started = self._load_business_api_default_source_snapshot()
         self._load_business_api_flow_projection_snapshot()
         if source_started:
@@ -322,6 +332,30 @@ class WorkbookMixin:
         self.lbl_excel_status.setStyleSheet("color: #d93025; font-weight: bold;")
         self.lbl_excel_status.setToolTip(
             "No validated Business API source snapshot is available. Local source data is not used."
+        )
+
+    def _set_business_api_source_validation_pending(self) -> None:
+        """Clear business rows until the encrypted cache is validated online."""
+        self._business_api_source_runtime_state = "validation_pending"
+        self._business_api_source_read_only = True
+        self._costflow_records = []
+        self.all_records = []
+        self._costflow_split_engine = None
+        self._costflow_split_cache = None
+        grid = getattr(self, "_v2_dyn_grid", None)
+        mode = getattr(self, "_v2_view_mode", None)
+        if grid is not None and mode is not None:
+            grid.apply_authoritative_rows(
+                rows=[],
+                mode=mode,
+                hidden_keys=set(getattr(self, "_v2_hidden_keys", set()) or ()),
+            )
+        self.lbl_excel_status.setText(
+            "Validating encrypted cloud cache; business data is hidden (read-only)"
+        )
+        self.lbl_excel_status.setStyleSheet("color: #b06000; font-weight: bold;")
+        self.lbl_excel_status.setToolTip(
+            "Unvalidated or stale revisions never drive the UI. Waiting for a complete cloud snapshot."
         )
 
     def _load_business_api_flow_projection_snapshot(self) -> bool:
@@ -348,14 +382,16 @@ class WorkbookMixin:
             cloud = getattr(self, "_costflow_cloud", None)
             cache_key = flow_projection_cache_key_for_desktop(cloud)
             entry = read_model_cache_for_desktop(db).get(cache_key)
-            if entry is not None:
-                source = "api_cache" if entry.fresh else "api_cache_stale"
+            if entry is not None and entry.fresh:
                 self._apply_business_api_flow_projection_result(
-                    flow_projection_result_from_entry(entry, source=source)
+                    flow_projection_result_from_entry(entry, source="api_cache")
                 )
             else:
                 self._business_api_flow_projection_state = "loading"
+                self._business_api_flow_projection_result = None
                 self._business_api_flow_projection_read_only = True
+                if hasattr(self, "_v2_refresh_grid"):
+                    self._v2_refresh_grid()
             self._start_business_api_flow_projection_refresh()
             return True
         except Exception as exc:
@@ -480,8 +516,9 @@ class WorkbookMixin:
             cache_key = source_transactions_cache_key_for_desktop(cloud)
             entry = read_model_cache_for_desktop(db).get(cache_key)
             self._start_business_api_source_refresh(cache_key)
-            if entry is None:
-                return False
+            if entry is None or not entry.fresh:
+                self._set_business_api_source_validation_pending()
+                return True
             result = source_transactions_result_from_envelope(entry.envelope, source="api_cache")
             if result is None:
                 return False
@@ -497,11 +534,10 @@ class WorkbookMixin:
         if db is None:
             return
         from costflow.services.business_api_read_models import (
-            build_business_api_client_from_cloud,
-            read_model_cache_for_desktop,
+            load_source_transactions_for_desktop,
         )
         from costflow.workers.business_api_read_worker import (
-            BusinessApiReadWorker,
+            FlowProjectionReadWorker,
             ReadGenerationGuard,
         )
 
@@ -510,16 +546,19 @@ class WorkbookMixin:
             guard = ReadGenerationGuard()
             self._business_api_source_read_guard = guard
         generation = guard.begin()
-        client = build_business_api_client_from_cloud(db, getattr(self, "_costflow_cloud", None))
-        worker = BusinessApiReadWorker(
-            cache=read_model_cache_for_desktop(db),
-            key=cache_key,
+        cloud = getattr(self, "_costflow_cloud", None)
+        scope = dict(getattr(cache_key, "scope", None) or {})
+        source_keys = tuple(scope.get("source_keys") or ())
+        page_size = int(scope.get("page_size") or 500)
+        self._business_api_source_refresh_key = cache_key
+        worker = FlowProjectionReadWorker(
             generation=generation,
             guard=guard,
-            fetch=lambda etag: client.read_model_conditional(
-                "/read-models/source-transactions",
-                params=[("limit", "500"), ("offset", "0")],
-                etag=etag,
+            load=lambda: load_source_transactions_for_desktop(
+                db,
+                cloud,
+                source_keys=source_keys,
+                page_size=page_size,
             ),
             parent=self,
         )
@@ -528,19 +567,27 @@ class WorkbookMixin:
         self._business_api_source_read_worker = worker
         worker.start()
 
-    def _on_business_api_source_read_loaded(self, generation: int, entry) -> None:
+    def _on_business_api_source_read_loaded(self, generation: int, result) -> None:
         guard = getattr(self, "_business_api_source_read_guard", None)
         if guard is None or not guard.is_current(generation):
             return
         try:
-            from costflow.services.business_api_read_models import (
-                source_transactions_result_from_envelope,
-            )
+            from costflow.services.business_api_read_models import API_UNAVAILABLE_SOURCE
 
-            result = source_transactions_result_from_envelope(entry.envelope, source="api_live")
-            if result is None:
-                raise ValueError("Business API returned an invalid source snapshot")
-            self._apply_business_api_source_result(result, cache_state="current")
+            if result.source == API_UNAVAILABLE_SOURCE:
+                raise ValueError(result.diagnostic or "Business API returned no verified snapshot")
+            cache_state = "current"
+            if result.source == "api_cache":
+                key = getattr(self, "_business_api_source_refresh_key", None)
+                if key is not None:
+                    from costflow.services.business_api_read_models import (
+                        read_model_cache_for_desktop,
+                    )
+
+                    entry = read_model_cache_for_desktop(self._costflow_db).get(key)
+                    if entry is not None:
+                        cache_state = entry.state
+            self._apply_business_api_source_result(result, cache_state=cache_state)
             if hasattr(self, "_v2_refresh_grid"):
                 self._v2_refresh_grid()
         except Exception as exc:
@@ -561,6 +608,9 @@ class WorkbookMixin:
         from costflow.cost_code import CostCodeIndex
         from costflow.project_map import ProjectIndex, VendorIndex
 
+        if result.source == "api_cache" and cache_state != "current":
+            self._set_business_api_source_validation_pending()
+            return
         cost_codes = getattr(self, "_costflow_cost_codes", None) or CostCodeIndex([])
         self._on_v2_loaded(
             "business-api://source-transactions",

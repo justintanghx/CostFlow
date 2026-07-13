@@ -3,6 +3,28 @@ from __future__ import annotations
 import pytest
 
 
+def test_retained_file_import_contract_is_exactly_eleven_cloud_lifecycles() -> None:
+    """The retained 3 source + 8 business entries must stay one cloud-only set."""
+    from costflow.services import business_api_source_imports as module
+
+    assert module.SOURCE_FILE_IMPORT_TYPES == {
+        "speed_lark": "source_speed_lark",
+        "payment_lark": "source_payment_lark",
+        "ramp": "source_ramp",
+    }
+    assert module.BUSINESS_FILE_IMPORT_TYPES == {
+        "contract_ledger",
+        "cost_code_dict",
+        "off_process_cost",
+        "project_area",
+        "project_budget",
+        "project_master",
+        "vendor_master",
+        "worker_roster",
+    }
+    assert len(set(module.SOURCE_FILE_IMPORT_TYPES.values()) | module.BUSINESS_FILE_IMPORT_TYPES) == 11
+
+
 class _Client:
     def __init__(self, response: dict) -> None:
         self.response = response
@@ -174,7 +196,11 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
         lambda _db, _cloud: _RawClient(),
     )
     cloud = type("Cloud", (), {"session_id": lambda self: "session-business"})()
-    adapter = module.BusinessApiFileImportAdapter(object(), cloud)
+    adapter = module.BusinessApiFileImportAdapter(
+        object(),
+        cloud,
+        org_id="org-cloud",
+    )
     monkeypatch.setattr(adapter, "_invalidate_caches", lambda: events.append("invalidate"))
 
     lifecycle = adapter.begin_import(
@@ -187,7 +213,7 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     assert events == ["preview", "confirm", "invalidate"]
     request = requests[-1]
     assert request.import_type == "worker_roster"
-    assert request.org_id == "local"
+    assert request.org_id == "org-cloud"
     assert request.actor_session_id == "session-business"
     assert request.base_revision == 0
 

@@ -265,7 +265,11 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(
     )
 
     cloud = type("Cloud", (), {"session_id": lambda self: "session-1"})()
-    adapter = BusinessApiFlowSourceImportAdapter(object(), cloud)
+    adapter = BusinessApiFlowSourceImportAdapter(
+        object(),
+        cloud,
+        org_id="org-cloud",
+    )
     lifecycle = adapter.begin_import(
         source_key="speed_lark",
         file_path=str(path),
@@ -283,7 +287,7 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(
     ]
     request = requests[0]
     assert request.import_type == "source_speed_lark"
-    assert request.org_id == "local"
+    assert request.org_id == "org-cloud"
     assert request.actor_session_id == "session-1"
     assert request.idempotency_key.startswith("source_speed_lark-")
 

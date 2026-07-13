@@ -2505,6 +2505,70 @@ class Grid(QTableView):
         except Exception:
             pass
 
+    def apply_authoritative_rows(
+        self,
+        *,
+        rows: Sequence[GridRow],
+        mode: ViewMode,
+        hidden_keys: set[str] | None = None,
+    ) -> None:
+        """Atomically publish a cloud snapshot without legacy layout storms.
+
+        Authoritative snapshots never carry the legacy pinned footer, matrix,
+        frozen-overlay, or locally-computed outline state.  Avoid rebuilding
+        those hidden views on every server confirmation; a single model reset
+        plus one header/schema update is enough for an ownerless cloud table.
+        """
+        target_columns = visible_columns(mode, set(hidden_keys or ()))
+        target_keys = [column.key for column in target_columns]
+        current_keys = [column.key for column in self._model._cols]
+        same_schema = (
+            not self._model.matrix_mode()
+            and self._model._mode == mode
+            and current_keys == target_keys
+        )
+        self.setUpdatesEnabled(False)
+        try:
+            self._frozen_count = 0
+            self._frozen_view.hide()
+            if same_schema:
+                self._model.set_rows(rows)
+            else:
+                _GROUP_OVERRIDES.clear()
+                self._model.set_state(
+                    rows=rows,
+                    mode=mode,
+                    hidden_keys=set(hidden_keys or ()),
+                )
+                self._header.set_columns(self._model.columns())
+                self._frozen_header.set_columns(self._model.columns())
+                zoom = getattr(self, "_zoom", 1.0)
+                for index, column in enumerate(self._model._cols):
+                    if self.isColumnHidden(index):
+                        self.setColumnHidden(index, False)
+                    width = (
+                        column.width
+                        if zoom == 1.0
+                        else max(1, round(column.width * zoom))
+                    )
+                    if self.columnWidth(index) != width:
+                        self.setColumnWidth(index, width)
+            if self._footer_active:
+                self.set_footer_row(None)
+            self.clearSpans()
+            if any(
+                row.merge_group or row.shared_columns or row.span_overrides
+                for row in rows
+            ):
+                self._apply_spans()
+            if any(int(getattr(row, "cost_code_level", 0) or 0) for row in rows):
+                self._apply_outline_visibility()
+            else:
+                self._outline_was_active = False
+        finally:
+            self.setUpdatesEnabled(True)
+        self.viewport().update()
+
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))
         self._frozen_header.set_marked_keys(set(keys or ()))

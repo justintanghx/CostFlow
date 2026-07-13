@@ -2230,6 +2230,33 @@ class AnalysisMixin:
 
     def _v2_business_api_add_project(self) -> bool:
         """Use the typed API for the project-add QAction in cloud-authoritative mode."""
+        if self._v2_cloud_authority_active():
+            project_id, accepted = QInputDialog.getText(self, "Add project", "Project ID:")
+            if not accepted:
+                return True
+            project_id = str(project_id or "").strip()
+            if not project_id:
+                QMessageBox.warning(self, "Add project", "Project ID is required.")
+                return True
+            project_name, accepted = QInputDialog.getText(
+                self, "Add project", "Project name:"
+            )
+            if not accepted:
+                return True
+            self._v2_submit_authoritative_action(
+                operation="upsert",
+                entity_type="project_master",
+                entity_id=project_id,
+                create=True,
+                payload={
+                    "project_id": project_id,
+                    "project_number": project_id,
+                    "field_key": "project_info_project_name",
+                    "new_value": str(project_name or "").strip(),
+                    "source_window": "project_info",
+                },
+            )
+            return True
         try:
             from costflow.services.business_api_master_mutations import (
                 BusinessApiProjectRepositoryAdapter,
@@ -2261,6 +2288,24 @@ class AnalysisMixin:
 
     def _v2_business_api_delete_master_rows(self, kind: str, ids: list[str]) -> bool:
         """Commit master deletes to cloud authority before any local side effect."""
+        if self._v2_cloud_authority_active():
+            entity_type = "project_master" if kind == "project" else "vendor_master"
+            source_window = "project_info" if kind == "project" else "supplier"
+            key = "project_id" if kind == "project" else "vendor_id"
+            actions = []
+            for entity_id in ids:
+                row_id = self._v2_cloud_metadata_row_id(entity_id)
+                actions.append(
+                    {
+                        "operation": "delete",
+                        "entity_type": entity_type,
+                        "entity_id": entity_id,
+                        "metadata_row_id": row_id,
+                        "payload": {key: entity_id, "source_window": source_window},
+                    }
+                )
+            self._v2_submit_authoritative_action_batch(actions)
+            return True
         try:
             from costflow.services.business_api_master_mutations import (
                 BusinessApiProjectRepositoryAdapter,
@@ -2604,6 +2649,31 @@ class AnalysisMixin:
                 pid = str(keys[0] or "").strip()
         # 显式 uuid id: 每次新增都是独立新合同(空内容 stable-id 会撞号→第二次新增覆盖第一条)。
         new_cid = uuid.uuid4().hex
+        if self._v2_cloud_authority_active():
+            self._v2_submit_authoritative_action(
+                operation="upsert",
+                entity_type="contract_ledger",
+                entity_id=new_cid,
+                create=True,
+                payload={
+                    "id": new_cid,
+                    "project_id": pid,
+                    "contract_no": "",
+                    "contract_name": "",
+                    "vendor_id": "",
+                    "vendor_name": "",
+                    "contract_amount": None,
+                    "signed_date": "",
+                    "remark": "",
+                    "contract_kind": "",
+                    "contracting_method": "",
+                    "award_status": "",
+                    "preview_url": "",
+                    "download_url": "",
+                    "raw_json": {"project_ids": [pid]} if pid else {},
+                },
+            )
+            return
         ContractLedgerDAO(self._costflow_db).upsert_contract(
             "local",
             new_cid,
@@ -2653,7 +2723,11 @@ class AnalysisMixin:
         from costflow.services.business_api_source_imports import BusinessApiFileImportAdapter
 
         try:
-            adapter = BusinessApiFileImportAdapter(self._costflow_db, self._costflow_cloud)
+            adapter = BusinessApiFileImportAdapter(
+                self._costflow_db,
+                self._costflow_cloud,
+                org_id=str(self.__dict__.get("_v2_cloud_org_id") or ""),
+            )
         except Exception as exc:  # noqa: BLE001 - safe lifecycle diagnostics are user-visible
             QMessageBox.warning(self, title, format_source_import_failure(exc))
             return
@@ -2832,6 +2906,9 @@ class AnalysisMixin:
             loop.quit()
 
     def _v2_refresh_after_business_import(self, import_type: str) -> None:
+        if self._v2_cloud_authority_active():
+            self._v2_request_authoritative_view()
+            return
         if import_type in {"project_master", "vendor_master", "project_area"}:
             self._v2_after_master_data_changed()
         if import_type == "cost_code_dict" and hasattr(self, "_v2_reload_cost_code_index"):
@@ -2932,6 +3009,13 @@ class AnalysisMixin:
         from costflow.services.permissions import ACTION_IMPORT_BUDGET
 
         if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "project budget import"):
+            return
+        if self._v2_cloud_authority_active():
+            self._v2_upload_import_file_to_cloud(
+                import_type="project_budget",
+                title="Import project budget",
+                allow_multiple=True,
+            )
             return
         if self._costflow_db is None:
             return
@@ -3036,12 +3120,14 @@ class AnalysisMixin:
         cids: list[str] = []
         clabels: dict[str, str] = {}
         cprojs: dict[str, str] = {}
+        crow_ids: dict[str, str] = {}
         for i in sel:
             if 0 <= i < len(all_rows):
                 r = all_rows[i]
                 cid = str(r.raw_cells.get("contract_id") or "")
                 if cid:
                     cids.append(cid)
+                    crow_ids[cid] = str(r.row_id)
                     clabels[cid] = str(
                         r.cells.get("contract_name") or r.raw_cells.get("contract_name") or cid
                     )
@@ -3054,6 +3140,40 @@ class AnalysisMixin:
             QMessageBox.question(self, "删除选中行", f"确认删除 {len(cids)} 份合同(含其明细)？")
             != QMessageBox.StandardButton.Yes
         ):
+            return
+        if self._v2_cloud_authority_active():
+            actions = []
+            for cid in cids:
+                row_id = crow_ids[cid]
+                current = self._v2_cloud_row_payload(row_id)
+                actions.append(
+                    {
+                        "operation": "delete",
+                        "entity_type": "contract_ledger",
+                        "entity_id": cid,
+                        "metadata_row_id": row_id,
+                        "payload": {
+                            "id": cid,
+                            "project_id": str(current.get("project_id") or ""),
+                            "contract_no": str(current.get("contract_no") or ""),
+                            "contract_name": str(current.get("contract_name") or ""),
+                            "vendor_id": str(current.get("vendor_id") or ""),
+                            "vendor_name": str(current.get("vendor_name") or ""),
+                            "contract_amount": current.get("contract_amount"),
+                            "signed_date": str(current.get("signed_date") or ""),
+                            "remark": str(current.get("remark") or ""),
+                            "contract_kind": str(current.get("contract_kind") or ""),
+                            "contracting_method": str(
+                                current.get("contracting_method") or ""
+                            ),
+                            "award_status": str(current.get("award_status") or ""),
+                            "preview_url": str(current.get("preview_url") or ""),
+                            "download_url": str(current.get("download_url") or ""),
+                            "raw_json": current.get("raw_json"),
+                        },
+                    }
+                )
+            self._v2_submit_authoritative_action_batch(actions)
             return
         dao = ContractLedgerDAO(self._costflow_db)
         try:
@@ -3088,12 +3208,14 @@ class AnalysisMixin:
         sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
         wids: list[str] = []
         wlabels: dict[str, str] = {}
+        wrow_ids: dict[str, str] = {}
         for i in sel:
             if 0 <= i < len(all_rows):
                 r = all_rows[i]
                 wid = str(r.raw_cells.get("worker_id") or "")
                 if wid:
                     wids.append(wid)
+                    wrow_ids[wid] = str(r.row_id)
                     wlabels[wid] = str(r.cells.get("wk_name") or r.cells.get("worker_name") or wid)
         wids = [w for w in dict.fromkeys(wids) if w]
         if not wids:
@@ -3103,6 +3225,38 @@ class AnalysisMixin:
             QMessageBox.question(self, "删除选中行", f"确认删除 {len(wids)} 名工人？")
             != QMessageBox.StandardButton.Yes
         ):
+            return
+        if self._v2_cloud_authority_active():
+            actions = []
+            for wid in wids:
+                row_id = wrow_ids[wid]
+                current = self._v2_cloud_row_payload(row_id)
+                actions.append(
+                    {
+                        "operation": "delete",
+                        "entity_type": "worker_master",
+                        "entity_id": wid,
+                        "metadata_row_id": row_id,
+                        "payload": {
+                            "id": wid,
+                            "worker_name": str(
+                                current.get("worker_name")
+                                or current.get("wk_name")
+                                or ""
+                            ),
+                            "labor_trade": str(current.get("labor_trade") or ""),
+                            "day_rate": current.get("day_rate"),
+                            "hour_rate": current.get("hour_rate"),
+                            "scope_cost_code": str(
+                                current.get("scope_cost_code") or ""
+                            ),
+                            "recognized_name": str(
+                                current.get("recognized_name") or ""
+                            ),
+                        },
+                    }
+                )
+            self._v2_submit_authoritative_action_batch(actions)
             return
         dao = WorkerRosterDAO(self._costflow_db)
         try:
@@ -3130,12 +3284,14 @@ class AnalysisMixin:
         oids: list[str] = []
         olabels: dict[str, str] = {}
         oprojects: dict[str, str] = {}
+        orow_ids: dict[str, str] = {}
         for i in sel:
             if 0 <= i < len(all_rows):
                 r = all_rows[i]
                 oid = str(r.raw_cells.get("off_process_id") or "")
                 if oid:
                     oids.append(oid)
+                    orow_ids[oid] = str(r.row_id)
                     olabels[oid] = str(
                         r.cells.get("op_cost_item") or r.cells.get("op_payee") or oid
                     )
@@ -3148,6 +3304,24 @@ class AnalysisMixin:
             QMessageBox.question(self, "删除选中行", f"确认删除 {len(oids)} 条无流程成本？")
             != QMessageBox.StandardButton.Yes
         ):
+            return
+        if self._v2_cloud_authority_active():
+            self._v2_submit_authoritative_action_batch(
+                [
+                    {
+                        "operation": "delete",
+                        "entity_type": "off_process_cost",
+                        "entity_id": oid,
+                        "metadata_row_id": orow_ids[oid],
+                        "payload": {
+                            "row_id": oid,
+                            "project_id": oprojects.get(oid, ""),
+                            "source_window": "off_process_cost",
+                        },
+                    }
+                    for oid in oids
+                ]
+            )
             return
         from costflow.services.business_api_read_models import business_api_read_models_enabled
 
@@ -3189,6 +3363,8 @@ class AnalysisMixin:
         """硬化 A3: 导入前尽力把本地镜像刷到最新云端(只在已配置+已登录时; 失败/离线静默跳过)。
 
         这样导入前预览是拿「最新云端」做对比, 不会因本地落后而漏报「会覆盖别人的修改」。"""
+        if self._v2_cloud_authority_active():
+            return
         try:
             cloud = getattr(self, "_costflow_cloud", None)
             if cloud is None or not getattr(cloud, "is_configured", False):
@@ -4532,11 +4708,13 @@ class AnalysisMixin:
         all_rows = model.rows() if model is not None else []
         sel = sorted({ix.row() for ix in self._v2_dyn_grid.selectionModel().selectedIndexes()})
         codes: list[str] = []
+        code_row_ids: dict[str, str] = {}
         for i in sel:
             if 0 <= i < len(all_rows):
                 c = str(all_rows[i].raw_cells.get("code") or "")
                 if c:
                     codes.append(c)
+                    code_row_ids[c] = str(all_rows[i].row_id)
         codes = [c for c in dict.fromkeys(codes) if c]
         if not codes:
             QMessageBox.information(self, "删除选中行", "请先选中要删除的科目释义行。")
@@ -4545,6 +4723,20 @@ class AnalysisMixin:
             QMessageBox.question(self, "删除选中行", f"确认删除 {len(codes)} 条科目释义？")
             != QMessageBox.StandardButton.Yes
         ):
+            return
+        if self._v2_cloud_authority_active():
+            self._v2_submit_authoritative_action_batch(
+                [
+                    {
+                        "operation": "delete",
+                        "entity_type": "cost_code_dict",
+                        "entity_id": code,
+                        "metadata_row_id": code_row_ids[code],
+                        "payload": {"code": code},
+                    }
+                    for code in codes
+                ]
+            )
             return
         dao = CostCodeDictDAO(self._costflow_db)
         try:

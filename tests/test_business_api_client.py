@@ -342,13 +342,13 @@ def test_business_api_client_reads_source_transactions_with_page_scope() -> None
     response = client.read_source_transactions(
         source_keys=("speed_lark",),
         limit=100,
-        offset=200,
+        cursor="source-cursor-200",
     )
 
     assert response["payload"]["rows"][0]["record_key"] == "speed-1"
     assert seen["method"] == "GET"
     assert seen["url"].endswith(
-        "/read-models/source-transactions?source_keys=speed_lark&limit=100&offset=200"
+        "/read-models/source-transactions?source_keys=speed_lark&limit=100&cursor=source-cursor-200"
     )
     assert seen["headers"]["X-CostFlow-Actor-Session-Id"]
 

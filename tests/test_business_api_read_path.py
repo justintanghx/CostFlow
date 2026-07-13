@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 import threading
 import time
@@ -13,6 +15,85 @@ from costflow.services import business_api_read_models as read_models
 from costflow.services.business_api_client import BusinessApiUnavailable, ConditionalReadResult
 from costflow.services.project_views import CostSummaryFilter, PresentedRow, PresentedView
 from costflow.views.grid_columns import ViewMode
+
+
+def _canonical_hash(value) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _source_page(
+    *,
+    rows,
+    cursor: str,
+    has_more: bool,
+    snapshot: str = "source:snap-1",
+    source_keys=("speed_lark",),
+    limit: int = 1,
+):
+    clean_source_keys = [str(key) for key in source_keys]
+    payload = {
+        "schema_version": "source_transactions.v2",
+        "rows": list(rows),
+        "limit": int(limit),
+        "has_more": bool(has_more),
+        "next_cursor": str(cursor),
+        "source_keys": clean_source_keys,
+        "projection_revision": snapshot,
+        "aggregate_hash": _canonical_hash(
+            {"snapshot": snapshot, "source_keys": clean_source_keys}
+        ),
+        "generated_at": "2026-07-13T00:00:00+00:00",
+    }
+    payload["canonical_hash"] = _canonical_hash(payload)
+    return {
+        "read_model": "source_transactions",
+        "snapshot_version": snapshot,
+        "generated_at": "2026-07-13T00:00:00+00:00",
+        "payload": payload,
+    }
+
+
+def _source_page_with_aggregate(page: dict, aggregate_hash: str) -> dict:
+    payload = dict(page["payload"])
+    payload.pop("canonical_hash", None)
+    payload["aggregate_hash"] = aggregate_hash
+    payload["canonical_hash"] = _canonical_hash(payload)
+    return {**page, "payload": payload}
+
+
+def _complete_source_envelope(
+    rows,
+    *,
+    snapshot: str,
+    source_keys=(),
+    limit: int = 500,
+) -> dict:
+    scope = {
+        "source_keys": tuple(source_keys),
+        "page_size": int(limit),
+        "cursor": "",
+    }
+    page = _source_page(
+        rows=rows,
+        cursor="",
+        has_more=False,
+        snapshot=snapshot,
+        source_keys=source_keys,
+        limit=limit,
+    )
+    return read_models._source_transactions_envelope_from_pages(
+        [page],
+        rows=list(rows),
+        scope=scope,
+        aggregate_hash=str(page["payload"]["aggregate_hash"]),
+    )
 
 
 class _FakeClient:
@@ -57,17 +138,34 @@ class _FakeClient:
     def read_source_transactions(self, **kwargs):
         self.source_transaction_calls.append(dict(kwargs))
         if self._source_transactions_pages:
-            return self._source_transactions_pages.pop(0)
+            envelope = self._source_transactions_pages.pop(0)
+            payload = dict(envelope.get("payload") or {})
+            if payload.get("has_more") is True and not payload.get("next_cursor"):
+                payload["next_cursor"] = f"test-cursor-{len(self.source_transaction_calls)}"
+            if not payload.get("canonical_hash"):
+                payload["canonical_hash"] = _canonical_hash(payload)
+            return {**envelope, "payload": payload}
+        payload = {
+            "schema_version": "source_transactions.v2",
+            "rows": [],
+            "limit": kwargs.get("limit", 500),
+            "has_more": False,
+            "next_cursor": "",
+            "source_keys": list(kwargs.get("source_keys", ())),
+            "projection_revision": "source_transactions:empty",
+            "aggregate_hash": _canonical_hash(
+                {
+                    "snapshot": "source_transactions:empty",
+                    "source_keys": list(kwargs.get("source_keys", ())),
+                }
+            ),
+            "generated_at": "2026-07-13T00:00:00+00:00",
+        }
+        payload["canonical_hash"] = _canonical_hash(payload)
         return {
             "read_model": "source_transactions",
             "snapshot_version": "source_transactions:empty",
-            "payload": {
-                "rows": [],
-                "limit": kwargs.get("limit", 500),
-                "offset": kwargs.get("offset", 0),
-                "has_more": False,
-                "source_keys": list(kwargs.get("source_keys", ())),
-            },
+            "payload": payload,
         }
 
     def read_model_conditional(self, path, *, params=None, etag=""):
@@ -583,60 +681,48 @@ def test_load_source_transactions_for_desktop_reads_paginated_api_without_flow_d
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     client = _FakeClient(
         source_transactions_pages=[
-            {
-                "read_model": "source_transactions",
-                "snapshot_version": "source_transactions:snap-live",
-                "generated_at": "2026-07-09T00:00:00+00:00",
-                "payload": {
-                    "rows": [
-                        {
-                            "source_key": "speed_lark",
-                            "record_key": "speed-1",
-                            "flow_type": "Speed Request",
-                            "request_no": "REQ-1",
-                            "desc_project": "Alpha",
-                            "desc_reason": "Frame",
-                            "desc_details": "Wall",
-                            "desc_cost_code": "06-11-0010",
-                            "payer": "Owner",
-                            "payee": "Vendor A",
-                            "amount": "10.0",
-                            "source_row": 1,
-                        }
-                    ],
-                    "limit": 1,
-                    "offset": 0,
-                    "has_more": True,
-                    "source_keys": ["speed_lark"],
-                },
-            },
-            {
-                "read_model": "source_transactions",
-                "snapshot_version": "source_transactions:snap-live",
-                "generated_at": "2026-07-09T00:00:00+00:00",
-                "payload": {
-                    "rows": [
-                        {
-                            "source_key": "speed_lark",
-                            "record_key": "speed-2",
-                            "flow_type": "Payment Lark",
-                            "request_no": "REQ-2",
-                            "desc_project": "Alpha",
-                            "desc_reason": "Paint",
-                            "desc_details": "Interior",
-                            "desc_cost_code": "09-91-0010",
-                            "payer": "Owner",
-                            "payee": "Vendor B",
-                            "amount": "20.0",
-                            "source_row": 2,
-                        }
-                    ],
-                    "limit": 1,
-                    "offset": 1,
-                    "has_more": False,
-                    "source_keys": ["speed_lark"],
-                },
-            },
+            _source_page(
+                rows=[
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "speed-1",
+                        "flow_type": "Speed Request",
+                        "request_no": "REQ-1",
+                        "desc_project": "Alpha",
+                        "desc_reason": "Frame",
+                        "desc_details": "Wall",
+                        "desc_cost_code": "06-11-0010",
+                        "payer": "Owner",
+                        "payee": "Vendor A",
+                        "amount": "10.0",
+                        "source_row": 1,
+                    }
+                ],
+                cursor="cursor-1",
+                has_more=True,
+                snapshot="source_transactions:snap-live",
+            ),
+            _source_page(
+                rows=[
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "speed-2",
+                        "flow_type": "Payment Lark",
+                        "request_no": "REQ-2",
+                        "desc_project": "Alpha",
+                        "desc_reason": "Paint",
+                        "desc_details": "Interior",
+                        "desc_cost_code": "09-91-0010",
+                        "payer": "Owner",
+                        "payee": "Vendor B",
+                        "amount": "20.0",
+                        "source_row": 2,
+                    }
+                ],
+                cursor="",
+                has_more=False,
+                snapshot="source_transactions:snap-live",
+            ),
         ]
     )
     monkeypatch.setattr(
@@ -659,12 +745,94 @@ def test_load_source_transactions_for_desktop_reads_paginated_api_without_flow_d
 
     assert result.source == "api_live"
     assert result.snapshot_version == "source_transactions:snap-live"
+    assert result.content_hash == _canonical_hash(
+        {
+            "snapshot": "source_transactions:snap-live",
+            "source_keys": ["speed_lark"],
+        }
+    )
     assert [record.record_key for record in result.records] == ["speed-1", "speed-2"]
     assert result.records[0].get("sw_cost_code") == "06-11-0010"
     assert client.source_transaction_calls == [
-        {"source_keys": ("speed_lark",), "limit": 1, "offset": 0},
-        {"source_keys": ("speed_lark",), "limit": 1, "offset": 1},
+        {"source_keys": ("speed_lark",), "limit": 1},
+        {"source_keys": ("speed_lark",), "limit": 1, "cursor": "cursor-1"},
     ]
+
+
+@pytest.mark.parametrize(
+    ("second_page", "message"),
+    [
+        (
+            _source_page(
+                rows=[{"record_key": "second", "request_no": "REQ-2"}],
+                cursor="",
+                has_more=False,
+                snapshot="source:snap-2",
+            ),
+            "revision changed",
+        ),
+        (
+            {
+                **_source_page(
+                    rows=[{"record_key": "second", "request_no": "REQ-2"}],
+                    cursor="",
+                    has_more=False,
+                ),
+                "payload": {
+                    **_source_page(
+                        rows=[{"record_key": "second", "request_no": "REQ-2"}],
+                        cursor="",
+                        has_more=False,
+                    )["payload"],
+                    "canonical_hash": "0" * 64,
+                },
+            },
+            "canonical hash",
+        ),
+        (
+            _source_page_with_aggregate(
+                _source_page(
+                    rows=[{"record_key": "second", "request_no": "REQ-2"}],
+                    cursor="",
+                    has_more=False,
+                ),
+                "f" * 64,
+            ),
+            "aggregate hash changed",
+        ),
+    ],
+)
+def test_source_transactions_rejects_mixed_revision_or_hash_without_partial_publish(
+    tmp_path, monkeypatch, second_page, message
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    client = _FakeClient(
+        source_transactions_pages=[
+            _source_page(
+                rows=[{"record_key": "first", "request_no": "REQ-1"}],
+                cursor="cursor-1",
+                has_more=True,
+            ),
+            second_page,
+        ]
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: client,
+    )
+
+    result = read_models.load_source_transactions_for_desktop(
+        db,
+        object(),
+        source_keys=("speed_lark",),
+        page_size=1,
+    )
+
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.records == []
+    assert message in result.diagnostic
 
 
 def test_load_source_transactions_for_desktop_uses_cached_api_without_local_fallback(
@@ -673,28 +841,32 @@ def test_load_source_transactions_for_desktop_uses_cached_api_without_local_fall
     db = _open_test_db(tmp_path)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     scope = {"source_keys": ("speed_lark",), "page_size": 1, "cursor": ""}
+    cached_rows = [
+        {
+            "source_key": "speed_lark",
+            "record_key": "speed-cache-1",
+            "flow_type": "Speed Request",
+            "request_no": "REQ-CACHE",
+            "desc_cost_code": "01-01-0001",
+            "source_row": 1,
+        }
+    ]
+    cached_page = _source_page(
+        rows=cached_rows,
+        cursor="",
+        has_more=False,
+        snapshot="source_transactions:snap-cache",
+    )
+    cached_envelope = read_models._source_transactions_envelope_from_pages(
+        [cached_page],
+        rows=cached_rows,
+        scope=scope,
+        aggregate_hash=str(cached_page["payload"]["aggregate_hash"]),
+    )
     read_models.cache_read_model_envelope(
         db,
         "source_transactions",
-        {
-            "read_model": "source_transactions",
-            "snapshot_version": "source_transactions:snap-cache",
-            "scope": scope,
-            "payload": {
-                "rows": [
-                    {
-                        "source_key": "speed_lark",
-                        "record_key": "speed-cache-1",
-                        "flow_type": "Speed Request",
-                        "request_no": "REQ-CACHE",
-                        "desc_cost_code": "01-01-0001",
-                        "source_row": 1,
-                    }
-                ],
-                "has_more": False,
-                "source_keys": ["speed_lark"],
-            },
-        },
+        cached_envelope,
         scope=scope,
     )
     monkeypatch.setattr(
@@ -751,11 +923,8 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
             ],
         },
         source_transactions_pages=[
-            {
-                "read_model": "source_transactions",
-                "snapshot_version": "source_transactions:snap-live",
-                "payload": {
-                    "rows": [
+            _source_page(
+                rows=[
                         {
                             "source_key": "speed_lark",
                             "record_key": "speed-live-1",
@@ -770,13 +939,13 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
                             "amount": "10.0",
                             "source_row": 1,
                         }
-                    ],
-                    "limit": 500,
-                    "offset": 0,
-                    "has_more": False,
-                    "source_keys": [],
-                },
-            }
+                ],
+                cursor="",
+                has_more=False,
+                snapshot="source_transactions:snap-live",
+                source_keys=(),
+                limit=500,
+            )
         ],
     )
     monkeypatch.setattr(
@@ -793,12 +962,12 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
 
     window.load_default_excel(startup=True)
 
-    assert _wait_until(qapp, lambda: bool(window._costflow_records))
+    assert _wait_until(qapp, lambda: bool(window._costflow_records), timeout=20.0)
 
     assert [record.record_key for record in window._costflow_records] == ["speed-live-1"]
     assert window.excel_path == "business-api://source-transactions"
     assert window.all_records[0]["record_key"] == "speed-live-1"
-    assert client.source_transaction_calls == [{"limit": "500", "offset": "0"}]
+    assert client.source_transaction_calls == [{"source_keys": (), "limit": 500}]
 
 
 def test_load_default_excel_uses_validated_cache_without_local_source_authority(
@@ -811,25 +980,19 @@ def test_load_default_excel_uses_validated_cache_without_local_source_authority(
     read_models.cache_read_model_envelope(
         window._costflow_db,
         "source_transactions",
-        {
-            "read_model": "source_transactions",
-            "snapshot_version": "source_transactions:snap-cache",
-            "scope": scope,
-            "payload": {
-                "rows": [
-                    {
-                        "source_key": "speed_lark",
-                        "record_key": "speed-cache-window-1",
-                        "flow_type": "Speed Request",
-                        "request_no": "REQ-CACHE",
-                        "desc_cost_code": "01-01-0001",
-                        "source_row": 1,
-                    }
-                ],
-                "has_more": False,
-                "source_keys": [],
-            },
-        },
+        _complete_source_envelope(
+            [
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "speed-cache-window-1",
+                    "flow_type": "Speed Request",
+                    "request_no": "REQ-CACHE",
+                    "desc_cost_code": "01-01-0001",
+                    "source_row": 1,
+                }
+            ],
+            snapshot="source_transactions:snap-cache",
+        ),
         scope=scope,
     )
     monkeypatch.setattr(
@@ -862,27 +1025,24 @@ def test_load_default_excel_uses_validated_cache_without_local_source_authority(
     assert "cached source rows loaded" in window.lbl_excel_status.text()
 
 
-def test_workbook_renders_stale_cache_then_repaints_after_background_recovery(
+def test_workbook_hides_unvalidated_cache_then_atomically_publishes_background_recovery(
     main_window, monkeypatch, qapp
 ) -> None:
     window = main_window
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     window._costflow_split_cache = None
-    old_envelope = {
-        "read_model": "source_transactions",
-        "snapshot_version": "source:old",
-        "payload": {
-            "rows": [
-                {
-                    "source_key": "speed_lark",
-                    "record_key": "stale-record",
-                    "flow_type": "Speed Request",
-                    "request_no": "STALE-1",
-                    "source_row": 1,
-                }
-            ]
-        },
-    }
+    old_envelope = _complete_source_envelope(
+        [
+            {
+                "source_key": "speed_lark",
+                "record_key": "stale-record",
+                "flow_type": "Speed Request",
+                "request_no": "STALE-1",
+                "source_row": 1,
+            }
+        ],
+        snapshot="source:old",
+    )
     cache = read_models.read_model_cache_for_desktop(window._costflow_db)
     key = read_models.source_transactions_cache_key_for_desktop(window._costflow_cloud)
     cache.put(key, old_envelope)
@@ -892,28 +1052,24 @@ def test_workbook_renders_stale_cache_then_repaints_after_background_recovery(
     release = threading.Event()
 
     class _SlowClient(_FakeClient):
-        def read_model_conditional(self, path, *, params=None, etag=""):
+        def read_source_transactions(self, **kwargs):
             started.set()
             release.wait(1)
-            return ConditionalReadResult(
-                {
-                    "read_model": "source_transactions",
-                    "snapshot_version": "source:new",
-                    "payload": {
-                        "rows": [
-                            {
-                                "source_key": "speed_lark",
-                                "record_key": "fresh-record",
-                                "flow_type": "Speed Request",
-                                "request_no": "FRESH-1",
-                                "source_row": 1,
-                            }
-                        ]
-                    },
-                },
-                200,
-                "fresh-etag",
-                False,
+            return _source_page(
+                rows=[
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "fresh-record",
+                        "flow_type": "Speed Request",
+                        "request_no": "FRESH-1",
+                        "source_row": 1,
+                    }
+                ],
+                cursor="",
+                has_more=False,
+                snapshot="source:new",
+                source_keys=tuple(kwargs.get("source_keys") or ()),
+                limit=int(kwargs.get("limit") or 500),
             )
 
     monkeypatch.setattr(
@@ -931,12 +1087,11 @@ def test_workbook_renders_stale_cache_then_repaints_after_background_recovery(
     QTimer.singleShot(10, lambda: heartbeat.append(True))
     window.load_default_excel(startup=True)
 
-    assert [record.record_key for record in window._costflow_records] == ["stale-record"]
-    assert window._business_api_source_runtime_state == "api_cache_stale"
+    assert list(window._costflow_records) == []
+    assert window._business_api_source_runtime_state == "validation_pending"
     assert window._business_api_source_read_only is True
-    assert all(
-        not row.editable_override for row in window._v2_dyn_grid.grid_model().rows()
-    )
+    assert list(window._v2_dyn_grid.grid_model().rows()) == []
+    assert "business data is hidden" in window.lbl_excel_status.text()
     assert _wait_until(qapp, started.is_set)
     assert _wait_until(qapp, lambda: bool(heartbeat))
     release.set()
@@ -956,31 +1111,27 @@ def test_workbook_discards_old_background_source_generation(main_window, monkeyp
     release_old = threading.Event()
 
     class _OldClient(_FakeClient):
-        def read_model_conditional(self, path, *, params=None, etag=""):
+        def read_source_transactions(self, **kwargs):
             old_started.set()
             release_old.wait(1)
-            return ConditionalReadResult(
-                {
-                    "payload": {
-                        "rows": [{"record_key": "old-record", "request_no": "OLD-1", "source_row": 1}]
-                    }
-                },
-                200,
-                "old-etag",
-                False,
+            return _source_page(
+                rows=[{"record_key": "old-record", "request_no": "OLD-1", "source_row": 1}],
+                cursor="",
+                has_more=False,
+                snapshot="source:old",
+                source_keys=tuple(kwargs.get("source_keys") or ()),
+                limit=int(kwargs.get("limit") or 500),
             )
 
     class _NewClient(_FakeClient):
-        def read_model_conditional(self, path, *, params=None, etag=""):
-            return ConditionalReadResult(
-                {
-                    "payload": {
-                        "rows": [{"record_key": "new-record", "request_no": "NEW-1", "source_row": 1}]
-                    }
-                },
-                200,
-                "new-etag",
-                False,
+        def read_source_transactions(self, **kwargs):
+            return _source_page(
+                rows=[{"record_key": "new-record", "request_no": "NEW-1", "source_row": 1}],
+                cursor="",
+                has_more=False,
+                snapshot="source:new",
+                source_keys=tuple(kwargs.get("source_keys") or ()),
+                limit=int(kwargs.get("limit") or 500),
             )
 
     clients = [_OldClient(), _NewClient()]
@@ -1009,12 +1160,11 @@ def test_workbook_discards_old_background_source_generation(main_window, monkeyp
 
 
 def test_load_default_excel_unavailable_is_observable_and_never_refreshes_local_source(
-    main_window, monkeypatch
+    main_window, monkeypatch, qapp
 ) -> None:
     window = main_window
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     window._costflow_split_cache = None
-    dialogs = []
     monkeypatch.setattr(
         read_models,
         "build_business_api_client_from_cloud",
@@ -1039,20 +1189,23 @@ def test_load_default_excel_unavailable_is_observable_and_never_refreshes_local_
             AssertionError("unavailable startup must not refresh local views")
         ),
     )
-    from costflow.app.controllers import workbook
-
-    monkeypatch.setattr(
-        workbook.QMessageBox,
-        "information",
-        staticmethod(lambda *args: dialogs.append(args)),
-    )
-
     window.load_default_excel(startup=False)
+
+    # The first frame is deliberately blank/read-only while the live cloud
+    # validation runs.  Only the worker's terminal network result may change
+    # this to ``unavailable``; a stale cache never drives the interim frame.
+    assert window._business_api_source_runtime_state == "validation_pending"
+    assert window._business_api_source_read_only is True
+    assert not window._costflow_records
+    assert _wait_until(
+        qapp,
+        lambda: window._business_api_source_runtime_state == "unavailable",
+    )
 
     assert window._business_api_source_runtime_state == "unavailable"
     assert window._business_api_source_read_only is True
     assert "unavailable (read-only)" in window.lbl_excel_status.text()
-    assert dialogs and dialogs[0][1] == "Cloud data unavailable"
+    assert "business api" in window.lbl_excel_status.toolTip().casefold()
 
 
 def test_refresh_worker_uses_business_api_adapter_without_local_source_authority(
@@ -1063,8 +1216,8 @@ def test_refresh_worker_uses_business_api_adapter_without_local_source_authority
     adapter_calls = []
 
     class _ApiImportAdapter:
-        def __init__(self, db, cloud) -> None:
-            adapter_calls.append((db, cloud))
+        def __init__(self, db, cloud, *, org_id) -> None:
+            adapter_calls.append((db, cloud, org_id))
 
     from costflow.services import business_api_source_imports
 
@@ -1082,7 +1235,7 @@ def test_refresh_worker_uses_business_api_adapter_without_local_source_authority
 
     worker = window._create_source_refresh_worker("speed_lark")
 
-    assert adapter_calls == [(window._costflow_db, window._costflow_cloud)]
+    assert adapter_calls == [(window._costflow_db, window._costflow_cloud, "local")]
     assert isinstance(worker.import_adapter, _ApiImportAdapter)
 
 
