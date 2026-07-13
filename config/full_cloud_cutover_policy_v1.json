@@ -175,7 +175,7 @@
     },
     "cloud_source_import_versions": {
       "disposition": "durable_business",
-      "target_table": "source_import_batches",
+      "target_table": "cloud_source_import_versions",
       "cloud_absent_action": "tombstone"
     },
     "cloud_source_row_fingerprints": {
