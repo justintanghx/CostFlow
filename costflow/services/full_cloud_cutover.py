@@ -76,6 +76,7 @@ class TablePolicy:
 @dataclass(frozen=True)
 class CutoverTablePlan:
     table_name: str
+    source_columns: tuple[str, ...]
     disposition: str
     target_table: str
     source_rows: int
@@ -251,6 +252,13 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _table_columns(connection: sqlite3.Connection, table_name: str) -> tuple[str, ...]:
+    return tuple(
+        str(row[1])
+        for row in connection.execute(f"PRAGMA table_info({_quoted_identifier(table_name)})")
+    )
+
+
 def _iter_selected_rows(
     connection: sqlite3.Connection,
     *,
@@ -260,10 +268,7 @@ def _iter_selected_rows(
 ) -> Any:
     if policy.disposition not in DURABLE_DISPOSITIONS:
         return
-    columns = [
-        str(row[1])
-        for row in connection.execute(f"PRAGMA table_info({_quoted_identifier(table_name)})")
-    ]
+    columns = list(_table_columns(connection, table_name))
     if not columns:
         return
     selected = ", ".join(_quoted_identifier(column) for column in columns)
@@ -376,6 +381,7 @@ def build_cutover_plan(
         ]
         for table_name in table_names:
             table_policy = policy.get(table_name)
+            source_columns = _table_columns(connection, table_name)
             source_rows = int(
                 connection.execute(
                     f"SELECT COUNT(*) FROM {_quoted_identifier(table_name)}"
@@ -386,6 +392,7 @@ def build_cutover_plan(
                 tables.append(
                     CutoverTablePlan(
                         table_name=table_name,
+                        source_columns=source_columns,
                         disposition="unclassified",
                         target_table="",
                         source_rows=source_rows,
@@ -423,6 +430,7 @@ def build_cutover_plan(
             tables.append(
                 CutoverTablePlan(
                     table_name=table_name,
+                    source_columns=source_columns,
                     disposition=table_policy.disposition,
                     target_table=table_policy.target_table,
                     source_rows=source_rows,
@@ -644,6 +652,20 @@ def verify_cutover_bundle(
             issues.append(f"duplicate or empty source table: {table_name!r}")
             continue
         seen.add(table_name)
+        raw_source_columns = entry.get("source_columns")
+        if (
+            not isinstance(raw_source_columns, list)
+            or not raw_source_columns
+            or not all(
+                isinstance(column, str) and _IDENT_RE.fullmatch(column)
+                for column in raw_source_columns
+            )
+            or len(set(raw_source_columns)) != len(raw_source_columns)
+        ):
+            issues.append(f"invalid source column inventory for {table_name}")
+            source_columns: tuple[str, ...] = ()
+        else:
+            source_columns = tuple(raw_source_columns)
         if expected_policy is not None:
             table_policy = expected_policy.get(table_name)
             if table_policy is None:
@@ -691,6 +713,10 @@ def verify_cutover_bundle(
                     row = json.loads(clean)
                     if not isinstance(row, dict):
                         raise ValueError(f"line {line_number} is not an object")
+                    if source_columns and set(row) != set(source_columns):
+                        raise ValueError(
+                            f"line {line_number} columns do not match the source inventory"
+                        )
                     row_count += 1
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
             issues.append(f"invalid JSONL for {table_name}: {exc}")

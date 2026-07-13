@@ -98,6 +98,10 @@ def test_cutover_plan_is_hash_bound_and_fail_closed_on_pending_sync(tmp_path: Pa
     assert plan.table_count == 4
     assert plan.ready is False
     assert "sync_queue has 1 unresolved control rows" in plan.blocking_issues
+    assert by_name["cloud_project_master"].source_columns == (
+        "project_id",
+        "project_name",
+    )
     assert by_name["cloud_project_master"].selected_rows == 1
     assert by_name["cloud_project_master"].cloud_absent_action == "tombstone"
     assert by_name["audit_log"].source_rows == 2
@@ -323,6 +327,10 @@ def test_cutover_bundle_exports_exact_selected_rows_and_plan_hashes(tmp_path: Pa
     assert manifest["policy_sha256"] == cutover_policy_sha256(policy)
     assert manifest["ready"] is True
     assert exported["cloud_project_master"]["row_count"] == 1
+    assert exported["cloud_project_master"]["source_columns"] == [
+        "project_id",
+        "project_name",
+    ]
     assert exported["audit_log"]["row_count"] == 1
     assert exported["presenter_cache"]["exported"] is False
     assert exported["sync_queue"]["exported"] is False

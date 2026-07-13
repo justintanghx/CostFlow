@@ -185,7 +185,7 @@
     },
     "cloud_source_version_records": {
       "disposition": "durable_business",
-      "target_table": "source_artifacts",
+      "target_table": "cloud_source_version_records",
       "cloud_absent_action": "tombstone"
     },
     "cloud_user_column_preferences": {
