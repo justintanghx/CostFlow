@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -78,6 +80,22 @@ def test_write_wsb_config_creates_release_dir_and_file(tmp_path: Path) -> None:
     assert "curl.exe" not in script_text
     assert "app_logs" in script_text
     assert "business_api_health" in script_text
+    assert "https://api.costflowx.com/business-api/health" in script_text
+    assert "ServerCertificateValidationCallback" not in script_text
+    assert "https://124.223.205.189:8443" not in script_text
     assert "staging_releases_win_json" in script_text
     assert "phase9_desktop_after_launch.png" in script_text
     assert "ready = (" in script_text
+
+
+def test_write_wsb_config_rejects_legacy_ip_health_endpoint(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="must not use an IP literal"):
+        write_wsb_config(
+            output_path=tmp_path / "invalid.wsb",
+            repo_root=tmp_path,
+            release_dir=tmp_path / "release",
+            evidence_dir=tmp_path / "evidence",
+            business_api_health_url=(
+                "https://124.223.205.189:8443/business-api/health"
+            ),
+        )

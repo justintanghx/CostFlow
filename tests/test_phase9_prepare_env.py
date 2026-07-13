@@ -8,12 +8,26 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from phase9_prepare_env import (  # noqa: E402
+    DEFAULT_PUBLIC_SUPABASE_URL,
+    _discover_remote_supabase,
     _discover_signing_material,
     _discover_vm_candidates,
+    _fetch_remote_users,
     _parse_key_value_text,
     _parse_ssh_config,
     _pick_test_editor_username,
 )
+
+
+class _JsonResponse:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self) -> bytes:
+        return b'{"users": []}'
 
 
 def test_parse_key_value_text_reads_simple_env_style_content() -> None:
@@ -68,6 +82,50 @@ def test_discover_signing_material_reads_process_env_password(monkeypatch) -> No
 
     assert values["PHASE9_SIGNING_PFX_PASSWORD"] == "phase9-secret"
     assert os.environ["COSTFLOW_PFX_PASSWORD"] == "phase9-secret"
+
+
+def test_remote_discovery_uses_filed_public_domain_not_ssh_ip(monkeypatch) -> None:
+    values = {
+        "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+        "PHASE9_SSH_HOST": "124.223.205.189",
+    }
+    outputs = {
+        "cat /srv/supabase/docker/.env": (
+            "KONG_HTTPS_PORT=8443\nANON_KEY=anon\nSERVICE_ROLE_KEY=service"
+        ),
+        "cat ~/costflow-supabase-info.txt": "URL=http://124.223.205.189:8000",
+    }
+    monkeypatch.setattr(
+        "phase9_prepare_env._run_ssh",
+        lambda _values, command: outputs.get(command, ""),
+    )
+
+    _discover_remote_supabase(values)
+
+    assert values["PHASE9_SUPABASE_URL"] == DEFAULT_PUBLIC_SUPABASE_URL
+    assert values["PHASE9_SUPABASE_ANON_KEY"] == "anon"
+    assert values["PHASE9_SERVICE_ROLE_KEY"] == "service"
+
+
+def test_remote_user_discovery_requires_public_ca_and_hostname(monkeypatch) -> None:
+    captured = {}
+
+    def fake_urlopen(request, *, context, timeout):
+        captured.update(request=request, context=context, timeout=timeout)
+        return _JsonResponse()
+
+    monkeypatch.setattr("phase9_prepare_env.urllib.request.urlopen", fake_urlopen)
+
+    users = _fetch_remote_users(
+        {
+            "PHASE9_SUPABASE_URL": DEFAULT_PUBLIC_SUPABASE_URL,
+            "PHASE9_SERVICE_ROLE_KEY": "service-role",
+        }
+    )
+
+    assert users == []
+    assert captured["context"].check_hostname is True
+    assert captured["context"].verify_mode.name == "CERT_REQUIRED"
 
 
 def test_discover_vm_candidates_reads_virtualbox_machine_folder(

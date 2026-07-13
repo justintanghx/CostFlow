@@ -11,17 +11,18 @@ import argparse
 import json
 import os
 import secrets
-import string
 import ssl
+import string
 import subprocess
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 DEFAULT_ENV_PATH = Path.home() / ".costflow-secrets" / "phase9-cutover.env"
+DEFAULT_PUBLIC_SUPABASE_URL = "https://api.costflowx.com"
 
 DISCOVER_OR_PROVIDE_KEYS = (
     "PHASE9_SSH_HOST",
@@ -54,7 +55,7 @@ DISCOVER_OR_PROVIDE_KEYS = (
 
 GENERATED_KEYS = {
     "PHASE9_ENV_ID": lambda: secrets.token_hex(8),
-    "PHASE9_GENERATED_AT": lambda: datetime.now(timezone.utc).isoformat(),
+    "PHASE9_GENERATED_AT": lambda: datetime.now(UTC).isoformat(),
     "PHASE9_ADMIN_RESET_PASSWORD": lambda: _strong_password(),
     "PHASE9_TEST_EDITOR_PASSWORD": lambda: _strong_password(),
     "PHASE9_BUSINESS_DB_PASSWORD": lambda: _strong_password(24),
@@ -67,6 +68,7 @@ DEFAULTS = {
     "PHASE9_SSH_PORT": "22",
     "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
     "PHASE9_KONG_YML_PATH": "volumes/api/kong.yml",
+    "PHASE9_SUPABASE_URL": DEFAULT_PUBLIC_SUPABASE_URL,
 }
 
 COMMON_TEST_USERNAMES = ("test", "qa", "uat", "demo", "ceshi")
@@ -269,6 +271,7 @@ def _discover_remote_server_paths(values: dict[str, str]) -> None:
 
 
 def _discover_remote_supabase(values: dict[str, str]) -> None:
+    _maybe_set(values, "PHASE9_SUPABASE_URL", DEFAULT_PUBLIC_SUPABASE_URL)
     _discover_remote_server_paths(values)
     server_dir = (values.get("PHASE9_SERVER_SUPABASE_DIR") or "").strip().rstrip("/")
     if not server_dir:
@@ -276,20 +279,13 @@ def _discover_remote_supabase(values: dict[str, str]) -> None:
     env_text = _run_ssh(values, f"cat {server_dir}/.env")
     if env_text:
         remote_env = _parse_key_value_text(env_text)
-        host = (values.get("PHASE9_SSH_HOST") or "").strip()
-        https_port = (remote_env.get("KONG_HTTPS_PORT") or "8443").strip() or "8443"
-        _maybe_set(values, "PHASE9_SUPABASE_URL", f"https://{host}:{https_port}")
         _maybe_set(values, "PHASE9_SUPABASE_ANON_KEY", remote_env.get("ANON_KEY"))
         _maybe_set(values, "PHASE9_SERVICE_ROLE_KEY", remote_env.get("SERVICE_ROLE_KEY"))
         if remote_env.get("BUSINESS_DB_DSN"):
             _maybe_set(values, "PHASE9_PROD_DB_DSN", remote_env.get("BUSINESS_DB_DSN"))
-    info_text = _run_ssh(values, "cat ~/costflow-supabase-info.txt")
-    if info_text and not values.get("PHASE9_SUPABASE_URL"):
-        info = _parse_key_value_text(info_text)
-        raw_url = (info.get("URL") or "").strip().rstrip("/")
-        if raw_url.startswith("http://"):
-            host = raw_url.split("://", 1)[1].split(":", 1)[0]
-            _maybe_set(values, "PHASE9_SUPABASE_URL", f"https://{host}:8443")
+    # The public production URL is an explicit filed-domain contract.  Remote
+    # compose ports and legacy info files remain useful for server discovery,
+    # but must never reconstruct a desktop trust endpoint from an SSH host/IP.
 
 
 def _fetch_remote_users(values: dict[str, str]) -> list[dict[str, Any]]:
@@ -307,7 +303,7 @@ def _fetch_remote_users(values: dict[str, str]) -> list[dict[str, Any]]:
     try:
         with urllib.request.urlopen(
             request,
-            context=ssl._create_unverified_context(),
+            context=ssl.create_default_context(),
             timeout=15,
         ) as response:
             payload = json.loads(response.read().decode("utf-8"))

@@ -10,7 +10,7 @@ import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -129,7 +129,7 @@ def _compose_psql_cmd(compose_file: str, sql: str) -> str:
 
 
 def _http_probe(url: str, name: str, *, expect: set[int], blocking: bool) -> CheckResult:
-    context = ssl._create_unverified_context()
+    context = ssl.create_default_context()
     try:
         with urllib.request.urlopen(url, context=context, timeout=10) as response:
             status = int(getattr(response, "status", 200))
@@ -284,7 +284,7 @@ def build_report(env_path: Path) -> dict[str, Any]:
             " && ".join(
                 [
                     f"cd {quoted_dir}",
-                    f"grep '^BUSINESS_DB_DSN=' .env || true",
+                    "grep '^BUSINESS_DB_DSN=' .env || true",
                 ]
             ),
             "ssh:business_db_dsn_env",
@@ -366,7 +366,7 @@ def build_report(env_path: Path) -> dict[str, Any]:
 
     blockers = [asdict(check) for check in checks if check.blocking and check.status == "fail"]
     return {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "env_path": str(env_path),
         "checks": [asdict(check) for check in checks],
         "blocking_failures": blockers,

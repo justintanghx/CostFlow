@@ -5,13 +5,16 @@ from __future__ import annotations
 import argparse
 import html
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
 DEFAULT_SANDBOX_RELEASE_DIR = r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9Release"
 DEFAULT_SANDBOX_EVIDENCE_DIR = r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9Evidence"
+DEFAULT_BUSINESS_API_HEALTH_URL = "https://api.costflowx.com/business-api/health"
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,7 @@ def write_wsb_config(
     repo_root: Path = ROOT,
     release_dir: Path | None = None,
     evidence_dir: Path | None = None,
+    business_api_health_url: str = DEFAULT_BUSINESS_API_HEALTH_URL,
 ) -> Path:
     release_dir = release_dir or (repo_root / "release_out")
     evidence_dir = evidence_dir or (DEFAULT_ARTIFACT_DIR / "sandbox_evidence")
@@ -75,7 +79,10 @@ def write_wsb_config(
     evidence_dir.mkdir(parents=True, exist_ok=True)
     release_dir = release_dir.resolve()
     evidence_dir = evidence_dir.resolve()
-    write_sandbox_acceptance_script(release_dir=release_dir)
+    write_sandbox_acceptance_script(
+        release_dir=release_dir,
+        business_api_health_url=business_api_health_url,
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     script_path = DEFAULT_SANDBOX_RELEASE_DIR + r"\Phase9-Sandbox-Acceptance.ps1"
     command = rf"powershell -NoProfile -ExecutionPolicy Bypass -File {script_path}"
@@ -98,7 +105,22 @@ def write_wsb_config(
     return output_path
 
 
-def write_sandbox_acceptance_script(*, release_dir: Path) -> Path:
+def write_sandbox_acceptance_script(
+    *,
+    release_dir: Path,
+    business_api_health_url: str = DEFAULT_BUSINESS_API_HEALTH_URL,
+) -> Path:
+    business_api_health_url = str(business_api_health_url or "").strip()
+    parsed_health_url = urlsplit(business_api_health_url)
+    if parsed_health_url.scheme != "https" or not parsed_health_url.hostname:
+        raise ValueError("business API health URL must use HTTPS with a hostname")
+    try:
+        ip_address(parsed_health_url.hostname)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("business API health URL must not use an IP literal")
+    quoted_health_url = business_api_health_url.replace("'", "''")
     script_path = release_dir / "Phase9-Sandbox-Acceptance.ps1"
     text = rf"""$ErrorActionPreference = 'Stop'
 $releaseRoot = '{DEFAULT_SANDBOX_RELEASE_DIR}'
@@ -166,9 +188,6 @@ function Invoke-ProbeUrl($Name, $Url) {{
     $job = Start-Job -ScriptBlock {{
       param($ProbeUrl)
       try {{
-        if ($ProbeUrl -like 'https://124.223.205.189:*') {{
-          [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {{ $true }}
-        }}
         $response = Invoke-WebRequest -Uri $ProbeUrl -UseBasicParsing -TimeoutSec 20 -MaximumRedirection 5
         [ordered]@{{ ok = $true; status_code = [int]$response.StatusCode; error = $null }}
       }} catch {{
@@ -280,7 +299,7 @@ if (Test-Path -LiteralPath (Join-Path $env:APPDATA 'CostFlow\logs')) {{
 
 $screenshotOk = Save-ScreenShot $screenshot
 $probes = @(
-  (Invoke-ProbeUrl -Name 'business_api_health' -Url 'https://124.223.205.189:8443/business-api/health'),
+  (Invoke-ProbeUrl -Name 'business_api_health' -Url '{quoted_health_url}'),
   (Invoke-ProbeUrl -Name 'staging_releases_win_json' -Url 'https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/costflow/phase9-staging/velopack/releases.win.json')
 )
 [ordered]@{{
@@ -364,11 +383,17 @@ def main() -> int:
         default=str(DEFAULT_ARTIFACT_DIR / "sandbox_evidence"),
         help="Host directory to receive Sandbox acceptance evidence.",
     )
+    parser.add_argument(
+        "--business-api-health-url",
+        default=DEFAULT_BUSINESS_API_HEALTH_URL,
+        help="Public HTTPS Business API health endpoint used by Sandbox acceptance.",
+    )
     args = parser.parse_args()
     output = write_wsb_config(
         output_path=Path(args.output),
         release_dir=Path(args.release_dir),
         evidence_dir=Path(args.evidence_dir),
+        business_api_health_url=args.business_api_health_url,
     )
     print(output)
     return 0
