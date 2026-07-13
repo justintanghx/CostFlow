@@ -325,7 +325,7 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
     client.configure("https://api.costflowx.com", "anon")
     client._business_api_auth_login = lambda _u, _p: {
         "access_token": "token-1",
-        "refresh_token": "refresh-1",
+        "refresh_token": "",
         "user_id": "u1",
         "email": "justin@costflow.local",
         "role": "editor",
@@ -334,7 +334,8 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
     }
     observed = []
 
-    def heartbeat():
+    def heartbeat(*, auth_context):
+        assert auth_context.access_token == "token-1"
         observed.append(client.is_session_ready)
         return _server_ready()
 
@@ -347,6 +348,107 @@ def test_cloud_client_only_becomes_session_ready_after_explicit_active_heartbeat
         assert client.current_org_id() == "org1"
         assert client.current_project_ids() == ("p1", "p2")
     finally:
+        db.close()
+
+
+def test_cloud_client_hides_auth_identity_until_heartbeat_and_scope_are_ready(tmp_path):
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeAuthError,
+        CloudScope,
+        VerifiedSnapshotStore,
+        build_cloud_runtime,
+    )
+
+    class _Protector:
+        def protect(self, plaintext):
+            return plaintext
+
+        def unprotect(self, ciphertext):
+            return ciphertext
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    client._business_api_auth_login = lambda _u, _p: {
+        "access_token": "token-1",
+        "refresh_token": "",
+        "user_id": "u1",
+        "email": "justin@costflow.local",
+        "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
+    }
+    heartbeat_started = threading.Event()
+    release_heartbeat = threading.Event()
+    completed = []
+    failures = []
+
+    def heartbeat(*, auth_context):
+        assert auth_context.access_token == "token-1"
+        assert auth_context.user_id == "u1"
+        heartbeat_started.set()
+        release_heartbeat.wait()
+        return _server_ready()
+
+    client.session_heartbeat = heartbeat
+
+    def login():
+        try:
+            completed.append(client.login_and_establish_session("justin", "Secret1!"))
+        except Exception as exc:  # pragma: no cover - asserted through failures
+            failures.append(exc)
+
+    worker = threading.Thread(target=login)
+    worker.start()
+    runtime = None
+    try:
+        assert heartbeat_started.wait(1), failures
+        assert client.is_logged_in is False
+        assert client.is_session_ready is False
+        assert client._access_token() == ""
+        assert client.current_user_id() == ""
+        assert client.current_username() == ""
+        assert client.current_role() == ""
+        assert client.current_org_id() == ""
+        assert client.current_project_ids() == ()
+
+        runtime = build_cloud_runtime(
+            db,
+            client,
+            cache=VerifiedSnapshotStore(
+                tmp_path / "cache.sqlite",
+                protector=_Protector(),
+            ),
+        )
+        with pytest.raises(CloudRuntimeAuthError, match="not ready"):
+            runtime.load_authoritative_snapshot(
+                CloudScope(
+                    account_id="u1",
+                    org_id="org1",
+                    project_id="p1",
+                    view_key="flow",
+                )
+            )
+
+        release_heartbeat.set()
+        worker.join(2)
+        assert failures == []
+        assert completed and completed[0]["active"] is True
+        assert client.is_logged_in is True
+        assert client.is_session_ready is True
+        assert client._access_token() == "token-1"
+        assert client.current_user_id() == "u1"
+        assert client.current_org_id() == "org1"
+        assert client.current_project_ids() == ("p1", "p2")
+    finally:
+        release_heartbeat.set()
+        worker.join(2)
+        if runtime is not None:
+            runtime._adapter.close()
         db.close()
 
 
@@ -368,7 +470,7 @@ def test_cloud_client_rejects_login_and_heartbeat_scope_mismatch(tmp_path):
         "org_id": "org1",
         "project_ids": ["p1"],
     }
-    client.session_heartbeat = lambda: {
+    client.session_heartbeat = lambda *, auth_context: {
         "active": True,
         "session_id": "s1",
         "user_id": "u1",
@@ -405,7 +507,7 @@ def test_cloud_client_rejects_login_and_heartbeat_user_mismatch(tmp_path):
         "org_id": "org1",
         "project_ids": ["p1"],
     }
-    client.session_heartbeat = lambda: {
+    client.session_heartbeat = lambda *, auth_context: {
         "active": True,
         "session_id": "s1",
         "user_id": "u2",
@@ -442,11 +544,53 @@ def test_cloud_client_rejects_heartbeat_without_explicit_active_and_clears_live_
         "org_id": "org1",
         "project_ids": ["p1", "p2"],
     }
-    client.session_heartbeat = lambda: {"ok": True}
+    client.session_heartbeat = lambda *, auth_context: {"ok": True}
     try:
         with pytest.raises(CloudSessionReadyError, match="active"):
             client.login_and_establish_session("justin", "Secret1!")
         assert client.is_session_ready is False
         assert client.is_logged_in is False
+    finally:
+        db.close()
+
+
+def test_cloud_client_hides_published_identity_when_session_revalidation_loses_active(tmp_path):
+    import pytest
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient, CloudSessionReadyError
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client.configure("https://api.costflowx.com", "anon")
+    client._business_api_auth_login = lambda _u, _p: {
+        "access_token": "token-1",
+        "refresh_token": "",
+        "user_id": "u1",
+        "email": "justin@costflow.local",
+        "role": "editor",
+        "org_id": "org1",
+        "project_ids": ["p1", "p2"],
+    }
+    client.session_heartbeat = lambda *, auth_context: _server_ready()
+    try:
+        client.login_and_establish_session("justin", "Secret1!")
+        assert client.is_logged_in is True
+
+        client.session_heartbeat = lambda *, auth_context: {
+            "active": False,
+            "diagnostics_id": "diag-revalidate-1",
+        }
+        with pytest.raises(CloudSessionReadyError, match="active"):
+            client.ensure_active_session(force=True)
+
+        assert client.is_session_ready is False
+        assert client.is_logged_in is False
+        assert client._access_token() == ""
+        assert client.current_user_id() == ""
+        assert client.current_username() == ""
+        assert client.current_role() == ""
+        assert client.current_org_id() == ""
+        assert client.current_project_ids() == ()
     finally:
         db.close()

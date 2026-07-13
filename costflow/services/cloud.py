@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import ssl
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -223,6 +224,22 @@ class CloudSessionReadyError(RuntimeError):
         self.diagnostics_id = str(diagnostics_id or "")
 
 
+@dataclass(frozen=True)
+class _AuthContext:
+    """Unpublished authentication material used by the session heartbeat."""
+
+    access_token: str
+    refresh_token: str
+    user_id: str
+    email: str
+    username: str
+    role: str
+    org_id: str
+    project_ids: tuple[str, ...]
+    force_password_change: bool
+    password_policy_version: str
+
+
 # ---------------------------------------------------------------------------
 # Conflict representation
 # ---------------------------------------------------------------------------
@@ -257,6 +274,7 @@ class CloudClient:
 
     def __init__(self, db: Database, *, admin_api_url: str | None = None):
         self.db = db
+        self._auth_lock = threading.RLock()
         self._admin_api_url_override = str(admin_api_url or "").strip().rstrip("/")
         self._client = None
         self._user_id: Optional[str] = None
@@ -301,8 +319,8 @@ class CloudClient:
 
         Lets the app connect to our server without ever showing the user server
         settings. When both embedded values are present and nothing is configured
-        yet, persist them. Empty defaults → stay unconfigured (offline
-        single-machine, login gate auto-passes).
+        yet, persist them. Empty defaults leave the client unconfigured and the
+        cloud-authoritative login gate fails closed.
         """
         if not (DEFAULT_SUPABASE_URL and DEFAULT_SUPABASE_ANON_KEY):
             return self._configured
@@ -341,12 +359,14 @@ class CloudClient:
 
     @property
     def is_logged_in(self) -> bool:
-        return bool(self._user_id)
+        with self._auth_lock:
+            return bool(self._session_ready and self._user_id and self._business_access_token)
 
     @property
     def is_session_ready(self) -> bool:
         """Whether this launch has an explicitly active server session."""
-        return bool(self._session_ready and self._user_id and self._business_access_token)
+        with self._auth_lock:
+            return bool(self._session_ready and self._user_id and self._business_access_token)
 
     def _ensure_client(self):
         if self._client:
@@ -371,16 +391,12 @@ class CloudClient:
         return self._client
 
     # ---- auth ----
-    def _apply_business_auth_payload(
+    def _business_auth_context_from_payload(
         self,
         payload: dict[str, Any],
         *,
         username: str,
-        remember: bool,
-        remember_password: bool,
-        password: str,
-        persist: bool = True,
-    ) -> bool:
+    ) -> _AuthContext | None:
         access_token = str(payload.get("access_token") or "").strip()
         user_id = str(payload.get("user_id") or "").strip()
         role = str(payload.get("role") or "").strip()
@@ -394,7 +410,7 @@ class CloudClient:
             or not org_id
             or not isinstance(raw_project_ids, list)
         ):
-            return False
+            return None
         project_ids = tuple(
             dict.fromkeys(
                 str(project_id or "").strip()
@@ -402,56 +418,86 @@ class CloudClient:
                 if str(project_id or "").strip()
             )
         )
-        self._business_access_token = access_token
-        self._business_refresh_token = str(payload.get("refresh_token") or "")
-        self._session_ready = False
-        if self._business_refresh_token:
-            try:
-                self._ensure_client().auth.set_session(
-                    access_token,
-                    self._business_refresh_token,
-                )
-            except Exception:
-                pass
-        self._user_id = user_id
-        self._user_email = str(
-            payload.get("email") or username_to_email(username) or username or ""
+        context = _AuthContext(
+            access_token=access_token,
+            refresh_token=str(payload.get("refresh_token") or ""),
+            user_id=user_id,
+            email=str(payload.get("email") or username_to_email(username) or username or ""),
+            username=(username or "").strip(),
+            role=role,
+            org_id=org_id,
+            project_ids=project_ids,
+            force_password_change=bool(payload.get("force_password_change")),
+            password_policy_version=str(payload.get("password_policy_version") or ""),
         )
-        self._user_role = role
-        self._org_id = org_id
-        self._project_ids = project_ids
-        self._user_metadata = {
-            "force_password_change": bool(payload.get("force_password_change")),
-            "password_policy_version": str(payload.get("password_policy_version") or ""),
-        }
-        self._user_force_password_change = bool(payload.get("force_password_change"))
-        self._username = (username or "").strip()
-        if persist:
-            self._persist_business_auth_settings(
-                remember=remember,
-                remember_password=remember_password,
-                password=password,
+        return context
+
+    def _set_supabase_auth_context(self, context: _AuthContext) -> None:
+        if not context.refresh_token or context.access_token.count(".") != 2:
+            return
+        try:
+            self._ensure_client().auth.set_session(
+                context.access_token,
+                context.refresh_token,
             )
-        return True
+        except Exception:
+            pass
+
+    def _publish_business_auth_context(self, context: _AuthContext) -> None:
+        """Atomically expose a session only after heartbeat/scope verification."""
+        with self._auth_lock:
+            self._business_access_token = context.access_token
+            self._business_refresh_token = context.refresh_token
+            self._user_id = context.user_id
+            self._user_email = context.email
+            self._username = context.username
+            self._user_role = context.role
+            self._org_id = context.org_id
+            self._project_ids = context.project_ids
+            self._user_force_password_change = context.force_password_change
+            self._user_metadata = {
+                "force_password_change": context.force_password_change,
+                "password_policy_version": context.password_policy_version,
+            }
+            self._session_ready = True
+
+    def _current_auth_context(self) -> _AuthContext | None:
+        with self._auth_lock:
+            if not self._business_access_token or not self._user_id:
+                return None
+            return _AuthContext(
+                access_token=self._business_access_token,
+                refresh_token=self._business_refresh_token,
+                user_id=str(self._user_id),
+                email=str(self._user_email or ""),
+                username=str(self._username or ""),
+                role=str(self._user_role or ""),
+                org_id=self._org_id,
+                project_ids=self._project_ids,
+                force_password_change=self._user_force_password_change,
+                password_policy_version=str(
+                    self._user_metadata.get("password_policy_version") or ""
+                ),
+            )
 
     def _persist_business_auth_settings(
         self,
+        context: _AuthContext,
         *,
         remember: bool,
         remember_password: bool,
         password: str,
     ) -> None:
         """Commit remembered identity only after the online login contract succeeds."""
-        user_id = str(self._user_id or "")
         protected_password = _protect_secret(password) if remember_password else ""
-        self._save_setting(CONFIG_KEYS["user_id"], user_id)
-        self._save_setting(CONFIG_KEYS["user_email"], self._user_email or "")
+        self._save_setting(CONFIG_KEYS["user_id"], context.user_id)
+        self._save_setting(CONFIG_KEYS["user_email"], context.email)
         self._save_setting(
             CONFIG_KEYS["force_password_change"],
-            "1" if self._user_force_password_change else "0",
+            "1" if context.force_password_change else "0",
         )
         self._save_setting(CONFIG_KEYS["last_online_auth_ts"], str(time.time()))
-        self._save_setting(CONFIG_KEYS["username"], self._username or "")
+        self._save_setting(CONFIG_KEYS["username"], context.username)
         self._save_setting(CONFIG_KEYS["remember"], "1" if (remember or remember_password) else "0")
         if remember_password:
             self._save_setting(CONFIG_KEYS["password_enc"], protected_password)
@@ -466,22 +512,27 @@ class CloudClient:
         client = build_business_api_client(self.db, lambda: "")
         return client.auth_login(username, password)
 
-    def _validate_session_scope(self, heartbeat: dict[str, Any]) -> None:
+    def _validate_session_scope(
+        self,
+        heartbeat: dict[str, Any],
+        *,
+        auth_context: _AuthContext,
+    ) -> None:
         heartbeat_user_id = str(heartbeat.get("user_id") or "").strip()
         heartbeat_org_id = str(heartbeat.get("org_id") or "").strip()
         heartbeat_project_ids = heartbeat.get("project_ids")
         if (
             not heartbeat_user_id
-            or heartbeat_user_id != self.current_user_id()
+            or heartbeat_user_id != auth_context.user_id
             or not heartbeat_org_id
-            or heartbeat_org_id != self.current_org_id()
+            or heartbeat_org_id != auth_context.org_id
             or not isinstance(heartbeat_project_ids, list)
             or {
                 str(project_id or "").strip()
                 for project_id in heartbeat_project_ids
                 if str(project_id or "").strip()
             }
-            != set(self.current_project_ids())
+            != set(auth_context.project_ids)
         ):
             raise CloudSessionReadyError(
                 "server session scope did not match the authenticated identity",
@@ -534,21 +585,18 @@ class CloudClient:
                 "username and password are required",
                 code="credentials_required",
             )
+        self.clear_live_session()
         payload = self._business_api_auth_login(clean_username, password)
-        if not self._apply_business_auth_payload(
-            payload,
-            username=clean_username,
-            remember=remember,
-            remember_password=remember_password,
-            password=password,
-            persist=False,
-        ):
+        auth_context = self._business_auth_context_from_payload(
+            payload, username=clean_username
+        )
+        if auth_context is None:
             raise CloudSessionReadyError(
                 "authentication response was incomplete",
                 code="authentication_failed",
             )
         try:
-            heartbeat = self.session_heartbeat()
+            heartbeat = self.session_heartbeat(auth_context=auth_context)
         except CloudSessionReadyError:
             self.clear_live_session()
             raise
@@ -569,13 +617,13 @@ class CloudClient:
                 diagnostics_id=diagnostics_id,
             )
         try:
-            self._validate_session_scope(heartbeat)
+            self._validate_session_scope(heartbeat, auth_context=auth_context)
         except CloudSessionReadyError:
             self.clear_live_session()
             raise
-        self._session_ready = True
         try:
             self._persist_business_auth_settings(
+                auth_context,
                 remember=remember,
                 remember_password=remember_password,
                 password=password,
@@ -586,6 +634,14 @@ class CloudClient:
                 "secure credential persistence failed",
                 code="credential_protection_failed",
             ) from exc
+        except Exception as exc:
+            self.clear_live_session()
+            raise CloudSessionReadyError(
+                "remembered identity persistence failed",
+                code="identity_persistence_failed",
+            ) from exc
+        self._set_supabase_auth_context(auth_context)
+        self._publish_business_auth_context(auth_context)
         return dict(heartbeat)
 
     def ensure_active_session(self, *, force: bool = False) -> dict[str, Any]:
@@ -602,29 +658,33 @@ class CloudClient:
                 "org_id": self.current_org_id(),
                 "project_ids": list(self.current_project_ids()),
             }
-        if not self._business_access_token or not self._user_id:
+        auth_context = self._current_auth_context()
+        if auth_context is None:
             raise CloudSessionReadyError(
                 "authentication is required before session registration",
                 code="session_not_ready",
             )
         try:
-            heartbeat = self.session_heartbeat()
+            heartbeat = self.session_heartbeat(auth_context=auth_context)
         except CloudSessionReadyError:
-            self._session_ready = False
+            with self._auth_lock:
+                self._session_ready = False
             raise
         if heartbeat.get("active") is not True:
-            self._session_ready = False
+            with self._auth_lock:
+                self._session_ready = False
             raise CloudSessionReadyError(
                 "server did not confirm an active session",
                 code="session_not_active",
                 diagnostics_id=str(heartbeat.get("diagnostics_id") or ""),
             )
         try:
-            self._validate_session_scope(heartbeat)
+            self._validate_session_scope(heartbeat, auth_context=auth_context)
         except CloudSessionReadyError:
             self.clear_live_session()
             raise
-        self._session_ready = True
+        with self._auth_lock:
+            self._session_ready = True
         return dict(heartbeat)
 
     def logout(self) -> None:
@@ -642,17 +702,18 @@ class CloudClient:
                 self._client.auth.sign_out()
             except Exception:
                 pass
-        self._business_access_token = ""
-        self._business_refresh_token = ""
-        self._session_ready = False
-        self._user_id = None
-        self._user_email = None
-        self._username = None
-        self._user_role = None
-        self._org_id = ""
-        self._project_ids = ()
-        self._user_force_password_change = False
-        self._user_metadata = {}
+        with self._auth_lock:
+            self._business_access_token = ""
+            self._business_refresh_token = ""
+            self._session_ready = False
+            self._user_id = None
+            self._user_email = None
+            self._username = None
+            self._user_role = None
+            self._org_id = ""
+            self._project_ids = ()
+            self._user_force_password_change = False
+            self._user_metadata = {}
         self._save_setting(CONFIG_KEYS["remember"], "0")
         self._save_setting(CONFIG_KEYS["remember_pw"], "0")
         self._save_setting(CONFIG_KEYS["password_enc"], "")
@@ -660,31 +721,32 @@ class CloudClient:
 
     def clear_live_session(self) -> None:
         """Drop only the live auth state while preserving remembered identity."""
-        self._business_access_token = ""
-        self._business_refresh_token = ""
-        self._session_ready = False
+        with self._auth_lock:
+            self._business_access_token = ""
+            self._business_refresh_token = ""
+            self._session_ready = False
         if self._client:
             try:
                 self._client.auth.sign_out()
             except Exception:
                 pass
-        self._user_id = None
-        self._user_email = None
-        self._username = None
-        self._user_role = None
-        self._org_id = ""
-        self._project_ids = ()
-        self._user_force_password_change = False
-        self._user_metadata = {}
+        with self._auth_lock:
+            self._user_id = None
+            self._user_email = None
+            self._username = None
+            self._user_role = None
+            self._org_id = ""
+            self._project_ids = ()
+            self._user_force_password_change = False
+            self._user_metadata = {}
 
     def restore_user_from_settings(self) -> Optional[str]:
-        self._user_id = self._setting(CONFIG_KEYS["user_id"])
-        self._user_email = self._setting(CONFIG_KEYS["user_email"])
-        self._username = self._setting(CONFIG_KEYS["username"])
-        self._user_force_password_change = (
-            self._setting(CONFIG_KEYS["force_password_change"]) == "1"
-        )
-        return self._user_id
+        """Return remembered prefill identity without publishing a live login.
+
+        The active user/token/scope fields remain empty until authentication and
+        ``/sessions/heartbeat`` have both completed successfully.
+        """
+        return self._setting(CONFIG_KEYS["user_id"])
 
     def remembered_password(self) -> Optional[str]:
         """Decrypted stored password for pre-fill, or ``None`` (记住密码).
@@ -708,27 +770,33 @@ class CloudClient:
 
     def current_username(self) -> str:
         """Login username of the current user (empty when unknown/logged out)."""
-        return str(self._username or "")
+        with self._auth_lock:
+            return str(self._username or "") if self._session_ready else ""
 
     def current_user_id(self) -> str:
         """User id of the logged-in user (empty string when logged out)."""
-        return str(self._user_id or "")
+        with self._auth_lock:
+            return str(self._user_id or "") if self._session_ready else ""
 
     def current_role(self) -> str:
         """Role from the login JWT (``app_metadata.role``), e.g. ``super_admin`` / ``special_editor``
         / ``guest``. Empty when logged out / offline / no role assigned (Phase 5 角色传播)。"""
-        return str(self._user_role or "")
+        with self._auth_lock:
+            return str(self._user_role or "") if self._session_ready else ""
 
     def current_org_id(self) -> str:
         """Server-authoritative organization id for the active login."""
-        return str(self._org_id or "")
+        with self._auth_lock:
+            return str(self._org_id or "") if self._session_ready else ""
 
     def current_project_ids(self) -> tuple[str, ...]:
         """Authorized project ids returned by the active server login."""
-        return tuple(self._project_ids or ())
+        with self._auth_lock:
+            return tuple(self._project_ids or ()) if self._session_ready else ()
 
     def current_user_requires_password_change(self) -> bool:
-        return bool(self._user_force_password_change)
+        with self._auth_lock:
+            return bool(self._session_ready and self._user_force_password_change)
 
     def current_user_is_admin(self) -> bool:
         return self.current_role() in {"super_admin", "admin"}
@@ -909,30 +977,33 @@ class CloudClient:
         return self._admin_api_url_override or DEFAULT_ADMIN_API_URL.rstrip("/")
 
     def _access_token(self) -> str:
-        """Current login access token (the caller's own JWT), or "" if offline.
+        """Current published login JWT, or ``""`` when no session is ready.
 
-        Admin operations are sent with this token so the server can verify the
-        caller is an admin. There is no live session after an offline "remember
-        me" launch — callers should surface a "please log in online" message.
+        Remembered identity alone never publishes this token.
         """
-        if self._business_access_token:
-            return self._business_access_token
-        c = self._client
-        if c is None:
-            return ""
-        try:
-            sess = c.auth.get_session()
-        except Exception:
-            return ""
-        return str(getattr(sess, "access_token", "") or "") if sess else ""
+        with self._auth_lock:
+            if self._session_ready and self._business_access_token:
+                return self._business_access_token
+        return ""
 
-    def _admin_request(self, method: str, path: str, payload: Optional[dict] = None) -> Any:
+    def _admin_request(
+        self,
+        method: str,
+        path: str,
+        payload: Optional[dict] = None,
+        *,
+        access_token: str | None = None,
+    ) -> Any:
         """Call the admin helper with the caller's token; raise a friendly error.
 
         Returns the parsed JSON body on success. Never sends the master key — only
         the user's own access token (the server holds the master key).
         """
-        token = self._access_token()
+        token = (
+            str(access_token or "").strip()
+            if access_token is not None
+            else self._access_token()
+        )
         if not token:
             raise RuntimeError("请先在线登录后再使用用户管理（当前为离线会话）。")
         import httpx
@@ -1155,9 +1226,15 @@ class CloudClient:
         except Exception:
             return ""
 
-    def session_heartbeat(self) -> dict:
+    def session_heartbeat(self, *, auth_context: _AuthContext | None = None) -> dict:
         """Tell the server this instance is alive (every ~60s). Returns
         ``{others_online, other_devices}`` for the multi-login reminder."""
+        context = auth_context or self._current_auth_context()
+        if context is None:
+            raise CloudSessionReadyError(
+                "authentication is required before session registration",
+                code="session_not_ready",
+            )
         return self._admin_request(
             "POST",
             "/sessions/heartbeat",
@@ -1167,6 +1244,7 @@ class CloudClient:
                 "machine_id": self.machine_id(),
                 "app_version": self.app_version(),
             },
+            access_token=context.access_token,
         )
 
     def session_end(self) -> dict:
@@ -1187,7 +1265,8 @@ class CloudClient:
 
         Returns ``{"user_id", "username", "email"}`` only when a prior login set
         the *remember* flag. It never establishes a session or authorizes cached
-        business data. The password itself is never stored.
+        business data. If the user separately opts into remember-password, its
+        DPAPI ciphertext is stored for same-Windows-account prefill only.
         """
         if self._setting(CONFIG_KEYS["remember"]) != "1":
             return None

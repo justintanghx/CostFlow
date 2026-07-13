@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -45,6 +46,9 @@ CLOUD_UI_VIEW_KEYS = frozenset(
 )
 COMPOSITE_WIDGET_VIEW_KEYS = frozenset(
     {"payment", "project_budget", "metrics", "cost_report"}
+)
+CLOUD_JOB_STATUSES = frozenset(
+    {"queued", "leased", "running", "failed", "succeeded", "dead"}
 )
 
 
@@ -214,10 +218,10 @@ class CloudRuntimeAdapter(Protocol):
 class VerifiedSnapshotStore:
     """Encrypted current-snapshot store with an atomic per-scope switch.
 
-    Scope and cache identities are SHA-256 digests.  Business payloads are
-    compressed/protected by the same DPAPI boundary used by the existing API
-    read cache.  A row can only be read by presenting the online manifest that
-    names its exact revision and content hash.
+    Scope and cache identities are SHA-256 digests.  Canonical JSON payloads are
+    protected by the same DPAPI boundary used by the existing API read cache.
+    A row can only be read by presenting the online manifest that names its
+    exact revision and content hash.
     """
 
     def __init__(
@@ -412,14 +416,18 @@ class HttpCloudRuntime:
         self.ensure_session_ready()
         if not command.job_type or not command.idempotency_key or not command.client_job_id:
             raise ValueError("job type, idempotency key and client job id are required")
-        return self._adapter.start_job(command)
+        status = self._adapter.start_job(command)
+        _validate_job_status(status)
+        return status
 
     def observe_job(self, job_id: str) -> JobStatus:
         self.ensure_session_ready()
         clean_job_id = str(job_id or "").strip()
         if not clean_job_id:
             raise ValueError("job_id is required")
-        return self._adapter.observe_job(clean_job_id)
+        status = self._adapter.observe_job(clean_job_id)
+        _validate_job_status(status, expected_job_id=clean_job_id)
+        return status
 
     def subscribe_scope_changes(
         self,
@@ -638,7 +646,10 @@ class HttpxCloudRuntimeAdapter:
     def observe_job(self, job_id: str) -> JobStatus:
         from urllib.parse import quote
 
-        return _job_from_payload(self._request("GET", f"/jobs/{quote(job_id, safe='')}"))
+        return _job_from_payload(
+            self._request("GET", f"/jobs/{quote(job_id, safe='')}"),
+            expected_job_id=job_id,
+        )
 
     def stream_scope_changes(
         self,
@@ -757,6 +768,8 @@ class HttpxCloudRuntimeAdapter:
         raise self._error_from_response(status, payload)
 
     def _headers(self) -> dict[str, str]:
+        from costflow import __version__
+
         token = str(self._token_provider() or "").strip()
         session_id = str(self._session_id_provider() or "").strip()
         if not token or not session_id:
@@ -767,6 +780,7 @@ class HttpxCloudRuntimeAdapter:
         return {
             "Authorization": f"Bearer {token}",
             "X-CostFlow-Actor-Session-Id": session_id,
+            "X-CostFlow-Client-Version": str(__version__),
             "X-CostFlow-Operation-Id": uuid.uuid4().hex,
             "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
         }
@@ -990,6 +1004,8 @@ def _validate_manifest(manifest: SnapshotManifest) -> None:
         raise SnapshotVerificationError("snapshot manifest is incomplete")
     if manifest.event_sequence < 0:
         raise SnapshotVerificationError("snapshot event sequence is invalid")
+    if str(manifest.scope.view_key or "").strip() not in CLOUD_UI_VIEW_KEYS:
+        raise SnapshotVerificationError("snapshot view key is not a supported ViewMode")
 
 
 def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) -> None:
@@ -1013,6 +1029,8 @@ def _validate_requested_scope(
     view_key = str(scope.view_key or "").strip()
     if not account_id or not org_id or not project_id or not view_key:
         raise SnapshotVerificationError("snapshot scope identity is incomplete")
+    if view_key not in CLOUD_UI_VIEW_KEYS:
+        raise SnapshotVerificationError("snapshot view key is not a supported ViewMode")
     if not str(ready_user_id or "").strip() or account_id != str(ready_user_id).strip():
         raise SnapshotVerificationError("snapshot account identity is not the active session")
     if authorized_project_ids is None:
@@ -1037,7 +1055,7 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("snapshot authority scope mismatch")
     view_key = str(expected_scope.view_key or "").strip()
     if view_key not in CLOUD_UI_VIEW_KEYS:
-        return
+        raise SnapshotVerificationError("snapshot view key is not a supported ViewMode")
     payload = envelope.payload
     if not isinstance(payload, dict):
         raise SnapshotVerificationError("cloud UI snapshot payload is malformed")
@@ -1207,14 +1225,66 @@ def _manifest_from_payload(scope: CloudScope, payload: Mapping[str, Any]) -> Sna
     )
 
 
-def _job_from_payload(payload: Mapping[str, Any]) -> JobStatus:
-    return JobStatus(
-        job_id=str(payload.get("job_id") or ""),
-        status=str(payload.get("status") or ""),
-        progress=float(payload.get("progress") or 0.0),
-        output_revision=str(payload.get("output_revision") or ""),
+def _job_from_payload(
+    payload: Mapping[str, Any],
+    *,
+    expected_job_id: str = "",
+) -> JobStatus:
+    raw_job_id = payload.get("job_id")
+    raw_status = payload.get("status")
+    raw_progress = payload.get("progress")
+    raw_output_revision = payload.get("output_revision", "")
+    if not isinstance(raw_job_id, str):
+        raise SnapshotVerificationError("job response job id is invalid")
+    if not isinstance(raw_status, str):
+        raise SnapshotVerificationError("job response status is invalid")
+    if isinstance(raw_progress, bool) or not isinstance(raw_progress, (int, float)):
+        raise SnapshotVerificationError("job progress is invalid")
+    if not isinstance(raw_output_revision, str):
+        raise SnapshotVerificationError("job output revision is invalid")
+    status = JobStatus(
+        job_id=raw_job_id,
+        status=raw_status,
+        progress=float(raw_progress),
+        output_revision=raw_output_revision,
         diagnostics_id=str(payload.get("diagnostics_id") or ""),
     )
+    _validate_job_status(status, expected_job_id=expected_job_id)
+    return status
+
+
+def _validate_job_status(status: JobStatus, *, expected_job_id: str = "") -> None:
+    raw_job_id = status.job_id
+    raw_state = status.status
+    if not isinstance(raw_job_id, str):
+        raise SnapshotVerificationError("job response job id is invalid")
+    if not isinstance(raw_state, str):
+        raise SnapshotVerificationError("job response status is invalid")
+    job_id = raw_job_id.strip()
+    state = raw_state.strip()
+    if not job_id or job_id != raw_job_id:
+        raise SnapshotVerificationError("job response omitted job id")
+    if expected_job_id and job_id != str(expected_job_id).strip():
+        raise SnapshotVerificationError("job id mismatch")
+    if not state or state != raw_state:
+        raise SnapshotVerificationError("job response omitted status")
+    if state not in CLOUD_JOB_STATUSES:
+        raise SnapshotVerificationError("job response status is invalid")
+    progress = status.progress
+    if (
+        isinstance(progress, bool)
+        or not isinstance(progress, (int, float))
+        or not math.isfinite(float(progress))
+        or not 0.0 <= float(progress) <= 1.0
+    ):
+        raise SnapshotVerificationError("job progress is invalid")
+    if not isinstance(status.output_revision, str):
+        raise SnapshotVerificationError("job output revision is invalid")
+    output_revision = status.output_revision.strip()
+    if output_revision != status.output_revision:
+        raise SnapshotVerificationError("job output revision is invalid")
+    if state == "succeeded" and not output_revision:
+        raise SnapshotVerificationError("terminal job omitted output revision")
 
 
 def _response_payload(response) -> dict[str, Any]:

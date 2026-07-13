@@ -66,6 +66,17 @@ def _client_with_token(tmp_path, token="tok-123"):
         auth = _Auth()
 
     client._client = _Fake()
+    if token:
+        # Admin/session calls are available only after the server heartbeat has
+        # published the authenticated identity and scope.
+        client._business_access_token = token
+        client._user_id = "u1"
+        client._user_email = "admin@costflow.local"
+        client._username = "admin"
+        client._user_role = "super_admin"
+        client._org_id = "org1"
+        client._project_ids = ("p1",)
+        client._session_ready = True
     return client, db
 
 

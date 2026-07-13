@@ -254,7 +254,7 @@ def _patch_business_api_login(client, seen=None, **overrides):
         return dict(payload)
 
     client._business_api_auth_login = fake_login
-    client.session_heartbeat = lambda: {
+    client.session_heartbeat = lambda *, auth_context: {
         "ok": True,
         "active": True,
         "session_id": client.session_id(),
@@ -266,7 +266,8 @@ def _patch_business_api_login(client, seen=None, **overrides):
 
 def test_login_with_username_maps_and_remembers(tmp_path):
     """login_with_username calls the business API auth facade and persists
-    remembered identity only after session readiness. The password is never persisted."""
+    remembered identity only after session readiness. Without the separate
+    remember-password opt-in, no password ciphertext is persisted."""
     from costflow.db import open_db
     from costflow.services.cloud import CloudClient
 
@@ -292,10 +293,17 @@ def test_login_with_username_maps_and_remembers(tmp_path):
     assert remembered["username"] == "ZhangSan"
     assert "password" not in remembered
 
-    # A fresh client over the same DB restores the username + remembered identity.
+    # A fresh client over the same DB can read remembered prefill data, but it
+    # must not publish that identity as a live login before a new heartbeat.
     client2 = CloudClient(db)
-    client2.restore_user_from_settings()
-    assert client2.current_username() == "ZhangSan"
+    assert client2.restore_user_from_settings() == "uid-1"
+    assert client2.is_logged_in is False
+    assert client2.is_session_ready is False
+    assert client2._access_token() == ""
+    assert client2.current_user_id() == ""
+    assert client2.current_username() == ""
+    assert client2.current_org_id() == ""
+    assert client2.current_project_ids() == ()
     assert client2.remembered_user()["user_id"] == "uid-1"
 
     # Logout clears the remember flag; no remembered prefill next launch.
@@ -354,6 +362,9 @@ def test_admin_mfa_enrollment_required_only_for_admin_without_verified_totp(tmp_
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
     client.configure("http://example.invalid", "anon-key")
+    client._session_ready = True
+    client._user_id = "admin-1"
+    client._business_access_token = "token"
     client._user_role = "super_admin"
     client._client = types.SimpleNamespace(
         auth=types.SimpleNamespace(
@@ -451,6 +462,9 @@ def test_mfa_verify_totp_code_updates_live_user_state(tmp_path):
     db = open_db(str(tmp_path / "t.db"))
     client = CloudClient(db)
     client.configure("http://example.invalid", "anon-key")
+    client._session_ready = True
+    client._user_id = "admin-1"
+    client._business_access_token = "old-token"
 
     class _User:
         id = "admin-1"

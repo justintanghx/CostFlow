@@ -407,16 +407,17 @@ def test_matching_but_invalid_cached_ui_snapshot_is_cleared_and_rejected(tmp_pat
     assert store.load(manifest) is None
 
 
-def test_non_ui_adapter_snapshot_accepts_list_payload_with_same_canonical_hash_rule(tmp_path):
+def test_snapshot_rejects_non_viewmode_payload_before_cache_activation(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
         SnapshotEnvelope,
         SnapshotManifest,
+        SnapshotVerificationError,
         VerifiedSnapshotStore,
         canonical_content_hash,
     )
 
-    payload = [{"id": "1", "amount": "10"}, {"id": "2", "amount": "20"}]
+    payload = {"arbitrary": "json"}
     scope = _scope(view_key="runtime_test")
     manifest = SnapshotManifest(
         scope=scope,
@@ -424,12 +425,20 @@ def test_non_ui_adapter_snapshot_accepts_list_payload_with_same_canonical_hash_r
         content_hash=canonical_content_hash(payload),
         event_sequence=3,
     )
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    adapter = _Adapter([manifest], [SnapshotEnvelope(manifest=manifest, payload=payload)])
     runtime = HttpCloudRuntime(
-        _Adapter([manifest], [SnapshotEnvelope(manifest=manifest, payload=payload)]),
-        cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
+        adapter,
+        cache=store,
     )
 
-    assert runtime.load_authoritative_snapshot(scope).payload == payload
+    with pytest.raises(SnapshotVerificationError, match="view key"):
+        runtime.load_authoritative_snapshot(scope)
+
+    assert adapter.manifest_calls == 0
+    assert adapter.snapshot_calls == 0
+    with pytest.raises(SnapshotVerificationError, match="view key"):
+        store.activate(SnapshotEnvelope(manifest=manifest, payload=payload))
 
 
 def test_sse_gap_and_hash_mismatch_force_authoritative_snapshot_reload(tmp_path):
@@ -591,6 +600,17 @@ class _SequencedStreamingHttpClient(_HttpClient):
     def stream(self, method, url, **kwargs):
         self.stream_calls.append((method, url, kwargs))
         return self._stream_responses.pop(0)
+
+
+class _RequestAndStreamHttpClient(_HttpClient):
+    def __init__(self, responses, stream_response):
+        super().__init__(responses)
+        self.stream_response = stream_response
+        self.stream_calls = []
+
+    def stream(self, method, url, **kwargs):
+        self.stream_calls.append((method, url, kwargs))
+        return self.stream_response
 
 
 class _FailingStreamResponse(_StreamResponse):
@@ -965,6 +985,185 @@ def test_http_sse_session_unknown_reregisters_and_retries_exactly_once():
     assert len(client.stream_calls) == 2
 
 
+def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
+    import costflow
+    from costflow.services.cloud_runtime import (
+        CloudScope,
+        HttpxCloudRuntimeAdapter,
+        JobCommand,
+        MutationCommand,
+        SessionReady,
+        SnapshotManifest,
+    )
+
+    scope = CloudScope(account_id="u1", org_id="org1", project_id="p1", view_key="flow")
+    manifest = SnapshotManifest(
+        scope=scope,
+        revision="r1",
+        content_hash="h1",
+        event_sequence=1,
+    )
+    client = _RequestAndStreamHttpClient(
+        [
+            _Response(200, {"revision": "r1", "content_hash": "h1", "event_sequence": 1}),
+            _Response(
+                200,
+                {
+                    "manifest": {
+                        "revision": "r1",
+                        "content_hash": "h1",
+                        "event_sequence": 1,
+                    },
+                    "payload": {},
+                },
+            ),
+            _Response(
+                200,
+                {
+                    "revision": "r2",
+                    "content_hash": "h2",
+                    "event_sequence": 2,
+                    "payload": {},
+                },
+            ),
+            _Response(200, {"job_id": "job-1", "status": "queued", "progress": 0}),
+            _Response(
+                200,
+                {
+                    "job_id": "job-1",
+                    "status": "succeeded",
+                    "progress": 1,
+                    "output_revision": "projection-r2",
+                },
+            ),
+        ],
+        _StreamResponse(
+            [
+                "id: 3",
+                "event: mutation",
+                'data: {"sequence":3,"revision":"r3","content_hash":"h3","payload":{}}',
+                "",
+            ]
+        ),
+    )
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+
+    adapter.fetch_snapshot_manifest(scope)
+    adapter.fetch_snapshot(manifest)
+    adapter.submit_mutation(
+        MutationCommand(
+            operation="update_field",
+            entity_type="flow",
+            entity_id="row-1",
+            field_key="amount",
+            expected_revision="field-r1",
+            payload={"value": "1"},
+            idempotency_key="mutation-idem",
+            client_mutation_id="client-mutation-1",
+        )
+    )
+    adapter.start_job(
+        JobCommand(
+            job_type="recalculate",
+            scope=scope,
+            idempotency_key="job-idem",
+            client_job_id="client-job-1",
+        )
+    )
+    adapter.observe_job("job-1")
+    assert next(adapter.stream_scope_changes(scope, last_event_id=2)).sequence == 3
+
+    calls = [*client.calls, *client.stream_calls]
+    assert len(calls) == 6
+    assert {
+        call[2]["headers"]["X-CostFlow-Client-Version"] for call in calls
+    } == {costflow.__version__}
+
+
+@pytest.mark.parametrize(
+    ("method", "response", "expected_job_id", "message"),
+    [
+        ("start", {"job_id": "", "status": "queued", "progress": 0}, "", "job id"),
+        ("start", {"job_id": 1, "status": "queued", "progress": 0}, "", "job id"),
+        ("start", {"job_id": "job-1", "status": "", "progress": 0}, "", "status"),
+        ("start", {"job_id": "job-1", "status": " queued ", "progress": 0}, "", "status"),
+        (
+            "start",
+            {"job_id": "job-1", "status": "unknown", "progress": 0},
+            "",
+            "status",
+        ),
+        ("start", {"job_id": "job-1", "status": "queued", "progress": -0.1}, "", "progress"),
+        ("start", {"job_id": "job-1", "status": "queued", "progress": 1.1}, "", "progress"),
+        ("start", {"job_id": "job-1", "status": "queued"}, "", "progress"),
+        ("start", {"job_id": "job-1", "status": "queued", "progress": "0.5"}, "", "progress"),
+        ("start", {"job_id": "job-1", "status": "queued", "progress": "nan"}, "", "progress"),
+        (
+            "start",
+            {"job_id": "job-1", "status": "succeeded", "progress": 1},
+            "",
+            "output revision",
+        ),
+        (
+            "start",
+            {
+                "job_id": "job-1",
+                "status": "succeeded",
+                "progress": 1,
+                "output_revision": 2,
+            },
+            "",
+            "output revision",
+        ),
+        (
+            "observe",
+            {
+                "job_id": "job-other",
+                "status": "succeeded",
+                "progress": 1,
+                "output_revision": "r2",
+            },
+            "job-1",
+            "job id mismatch",
+        ),
+    ],
+)
+def test_http_jobs_fail_closed_on_invalid_authority(
+    method, response, expected_job_id, message
+):
+    from costflow.services.cloud_runtime import (
+        HttpxCloudRuntimeAdapter,
+        JobCommand,
+        SessionReady,
+        SnapshotVerificationError,
+    )
+
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=_HttpClient([_Response(200, response)]),
+    )
+
+    with pytest.raises(SnapshotVerificationError, match=message):
+        if method == "observe":
+            adapter.observe_job(expected_job_id)
+        else:
+            adapter.start_job(
+                JobCommand(
+                    job_type="recalculate",
+                    scope=_scope(),
+                    idempotency_key="job-idem",
+                    client_job_id="client-job-1",
+                )
+            )
 def test_http_sse_repeated_session_unknown_does_not_reregister_twice():
     from costflow.services.cloud_runtime import (
         CloudRuntimeAuthError,
