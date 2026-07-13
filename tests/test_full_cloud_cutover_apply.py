@@ -4,6 +4,8 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Iterable
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -333,3 +335,31 @@ def test_cutover_parity_hash_includes_injected_organization_identity() -> None:
     ) != canonical_target_rows_hash(
         [second], primary_key=table.primary_key, columns=cutover_parity_columns(table)
     )
+
+
+def test_cutover_parity_hash_normalizes_postgres_numeric_and_timestamp_types() -> None:
+    source = {
+        "id": "1",
+        "amount": 12.5,
+        "updated_at": "2026-07-13T08:00:00Z",
+        "payload": {"count": 2},
+    }
+    persisted = {
+        "id": "1",
+        "amount": Decimal("12.5000"),
+        "updated_at": datetime(2026, 7, 13, 8, 0, tzinfo=UTC),
+        "payload": {"count": Decimal("2.0")},
+    }
+
+    assert canonical_target_rows_hash(
+        [source], primary_key=("id",), columns=tuple(source)
+    ) == canonical_target_rows_hash(
+        [persisted], primary_key=("id",), columns=tuple(source)
+    )
+
+    with pytest.raises(ValueError, match="non-finite"):
+        canonical_target_rows_hash(
+            [{"id": "1", "amount": float("nan")}],
+            primary_key=("id",),
+            columns=("id", "amount"),
+        )

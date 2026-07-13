@@ -15,9 +15,11 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import UUID
 
 from costflow.services.full_cloud_cutover import (
     PROTECTED_CLOUD_TABLES,
@@ -380,7 +382,10 @@ def canonical_target_rows_hash(
     for row in rows:
         if any(row.get(key) in (None, "") for key in primary_key):
             raise ValueError("target parity row has an empty primary key")
-        normalized = {column: row.get(column) for column in columns}
+        normalized = {
+            column: _canonical_target_value(row.get(column), column=column)
+            for column in columns
+        }
         payload = json.dumps(
             normalized,
             ensure_ascii=False,
@@ -390,6 +395,50 @@ def canonical_target_rows_hash(
         row_digests.append(hashlib.sha256(payload.encode("utf-8")).hexdigest())
     row_digests.sort()
     return hashlib.sha256("\n".join(row_digests).encode("ascii")).hexdigest()
+
+
+def _canonical_target_value(value: Any, *, column: str = "") -> Any:
+    if value is None or isinstance(value, (str, bool)):
+        if isinstance(value, str) and column.endswith("_at"):
+            return _canonical_timestamp(value)
+        return value
+    if isinstance(value, (int, float, Decimal)):
+        try:
+            number = Decimal(str(value))
+        except InvalidOperation as exc:
+            raise ValueError(f"invalid numeric cutover value: {value!r}") from exc
+        if not number.is_finite():
+            raise ValueError(f"non-finite numeric cutover value: {value!r}")
+        text = "0" if number == 0 else format(number.normalize(), "f")
+        return {"$number": text}
+    if isinstance(value, datetime):
+        return _canonical_timestamp(value)
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, bytes):
+        return {"$bytes": value.hex()}
+    if isinstance(value, dict):
+        return {
+            str(key): _canonical_target_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_canonical_target_value(item) for item in value]
+    raise TypeError(f"unsupported cutover parity value: {type(value).__name__}")
+
+
+def _canonical_timestamp(value: str | datetime) -> str:
+    parsed = value
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return value
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC)
+    return parsed.isoformat(timespec="microseconds")
 
 
 def active_cutover_rows_count(rows: Iterable[dict[str, Any]]) -> int:
