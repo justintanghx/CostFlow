@@ -204,6 +204,14 @@ if ($mainSignature.Status -ne "Valid" -or $setupSignature.Status -ne "Valid") {
 $mainThumbprint = $mainSignature.SignerCertificate.Thumbprint
 $setupThumbprint = $setupSignature.SignerCertificate.Thumbprint
 if ($mainThumbprint -ne $setupThumbprint) { throw "主 EXE 与 Setup signer 不一致" }
+if ($FullSetup) {
+    $fullSetupExe = "release_out\CostFlow-Full-Setup-$Version.exe"
+    $fullSetupSignature = Get-AuthenticodeSignature -LiteralPath $fullSetupExe
+    if ($fullSetupSignature.Status -ne "Valid") { throw "Full Setup 必须 Authenticode=Valid" }
+    if ($fullSetupSignature.SignerCertificate.Thumbprint -ne $mainThumbprint) {
+        throw "Full Setup 与主 EXE signer 不一致"
+    }
+}
 
 $promotionManifest = "release_out\promotion-manifest-$Version.json"
 python scripts\release_promotion_manifest.py build `

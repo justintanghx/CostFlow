@@ -218,7 +218,9 @@
     "conflict_log": {
       "disposition": "sync_control_exclude",
       "pending_predicate": "resolution IS NULL",
-      "cloud_absent_action": "preserve"
+      "unresolved_action": "discard_after_authority_capture",
+      "cloud_absent_action": "preserve",
+      "reason": "The user-approved cutover makes this computer's durable business facts authoritative; retired sync conflicts are control state, not uploadable business facts."
     },
     "contract_rows": {
       "disposition": "derived_rebuild_exclude",
@@ -306,7 +308,9 @@
     "sync_queue": {
       "disposition": "sync_control_exclude",
       "pending_predicate": "status IN ('pending', 'retry', 'dead')",
-      "cloud_absent_action": "preserve"
+      "unresolved_action": "discard_after_authority_capture",
+      "cloud_absent_action": "preserve",
+      "reason": "The user-approved cutover captures the durable rows behind this retired delivery queue; queue entries themselves are not business authority."
     },
     "sync_runtime": {
       "disposition": "schema_runtime_exclude",

@@ -116,6 +116,15 @@ def test_promotion_rejects_manifest_if_feed_is_not_last(tmp_path: Path) -> None:
         module.load_promotion_manifest(path)
 
 
+def test_optional_full_setup_has_a_distinct_promotion_role() -> None:
+    module = _load_promotion_module()
+
+    assert module._asset_role(Path("CostFlow-win-Setup.exe"), version="2.2.2") == "setup"
+    assert (
+        module._asset_role(Path("CostFlow-Full-Setup-2.2.2.exe"), version="2.2.2") == "full_setup"
+    )
+
+
 def test_release_script_never_mutates_committed_version() -> None:
     text = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
 
@@ -127,3 +136,4 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "git rev-parse 'HEAD^{tree}'" in text
     assert 'Join-Path $portableStage ".portable"' in text
     assert "Compress-Archive -LiteralPath $portableInputs" in text
+    assert "$fullSetupSignature" in text

@@ -10,7 +10,10 @@ import pytest
 
 from costflow.services.full_cloud_cutover import (
     build_cutover_plan,
+    cutover_policy_sha256,
     load_table_policy,
+    verify_cutover_bundle,
+    write_cutover_bundle,
 )
 
 
@@ -121,6 +124,37 @@ def test_cutover_plan_blocks_unclassified_tables_before_any_target_action(tmp_pa
     assert plan.ready is False
     assert "unclassified local table: presenter_cache" in plan.blocking_issues
     assert plan.target_actions_authorized is False
+
+
+def test_cutover_plan_can_explicitly_discard_superseded_sync_control_rows(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "authority.db"
+    digest = _make_db(database)
+    policy_path = _policy(tmp_path / "policy.json")
+    payload = json.loads(policy_path.read_text(encoding="utf-8"))
+    payload["tables"]["sync_queue"].update(
+        {
+            "unresolved_action": "discard_after_authority_capture",
+            "reason": (
+                "The approved cutover makes this device's durable facts authoritative; "
+                "the retired delivery queue is not business data."
+            ),
+        }
+    )
+    policy_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    plan = build_cutover_plan(
+        database,
+        expected_sha256=digest,
+        policy=load_table_policy(policy_path),
+    )
+
+    sync = next(item for item in plan.tables if item.table_name == "sync_queue")
+    assert plan.ready is True
+    assert sync.unresolved_control_rows == 1
+    assert sync.unresolved_action == "discard_after_authority_capture"
+    assert sync.upload is False
 
 
 def test_cutover_plan_rejects_source_hash_mismatch_before_open(tmp_path: Path) -> None:
@@ -259,3 +293,59 @@ def test_cutover_plan_blocks_two_nonempty_sources_for_one_target(tmp_path: Path)
     assert plan.blocking_issues == (
         "multiple non-empty local tables target business_rows: new_source, old_source",
     )
+
+
+def test_cutover_bundle_exports_exact_selected_rows_and_plan_hashes(tmp_path: Path) -> None:
+    database = tmp_path / "authority.db"
+    digest = _make_db(database)
+    policy_path = _policy(tmp_path / "policy.json")
+    payload = json.loads(policy_path.read_text(encoding="utf-8"))
+    payload["tables"]["sync_queue"].update(
+        {
+            "unresolved_action": "discard_after_authority_capture",
+            "reason": "Approved authority capture supersedes retired delivery state.",
+        }
+    )
+    policy_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    policy = load_table_policy(policy_path)
+    bundle = write_cutover_bundle(
+        database,
+        expected_sha256=digest,
+        policy=policy,
+        output_dir=tmp_path / "bundle",
+        now=datetime(2026, 7, 13, tzinfo=UTC),
+    )
+
+    manifest = json.loads(Path(bundle.manifest_path).read_text(encoding="utf-8"))
+    exported = {item["source_table"]: item for item in manifest["tables"]}
+    assert manifest["source_sha256"] == digest
+    assert manifest["policy_sha256"] == cutover_policy_sha256(policy)
+    assert manifest["ready"] is True
+    assert exported["cloud_project_master"]["row_count"] == 1
+    assert exported["audit_log"]["row_count"] == 1
+    assert exported["presenter_cache"]["exported"] is False
+    assert exported["sync_queue"]["exported"] is False
+    for item in manifest["tables"]:
+        if item["exported"]:
+            table_file = Path(bundle.directory) / item["file_name"]
+            assert table_file.is_file()
+            assert hashlib.sha256(table_file.read_bytes()).hexdigest() == item["sha256"]
+            assert item["sha256"] == item["selected_content_hash"]
+
+    assert verify_cutover_bundle(
+        Path(bundle.manifest_path),
+        expected_source_sha256=digest,
+        expected_policy_sha256=cutover_policy_sha256(policy),
+        expected_policy=policy,
+    ).ok
+    project_file = Path(bundle.directory) / exported["cloud_project_master"]["file_name"]
+    project_file.write_text('{"project_id":"tampered"}\n', encoding="utf-8")
+    verification = verify_cutover_bundle(
+        Path(bundle.manifest_path),
+        expected_source_sha256=digest,
+        expected_policy_sha256=cutover_policy_sha256(policy),
+        expected_policy=policy,
+    )
+    assert verification.ok is False
+    assert any("hash mismatch" in issue for issue in verification.issues)

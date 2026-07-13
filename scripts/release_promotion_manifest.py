@@ -51,6 +51,8 @@ def _asset_role(path: Path, *, version: str) -> str:
         return "package_full"
     if lower.endswith("-delta.nupkg") and version in name:
         return "package_delta"
+    if lower == f"costflow-full-setup-{version}.exe".lower():
+        return "full_setup"
     if lower.endswith("-setup.exe"):
         return "setup"
     if lower.endswith("-portable.zip"):
