@@ -198,6 +198,7 @@ def activate_existing_window(pid: int | None) -> bool:
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
         SW_RESTORE = 9
+        GW_OWNER = 4
 
         hwnds: list[int] = []
 
@@ -208,7 +209,11 @@ def activate_existing_window(pid: int | None) -> bool:
             wpid = wintypes.DWORD()
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wpid))
             # 只认目标进程、且有标题的顶层窗口(过滤掉无标题的辅助/隐藏窗口)。
-            if wpid.value == int(pid) and user32.GetWindowTextLengthW(hwnd) > 0:
+            if (
+                wpid.value == int(pid)
+                and user32.GetWindowTextLengthW(hwnd) > 0
+                and not user32.GetWindow(hwnd, GW_OWNER)
+            ):
                 hwnds.append(hwnd)
             return True
 
@@ -233,6 +238,8 @@ def activate_existing_window(pid: int | None) -> bool:
             finally:
                 if attached:
                     user32.AttachThreadInput(our_thread, fg_thread, False)
-        return True
+            if user32.GetForegroundWindow() == hwnd:
+                return True
+        return False
     except Exception:  # noqa: BLE001 - activation is best-effort; caller falls back
         return False
