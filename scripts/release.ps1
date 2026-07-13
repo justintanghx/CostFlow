@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   把以下流程合成一个命令:
-  1. 改 costflow/__init__.py 的 __version__ 到新版本号
+  1. 验证仓库干净且已提交版本号与参数一致
   2. PyInstaller 重建 dist/CostFlow/
   3. vpk pack 签名打更新包 (Velopack)
   4. (可选) 重打 Full Setup 给新用户
@@ -100,20 +100,33 @@ if (-not (Test-Path $vpk)) {
 }
 
 # ============================================================================
-# [1/6] 改 __version__
+# [1/6] 验证 immutable source/version（发版脚本不得改源码）
 # ============================================================================
-Step "1/6" "改 costflow/__init__.py __version__ = `"$Version`""
+Step "1/6" "验证已提交版本与干净源码"
 
+$trackedDirty = git status --porcelain
+if ($LASTEXITCODE -ne 0) { throw "git status 失败" }
+if ($trackedDirty) {
+    throw "tracked worktree 不干净；请先提交版本和文档，再从精确提交构建"
+}
 $initPath = "costflow\__init__.py"
-$content = Get-Content $initPath -Raw
-$newContent = $content -replace '__version__ = "[^"]*"', "__version__ = `"$Version`""
-# ★关键: PowerShell 的 -Encoding UTF8 默认加 BOM, 会让 Python 解析报 invalid character U+FEFF.
-# 必须显式用 [System.IO.File]::WriteAllText (无 BOM) 或 -Encoding UTF8NoBOM (PS 6.0+).
-# 走 .NET API 兼容 PowerShell 5.1+, 永远无 BOM.
-$utf8NoBom = New-Object System.Text.UTF8Encoding $false
-[System.IO.File]::WriteAllText((Resolve-Path $initPath).Path, $newContent, $utf8NoBom)
-$actual = (Get-Content $initPath | Select-String '^__version__').Line
-Write-Host "  $actual"
+$versionSource = Get-Content $initPath -Raw
+$versionMatch = [regex]::Match($versionSource, '__version__\s*=\s*"([^"]+)"')
+if (-not $versionMatch.Success) { throw "无法读取已提交版本" }
+$bakedVersion = $versionMatch.Groups[1].Value
+if ($bakedVersion -ne $Version) {
+    throw "版本不一致：参数=$Version，已提交版本=$bakedVersion；脚本不会修改源码"
+}
+$sourceCommit = (git rev-parse HEAD).Trim()
+$sourceTree = (git rev-parse 'HEAD^{tree}').Trim()
+if ($LASTEXITCODE -ne 0) { throw "无法解析 source commit/tree" }
+$sourceArchive = Join-Path $env:TEMP "costflow-release-$sourceCommit.tar"
+Remove-Item -LiteralPath $sourceArchive -Force -ErrorAction SilentlyContinue
+git archive --format=tar --output=$sourceArchive HEAD
+if ($LASTEXITCODE -ne 0) { throw "git archive 失败" }
+$sourceArchiveSha256 = (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash
+Remove-Item -LiteralPath $sourceArchive -Force
+Write-Host "  source=$sourceCommit tree=$sourceTree archive_sha256=$sourceArchiveSha256"
 
 # ============================================================================
 # [2/6] PyInstaller
@@ -147,6 +160,21 @@ if ($LASTEXITCODE -ne 0) { throw "vpk pack 失败 rc=$LASTEXITCODE" }
 
 Get-ChildItem release_out -Filter "*$Version*" | Format-Table Name, @{N='Size_MB';E={[math]::Round($_.Length/1MB,2)}} -AutoSize
 
+# True Portable layout: the marker is a sibling of current/, never inside it.
+$portableStage = Join-Path "release_out" "portable-$Version"
+$portableZip = Join-Path "release_out" "CostFlow-win-Portable.zip"
+Remove-Item -LiteralPath $portableStage -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $portableZip -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path (Join-Path $portableStage "current") | Out-Null
+Copy-Item -Path "dist\CostFlow\*" -Destination (Join-Path $portableStage "current") -Recurse -Force
+New-Item -ItemType File -Force -Path (Join-Path $portableStage ".portable") | Out-Null
+$portableInputs = @(
+    (Join-Path $portableStage ".portable"),
+    (Join-Path $portableStage "current")
+)
+Compress-Archive -LiteralPath $portableInputs -DestinationPath $portableZip -CompressionLevel Optimal
+Remove-Item -LiteralPath $portableStage -Recurse -Force
+
 # ============================================================================
 # [4/6] (可选) Full Setup
 # ============================================================================
@@ -164,34 +192,41 @@ if ($FullSetup) {
 }
 
 # ============================================================================
-# [5/6] 上传 COS
+# [5/6] 生成 immutable promotion manifest；feed 强制最后发布
 # ============================================================================
+$mainExe = "dist\CostFlow\CostFlow.exe"
+$setupExe = "release_out\CostFlow-win-Setup.exe"
+$mainSignature = Get-AuthenticodeSignature -LiteralPath $mainExe
+$setupSignature = Get-AuthenticodeSignature -LiteralPath $setupExe
+if ($mainSignature.Status -ne "Valid" -or $setupSignature.Status -ne "Valid") {
+    throw "主 EXE 和 Setup 必须同时 Authenticode=Valid"
+}
+$mainThumbprint = $mainSignature.SignerCertificate.Thumbprint
+$setupThumbprint = $setupSignature.SignerCertificate.Thumbprint
+if ($mainThumbprint -ne $setupThumbprint) { throw "主 EXE 与 Setup signer 不一致" }
+
+$promotionManifest = "release_out\promotion-manifest-$Version.json"
+python scripts\release_promotion_manifest.py build `
+    --release-dir release_out `
+    --version $Version `
+    --source-commit $sourceCommit `
+    --source-tree $sourceTree `
+    --source-archive-sha256 $sourceArchiveSha256 `
+    --signer-thumbprint $mainThumbprint `
+    --json-out $promotionManifest
+if ($LASTEXITCODE -ne 0) { throw "promotion manifest 未就绪" }
+
 if ($DryRun) {
-    Step "5/6" "SKIP 上传 (-DryRun)"
+    Step "5/6" "manifest READY；SKIP 上传 (-DryRun)"
 } else {
-    Step "5/6" "上传 release_out 到 COS"
-    $cos = (Get-Command coscmd -ErrorAction SilentlyContinue).Source
-    if (-not $cos) {
-        $cos = "$env:USERPROFILE\AppData\Local\Python\pythoncore-3.14-64\Scripts\coscmd.exe"
-    }
-    if (-not (Test-Path $cos)) {
-        Write-Error "coscmd 找不到. pip install coscmd"
-        exit 1
-    }
-    # ★逐文件上传 (不用 -r 因为 coscmd -r 会把本地目录名作为子目录, 导致路径变成
-    # costflow/velopack/release_out/RELEASES 而非 costflow/velopack/RELEASES, Velopack 找不到)
-    Get-ChildItem release_out -File | ForEach-Object {
-        $remote = "$CosPrefix/$($_.Name)"
-        Write-Host "  upload $($_.Name) → $remote"
-        & $cos upload $_.FullName $remote
-        if ($LASTEXITCODE -ne 0) { throw "coscmd upload 失败: $($_.Name) rc=$LASTEXITCODE" }
-    }
-    if ($FullSetup) {
-        $fullSetupExe = "release_out\CostFlow-Full-Setup-$Version.exe"
-        if (Test-Path $fullSetupExe) {
-            & $cos upload $fullSetupExe "$CosPrefix/CostFlow-Full-Setup-$Version.exe"
-        }
-    }
+    Step "5/6" "按 manifest 上传并逐文件回读校验（feed 最后）"
+    $cosBase = "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com"
+    python scripts\release_promotion_manifest.py promote `
+        --manifest $promotionManifest `
+        --prefix $CosPrefix `
+        --base-url $cosBase `
+        --i-understand-feed-promotion
+    if ($LASTEXITCODE -ne 0) { throw "COS promotion 失败" }
 }
 
 # ============================================================================

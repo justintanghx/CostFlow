@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host "compileall FAILED" -ForegroundColor Red; 
 Write-Host "==> [2/5] pytest" -ForegroundColor Cyan
 $pytestReport = "report.xml"
 Remove-Item $pytestReport -ErrorAction SilentlyContinue
-python -m pytest -q --junit-xml=$pytestReport
+python -m pytest -n 8 --dist loadfile -q --junit-xml=$pytestReport
 $pytestExit = $LASTEXITCODE
 python scripts/ci_check_pytest.py $pytestReport
 if ($LASTEXITCODE -ne 0) { Write-Host "pytest FAILED" -ForegroundColor Red; exit 1 }
