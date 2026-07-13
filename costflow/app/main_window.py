@@ -7044,7 +7044,7 @@ def main():
         window.ensure_db_only()
         from costflow.views.cloud_login_dialog import run_login_gate
 
-        if not run_login_gate(window):
+        if not run_login_gate(window, login_parent=None):
             return
     except Exception as e:
         print(f"login gate warning: {e}")

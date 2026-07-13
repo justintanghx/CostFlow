@@ -537,7 +537,7 @@ def _apply_session_readonly_reason(window, reason: str) -> None:
         print(f"session readonly reason warning: {e}")
 
 
-def run_login_gate(window) -> bool:
+def run_login_gate(window, *, login_parent="use_window") -> bool:
     """Startup login gate (Phase 1 登录). Return ``True`` to proceed, ``False`` to exit.
 
     The login window is **always shown** when a server is configured — even for a
@@ -559,7 +559,11 @@ def run_login_gate(window) -> bool:
     # Phase 2 登录窗: 整屏左右分栏(左=LoginForm 表单, 右=仿真看板)。复用同一套认证逻辑。
     from costflow.views.shell.login_window import LoginWindow
 
-    dlg = LoginWindow(cloud, parent=window)
+    # At startup the MainWindow is deliberately still hidden.  Parenting the
+    # login window to it makes Qt create an owned tool window with no taskbar
+    # entry, so the user cannot discover or activate it.
+    parent = window if login_parent == "use_window" else login_parent
+    dlg = LoginWindow(cloud, parent=parent)
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return False
     if getattr(dlg, "offline_login", False):
