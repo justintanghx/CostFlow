@@ -3405,18 +3405,18 @@ _Fail-closed planning and parity checks for the 2.2.2 authority cutover.._
 | function | `_clean_identifier `(private)`` | 131 |  |
 | function | `_history_target_columns `(private)`` | 138 |  |
 | function | `_constant_columns `(private)`` | 146 |  |
-| function | `build_cutover_apply_plan` | 157 | Bind a verified bundle to exact target columns and primary keys. |
-| function | `_source_key `(private)`` | 279 |  |
-| function | `_history_reference `(private)`` | 287 |  |
-| function | `_history_amount `(private)`` | 291 |  |
-| function | `transform_cutover_row` | 298 | Produce the exact target row without silently dropping source fields. |
-| function | `iter_transformed_rows` | 343 | Yield one verified table without loading the JSONL payload into memory. |
-| function | `canonical_target_rows_hash` | 373 | Hash a row set independent of query order with bounded row payload memory. |
-| function | `_canonical_target_value `(private)`` | 400 |  |
-| function | `_canonical_timestamp `(private)`` | 432 |  |
-| function | `active_cutover_rows_count` | 444 | Count source-authority rows that must remain active after cutover. |
-| function | `cutover_parity_columns` | 457 | Return every source-bound target column, including injected identities. |
-| function | `apply_cutover_plan` | 467 | Apply one ready plan transactionally and verify target parity before commit. |
+| function | `build_cutover_apply_plan` | 164 | Bind a verified bundle to exact target columns and primary keys. |
+| function | `_source_key `(private)`` | 287 |  |
+| function | `_history_reference `(private)`` | 295 |  |
+| function | `_history_amount `(private)`` | 299 |  |
+| function | `transform_cutover_row` | 306 | Produce the exact target row without silently dropping source fields. |
+| function | `iter_transformed_rows` | 351 | Yield one verified table without loading the JSONL payload into memory. |
+| function | `canonical_target_rows_hash` | 381 | Hash a row set independent of query order with bounded row payload memory. |
+| function | `_canonical_target_value `(private)`` | 408 |  |
+| function | `_canonical_timestamp `(private)`` | 440 |  |
+| function | `active_cutover_rows_count` | 452 | Count source-authority rows that must remain active after cutover. |
+| function | `cutover_parity_columns` | 465 | Return every source-bound target column, including injected identities. |
+| function | `apply_cutover_plan` | 475 | Apply one ready plan transactionally and verify target parity before commit. |
 
 ### `costflow/services/gateway_ca.py`
 
@@ -3798,29 +3798,29 @@ _Transactional PostgreSQL target for the one-time 2.2.2 authority cutover.._
 | method | `PostgresCutoverTargetAdapter.__init__ `(private)`` | 111 |  |
 | method | `PostgresCutoverTargetAdapter.begin` | 119 |  |
 | method | `PostgresCutoverTargetAdapter.apply_table` | 159 |  |
-| method | `PostgresCutoverTargetAdapter.finish` | 240 |  |
-| method | `PostgresCutoverTargetAdapter.commit` | 260 |  |
-| method | `PostgresCutoverTargetAdapter.rollback` | 266 |  |
-| method | `PostgresCutoverTargetAdapter._require_active_run `(private)`` | 270 |  |
-| method | `PostgresCutoverTargetAdapter._next_temporary_table `(private)`` | 274 |  |
-| method | `PostgresCutoverTargetAdapter._create_temporary_table `(private)`` | 278 |  |
-| method | `PostgresCutoverTargetAdapter._copy_rows `(private)`` | 286 |  |
-| method | `PostgresCutoverTargetAdapter._copy_value `(private)`` | 306 |  |
-| method | `PostgresCutoverTargetAdapter._assert_unique_primary_keys `(private)`` | 313 |  |
-| method | `PostgresCutoverTargetAdapter._join_predicate `(private)`` | 336 |  |
-| method | `PostgresCutoverTargetAdapter._primary_key_json `(private)`` | 343 |  |
-| method | `PostgresCutoverTargetAdapter._journal_staged_rows `(private)`` | 349 |  |
-| method | `PostgresCutoverTargetAdapter._upsert_staged_rows `(private)`` | 392 |  |
-| method | `PostgresCutoverTargetAdapter._tombstone_absent_rows `(private)`` | 418 |  |
-| method | `PostgresCutoverTargetAdapter._iter_persisted_rows `(private)`` | 466 |  |
-| method | `PostgresCutoverTargetAdapter._record_applied_hashes `(private)`` | 488 |  |
-| method | `PostgresCutoverTargetAdapter._active_scope_rows `(private)`` | 521 |  |
-| function | `rollback_committed_cutover` | 547 | Restore one committed run only when every target still matches its applied hash. |
-| function | `_journal_mapping `(private)`` | 618 |  |
-| function | `_journal_where `(private)`` | 626 |  |
-| function | `_current_journal_hash `(private)`` | 636 |  |
-| function | `_verify_applied_journal_row `(private)`` | 654 |  |
-| function | `_restore_journal_row `(private)`` | 670 |  |
+| method | `PostgresCutoverTargetAdapter.finish` | 243 |  |
+| method | `PostgresCutoverTargetAdapter.commit` | 263 |  |
+| method | `PostgresCutoverTargetAdapter.rollback` | 269 |  |
+| method | `PostgresCutoverTargetAdapter._require_active_run `(private)`` | 273 |  |
+| method | `PostgresCutoverTargetAdapter._next_temporary_table `(private)`` | 277 |  |
+| method | `PostgresCutoverTargetAdapter._create_temporary_table `(private)`` | 281 |  |
+| method | `PostgresCutoverTargetAdapter._copy_rows `(private)`` | 289 |  |
+| method | `PostgresCutoverTargetAdapter._copy_value `(private)`` | 309 |  |
+| method | `PostgresCutoverTargetAdapter._assert_unique_primary_keys `(private)`` | 316 |  |
+| method | `PostgresCutoverTargetAdapter._join_predicate `(private)`` | 339 |  |
+| method | `PostgresCutoverTargetAdapter._primary_key_json `(private)`` | 346 |  |
+| method | `PostgresCutoverTargetAdapter._journal_staged_rows `(private)`` | 352 |  |
+| method | `PostgresCutoverTargetAdapter._upsert_staged_rows `(private)`` | 395 |  |
+| method | `PostgresCutoverTargetAdapter._tombstone_absent_rows `(private)`` | 423 |  |
+| method | `PostgresCutoverTargetAdapter._iter_persisted_rows `(private)`` | 471 |  |
+| method | `PostgresCutoverTargetAdapter._record_applied_hashes `(private)`` | 493 |  |
+| method | `PostgresCutoverTargetAdapter._active_scope_rows `(private)`` | 526 |  |
+| function | `rollback_committed_cutover` | 552 | Restore one committed run only when every target still matches its applied hash. |
+| function | `_journal_mapping `(private)`` | 623 |  |
+| function | `_journal_where `(private)`` | 631 |  |
+| function | `_current_journal_hash `(private)`` | 641 |  |
+| function | `_verify_applied_journal_row `(private)`` | 659 |  |
+| function | `_restore_journal_row `(private)`` | 675 |  |
 
 ### `costflow/services/project_area_import.py`
 

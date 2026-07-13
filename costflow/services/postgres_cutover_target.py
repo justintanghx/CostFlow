@@ -197,6 +197,9 @@ class PostgresCutoverTargetAdapter:
             temporary_table=temporary_table,
             columns=columns,
             primary_key=primary_key,
+            bump_revision=(
+                table.cloud_absent_action == "tombstone" and "revision" not in columns
+            ),
         )
         tombstoned_rows = 0
         if table.cloud_absent_action == "tombstone":
@@ -396,21 +399,23 @@ class PostgresCutoverTargetAdapter:
         temporary_table: str,
         columns: tuple[str, ...],
         primary_key: tuple[str, ...],
+        bump_revision: bool,
     ) -> None:
         column_sql = ", ".join(_quoted(column) for column in columns)
         conflict_sql = ", ".join(_quoted(column) for column in primary_key)
         update_columns = tuple(column for column in columns if column not in primary_key)
-        if update_columns:
-            assignment_sql = ", ".join(
+        assignments = [
                 f"{_quoted(column)} = excluded.{_quoted(column)}"
                 for column in update_columns
-            )
-            action_sql = f"do update set {assignment_sql}"
-        else:
-            action_sql = "do nothing"
+        ]
+        if bump_revision:
+            assignments.append('"revision" = target."revision" + 1')
+        action_sql = (
+            "do update set " + ", ".join(assignments) if assignments else "do nothing"
+        )
         with self._connection.cursor() as cursor:
             cursor.execute(
-                f"insert into public.{_quoted(target_table)} ({column_sql}) "
+                f"insert into public.{_quoted(target_table)} as target ({column_sql}) "
                 f"select {column_sql} from {_quoted(temporary_table)} "
                 f"on conflict ({conflict_sql}) {action_sql}"
             )

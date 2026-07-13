@@ -110,7 +110,10 @@ def test_apply_plan_rewrites_only_the_explicit_source_org(tmp_path: Path) -> Non
         "org_id": "org-prod",
         "project_id": "p1",
         "project_name": "Alpha",
+        "is_deleted": 0,
+        "deleted_at": None,
     }
+    assert table.constant_columns == (("is_deleted", 0), ("deleted_at", None))
     with pytest.raises(ValueError, match="unexpected organization identity"):
         transform_cutover_row(
             table,

@@ -169,6 +169,7 @@ class _HarnessAdapter(PostgresCutoverTargetAdapter):
         self.actions.append("journal")
 
     def _upsert_staged_rows(self, **_kwargs: Any) -> None:
+        assert _kwargs["bump_revision"] is True
         self.actions.append("upsert")
 
     def _tombstone_absent_rows(self, **_kwargs: Any) -> int:
@@ -223,6 +224,24 @@ def test_apply_table_refuses_unscoped_tombstones_before_target_write() -> None:
         )
 
     assert adapter.actions == []
+
+
+def test_upsert_restores_missing_local_tombstone_fields_and_advances_revision() -> None:
+    connection = _Connection()
+    adapter = PostgresCutoverTargetAdapter(connection, authoritative_org_id="org-prod")
+
+    adapter._upsert_staged_rows(
+        target_table="business_source_metadata",
+        temporary_table="cf_cutover_stage_1",
+        columns=("org_id", "source_key", "is_deleted", "deleted_at"),
+        primary_key=("org_id", "source_key"),
+        bump_revision=True,
+    )
+
+    sql = connection.calls[-1][0]
+    assert '"is_deleted" = excluded."is_deleted"' in sql
+    assert '"deleted_at" = excluded."deleted_at"' in sql
+    assert '"revision" = target."revision" + 1' in sql
 
 
 class _RollbackCursor:

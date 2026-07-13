@@ -148,10 +148,17 @@ def _constant_columns(
     source_columns: tuple[str, ...],
     target_columns: tuple[str, ...],
     authoritative_org_id: str,
+    cloud_absent_action: str,
 ) -> tuple[tuple[str, Any], ...]:
+    constants: list[tuple[str, Any]] = []
     if "org_id" in target_columns and "org_id" not in source_columns:
-        return (("org_id", authoritative_org_id),)
-    return ()
+        constants.append(("org_id", authoritative_org_id))
+    if cloud_absent_action == "tombstone":
+        if "is_deleted" in target_columns and "is_deleted" not in source_columns:
+            constants.append(("is_deleted", 0))
+        if "deleted_at" in target_columns and "deleted_at" not in source_columns:
+            constants.append(("deleted_at", None))
+    return tuple(constants)
 
 
 def build_cutover_apply_plan(
@@ -207,10 +214,12 @@ def build_cutover_apply_plan(
             if not primary_key:
                 table_issues.append("target table has no primary key")
         transform = "durable_history" if source_table in _HISTORY_SOURCES else "direct"
+        cloud_absent_action = str(raw_entry.get("cloud_absent_action") or "").strip()
         constants = _constant_columns(
             source_columns=source_columns,
             target_columns=target_columns,
             authoritative_org_id=clean_org_id,
+            cloud_absent_action=cloud_absent_action,
         )
         constant_names = {name for name, _value in constants}
         if transform == "durable_history":
@@ -243,7 +252,6 @@ def build_cutover_apply_plan(
                     "required target columns are not supplied: "
                     + ", ".join(sorted(missing_required))
                 )
-        cloud_absent_action = str(raw_entry.get("cloud_absent_action") or "").strip()
         if cloud_absent_action == "tombstone" and not _TOMBSTONE_COLUMNS.issubset(target_columns):
             table_issues.append("target does not support reversible tombstones")
         status = "blocked" if table_issues else "ready"
