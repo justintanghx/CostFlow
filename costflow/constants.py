@@ -44,6 +44,18 @@ DISPLAY_TYPE_MAP = {
     "ramp": "Ramp",
 }
 
+# PostgreSQL-authority mode is fail-closed: every SQLite table that is not
+# listed here is treated as shared business state and cannot be written after
+# the cloud session barrier opens.  Keep this allowlist limited to device-only
+# state that cannot change another user's business result.
+CLOUD_AUTHORITY_LOCAL_WRITE_ALLOWLIST = frozenset(
+    {
+        "downloads_index",
+        "settings",
+        "translation_cache",
+    }
+)
+
 # --- Lark / Ramp browser-automation source configuration ---------------------
 # Bitable export URLs, expected URL markers, sheet names and column extents used
 # by the integration workers when exporting source files for SQLite ingestion.

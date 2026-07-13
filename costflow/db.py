@@ -34,11 +34,13 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Tuple
 
+from .constants import CLOUD_AUTHORITY_LOCAL_WRITE_ALLOWLIST
 from .schema import (
     contract_line_stable_id,
     contract_stable_id,
@@ -56,6 +58,10 @@ _BATCH_DB_PREFETCH = os.environ.get("COSTFLOW_BATCH_DB_PREFETCH", "1") != "0"
 # 卡顿·修#14(2026-06-24): all_rows 把每行 sqlite3.Row 用 {k:row[k] for k in row.keys()} 逐键物化成 dict;
 # 改 dict(zip(keys,row)) 按列位置整体打包(单表 SELECT* 无重名列 → 等价)。启动期 29,981 行少建大量临时。
 _FAST_ALL_ROWS_ZIP = os.environ.get("FAST_ALL_ROWS_ZIP", "1") != "0"
+
+
+class CloudAuthorityLocalWriteError(RuntimeError):
+    """A normal cloud runtime attempted to mutate shared SQLite business state."""
 
 
 def _chunks(seq, n: int = 800):
@@ -171,10 +177,116 @@ class Database:
         # 每线程「当前是否在写事务内」深度。fetchall/fetchone 据此自动路由: 事务内(读自己未提交)
         # 走写连接保证正确; 事务外(纯读)走只读连接不等写锁。零审计风险、所有读一次性受益。
         self._txn_local = threading.local()
+        self._authority_denial_local = threading.local()
+        self._authority_write_guard_active = False
+        self._authority_local_write_tables: frozenset[str] = frozenset()
 
     # 锁等待阈值(ms): 超过即打印 [perf] db.lock_wait——卡顿根治 P0 仪表, 把"主线程被后台写库
     # 事务卡住"从黑洞变成一行可见日志。快路径 acquire(blocking=False) 命中时零开销。
     _LOCK_WAIT_WARN_MS = 100.0
+
+    def enable_cloud_authority_write_guard(
+        self,
+        *,
+        local_write_tables: Iterable[str] | None = None,
+    ) -> None:
+        """Permanently deny shared-business SQLite writes on this connection.
+
+        Activation happens only after schema migration and the online session
+        barrier. SQLite's connection authorizer covers raw statements, DAO
+        helpers, triggers, and the raw connection yielded by ``transaction``.
+        """
+
+        if self._authority_write_guard_active:
+            raise RuntimeError("cloud authority SQLite write guard is already active")
+        requested = frozenset(
+            str(table or "").strip()
+            for table in (
+                CLOUD_AUTHORITY_LOCAL_WRITE_ALLOWLIST
+                if local_write_tables is None
+                else local_write_tables
+            )
+            if str(table or "").strip()
+        )
+        unauthorized = requested - CLOUD_AUTHORITY_LOCAL_WRITE_ALLOWLIST
+        if unauthorized:
+            raise ValueError(
+                "cloud authority local-write allowlist cannot be expanded: "
+                + ", ".join(sorted(unauthorized))
+            )
+        self._authority_local_write_tables = requested
+        self._authority_write_guard_active = True
+        self._conn.set_authorizer(self._cloud_authority_authorizer)
+
+    def _cloud_authority_authorizer(
+        self,
+        action_code: int,
+        arg1: str | None,
+        arg2: str | None,
+        database_name: str | None,
+        trigger_name: str | None,
+    ) -> int:
+        del arg2, database_name, trigger_name
+        table_name = str(arg1 or "").strip()
+        write_actions = {
+            sqlite3.SQLITE_INSERT,
+            sqlite3.SQLITE_UPDATE,
+            sqlite3.SQLITE_DELETE,
+        }
+        schema_actions = {
+            getattr(sqlite3, name)
+            for name in (
+                "SQLITE_ALTER_TABLE",
+                "SQLITE_ATTACH",
+                "SQLITE_CREATE_INDEX",
+                "SQLITE_CREATE_TABLE",
+                "SQLITE_CREATE_TEMP_INDEX",
+                "SQLITE_CREATE_TEMP_TABLE",
+                "SQLITE_CREATE_TEMP_TRIGGER",
+                "SQLITE_CREATE_TEMP_VIEW",
+                "SQLITE_CREATE_TRIGGER",
+                "SQLITE_CREATE_VIEW",
+                "SQLITE_DETACH",
+                "SQLITE_DROP_INDEX",
+                "SQLITE_DROP_TABLE",
+                "SQLITE_DROP_TEMP_INDEX",
+                "SQLITE_DROP_TEMP_TABLE",
+                "SQLITE_DROP_TEMP_TRIGGER",
+                "SQLITE_DROP_TEMP_VIEW",
+                "SQLITE_DROP_TRIGGER",
+                "SQLITE_DROP_VIEW",
+                "SQLITE_REINDEX",
+            )
+            if hasattr(sqlite3, name)
+        }
+        denied = False
+        if action_code in write_actions:
+            denied = table_name not in self._authority_local_write_tables
+        elif action_code in schema_actions:
+            denied = True
+        elif action_code == sqlite3.SQLITE_PRAGMA and table_name.casefold() in {
+            "foreign_keys",
+            "journal_mode",
+            "query_only",
+            "writable_schema",
+        }:
+            denied = True
+        if denied:
+            self._authority_denial_local.detail = table_name or "schema/runtime control"
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def _clear_cloud_authority_denial(self) -> None:
+        self._authority_denial_local.detail = ""
+
+    def _raise_cloud_authority_denial(self, exc: BaseException) -> None:
+        detail = str(getattr(self._authority_denial_local, "detail", "") or "").strip()
+        if self._authority_write_guard_active and detail:
+            self._clear_cloud_authority_denial()
+            raise CloudAuthorityLocalWriteError(
+                f"cloud authority forbids local SQLite write: {detail}"
+            ) from exc
+        raise exc
 
     def _acquire_lock_timed(self, tag) -> None:
         if self._lock.acquire(blocking=False):
@@ -200,6 +312,7 @@ class Database:
         故开关绝不会在锁释放后仍为 1(否则会误抑制并发的真实用户编辑 = 重造丢入队 bug)。分批写库(store_all
         每批一个事务、批间 sleep 让锁)天然安全: sleep 时锁已释放、开关也已随提交回 0。"""
         self._acquire_lock_timed("transaction")
+        self._clear_cloud_authority_denial()
         self._txn_local.depth = getattr(self._txn_local, "depth", 0) + 1
         try:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -210,9 +323,9 @@ class Database:
                 if suppress_outbox:
                     self._set_suppress_outbox(False)
                 self._conn.execute("COMMIT")
-            except Exception:
+            except Exception as exc:
                 self._conn.execute("ROLLBACK")
-                raise
+                self._raise_cloud_authority_denial(exc)
         finally:
             self._txn_local.depth = getattr(self._txn_local, "depth", 1) - 1
             self._lock.release()
@@ -221,6 +334,10 @@ class Database:
         """在当前(持锁的)事务里翻转 outbox 触发器抑制开关。仅供 ``transaction(suppress_outbox=True)``。
 
         sync_runtime 尚未建(极早期空库)→ 无触发器可抑制, 静默忽略。"""
+        if self._authority_write_guard_active:
+            raise CloudAuthorityLocalWriteError(
+                "cloud authority forbids local SQLite write: sync_runtime"
+            )
         try:
             self._conn.execute(
                 "UPDATE sync_runtime SET v=? WHERE k='suppress_outbox'",
@@ -242,6 +359,10 @@ class Database:
 
         未武装时所有写镜像表的触发器空转、队列不积压(等价旧 `_v2_enqueue_sync` 的 cloud.is_configured 闸)。
         武装后「写镜像表即入队」结构生效, 任何写入点(含裸 SQL)都不可能漏同步。"""
+        if self._authority_write_guard_active:
+            raise CloudAuthorityLocalWriteError(
+                "cloud authority forbids local SQLite write: sync_runtime"
+            )
         try:
             self.execute(
                 "UPDATE sync_runtime SET v=? WHERE k='outbox_enabled'",
@@ -256,15 +377,23 @@ class Database:
 
     def execute(self, sql: str, params: Iterable = ()) -> sqlite3.Cursor:
         self._acquire_lock_timed(sql)
+        self._clear_cloud_authority_denial()
         try:
-            return self._conn.execute(sql, tuple(params))
+            try:
+                return self._conn.execute(sql, tuple(params))
+            except sqlite3.DatabaseError as exc:
+                self._raise_cloud_authority_denial(exc)
         finally:
             self._lock.release()
 
     def executemany(self, sql: str, rows: Iterable[Iterable]) -> sqlite3.Cursor:
         self._acquire_lock_timed(sql)
+        self._clear_cloud_authority_denial()
         try:
-            return self._conn.executemany(sql, [tuple(r) for r in rows])
+            try:
+                return self._conn.executemany(sql, [tuple(r) for r in rows])
+            except sqlite3.DatabaseError as exc:
+                self._raise_cloud_authority_denial(exc)
         finally:
             self._lock.release()
 
