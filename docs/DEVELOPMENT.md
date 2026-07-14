@@ -291,10 +291,12 @@ owner before `pg_restore`. It does not infer or initialize other platform
 schemas. The native verifier argument array must publish the same
 immutable `costflow.application_restore_gate.v1` bytes that it writes to disk;
 that gate binds the independently captured expected authority, the frozen 43
-`TABLE DATA public` relations from the D043 authority dump, CostFlow
+CostFlow business `TABLE DATA public` relations from the current pre-release
+production authority dump, CostFlow
 role/RLS/permission and account UUID/MFA hashes, migration ledger 013-031, and
 rollback/reapply state hashes. The 43-table data comparison deliberately
-excludes the 21 later CostFlow application/history/projection relations whose
+excludes the 21 later CostFlow application/history/projection relations in the
+same 64-table production dump, whose
 schema and rollback/reapply state are instead proved by the 013-031 migration
 gate. Expected-authority capture remains DSN-based by default; its explicit
 `ssh_admin` mode validates the Phase 9 SSH host/port/user/key inputs, then keeps
@@ -312,6 +314,12 @@ and dump-hash label all match this run. Identity mismatch therefore fails
 closed without targeting staging or production. Full Supabase platform
 bare-metal reconstruction is a separate post-release DR exercise and does not
 replace or weaken this release hard gate.
+
+The disposable verifier connects as the validated restore executor
+`supabase_admin`, rather than assuming that the platform `postgres` role can
+initialize the application migration ledger. Migration failures retain only a
+sanitized migration basename/version, SQLSTATE class and operation category in
+child evidence; SQL text, DSNs and credentials are never persisted.
 
 The committed `tests/fixtures/phase9_nonproduction_authority/` baseline is the deterministic non-production parity fixture: existing bundle verification, comparison and authority-audit tools validate its five authority layers. JSON/JSONL fixture hashes use canonical LF-normalized bytes so a Git LF/CRLF checkout has one identity, while SQLite remains raw-binary hashed. `phase9_durable_delta.py --baseline-manifest` binds its SQLite source, necessary-conflict input and target to frozen SHA-256 values before any target connection is opened; it is not a substitute for actual production counts or migration evidence.
 imports and report-snapshot creation now require an actor session and an

@@ -31,7 +31,7 @@ EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
 CAPTURE_EVIDENCE_TYPE = "costflow.business_restore_expected_capture.v1"
 EXPECTED_BUSINESS_TABLE_COUNT = 43
 AUTHORITY_DUMP_SHA256 = (
-    "d043f19d748f85e4f266f0d970e1e793e34d617de81aa49a259a385bd834ba61"
+    "8808cdf8ee0771c2395c80e6880d56cdf5c6d9845a6a6e95e70764c5ae25db1c"
 )
 D043_BUSINESS_TABLES = (
     "ai_cost_analysis",

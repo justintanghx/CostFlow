@@ -976,11 +976,11 @@ def _verify(
     child_env.update(
         {
             "COSTFLOW_RESTORE_DSN": (
-                f"postgresql://postgres:{quote(password, safe='')}@127.0.0.1:{port}/{database}"
+                f"postgresql://{RESTORE_ROLE}:{quote(password, safe='')}@127.0.0.1:{port}/{database}"
             ),
             "PGHOST": "127.0.0.1",
             "PGPORT": str(port),
-            "PGUSER": "postgres",
+            "PGUSER": RESTORE_ROLE,
             "PGPASSWORD": password,
             "PGDATABASE": database,
         }

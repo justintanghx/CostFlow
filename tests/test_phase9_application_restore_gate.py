@@ -259,6 +259,49 @@ def test_unequal_migration_contract_pairs_are_terminal_red(tmp_path: Path) -> No
     assert evidence["artifacts"]["migration_rollback_reapply"]["sha256"]
 
 
+def test_sanitized_migration_failure_is_preserved_as_child_evidence(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
+
+    def business_runner(*, environ, stdout) -> int:
+        stdout.write(json.dumps(_business_payload()) + "\n")
+        return 0
+
+    def migration_runner(argv, *, environ, stdout) -> int:
+        payload = _migration_payload()
+        payload.update(
+            {
+                "status": "failed",
+                "error_code": "migration_apply_failed",
+                "migration_failure": {
+                    "migration_version": "031",
+                    "migration_basename": "031_cloud_authority_gap_closure.sql",
+                    "sqlstate": "42703",
+                    "exception_class": "UndefinedColumn",
+                    "operation_category": "migration_sql_apply",
+                },
+            }
+        )
+        stdout.write(json.dumps(payload) + "\n")
+        return 4
+
+    output = io.StringIO()
+    result = mod.main(
+        _args(tmp_path),
+        environ=_environment(),
+        stdout=output,
+        business_runner=business_runner,
+        migration_runner=migration_runner,
+    )
+
+    assert result == mod.EXIT_CHILD
+    evidence = json.loads(output.getvalue())
+    assert evidence["error_code"] == "migration_contract_mismatch"
+    migration = json.loads((tmp_path / "migration.json").read_text("utf-8"))
+    assert migration["migration_failure"]["migration_version"] == "031"
+
+
 def test_existing_output_fails_before_runners_without_overwrite(tmp_path: Path) -> None:
     (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
     existing = tmp_path / "business.json"

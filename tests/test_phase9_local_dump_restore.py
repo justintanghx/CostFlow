@@ -133,8 +133,9 @@ class SuccessfulDocker:
         if command[:2] == ["python", "verify_restore.py"]:
             env = kwargs["env"]
             assert env["COSTFLOW_RESTORE_DSN"].startswith(
-                "postgresql://postgres:unit-test-secret@127.0.0.1:49152/"
+                "postgresql://supabase_admin:unit-test-secret@127.0.0.1:49152/"
             )
+            assert env["PGUSER"] == "supabase_admin"
             assert env["PGPASSWORD"] == SECRET
             evidence_out = Path(command[command.index("--json-out") + 1])
             if self.write_verification_artifact:

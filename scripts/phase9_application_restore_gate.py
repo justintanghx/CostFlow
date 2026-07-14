@@ -72,6 +72,7 @@ _MIGRATION_KEYS = frozenset(
         "reapply_succeeded",
         "ledger_verified",
         "error_code",
+        "migration_failure",
     }
 )
 

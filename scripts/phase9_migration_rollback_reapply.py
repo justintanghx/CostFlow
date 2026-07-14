@@ -483,6 +483,7 @@ def main(
 
     evidence = _base_evidence(binding=binding, database=database, catalog=catalog)
     connection = None
+    migration_failure: dict[str, str] = {}
     try:
         try:
             connection = (connector or _default_connector)(dsn)
@@ -504,7 +505,7 @@ def main(
                     connection,
                     migrations,
                     database=database,
-                    migration_failure={},
+                    migration_failure=migration_failure,
                 )
                 if not list(first_result.get("applied") or []):
                     raise GateFailure("first_apply_noop", EXIT_MIGRATION)
@@ -524,11 +525,12 @@ def main(
             raise GateFailure("rollback_state_mismatch", EXIT_ROLLBACK)
         evidence["rollback_succeeded"] = True
 
+        migration_failure.clear()
         second_result = _apply_migrations(
             connection,
             migrations,
             database=database,
-            migration_failure={},
+            migration_failure=migration_failure,
         )
         states["post_reapply"] = _capture_state(connection)
         evidence["contract_sha256"]["post_reapply"] = states["post_reapply"][
@@ -547,8 +549,12 @@ def main(
         _emit(evidence, stdout=output, json_out=args.json_out)
         return EXIT_OK
     except GateFailure as failure:
+        if migration_failure:
+            evidence["migration_failure"] = dict(migration_failure)
         return _fail(evidence, failure, stdout=output, json_out=args.json_out)
     except Exception:
+        if migration_failure:
+            evidence["migration_failure"] = dict(migration_failure)
         return _fail(
             evidence,
             GateFailure("migration_apply_failed", EXIT_MIGRATION),

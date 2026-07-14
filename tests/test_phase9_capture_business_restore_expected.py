@@ -846,12 +846,12 @@ def test_invalid_source_identity_fails_before_connecting(
     assert not (tmp_path / "capture-evidence.json").exists()
 
 
-def test_default_capture_spec_is_pinned_to_the_verified_d043_authority_dump() -> None:
+def test_default_capture_spec_is_pinned_to_current_pre_release_authority_dump() -> None:
     assert mod.CAPTURE_SPEC.expected_business_table_count == 43
     assert mod.CAPTURE_SPEC.business_tables == D043_BUSINESS_TABLES
     assert mod.CAPTURE_SPEC.role == "costflow_business"
     assert mod.CAPTURE_SPEC.required_dump_sha256 == (
-        "d043f19d748f85e4f266f0d970e1e793e34d617de81aa49a259a385bd834ba61"
+        "8808cdf8ee0771c2395c80e6880d56cdf5c6d9845a6a6e95e70764c5ae25db1c"
     )
     assert mod.CAPTURE_SPEC.table_privileges == (
         "DELETE",

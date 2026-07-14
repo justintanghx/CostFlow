@@ -156,6 +156,7 @@ class _Connection:
         policy_using: str = "(project_id IS NOT NULL)",
         mfa_status: str = "verified",
         unexpected_membership: bool = False,
+        unrelated_public_tables: tuple[str, ...] = (),
     ) -> None:
         self.changed_table = changed_table
         self.role_can_login = role_can_login
@@ -170,6 +171,7 @@ class _Connection:
         self.policy_using = policy_using
         self.mfa_status = mfa_status
         self.unexpected_membership = unexpected_membership
+        self.unrelated_public_tables = unrelated_public_tables
 
     def __enter__(self):
         return self
@@ -178,12 +180,16 @@ class _Connection:
         return None
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None):
-        del params
         if "costflow:table_inventory" in sql:
+            assert params == ([f"business_{index:02d}" for index in range(43)],)
             names = [f"business_{index:02d}" for index in range(43)]
             if self.inventory_identity_mismatch:
                 names[-1] = "unexpected_business_table"
+            # The SQL predicate limits the inventory to the frozen expected
+            # names even when later application tables exist in ``public``.
+            assert all(name not in names for name in self.unrelated_public_tables)
             return _Result([(name,) for name in names])
+        del params
         if "costflow:table_rows" in sql:
             match = re.search(r'FROM "public"\."([a-z0-9_]+)" AS t', sql)
             assert match is not None
@@ -417,6 +423,26 @@ def test_business_table_inventory_missing_one_and_adding_one_fails_closed(
     assert evidence["business_tables"]["identity_match"] is False
     assert "business_table_identity_mismatch" in evidence["failure_codes"]
     assert "unexpected_business_table" not in output.getvalue()
+
+
+def test_unrelated_post_d043_public_tables_do_not_expand_business_restore_scope(
+    tmp_path: Path,
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(
+            unrelated_public_tables=("later_application_history",),
+        ),
+        stdout=output,
+    )
+
+    assert result == 0
+    evidence = json.loads(output.getvalue())
+    assert evidence["business_tables"]["actual_count"] == 43
+    assert evidence["business_tables"]["identity_match"] is True
 
 
 def test_rls_policy_definition_mismatch_fails_closed(tmp_path: Path) -> None:

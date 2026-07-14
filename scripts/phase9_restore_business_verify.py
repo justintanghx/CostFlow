@@ -380,6 +380,7 @@ def _query_rows(connection: Any, sql: str, params: Sequence[Any] | None = None) 
 
 
 def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
+    expected_names = [str(item["name"]) for item in expected]
     inventory_rows = _query_rows(
         connection,
         """
@@ -388,12 +389,13 @@ def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[
           join pg_namespace n on n.oid = c.relnamespace
          where c.relkind in ('r', 'p')
            and n.nspname = 'public'
+           and c.relname = any(%s::text[])
          order by c.relname
         /* costflow:table_inventory */
         """,
+        (expected_names,),
     )
     actual_names = sorted(str(row[0]) for row in inventory_rows)
-    expected_names = [str(item["name"]) for item in expected]
     actual_facts = []
     if actual_names == expected_names:
         for name in expected_names:

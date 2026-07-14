@@ -138,11 +138,20 @@ def _install_catalog_and_apply(
     monkeypatch.setattr(mod, "discover_migrations", lambda _root: migrations)
 
     def apply(connection, selected, *, database, migration_failure=None):
-        del migration_failure
         assert selected == migrations
         assert database == DATABASE
         connection.apply_calls += 1
         if should_fail:
+            assert migration_failure is not None
+            migration_failure.update(
+                {
+                    "migration_version": "031",
+                    "migration_basename": "031_cloud_authority_gap_closure.sql",
+                    "sqlstate": "42703",
+                    "exception_class": "UndefinedColumn",
+                    "operation_category": "migration_sql_apply",
+                }
+            )
             raise RuntimeError(f"cannot apply with {SECRET}")
         connection.schema_state = "migrated"
         connection.ledger = {
@@ -351,6 +360,13 @@ def test_migration_failure_is_sanitized_and_closes_connection(
 
     assert exit_code != 0
     assert evidence["error_code"] == "migration_apply_failed"
+    assert evidence["migration_failure"] == {
+        "migration_version": "031",
+        "migration_basename": "031_cloud_authority_gap_closure.sql",
+        "sqlstate": "42703",
+        "exception_class": "UndefinedColumn",
+        "operation_category": "migration_sql_apply",
+    }
     assert SECRET not in rendered
     assert "RuntimeError" not in rendered
     assert connection.closed is True
