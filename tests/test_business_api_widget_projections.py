@@ -151,6 +151,66 @@ def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:
     }
 
 
+def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -> None:
+    snapshot = normalize_runtime_snapshot(
+        "contract_ledger",
+        {
+            "contracts": [
+                {
+                    "id": "contract-1",
+                    "project_id": "project-1",
+                    "contract_name": "Main scope",
+                    "vendor_name": "Vendor A",
+                    "contracting_method": "Tender",
+                    "award_status": "Awarded",
+                    "contract_amount": "125.50",
+                    "signed_date": "2026-07-14",
+                    "remark": "Cloud authority",
+                    "revision": 7,
+                }
+            ],
+            "lines": [
+                {
+                    "id": "line-1",
+                    "contract_id": "contract-1",
+                    "project_id": "project-1",
+                    "scope_cost_code": "01-100",
+                    "split_amount": "25.50",
+                    "revision": 8,
+                }
+            ],
+        },
+    )
+
+    contract, line = snapshot["rows"]
+    expected_contract_values = {
+        "led_projects": "project-1",
+        "led_scope": "Main scope",
+        "led_vendor_name": "Vendor A",
+        "led_contracting_method": "Tender",
+        "led_award_status": "Awarded",
+        "led_contract_amount": "125.50",
+        "led_signed_date": "2026-07-14",
+        "led_remark": "Cloud authority",
+    }
+    expected_line_values = {
+        "led_split_project": "project-1",
+        "led_scope_code": "01-100",
+        "led_scope_split_amount": "25.50",
+    }
+    assert {
+        field: contract["values"][field] for field in expected_contract_values
+    } == expected_contract_values
+    assert {field: line["values"][field] for field in expected_line_values} == (
+        expected_line_values
+    )
+    for row in (contract, line):
+        for field in row["editable_fields"]:
+            assert field in row["values"]
+            assert field in row["field_revisions"]
+            assert row["field_mutations"][field]["field_key"] == field
+
+
 class _Cursor:
     def __init__(self, fetchones: list[dict[str, Any] | None]) -> None:
         self.fetchones = list(fetchones)

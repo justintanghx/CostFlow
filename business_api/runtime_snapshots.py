@@ -16,6 +16,23 @@ from .widget_projections import cost_report_widget_payload, project_budget_widge
 
 SCHEMA_VERSION = "cloud_ui_snapshot.v1"
 
+CONTRACT_LEDGER_FIELDS = {
+    "led_projects": "project_id",
+    "led_scope": "contract_name",
+    "led_vendor_name": "vendor_name",
+    "led_contracting_method": "contracting_method",
+    "led_award_status": "award_status",
+    "led_contract_amount": "contract_amount",
+    "led_signed_date": "signed_date",
+    "led_remark": "remark",
+}
+
+CONTRACT_LEDGER_LINE_FIELDS = {
+    "led_split_project": "project_id",
+    "led_scope_code": "scope_cost_code",
+    "led_scope_split_amount": "split_amount",
+}
+
 VIEW_ALIASES = {
     "contracts": "contract_ledger",
     "contract": "contract_ledger",
@@ -182,6 +199,15 @@ def _normalize_row(
 ) -> dict[str, Any]:
     row = dict(raw)
     values = dict(row.get("values") or row)
+    if view_key == "contract_ledger":
+        fields = (
+            CONTRACT_LEDGER_LINE_FIELDS
+            if row.get("row_kind") == "line"
+            else CONTRACT_LEDGER_FIELDS
+        )
+        for display_field, canonical_field in fields.items():
+            if display_field not in values and canonical_field in values:
+                values[display_field] = values[canonical_field]
     row_key = _row_key(view_key, row, values)
     entity_type, entity_id = _entity_identity(view_key, row, values, row_key)
     row_revision = _row_revision(view_key, row, native, entity_id)
@@ -594,23 +620,10 @@ def _contract_mutations(
     row_revision: int,
 ) -> dict[str, dict[str, Any]]:
     if entity_type == "contract_ledger_line":
-        fields = {
-            "led_split_project": "project_id",
-            "led_scope_code": "scope_cost_code",
-            "led_scope_split_amount": "split_amount",
-        }
+        fields = CONTRACT_LEDGER_LINE_FIELDS
         base = {"id": entity_id, "contract_id": str(values.get("contract_id") or "")}
     else:
-        fields = {
-            "led_projects": "project_id",
-            "led_scope": "contract_name",
-            "led_vendor_name": "vendor_name",
-            "led_contracting_method": "contracting_method",
-            "led_award_status": "award_status",
-            "led_contract_amount": "contract_amount",
-            "led_signed_date": "signed_date",
-            "led_remark": "remark",
-        }
+        fields = CONTRACT_LEDGER_FIELDS
         base = {"id": entity_id, "project_id": str(values.get("project_id") or "")}
     return {
         column: _descriptor(

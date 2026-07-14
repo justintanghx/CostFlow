@@ -245,8 +245,11 @@ runtime boundary for all 14 desktop views, including `__org__` snapshots that
 retain exact project identity in project-budget rows and widget payloads.
 Provider keyset pages are aggregated under one unchanged projection revision,
 hashed only after completion, and published with entity identity, editable
-fields, typed mutation descriptors, row actions and cloud preferences. Payment,
-metrics, project-budget and cost-report views additionally receive explicit
+fields, typed mutation descriptors, row actions and cloud preferences.
+Contract-ledger contract and detail rows publish their editable `led_*` display
+keys from the same canonical PostgreSQL values used by their typed mutations,
+so desktop authority validation never has to infer or locally rebuild them.
+Payment, metrics, project-budget and cost-report views additionally receive explicit
 server-built widget payloads; metrics benchmark choices and contract remarks
 are shared typed PostgreSQL writes, while cost-report capture is a persisted
 server job. Durable change events use SSE replay plus `LISTEN/NOTIFY`; an
