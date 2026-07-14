@@ -18,7 +18,7 @@ import webbrowser
 from datetime import datetime
 
 import pandas as pd
-from PyQt6.QtCore import QPoint, Qt, QTimer
+from PyQt6.QtCore import QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QIcon,
@@ -126,9 +126,14 @@ class MainWindow(
     QMainWindow,
 ):
     NO_DOOR_VALUE = "__NO_DOOR__"
+    _v2_session_loss_signal = pyqtSignal()
 
     def __init__(self):
         super().__init__()
+        self._v2_session_loss_signal.connect(
+            self._v2_flush_presence_warning,
+            Qt.ConnectionType.QueuedConnection,
+        )
         # 产品名(与「软件信息」about_content.APP_NAME 一致); 旧名「Lark&Ramp数据中心」已退役。
         self.setWindowTitle("CostFlow_X")
         self.resize(1600, 900)
@@ -191,6 +196,7 @@ class MainWindow(
         # 硬化 A4: 非空字符串 = 因软件版本过旧进入只读(只能看不能改); None = 正常可编辑。
         self._costflow_readonly_reason = None
         self._costflow_session_readonly_reason = None
+        self._v2_pending_session_loss = None
         self._costflow_update_notified = False  # 「发现新版」只提醒一次
         # Phase 1 登录: 全应用「当前操作者」单一真相源(默认 local=离线超管, 兼容测试/单机/离线)
         self.session = SessionContext()
@@ -1324,6 +1330,33 @@ class MainWindow(
 
     def _v2_flush_presence_warning(self) -> None:
         """Show a pending multi-login reminder (always called on the UI thread)."""
+        session_loss = getattr(self, "_v2_pending_session_loss", None)
+        if session_loss:
+            self._v2_pending_session_loss = None
+            self._costflow_session_readonly_reason = str(session_loss)
+            self._v2_stop_presence()
+            handler = getattr(self, "_v2_on_cloud_session_lost", None)
+            if callable(handler):
+                try:
+                    handler(str(session_loss))
+                except Exception as exc:
+                    print(f"cloud session loss handler warning: {exc}")
+            try:
+                self.setEnabled(False)
+                self.hide()
+            except Exception:
+                pass
+            try:
+                QMessageBox.critical(
+                    self,
+                    "Cloud session ended",
+                    "The active cloud session is no longer valid. "
+                    "CostFlow has closed the business window to prevent stale data use.\n\n"
+                    f"{session_loss}",
+                )
+            finally:
+                self.close()
+            return
         pend = getattr(self, "_v2_pending_warning", None)
         if pend and not getattr(self, "_v2_presence_warned", False):
             self._v2_presence_warned = True
@@ -1345,7 +1378,23 @@ class MainWindow(
         def _beat():
             try:
                 r = cloud.session_heartbeat()
-            except Exception:
+            except Exception as exc:
+                if str(getattr(exc, "code", "") or "") == "session_unknown":
+                    try:
+                        r = cloud.ensure_active_session(force=True)
+                    except Exception as retry_exc:
+                        self._v2_record_session_loss(cloud, retry_exc)
+                        return
+                else:
+                    self._v2_record_session_loss(cloud, exc)
+                    return
+            if r.get("active") is not True:
+                diagnostics_id = str(r.get("diagnostics_id") or "").strip()
+                suffix = f" ({diagnostics_id})" if diagnostics_id else ""
+                self._v2_record_session_loss(
+                    cloud,
+                    RuntimeError(f"session_not_active{suffix}"),
+                )
                 return
             try:
                 others = int(r.get("others_online", 0) or 0)
@@ -1357,6 +1406,28 @@ class MainWindow(
 
         threading.Thread(target=_beat, daemon=True).start()
         QTimer.singleShot(4_000, self._v2_flush_presence_warning)
+
+    def _v2_record_session_loss(self, cloud, exc: Exception) -> None:
+        """Drop live identity and queue the UI-thread fail-closed transition."""
+        try:
+            cloud.clear_live_session()
+        except Exception:
+            pass
+        code = str(getattr(exc, "code", "") or type(exc).__name__)
+        diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "").strip()
+        detail = str(exc or "").strip()
+        message = code
+        if detail and detail != code:
+            message = f"{message}: {detail}"
+        if diagnostics_id:
+            message = f"{message} ({diagnostics_id})"
+        self._v2_pending_session_loss = message
+        signal = getattr(self, "_v2_session_loss_signal", None)
+        if signal is not None:
+            try:
+                signal.emit()
+            except RuntimeError:
+                pass
 
     def _v2_stop_presence(self) -> None:
         """Stop the heartbeat and drop this session (logout / close). Best-effort."""
@@ -6955,6 +7026,31 @@ def _close_splash() -> None:
         pass
 
 
+def _run_startup_login_gate(
+    window,
+    *,
+    login_gate=None,
+    error_reporter=None,
+) -> bool:
+    """Admit startup only after DB setup and the active cloud-session gate."""
+    if login_gate is None:
+        from costflow.views.cloud_login_dialog import run_login_gate
+
+        login_gate = run_login_gate
+    if error_reporter is None:
+        error_reporter = QMessageBox.critical
+    try:
+        window.ensure_db_only()
+        return bool(login_gate(window, login_parent=None))
+    except Exception as exc:
+        print(f"login gate failed closed: {exc}")
+        try:
+            error_reporter(window, "Cloud login failed", str(exc))
+        except Exception:
+            pass
+        return False
+
+
 def main():
     # ★2026-06-25 Velopack hook 处理: Velopack 装/升级后会用 --veloapp-install <ver> /
     # --veloapp-updated <ver> / --veloapp-obsoleted <ver> / --veloapp-firstrun 启动一次 app
@@ -7043,14 +7139,8 @@ def main():
     # No-op offline / when the server is unconfigured / under pytest — see
     # run_login_gate; a remembered user is auto-admitted, otherwise the modal
     # gate is shown and 取消/退出 ends the program without showing the window.
-    try:
-        window.ensure_db_only()
-        from costflow.views.cloud_login_dialog import run_login_gate
-
-        if not run_login_gate(window, login_parent=None):
-            return
-    except Exception as e:
-        print(f"login gate warning: {e}")
+    if not _run_startup_login_gate(window):
+        return
     window.show()
     # Deferred startup work — scheduled only now (post-login, post-show) so it never
     # runs inside the login gate's modal loop (see MainWindow.__init__).

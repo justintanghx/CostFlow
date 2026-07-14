@@ -44,6 +44,24 @@ class GatewayClientTest(unittest.TestCase):
         self.assertTrue(url.endswith("/ai/vision"))
         self.assertEqual(headers.get("Authorization"), "Bearer tok123")
 
+    def test_all_gateway_requests_send_client_version(self):
+        t = FakeTransport(200, "{}")
+        c = GatewayClient(
+            "https://gw.example",
+            lambda: "tok",
+            version_provider=lambda: "2.2.2",
+            transport=t,
+        )
+
+        c.chat([])
+        c.usage()
+        c.health()
+
+        self.assertEqual(
+            [call[2].get("X-CostFlow-Client-Version") for call in t.calls],
+            ["2.2.2", "2.2.2", "2.2.2"],
+        )
+
     def test_chat_hits_right_path(self):
         t = FakeTransport(200, json.dumps({"reply": "hi", "provider": "glm"}))
         c = GatewayClient("https://gw.example", lambda: "tok", transport=t)

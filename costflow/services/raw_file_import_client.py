@@ -92,6 +92,7 @@ class RawFileImportClient:
         *,
         base_url: str,
         token_provider: Callable[[], str],
+        session_registrar: Callable[[], dict[str, Any]] | None = None,
         transport: RawImportTransport,
         chunk_bytes: int = 64 * 1024,
         timeout_seconds: float = 30.0,
@@ -99,6 +100,7 @@ class RawFileImportClient:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token_provider = token_provider
+        self._session_registrar = session_registrar
         self._transport = transport
         self._chunk_bytes = max(1, int(chunk_bytes))
         self._timeout_seconds = float(timeout_seconds)
@@ -202,7 +204,9 @@ class RawFileImportClient:
         headers: dict[str, str],
         body_chunks: Callable[[], Iterable[bytes]],
     ) -> dict[str, Any]:
-        for attempt in range(self._retries + 1):
+        attempt = 0
+        session_retried = False
+        while attempt <= self._retries:
             try:
                 status, body = self._transport(
                     method,
@@ -215,6 +219,7 @@ class RawFileImportClient:
                 raise
             except Exception as exc:
                 if attempt < self._retries:
+                    attempt += 1
                     continue
                 raise RawImportFailed(
                     (
@@ -229,7 +234,35 @@ class RawFileImportClient:
             if 200 <= status < 300:
                 return _decode_response(body)
             failure = _response_failure(status, body, headers=headers)
+            if (
+                status == 401
+                and failure.code == "session_unknown"
+                and not session_retried
+                and self._session_registrar is not None
+            ):
+                registered = self._session_registrar()
+                if not isinstance(registered, dict) or registered.get("active") is not True:
+                    raise RawImportFailed(
+                        "secure import active session re-registration failed",
+                        status=401,
+                        code="session_not_active",
+                        operation_id=headers["X-CostFlow-Operation-Id"],
+                        diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                    )
+                token = str(self._token_provider() or "").strip()
+                if not token:
+                    raise RawImportFailed(
+                        "secure import session re-registration returned no token",
+                        status=401,
+                        code="authentication_required",
+                        operation_id=headers["X-CostFlow-Operation-Id"],
+                        diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                    )
+                headers["Authorization"] = f"Bearer {token}"
+                session_retried = True
+                continue
             if attempt < self._retries and _retryable_status(status):
+                attempt += 1
                 continue
             raise failure
         raise AssertionError("secure import retry loop exited unexpectedly")
@@ -305,9 +338,13 @@ def build_raw_file_import_client_from_cloud(
     from .cloud import _httpx_verify_value
 
     token_provider = (lambda: cloud._access_token()) if cloud is not None else (lambda: "")
+    session_registrar = (
+        (lambda: cloud.ensure_active_session(force=True)) if cloud is not None else None
+    )
     return RawFileImportClient(
         base_url=load_business_api_url(db),
         token_provider=token_provider,
+        session_registrar=session_registrar,
         transport=transport or HttpxRawImportTransport(verify=_httpx_verify_value()),
         timeout_seconds=timeout_seconds,
         retries=retries,

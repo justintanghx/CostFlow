@@ -554,6 +554,50 @@ def test_cloud_client_rejects_heartbeat_without_explicit_active_and_clears_live_
         db.close()
 
 
+def test_admin_requests_send_exact_client_version(tmp_path, monkeypatch):
+    import httpx
+
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    seen = []
+
+    class _Response:
+        status_code = 200
+        headers = {}
+        text = "{}"
+
+        @staticmethod
+        def json():
+            return {"ok": True}
+
+    class _HttpClient:
+        def __init__(self, **kwargs):
+            del kwargs
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            del args
+
+        def request(self, method, url, *, headers, json):
+            seen.append((method, url, dict(headers), json))
+            return _Response()
+
+    monkeypatch.setattr(httpx, "Client", _HttpClient)
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    monkeypatch.setattr(client, "app_version", lambda: "2.2.2")
+    try:
+        client._admin_request("POST", "/sessions/heartbeat", {}, access_token="token")
+        client._admin_public_request("POST", "/account-requests", {})
+    finally:
+        db.close()
+
+    assert [call[2]["X-CostFlow-Client-Version"] for call in seen] == ["2.2.2", "2.2.2"]
+
+
 def test_cloud_client_hides_published_identity_when_session_revalidation_loses_active(tmp_path):
     import pytest
 

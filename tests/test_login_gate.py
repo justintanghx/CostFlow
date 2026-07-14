@@ -14,6 +14,8 @@ import ssl
 import sys
 import types
 
+import pytest
+
 
 def _authoritative_login_result(
     *, user_id: str = "u1", role: str = "editor", needs_admin_mfa: bool = False
@@ -1504,6 +1506,211 @@ def test_logout_then_successful_relogin_keeps_window_open(qapp, tmp_path, monkey
 
     w._v2_logout()
     assert closed["n"] == 0  # re-logged-in → window stays open
+
+
+def test_startup_login_exception_fails_closed_before_main_window_show(monkeypatch):
+    import costflow.app.main_window as main_window_module
+
+    reports = []
+
+    class _Window:
+        def ensure_db_only(self):
+            raise RuntimeError("database unavailable")
+
+    admitted = main_window_module._run_startup_login_gate(
+        _Window(),
+        login_gate=lambda *_args, **_kwargs: pytest.fail("gate must not run"),
+        error_reporter=lambda _parent, title, message: reports.append((title, message)),
+    )
+
+    assert admitted is False
+    assert reports == [("Cloud login failed", "database unavailable")]
+
+
+def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
+    import threading
+
+    from costflow.app.main_window import MainWindow
+
+    class _ImmediateThread:
+        def __init__(self, *, target, daemon):
+            assert daemon is True
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    class _Cloud:
+        clear_calls = 0
+
+        @staticmethod
+        def session_heartbeat():
+            return {"active": False, "diagnostics_id": "diag-inactive"}
+
+        def clear_live_session(self):
+            self.clear_calls += 1
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+        _v2_pending_session_loss = None
+        _v2_presence_warned = False
+
+        @staticmethod
+        def _v2_flush_presence_warning():
+            return None
+
+        def _v2_record_session_loss(self, cloud, exc):
+            MainWindow._v2_record_session_loss(self, cloud, exc)
+
+    monkeypatch.setattr(threading, "Thread", _ImmediateThread)
+    window = _Window()
+
+    MainWindow._v2_heartbeat_tick(window)
+
+    assert window._costflow_cloud.clear_calls == 1
+    assert "diag-inactive" in window._v2_pending_session_loss
+
+
+def test_presence_heartbeat_reregisters_session_unknown_once(monkeypatch):
+    import threading
+
+    from costflow.app.main_window import MainWindow
+    from costflow.services.cloud import CloudSessionReadyError
+
+    class _ImmediateThread:
+        def __init__(self, *, target, daemon):
+            assert daemon is True
+            self._target = target
+
+        def start(self):
+            self._target()
+
+    class _Cloud:
+        registrations = []
+        clear_calls = 0
+
+        @staticmethod
+        def session_heartbeat():
+            raise CloudSessionReadyError("missing", code="session_unknown")
+
+        def ensure_active_session(self, *, force):
+            self.registrations.append(force)
+            return {"active": True, "others_online": 0}
+
+        def clear_live_session(self):
+            self.clear_calls += 1
+
+    class _Window:
+        _costflow_cloud = _Cloud()
+        _v2_pending_session_loss = None
+        _v2_presence_warned = False
+
+        @staticmethod
+        def _v2_flush_presence_warning():
+            return None
+
+        def _v2_record_session_loss(self, cloud, exc):
+            MainWindow._v2_record_session_loss(self, cloud, exc)
+
+    monkeypatch.setattr(threading, "Thread", _ImmediateThread)
+    window = _Window()
+
+    MainWindow._v2_heartbeat_tick(window)
+
+    assert window._costflow_cloud.registrations == [True]
+    assert window._costflow_cloud.clear_calls == 0
+    assert window._v2_pending_session_loss is None
+
+
+def test_pending_session_loss_closes_business_window_and_invokes_hook(monkeypatch):
+    from costflow.app.main_window import MainWindow, QMessageBox
+
+    events = []
+
+    class _Window:
+        _v2_pending_session_loss = "session_not_active (diag-1)"
+        _v2_pending_warning = None
+        _v2_presence_warned = False
+
+        def _v2_stop_presence(self):
+            events.append("stop")
+
+        def _v2_on_cloud_session_lost(self, reason):
+            events.append(("hook", reason))
+
+        def setEnabled(self, enabled):
+            events.append(("enabled", enabled))
+
+        def hide(self):
+            events.append("hide")
+
+        def close(self):
+            events.append("close")
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        lambda _parent, title, message: events.append(("critical", title, message)),
+    )
+    window = _Window()
+
+    MainWindow._v2_flush_presence_warning(window)
+
+    assert window._costflow_session_readonly_reason
+    assert events[0] == "stop"
+    assert ("enabled", False) in events
+    assert "hide" in events
+    assert any(event[0] == "hook" for event in events if isinstance(event, tuple))
+    assert "close" in events
+
+
+def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
+    import threading
+    import time
+
+    from PyQt6.QtCore import QObject, Qt, pyqtSignal
+
+    from costflow.app.main_window import MainWindow
+
+    ui_thread = threading.get_ident()
+    delivered = []
+
+    class _Cloud:
+        clear_calls = 0
+
+        def clear_live_session(self):
+            self.clear_calls += 1
+
+    class _Bridge(QObject):
+        _v2_session_loss_signal = pyqtSignal()
+        _v2_pending_session_loss = None
+
+    cloud = _Cloud()
+    bridge = _Bridge()
+    bridge._v2_session_loss_signal.connect(
+        lambda: delivered.append(threading.get_ident()),
+        Qt.ConnectionType.QueuedConnection,
+    )
+
+    def delayed_failure():
+        time.sleep(0.05)
+        MainWindow._v2_record_session_loss(
+            bridge,
+            cloud,
+            RuntimeError("late heartbeat failure"),
+        )
+
+    worker = threading.Thread(target=delayed_failure)
+    worker.start()
+    deadline = time.monotonic() + 1.0
+    while not delivered and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    worker.join(1)
+
+    assert delivered == [ui_thread]
+    assert cloud.clear_calls == 1
+    assert "late heartbeat failure" in bridge._v2_pending_session_loss
 
 
 def test_change_password_rejects_empty(tmp_path):

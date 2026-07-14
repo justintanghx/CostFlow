@@ -413,7 +413,12 @@ class HttpCloudRuntime:
         return result
 
     def start_job(self, command: JobCommand) -> JobStatus:
-        self.ensure_session_ready()
+        ready = self.ensure_session_ready()
+        _validate_requested_scope(
+            command.scope,
+            ready_user_id=ready.user_id,
+            authorized_project_ids=self._authorized_project_ids,
+        )
         if not command.job_type or not command.idempotency_key or not command.client_job_id:
             raise ValueError("job type, idempotency key and client job id are required")
         status = self._adapter.start_job(command)
@@ -436,7 +441,12 @@ class HttpCloudRuntime:
         last_event_id: int = 0,
         stop_event: threading.Event | None = None,
     ) -> Iterator[ChangeEvent]:
-        self.ensure_session_ready()
+        ready = self.ensure_session_ready()
+        _validate_requested_scope(
+            scope,
+            ready_user_id=ready.user_id,
+            authorized_project_ids=self._authorized_project_ids,
+        )
         last_sequence = max(0, int(last_event_id or 0))
         reconnect_attempts = 0
         while stop_event is None or not stop_event.is_set():

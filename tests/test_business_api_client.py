@@ -13,6 +13,7 @@ from costflow.services.business_api_client import (
     BusinessApiUnavailable,
     _decode_http_body,
     build_business_api_client,
+    build_business_api_client_from_cloud,
 )
 
 
@@ -845,3 +846,145 @@ def test_business_api_client_maps_version_and_unavailable_errors() -> None:
     )
     with pytest.raises(BusinessApiUnavailable):
         unavailable_client.read_projects()
+
+
+def test_business_api_client_reregisters_session_unknown_and_retries_once() -> None:
+    tokens = ["token-before"]
+    calls: list[str] = []
+    registrations: list[str] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        del method, url, body
+        calls.append(headers["Authorization"])
+        if len(calls) == 1:
+            return 401, json.dumps({"code": "session_unknown", "message": "register"})
+        return 200, json.dumps({"payload": []})
+
+    def register() -> dict[str, object]:
+        registrations.append("register")
+        tokens[0] = "token-after"
+        return {"active": True}
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: tokens[0],
+        session_registrar=register,
+        transport=transport,
+    )
+
+    assert client.read_projects()["payload"] == []
+    assert registrations == ["register"]
+    assert calls == ["Bearer token-before", "Bearer token-after"]
+
+
+def test_business_api_client_does_not_retry_repeated_session_unknown() -> None:
+    calls = []
+    registrations = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        del method, url, headers, body
+        calls.append("request")
+        return 401, json.dumps({"detail": {"code": "session_unknown"}})
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token",
+        session_registrar=lambda: registrations.append("register") or {"active": True},
+        transport=transport,
+    )
+
+    with pytest.raises(BusinessApiAuthError):
+        client.read_projects()
+
+    assert registrations == ["register"]
+    assert calls == ["request", "request"]
+
+
+def test_cloud_business_api_builder_injects_active_session_reregistration() -> None:
+    class _Cloud:
+        token = "token-before"
+        registrations = 0
+
+        def _access_token(self):
+            return self.token
+
+        @staticmethod
+        def session_id():
+            return "session-1"
+
+        def ensure_active_session(self, *, force):
+            assert force is True
+            self.registrations += 1
+            self.token = "token-after"
+            return {"active": True}
+
+    cloud = _Cloud()
+    calls = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        del method, url, body
+        calls.append(headers["Authorization"])
+        if len(calls) == 1:
+            return 401, '{"code":"session_unknown"}'
+        return 200, '{"payload":[]}'
+
+    client = build_business_api_client_from_cloud(None, cloud, transport=transport)
+
+    assert client.read_projects()["payload"] == []
+    assert cloud.registrations == 1
+    assert calls == ["Bearer token-before", "Bearer token-after"]
+
+
+def test_conditional_read_reregisters_session_unknown_and_retries_once() -> None:
+    tokens = ["token-before"]
+    registrations = []
+    calls = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        del method, url, body
+        calls.append(headers["Authorization"])
+        if len(calls) == 1:
+            return 401, '{"detail":{"code":"session_unknown"}}'
+        return 200, '{"payload":[]}', {"etag": '"projects:r2"'}
+
+    def register():
+        registrations.append("register")
+        tokens[0] = "token-after"
+        return {"active": True}
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: tokens[0],
+        session_registrar=register,
+        transport=transport,
+    )
+
+    result = client.read_model_conditional("/read-models/projects")
+
+    assert result.envelope == {"payload": []}
+    assert result.etag == '"projects:r2"'
+    assert registrations == ["register"]
+    assert calls == ["Bearer token-before", "Bearer token-after"]
+
+
+def test_conditional_read_does_not_retry_repeated_session_unknown() -> None:
+    registrations = []
+    calls = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        del method, url, headers, body
+        calls.append("request")
+        return 401, '{"code":"session_unknown"}'
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token",
+        session_registrar=lambda: registrations.append("register") or {"active": True},
+        transport=transport,
+    )
+
+    with pytest.raises(BusinessApiAuthError):
+        client.read_model_conditional("/read-models/projects")
+
+    assert registrations == ["register"]
+    assert calls == ["request", "request"]

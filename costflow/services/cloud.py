@@ -1009,7 +1009,11 @@ class CloudClient:
         import httpx
 
         url = f"{self.admin_api_url()}{path}"
-        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "X-CostFlow-Client-Version": self.app_version(),
+        }
         try:
             with httpx.Client(verify=_httpx_verify_value(), timeout=20.0) as cli:
                 rsp = cli.request(method, url, headers=headers, json=payload)
@@ -1142,7 +1146,13 @@ class CloudClient:
         try:
             with httpx.Client(verify=_httpx_verify_value(), timeout=20.0) as cli:
                 rsp = cli.request(
-                    method, url, headers={"Content-Type": "application/json"}, json=payload
+                    method,
+                    url,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-CostFlow-Client-Version": self.app_version(),
+                    },
+                    json=payload,
                 )
         except Exception as e:
             raise RuntimeError(f"连接服务器失败：{e}") from e

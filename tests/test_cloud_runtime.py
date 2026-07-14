@@ -1282,6 +1282,33 @@ def test_memory_runtime_implements_same_five_capabilities():
     assert runtime.observe_job(job.job_id).job_id == job.job_id
 
 
+def test_job_and_sse_reject_unknown_view_before_adapter_io():
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        JobCommand,
+        SnapshotVerificationError,
+    )
+
+    adapter = _Adapter([], [])
+    runtime = HttpCloudRuntime(adapter)
+    invalid_scope = _scope(view_key="not-a-viewmode")
+
+    with pytest.raises(SnapshotVerificationError, match="view key"):
+        runtime.start_job(
+            JobCommand(
+                job_type="recalculate",
+                scope=invalid_scope,
+                payload={},
+                idempotency_key="job-idem",
+                client_job_id="client-job",
+            )
+        )
+    with pytest.raises(SnapshotVerificationError, match="view key"):
+        next(runtime.subscribe_scope_changes(invalid_scope))
+
+    assert adapter.subscribe_after == []
+
+
 def test_runtime_factory_uses_public_endpoint_unless_dev_override_is_explicit(tmp_path):
     from costflow.services.cloud_runtime import VerifiedSnapshotStore, build_cloud_runtime
 

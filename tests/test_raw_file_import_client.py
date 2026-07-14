@@ -347,3 +347,108 @@ def test_cloud_import_builder_uses_public_hostname_verifying_tls(tmp_path) -> No
         assert verify.verify_mode == ssl.CERT_REQUIRED
     finally:
         db.close()
+
+
+def test_raw_import_reregisters_session_unknown_and_retries_once(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    tokens = ["token-before"]
+    registrations = []
+    calls = []
+
+    def transport(_method, _url, headers, body_chunks, _timeout):
+        calls.append((headers["Authorization"], b"".join(body_chunks)))
+        if len(calls) == 1:
+            return 401, b'{"detail":{"code":"session_unknown","message":"register"}}'
+        return 200, _preview_body()
+
+    def register():
+        registrations.append("register")
+        tokens[0] = "token-after"
+        return {"active": True}
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: tokens[0],
+        session_registrar=register,
+        transport=transport,
+        retries=0,
+    )
+
+    assert client.upload(_request(str(path)))["run_id"] == "run-1"
+    assert registrations == ["register"]
+    assert calls == [
+        ("Bearer token-before", b"xlsx"),
+        ("Bearer token-after", b"xlsx"),
+    ]
+
+
+def test_raw_import_does_not_reregister_repeated_session_unknown(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    registrations = []
+    calls = []
+
+    def transport(_method, _url, _headers, body_chunks, _timeout):
+        calls.append(b"".join(body_chunks))
+        return 401, b'{"code":"session_unknown"}'
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        session_registrar=lambda: registrations.append("register") or {"active": True},
+        transport=transport,
+        retries=2,
+    )
+
+    with pytest.raises(RawImportFailed) as caught:
+        client.upload(_request(str(path)))
+
+    assert caught.value.code == "session_unknown"
+    assert registrations == ["register"]
+    assert calls == [b"xlsx", b"xlsx"]
+
+
+def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    db = open_db(str(tmp_path / "cloud.db"))
+
+    class _Cloud:
+        token = "token-before"
+        registrations = 0
+
+        def _access_token(self):
+            return self.token
+
+        def ensure_active_session(self, *, force):
+            assert force is True
+            self.registrations += 1
+            self.token = "token-after"
+            return {"active": True}
+
+    cloud = _Cloud()
+    calls = []
+
+    def transport(_method, _url, headers, body_chunks, _timeout):
+        calls.append((headers["Authorization"], b"".join(body_chunks)))
+        if len(calls) == 1:
+            return 401, b'{"code":"session_unknown"}'
+        return 200, _preview_body()
+
+    try:
+        client = build_raw_file_import_client_from_cloud(
+            db,
+            cloud,
+            transport=transport,
+            retries=0,
+        )
+        assert client.upload(_request(str(path)))["run_id"] == "run-1"
+    finally:
+        db.close()
+
+    assert cloud.registrations == 1
+    assert calls == [
+        ("Bearer token-before", b"xlsx"),
+        ("Bearer token-after", b"xlsx"),
+    ]

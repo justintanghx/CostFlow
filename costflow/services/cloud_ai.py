@@ -75,6 +75,7 @@ class GatewayClient:
         gateway_url: Optional[str],
         token_provider: Optional[Callable[[], Optional[str]]] = None,
         *,
+        version_provider: Callable[[], str] | None = None,
         transport: Optional[Transport] = None,
         timeout: int = 60,
         verify_tls: bool = True,
@@ -82,6 +83,7 @@ class GatewayClient:
     ):
         self._url = str(gateway_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
+        self._version_provider = version_provider or _default_version
         self._transport = transport
         self._timeout = timeout
         self._verify_tls = verify_tls
@@ -142,7 +144,11 @@ class GatewayClient:
         if not token:
             raise GatewayAuthError("未登录，无法调用云端 AI。")
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "X-CostFlow-Client-Version": self._version_provider(),
+        }
         status, text = self._raw_request("POST", self._url + path, headers=headers, body=body)
         return self._handle(status, text)
 
@@ -152,7 +158,10 @@ class GatewayClient:
         token = self._token()
         if not token:
             raise GatewayAuthError("未登录，无法调用云端 AI。")
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "X-CostFlow-Client-Version": self._version_provider(),
+        }
         status, text = self._raw_request("GET", self._url + path, headers=headers, body=None)
         return self._handle(status, text)
 
@@ -161,7 +170,12 @@ class GatewayClient:
         if not self._url:
             return False
         try:
-            status, _ = self._raw_request("GET", self._url + "/ai/health", headers={}, body=None)
+            status, _ = self._raw_request(
+                "GET",
+                self._url + "/ai/health",
+                headers={"X-CostFlow-Client-Version": self._version_provider()},
+                body=None,
+            )
             return status == 200
         except GatewayUnavailable:
             return False
@@ -284,6 +298,15 @@ def gateway_vision_to_document(resp: dict, *, source_path: str = "") -> Extracte
 # ---- 配置存取(SettingsDAO; 本窗口自管的网关地址键) ----
 # Filed public TLS endpoint.  Production uses system trust and hostname checks.
 DEFAULT_GATEWAY_URL = "https://api.costflowx.com/ai"
+
+
+def _default_version() -> str:
+    try:
+        from costflow import __version__
+
+        return str(__version__)
+    except Exception:
+        return "0.0.0"
 
 
 def _gateway_ca_pem() -> str | None:

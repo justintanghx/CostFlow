@@ -84,6 +84,7 @@ class BusinessApiClient:
         ca_cert: str | None = None,
         diagnostics_enabled: bool | None = None,
         actor_session_id_provider: Callable[[], str] | None = None,
+        session_registrar: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
@@ -96,6 +97,7 @@ class BusinessApiClient:
             transport is None if diagnostics_enabled is None else diagnostics_enabled
         )
         self._actor_session_id_provider = actor_session_id_provider
+        self._session_registrar = session_registrar
         self._actor_session_id = uuid.uuid4().hex
 
     def _actor_session(self) -> str:
@@ -269,6 +271,14 @@ class BusinessApiClient:
         started = time.perf_counter()
         try:
             response = self._raw_request("GET", url, headers=headers, body=None)
+            response = self._retry_session_unknown_once(
+                "GET",
+                url,
+                headers=headers,
+                body=None,
+                response=response,
+                auth_required=True,
+            )
         except Exception as exc:
             self._record_api_event(
                 method="GET",
@@ -488,6 +498,14 @@ class BusinessApiClient:
         started = time.perf_counter()
         try:
             response = self._raw_request(method, url, headers=headers, body=body)
+            response = self._retry_session_unknown_once(
+                method,
+                url,
+                headers=headers,
+                body=body,
+                response=response,
+                auth_required=auth_required,
+            )
         except Exception as exc:
             self._record_api_event(
                 method=method,
@@ -560,7 +578,16 @@ class BusinessApiClient:
             headers["Authorization"] = f"Bearer {token}"
         started = time.perf_counter()
         try:
-            response = self._raw_request(method, self._base_url + path, headers=headers, body=body)
+            url = self._base_url + path
+            response = self._raw_request(method, url, headers=headers, body=body)
+            response = self._retry_session_unknown_once(
+                method,
+                url,
+                headers=headers,
+                body=body,
+                response=response,
+                auth_required=auth_required,
+            )
         except Exception as exc:
             self._record_api_event(
                 method=method,
@@ -581,6 +608,39 @@ class BusinessApiClient:
             diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
         )
         return self._handle(response.status, response.text)
+
+    def _retry_session_unknown_once(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        body: bytes | None,
+        response: RawHttpResponse,
+        auth_required: bool,
+    ) -> RawHttpResponse:
+        """Re-register exactly once for the server's explicit session_unknown code."""
+        if (
+            not auth_required
+            or response.status != 401
+            or _error_code(response.text) != "session_unknown"
+            or self._session_registrar is None
+        ):
+            return response
+        registered = self._session_registrar()
+        if not isinstance(registered, dict) or registered.get("active") is not True:
+            raise BusinessApiAuthError("active session re-registration failed")
+        token = self._token()
+        if not token:
+            raise BusinessApiAuthError("active session re-registration returned no token")
+        retry_headers = dict(headers)
+        retry_headers["Authorization"] = f"Bearer {token}"
+        return self._raw_request(
+            method,
+            url,
+            headers=retry_headers,
+            body=body,
+        )
 
     def _raw_request(
         self,
@@ -699,6 +759,7 @@ def build_business_api_client(
     verify_tls: bool = True,
     ca_cert: str | None = None,
     actor_session_id_provider: Callable[[], str] | None = None,
+    session_registrar: Callable[[], dict[str, Any]] | None = None,
 ) -> BusinessApiClient:
     return BusinessApiClient(
         base_url=load_business_api_url(db),
@@ -709,6 +770,7 @@ def build_business_api_client(
         verify_tls=verify_tls,
         ca_cert=ca_cert,
         actor_session_id_provider=actor_session_id_provider,
+        session_registrar=session_registrar,
     )
 
 
@@ -724,6 +786,9 @@ def build_business_api_client_from_cloud(
 ) -> BusinessApiClient:
     token_provider = (lambda: cloud._access_token()) if cloud is not None else None
     actor_session_id_provider = (lambda: cloud.session_id()) if cloud is not None else None
+    session_registrar = (
+        (lambda: cloud.ensure_active_session(force=True)) if cloud is not None else None
+    )
     return build_business_api_client(
         db,
         token_provider,
@@ -733,6 +798,7 @@ def build_business_api_client_from_cloud(
         verify_tls=verify_tls,
         ca_cert=ca_cert,
         actor_session_id_provider=actor_session_id_provider,
+        session_registrar=session_registrar,
     )
 
 
@@ -756,6 +822,19 @@ def _detail_message(text: str) -> str:
         if payload.get("detail"):
             return str(payload["detail"])
     return str(text or "").strip()
+
+
+def _error_code(text: str) -> str:
+    try:
+        payload = json.loads(text) if text else {}
+    except Exception:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    detail = payload.get("detail")
+    if isinstance(detail, dict) and detail.get("code"):
+        return str(detail["code"])
+    return str(payload.get("code") or "")
 
 
 def _decode_http_body(body: bytes, headers: dict[str, str]) -> str:
