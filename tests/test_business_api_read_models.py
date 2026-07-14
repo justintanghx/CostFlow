@@ -844,9 +844,11 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     from business_api.postgres_read_models import PostgresReadModelProvider
 
     observed_queries: list[str] = []
+    observed_calls: list[tuple[str, tuple]] = []
 
     def runner(query: str, params: tuple) -> list[dict]:
         observed_queries.append(query.casefold())
+        observed_calls.append((" ".join(query.casefold().split()), params))
         lowered = " ".join(query.casefold().split())
         if (
             "from cloud_project_master p" in lowered
@@ -927,7 +929,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     )
 
     project_info = provider.project_info()
-    cost_summary = provider.cost_summary(user=user)
+    cost_summary = provider.cost_summary(user=user, project_ids=("project-1",))
 
     assert project_info["rows"][0]["values"]["project_name"] == "Alpha"
     assert project_info["rows"][0]["values"]["building_area"] == 1500.0
@@ -942,6 +944,13 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert not any("from split_rows" in query for query in observed_queries)
     assert any("summary_dynamic_cost" in query for query in observed_queries)
     assert not any("from cloud_cost_snapshots" in query for query in observed_queries)
+    scoped_queries = [
+        query for query, params in observed_calls if params == ("local", ["project-1"])
+    ]
+    assert any("p.project_id = any(%s)" in query for query in scoped_queries)
+    assert any("recognized_project_id = any(%s)" in query for query in scoped_queries)
+    assert any("from cloud_project_budget_versions" in query for query in scoped_queries)
+    assert any("from business_project_rollup_rows" in query for query in scoped_queries)
     assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
     assert cost_summary["entity_revisions"] == {
         "project-1:override_pending_cost": 5,

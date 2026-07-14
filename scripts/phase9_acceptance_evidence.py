@@ -1214,8 +1214,8 @@ def _validate_migration_rollback_reapply(
         or target.get("transport") != "loopback"
         or target.get("database") != expected_database
         or target.get("database_exact_match") is not True
-        or versions != {"first": "013", "last": "033"}
-        or catalog.get("count") != 21
+        or versions != {"first": "013", "last": "034"}
+        or catalog.get("count") != 22
         or not _HEX64.fullmatch(str(catalog.get("sha256") or ""))
         or not contract_hashes_valid
         or contract_sha256.get("pre_apply") != contract_sha256.get("post_rollback")
@@ -2364,9 +2364,13 @@ def collect_staging_query_plan_evidence(
         if database_name != "costflow_staging":
             raise ValueError("connected database is not costflow_staging")
         project_rows = connection.execute(
-            "select project_id from cloud_project_master "
-            "where org_id=%s and coalesce(is_deleted,0)=0 "
-            "order by project_id limit 250",
+            "select project.project_id from cloud_project_master project "
+            "join business_flow_projection_leaf_rows leaf "
+            "on leaf.org_id=project.org_id and leaf.recognized_project_id=project.project_id "
+            "and leaf.is_leaf=true "
+            "where project.org_id=%s and coalesce(project.is_deleted,0)=0 "
+            "group by project.project_id "
+            "order by count(*) desc,project.project_id limit 1",
             ("local",),
         ).fetchall()
         project_ids = tuple(

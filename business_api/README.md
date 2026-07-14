@@ -96,6 +96,10 @@ cloud-only desktop runtime:
   queued work is cancelled atomically, while active work is observed on a
   separate control connection within one second and its domain transaction is
   rolled back before an output revision can be published.
+- migration 034 adds the partial composite leaf index used by project-scoped
+  flow, metrics, payment and cost-summary reads. It preserves the existing
+  immutable projection rows while making selective project predicates the
+  indexed production path.
 
 Migration 031 is deliberately an additive release migration, not a replacement
 for the approved production business-schema baseline. It creates only the

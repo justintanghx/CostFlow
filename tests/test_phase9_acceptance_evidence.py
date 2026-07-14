@@ -256,8 +256,8 @@ def _restore_artifact(
                 "database_exact_match": True,
             },
             "migration_catalog": {
-                "versions": {"first": "013", "last": "033"},
-                "count": 21,
+                "versions": {"first": "013", "last": "034"},
+                "count": 22,
                 "sha256": "9" * 64,
             },
             "contract_sha256": {
@@ -1826,7 +1826,7 @@ def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -
             self.statements.append(normalized)
             if "select current_database()" in normalized:
                 return Cursor(one={"database_name": "costflow_staging"})
-            if "select project_id from cloud_project_master" in normalized:
+            if "from cloud_project_master project" in normalized:
                 return Cursor(many=[{"project_id": "project-1"}])
             if normalized.startswith("explain (analyze, buffers, format json)"):
                 return Cursor(
@@ -1903,6 +1903,13 @@ def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -
     }
     assert connection.rolled_back is True
     assert connection.closed is True
+    project_sample = next(
+        sql for sql in connection.statements if "from cloud_project_master project" in sql
+    )
+    assert "join business_flow_projection_leaf_rows leaf" in project_sample
+    assert "leaf.is_leaf=true" in project_sample
+    assert "order by count(*) desc,project.project_id limit 1" in project_sample
+    assert "limit 250" not in project_sample
     assert not any(
         sql.startswith(("insert ", "update ", "delete ", "truncate ", "drop "))
         for sql in connection.statements

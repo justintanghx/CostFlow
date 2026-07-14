@@ -276,15 +276,26 @@ class PostgresReadModelProvider:
         cached_only: bool = False,
     ) -> dict[str, Any]:
         del include_unconfirmed
-        projects = self._project_rows(include_sub_rows=False)
-        paid_by_project = self._paid_amounts_by_project()
-        budget_by_project = self._budget_amounts_by_project()
-        dynamic_by_project = self._dynamic_costs_by_project()
+        requested_project_ids = tuple(
+            sorted({_text(item) for item in project_ids if _text(item)})
+        )
+        projects = self._project_rows(
+            include_sub_rows=False,
+            project_ids=requested_project_ids,
+        )
+        paid_by_project = self._paid_amounts_by_project(
+            project_ids=requested_project_ids,
+        )
+        budget_by_project = self._budget_amounts_by_project(
+            project_ids=requested_project_ids,
+        )
+        dynamic_by_project = self._dynamic_costs_by_project(
+            project_ids=requested_project_ids,
+        )
         active_custom_columns = self._custom_columns("cost_summary")
         all_custom_columns = self._custom_columns("cost_summary", include_deleted=True)
         rows: list[dict[str, Any]] = []
         entity_revisions: dict[str, int] = {}
-        requested_project_ids = {_text(item) for item in project_ids if _text(item)}
         requested_project_types = {_text(item) for item in project_types if _text(item)}
         requested_cost_owners = {_text(item) for item in cost_owners if _text(item)}
         custom_column_keys = [
@@ -1102,9 +1113,21 @@ class PostgresReadModelProvider:
                 ) from exc
             raise
 
-    def _project_rows(self, *, include_sub_rows: bool) -> list[dict[str, Any]]:
+    def _project_rows(
+        self,
+        *,
+        include_sub_rows: bool,
+        project_ids: tuple[str, ...] = (),
+    ) -> list[dict[str, Any]]:
+        project_scope = tuple(
+            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
+        )
+        project_filter = " and p.project_id = any(%s)" if project_scope else ""
+        params: tuple[Any, ...] = (
+            (self._org_id, list(project_scope)) if project_scope else (self._org_id,)
+        )
         rows = self._fetchall(
-            """
+            f"""
             select
                 p.project_id,
                 coalesce(nullif(p.project_number, ''), p.project_id) as project_number,
@@ -1153,10 +1176,10 @@ class PostgresReadModelProvider:
               on pending_rev.entity_key = 'project_cost_override:' || p.project_id || ':override_pending_cost'
             left join business_revisions pending_note_rev
               on pending_note_rev.entity_key = 'project_cost_override:' || p.project_id || ':override_pending_cost_note'
-            where p.org_id = %s and coalesce(p.is_deleted, 0) = 0
+            where p.org_id = %s and coalesce(p.is_deleted, 0) = 0{project_filter}
             order by coalesce(nullif(p.project_number, ''), p.project_id), p.project_name
             """,
-            (self._org_id,),
+            params,
         )
         normalized = [_row_dict(row) for row in rows]
         if include_sub_rows:
@@ -1195,42 +1218,80 @@ class PostgresReadModelProvider:
         payload = _json_dict(rows[0].get("preferences_json"))
         return [_text(item) for item in payload.get("hidden_columns") or () if _text(item)]
 
-    def _paid_amounts_by_project(self) -> dict[str, float]:
+    def _paid_amounts_by_project(
+        self,
+        *,
+        project_ids: tuple[str, ...] = (),
+    ) -> dict[str, float]:
+        project_scope = tuple(
+            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
+        )
+        project_filter = (
+            " and recognized_project_id = any(%s)" if project_scope else ""
+        )
+        params: tuple[Any, ...] = (
+            (self._org_id, list(project_scope)) if project_scope else (self._org_id,)
+        )
         rows = self._fetchall_optional(
-            """
+            f"""
             select recognized_project_id as project_id, sum(split_amount) as paid_amount
             from business_flow_projection_leaf_rows
             where org_id = %s
               and is_leaf = true
               and coalesce(recognized_project_id, '') <> ''
+              {project_filter}
             group by recognized_project_id
             """,
-            (self._org_id,),
+            params,
         )
         return {_text(row.get("project_id")): _to_float(row.get("paid_amount")) for row in rows}
 
-    def _budget_amounts_by_project(self) -> dict[str, float]:
+    def _budget_amounts_by_project(
+        self,
+        *,
+        project_ids: tuple[str, ...] = (),
+    ) -> dict[str, float]:
+        project_scope = tuple(
+            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
+        )
+        project_filter = " and project_id = any(%s)" if project_scope else ""
+        params: tuple[Any, ...] = (
+            (self._org_id, list(project_scope)) if project_scope else (self._org_id,)
+        )
         rows = self._fetchall_optional(
-            """
+            f"""
             select project_id, max(budget_amount) as budget_amount
             from cloud_project_budget_versions
             where org_id = %s and coalesce(is_deleted, 0) = 0
+              {project_filter}
             group by project_id
             """,
-            (self._org_id,),
+            params,
         )
         return {_text(row.get("project_id")): _to_float(row.get("budget_amount")) for row in rows}
 
-    def _dynamic_costs_by_project(self) -> dict[str, float]:
+    def _dynamic_costs_by_project(
+        self,
+        *,
+        project_ids: tuple[str, ...] = (),
+    ) -> dict[str, float]:
+        project_scope = tuple(
+            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
+        )
+        project_filter = " and project_id = any(%s)" if project_scope else ""
+        params: tuple[Any, ...] = (
+            (self._org_id, list(project_scope)) if project_scope else (self._org_id,)
+        )
         rows = self._fetchall_optional(
-            """
+            f"""
             select project_id,
                    coalesce(nullif(values->>'summary_dynamic_cost', ''), '0')::numeric
                      as dynamic_cost
             from business_project_rollup_rows
             where org_id = %s
+              {project_filter}
             """,
-            (self._org_id,),
+            params,
         )
         return {_text(row.get("project_id")): _to_float(row.get("dynamic_cost")) for row in rows}
 

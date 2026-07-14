@@ -107,7 +107,7 @@ def _migrations() -> tuple[Migration, ...]:
             sha256=f"{version:064x}",
             sql=f"select {version}",
         )
-        for version in range(13, 34)
+        for version in range(13, 35)
     )
 
 
@@ -120,8 +120,8 @@ def test_ledger_match_accepts_only_declared_legacy_line_ending_hashes() -> None:
         compatible_sha256=("2" * 64,),
     )
     current = Migration(
-        version="033",
-        filename="033_current.sql",
+        version="034",
+        filename="034_current.sql",
         sha256="3" * 64,
         sql="select 32",
     )
@@ -235,14 +235,14 @@ def test_real_rollback_then_reapply_emits_only_bound_sanitized_hashes(
         "database": DATABASE,
         "database_exact_match": True,
     }
-    assert evidence["migration_catalog"]["versions"] == {"first": "013", "last": "033"}
-    assert evidence["migration_catalog"]["count"] == 21
+    assert evidence["migration_catalog"]["versions"] == {"first": "013", "last": "034"}
+    assert evidence["migration_catalog"]["count"] == 22
     assert evidence["rollback_succeeded"] is True
     assert evidence["reapply_succeeded"] is True
     assert evidence["ledger_verified"] is True
     assert connection.apply_calls == 2
     assert connection.schema_state == "migrated"
-    assert len(connection.ledger) == 21
+    assert len(connection.ledger) == 22
     assert connection.closed is True
     hashes = evidence["contract_sha256"]
     assert set(hashes) == {

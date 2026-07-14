@@ -137,7 +137,7 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_through_033_are_ready(shadow_admin_dsn: str) -> None:
+def test_shadow_migrations_through_034_are_ready(shadow_admin_dsn: str) -> None:
     with _connect(shadow_admin_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
@@ -192,10 +192,19 @@ def test_shadow_migrations_through_033_are_ready(shadow_admin_dsn: str) -> None:
             """
             select migration_version
             from public.phase9_shadow_migrations
-            where migration_version in ('019','021','024','025','026','027','028','030','031','032','033')
+            where migration_version in ('019','021','024','025','026','027','028','030','031','032','033','034')
             order by migration_version
             """
         ).fetchall()
+        leaf_scope_index = connection.execute(
+            """
+            select indexdef
+            from pg_indexes
+            where schemaname = 'public'
+              and tablename = 'business_flow_projection_leaf_rows'
+              and indexname = 'idx_business_flow_projection_leaf_project_scope'
+            """
+        ).fetchone()
 
     assert readiness == (
         True,
@@ -229,7 +238,15 @@ def test_shadow_migrations_through_033_are_ready(shadow_admin_dsn: str) -> None:
         "031",
         "032",
         "033",
+        "034",
     ]
+    assert leaf_scope_index is not None
+    normalized_index = " ".join(leaf_scope_index[0].casefold().split())
+    assert (
+        "using btree (org_id, recognized_project_id, source_key, record_key, row_id)"
+        in normalized_index
+    )
+    assert "where (is_leaf = true)" in normalized_index
 
 
 def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(
