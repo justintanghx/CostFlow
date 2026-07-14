@@ -132,7 +132,7 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_019_021_024_025_026_027_028_030_are_ready(shadow_admin_dsn: str) -> None:
+def test_shadow_migrations_through_031_are_ready(shadow_admin_dsn: str) -> None:
     with _connect(shadow_admin_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
@@ -150,6 +150,12 @@ def test_shadow_migrations_019_021_024_025_026_027_028_030_are_ready(shadow_admi
               to_regclass('public.business_vendor_resolution_outputs') is not null,
               to_regclass('public.business_supplier_rollup_rows') is not null,
               to_regclass('public.business_supplier_rollup_outputs') is not null,
+              to_regclass('public.business_change_events') is not null,
+              to_regclass('public.business_source_snapshot_manifests') is not null,
+              to_regclass('public.business_cutover_runs') is not null,
+              to_regprocedure(
+                'public.prune_business_change_events(timestamp with time zone)'
+              ) is not null,
               exists(
                 select 1 from information_schema.columns
                 where table_schema='public'
@@ -170,12 +176,16 @@ def test_shadow_migrations_019_021_024_025_026_027_028_030_are_ready(shadow_admi
             """
             select migration_version
             from public.phase9_shadow_migrations
-            where migration_version in ('019','021','024','025','026','027','028','030')
+            where migration_version in ('019','021','024','025','026','027','028','030','031')
             order by migration_version
             """
         ).fetchall()
 
     assert readiness == (
+        True,
+        True,
+        True,
+        True,
         True,
         True,
         True,
@@ -199,6 +209,7 @@ def test_shadow_migrations_019_021_024_025_026_027_028_030_are_ready(shadow_admi
         "027",
         "028",
         "030",
+        "031",
     ]
 
 

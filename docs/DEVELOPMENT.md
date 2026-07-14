@@ -1632,7 +1632,8 @@ Every code change ships matching tests: new pure logic → unit test under
   `costflow_business` runtime binding executes business contracts, while the
   migration/admin binding is limited to isolated-fixture setup, migration
   metadata inspection and cleanup. Missing or identical bindings fail closed.
-  Its ordered 013–030 catalog hashes every migration, and its real-PostgreSQL
+  Its ordered 013–031 catalog hashes every migration, including the 2.2.2 cloud
+  runtime authority schema, and its real-PostgreSQL
   contract tests select the Windows-compatible asyncio loop before opening
   psycopg asynchronous runtime connections.
 

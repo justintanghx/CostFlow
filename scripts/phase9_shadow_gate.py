@@ -31,8 +31,8 @@ TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 TEST_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 TEST_TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 TARGET_DATABASES = {"shadow": DEFAULT_SHADOW_DB, "staging": DEFAULT_STAGING_DB}
-MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 31))
-MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]|30))_.+[.]sql$")
+MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 32))
+MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]|3[01]))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SQLSTATE_RE = re.compile(r"^[A-Za-z0-9]{5}$")
 SAFE_BASENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -51,6 +51,8 @@ OPERATION_CATEGORIES = frozenset(
         "migration_ledger_record",
     }
 )
+# Keep this namespace stable so pre-031 and 031-aware gate binaries still
+# contend for the same transaction-scoped advisory lock.
 MIGRATION_LOCK_KEY = int.from_bytes(
     hashlib.sha256(b"costflow-phase9-shadow-migrations-013-030").digest()[:8],
     byteorder="big",

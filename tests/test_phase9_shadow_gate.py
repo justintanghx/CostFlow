@@ -21,7 +21,7 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     sql_dir = tmp_path / "business_api" / "sql"
     sql_dir.mkdir(parents=True)
     expected: list[tuple[str, str, str]] = []
-    for number in range(13, 31):
+    for number in range(13, 32):
         version = f"{number:03d}"
         name = f"{version}_gate_test.sql"
         payload = f"select '{version}' as migration_marker;\n"
@@ -238,10 +238,25 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "grant select, insert, update" in by_version["030"].sql
     assert "revoke delete" in by_version["030"].sql
     assert "prune_business_diagnostics_events" in by_version["030"].sql
+    assert by_version["031"].filename == "031_cloud_runtime_authority.sql"
+    assert "business_change_events" in by_version["031"].sql
+    assert "business_source_snapshot_manifests" in by_version["031"].sql
     for migration in migrations:
         assert migration.sha256 == hashlib.sha256(
             (mod.ROOT / "business_api" / "sql" / migration.filename).read_bytes()
         ).hexdigest()
+
+
+def test_catalog_fails_closed_when_required_031_is_missing(tmp_path):
+    root, _expected = _migration_root(tmp_path)
+    (root / "business_api" / "sql" / "031_gate_test.sql").unlink()
+
+    with pytest.raises(mod.GateFailure) as failure:
+        mod.discover_migrations(root)
+
+    assert failure.value.error_code == "migration_catalog_incomplete"
+    assert failure.value.exit_code == mod.EXIT_CONFIG
+    assert failure.value.context == {"version": "031"}
 
 
 def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsys):
