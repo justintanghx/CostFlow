@@ -288,6 +288,137 @@ def test_desktop_filter_uses_first_non_empty_value_in_current_row_order():
         desktop.apply_filter("payee")
 
 
+def test_desktop_cache_cleanup_waits_for_runtime_qt_executor_and_clients():
+    mod = _module()
+    lifecycle = []
+    released = {"qt": False, "executor": False, "clients": False}
+
+    class FakeWindow:
+        def __init__(self):
+            self._v2_cloud_runtime = object()
+
+        def close(self):
+            lifecycle.append("window.close")
+
+        def deleteLater(self):
+            lifecycle.append("window.deleteLater")
+
+    window = FakeWindow()
+
+    class LockedTemporaryDirectory:
+        def cleanup(self):
+            lifecycle.append("temporary.cleanup")
+            if window._v2_cloud_runtime is not None or not all(released.values()):
+                raise PermissionError(32, "cache.sqlite is still in use")
+
+    desktop = mod._DesktopHarness.__new__(mod._DesktopHarness)
+    desktop.window = window
+    desktop.app = SimpleNamespace(processEvents=lambda: lifecycle.append("qt.processEvents"))
+    desktop._temporary = LockedTemporaryDirectory()
+
+    desktop.close()
+
+    assert window._v2_cloud_runtime is None
+    assert "temporary.cleanup" not in lifecycle
+    released["qt"] = True
+    lifecycle.append("qt.quit")
+    released["executor"] = True
+    lifecycle.append("executor.shutdown")
+    released["clients"] = True
+    lifecycle.append("clients.close")
+
+    desktop.cleanup()
+
+    assert lifecycle[-4:] == [
+        "qt.quit",
+        "executor.shutdown",
+        "clients.close",
+        "temporary.cleanup",
+    ]
+
+
+def test_live_teardown_preserves_markers_and_cleans_caches_last(monkeypatch):
+    mod = _module()
+    lifecycle = []
+    markers = []
+    released = {"desktop": False, "qt": False, "executor": False, "clients": 0}
+
+    class Desktop:
+        def __init__(self, name):
+            self.name = name
+
+        def close(self):
+            lifecycle.append(f"{self.name}.close")
+            released["desktop"] = True
+
+        def cleanup(self):
+            lifecycle.append(f"{self.name}.cleanup")
+            if not (
+                released["desktop"]
+                and released["qt"]
+                and released["executor"]
+                and released["clients"] == 2
+            ):
+                raise PermissionError(32, "cache.sqlite is still in use")
+
+    class App:
+        @staticmethod
+        def processEvents():
+            lifecycle.append("qt.processEvents")
+
+        @staticmethod
+        def closeAllWindows():
+            lifecycle.append("qt.closeAllWindows")
+
+        @staticmethod
+        def quit():
+            lifecycle.append("qt.quit")
+            released["qt"] = True
+
+    class Client:
+        @staticmethod
+        def close():
+            lifecycle.append("client.close")
+            released["clients"] += 1
+
+    current = Desktop("current")
+    previous = Desktop("previous")
+    monkeypatch.setattr(
+        mod,
+        "_shutdown_executor",
+        lambda _executor: (
+            lifecycle.append("executor.shutdown"),
+            released.__setitem__("executor", True),
+        ),
+    )
+
+    mod._teardown_live_measure(
+        stages=SimpleNamespace(mark=markers.append),
+        timer=SimpleNamespace(stop=lambda: lifecycle.append("timer.stop")),
+        desktop=current,
+        desktops=[previous, current],
+        app=App(),
+        executor=object(),
+        clients={"a": Client(), "b": Client()},
+    )
+
+    assert markers == [
+        "close_start",
+        "desktop_close_start",
+        "desktop_close_end",
+        "qt_shutdown_start",
+        "qt_shutdown_end",
+        "executor_shutdown_start",
+        "executor_shutdown_end",
+        "clients_close_start",
+        "clients_close_end",
+        "desktop_cache_cleanup_start",
+        "desktop_cache_cleanup_end",
+        "close_end",
+    ]
+    assert lifecycle[-2:] == ["previous.cleanup", "current.cleanup"]
+
+
 def test_summarize_samples_uses_nearest_rank_p95_and_preserves_raw_values():
     mod = _module()
     summary = mod._summarize([float(value) for value in range(1, 21)])

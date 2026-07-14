@@ -827,6 +827,43 @@ def _shutdown_executor(executor: ThreadPoolExecutor) -> None:
     executor.shutdown(wait=False, cancel_futures=True)
 
 
+def _teardown_live_measure(
+    *,
+    stages,
+    timer,
+    desktop,
+    desktops,
+    app,
+    executor,
+    clients,
+) -> None:
+    """Release live resources before deleting any harness-owned cache."""
+
+    stages.mark("close_start")
+    timer.stop()
+    if desktop is not None:
+        stages.mark("desktop_close_start")
+        desktop.close()
+        stages.mark("desktop_close_end")
+    stages.mark("qt_shutdown_start")
+    app.processEvents()
+    app.closeAllWindows()
+    app.quit()
+    stages.mark("qt_shutdown_end")
+    stages.mark("executor_shutdown_start")
+    _shutdown_executor(executor)
+    stages.mark("executor_shutdown_end")
+    stages.mark("clients_close_start")
+    for client in clients.values():
+        client.close()
+    stages.mark("clients_close_end")
+    stages.mark("desktop_cache_cleanup_start")
+    for closed_desktop in desktops:
+        closed_desktop.cleanup()
+    stages.mark("desktop_cache_cleanup_end")
+    stages.mark("close_end")
+
+
 def _qt_context():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication
@@ -982,6 +1019,7 @@ class _DesktopHarness:
 
         from PyQt6.QtWidgets import QMessageBox
 
+        window = self.window
         # This is the acceptance harness' own deterministic teardown, not a
         # simulated user click.  Keep the product confirmation unchanged while
         # ensuring an offscreen native modal cannot hold the evidence runner.
@@ -990,10 +1028,16 @@ class _DesktopHarness:
             "question",
             return_value=QMessageBox.StandardButton.Yes,
         ):
-            self.window.close()
+            window.close()
         self.app.processEvents()
-        self.window.deleteLater()
+        window._v2_cloud_runtime = None
+        window.deleteLater()
         self.app.processEvents()
+        self.window = None
+
+    def cleanup(self) -> None:
+        """Remove the cache only after shared Qt, executor, and clients stop."""
+
         self._temporary.cleanup()
 
 
@@ -1349,6 +1393,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
     query_spec = _request_spec_for_query(view)
     run_id = uuid.uuid4().hex
     desktop = None
+    desktops: list[_DesktopHarness] = []
     try:
         normal_a = clients[("normal", "A")]
         normal_b = clients[("normal", "B")]
@@ -1373,6 +1418,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 client=normal_a,
                 timeout_seconds=args.timeout_seconds,
             )
+            desktops.append(desktop)
             stages.mark("desktop_construct_end")
             current_desktop = desktop
             samples["startup_ms"].append(desktop.startup_ms)
@@ -1590,25 +1636,15 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 if profile_name == "weak":
                     samples["large_gzip_transfer_ms"].append(transfer_ms)
     finally:
-        stages.mark("close_start")
-        timer.stop()
-        if desktop is not None:
-            stages.mark("desktop_close_start")
-            desktop.close()
-            stages.mark("desktop_close_end")
-        stages.mark("qt_shutdown_start")
-        app.processEvents()
-        app.closeAllWindows()
-        app.quit()
-        stages.mark("qt_shutdown_end")
-        stages.mark("executor_shutdown_start")
-        _shutdown_executor(executor)
-        stages.mark("executor_shutdown_end")
-        stages.mark("clients_close_start")
-        for client in clients.values():
-            client.close()
-        stages.mark("clients_close_end")
-        stages.mark("close_end")
+        _teardown_live_measure(
+            stages=stages,
+            timer=timer,
+            desktop=desktop,
+            desktops=desktops,
+            app=app,
+            executor=executor,
+            clients=clients,
+        )
 
     stats = probe.snapshot()
     ui_gap = {
