@@ -56,4 +56,21 @@ create index if not exists idx_cloud_sessions_revoked
     on public.cloud_sessions (session_id, user_id, revoked_at);
 
 alter table public.cloud_sessions enable row level security;
--- (intentionally no policies — service_role only, via the admin helper)
+
+-- The Business API keeps costflow_business as its LOGIN runtime role in 2.2.2.
+-- It needs only the session read/update surface used to reject unknown, revoked,
+-- and expired sessions and to end the current session. Session creation and
+-- deletion remain service_role/admin-service responsibilities.
+do $do$
+begin
+  if exists (select 1 from pg_roles where rolname = 'costflow_business') then
+    execute 'revoke all privileges on table public.cloud_sessions from costflow_business';
+    execute 'grant select (session_id, user_id, revoked_at, login_at) on table public.cloud_sessions to costflow_business';
+    execute 'grant update (revoked_at) on table public.cloud_sessions to costflow_business';
+    execute 'drop policy if exists costflow_business_session_select on public.cloud_sessions';
+    execute 'create policy costflow_business_session_select on public.cloud_sessions for select to costflow_business using (true)';
+    execute 'drop policy if exists costflow_business_session_update on public.cloud_sessions';
+    execute 'create policy costflow_business_session_update on public.cloud_sessions for update to costflow_business using (true) with check (true)';
+  end if;
+end
+$do$;

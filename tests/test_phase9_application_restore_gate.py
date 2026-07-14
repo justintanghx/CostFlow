@@ -62,8 +62,8 @@ def _migration_payload(*, equal_pairs: bool = True) -> dict:
             "database_exact_match": True,
         },
         "migration_catalog": {
-            "versions": {"first": "013", "last": "031"},
-            "count": 19,
+            "versions": {"first": "013", "last": "032"},
+            "count": 20,
             "sha256": "9" * 64,
         },
         "contract_sha256": {

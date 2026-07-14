@@ -315,10 +315,30 @@ def test_force_offline_revokes_session_instead_of_deleting(monkeypatch) -> None:
 
 
 def test_session_revocation_sql_is_deployable() -> None:
-    sql = Path("admin_service/session_revocation.sql").read_text(encoding="utf-8")
+    sql = Path("admin_service/session_revocation.sql").read_text(encoding="utf-8").lower()
+    schema_sql = Path("admin_service/schema.sql").read_text(encoding="utf-8").lower()
 
     assert "alter table public.cloud_sessions" in sql
     assert "add column if not exists revoked_at timestamptz" in sql
     assert "add column if not exists revoked_by text not null default ''" in sql
     assert "add column if not exists revoked_reason text not null default ''" in sql
     assert "idx_cloud_sessions_revoked" in sql
+    for contract_sql in (schema_sql, sql):
+        assert (
+            "revoke all privileges on table public.cloud_sessions "
+            "from costflow_business"
+        ) in contract_sql
+        assert (
+            "grant select (session_id, user_id, revoked_at, login_at) "
+            "on table public.cloud_sessions to costflow_business"
+        ) in contract_sql
+        assert (
+            "grant update (revoked_at) on table public.cloud_sessions "
+            "to costflow_business"
+        ) in contract_sql
+        assert "costflow_business_session_select" in contract_sql
+        assert "for select to costflow_business" in contract_sql
+        assert "costflow_business_session_update" in contract_sql
+        assert "for update to costflow_business" in contract_sql
+        assert "grant insert" not in contract_sql
+        assert "grant delete" not in contract_sql

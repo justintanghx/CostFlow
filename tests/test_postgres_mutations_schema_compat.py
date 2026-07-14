@@ -509,3 +509,26 @@ def test_budget_registry_and_migration_017_cover_typed_operations_and_write_rls(
     assert "create policy" in lowered
     assert "for all to" in lowered
     assert "using (true) with check (true)" in lowered
+
+
+def test_runtime_acl_closure_grants_exact_session_and_master_write_rls() -> None:
+    migration = Path(
+        "business_api/sql/032_runtime_role_acl_closure.sql"
+    ).read_text(encoding="utf-8")
+    lowered = migration.lower()
+
+    assert "revoke all privileges on table public.cloud_sessions" in lowered
+    assert (
+        "select (session_id, user_id, revoked_at, login_at)" in lowered
+    )
+    assert "update (revoked_at)" in lowered
+    assert "costflow_business_session_select" in lowered
+    assert "costflow_business_session_update" in lowered
+    for table in ("cloud_project_master", "cloud_vendor_master"):
+        assert f"grant select, insert, update on public.{table}" in lowered
+        assert "create policy costflow_business_master_insert" in lowered
+        assert "create policy costflow_business_master_update" in lowered
+        assert f"revoke delete on public.{table}" in lowered
+    assert "for insert to costflow_business with check (true)" in lowered
+    assert "for update to costflow_business using (true) with check (true)" in lowered
+    assert "grant delete" not in lowered

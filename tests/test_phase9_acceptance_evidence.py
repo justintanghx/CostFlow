@@ -256,8 +256,8 @@ def _restore_artifact(
                 "database_exact_match": True,
             },
             "migration_catalog": {
-                "versions": {"first": "013", "last": "031"},
-                "count": 19,
+                "versions": {"first": "013", "last": "032"},
+                "count": 20,
                 "sha256": "9" * 64,
             },
             "contract_sha256": {
@@ -430,7 +430,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "restore_zero_errors": True,
             "table_parity": True,
             "ledger_complete": True,
-            "ledger_migrations": ["001", "031"],
+            "ledger_migrations": ["001", "032"],
             "content_hash_parity": True,
             "rollback_reapply": True,
             "artifacts": [_artifact(tmp_path, "restore_parity", binding=binding)],

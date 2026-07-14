@@ -132,7 +132,7 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_through_031_are_ready(shadow_admin_dsn: str) -> None:
+def test_shadow_migrations_through_032_are_ready(shadow_admin_dsn: str) -> None:
     with _connect(shadow_admin_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
@@ -176,7 +176,7 @@ def test_shadow_migrations_through_031_are_ready(shadow_admin_dsn: str) -> None:
             """
             select migration_version
             from public.phase9_shadow_migrations
-            where migration_version in ('019','021','024','025','026','027','028','030','031')
+            where migration_version in ('019','021','024','025','026','027','028','030','031','032')
             order by migration_version
             """
         ).fetchall()
@@ -210,6 +210,7 @@ def test_shadow_migrations_through_031_are_ready(shadow_admin_dsn: str) -> None:
         "028",
         "030",
         "031",
+        "032",
     ]
 
 

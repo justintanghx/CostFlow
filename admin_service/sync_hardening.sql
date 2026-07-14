@@ -142,7 +142,9 @@ $do$;
 -- 实测: 12 张 cloud_* + cell_state 均 rls_on=true, 策略限定 {authenticated} USING(true)。
 --   anon(没登录)读 cloud_project_master → 0 行(被拒); authenticated → 真实行数。
 --   → 审计 #4「扒出 anon key 直接读写全部财务数据」的洞建表那次已堵上(anon 无策略=默认拒)。
---   cloud_account_requests / cloud_sessions 无策略 = 仅 service_role(管理服务)可碰, 正确。
+--   cloud_account_requests 无策略 = 仅 service_role(管理服务)可碰。
+--   cloud_sessions 由 service_role 管理创建/删除；costflow_business 仅可 SELECT/UPDATE
+--   以便 Business API 校验/撤销会话，无 INSERT/DELETE 权限。
 -- 当前模型: 任意登录用户在 DB 层可读写全部(单组织 ≤10 信任同事, 细粒度权限由客户端闸把控)。
 --
 -- 可选更严一层(防内部低权账号绕过软件直接调 API 写) — 留作后续谨慎一轮(要核对 JWT 角色 + 真机测):

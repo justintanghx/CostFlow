@@ -6,6 +6,8 @@ import os
 import uuid
 from pathlib import Path
 
+import pytest
+
 try:
     from psycopg import AsyncConnection
     from psycopg.rows import dict_row
@@ -18,6 +20,7 @@ from business_api.ai_analysis_jobs import APPLY_AI_COST_ANALYSIS_JOB_TYPE
 from business_api.authority_jobs import ReportSnapshotResult, capture_cost_report_snapshot
 from business_api.change_events import canonical_content_hash
 from business_api.compute_projection_jobs import run_compute_projection_jobs
+from business_api.impact import ImpactGraph
 from business_api.models import (
     ComputeJobStartRequest,
     ImpactRule,
@@ -28,6 +31,7 @@ from business_api.models import (
 from business_api.postgres_mutations import apply_typed_mutation
 from business_api.postgres_pool import AsyncPostgresPool
 from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from costflow.schema import record_id_for_key
 
 
@@ -81,6 +85,177 @@ def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
                 assert "''::text" in str(row["column_default"])
         finally:
             await conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
+    if os.name == "nt":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+    async def scenario() -> None:
+        token = uuid.uuid4().hex
+        user_id = str(uuid.uuid4())
+        session_id = str(uuid.uuid4())
+        project_id = f"pg-session-project-{token}"
+        entity_key = f"project_profile:{project_id}"
+        idempotency_key = f"pg-session-mutation-{token}"
+        admin = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
+        checker = PostgresSessionChecker(POSTGRES_DSN)
+        repository = PostgresBusinessRepository(POSTGRES_DSN)
+        audit_id = ""
+        try:
+            migration_sql = Path("business_api/sql/032_runtime_role_acl_closure.sql").read_text(
+                encoding="utf-8"
+            )
+            async with admin.cursor() as cur:
+                await cur.execute(migration_sql)
+                await cur.execute(
+                    """select rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls
+                    from pg_roles where rolname='costflow_business'"""
+                )
+                role = dict(await cur.fetchone())
+                assert role == {
+                    "rolsuper": False,
+                    "rolcreatedb": False,
+                    "rolcreaterole": False,
+                    "rolreplication": False,
+                    "rolbypassrls": False,
+                }
+                await cur.execute(
+                    """select
+                      has_column_privilege('costflow_business','public.cloud_sessions','session_id','select')
+                        as can_select_session_id,
+                      has_column_privilege('costflow_business','public.cloud_sessions','user_id','select')
+                        as can_select_user_id,
+                      has_column_privilege('costflow_business','public.cloud_sessions','revoked_at','select')
+                        as can_select_revoked_at,
+                      has_column_privilege('costflow_business','public.cloud_sessions','login_at','select')
+                        as can_select_login_at,
+                      has_column_privilege('costflow_business','public.cloud_sessions','username','select')
+                        as can_select_username,
+                      has_column_privilege('costflow_business','public.cloud_sessions','revoked_at','update')
+                        as can_update_revoked_at,
+                      has_column_privilege('costflow_business','public.cloud_sessions','username','update')
+                        as can_update_username,
+                      has_table_privilege('costflow_business','public.cloud_sessions','insert')
+                        as can_insert,
+                      has_table_privilege('costflow_business','public.cloud_sessions','delete')
+                        as can_delete"""
+                )
+                assert dict(await cur.fetchone()) == {
+                    "can_select_session_id": True,
+                    "can_select_user_id": True,
+                    "can_select_revoked_at": True,
+                    "can_select_login_at": True,
+                    "can_select_username": False,
+                    "can_update_revoked_at": True,
+                    "can_update_username": False,
+                    "can_insert": False,
+                    "can_delete": False,
+                }
+                await cur.execute(
+                    """select policyname,cmd,roles,qual,with_check
+                    from pg_policies
+                    where schemaname='public' and tablename='cloud_sessions'
+                      and policyname=any(%s)
+                    order by policyname""",
+                    (
+                        [
+                            "costflow_business_session_select",
+                            "costflow_business_session_update",
+                        ],
+                    ),
+                )
+                policies = [dict(row) for row in await cur.fetchall()]
+                assert [(row["policyname"], row["cmd"]) for row in policies] == [
+                    ("costflow_business_session_select", "SELECT"),
+                    ("costflow_business_session_update", "UPDATE"),
+                ]
+                assert all(row["roles"] == ["costflow_business"] for row in policies)
+                assert all(row["qual"] == "true" for row in policies)
+                assert policies[1]["with_check"] == "true"
+                await cur.execute(
+                    """insert into cloud_project_master(
+                      org_id,project_id,project_name,project_number,raw_json,revision,is_deleted
+                    ) values('local',%s,%s,%s,'{}',1,0)""",
+                    (project_id, project_id, project_id),
+                )
+                await cur.execute(
+                    """insert into cloud_sessions(session_id,user_id,username,login_at,last_seen_at)
+                    values(%s,%s,'staging-session-acl',now(),now())""",
+                    (session_id, user_id),
+                )
+            await admin.commit()
+
+            user = UserContext(user_id=user_id, role="admin", project_ids=[project_id])
+            await checker.require_active(user=user, session_id=session_id)
+            response = await repository.commit_mutation(
+                MutationDryRunRequest(
+                    operation="upsert",
+                    entity_type="project_profile",
+                    entity_id=project_id,
+                    base_revision=0,
+                    payload={"field_key": "project_type", "new_value": "Session ACL"},
+                    client_mutation_id=idempotency_key,
+                    actor_session_id=session_id,
+                    idempotency_key=idempotency_key,
+                ),
+                user=user,
+                impact=ImpactGraph().resolve("upsert", "project_profile"),
+                operation_id=f"pg-session-op-{token}",
+                diagnostics_id=f"pg-session-diag-{token}",
+            )
+            audit_id = response.audit_id
+            assert response.authoritative["project_type"] == "Session ACL"
+
+            async with admin.cursor() as cur:
+                await cur.execute(
+                    "update cloud_sessions set revoked_at=now() where session_id=%s",
+                    (session_id,),
+                )
+            await admin.commit()
+            with pytest.raises(SessionCheckError) as revoked:
+                await checker.require_active(user=user, session_id=session_id)
+            assert revoked.value.code == "session_revoked"
+
+            async with admin.cursor() as cur:
+                await cur.execute(
+                    """update cloud_sessions
+                    set revoked_at=null,login_at=now()-interval '8 days'
+                    where session_id=%s""",
+                    (session_id,),
+                )
+            await admin.commit()
+            with pytest.raises(SessionCheckError) as expired:
+                await checker.require_active(user=user, session_id=session_id)
+            assert expired.value.code == "session_expired"
+        finally:
+            await checker._pool.close()
+            await repository._pool.close()
+            await admin.rollback()
+            async with admin.cursor() as cur:
+                if audit_id:
+                    await cur.execute(
+                        "delete from business_change_events where audit_id=%s", (audit_id,)
+                    )
+                    await cur.execute(
+                        "delete from business_mutations where audit_id=%s", (audit_id,)
+                    )
+                await cur.execute(
+                    "delete from business_revisions where entity_key=%s", (entity_key,)
+                )
+                await cur.execute(
+                    "delete from cloud_project_profile where org_id='local' and project_id=%s",
+                    (project_id,),
+                )
+                await cur.execute(
+                    "delete from cloud_project_master where org_id='local' and project_id=%s",
+                    (project_id,),
+                )
+                await cur.execute("delete from cloud_sessions where session_id=%s", (session_id,))
+            await admin.commit()
+            await admin.close()
 
     asyncio.run(scenario())
 

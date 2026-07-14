@@ -16,3 +16,20 @@ alter table public.cloud_sessions
 
 create index if not exists idx_cloud_sessions_revoked
     on public.cloud_sessions (session_id, user_id, revoked_at);
+
+-- 2.2.2 keeps costflow_business as the Business API LOGIN role. Grant only
+-- the SELECT/UPDATE surface used by PostgresSessionChecker and password-change
+-- session revocation. INSERT/DELETE remain admin-service-only operations.
+do $do$
+begin
+  if exists (select 1 from pg_roles where rolname = 'costflow_business') then
+    execute 'revoke all privileges on table public.cloud_sessions from costflow_business';
+    execute 'grant select (session_id, user_id, revoked_at, login_at) on table public.cloud_sessions to costflow_business';
+    execute 'grant update (revoked_at) on table public.cloud_sessions to costflow_business';
+    execute 'drop policy if exists costflow_business_session_select on public.cloud_sessions';
+    execute 'create policy costflow_business_session_select on public.cloud_sessions for select to costflow_business using (true)';
+    execute 'drop policy if exists costflow_business_session_update on public.cloud_sessions';
+    execute 'create policy costflow_business_session_update on public.cloud_sessions for update to costflow_business using (true) with check (true)';
+  end if;
+end
+$do$;
