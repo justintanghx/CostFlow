@@ -117,6 +117,12 @@ class GateFailure(RuntimeError):
         self.context = dict(context or {})
 
 
+def _canonical_sql_text(sql: str) -> str:
+    """Return one logical SQL identity across LF/CRLF worktrees."""
+
+    return sql.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def discover_migrations(root: Path = ROOT) -> tuple[Migration, ...]:
     sql_dir = root / "business_api" / "sql"
     found: dict[str, Migration] = {}
@@ -140,10 +146,11 @@ def discover_migrations(root: Path = ROOT) -> tuple[Migration, ...]:
                 EXIT_CONFIG,
                 context={"version": version},
             ) from exc
+        sql = _canonical_sql_text(sql)
         found[version] = Migration(
             version=version,
             filename=path.name,
-            sha256=hashlib.sha256(payload).hexdigest(),
+            sha256=hashlib.sha256(sql.encode("utf-8")).hexdigest(),
             sql=sql,
         )
     missing = [version for version in MIGRATION_VERSIONS if version not in found]

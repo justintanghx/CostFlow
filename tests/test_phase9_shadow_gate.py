@@ -245,9 +245,27 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "costflow_business_session_select" in by_version["032"].sql
     assert "costflow_business_master_insert" in by_version["032"].sql
     for migration in migrations:
+        sql = (mod.ROOT / "business_api" / "sql" / migration.filename).read_text(
+            encoding="utf-8"
+        )
         assert migration.sha256 == hashlib.sha256(
-            (mod.ROOT / "business_api" / "sql" / migration.filename).read_bytes()
+            mod._canonical_sql_text(sql).encode("utf-8")
         ).hexdigest()
+
+
+def test_catalog_normalizes_sql_line_endings_but_rejects_content_change(tmp_path):
+    root, _expected = _migration_root(tmp_path)
+    migration_path = root / "business_api" / "sql" / "018_gate_test.sql"
+    baseline = {item.version: item.sha256 for item in mod.discover_migrations(root)}
+
+    lf_payload = migration_path.read_text(encoding="utf-8")
+    migration_path.write_bytes(lf_payload.replace("\n", "\r\n").encode("utf-8"))
+    crlf = {item.version: item.sha256 for item in mod.discover_migrations(root)}
+    assert crlf["018"] == baseline["018"]
+
+    migration_path.write_text(lf_payload + "select 'changed';\n", encoding="utf-8")
+    changed = {item.version: item.sha256 for item in mod.discover_migrations(root)}
+    assert changed["018"] != baseline["018"]
 
 
 def test_catalog_fails_closed_when_required_032_is_missing(tmp_path):
