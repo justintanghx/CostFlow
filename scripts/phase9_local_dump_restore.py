@@ -237,6 +237,7 @@ def _validated_request(
     no_acl: bool,
     schemas: Sequence[str],
     required_login_least_privilege_roles: Sequence[str],
+    required_nologin_owner_roles: Sequence[str],
     verify_command: Sequence[str],
     application_restore_evidence_out: Path | None,
     expected_commit: str,
@@ -261,6 +262,11 @@ def _validated_request(
     )
     if any(not DATABASE_RE.fullmatch(role) for role in normalized_roles):
         raise RestoreFailure("required_role_name_invalid")
+    normalized_owner_roles = list(
+        dict.fromkeys(str(role).strip() for role in required_nologin_owner_roles)
+    )
+    if any(not DATABASE_RE.fullmatch(role) for role in normalized_owner_roles):
+        raise RestoreFailure("required_owner_role_name_invalid")
     normalized_run_id = str(run_id or "").strip().lower()
     if RUN_ID_RE.fullmatch(normalized_run_id) is None:
         raise RestoreFailure("run_id_invalid")
@@ -343,6 +349,9 @@ def _validated_request(
             "platform_event_triggers_disabled": None,
             "required_login_least_privilege_roles": [
                 {"role": role, "verified": False} for role in normalized_roles
+            ],
+            "required_nologin_owner_roles": [
+                {"role": role, "verified": False} for role in normalized_owner_roles
             ],
             "preserve_owner": not no_owner,
             "preserve_acl": not no_acl,
@@ -726,6 +735,56 @@ select concat_ws('|', rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
     return verified
 
 
+def _ensure_nologin_owner_roles(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    roles: Sequence[str],
+    timeout: int,
+) -> list[dict[str, Any]]:
+    verified: list[dict[str, Any]] = []
+    for role in roles:
+        sql = f"""
+do $costflow$
+begin
+  if exists (select 1 from pg_roles where rolname = '{role}') then
+    execute 'alter role {role} nologin nosuperuser nocreatedb nocreaterole noreplication nobypassrls';
+  else
+    execute 'create role {role} nologin nosuperuser nocreatedb nocreaterole noreplication nobypassrls';
+  end if;
+end
+$costflow$;
+select concat_ws('|', rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                 rolreplication, rolbypassrls)
+  from pg_roles
+ where rolname = '{role}';
+""".strip()
+        completed = _run(
+            runner,
+            [
+                "docker",
+                "exec",
+                container_id,
+                "psql",
+                "-U",
+                RESTORE_ROLE,
+                "-d",
+                ADMIN_DATABASE,
+                "-AtX",
+                "--set=ON_ERROR_STOP=1",
+                "--command",
+                sql,
+            ],
+            timeout=timeout,
+        )
+        if completed.returncode != 0 or (completed.stdout or "").strip().splitlines()[
+            -1:
+        ] != ["f|f|f|f|f|f"]:
+            raise RestoreFailure("required_nologin_owner_role_invalid")
+        verified.append({"role": role, "verified": True})
+    return verified
+
+
 def _suspend_platform_event_triggers(
     *,
     runner: Callable[..., subprocess.CompletedProcess[str]],
@@ -882,6 +941,7 @@ def _execute(
     no_acl: bool,
     schemas: Sequence[str],
     required_login_least_privilege_roles: Sequence[str],
+    required_nologin_owner_roles: Sequence[str],
     verify_command: Sequence[str],
     application_restore_evidence_out: Path | None,
     timeout: int,
@@ -955,6 +1015,14 @@ def _execute(
                 runner=runner,
                 container_id=container_id,
                 roles=required_login_least_privilege_roles,
+                timeout=timeout,
+            )
+        )
+        manifest["restore"]["required_nologin_owner_roles"] = (
+            _ensure_nologin_owner_roles(
+                runner=runner,
+                container_id=container_id,
+                roles=required_nologin_owner_roles,
                 timeout=timeout,
             )
         )
@@ -1109,6 +1177,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ensure-login-least-privilege-role", action="append", default=[]
     )
+    parser.add_argument("--ensure-nologin-owner-role", action="append", default=[])
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--application-restore-evidence-out", type=Path)
     parser.add_argument("--verify-command", nargs=argparse.REMAINDER, default=[])
@@ -1161,6 +1230,7 @@ def main(
             required_login_least_privilege_roles=(
                 args.ensure_login_least_privilege_role
             ),
+            required_nologin_owner_roles=args.ensure_nologin_owner_role,
             verify_command=args.verify_command,
             application_restore_evidence_out=args.application_restore_evidence_out,
             expected_commit=args.expected_commit,
@@ -1197,6 +1267,7 @@ def main(
         required_login_least_privilege_roles=(
             args.ensure_login_least_privilege_role
         ),
+        required_nologin_owner_roles=args.ensure_nologin_owner_role,
         verify_command=args.verify_command,
         application_restore_evidence_out=application_restore_evidence_out,
         timeout=args.timeout_seconds,

@@ -106,6 +106,8 @@ class SuccessfulDocker:
                     return _completed(command, "t\n")
                 if "alter role costflow_business login" in command[-1].lower():
                     return _completed(command, "t|f|f|f|f|f\n")
+                if " nologin nosuperuser " in command[-1].lower():
+                    return _completed(command, "f|f|f|f|f|f\n")
                 if "alter event trigger" in command[-1].lower():
                     return _completed(command, "6\n")
                 if "count(*) filter" in command[-1].lower():
@@ -444,6 +446,60 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
     assert evidence["restore"]["required_login_least_privilege_roles"] == [
         {"role": "costflow_business", "verified": True}
     ]
+
+
+def test_apply_creates_nologin_owner_placeholders_before_preserve_owner_restore(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    runner = SuccessfulDocker(dump_sha256=dump_sha256)
+    owner_roles = [
+        "supabase_auth_admin",
+        "supabase_functions_admin",
+        "supabase_realtime_admin",
+        "supabase_storage_admin",
+    ]
+    role_args = [
+        argument
+        for role in owner_roles
+        for argument in ("--ensure-nologin-owner-role", role)
+    ]
+
+    result = mod.main(
+        [
+            *_main_args(dump_path, dump_sha256, tmp_path / "result.json"),
+            "--apply",
+            *role_args,
+        ],
+        runner=runner,
+        run_id_factory=lambda: RUN_ID,
+        secret_factory=lambda: SECRET,
+        sleeper=lambda _seconds: None,
+        stdout=StringIO(),
+    )
+
+    assert result == 0
+    commands = [command for command, _kwargs in runner.calls]
+    restore_index = next(
+        index for index, command in enumerate(commands) if "pg_restore" in command
+    )
+    role_commands = [
+        command
+        for command in commands[:restore_index]
+        if " nologin nosuperuser " in command[-1].lower()
+    ]
+    assert len(role_commands) == 4
+    for role, command in zip(owner_roles, role_commands, strict=True):
+        sql = command[-1].lower()
+        assert f"alter role {role} nologin" in sql
+        assert f"create role {role} nologin" in sql
+        assert "nosuperuser nocreatedb nocreaterole noreplication nobypassrls" in sql
+
+    evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert evidence["restore"]["required_nologin_owner_roles"] == [
+        {"role": role, "verified": True} for role in owner_roles
+    ]
+    assert evidence["restore"]["required_login_least_privilege_roles"] == []
 
 
 def test_image_provenance_mismatch_refuses_container_creation(tmp_path: Path) -> None:

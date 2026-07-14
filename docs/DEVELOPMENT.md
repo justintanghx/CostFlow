@@ -277,7 +277,13 @@ calling Docker. `--apply` first verifies that the local image ID is immutable
 and that the requested RepoDigest is present, then starts one uniquely labelled
 disposable container on a dynamically allocated `127.0.0.1` port. Owner and ACL
 restoration remain enabled unless the operator explicitly passes `--no-owner`
-and/or `--no-acl`. The native verifier argument array must publish the same
+and/or `--no-acl`. When an exact dump TOC names platform object owners that the
+pinned image does not initialize, repeatable `--ensure-nologin-owner-role`
+arguments create or converge only those named roles to `NOLOGIN`,
+`NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION` and
+`NOBYPASSRLS` before restore. These isolated owner/ACL placeholders neither
+grant platform capability nor alter the separate `costflow_business LOGIN`
+runtime-role contract. The native verifier argument array must publish the same
 immutable `costflow.application_restore_gate.v1` bytes that it writes to disk;
 that gate binds the independently captured expected authority, the frozen 43
 `TABLE DATA public` relations from the D043 authority dump, CostFlow
