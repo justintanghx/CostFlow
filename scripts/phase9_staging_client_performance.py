@@ -505,17 +505,21 @@ class _LiveHttp:
         self.business_url = business_url.rstrip("/")
         self.admin_url = admin_url.rstrip("/")
         self.session = session
+        self._deadline_expired = threading.Event()
         if not str(proxy or "").strip():
             raise SamplingError("live staging profile requires an explicit HTTPS CONNECT proxy")
+        self.timeout_seconds = max(0.01, float(timeout_seconds))
         self.client = httpx.Client(
             verify=True,
             proxy=proxy,
             trust_env=False,
-            timeout=timeout_seconds,
+            timeout=self.timeout_seconds,
             headers={"Accept-Encoding": "gzip"},
         )
 
     def close(self) -> None:
+        if self._deadline_expired.is_set():
+            return
         self.client.close()
 
     def _headers(self) -> dict[str, str]:
@@ -587,13 +591,26 @@ class _LiveHttp:
             headers["Idempotency-Key"] = str(body["idempotency_key"])
         started = time.perf_counter()
         try:
-            response = self.client.request(
-                str(expanded.get("method") or "GET").upper(),
-                base + str(expanded["path"]),
-                headers=headers,
-                params=dict(expanded.get("params") or {}),
-                json=body,
+            from costflow.services.request_deadline import (
+                RequestDeadlineExceeded,
+                run_with_deadline,
             )
+
+            response = run_with_deadline(
+                lambda: self.client.request(
+                    str(expanded.get("method") or "GET").upper(),
+                    base + str(expanded["path"]),
+                    headers=headers,
+                    params=dict(expanded.get("params") or {}),
+                    json=body,
+                ),
+                timeout_seconds=self.timeout_seconds,
+                label=f"live {service} request",
+                cancel=self.client.close,
+            )
+        except RequestDeadlineExceeded as exc:
+            self._deadline_expired.set()
+            raise SamplingError(str(exc)) from exc
         except Exception as exc:
             raise SamplingError(f"live endpoint unavailable for {service} request: {exc}") from exc
         elapsed_ms = (time.perf_counter() - started) * 1000.0

@@ -13,9 +13,11 @@ import urllib.request
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any
 
 from .cloud import CloudClient
+from .request_deadline import RequestDeadlineExceeded, run_with_deadline
 
 SETTING_BUSINESS_API_URL = "cloud.business_api_url"
 DEFAULT_BUSINESS_API_URL = "https://api.costflowx.com/business-api"
@@ -673,25 +675,48 @@ class BusinessApiClient:
                 context = ssl._create_unverified_context()
         handlers = [urllib.request.HTTPSHandler(context=context)] if context is not None else []
         opener = urllib.request.build_opener(*handlers)
-        try:
-            with opener.open(request, timeout=self._timeout) as response:
+        response_lock = Lock()
+        response_holder: list[Any] = []
+
+        def capture_response(response) -> RawHttpResponse:
+            with response_lock:
+                response_holder.append(response)
+            try:
                 response_headers = {
                     str(key).lower(): str(value) for key, value in response.headers.items()
                 }
                 return RawHttpResponse(
-                    int(getattr(response, "status", 200)),
+                    int(getattr(response, "status", getattr(response, "code", 200))),
                     _decode_http_body(response.read(), response_headers),
                     response_headers,
                 )
-        except urllib.error.HTTPError as exc:
-            response_headers = {
-                str(key).lower(): str(value) for key, value in exc.headers.items()
-            }
-            return RawHttpResponse(
-                int(exc.code),
-                _decode_http_body(exc.read(), response_headers),
-                response_headers,
+            finally:
+                response.close()
+                with response_lock:
+                    response_holder.clear()
+
+        def perform_request() -> RawHttpResponse:
+            try:
+                response = opener.open(request, timeout=self._timeout)
+            except urllib.error.HTTPError as exc:
+                return capture_response(exc)
+            return capture_response(response)
+
+        def cancel_request() -> None:
+            with response_lock:
+                response = response_holder[0] if response_holder else None
+            if response is not None:
+                response.close()
+
+        try:
+            return run_with_deadline(
+                perform_request,
+                timeout_seconds=self._timeout,
+                label="business api request",
+                cancel=cancel_request,
             )
+        except RequestDeadlineExceeded as exc:
+            raise BusinessApiUnavailable(f"business api unavailable: {exc}") from exc
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             raise BusinessApiUnavailable(f"business api unavailable: {exc}") from exc
 
