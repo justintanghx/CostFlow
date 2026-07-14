@@ -501,8 +501,8 @@ def _verify_representative_facts(
         ),
         "flow": ("ramp", ("ramp", config.flow_amount)),
         "payment": (
-            config.payment_request_no,
-            ("payment_lark", config.payment_request_no),
+            config.project_id,
+            (config.project_id, config.cost_code, config.flow_amount),
         ),
     }
     for view_key, (identity, expected) in checks.items():

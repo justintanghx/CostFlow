@@ -58,7 +58,11 @@ def _rows(view_key: str, config: GoldenScenarioConfig) -> list[dict[str, object]
     elif view_key == "flow":
         values.update(source_key="ramp", amount=str(config.flow_amount))
     elif view_key == "payment":
-        values.update(source_key="payment_lark", request_no=config.payment_request_no)
+        values.update(
+            project_id=config.project_id,
+            cost_code=config.cost_code,
+            payment_amount=str(config.flow_amount),
+        )
     elif view_key == "cost_summary":
         values.update(
             summary_project_id=config.project_id,
