@@ -498,7 +498,11 @@ def _write_pre_freeze_matrix(
                 },
                 "future_gate_schedule": future_gate_schedule
                 or [
-                    {"name": name, "state": "scheduled", "max_runs": 1}
+                    {
+                        "name": name,
+                        "state": "passed" if name == "staging" else "scheduled",
+                        "max_runs": 1,
+                    }
                     for name in FUTURE_GATE_SCHEDULE
                 ],
                 "nonduplication": {
@@ -550,6 +554,11 @@ def test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once(
     assert payload["plan_compliance"]["checks_run"] == 1
     assert payload["plan_compliance"]["completion_definition_verified"] is True
     assert payload["plan_compliance"]["hard_gate_matrix_verified"] is True
+    assert json.loads(matrix.read_text(encoding="utf-8"))["future_gate_schedule"][0] == {
+        "name": "staging",
+        "state": "passed",
+        "max_runs": 1,
+    }
     assert {item["label"] for item in payload["artifacts"]} == {
         "completion_matrix",
         "application_restore",
@@ -565,7 +574,11 @@ def test_pre_freeze_plan_compliance_rejects_incomplete_hard_gate_matrix(
 ) -> None:
     module = _load_promotion_module()
     future = [
-        {"name": name, "state": "scheduled", "max_runs": 1}
+        {
+            "name": name,
+            "state": "passed" if name == "staging" else "scheduled",
+            "max_runs": 1,
+        }
         for name in FUTURE_GATE_SCHEDULE
         if name != "final_full_gate"
     ]

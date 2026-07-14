@@ -773,7 +773,11 @@ def build_pre_freeze_plan_compliance(
         raise ValueError("pre-freeze completion-definition matrix is incomplete or red")
     schedule = matrix.get("future_gate_schedule")
     expected_schedule = [
-        {"name": name, "state": "scheduled", "max_runs": 1}
+        {
+            "name": name,
+            "state": "passed" if name == "staging" else "scheduled",
+            "max_runs": 1,
+        }
         for name in FUTURE_GATE_SCHEDULE
     ]
     if schedule != expected_schedule:

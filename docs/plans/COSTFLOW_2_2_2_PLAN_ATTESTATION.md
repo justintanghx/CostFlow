@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `681B1D8599ABF4483390ED9C99FE01296916CCD3C938E6DFA025922856BBD208`
+- Plan SHA-256: `581D615ECF896364584B34170E0EEA0169B427F505C096A0928B31668DBEE1DB`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -77,13 +77,14 @@ never rewrites the prepared manifest and records the prepared file's SHA-256.
 
 The automated compliance checks and release sequence are:
 
-1. after the application-restore and focused/static evidence pass, exactly one
-   pre-freeze compliance check verifies the completion definition and future
-   hard-gate schedule; intermediate work runs affected tests only and performs
-   no package build;
-2. the final commit/tree/source archive is frozen, then exactly one staging
-   acceptance, one no-maxfail full gate, one clean signed build and one
-   independent GUI acceptance run against that same final identity;
+1. after the application-restore, focused/static evidence and real PostgreSQL
+   `STAGING_STABLE` pass, exactly one pre-freeze compliance check records staging
+   as passed and verifies the completion definition and remaining hard-gate
+   schedule; intermediate work runs affected tests only and performs no package
+   build;
+2. the final commit/tree/source archive is frozen, then exactly one no-maxfail
+   full gate, one clean signed build and one independent GUI acceptance run
+   against that same final identity;
 3. after deployed-source/production smoke and the public-ingress cutover gate,
    a prepared manifest binds the final identity and defines feed-last upload;
 4. versioned assets are uploaded and verified, with `releases.win.json` last;

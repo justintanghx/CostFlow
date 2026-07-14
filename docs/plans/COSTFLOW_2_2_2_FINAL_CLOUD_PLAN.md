@@ -197,10 +197,11 @@ NOLOGIN`”的角色拆分随完整 Supabase 平台灾备延期，不阻塞 2.2.
 ### 发布顺序
 
 1. 提交版本号 2.2.2、tracked plan/attestation、文档；中间阶段只运行受影响测试且不构建包。
-2. 通过应用级恢复硬门和 focused/static 证据后，自动运行且仅运行一次 pre-freeze 计划符合性
-   检查；它核对完成定义、已有硬门与后续硬门排程，不要求尚未发生的 staging/构建证据。
-3. 冻结唯一 final commit/tree/source archive；此后依次通过真实 PostgreSQL staging 和该
-   final H 唯一一次无 maxfail 八线程完整质量门。
+2. 通过应用级恢复硬门、focused/static 证据和真实 PostgreSQL `STAGING_STABLE` 后，自动运行
+   且仅运行一次 pre-freeze 计划符合性检查；它把 staging 如实记录为 `passed`，核对完成定义、
+   已有硬门与后续硬门排程，不要求尚未发生的构建或生产证据。
+3. 审计全绿后冻结唯一 final commit/tree/source archive，并对该 final H 运行唯一一次无 maxfail
+   八线程完整质量门。
 4. 对同一 final H 进行唯一一次无缓存签名构建，并只对最终签名字节进行唯一一次独立 GUI
    验收；不得以中间构建或重复 GUI 验收替代。
 5. 保存完整回滚材料，部署向后兼容的增量迁移、API、worker、SSE，并通过
