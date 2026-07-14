@@ -1,0 +1,1334 @@
+#!/usr/bin/env python3
+"""Capture frozen expected facts for the application-level restore gate.
+
+The capture connects only through an explicitly supplied authority DSN and
+uses one ``REPEATABLE READ READ ONLY`` transaction.  It never writes raw
+database identity, row data, account UUIDs, MFA identities, or policy text to
+the sanitized evidence artifact.  The expected manifest necessarily names the
+43 captured business tables, but contains only counts and cryptographic hashes
+of their data.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TextIO
+from urllib.parse import urlsplit
+
+EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
+CAPTURE_EVIDENCE_TYPE = "costflow.business_restore_expected_capture.v1"
+EXPECTED_BUSINESS_TABLE_COUNT = 43
+AUTHORITY_DUMP_SHA256 = (
+    "d043f19d748f85e4f266f0d970e1e793e34d617de81aa49a259a385bd834ba61"
+)
+D043_BUSINESS_TABLES = (
+    "ai_cost_analysis",
+    "business_compute_jobs",
+    "business_diagnostics",
+    "business_mutations",
+    "business_report_snapshots",
+    "business_revisions",
+    "cell_state",
+    "cloud_account_requests",
+    "cloud_audit_log",
+    "cloud_budget_import_batches",
+    "cloud_budget_rows",
+    "cloud_contract_ledger",
+    "cloud_contract_ledger_lines",
+    "cloud_contract_row_overrides",
+    "cloud_cost_code_dict",
+    "cloud_cost_code_overrides",
+    "cloud_cost_snapshots",
+    "cloud_custom_cell_values",
+    "cloud_custom_columns",
+    "cloud_filter_synonyms",
+    "cloud_off_process_cost",
+    "cloud_permission_rules",
+    "cloud_project_budget_tabs",
+    "cloud_project_budget_versions",
+    "cloud_project_cost_overrides",
+    "cloud_project_mapping",
+    "cloud_project_master",
+    "cloud_project_profile",
+    "cloud_report_versions",
+    "cloud_rescue_requests",
+    "cloud_sessions",
+    "cloud_source_batches",
+    "cloud_source_rows",
+    "cloud_user_column_preferences",
+    "cloud_user_project_permissions",
+    "cloud_vendor_mapping",
+    "cloud_vendor_master",
+    "cloud_worker_master",
+    "data_source_meta",
+    "external_cost_snapshots",
+    "source_import_batches",
+    "source_transactions",
+    "split_rows",
+)
+
+_HEX64_RE = re.compile(r"[0-9a-f]{64}")
+_HEX40_RE = re.compile(r"[0-9a-f]{40}")
+_IDENTIFIER_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+_FUNCTION_RE = re.compile(r"[a-z_][a-z0-9_]*(\([^;]*\))?")
+_SSH_USER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
+_SSH_HOST_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+_SQLSTATE_RE = re.compile(r"(?<![A-Z0-9])([0-9A-Z]{5})(?![A-Z0-9])")
+_SSH_ADMIN_MODE = "ssh_admin"
+_DSN_MODE = "dsn"
+_SSH_ADMIN_CONTAINER = "supabase-db"
+_SSH_ADMIN_ROLE = "postgres"
+_SSH_ADMIN_DATABASE = "postgres"
+_FRAME_PREFIX = "__COSTFLOW_CAPTURE"
+_SSH_ADMIN_CSV_FIELD_LIMIT = 64 * 1024 * 1024
+_SENSITIVE_ENV_NAME_RE = re.compile(
+    r"(?:PASSWORD|PASSFILE|SECRET|TOKEN|DSN|PRIVATE_KEY)",
+    re.IGNORECASE,
+)
+_SSH_ADMIN_QUERY_MARKERS = frozenset(
+    {
+        "costflow:capture_account_uuids",
+        "costflow:capture_database_identity",
+        "costflow:capture_mfa_identities",
+        "costflow:capture_permission_probe",
+        "costflow:capture_policies",
+        "costflow:capture_role_memberships",
+        "costflow:capture_roles",
+        "costflow:capture_row_security",
+        "costflow:capture_table_inventory",
+        "costflow:capture_table_rows",
+        "costflow:capture_transaction",
+    }
+)
+_ROLE_FIELDS = (
+    "name",
+    "can_login",
+    "is_superuser",
+    "inherits",
+    "can_create_role",
+    "can_create_database",
+    "can_replicate",
+    "bypasses_rls",
+)
+_ROLE_BOOL_FIELDS = _ROLE_FIELDS[1:]
+_PERMISSION_PRIVILEGES = {
+    "function": frozenset({"EXECUTE"}),
+    "schema": frozenset({"CREATE", "USAGE"}),
+    "sequence": frozenset({"SELECT", "UPDATE", "USAGE"}),
+    "table": frozenset(
+        {
+            "DELETE",
+            "INSERT",
+            "REFERENCES",
+            "SELECT",
+            "TRIGGER",
+            "TRUNCATE",
+            "UPDATE",
+        }
+    ),
+}
+_PRIVILEGE_FUNCTIONS = {
+    "function": "has_function_privilege",
+    "schema": "has_schema_privilege",
+    "sequence": "has_sequence_privilege",
+    "table": "has_table_privilege",
+}
+
+
+class CaptureInputError(ValueError):
+    """Raised before connecting when an input or immutable spec is unsafe."""
+
+
+class CaptureRuntimeError(RuntimeError):
+    """Raised after connecting without exposing database exception details."""
+
+    def __init__(self, error_code: str, *, exit_code: int = 3) -> None:
+        super().__init__(error_code)
+        self.error_code = error_code
+        self.exit_code = exit_code
+
+
+@dataclass(frozen=True)
+class SshAdminConfig:
+    """Validated transport inputs for fixed production-admin capture."""
+
+    host: str
+    port: int
+    user: str
+    key_path: Path
+
+
+@dataclass(frozen=True)
+class _AuthorityTransport:
+    mode: str
+    dsn: str | None = None
+    ssh_admin: SshAdminConfig | None = None
+
+
+@dataclass(frozen=True)
+class PermissionProbe:
+    """One immutable object privilege to freeze into the expected manifest."""
+
+    role: str
+    object_type: str
+    schema: str | None
+    object_name: str
+    privilege: str
+
+
+@dataclass(frozen=True)
+class CaptureSpec:
+    """Immutable authority-capture boundary independent of captured values."""
+
+    expected_business_table_count: int
+    business_tables: tuple[str, ...]
+    role: str
+    required_dump_sha256: str
+    table_privileges: tuple[str, ...]
+    schema_privileges: tuple[str, ...]
+
+
+CAPTURE_SPEC = CaptureSpec(
+    expected_business_table_count=EXPECTED_BUSINESS_TABLE_COUNT,
+    business_tables=D043_BUSINESS_TABLES,
+    role="costflow_business",
+    required_dump_sha256=AUTHORITY_DUMP_SHA256,
+    table_privileges=tuple(sorted(_PERMISSION_PRIVILEGES["table"])),
+    schema_privileges=tuple(sorted(_PERMISSION_PRIVILEGES["schema"])),
+)
+
+
+class _SshResult:
+    def __init__(self, rows: Sequence[tuple[Any, ...]]) -> None:
+        self._rows = list(rows)
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._rows[0] if self._rows else None
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+_ProcessFactory = Callable[..., Any]
+
+
+class SshAdminPsqlConnection:
+    """One persistent, read-only-capable psql session over fixed SSH argv.
+
+    Query results cross the process boundary only as framed CSV and remain in
+    this process.  Remote stderr is consumed without being logged; only a
+    SQLSTATE token, when present, is retained for a sanitized failure code.
+    """
+
+    def __init__(
+        self,
+        config: SshAdminConfig,
+        *,
+        process_factory: _ProcessFactory = subprocess.Popen,
+        nonce_factory: Callable[[], str] | None = None,
+    ) -> None:
+        self._nonce_factory = nonce_factory or (lambda: secrets.token_hex(16))
+        self._sqlstates: set[str] = set()
+        self._closed = False
+        try:
+            self._process = process_factory(
+                _ssh_admin_command(config),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                shell=False,
+                env=_ssh_process_environment(),
+            )
+        except (OSError, ValueError) as exc:
+            raise CaptureRuntimeError("ssh_admin_transport_start_failed") from exc
+        if (
+            self._process.stdin is None
+            or self._process.stdout is None
+            or self._process.stderr is None
+        ):
+            self.close()
+            raise CaptureRuntimeError("ssh_admin_transport_start_failed")
+        self._stderr_thread = threading.Thread(
+            target=self._consume_stderr,
+            name="costflow-capture-ssh-stderr",
+            daemon=True,
+        )
+        self._stderr_thread.start()
+
+    def _consume_stderr(self) -> None:
+        try:
+            for line in self._process.stderr:
+                self._sqlstates.update(_SQLSTATE_RE.findall(line.upper()))
+        except (OSError, ValueError):
+            pass
+
+    def _failure(self) -> CaptureRuntimeError:
+        self._stderr_thread.join(timeout=0.25)
+        if self._sqlstates:
+            sqlstate = sorted(self._sqlstates)[0].lower()
+            return CaptureRuntimeError(f"ssh_admin_psql_sqlstate_{sqlstate}")
+        return CaptureRuntimeError("ssh_admin_transport_failed")
+
+    def _write(self, payload: str) -> None:
+        if self._closed or self._process.poll() is not None:
+            raise self._failure()
+        try:
+            self._process.stdin.write(payload)
+            self._process.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            raise self._failure() from exc
+
+    def _wait_for_marker(self, marker: str) -> None:
+        skipped = 0
+        while True:
+            line = self._process.stdout.readline()
+            if line == "":
+                raise self._failure()
+            if line.rstrip("\r\n") == marker:
+                return
+            skipped += len(line)
+            if skipped > 64 * 1024:
+                raise CaptureRuntimeError("ssh_admin_frame_invalid")
+
+    def _frame_lines(self, end_marker: str):
+        while True:
+            line = self._process.stdout.readline()
+            if line == "":
+                raise self._failure()
+            if line.rstrip("\r\n") == end_marker:
+                return
+            yield line
+
+    def _run_statement(self, sql: str) -> _SshResult:
+        nonce = _require_frame_nonce(self._nonce_factory())
+        begin_marker = f"{_FRAME_PREFIX}_BEGIN_{nonce}__"
+        end_marker = f"{_FRAME_PREFIX}_END_{nonce}__"
+        self._write(
+            f"\\echo {begin_marker}\n"
+            f"{sql.rstrip().rstrip(';')};\n"
+            f"\\echo {end_marker}\n"
+        )
+        self._wait_for_marker(begin_marker)
+        for _line in self._frame_lines(end_marker):
+            raise CaptureRuntimeError("ssh_admin_statement_output_unexpected")
+        return _SshResult([])
+
+    def _run_query(self, sql: str) -> _SshResult:
+        nonce = _require_frame_nonce(self._nonce_factory())
+        begin_marker = f"{_FRAME_PREFIX}_BEGIN_{nonce}__"
+        end_marker = f"{_FRAME_PREFIX}_END_{nonce}__"
+        null_marker = f"{_FRAME_PREFIX}_NULL_{nonce}__"
+        self._write(
+            f"\\echo {begin_marker}\n"
+            "COPY (\n"
+            f"{sql.rstrip().rstrip(';')}\n"
+            ") TO STDOUT WITH (FORMAT CSV, HEADER FALSE, "
+            f"NULL '{null_marker}');\n"
+            f"\\echo {end_marker}\n"
+        )
+        self._wait_for_marker(begin_marker)
+        previous_field_limit = csv.field_size_limit()
+        try:
+            csv.field_size_limit(_SSH_ADMIN_CSV_FIELD_LIMIT)
+            rows = [
+                tuple(None if value == null_marker else value for value in row)
+                for row in csv.reader(self._frame_lines(end_marker))
+            ]
+        finally:
+            csv.field_size_limit(previous_field_limit)
+        return _SshResult(_decode_ssh_rows(sql, rows))
+
+    def execute(
+        self,
+        sql: str,
+        params: Sequence[Any] | None = None,
+    ) -> _SshResult:
+        rendered = _bind_sql_params(sql, params)
+        statement_type = _validate_ssh_capture_sql(rendered)
+        if statement_type == "statement":
+            return self._run_statement(rendered)
+        return self._run_query(rendered)
+
+    def rollback(self) -> None:
+        self._run_statement("rollback")
+
+    def commit(self) -> None:
+        raise CaptureRuntimeError("ssh_admin_commit_forbidden")
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        process = getattr(self, "_process", None)
+        if process is None:
+            return
+        try:
+            if process.poll() is None and process.stdin is not None:
+                process.stdin.write("\\q\n")
+                process.stdin.flush()
+                process.stdin.close()
+            process.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            try:
+                process.terminate()
+                process.wait(timeout=2)
+            except Exception:
+                pass
+        thread = getattr(self, "_stderr_thread", None)
+        if thread is not None:
+            thread.join(timeout=0.25)
+
+
+@dataclass(frozen=True)
+class _Inputs:
+    transport: _AuthorityTransport
+    dump_path: Path
+    dump_sha256: str
+    expected_identity_sha256: str
+    source_commit: str
+    source_tree: str
+    source_archive_sha256: str
+    manifest_out: Path
+    evidence_out: Path
+
+
+def _default_connector(dsn: str):
+    import psycopg
+
+    return psycopg.connect(dsn)
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _contract_sha256(value: Any) -> str:
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _canonical_row(value: Any) -> str:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            pass
+    return _canonical_json(value)
+
+
+def _rows_sha256(values: Sequence[Any]) -> str:
+    lines = sorted(_canonical_row(value) for value in values)
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _require_sha256(value: Any, error_code: str) -> str:
+    text = str(value or "").strip().lower()
+    if _HEX64_RE.fullmatch(text) is None:
+        raise CaptureInputError(error_code)
+    return text
+
+
+def _require_git_oid(value: Any, error_code: str) -> str:
+    text = str(value or "").strip().lower()
+    if _HEX40_RE.fullmatch(text) is None:
+        raise CaptureInputError(error_code)
+    return text
+
+
+def _require_identifier(value: Any, error_code: str) -> str:
+    text = str(value or "")
+    if _IDENTIFIER_RE.fullmatch(text) is None:
+        raise CaptureInputError(error_code)
+    return text
+
+
+def _validate_dsn(value: Any) -> str:
+    dsn = str(value or "").strip()
+    try:
+        parsed = urlsplit(dsn)
+        valid = (
+            parsed.scheme in {"postgres", "postgresql"}
+            and parsed.hostname is not None
+            and parsed.port is not None
+            and bool(parsed.path.strip("/"))
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise CaptureInputError("authority_dsn_invalid")
+    return dsn
+
+
+def _validate_ssh_host(value: Any) -> str:
+    host = str(value or "").strip()
+    if not host or len(host) > 253 or any(char.isspace() for char in host):
+        raise CaptureInputError("ssh_admin_host_invalid")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.rstrip(".").split(".")
+        if not labels or any(_SSH_HOST_LABEL_RE.fullmatch(label) is None for label in labels):
+            raise CaptureInputError("ssh_admin_host_invalid") from None
+    return host
+
+
+def _load_ssh_admin_config(environment: Mapping[str, str]) -> SshAdminConfig:
+    host = _validate_ssh_host(environment.get("PHASE9_SSH_HOST"))
+    port_text = str(environment.get("PHASE9_SSH_PORT") or "").strip()
+    try:
+        port = int(port_text, 10)
+    except ValueError as exc:
+        raise CaptureInputError("ssh_admin_port_invalid") from exc
+    if not 1 <= port <= 65535:
+        raise CaptureInputError("ssh_admin_port_invalid")
+    user = str(environment.get("PHASE9_SSH_USER") or "").strip()
+    if _SSH_USER_RE.fullmatch(user) is None:
+        raise CaptureInputError("ssh_admin_user_invalid")
+    key_text = str(environment.get("PHASE9_SSH_KEY_PATH") or "").strip()
+    try:
+        key_path = Path(key_text).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise CaptureInputError("ssh_admin_key_invalid") from exc
+    if not key_path.is_file():
+        raise CaptureInputError("ssh_admin_key_invalid")
+    return SshAdminConfig(host=host, port=port, user=user, key_path=key_path)
+
+
+def _load_authority_transport(environment: Mapping[str, str]) -> _AuthorityTransport:
+    mode = str(environment.get("COSTFLOW_AUTHORITY_CAPTURE_MODE") or _DSN_MODE).strip()
+    if mode == _DSN_MODE:
+        return _AuthorityTransport(
+            mode=mode,
+            dsn=_validate_dsn(environment.get("COSTFLOW_AUTHORITY_DSN")),
+        )
+    if mode == _SSH_ADMIN_MODE:
+        return _AuthorityTransport(
+            mode=mode,
+            ssh_admin=_load_ssh_admin_config(environment),
+        )
+    raise CaptureInputError("authority_capture_mode_invalid")
+
+
+def _ssh_admin_command(config: SshAdminConfig) -> list[str]:
+    return [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=15",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=2",
+        "-p",
+        str(config.port),
+        "-i",
+        str(config.key_path),
+        f"{config.user}@{config.host}",
+        "sudo",
+        "-n",
+        "docker",
+        "exec",
+        "-i",
+        _SSH_ADMIN_CONTAINER,
+        "psql",
+        "--no-psqlrc",
+        "--no-password",
+        "--quiet",
+        "--tuples-only",
+        "--set=ON_ERROR_STOP=1",
+        "--set=VERBOSITY=sqlstate",
+        f"--username={_SSH_ADMIN_ROLE}",
+        f"--dbname={_SSH_ADMIN_DATABASE}",
+    ]
+
+
+def _ssh_process_environment() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if _SENSITIVE_ENV_NAME_RE.search(key) is None
+    }
+
+
+def _require_frame_nonce(value: Any) -> str:
+    nonce = str(value or "")
+    if re.fullmatch(r"[A-Za-z0-9]{1,64}", nonce) is None:
+        raise CaptureRuntimeError("ssh_admin_frame_nonce_invalid")
+    return nonce
+
+
+def _sql_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if type(value) is bool:
+        return "TRUE" if value else "FALSE"
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise CaptureInputError("capture_query_parameter_invalid")
+        return "'" + value.replace("'", "''") + "'"
+    if isinstance(value, (list, tuple)):
+        if any(not isinstance(item, str) for item in value):
+            raise CaptureInputError("capture_query_parameter_invalid")
+        return "ARRAY[" + ",".join(_sql_literal(item) for item in value) + "]::text[]"
+    raise CaptureInputError("capture_query_parameter_invalid")
+
+
+def _bind_sql_params(sql: str, params: Sequence[Any] | None) -> str:
+    values = tuple(params or ())
+    parts = sql.split("%s")
+    if len(parts) - 1 != len(values):
+        raise CaptureInputError("capture_query_parameter_invalid")
+    rendered = [parts[0]]
+    for value, suffix in zip(values, parts[1:], strict=True):
+        rendered.extend((_sql_literal(value), suffix))
+    return "".join(rendered)
+
+
+def _validate_ssh_capture_sql(sql: str) -> str:
+    stripped = sql.strip()
+    lowered = stripped.lower()
+    if ";" in stripped:
+        raise CaptureRuntimeError("ssh_admin_query_not_allowed")
+    if lowered == "rollback":
+        return "statement"
+    if lowered.startswith("begin isolation level repeatable read read only"):
+        if "costflow:capture_begin" not in lowered:
+            raise CaptureRuntimeError("ssh_admin_query_not_allowed")
+        return "statement"
+    if not lowered.startswith("select "):
+        raise CaptureRuntimeError("ssh_admin_query_not_allowed")
+    markers = {marker for marker in _SSH_ADMIN_QUERY_MARKERS if marker in lowered}
+    if len(markers) != 1:
+        raise CaptureRuntimeError("ssh_admin_query_not_allowed")
+    return "query"
+
+
+def _parse_copy_bool(value: Any) -> bool:
+    if type(value) is bool:
+        return value
+    normalized = str(value).lower()
+    if normalized == "t":
+        return True
+    if normalized == "f":
+        return False
+    raise CaptureRuntimeError("ssh_admin_result_type_invalid")
+
+
+def _decode_ssh_rows(
+    sql: str,
+    rows: Sequence[tuple[Any, ...]],
+) -> list[tuple[Any, ...]]:
+    bool_columns: tuple[int, ...] = ()
+    if "costflow:capture_row_security" in sql:
+        bool_columns = (1, 2)
+    elif "costflow:capture_role_memberships" in sql:
+        bool_columns = (2,)
+    elif "costflow:capture_roles" in sql:
+        bool_columns = (1, 2, 3, 4, 5, 6, 7)
+    elif "costflow:capture_permission_probe" in sql:
+        bool_columns = (0,)
+    decoded = []
+    for row in rows:
+        values = list(row)
+        try:
+            for index in bool_columns:
+                values[index] = _parse_copy_bool(values[index])
+        except IndexError as exc:
+            raise CaptureRuntimeError("ssh_admin_result_shape_invalid") from exc
+        decoded.append(tuple(values))
+    return decoded
+
+
+def _new_output_path(value: Any, error_code: str) -> Path:
+    text = str(value or "").strip()
+    if not text:
+        raise CaptureInputError(error_code)
+    try:
+        path = Path(text).expanduser().resolve()
+    except OSError as exc:
+        raise CaptureInputError(error_code) from exc
+    if path.exists() or not path.parent.is_dir():
+        raise CaptureInputError(error_code)
+    return path
+
+
+def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
+    if spec.expected_business_table_count != EXPECTED_BUSINESS_TABLE_COUNT:
+        raise CaptureInputError("capture_spec_invalid")
+    business_tables = tuple(str(item) for item in spec.business_tables)
+    if (
+        business_tables != D043_BUSINESS_TABLES
+        or len(business_tables) != EXPECTED_BUSINESS_TABLE_COUNT
+        or tuple(sorted(set(business_tables))) != business_tables
+        or any(_IDENTIFIER_RE.fullmatch(name) is None for name in business_tables)
+    ):
+        raise CaptureInputError("capture_spec_invalid")
+    role = _require_identifier(spec.role, "capture_spec_invalid")
+    if role != "costflow_business":
+        raise CaptureInputError("capture_spec_invalid")
+    required_dump_sha256 = _require_sha256(
+        spec.required_dump_sha256,
+        "capture_spec_invalid",
+    )
+    if required_dump_sha256 != AUTHORITY_DUMP_SHA256 and spec is CAPTURE_SPEC:
+        raise CaptureInputError("capture_spec_invalid")
+    table_privileges = tuple(str(item).upper() for item in spec.table_privileges)
+    schema_privileges = tuple(str(item).upper() for item in spec.schema_privileges)
+    if (
+        table_privileges != tuple(sorted(_PERMISSION_PRIVILEGES["table"]))
+        or schema_privileges != tuple(sorted(_PERMISSION_PRIVILEGES["schema"]))
+    ):
+        raise CaptureInputError("capture_spec_invalid")
+    return {
+        "expected_business_table_count": spec.expected_business_table_count,
+        "business_tables": list(business_tables),
+        "role": role,
+        "required_dump_sha256": required_dump_sha256,
+        "table_privileges": list(table_privileges),
+        "schema_privileges": list(schema_privileges),
+    }
+
+
+def _load_inputs(environment: Mapping[str, str], spec_contract: Mapping[str, Any]) -> _Inputs:
+    transport = _load_authority_transport(environment)
+    dump_sha256 = _require_sha256(
+        environment.get("COSTFLOW_AUTHORITY_DUMP_SHA256"),
+        "authority_dump_sha256_invalid",
+    )
+    if dump_sha256 != spec_contract["required_dump_sha256"]:
+        raise CaptureInputError("authority_dump_not_approved")
+    dump_text = str(environment.get("COSTFLOW_AUTHORITY_DUMP") or "").strip()
+    try:
+        dump_path = Path(dump_text).expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise CaptureInputError("authority_dump_invalid") from exc
+    if not dump_path.is_file():
+        raise CaptureInputError("authority_dump_invalid")
+    if _file_sha256(dump_path) != dump_sha256:
+        raise CaptureInputError("dump_sha256_mismatch")
+    expected_identity_sha256 = _require_sha256(
+        environment.get("COSTFLOW_EXPECTED_PRODUCTION_DB_IDENTITY_SHA256"),
+        "expected_production_database_identity_sha256_invalid",
+    )
+    source_commit = _require_git_oid(
+        environment.get("COSTFLOW_SOURCE_COMMIT"),
+        "source_commit_invalid",
+    )
+    source_tree = _require_git_oid(
+        environment.get("COSTFLOW_SOURCE_TREE"),
+        "source_tree_invalid",
+    )
+    source_archive_sha256 = _require_sha256(
+        environment.get("COSTFLOW_SOURCE_ARCHIVE_SHA256"),
+        "source_archive_sha256_invalid",
+    )
+    manifest_out = _new_output_path(
+        environment.get("COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT"),
+        "expected_manifest_output_invalid",
+    )
+    evidence_out = _new_output_path(
+        environment.get("COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT"),
+        "capture_evidence_output_invalid",
+    )
+    if len({dump_path, manifest_out, evidence_out}) != 3:
+        raise CaptureInputError("capture_output_identity_invalid")
+    return _Inputs(
+        transport=transport,
+        dump_path=dump_path,
+        dump_sha256=dump_sha256,
+        expected_identity_sha256=expected_identity_sha256,
+        source_commit=source_commit,
+        source_tree=source_tree,
+        source_archive_sha256=source_archive_sha256,
+        manifest_out=manifest_out,
+        evidence_out=evidence_out,
+    )
+
+
+def _write_error(output: TextIO, error_code: str) -> None:
+    output.write(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "evidence_type": CAPTURE_EVIDENCE_TYPE,
+                "status": "failed",
+                "error_code": error_code,
+            },
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+
+
+def _query_rows(
+    connection: Any,
+    sql: str,
+    params: Sequence[Any] | None = None,
+) -> list[tuple[Any, ...]]:
+    result = connection.execute(sql, tuple(params)) if params is not None else connection.execute(sql)
+    return list(result)
+
+
+def _policy_roles(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return sorted(str(item) for item in value)
+    text = str(value or "")
+    if text.startswith("{") and text.endswith("}"):
+        return sorted(part.strip('"') for part in text[1:-1].split(",") if part)
+    return [text] if text else []
+
+
+def _permission_identity(probe: PermissionProbe) -> str:
+    if probe.object_type in {"table", "sequence", "function"}:
+        return f"{probe.schema}.{probe.object_name}"
+    return probe.object_name
+
+
+def _build_permission_probes(
+    table_names: Sequence[str],
+    spec: CaptureSpec,
+) -> tuple[PermissionProbe, ...]:
+    probes = [
+        PermissionProbe(
+            role=spec.role,
+            object_type="table",
+            schema="public",
+            object_name=table_name,
+            privilege=privilege,
+        )
+        for table_name in table_names
+        for privilege in spec.table_privileges
+    ]
+    probes.extend(
+        PermissionProbe(
+            role=spec.role,
+            object_type="schema",
+            schema=None,
+            object_name="public",
+            privilege=privilege,
+        )
+        for privilege in spec.schema_privileges
+    )
+    return tuple(probes)
+
+
+def _capture_table_and_rls_facts(
+    connection: Any,
+    spec: CaptureSpec,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    inventory_rows = _query_rows(
+        connection,
+        """
+        select c.relname
+          from pg_class c
+          join pg_namespace n on n.oid = c.relnamespace
+         where c.relkind in ('r', 'p')
+           and n.nspname = 'public'
+           and c.relname = any(%s)
+         order by c.relname
+        /* costflow:capture_table_inventory */
+        """,
+        [list(spec.business_tables)],
+    )
+    table_names = sorted(str(row[0]) for row in inventory_rows)
+    if tuple(table_names) != spec.business_tables:
+        raise CaptureRuntimeError("business_table_inventory_mismatch", exit_code=5)
+    row_security_rows = _query_rows(
+        connection,
+        """
+        select c.relname, c.relrowsecurity, c.relforcerowsecurity
+          from pg_class c
+          join pg_namespace n on n.oid = c.relnamespace
+         where n.nspname = 'public' and c.relname = any(%s)
+         order by c.relname
+        /* costflow:capture_row_security */
+        """,
+        [table_names],
+    )
+    row_security = {
+        str(row[0]): (bool(row[1]), bool(row[2])) for row in row_security_rows
+    }
+    if sorted(row_security) != table_names:
+        raise CaptureRuntimeError("row_security_inventory_mismatch", exit_code=5)
+    facts = []
+    for name in table_names:
+        rows = _query_rows(
+            connection,
+            f'''SELECT to_jsonb(t)::text
+                  FROM "public"."{name}" AS t
+                /* costflow:capture_table_rows */''',
+        )
+        values = [row[0] for row in rows]
+        rls_enabled, rls_forced = row_security[name]
+        facts.append(
+            {
+                "name": name,
+                "row_count": len(values),
+                "content_sha256": _rows_sha256(values),
+                "rls_enabled": rls_enabled,
+                "rls_forced": rls_forced,
+            }
+        )
+    return facts, table_names
+
+
+def _capture_role_facts(
+    connection: Any,
+    role_name: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    membership_rows = _query_rows(
+        connection,
+        """
+        select parent.rolname, child.rolname, membership.admin_option
+          from pg_auth_members membership
+          join pg_roles parent on parent.oid = membership.roleid
+          join pg_roles child on child.oid = membership.member
+         where parent.rolname = %s or child.rolname = %s
+         order by parent.rolname, child.rolname
+        /* costflow:capture_role_memberships */
+        """,
+        [role_name, role_name],
+    )
+    memberships = [
+        {
+            "role": str(row[0]),
+            "member": str(row[1]),
+            "admin_option": bool(row[2]),
+        }
+        for row in membership_rows
+    ]
+    relevant_names = sorted(
+        {
+            role_name,
+            *(item["role"] for item in memberships),
+            *(item["member"] for item in memberships),
+        }
+    )
+    if any(_IDENTIFIER_RE.fullmatch(name) is None for name in relevant_names):
+        raise CaptureRuntimeError("costflow_role_contract_invalid", exit_code=5)
+    role_rows = _query_rows(
+        connection,
+        """
+        select rolname, rolcanlogin, rolsuper, rolinherit, rolcreaterole,
+               rolcreatedb, rolreplication, rolbypassrls
+          from pg_roles
+         where rolname = any(%s)
+         order by rolname
+        /* costflow:capture_roles */
+        """,
+        [relevant_names],
+    )
+    roles = [
+        {
+            "name": str(row[0]),
+            **{
+                field: bool(row[index])
+                for index, field in enumerate(_ROLE_BOOL_FIELDS, 1)
+            },
+        }
+        for row in role_rows
+    ]
+    if [item["name"] for item in roles] != relevant_names:
+        raise CaptureRuntimeError("costflow_role_contract_invalid", exit_code=5)
+    costflow_role = next(item for item in roles if item["name"] == role_name)
+    if costflow_role["can_login"]:
+        raise CaptureRuntimeError("costflow_business_login_enabled", exit_code=5)
+    return roles, memberships
+
+
+def _capture_policy_contract(connection: Any, table_names: Sequence[str]) -> dict[str, Any]:
+    policy_rows = _query_rows(
+        connection,
+        """
+        select schemaname, tablename, policyname, permissive, roles,
+               cmd, qual, with_check
+          from pg_policies
+         where schemaname = 'public' and tablename = any(%s)
+         order by tablename, policyname
+        /* costflow:capture_policies */
+        """,
+        [list(table_names)],
+    )
+    policies = [
+        {
+            "schema": str(row[0]),
+            "table": str(row[1]),
+            "name": str(row[2]),
+            "permissive": str(row[3]),
+            "roles": _policy_roles(row[4]),
+            "command": str(row[5]),
+            "using": None if row[6] is None else str(row[6]),
+            "check": None if row[7] is None else str(row[7]),
+        }
+        for row in policy_rows
+    ]
+    return {"count": len(policies), "contract_sha256": _contract_sha256(policies)}
+
+
+def _validate_permission_probe(probe: PermissionProbe, table_names: set[str]) -> None:
+    if probe.role != "costflow_business":
+        raise CaptureInputError("capture_spec_invalid")
+    allowed_privileges = _PERMISSION_PRIVILEGES.get(probe.object_type)
+    if allowed_privileges is None or probe.privilege not in allowed_privileges:
+        raise CaptureInputError("capture_spec_invalid")
+    if probe.object_type == "table":
+        if probe.schema != "public" or probe.object_name not in table_names:
+            raise CaptureInputError("capture_spec_invalid")
+    elif probe.object_type == "schema":
+        if probe.schema is not None or probe.object_name != "public":
+            raise CaptureInputError("capture_spec_invalid")
+    elif probe.object_type == "function":
+        if probe.schema != "public" or _FUNCTION_RE.fullmatch(probe.object_name) is None:
+            raise CaptureInputError("capture_spec_invalid")
+    elif probe.schema != "public" or _IDENTIFIER_RE.fullmatch(probe.object_name) is None:
+        raise CaptureInputError("capture_spec_invalid")
+
+
+def _capture_permission_contract(
+    connection: Any,
+    probes: Sequence[PermissionProbe],
+    table_names: Sequence[str],
+) -> list[dict[str, Any]]:
+    table_set = set(table_names)
+    output = []
+    identities: set[tuple[str, str, str, str]] = set()
+    for probe in probes:
+        _validate_permission_probe(probe, table_set)
+        identity = (
+            probe.role,
+            probe.object_type,
+            _permission_identity(probe),
+            probe.privilege,
+        )
+        if identity in identities:
+            raise CaptureInputError("capture_spec_invalid")
+        identities.add(identity)
+        function = _PRIVILEGE_FUNCTIONS[probe.object_type]
+        row = connection.execute(
+            f"select {function}(%s, %s, %s) "
+            "/* costflow:capture_permission_probe */",
+            (probe.role, _permission_identity(probe), probe.privilege),
+        ).fetchone()
+        if row is None or type(row[0]) is not bool:
+            raise CaptureRuntimeError("permission_probe_failed", exit_code=5)
+        item = {
+            "role": probe.role,
+            "object_type": probe.object_type,
+            "object": probe.object_name,
+            "privilege": probe.privilege,
+            "allowed": row[0],
+        }
+        if probe.schema is not None:
+            item["schema"] = probe.schema
+        output.append(item)
+    return output
+
+
+def _capture_accounts(connection: Any) -> dict[str, Any]:
+    uuid_rows = _query_rows(
+        connection,
+        """
+        select id::text from auth.users order by id::text
+        /* costflow:capture_account_uuids */
+        """,
+    )
+    mfa_rows = _query_rows(
+        connection,
+        """
+        select user_id::text, id::text, factor_type::text, status::text
+          from auth.mfa_factors
+         order by user_id::text, id::text, factor_type::text, status::text
+        /* costflow:capture_mfa_identities */
+        """,
+    )
+    uuid_values = [row[0] for row in uuid_rows]
+    mfa_values = [list(row) for row in mfa_rows]
+    return {
+        "uuid_count": len(uuid_values),
+        "uuid_sha256": _rows_sha256(uuid_values),
+        "mfa_count": len(mfa_values),
+        "mfa_sha256": _rows_sha256(mfa_values),
+    }
+
+
+def _capture_manifest(
+    connection: Any,
+    spec: CaptureSpec,
+) -> tuple[dict[str, Any], dict[str, int]]:
+    business_tables, table_names = _capture_table_and_rls_facts(connection, spec)
+    roles, memberships = _capture_role_facts(connection, spec.role)
+    policies = _capture_policy_contract(connection, table_names)
+    permission_probes = _capture_permission_contract(
+        connection,
+        _build_permission_probes(table_names, spec),
+        table_names,
+    )
+    accounts = _capture_accounts(connection)
+    return (
+        {
+            "schema_version": 1,
+            "evidence_type": EXPECTED_MANIFEST_TYPE,
+            "business_tables": business_tables,
+            "roles": roles,
+            "role_memberships": memberships,
+            "policies": policies,
+            "permission_probes": permission_probes,
+            "accounts": accounts,
+        },
+        {
+            "business_table_count": len(table_names),
+            "role_count": len(roles),
+            "role_membership_count": len(memberships),
+            "policy_count": policies["count"],
+            "permission_probe_count": len(permission_probes),
+            "account_uuid_count": accounts["uuid_count"],
+            "mfa_identity_count": accounts["mfa_count"],
+        },
+    )
+
+
+def _database_identity(connection: Any) -> tuple[str, dict[str, str]]:
+    row = connection.execute(
+        """
+        select system_identifier::text, current_database(),
+               current_setting('server_version')
+          from pg_control_system()
+        /* costflow:capture_database_identity */
+        """
+    ).fetchone()
+    if row is None or len(row) != 3 or any(value is None for value in row):
+        raise CaptureRuntimeError("production_database_identity_query_failed")
+    contract = {
+        "system_identifier": str(row[0]),
+        "database": str(row[1]),
+        "server_version": str(row[2]),
+    }
+    return _contract_sha256(contract), contract
+
+
+def _begin_read_only_snapshot(connection: Any) -> None:
+    connection.execute(
+        """
+        begin isolation level repeatable read read only
+        /* costflow:capture_begin */
+        """
+    )
+    row = connection.execute(
+        """
+        select current_setting('transaction_read_only'),
+               current_setting('transaction_isolation')
+        /* costflow:capture_transaction */
+        """
+    ).fetchone()
+    if row is None or str(row[0]).lower() != "on" or str(row[1]).lower() != "repeatable read":
+        raise CaptureRuntimeError("capture_transaction_not_read_only")
+
+
+def _artifact_bytes(value: Mapping[str, Any]) -> bytes:
+    return (_canonical_json(value) + "\n").encode("utf-8")
+
+
+def _publish_immutable_pair(
+    manifest_path: Path,
+    manifest_bytes: bytes,
+    evidence_path: Path,
+    evidence_bytes: bytes,
+) -> None:
+    temporary: list[Path] = []
+    published: list[Path] = []
+    try:
+        for path, payload in (
+            (manifest_path, manifest_bytes),
+            (evidence_path, evidence_bytes),
+        ):
+            temp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            with temp_path.open("xb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.append(temp_path)
+        for temp_path, final_path in zip(
+            temporary,
+            (manifest_path, evidence_path),
+            strict=True,
+        ):
+            os.link(temp_path, final_path)
+            published.append(final_path)
+    except OSError:
+        for path in reversed(published):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        raise
+    finally:
+        for path in temporary:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def main(
+    *,
+    environ: Mapping[str, str] | None = None,
+    connector: Callable[[str], Any] | None = None,
+    ssh_connector: Callable[[SshAdminConfig], Any] | None = None,
+    capture_spec: CaptureSpec = CAPTURE_SPEC,
+    stdout: TextIO | None = None,
+) -> int:
+    environment = os.environ if environ is None else environ
+    output = sys.stdout if stdout is None else stdout
+    try:
+        spec_contract = _validate_spec(capture_spec)
+        inputs = _load_inputs(environment, spec_contract)
+    except CaptureInputError as exc:
+        _write_error(output, str(exc))
+        return 2
+
+    connection = None
+    rolled_back = False
+    try:
+        if inputs.transport.mode == _SSH_ADMIN_MODE:
+            if inputs.transport.ssh_admin is None:
+                raise CaptureRuntimeError("ssh_admin_transport_invalid")
+            connection = (ssh_connector or SshAdminPsqlConnection)(
+                inputs.transport.ssh_admin
+            )
+        else:
+            if inputs.transport.dsn is None:
+                raise CaptureRuntimeError("authority_dsn_invalid")
+            connection = (connector or _default_connector)(inputs.transport.dsn)
+        _begin_read_only_snapshot(connection)
+        actual_identity_sha256, _identity = _database_identity(connection)
+        if actual_identity_sha256 != inputs.expected_identity_sha256:
+            raise CaptureRuntimeError(
+                "production_database_identity_mismatch",
+                exit_code=5,
+            )
+        manifest, summary = _capture_manifest(connection, capture_spec)
+        connection.rollback()
+        rolled_back = True
+    except CaptureRuntimeError as exc:
+        if connection is not None and not rolled_back:
+            try:
+                connection.rollback()
+            except Exception:
+                pass
+        _write_error(output, exc.error_code)
+        return exc.exit_code
+    except Exception:
+        if connection is not None and not rolled_back:
+            try:
+                connection.rollback()
+            except Exception:
+                pass
+        _write_error(output, "capture_query_failed")
+        return 3
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+    manifest_bytes = _artifact_bytes(manifest)
+    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+    capture_spec_sha256 = _contract_sha256(spec_contract)
+    source = {
+        "commit": inputs.source_commit,
+        "tree": inputs.source_tree,
+        "source_archive_sha256": inputs.source_archive_sha256,
+    }
+    binding_contract = {
+        "dump_sha256": inputs.dump_sha256,
+        "production_database_identity_sha256": inputs.expected_identity_sha256,
+        "capture_spec_sha256": capture_spec_sha256,
+        "expected_manifest_sha256": manifest_sha256,
+        "source": source,
+    }
+    evidence = {
+        "schema_version": 1,
+        "evidence_type": CAPTURE_EVIDENCE_TYPE,
+        "status": "passed",
+        "dump": {"sha256": inputs.dump_sha256, "verified": True},
+        "production_database_identity": {
+            "expected_sha256": inputs.expected_identity_sha256,
+            "actual_sha256": actual_identity_sha256,
+            "verified": True,
+        },
+        "source": source,
+        "authority_transport": {"mode": inputs.transport.mode},
+        "capture_spec": {
+            "sha256": capture_spec_sha256,
+            "business_table_count": summary["business_table_count"],
+            "permission_probe_count": summary["permission_probe_count"],
+        },
+        "transaction": {
+            "isolation": "repeatable read",
+            "read_only": True,
+            "rolled_back": True,
+        },
+        "expected_manifest": {
+            "evidence_type": EXPECTED_MANIFEST_TYPE,
+            "sha256": manifest_sha256,
+        },
+        "binding": {
+            **binding_contract,
+            "sha256": _contract_sha256(binding_contract),
+        },
+        "summary": summary,
+    }
+    evidence_bytes = _artifact_bytes(evidence)
+    try:
+        _publish_immutable_pair(
+            inputs.manifest_out,
+            manifest_bytes,
+            inputs.evidence_out,
+            evidence_bytes,
+        )
+    except OSError:
+        _write_error(output, "capture_artifact_write_failed")
+        return 2
+    output.write(evidence_bytes.decode("utf-8"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

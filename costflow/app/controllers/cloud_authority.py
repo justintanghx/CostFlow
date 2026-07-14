@@ -17,6 +17,51 @@ from costflow.workers.cloud_runtime_worker import (
 )
 
 
+def run_cloud_startup_gate(
+    window,
+    *,
+    login_gate=None,
+    error_reporter=None,
+) -> bool:
+    """Arm the complete cloud startup path before the main window is shown."""
+    if login_gate is None:
+        from costflow.views.cloud_login_dialog import run_login_gate
+
+        login_gate = run_login_gate
+    if error_reporter is None:
+        from PyQt6.QtWidgets import QMessageBox
+
+        error_reporter = QMessageBox.critical
+    try:
+        database = window.ensure_db_only()
+        if database is None:
+            raise RuntimeError("CostFlow database is unavailable")
+        if not bool(login_gate(window, login_parent=None)):
+            return False
+        authority_active = getattr(window, "_v2_cloud_authority_active", None)
+        if not callable(authority_active) or not authority_active():
+            raise RuntimeError("CloudRuntime was not attached by the active login gate")
+        enable_write_guard = getattr(
+            database,
+            "enable_cloud_authority_write_guard",
+            None,
+        )
+        if not callable(enable_write_guard):
+            raise RuntimeError("SQLite cloud-authority write guard is unavailable")
+        enable_write_guard()
+        request_first_read = getattr(window, "_v2_request_authoritative_view", None)
+        if not callable(request_first_read) or not request_first_read():
+            raise RuntimeError("authoritative cloud first read could not start")
+        return True
+    except Exception as exc:
+        print(f"login gate failed closed: {exc}")
+        try:
+            error_reporter(window, "Cloud login failed", str(exc))
+        except Exception:
+            pass
+        return False
+
+
 class CloudAuthorityMixin:
     """Route business view loads and cell writes through ``CloudRuntime`` only."""
 
@@ -191,6 +236,160 @@ class CloudAuthorityMixin:
                 "Cloud session closed; local business fallback remains disabled: "
                 f"{clean_reason}",
             )
+
+    def _v2_start_presence(self) -> None:
+        """Begin server heartbeats for the active online session, once."""
+        import os
+
+        from PyQt6.QtCore import QTimer
+
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        cloud = getattr(self, "_costflow_cloud", None)
+        sess = getattr(self, "session", None)
+        if cloud is None or not cloud.is_configured or not cloud.is_logged_in:
+            return
+        if sess is not None and getattr(sess, "is_offline", False):
+            return
+        if getattr(self, "_v2_presence_timer", None) is not None:
+            return
+        self._v2_presence_warned = False
+        self._v2_pending_warning = None
+        self._v2_heartbeat_tick()
+        timer = QTimer(self)
+        timer.setInterval(60_000)
+        timer.timeout.connect(self._v2_heartbeat_tick)
+        timer.start()
+        self._v2_presence_timer = timer
+
+    def _v2_flush_presence_warning(self) -> None:
+        """Apply pending presence/session state on the Qt UI thread."""
+        from PyQt6.QtWidgets import QMessageBox
+
+        session_loss = getattr(self, "_v2_pending_session_loss", None)
+        if session_loss:
+            self._v2_pending_session_loss = None
+            self._costflow_session_readonly_reason = str(session_loss)
+            self._v2_stop_presence()
+            handler = getattr(self, "_v2_on_cloud_session_lost", None)
+            if callable(handler):
+                try:
+                    handler(str(session_loss))
+                except Exception as exc:
+                    print(f"cloud session loss handler warning: {exc}")
+            try:
+                self.setEnabled(False)
+                self.hide()
+            except Exception:
+                pass
+            try:
+                QMessageBox.critical(
+                    self,
+                    "Cloud session ended",
+                    "The active cloud session is no longer valid. "
+                    "CostFlow has closed the business window to prevent stale data use.\n\n"
+                    f"{session_loss}",
+                )
+            finally:
+                self.close()
+            return
+        pending = getattr(self, "_v2_pending_warning", None)
+        if pending and not getattr(self, "_v2_presence_warned", False):
+            self._v2_presence_warned = True
+            self._v2_pending_warning = None
+            try:
+                self.statusBar().showMessage(
+                    f"提醒：你的账号此刻也在「{pending}」登录着（多处登录）。",
+                    12_000,
+                )
+            except Exception:
+                pass
+
+    def _v2_heartbeat_tick(self) -> None:
+        """Refresh session presence without blocking the Qt UI thread."""
+        import threading
+
+        from PyQt6.QtCore import QTimer
+
+        self._v2_flush_presence_warning()
+        cloud = getattr(self, "_costflow_cloud", None)
+        if cloud is None:
+            return
+
+        def _beat():
+            try:
+                response = cloud.session_heartbeat()
+            except Exception as exc:
+                if str(getattr(exc, "code", "") or "") == "session_unknown":
+                    try:
+                        response = cloud.ensure_active_session(force=True)
+                    except Exception as retry_exc:
+                        self._v2_record_session_loss(cloud, retry_exc)
+                        return
+                else:
+                    self._v2_record_session_loss(cloud, exc)
+                    return
+            if response.get("active") is not True:
+                diagnostics_id = str(response.get("diagnostics_id") or "").strip()
+                suffix = f" ({diagnostics_id})" if diagnostics_id else ""
+                self._v2_record_session_loss(
+                    cloud,
+                    RuntimeError(f"session_not_active{suffix}"),
+                )
+                return
+            try:
+                others = int(response.get("others_online", 0) or 0)
+            except Exception:
+                others = 0
+            if others > 0 and not getattr(self, "_v2_presence_warned", False):
+                devices = [d for d in (response.get("other_devices") or []) if d]
+                self._v2_pending_warning = "、".join(devices) or "其它设备"
+
+        threading.Thread(target=_beat, daemon=True).start()
+        QTimer.singleShot(4_000, self._v2_flush_presence_warning)
+
+    def _v2_record_session_loss(self, cloud, exc: Exception) -> None:
+        """Drop live identity and queue the UI-thread fail-closed transition."""
+        try:
+            cloud.clear_live_session(revoke_remote=False)
+        except TypeError:
+            try:
+                cloud.clear_live_session()
+            except Exception:
+                pass
+        except Exception:
+            pass
+        code = str(getattr(exc, "code", "") or type(exc).__name__)
+        diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "").strip()
+        detail = str(exc or "").strip()
+        message = code
+        if detail and detail != code:
+            message = f"{message}: {detail}"
+        if diagnostics_id:
+            message = f"{message} ({diagnostics_id})"
+        self._v2_pending_session_loss = message
+        signal = getattr(self, "_v2_session_loss_signal", None)
+        if signal is not None:
+            try:
+                signal.emit()
+            except RuntimeError:
+                pass
+
+    def _v2_stop_presence(self) -> None:
+        """Stop heartbeats and end the active session best-effort."""
+        timer = getattr(self, "_v2_presence_timer", None)
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                pass
+            self._v2_presence_timer = None
+        cloud = getattr(self, "_costflow_cloud", None)
+        if cloud is not None and cloud.is_logged_in:
+            try:
+                cloud.session_end()
+            except Exception:
+                pass
 
     def _v2_cloud_scope_for_mode(self, mode: ViewMode | str):
         factory = self.__dict__.get("_v2_cloud_scope_factory")

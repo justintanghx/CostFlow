@@ -123,7 +123,7 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Feature | Where it lives | Logic summary |
 | --- | --- | --- |
 | Data load | `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/workbook.py`, `costflow/services/cloud_view_authority.py`, `costflow/services/business_api_read_models.py` | The 2.2.2 client publishes all 14 business views only from an active-session cloud snapshot whose account/org/project/view scope, revision and content hash validate. Source transactions use revision-bound cursor pagination and publish only after every page shares the same projection revision and aggregate hash; the default 500-row page therefore continues until the complete revision is present. Invalid, incomplete or unavailable snapshots clear the business UI and never consult local business tables. Legacy loaders remain migration/test-only. |
-| Cloud desktop authority lifecycle | `costflow/app/main_window.py`, `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/workbook.py`, `costflow/db.py` | The hidden startup path opens SQLite for local-private state, admits only an active heartbeat-confirmed login that attaches `CloudRuntime`, permanently enables the shared-business SQLite write guard, and starts the first authoritative snapshot before `main()` may show the window. Cloud-mode `ensure_costflow()` never starts legacy business caches or `SyncEngine`. Session loss and window close cancel snapshot, mutation, job and SSE generations, clear all published business UI, and keep local business fallback disabled. |
+| Cloud desktop authority lifecycle | `costflow/app/controllers/cloud_authority.py`, `costflow/app/main_window.py`, `costflow/app/controllers/workbook.py`, `costflow/db.py` | `CloudAuthorityMixin` owns startup admission, presence/session-loss handling and cloud-runtime generations; `main_window.py` only wires the queued Qt signal and delegates startup. The hidden startup path opens SQLite for local-private state, admits only an active heartbeat-confirmed login that attaches `CloudRuntime`, permanently enables the shared-business SQLite write guard, and starts the first authoritative snapshot before `main()` may show the window. Cloud-mode `ensure_costflow()` never starts legacy business caches or `SyncEngine`. Session loss and window close cancel snapshot, mutation, job and SSE generations, clear all published business UI, and keep local business fallback disabled. |
 | Project / vendor resolution | `costflow/project_map.py`, `costflow/app/controllers/project_resolution.py` | Match each record's project/vendor text to a known master row by business name, alias and fuzzy rules; expose a project filter. Project/vendor numbers are display fields, while hidden `project_id` / `vendor_id` values are technical keys. |
 | Amount split & classification | `costflow/split_engine.py`, `costflow/amount_classifier.py`, `costflow/workers/split_worker.py` | Decompose each amount into typed components (hard/soft cost, fees) and precompute split rows in the background. |
 | Cost rollups & summaries | `costflow/cost_rollup.py`, `costflow/cost_logic.py`, `costflow/views/presenter.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/analysis.py` | Aggregate records into cost-summary, supplier, cost-code, contract, fee-category and metrics views (table + matrix variants). The active cost-summary UI now exposes the redesign fixed-column set rather than the older abbreviated summary columns. Subject L1/L2 rows show budget overrun/remaining when dynamic cost is compared to a missing or zero budget; L1 overrun/surplus is computed from that L1 row's own budget and dynamic cost, while L1 pending cost still rolls up L2 pending cost. L3 leaf rows keep those display cells blank. In the subject/cost-code tree, the `(未分类)` subtotal is treated as a visible top-level fallback group when collapsing to L1/L2 so footer totals do not refer to hidden-only rows. Parent subject rows may display descendant contracts, but subject contract amount cells always use ledger split amounts for the relevant Cost Code rollup instead of repeating the whole contract total. |
@@ -262,19 +262,38 @@ the approved baseline is expected to fail this precondition rather than receive
 invented reduced tables. Change-event and diagnostic retention is 180 days and
 runs once daily through the resource-bounded compose worker.
 
-The local restore proof uses `scripts/phase9_local_dump_restore.py`. Its default
-plan mode hashes an explicitly supplied local `pg_dump` and requires an exact
-`repository@sha256:<digest>` image reference without calling Docker. `--apply`
-first verifies that local image RepoDigest, then starts one uniquely labelled
+The application-level restore hard gate uses
+`scripts/phase9_local_dump_restore.py`. Its default plan mode hashes an
+explicitly supplied local `pg_dump`, binds the exact source commit/tree/archive,
+and requires an exact `repository@sha256:<digest>` image reference without
+calling Docker. `--apply` first verifies that the local image ID is immutable
+and that the requested RepoDigest is present, then starts one uniquely labelled
 disposable container on a dynamically allocated `127.0.0.1` port. Owner and ACL
-restoration remain enabled for the full proof unless the operator explicitly
-passes `--no-owner` and/or `--no-acl`. An optional `--verify-command` runs as a
-native argument array and receives the temporary DSN/password only through its
-environment; evidence stores output sizes/hashes rather than output text. The
-runner never lists or inspects unrelated containers and removes only the exact
-container ID whose generated name, image ID, run label and dump-hash label all
-match this run. Identity mismatch therefore fails closed without targeting the
-existing staging container or production.
+restoration remain enabled unless the operator explicitly passes `--no-owner`
+and/or `--no-acl`. The native verifier argument array must publish the same
+immutable `costflow.application_restore_gate.v1` bytes that it writes to disk;
+that gate binds the independently captured expected authority, the frozen 43
+`TABLE DATA public` relations from the D043 authority dump, CostFlow
+role/RLS/permission and account UUID/MFA hashes, migration ledger 013-031, and
+rollback/reapply state hashes. The 43-table data comparison deliberately
+excludes the 21 later CostFlow application/history/projection relations whose
+schema and rollback/reapply state are instead proved by the 013-031 migration
+gate. Expected-authority capture remains DSN-based by default; its explicit
+`ssh_admin` mode validates the Phase 9 SSH host/port/user/key inputs, then keeps
+one `REPEATABLE READ READ ONLY` session through fixed
+`sudo -n docker exec -i supabase-db psql --username=postgres
+--dbname=postgres` argv. It never reads `POSTGRES_PASSWORD`, invokes a local
+shell, prints raw rows/account identifiers/policy text, or persists remote
+stderr; framed CSV stays in process and failures expose only a sanitized code
+or SQLSTATE category. The bounded 64 MiB CSV field ceiling accommodates the
+measured production authority rows without removing a memory safety limit. The runner
+passes the temporary DSN/password only through its environment and records only
+artifact sizes/hashes. It never lists or inspects unrelated containers and
+removes only the exact container ID whose generated name, image ID, run label
+and dump-hash label all match this run. Identity mismatch therefore fails
+closed without targeting staging or production. Full Supabase platform
+bare-metal reconstruction is a separate post-release DR exercise and does not
+replace or weaken this release hard gate.
 
 The committed `tests/fixtures/phase9_nonproduction_authority/` baseline is the deterministic non-production parity fixture: existing bundle verification, comparison and authority-audit tools validate its five authority layers. JSON/JSONL fixture hashes use canonical LF-normalized bytes so a Git LF/CRLF checkout has one identity, while SQLite remains raw-binary hashed. `phase9_durable_delta.py --baseline-manifest` binds its SQLite source, necessary-conflict input and target to frozen SHA-256 values before any target connection is opened; it is not a substitute for actual production counts or migration evidence.
 imports and report-snapshot creation now require an actor session and an
@@ -1166,7 +1185,7 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | Packages (dirs with `__init__.py`) | 11 |
 | Modules (`.py` files) | 248 |
 | Classes | 491 |
-| Module-level functions | 1421 |
+| Module-level functions | 1422 |
 | Methods (functions inside classes) | 3139 |
 
 ### Cluster: `costflow (root)`
@@ -1210,7 +1229,7 @@ _Application shell: window wiring, bootstrap, legacy adapter._
 | `costflow/app/__init__.py` | 0 | 0 | 0 | Application-layer helpers used while ``CostFlow.py`` remains the entry point. |
 | `costflow/app/bootstrap.py` | 0 | 2 | 0 | Dependency bootstrap for the CostFlow desktop app. |
 | `costflow/app/legacy_adapter.py` | 0 | 6 | 0 | Compatibility bridge from v2 ``Record`` objects to legacy dict rows. |
-| `costflow/app/main_window.py` | 1 | 4 | 192 | CostFlow desktop application window and entry point. |
+| `costflow/app/main_window.py` | 1 | 4 | 187 | CostFlow desktop application window and entry point. |
 
 ### Cluster: `costflow/app/controllers`
 
@@ -1220,7 +1239,7 @@ _MainWindow controller mixins (one responsibility each)._
 | --- | --- | --- | --- | --- |
 | `costflow/app/controllers/__init__.py` | 0 | 0 | 0 | Application controllers extracted from the CostFlow main window. |
 | `costflow/app/controllers/analysis.py` | 1 | 0 | 159 | Summary views, data imports, AI analysis and translation for the main window. |
-| `costflow/app/controllers/cloud_authority.py` | 1 | 11 | 49 | Main-window orchestration for fail-closed cloud business authority. |
+| `costflow/app/controllers/cloud_authority.py` | 1 | 12 | 54 | Main-window orchestration for fail-closed cloud business authority. |
 | `costflow/app/controllers/download_controller.py` | 1 | 2 | 37 | Download workflow and row bridge for the main window. |
 | `costflow/app/controllers/editing.py` | 6 | 0 | 81 | Cell-editing, split-row, contract and undo behavior for the main window. |
 | `costflow/app/controllers/filtering.py` | 1 | 0 | 45 | Filtering, header-state and search behavior for the CostFlow main window. |
@@ -1621,7 +1640,7 @@ the only full-repo gate, but adds narrower lanes for faster local feedback.
 | 2.2.2 cloud UI authority and responsiveness | `test_cloud_view_authority.py`, `test_business_api_read_path.py`, `test_cloud_ui_gap_measurement.py` | **Strong for publication and scheduling** - proves composite clearing, serial mutation and one-job-per-scope behavior, generation-bound SSE reload/cancellation, real Paint delivery and 501-row cursor completion. The local gap runner checks P95 50 ms/max 150 ms and truthfully records `network_profile=not_measured`; live dual-client and 3 Mbps results remain mandatory staging evidence. |
 | Cloud business API | `test_business_api_contracts.py`, `test_business_api_read_models.py`, `test_business_api_runtime_events.py`, `test_business_api_revision_contract.py`, `test_business_api_widget_projections.py`, `test_business_api_cloud_authority_targets.py`, `test_business_api_cloud_authority_real_postgres.py`, `test_ai_analysis_jobs.py`, `test_postgres_mutation_gap_closure.py`, `test_diagnostics_retention_scheduler.py`, `test_business_api_client.py`, `test_business_api_read_path.py`, `test_business_api_reports.py`, `test_project_budget_workbook.py`, `test_summary_bar_cost.py`, `test_cache_coordinator.py`, `test_cost_report_view_switch.py`, `test_report_version_dao.py`, `test_cost_report_html.py`, `test_cost_report_widget.py`, `test_master_editing_in_views.py`, `test_project_vendor_use_cases.py`, `test_project_views.py`, `test_cloud_jobs_dialog.py`, `test_mainwindow_smoke.py`, `test_source_import_buttons.py`, `test_source_ingestion.py`, `test_workers.py` | **Strong for the 2.2.2 cloud-authority contract** - covers all 14 complete revision-bound runtime views, exact project identity, granular OCC/conflict metadata, project-authorized organization SSE, same-snapshot source manifests, one shared bounded async PostgreSQL pool, seven-day server session age, cloud-only retained widget edits, every persisted job handler, `apply_ai_cost_analysis` lease/idempotency/revision/per-project-event behavior, keyset reads, the 180-day retention worker and operator rollback-hash schema. Conditional tests restore the exact production dump into disposable PostgreSQL, account for all 43 `TABLE DATA public` entries, apply the candidate migrations, and exercise runtime-role authority mutations, AI split replacement, source tombstones/history, report capture and cutover schema; live production is intentionally never hit. |
 | Cloud migration readiness/export | `test_cloud_migration_readiness.py`, `test_cloud_migration_export.py`, `test_cloud_migration_compare.py`, `test_cloud_migration_bundle_verify.py`, `test_cloud_migration_cutover_evidence.py`, `test_cloud_migration_cutover_packet.py`, `test_phase9_final_data_invariants.py`, `test_phase9_repair_split_rows_from_local_authority.py` | **Strong for read-only cutover tooling** - covers readiness report generation, blocker/orphan/pending/conflict summaries, JSON/Markdown report writing, export manifest/JSONL output including `inventory` vs `comparison` bundle metadata plus machine labels/readiness summary, exclusion of do-not-migrate tables, bundle-kind validation, manifest-level bundle comparison reports, manifest-to-file integrity verification, cutover-evidence verdict generation from readiness+bundle artifacts, final cutover-packet generation with operator-supplied backup/release refs, Phase 9A business-view invariant comparison, and dry-run production split-row authority repair planning before any explicit production write |
-| 2.2.2 authority cutover and promotion | `test_full_cloud_cutover_plan.py`, `test_full_cloud_cutover_apply.py`, `test_release_222_contract.py`, `test_phase9_prepare_env.py`, `test_phase9_remote_preflight.py`, `test_phase9_windows_sandbox_config.py`, `test_phase9_acceptance_evidence.py`, `test_phase9_local_dump_restore.py` | **Strong for fail-closed planning and release ordering** - covers source hash/WAL binding, complete table and source-column inventory, manual-row selection, unresolved control rows, protected platform relations, unambiguous target mapping, explicit organization remapping, target primary-key/required-column/tombstone capabilities, pre-I/O bundle revalidation, transactional rollback on round-trip parity failure, 30-day no-runtime-read quarantine, one no-maxfail eight-worker full-gate command, immutable committed version handling, signed-asset manifest hashing and feed-last promotion. The terminal staging evidence validator binds commit/tree/source archive and every section artifact by SHA-256, then requires 43-table restore/parity with ledger rollback-reapply, exact 14-view and 11-import matrices, complete typed-mutation/job matrices, host + Windows Sandbox revision/hash/SSE evidence, normal/3Mbps performance thresholds, public TLS and zero local shared-business authority before reporting ready. The local dump restore runner independently proves hash and immutable-image provenance, loopback-only dynamic-port creation, preserve-owner/ACL defaults, environment-only verifier DSN delivery, and verified-container-only cleanup with mocked Docker subprocesses. Tombstone-set upserts explicitly reactivate authoritative source rows that came from legacy tables without delete metadata and advance the server revision on conflict instead of leaving a matching cloud tombstone hidden. Phase 9 environment discovery, remote probes and Windows Sandbox acceptance are pinned to the filed public HTTPS domain and require system-CA hostname validation; they never reconstruct a desktop endpoint from the SSH host or bypass certificate validation. Actual staging and production cutover remain separate operator gates. |
+| 2.2.2 authority cutover and promotion | `test_full_cloud_cutover_plan.py`, `test_full_cloud_cutover_apply.py`, `test_release_222_contract.py`, `test_phase9_prepare_env.py`, `test_phase9_remote_preflight.py`, `test_phase9_windows_sandbox_config.py`, `test_phase9_capture_business_restore_expected.py`, `test_phase9_restore_business_verify.py`, `test_phase9_migration_rollback_reapply.py`, `test_phase9_application_restore_gate.py`, `test_phase9_production_rollback_binding.py`, `test_phase9_acceptance_evidence.py`, `test_phase9_local_dump_restore.py`, `test_phase9_public_ingress_cutover.py` | **Strong for fail-closed planning and release ordering** - covers source hash/WAL binding, complete table and source-column inventory, manual-row selection, unresolved control rows, protected platform relations, unambiguous target mapping, explicit organization remapping, target primary-key/required-column/tombstone capabilities, pre-I/O bundle revalidation, transactional rollback on round-trip parity failure, 30-day no-runtime-read quarantine, one no-maxfail eight-worker full-gate command, immutable committed version handling, signed-asset manifest hashing and feed-last promotion. Exactly one automated pre-freeze plan check binds the completion matrix and application-restore/focused-static evidence before final-H freeze; the immutable terminal manifest later binds feed-last verification, post-promote smoke, `main` and the annotated tag without rerunning plan compliance. The terminal staging evidence validator binds commit/tree/source archive and every section artifact by SHA-256, then requires 43-table restore/parity with ledger rollback-reapply, exact 14-view and 11-import matrices, complete typed-mutation/job matrices, host + Windows Sandbox revision/hash/SSE evidence, normal/3Mbps performance thresholds, public TLS and zero local shared-business authority before reporting ready. The application restore chain independently captures the expected production authority in a read-only repeatable-read transaction, binds the exact 43-table/role/RLS/permission/account hashes, validates migration ledger 013-031 plus rollback/reapply state equality in the same disposable database, and requires an immutable production rollback binding. The local dump restore runner independently proves hash and immutable-image provenance, loopback-only dynamic-port creation, preserve-owner/ACL defaults, environment-only verifier DSN delivery, exact persisted-verifier bytes, and verified-container-only cleanup with mocked Docker subprocesses. Full Supabase platform bare-metal reconstruction remains a separate post-release DR exercise. The public-ingress cutover validator binds the passed production smoke by SHA-256, exact public TCP/8443 rule identities and unchanged internal network; a hash-bound public-Internet runner with globally routable egress must prove old-port failure and new-domain health, while the reopen plan must bind real Tencent Lighthouse tool/version, secret-free auth fingerprint, provider readback, elapsed time and original-rule hash. A failed closed-port cutover additionally requires actual reopen/readback evidence. There is no 24-hour audit or 2.2.1 transition gate. Tombstone-set upserts explicitly reactivate authoritative source rows that came from legacy tables without delete metadata and advance the server revision on conflict instead of leaving a matching cloud tombstone hidden. Phase 9 environment discovery, remote probes and Windows Sandbox acceptance are pinned to the filed public HTTPS domain and require system-CA hostname validation; they never reconstruct a desktop endpoint from the SSH host or bypass certificate validation. Actual staging and production cutover remain separate operator gates. |
 | 2.2.2 deterministic business golden scenario | `test_phase9_golden_business_scenario.py`, `scripts/phase9_golden_business_scenario.py` | **Strong offline contract coverage plus an explicit staging runner** - creates one deterministic project/vendor/contract/budget/off-process-cost plus Ramp and Payment rows only through accepted Business API mutations/imports, waits for persisted split/contract/project jobs, verifies same-row representative facts and project-bound financial identities, then requires all 14 normalized snapshots to converge by revision and content hash across two authenticated contexts. The emitted `costflow.phase9.golden_business_scenario.v1` artifact fails closed on incomplete views, failed jobs, calculation drift or any local shared-business event in the scenario adapter's authority trace; its verified-snapshot cache is process-only. Real host/Sandbox execution remains a staging gate. |
 | Local data rescue | `test_local_rescue_service.py`, `test_local_rescue_dialog_i18n.py` | **Moderate** - covers rescue table creation, project scan summaries, request submission, admin approval and conversion into normal sync queue entries, plus local-rescue dialog English chrome/prompts; live cloud/UI clicks are not hit in tests |
 | Local save | — | **None** |
@@ -1682,8 +1701,19 @@ Additional cloud-ready sync coverage added in this cycle:
   verification. Phase 9 environment discovery no longer derives a desktop URL
   from the SSH host/Kong port, remote HTTP probes use a verified default SSL
   context, and the Windows Sandbox probe has no certificate-validation bypass.
-  The old IP/self-signed `8443` endpoint is transitional infrastructure only
-  and is not a production desktop fallback.
+  The old IP/self-signed public `8443` endpoint is not a desktop fallback and
+  has no 2.2.1 transition period. The user confirmed no actual users since
+  2.2.0, no legacy compatibility need and no known external dependency, so the
+  release contract has no 24-hour access-log audit gate. Before closure, the
+  machine gate links a passed full-entry production smoke and verifies the exact
+  close/reopen/readback operations with a real Tencent Lighthouse tool/version,
+  secret-free identity context, provider readback, elapsed time and original-rule
+  hash. It then changes only the identified public TCP/8443 rules, proves
+  container networking unchanged, and requires a hash-bound public-Internet
+  runner with globally routable egress to show the old endpoint unreachable and
+  every public-domain entry healthy. Any failure after closure requires actual
+  provider reopen/readback evidence. Container-internal communication remains
+  untouched.
 - Phase 9S now also forces `admin` / `super_admin` desktop sessions to finish a
   verified TOTP enrollment before the main window opens when no verified factor
   exists yet; the client clears any stale unverified TOTP factor, renders the

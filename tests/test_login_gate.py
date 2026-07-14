@@ -1528,8 +1528,11 @@ def test_startup_login_exception_fails_closed_before_main_window_show(monkeypatc
 
 
 def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed():
-    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
-    from costflow.app.main_window import MainWindow, _run_startup_login_gate
+    from costflow.app.controllers.cloud_authority import (
+        CloudAuthorityMixin,
+        run_cloud_startup_gate,
+    )
+    from costflow.app.main_window import MainWindow
     from costflow.views.grid_columns import ViewMode
 
     startup_events = []
@@ -1574,7 +1577,7 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
         return True
 
     window = _StartupWindow()
-    admitted = _run_startup_login_gate(
+    admitted = run_cloud_startup_gate(
         window,
         login_gate=active_login_gate,
         error_reporter=lambda *_args: None,
@@ -1592,7 +1595,7 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
 
     startup_events.clear()
     failed_window = _StartupWindow(fail_guard=True)
-    admitted = _run_startup_login_gate(
+    admitted = run_cloud_startup_gate(
         failed_window,
         login_gate=active_login_gate,
         error_reporter=lambda *_args: None,
@@ -1609,7 +1612,7 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
 
     startup_events.clear()
     failed_window = _StartupWindow(first_read=False)
-    admitted = _run_startup_login_gate(
+    admitted = run_cloud_startup_gate(
         failed_window,
         login_gate=active_login_gate,
         error_reporter=lambda *_args: None,
@@ -1718,7 +1721,7 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
 def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
     import threading
 
-    from costflow.app.main_window import MainWindow
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 
     class _ImmediateThread:
         def __init__(self, *, target, daemon):
@@ -1748,12 +1751,12 @@ def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
             return None
 
         def _v2_record_session_loss(self, cloud, exc):
-            MainWindow._v2_record_session_loss(self, cloud, exc)
+            CloudAuthorityMixin._v2_record_session_loss(self, cloud, exc)
 
     monkeypatch.setattr(threading, "Thread", _ImmediateThread)
     window = _Window()
 
-    MainWindow._v2_heartbeat_tick(window)
+    CloudAuthorityMixin._v2_heartbeat_tick(window)
 
     assert window._costflow_cloud.clear_calls == 1
     assert "diag-inactive" in window._v2_pending_session_loss
@@ -1762,7 +1765,7 @@ def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
 def test_presence_heartbeat_reregisters_session_unknown_once(monkeypatch):
     import threading
 
-    from costflow.app.main_window import MainWindow
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
     from costflow.services.cloud import CloudSessionReadyError
 
     class _ImmediateThread:
@@ -1798,12 +1801,12 @@ def test_presence_heartbeat_reregisters_session_unknown_once(monkeypatch):
             return None
 
         def _v2_record_session_loss(self, cloud, exc):
-            MainWindow._v2_record_session_loss(self, cloud, exc)
+            CloudAuthorityMixin._v2_record_session_loss(self, cloud, exc)
 
     monkeypatch.setattr(threading, "Thread", _ImmediateThread)
     window = _Window()
 
-    MainWindow._v2_heartbeat_tick(window)
+    CloudAuthorityMixin._v2_heartbeat_tick(window)
 
     assert window._costflow_cloud.registrations == [True]
     assert window._costflow_cloud.clear_calls == 0
@@ -1811,7 +1814,9 @@ def test_presence_heartbeat_reregisters_session_unknown_once(monkeypatch):
 
 
 def test_pending_session_loss_closes_business_window_and_invokes_hook(monkeypatch):
-    from costflow.app.main_window import MainWindow, QMessageBox
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 
     events = []
 
@@ -1842,7 +1847,7 @@ def test_pending_session_loss_closes_business_window_and_invokes_hook(monkeypatc
     )
     window = _Window()
 
-    MainWindow._v2_flush_presence_warning(window)
+    CloudAuthorityMixin._v2_flush_presence_warning(window)
 
     assert window._costflow_session_readonly_reason
     assert events[0] == "stop"
@@ -1858,7 +1863,7 @@ def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
 
     from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
-    from costflow.app.main_window import MainWindow
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
 
     ui_thread = threading.get_ident()
     delivered = []
@@ -1884,7 +1889,7 @@ def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
 
     def delayed_failure():
         time.sleep(0.05)
-        MainWindow._v2_record_session_loss(
+        CloudAuthorityMixin._v2_record_session_loss(
             bridge,
             cloud,
             RuntimeError("late heartbeat failure"),

@@ -1324,157 +1324,6 @@ class MainWindow(
 
         OnlineSessionsDialog(client, parent=self).exec()
 
-    # ---- Phase 3 在线会话心跳 ----
-    def _v2_start_presence(self) -> None:
-        """Begin heartbeating this session to the server (so admins see who's online).
-
-        Only when logged in online (a token exists). Offline / pytest / unconfigured
-        do nothing. Idempotent."""
-        import os
-
-        if os.environ.get("PYTEST_CURRENT_TEST"):
-            return
-        cloud = getattr(self, "_costflow_cloud", None)
-        sess = getattr(self, "session", None)
-        if cloud is None or not cloud.is_configured or not cloud.is_logged_in:
-            return
-        if sess is not None and getattr(sess, "is_offline", False):
-            return  # offline session has no token to heartbeat with
-        if getattr(self, "_v2_presence_timer", None) is not None:
-            return
-        self._v2_presence_warned = False
-        self._v2_pending_warning = None
-        self._v2_heartbeat_tick()  # immediate first beat
-        timer = QTimer(self)
-        timer.setInterval(60_000)
-        timer.timeout.connect(self._v2_heartbeat_tick)
-        timer.start()
-        self._v2_presence_timer = timer
-
-    def _v2_flush_presence_warning(self) -> None:
-        """Show a pending multi-login reminder (always called on the UI thread)."""
-        session_loss = getattr(self, "_v2_pending_session_loss", None)
-        if session_loss:
-            self._v2_pending_session_loss = None
-            self._costflow_session_readonly_reason = str(session_loss)
-            self._v2_stop_presence()
-            handler = getattr(self, "_v2_on_cloud_session_lost", None)
-            if callable(handler):
-                try:
-                    handler(str(session_loss))
-                except Exception as exc:
-                    print(f"cloud session loss handler warning: {exc}")
-            try:
-                self.setEnabled(False)
-                self.hide()
-            except Exception:
-                pass
-            try:
-                QMessageBox.critical(
-                    self,
-                    "Cloud session ended",
-                    "The active cloud session is no longer valid. "
-                    "CostFlow has closed the business window to prevent stale data use.\n\n"
-                    f"{session_loss}",
-                )
-            finally:
-                self.close()
-            return
-        pend = getattr(self, "_v2_pending_warning", None)
-        if pend and not getattr(self, "_v2_presence_warned", False):
-            self._v2_presence_warned = True
-            self._v2_pending_warning = None
-            try:
-                self.statusBar().showMessage(
-                    f"提醒：你的账号此刻也在「{pend}」登录着（多处登录）。", 12_000
-                )
-            except Exception:
-                pass
-
-    def _v2_heartbeat_tick(self) -> None:
-        self._v2_flush_presence_warning()
-        cloud = getattr(self, "_costflow_cloud", None)
-        if cloud is None:
-            return
-        import threading
-
-        def _beat():
-            try:
-                r = cloud.session_heartbeat()
-            except Exception as exc:
-                if str(getattr(exc, "code", "") or "") == "session_unknown":
-                    try:
-                        r = cloud.ensure_active_session(force=True)
-                    except Exception as retry_exc:
-                        self._v2_record_session_loss(cloud, retry_exc)
-                        return
-                else:
-                    self._v2_record_session_loss(cloud, exc)
-                    return
-            if r.get("active") is not True:
-                diagnostics_id = str(r.get("diagnostics_id") or "").strip()
-                suffix = f" ({diagnostics_id})" if diagnostics_id else ""
-                self._v2_record_session_loss(
-                    cloud,
-                    RuntimeError(f"session_not_active{suffix}"),
-                )
-                return
-            try:
-                others = int(r.get("others_online", 0) or 0)
-            except Exception:
-                others = 0
-            if others > 0 and not getattr(self, "_v2_presence_warned", False):
-                devices = [d for d in (r.get("other_devices") or []) if d]
-                self._v2_pending_warning = "、".join(devices) or "其它设备"
-
-        threading.Thread(target=_beat, daemon=True).start()
-        QTimer.singleShot(4_000, self._v2_flush_presence_warning)
-
-    def _v2_record_session_loss(self, cloud, exc: Exception) -> None:
-        """Drop live identity and queue the UI-thread fail-closed transition."""
-        try:
-            cloud.clear_live_session(revoke_remote=False)
-        except TypeError:
-            # Compatibility for narrow test doubles and third-party adapters
-            # that still expose the former no-argument method.
-            try:
-                cloud.clear_live_session()
-            except Exception:
-                pass
-        except Exception:
-            pass
-        code = str(getattr(exc, "code", "") or type(exc).__name__)
-        diagnostics_id = str(getattr(exc, "diagnostics_id", "") or "").strip()
-        detail = str(exc or "").strip()
-        message = code
-        if detail and detail != code:
-            message = f"{message}: {detail}"
-        if diagnostics_id:
-            message = f"{message} ({diagnostics_id})"
-        self._v2_pending_session_loss = message
-        signal = getattr(self, "_v2_session_loss_signal", None)
-        if signal is not None:
-            try:
-                signal.emit()
-            except RuntimeError:
-                pass
-
-    def _v2_stop_presence(self) -> None:
-        """Stop the heartbeat and drop this session (logout / close). Best-effort."""
-        timer = getattr(self, "_v2_presence_timer", None)
-        if timer is not None:
-            try:
-                timer.stop()
-            except Exception:
-                pass
-            self._v2_presence_timer = None
-        cloud = getattr(self, "_costflow_cloud", None)
-        if cloud is not None and cloud.is_logged_in:
-            try:
-                cloud.session_end()
-            except Exception:
-                pass
-
     def _v2_change_password(self) -> None:
         from costflow.services.i18n import label as _lbl
 
@@ -7077,41 +6926,14 @@ def _run_startup_login_gate(
     login_gate=None,
     error_reporter=None,
 ) -> bool:
-    """Arm the complete cloud startup path before the main window is shown."""
-    if login_gate is None:
-        from costflow.views.cloud_login_dialog import run_login_gate
+    """Delegate startup admission to the cloud-authority controller."""
+    from costflow.app.controllers.cloud_authority import run_cloud_startup_gate
 
-        login_gate = run_login_gate
-    if error_reporter is None:
-        error_reporter = QMessageBox.critical
-    try:
-        database = window.ensure_db_only()
-        if database is None:
-            raise RuntimeError("CostFlow database is unavailable")
-        if not bool(login_gate(window, login_parent=None)):
-            return False
-        authority_active = getattr(window, "_v2_cloud_authority_active", None)
-        if not callable(authority_active) or not authority_active():
-            raise RuntimeError("CloudRuntime was not attached by the active login gate")
-        enable_write_guard = getattr(
-            database,
-            "enable_cloud_authority_write_guard",
-            None,
-        )
-        if not callable(enable_write_guard):
-            raise RuntimeError("SQLite cloud-authority write guard is unavailable")
-        enable_write_guard()
-        request_first_read = getattr(window, "_v2_request_authoritative_view", None)
-        if not callable(request_first_read) or not request_first_read():
-            raise RuntimeError("authoritative cloud first read could not start")
-        return True
-    except Exception as exc:
-        print(f"login gate failed closed: {exc}")
-        try:
-            error_reporter(window, "Cloud login failed", str(exc))
-        except Exception:
-            pass
-        return False
+    return run_cloud_startup_gate(
+        window,
+        login_gate=login_gate,
+        error_reporter=error_reporter,
+    )
 
 
 def main():

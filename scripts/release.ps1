@@ -11,10 +11,13 @@
   5. coscmd 上传 release_out/ 到 COS
   6. 自动校验产物可访问
 
-  2.2.2 uses three explicit fail-closed phases. Build creates and signs local
-  bytes only. PrepareAndPromote requires full-gate, staging, signed-GUI,
-  deployed-source and production-smoke evidence before publishing the feed
-  last. Terminal runs only after post-promote smoke, main and annotated tag.
+  2.2.2 uses four explicit fail-closed phases. PreFreeze runs the only
+  automated plan-compliance check against the exact staging hard-gate matrix
+  and source identity. Build creates and signs local bytes only.
+  PrepareAndPromote requires plan-compliance, full-gate, staging, signed-GUI,
+  deployed-source, production-smoke and public-8443-ingress-cutover evidence
+  before publishing the feed last. Terminal runs only after post-promote smoke,
+  main and annotated tag.
 
   一次性准备 (仅做一次):
   - winget install Microsoft.DotNet.SDK.8
@@ -62,14 +65,18 @@ param(
     [switch]$SkipBuild,
     [switch]$DryRun,
 
-    [ValidateSet("Build", "PrepareAndPromote", "Terminal")]
+    [ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "Terminal")]
     [string]$ReleasePhase = "Build",
 
+    [string]$PlanComplianceEvidence = "",
+    [string]$PreFreezeCompletionMatrix = "",
+    [string]$SourceArchivePath = "",
     [string]$FullGateEvidence = "",
     [string]$StagingEvidence = "",
     [string]$SignedGuiEvidence = "",
     [string]$DeployedSourceEvidence = "",
     [string]$ProductionSmokeEvidence = "",
+    [string]$PublicIngressCutoverEvidence = "",
     [string]$PreparedManifest = "",
     [string]$PostPromoteEvidence = "",
     [string]$ReleaseTag = "v2.2.2",
@@ -96,12 +103,46 @@ function Step($n, $msg) {
 # ============================================================================
 Step "0/6" "前置检查"
 
+if ($ReleasePhase -eq "PreFreeze") {
+    Step "pre-freeze" "Run the one automated plan-compliance check"
+    if ($Version -ne "2.2.2") {
+        throw "pre-freeze plan compliance is locked to version 2.2.2"
+    }
+    if (-not $PreFreezeCompletionMatrix -or -not (Test-Path -LiteralPath $PreFreezeCompletionMatrix -PathType Leaf)) {
+        throw "pre-freeze completion matrix is missing: $PreFreezeCompletionMatrix"
+    }
+    if (-not $SourceArchivePath -or -not (Test-Path -LiteralPath $SourceArchivePath -PathType Leaf)) {
+        throw "pre-freeze source archive is missing: $SourceArchivePath"
+    }
+    if (-not $PlanComplianceEvidence) {
+        $PlanComplianceEvidence = "release_out\plan-compliance-pre-freeze-$Version.json"
+    }
+    $preFreezeCommit = (git rev-parse HEAD).Trim()
+    $preFreezeTree = (git rev-parse 'HEAD^{tree}').Trim()
+    if ($LASTEXITCODE -ne 0) { throw "无法解析 pre-freeze source commit/tree" }
+    python scripts\release_promotion_manifest.py pre-freeze `
+        --completion-matrix $PreFreezeCompletionMatrix `
+        --source-archive $SourceArchivePath `
+        --source-commit $preFreezeCommit `
+        --source-tree $preFreezeTree `
+        --json-out $PlanComplianceEvidence
+    if ($LASTEXITCODE -ne 0) { throw "pre-freeze plan compliance is not ready" }
+    $preFreezePayload = Get-Content -LiteralPath $PlanComplianceEvidence -Raw | ConvertFrom-Json
+    if ($preFreezePayload.ready -ne $true -or $preFreezePayload.plan_compliance.checks_run -ne 1) {
+        throw "pre-freeze plan compliance did not return one ready check"
+    }
+    Write-Host "Pre-freeze plan compliance READY: $PlanComplianceEvidence" -ForegroundColor Green
+    return
+}
+
 $preparedEvidence = @{
+    PlanCompliance = $PlanComplianceEvidence
     FullGate = $FullGateEvidence
     Staging = $StagingEvidence
     SignedGui = $SignedGuiEvidence
     DeployedSource = $DeployedSourceEvidence
     ProductionSmoke = $ProductionSmokeEvidence
+    PublicIngressCutover = $PublicIngressCutoverEvidence
 }
 
 if ($ReleasePhase -eq "Terminal") {
@@ -135,6 +176,12 @@ if ($ReleasePhase -eq "PrepareAndPromote") {
         if (-not $entry.Value -or -not (Test-Path -LiteralPath $entry.Value -PathType Leaf)) {
             throw "$($entry.Key) evidence is missing: $($entry.Value)"
         }
+    }
+}
+
+if ($ReleasePhase -eq "Build") {
+    if (-not $PlanComplianceEvidence -or -not (Test-Path -LiteralPath $PlanComplianceEvidence -PathType Leaf)) {
+        throw "PlanCompliance evidence is missing: $PlanComplianceEvidence"
     }
 }
 
@@ -190,6 +237,21 @@ if ($LASTEXITCODE -ne 0) { throw "git archive 失败" }
 $sourceArchiveSha256 = (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash
 Remove-Item -LiteralPath $sourceArchive -Force
 Write-Host "  source=$sourceCommit tree=$sourceTree archive_sha256=$sourceArchiveSha256"
+
+if ($ReleasePhase -eq "Build") {
+    $planCompliance = Get-Content -LiteralPath $PlanComplianceEvidence -Raw | ConvertFrom-Json
+    if (
+        $planCompliance.ready -ne $true -or
+        $planCompliance.evidence_type -ne "plan_compliance" -or
+        $planCompliance.plan_compliance.phase -ne "pre_freeze" -or
+        $planCompliance.plan_compliance.checks_run -ne 1 -or
+        $planCompliance.binding.commit -ne $sourceCommit -or
+        $planCompliance.binding.tree -ne $sourceTree -or
+        $planCompliance.binding.source_archive_sha256 -ne $sourceArchiveSha256.ToLower()
+    ) {
+        throw "Build source does not match the one pre-freeze plan-compliance evidence"
+    }
+}
 
 # ============================================================================
 # [2/6] PyInstaller
@@ -291,11 +353,13 @@ python scripts\release_promotion_manifest.py prepared `
     --source-tree $sourceTree `
     --source-archive-sha256 $sourceArchiveSha256 `
     --signer-thumbprint $mainThumbprint `
+    --plan-compliance-evidence $PlanComplianceEvidence `
     --full-gate-evidence $FullGateEvidence `
     --staging-evidence $StagingEvidence `
     --signed-gui-evidence $SignedGuiEvidence `
     --deployed-source-evidence $DeployedSourceEvidence `
     --production-smoke-evidence $ProductionSmokeEvidence `
+    --public-ingress-cutover-evidence $PublicIngressCutoverEvidence `
     --json-out $promotionManifest
 if ($LASTEXITCODE -ne 0) { throw "promotion manifest 未就绪" }
 

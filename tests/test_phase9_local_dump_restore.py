@@ -19,6 +19,21 @@ IMAGE_ID = f"sha256:{'a' * 64}"
 CONTAINER_ID = "b" * 64
 RUN_ID = "20260714t000000z-c0ffee12"
 SECRET = "unit-test-secret"
+COMMIT = "c" * 40
+TREE = "d" * 40
+SOURCE_ARCHIVE_SHA256 = "e" * 64
+APPLICATION_RESTORE_OUTPUT = (
+    json.dumps(
+        {
+            "schema_version": 1,
+            "evidence_type": "costflow.application_restore_gate.v1",
+            "status": "passed",
+            "ready": True,
+        },
+        separators=(",", ":"),
+    )
+    + "\n"
+)
 
 
 def _dump(tmp_path: Path) -> tuple[Path, str]:
@@ -32,7 +47,14 @@ def _completed(command: list[str], stdout: str = "", *, returncode: int = 0, std
 
 
 class SuccessfulDocker:
-    def __init__(self, *, dump_sha256: str, metadata: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        dump_sha256: str,
+        metadata: dict[str, Any] | None = None,
+        write_verification_artifact: bool = True,
+        verification_artifact: str = APPLICATION_RESTORE_OUTPUT,
+    ) -> None:
         self.dump_sha256 = dump_sha256
         self.metadata = metadata or {
             "server_version": "15.8",
@@ -44,6 +66,8 @@ class SuccessfulDocker:
         }
         self.calls: list[tuple[list[str], dict[str, Any]]] = []
         self.container_name = f"costflow-restore-{RUN_ID}"
+        self.write_verification_artifact = write_verification_artifact
+        self.verification_artifact = verification_artifact
 
     def __call__(self, command: list[str], **kwargs: Any):
         assert isinstance(command, list)
@@ -102,13 +126,16 @@ class SuccessfulDocker:
                 command,
                 'server process terminated by signal 11\nFATAL: database "private_db" failed\n',
             )
-        if command == ["python", "verify_restore.py"]:
+        if command[:2] == ["python", "verify_restore.py"]:
             env = kwargs["env"]
             assert env["COSTFLOW_RESTORE_DSN"].startswith(
                 "postgresql://postgres:unit-test-secret@127.0.0.1:49152/"
             )
             assert env["PGPASSWORD"] == SECRET
-            return _completed(command, "verification complete\n")
+            evidence_out = Path(command[command.index("--json-out") + 1])
+            if self.write_verification_artifact:
+                evidence_out.write_bytes(self.verification_artifact.encode("utf-8"))
+            return _completed(command, APPLICATION_RESTORE_OUTPUT)
         raise AssertionError(f"unexpected command: {command!r}")
 
 
@@ -120,6 +147,12 @@ def _main_args(dump_path: Path, dump_sha256: str, json_out: Path) -> list[str]:
         dump_sha256,
         "--image",
         IMAGE,
+        "--expected-commit",
+        COMMIT,
+        "--expected-tree",
+        TREE,
+        "--expected-source-archive-sha256",
+        SOURCE_ARCHIVE_SHA256,
         "--json-out",
         str(json_out),
     ]
@@ -143,6 +176,11 @@ def test_plan_validates_dump_hash_without_invoking_docker(tmp_path: Path) -> Non
     evidence = json.loads(json_out.read_text(encoding="utf-8"))
     assert evidence["mode"] == "plan"
     assert evidence["status"] == "planned"
+    assert evidence["binding"] == {
+        "commit": COMMIT,
+        "tree": TREE,
+        "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
+    }
     assert evidence["dump"]["actual_sha256"] == dump_sha256
     assert evidence["container"]["name"] == f"costflow-restore-{RUN_ID}"
     assert evidence["restore"]["preserve_owner"] is True
@@ -169,20 +207,103 @@ def test_hash_mismatch_fails_before_docker(tmp_path: Path) -> None:
     assert evidence["error_code"] == "dump_sha256_mismatch"
 
 
+def test_invalid_source_binding_fails_before_docker(tmp_path: Path) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    json_out = tmp_path / "failed-binding.json"
+    args = _main_args(dump_path, dump_sha256, json_out)
+    args[args.index("--expected-tree") + 1] = "not-a-tree"
+    calls: list[list[str]] = []
+
+    result = mod.main(
+        args,
+        runner=lambda command, **_kwargs: calls.append(command),
+        run_id_factory=lambda: RUN_ID,
+        stdout=StringIO(),
+    )
+
+    assert result == 2
+    assert calls == []
+    evidence = json.loads(json_out.read_text(encoding="utf-8"))
+    assert evidence["error_code"] == "binding_tree_invalid"
+
+
+def test_application_restore_evidence_path_is_immutable_and_never_overwritten(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    verification_out = tmp_path / "business-restore-verify.json"
+    verification_out.write_text("existing immutable evidence", encoding="utf-8")
+    calls: list[list[str]] = []
+
+    result = mod.main(
+        [
+            *_main_args(dump_path, dump_sha256, tmp_path / "failed.json"),
+            "--apply",
+            "--application-restore-evidence-out",
+            str(verification_out),
+            "--verify-command",
+            "python",
+            "verify_restore.py",
+        ],
+        runner=lambda command, **_kwargs: calls.append(command),
+        run_id_factory=lambda: RUN_ID,
+        stdout=StringIO(),
+    )
+
+    assert result == 2
+    assert calls == []
+    assert verification_out.read_text(encoding="utf-8") == "existing immutable evidence"
+    evidence = json.loads((tmp_path / "failed.json").read_text(encoding="utf-8"))
+    assert evidence["error_code"] == "application_restore_evidence_exists"
+
+
+def test_application_restore_evidence_cannot_alias_restore_manifest(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    shared_out = tmp_path / "shared-output.json"
+    calls: list[list[str]] = []
+
+    result = mod.main(
+        [
+            *_main_args(dump_path, dump_sha256, shared_out),
+            "--apply",
+            "--application-restore-evidence-out",
+            str(shared_out),
+            "--verify-command",
+            "python",
+            "verify_restore.py",
+        ],
+        runner=lambda command, **_kwargs: calls.append(command),
+        run_id_factory=lambda: RUN_ID,
+        stdout=StringIO(),
+    )
+
+    assert result == 2
+    assert calls == []
+    evidence = json.loads(shared_out.read_text(encoding="utf-8"))
+    assert evidence["error_code"] == "application_restore_evidence_path_conflict"
+
+
 def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
     json_out = tmp_path / "result.json"
+    verification_out = tmp_path / "business-restore-verify.json"
     runner = SuccessfulDocker(dump_sha256=dump_sha256)
 
     result = mod.main(
         [
             *_main_args(dump_path, dump_sha256, json_out),
             "--apply",
+            "--application-restore-evidence-out",
+            str(verification_out),
             "--verify-command",
             "python",
             "verify_restore.py",
+            "--json-out",
+            str(verification_out),
         ],
         runner=runner,
         run_id_factory=lambda: RUN_ID,
@@ -203,6 +324,11 @@ def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
     assert evidence["restore"]["platform_event_triggers_total"] == 6
     assert evidence["restore"]["platform_event_triggers_disabled"] == 0
     assert evidence["verification"]["returncode"] == 0
+    assert verification_out.read_text(encoding="utf-8") == APPLICATION_RESTORE_OUTPUT
+    assert evidence["verification"]["artifact_bytes"] == verification_out.stat().st_size
+    assert evidence["verification"]["artifact_sha256"] == hashlib.sha256(
+        verification_out.read_bytes()
+    ).hexdigest()
     assert evidence["cleanup"]["status"] == "passed"
     assert evidence["metadata"]["table_count"] == 43
     assert evidence["container"]["readiness"]["final_server_ready"] is True
@@ -242,6 +368,43 @@ def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
     assert SECRET not in json.dumps(commands)
 
 
+def test_apply_fails_if_application_gate_does_not_publish_exact_stdout_artifact(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    verification_out = tmp_path / "application-restore.json"
+    runner = SuccessfulDocker(
+        dump_sha256=dump_sha256,
+        verification_artifact=APPLICATION_RESTORE_OUTPUT.replace(
+            '"ready":true', '"ready":false'
+        ),
+    )
+
+    result = mod.main(
+        [
+            *_main_args(dump_path, dump_sha256, tmp_path / "result.json"),
+            "--apply",
+            "--application-restore-evidence-out",
+            str(verification_out),
+            "--verify-command",
+            "python",
+            "verify_restore.py",
+            "--json-out",
+            str(verification_out),
+        ],
+        runner=runner,
+        run_id_factory=lambda: RUN_ID,
+        secret_factory=lambda: SECRET,
+        sleeper=lambda _seconds: None,
+        stdout=StringIO(),
+    )
+
+    assert result == 2
+    evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert evidence["error_code"] == "application_restore_evidence_mismatch"
+    assert evidence["cleanup"]["status"] == "passed"
+
+
 def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
     runner = SuccessfulDocker(dump_sha256=dump_sha256)
@@ -254,6 +417,8 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
             "--no-acl",
             "--schema",
             "public",
+            "--schema",
+            "auth",
             "--ensure-nologin-role",
             "costflow_business",
         ],
@@ -268,11 +433,14 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
     restore = next(command for command, _kwargs in runner.calls if "pg_restore" in command)
     assert "--no-owner" in restore
     assert "--no-acl" in restore
-    assert restore[restore.index("--schema") : restore.index("--schema") + 2] == [
-        "--schema",
-        "public",
+    schema_args = [
+        restore[index + 1]
+        for index, argument in enumerate(restore)
+        if argument == "--schema"
     ]
+    assert schema_args == ["public", "auth"]
     evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert evidence["restore"]["schemas"] == ["public", "auth"]
     assert evidence["restore"]["required_nologin_roles"] == [
         {"role": "costflow_business", "verified": True}
     ]

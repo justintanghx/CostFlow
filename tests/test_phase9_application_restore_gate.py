@@ -1,0 +1,317 @@
+import hashlib
+import io
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import phase9_application_restore_gate as mod  # noqa: E402
+
+COMMIT = "1" * 40
+TREE = "2" * 40
+ARCHIVE_SHA256 = "3" * 64
+MANIFEST_SHA256 = "4" * 64
+DSN = "postgresql://restore_admin:secret@127.0.0.1:55432/costflow_restore_once"
+
+
+def _business_payload(*, status: str = "passed") -> dict:
+    passed = status == "passed"
+    return {
+        "schema_version": 2,
+        "evidence_type": "costflow.business_restore_verify.v2",
+        "status": status,
+        "target": {
+            "transport": "loopback",
+            "loopback_target_verified": True,
+        },
+        "expected_manifest": {
+            "evidence_type": "costflow.business_restore_expected.v1",
+            "sha256": MANIFEST_SHA256,
+        },
+        "failure_codes": [] if passed else ["business_table_content_mismatch"],
+        "summary": {
+            "business_table_count": 43,
+            "all_table_data_match": passed,
+            "costflow_roles_verified": passed,
+            "costflow_business_nologin": passed,
+            "row_security_contract_verified": passed,
+            "account_uuid_mfa_verified": passed,
+            "permissions_verified": passed,
+            "loopback_target_verified": True,
+        },
+    }
+
+
+def _migration_payload(*, equal_pairs: bool = True) -> dict:
+    post_rollback = "a" * 64 if equal_pairs else "e" * 64
+    post_reapply = "b" * 64 if equal_pairs else "f" * 64
+    return {
+        "schema_version": 1,
+        "evidence_type": "costflow.migration_rollback_reapply.v1",
+        "status": "passed",
+        "binding": {
+            "commit": COMMIT,
+            "tree": TREE,
+            "source_archive_sha256": ARCHIVE_SHA256,
+        },
+        "target": {
+            "transport": "loopback",
+            "database": "costflow_restore_once",
+            "database_exact_match": True,
+        },
+        "migration_catalog": {
+            "versions": {"first": "013", "last": "031"},
+            "count": 19,
+            "sha256": "9" * 64,
+        },
+        "contract_sha256": {
+            "pre_apply": "a" * 64,
+            "pre_rollback": "b" * 64,
+            "post_rollback": post_rollback,
+            "post_reapply": post_reapply,
+        },
+        "rollback_succeeded": True,
+        "reapply_succeeded": True,
+        "ledger_verified": True,
+    }
+
+
+def _args(tmp_path: Path) -> list[str]:
+    return [
+        "--apply",
+        "--expected-manifest",
+        str(tmp_path / "expected.json"),
+        "--expected-database",
+        "costflow_restore_once",
+        "--expected-commit",
+        COMMIT,
+        "--expected-tree",
+        TREE,
+        "--expected-source-archive-sha256",
+        ARCHIVE_SHA256,
+        "--business-evidence-out",
+        str(tmp_path / "business.json"),
+        "--migration-evidence-out",
+        str(tmp_path / "migration.json"),
+        "--json-out",
+        str(tmp_path / "application-restore.json"),
+    ]
+
+
+def _environment() -> dict[str, str]:
+    return {"COSTFLOW_RESTORE_DSN": DSN}
+
+
+def test_same_instance_gate_sha_binds_both_terminal_child_evidences(
+    tmp_path: Path,
+) -> None:
+    expected_manifest = tmp_path / "expected.json"
+    expected_manifest.write_text("{}", encoding="utf-8")
+    calls: list[str] = []
+
+    def business_runner(*, environ, stdout) -> int:
+        calls.append("business")
+        assert environ["COSTFLOW_RESTORE_DSN"] == DSN
+        assert environ["COSTFLOW_RESTORE_EXPECTED_MANIFEST"] == str(
+            expected_manifest.resolve()
+        )
+        stdout.write(json.dumps(_business_payload()) + "\n")
+        return 0
+
+    def migration_runner(argv, *, environ, stdout) -> int:
+        calls.append("migration")
+        assert calls == ["business", "migration"]
+        assert environ["COSTFLOW_RESTORE_DSN"] == DSN
+        assert argv == [
+            "--apply",
+            "--dsn-env",
+            "COSTFLOW_RESTORE_DSN",
+            "--expected-database",
+            "costflow_restore_once",
+            "--expected-commit",
+            COMMIT,
+            "--expected-tree",
+            TREE,
+            "--expected-source-archive-sha256",
+            ARCHIVE_SHA256,
+        ]
+        stdout.write(json.dumps(_migration_payload()) + "\n")
+        return 0
+
+    output = io.StringIO()
+    result = mod.main(
+        _args(tmp_path),
+        environ=_environment(),
+        stdout=output,
+        business_runner=business_runner,
+        migration_runner=migration_runner,
+    )
+
+    assert result == 0
+    assert calls == ["business", "migration"]
+    business_raw = (tmp_path / "business.json").read_bytes()
+    migration_raw = (tmp_path / "migration.json").read_bytes()
+    evidence = json.loads((tmp_path / "application-restore.json").read_text("utf-8"))
+    assert json.loads(output.getvalue()) == evidence
+    assert evidence == {
+        "schema_version": 1,
+        "evidence_type": "costflow.application_restore_gate.v1",
+        "status": "passed",
+        "ready": True,
+        "binding": {
+            "commit": COMMIT,
+            "tree": TREE,
+            "source_archive_sha256": ARCHIVE_SHA256,
+        },
+        "target": {
+            "transport": "loopback",
+            "database": "costflow_restore_once",
+            "same_instance": True,
+        },
+        "artifacts": {
+            "business_verify": {
+                "path": "business.json",
+                "bytes": len(business_raw),
+                "sha256": hashlib.sha256(business_raw).hexdigest(),
+            },
+            "migration_rollback_reapply": {
+                "path": "migration.json",
+                "bytes": len(migration_raw),
+                "sha256": hashlib.sha256(migration_raw).hexdigest(),
+            },
+        },
+        "checks": {
+            "business_verify_passed": True,
+            "migration_rollback_succeeded": True,
+            "migration_reapply_succeeded": True,
+            "migration_contract_pairs_equal": True,
+            "same_instance": True,
+        },
+    }
+
+
+def test_business_red_stops_before_migration_and_never_leaks_dsn(tmp_path: Path) -> None:
+    (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
+    migration_called = False
+
+    def business_runner(*, environ, stdout) -> int:
+        assert environ["COSTFLOW_RESTORE_DSN"] == DSN
+        stdout.write(json.dumps(_business_payload(status="failed")) + "\n")
+        return 5
+
+    def migration_runner(argv, *, environ, stdout) -> int:
+        nonlocal migration_called
+        migration_called = True
+        raise AssertionError("must not run")
+
+    output = io.StringIO()
+    result = mod.main(
+        _args(tmp_path),
+        environ=_environment(),
+        stdout=output,
+        business_runner=business_runner,
+        migration_runner=migration_runner,
+    )
+
+    assert result == mod.EXIT_CHILD
+    assert migration_called is False
+    evidence = json.loads(output.getvalue())
+    assert evidence["status"] == "failed"
+    assert evidence["ready"] is False
+    assert evidence["error_code"] == "business_verify_failed"
+    assert evidence["artifacts"]["business_verify"]["sha256"]
+    assert evidence["artifacts"]["migration_rollback_reapply"] is None
+    rendered = json.dumps(evidence)
+    assert "restore_admin" not in rendered
+    assert "secret" not in rendered
+    assert DSN not in rendered
+
+
+def test_unequal_migration_contract_pairs_are_terminal_red(tmp_path: Path) -> None:
+    (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
+
+    def business_runner(*, environ, stdout) -> int:
+        stdout.write(json.dumps(_business_payload()) + "\n")
+        return 0
+
+    def migration_runner(argv, *, environ, stdout) -> int:
+        stdout.write(json.dumps(_migration_payload(equal_pairs=False)) + "\n")
+        return 0
+
+    output = io.StringIO()
+    result = mod.main(
+        _args(tmp_path),
+        environ=_environment(),
+        stdout=output,
+        business_runner=business_runner,
+        migration_runner=migration_runner,
+    )
+
+    assert result == mod.EXIT_CHILD
+    evidence = json.loads(output.getvalue())
+    assert evidence["status"] == "failed"
+    assert evidence["ready"] is False
+    assert evidence["error_code"] == "migration_contract_mismatch"
+    assert evidence["checks"]["migration_contract_pairs_equal"] is False
+    assert evidence["artifacts"]["business_verify"]["sha256"]
+    assert evidence["artifacts"]["migration_rollback_reapply"]["sha256"]
+
+
+def test_existing_output_fails_before_runners_without_overwrite(tmp_path: Path) -> None:
+    (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
+    existing = tmp_path / "business.json"
+    existing.write_text("sentinel", encoding="utf-8")
+    called = False
+
+    def business_runner(*, environ, stdout) -> int:
+        nonlocal called
+        called = True
+        raise AssertionError("must not run")
+
+    output = io.StringIO()
+    result = mod.main(
+        _args(tmp_path),
+        environ=_environment(),
+        stdout=output,
+        business_runner=business_runner,
+        migration_runner=lambda *args, **kwargs: 0,
+    )
+
+    assert result == mod.EXIT_CONFIG
+    assert called is False
+    assert existing.read_text("utf-8") == "sentinel"
+    evidence = json.loads(output.getvalue())
+    assert evidence == {
+        "schema_version": 1,
+        "evidence_type": "costflow.application_restore_gate.v1",
+        "status": "failed",
+        "ready": False,
+        "error_code": "output_exists",
+    }
+
+
+def test_runner_exception_is_sanitized_and_writes_no_child_artifact(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
+
+    def business_runner(*, environ, stdout) -> int:
+        raise RuntimeError(f"database exploded at {environ['COSTFLOW_RESTORE_DSN']}")
+
+    output = io.StringIO()
+    result = mod.main(
+        _args(tmp_path),
+        environ=_environment(),
+        stdout=output,
+        business_runner=business_runner,
+        migration_runner=lambda *args, **kwargs: 0,
+    )
+
+    assert result == mod.EXIT_CHILD
+    assert not (tmp_path / "business.json").exists()
+    assert not (tmp_path / "migration.json").exists()
+    evidence = json.loads(output.getvalue())
+    assert evidence["error_code"] == "business_verify_execution_failed"
+    assert DSN not in output.getvalue()

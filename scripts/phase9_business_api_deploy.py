@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import re
 import shlex
@@ -39,6 +40,21 @@ BUSINESS_API_ENV_DEFAULTS = {
     "DIAGNOSTICS_RETENTION_DAYS": "180",
     "AUDIT_RETENTION_DAYS": "3650",
 }
+ROLLBACK_SCHEMA = "costflow.business_api_deploy_rollback.v1"
+PUBLIC_REOPEN_SCHEMA = "costflow.public_8443_reopen_plan.v1"
+PUBLIC_REOPEN_VALIDATION_SCHEMA = "costflow.public_8443_reopen_validation.v1"
+_PUBLIC_REOPEN_ACTIONS = {
+    "close": "deletefirewallrules",
+    "reopen": "createfirewallrules",
+    "verify_reopened": "describefirewallrules",
+}
+_SENSITIVE_OPERATION_TOKENS = (
+    "password=",
+    "secret=",
+    "token=",
+    "private_key=",
+    "access_key=",
+)
 
 
 @dataclass
@@ -50,6 +66,168 @@ class StepResult:
 
 def _step(name: str, status: str, detail: str) -> StepResult:
     return StepResult(name=name, status=status, detail=detail)
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _canonical_sha256(value: Any) -> str:
+    payload = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _clean_sha256(value: object, *, field: str) -> str:
+    clean = str(value or "").strip().lower()
+    if len(clean) != 64 or any(char not in "0123456789abcdef" for char in clean):
+        raise ValueError(f"{field} must be a SHA-256 digest")
+    return clean
+
+
+def _load_public_reopen_evidence(path: Path) -> dict[str, Any]:
+    resolved = path.resolve()
+    try:
+        payload = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"public 8443 reopen evidence is unreadable: {exc}") from exc
+    if not isinstance(payload, dict) or payload.get("schema") != PUBLIC_REOPEN_SCHEMA:
+        raise ValueError(f"public 8443 reopen schema must equal {PUBLIC_REOPEN_SCHEMA}")
+    if payload.get("scope") != "public_8443_only":
+        raise ValueError("public 8443 reopen evidence scope must equal public_8443_only")
+    identities = payload.get("public_rule_identities")
+    if (
+        not isinstance(identities, list)
+        or not identities
+        or any(not isinstance(item, str) or not item.strip() for item in identities)
+    ):
+        raise ValueError("public 8443 reopen evidence has no rule identities")
+    operations = payload.get("operations")
+    if not isinstance(operations, dict) or set(operations) != {
+        "close",
+        "reopen",
+        "verify_reopened",
+    }:
+        raise ValueError("public 8443 reopen operations are incomplete")
+    if any(not isinstance(operations[name], list) or not operations[name] for name in operations):
+        raise ValueError("public 8443 reopen operation sets must be non-empty")
+    expected_identities = sorted(identities)
+    for operation_name, expected_action in _PUBLIC_REOPEN_ACTIONS.items():
+        seen: list[str] = []
+        for entry in operations[operation_name]:
+            if not isinstance(entry, dict) or set(entry) != {
+                "rule_identity",
+                "protocol",
+                "port",
+                "argv",
+            }:
+                raise ValueError(
+                    f"public 8443 {operation_name} operation shape is invalid"
+                )
+            identity = str(entry.get("rule_identity") or "").strip()
+            argv = entry.get("argv")
+            if (
+                identity not in identities
+                or identity in seen
+                or str(entry.get("protocol") or "").lower() != "tcp"
+                or entry.get("port") != 8443
+                or not isinstance(argv, list)
+                or not argv
+                or any(not isinstance(argument, str) or not argument.strip() for argument in argv)
+            ):
+                raise ValueError(
+                    f"public 8443 {operation_name} operation is not bound to TCP/8443"
+                )
+            lowered = " ".join(argv).lower()
+            if any(token in lowered for token in _SENSITIVE_OPERATION_TOKENS):
+                raise ValueError(
+                    f"public 8443 {operation_name} operation contains an inline secret"
+                )
+            if (
+                Path(argv[0]).name.lower() not in {"tccli", "tccli.exe"}
+                or len(argv) < 3
+                or argv[1].lower() != "lighthouse"
+                or argv[2].lower() != expected_action
+                or "--InstanceId" not in argv
+                or "--region" not in argv
+            ):
+                raise ValueError(
+                    f"public 8443 {operation_name} operation is not the expected provider action"
+                )
+            if operation_name != "verify_reopened" and not (
+                "--FirewallRules.0.Protocol" in argv
+                and "TCP" in argv
+                and "--FirewallRules.0.Port" in argv
+                and "8443" in argv
+            ):
+                raise ValueError(
+                    f"public 8443 {operation_name} operation does not bind its provider rule"
+                )
+            seen.append(identity)
+        if sorted(seen) != expected_identities:
+            raise ValueError(
+                f"public 8443 {operation_name} operations do not cover every rule identity"
+            )
+    if payload.get("internal_container_changes") != []:
+        raise ValueError("public 8443 reopen evidence changes internal container communication")
+
+    descriptor = payload.get("validation_artifact")
+    descriptor = descriptor if isinstance(descriptor, dict) else {}
+    raw_validation_path = Path(str(descriptor.get("path") or ""))
+    validation_path = (
+        raw_validation_path
+        if raw_validation_path.is_absolute()
+        else resolved.parent / raw_validation_path
+    ).resolve()
+    expected_validation_sha256 = _clean_sha256(
+        descriptor.get("sha256"),
+        field="public 8443 reopen validation",
+    )
+    if not validation_path.is_file():
+        raise ValueError(f"public 8443 reopen validation is missing: {validation_path}")
+    if _sha256_file(validation_path) != expected_validation_sha256:
+        raise ValueError("public 8443 reopen validation SHA-256 mismatch")
+    try:
+        validation = json.loads(validation_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"public 8443 reopen validation is unreadable: {exc}") from exc
+    if not isinstance(validation, dict) or validation.get("schema") != PUBLIC_REOPEN_VALIDATION_SCHEMA:
+        raise ValueError("public 8443 reopen validation schema is invalid")
+    if validation.get("mode") != "provider_read_only" or validation.get("exit_code") != 0:
+        raise ValueError("public 8443 reopen validation did not pass provider read-only verification")
+    if validation.get("public_rule_identities") != identities:
+        raise ValueError("public 8443 reopen validation rule identities do not match")
+    if validation.get("protocol") != "tcp" or validation.get("port") != 8443:
+        raise ValueError("public 8443 reopen validation does not bind TCP/8443")
+    if validation.get("command_set_sha256") != _canonical_sha256(operations):
+        raise ValueError("public 8443 reopen validation command-set hash does not match")
+    original_rules_sha256 = _clean_sha256(
+        validation.get("original_public_rules_sha256"),
+        field="original public rules",
+    )
+    plan_original_rules_sha256 = payload.get("original_public_rules_sha256")
+    if plan_original_rules_sha256 is not None and (
+        _clean_sha256(plan_original_rules_sha256, field="plan original public rules")
+        != original_rules_sha256
+    ):
+        raise ValueError("public 8443 reopen validation does not bind original rules")
+    return {
+        "path": str(resolved),
+        "sha256": _sha256_file(resolved),
+        "validation_path": str(validation_path),
+        "validation_sha256": expected_validation_sha256,
+        "public_rule_identities": identities,
+        "original_public_rules_sha256": original_rules_sha256,
+        "operations": operations,
+    }
 
 
 def _ssh_base(values: dict[str, str]) -> list[str]:
@@ -278,6 +456,181 @@ def _ensure_apply_inputs(values: dict[str, str], *, target: str) -> None:
         raise RuntimeError(f"{target} DB DSN is missing; refusing to apply deploy changes")
 
 
+def _required_apply_value(value: object, *, option: str) -> str:
+    clean = str(value or "").strip()
+    if not clean:
+        raise SystemExit(f"{option} is required with --apply")
+    return clean
+
+
+def _validate_apply_rollback_inputs(
+    *,
+    cutover_run_id: object,
+    operator_identity: object,
+    public_8443_reopen_evidence: Path | None,
+    rollback_evidence_out: Path | None,
+) -> tuple[str, str, Path, Path, dict[str, Any]]:
+    run_id = _required_apply_value(cutover_run_id, option="--cutover-run-id")
+    operator = _required_apply_value(operator_identity, option="--operator-identity")
+    if public_8443_reopen_evidence is None:
+        raise SystemExit("--public-8443-reopen-evidence is required with --apply")
+    reopen_path = public_8443_reopen_evidence.expanduser().resolve()
+    if rollback_evidence_out is None:
+        raise SystemExit("--rollback-evidence-out is required with --apply")
+    rollback_path = rollback_evidence_out.expanduser().resolve()
+    if rollback_path.exists():
+        raise ValueError(
+            f"refusing to overwrite immutable rollback evidence: {rollback_path}"
+        )
+    reopen = _load_public_reopen_evidence(reopen_path)
+    return run_id, operator, reopen_path, rollback_path, reopen
+
+
+def _preserve_remote_rollback_bundle(
+    values: dict[str, str],
+    plan: dict[str, Any],
+    *,
+    generated_at: datetime,
+) -> dict[str, Any]:
+    server_dir = str(plan["server_dir"]).rstrip("/")
+    timestamp = generated_at.strftime("%Y%m%dT%H%M%SZ")
+    root = f"{server_dir}/.costflow-rollback/business-api-{timestamp}"
+    source_archive = f"{root}/business_api.before.tar.gz"
+    env_backup = f"{root}/env.before"
+    compose_backup = f"{root}/compose.before"
+    kong_backup = f"{root}/kong.before"
+    protected_paths = [source_archive, env_backup, compose_backup, kong_backup]
+    ensure_absent = " && ".join(
+        f"test ! -e {shlex.quote(path)}" for path in protected_paths
+    )
+    archive_command = (
+        "set -eu; umask 077; "
+        f"mkdir -p {shlex.quote(root)}; {ensure_absent}; "
+        f"test -d {shlex.quote(f'{server_dir}/business_api')}; "
+        f"tar -C {shlex.quote(server_dir)} -czf {shlex.quote(source_archive)} "
+        "business_api; "
+        f"sha256sum {shlex.quote(source_archive)}"
+    )
+    completed = _ssh(values, archive_command, timeout=180)
+    if completed.returncode != 0:
+        raise RuntimeError(
+            (completed.stderr or completed.stdout or "").strip()
+            or "cannot preserve prior business_api source"
+        )
+    source_sha256 = _clean_sha256(
+        (completed.stdout or "").strip().split()[0] if completed.stdout else "",
+        field="prior business_api source archive",
+    )
+    _copy_remote_file(values, str(plan["env_path"]), env_backup)
+    _copy_remote_file(values, str(plan["compose_path"]), compose_backup)
+    _copy_remote_file(values, str(plan["kong_path"]), kong_backup)
+    return {
+        "root": root,
+        "source_archive": source_archive,
+        "source_sha256": source_sha256,
+        "env_backup": env_backup,
+        "compose_backup": compose_backup,
+        "kong_backup": kong_backup,
+        "timestamp": timestamp,
+    }
+
+
+def _rollback_payload(
+    *,
+    plan: dict[str, Any],
+    cutover_run_id: str,
+    operator_identity: str,
+    reopen: dict[str, Any],
+    preserved: dict[str, Any],
+    generated_at: datetime,
+) -> dict[str, Any]:
+    server_dir = str(plan["server_dir"]).rstrip("/")
+    source_archive = str(preserved["source_archive"])
+    source_sha256 = str(preserved["source_sha256"])
+    failed_source = f"{server_dir}/.costflow-rollback/business_api.failed-{preserved['timestamp']}"
+    restore_remote_shell = (
+        "set -eu; "
+        f"test -f {shlex.quote(source_archive)}; "
+        f"test \"$(sha256sum {shlex.quote(source_archive)} | awk '{{print $1}}')\" = "
+        f"{shlex.quote(source_sha256)}; "
+        f"test ! -e {shlex.quote(failed_source)}; "
+        f"if test -e {shlex.quote(f'{server_dir}/business_api')}; then "
+        f"mv {shlex.quote(f'{server_dir}/business_api')} {shlex.quote(failed_source)}; fi; "
+        f"tar -C {shlex.quote(server_dir)} -xzf {shlex.quote(source_archive)}; "
+        f"cp {shlex.quote(str(preserved['env_backup']))} "
+        f"{shlex.quote(str(plan['env_path']))}; "
+        f"cp {shlex.quote(str(preserved['compose_backup']))} "
+        f"{shlex.quote(str(plan['compose_path']))}; "
+        f"cp {shlex.quote(str(preserved['kong_backup']))} "
+        f"{shlex.quote(str(plan['kong_path']))}"
+    )
+    compose_file = Path(str(plan["compose_path"])).name
+    restart_remote_shell = (
+        f"cd {shlex.quote(server_dir)} && "
+        f"{_docker_cmd(f'compose -f {shlex.quote(compose_file)} up -d --build business_api diagnostics_retention')} "
+        f"&& {_docker_cmd(f'compose -f {shlex.quote(compose_file)} restart kong')}"
+    )
+    return {
+        "schema": ROLLBACK_SCHEMA,
+        "release_version": "2.2.2",
+        "generated_at": generated_at.isoformat(),
+        "ready": True,
+        "cutover_run_id": cutover_run_id,
+        "operator_identity": operator_identity,
+        "prior_business_api": {
+            "kind": "source_archive",
+            "remote_path": source_archive,
+            "sha256": source_sha256,
+        },
+        "prior_remote_configuration": {
+            "env": str(preserved["env_backup"]),
+            "compose": str(preserved["compose_backup"]),
+            "kong": str(preserved["kong_backup"]),
+        },
+        "public_8443_reopen_evidence": reopen,
+        "commands": {
+            "database_cutover_rollback": [
+                "python",
+                "scripts/phase9_full_cloud_cutover_rollback.py",
+                "--target",
+                "prod",
+                "--cutover-run-id",
+                cutover_run_id,
+                "--operator-identity",
+                operator_identity,
+                "--json-out",
+                ".planning/2026-07-07-cloud-deploy-cutover/artifacts/"
+                "phase9_full_cloud_cutover_rollback_prod.json",
+                "--execute",
+                "--i-understand-production",
+            ],
+            "restore_remote_shell": restore_remote_shell,
+            "restart_remote_shell": restart_remote_shell,
+            "smoke_local": [
+                "python",
+                "scripts/phase9_business_api_smoke.py",
+                "--target",
+                "prod-rollback",
+                "--base-url",
+                "https://api.costflowx.com/business-api",
+                "--skip-lockout-check",
+                "--json-out",
+                ".planning/2026-07-07-cloud-deploy-cutover/artifacts/"
+                "phase9_business_api_rollback_smoke.json",
+            ],
+            "public_8443_reopen": reopen["operations"]["reopen"],
+            "public_8443_verify_reopened": reopen["operations"]["verify_reopened"],
+        },
+    }
+
+
+def _write_immutable_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+
+
 def build_plan(values: dict[str, str], *, target: str) -> dict[str, Any]:
     server_dir = (values.get("PHASE9_SERVER_SUPABASE_DIR") or "").strip().rstrip("/")
     compose_file = (values.get("PHASE9_SERVER_COMPOSE_FILE") or "docker-compose.yml").strip()
@@ -339,38 +692,89 @@ def build_plan(values: dict[str, str], *, target: str) -> dict[str, Any]:
     }
 
 
-def apply_plan(values: dict[str, str], plan: dict[str, Any]) -> list[StepResult]:
+def apply_plan(
+    values: dict[str, str],
+    plan: dict[str, Any],
+    *,
+    cutover_run_id: str,
+    operator_identity: str,
+    public_8443_reopen_evidence: Path,
+    rollback_evidence_out: Path,
+    generated_at: datetime | None = None,
+) -> tuple[list[StepResult], dict[str, Any]]:
     results: list[StepResult] = []
     server_dir = str(plan["server_dir"])
     env_path = str(plan["env_path"])
     compose_path = str(plan["compose_path"])
     kong_path = str(plan["kong_path"])
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    env_backup = f"{env_path}.bak-{timestamp}"
-    compose_backup = f"{compose_path}.bak-{timestamp}"
-    kong_backup = f"{kong_path}.bak-{timestamp}"
+    run_id, operator, _, rollback_path, reopen = _validate_apply_rollback_inputs(
+        cutover_run_id=cutover_run_id,
+        operator_identity=operator_identity,
+        public_8443_reopen_evidence=public_8443_reopen_evidence,
+        rollback_evidence_out=rollback_evidence_out,
+    )
+    created_at = generated_at or datetime.now(UTC)
+    if created_at.tzinfo is None:
+        raise ValueError("generated_at must include a timezone")
+    created_at = created_at.astimezone(UTC)
+    preserved = _preserve_remote_rollback_bundle(
+        values,
+        plan,
+        generated_at=created_at,
+    )
+    rollback = _rollback_payload(
+        plan=plan,
+        cutover_run_id=run_id,
+        operator_identity=operator,
+        reopen=reopen,
+        preserved=preserved,
+        generated_at=created_at,
+    )
+    _write_immutable_json(rollback_path, rollback)
+    results.append(
+        _step(
+            "preserve:rollback",
+            "pass",
+            f"immutable rollback evidence written to {rollback_path}",
+        )
+    )
 
     _sync_business_api_dir(values)
     results.append(_step("sync:business_api", "pass", "business_api directory synced to server"))
 
     if plan["env_changed"]:
-        _copy_remote_file(values, env_path, env_backup)
         _upload_text(values, str(plan["env_new"]), env_path)
-        results.append(_step("patch:env", "pass", f"updated remote env with backup {env_backup}"))
+        results.append(
+            _step(
+                "patch:env",
+                "pass",
+                f"updated remote env; rollback copy {preserved['env_backup']}",
+            )
+        )
     else:
         results.append(_step("patch:env", "skip", "remote env already contains business_api settings"))
 
     if plan["compose_changed"]:
-        _copy_remote_file(values, compose_path, compose_backup)
         _upload_text(values, str(plan["compose_new"]), compose_path)
-        results.append(_step("patch:compose", "pass", f"updated compose with backup {compose_backup}"))
+        results.append(
+            _step(
+                "patch:compose",
+                "pass",
+                f"updated compose; rollback copy {preserved['compose_backup']}",
+            )
+        )
     else:
         results.append(_step("patch:compose", "skip", "compose already contains business_api service"))
 
     if plan["kong_changed"]:
-        _copy_remote_file(values, kong_path, kong_backup)
         _upload_text(values, str(plan["kong_new"]), kong_path)
-        results.append(_step("patch:kong", "pass", f"updated kong route with backup {kong_backup}"))
+        results.append(
+            _step(
+                "patch:kong",
+                "pass",
+                f"updated kong route; rollback copy {preserved['kong_backup']}",
+            )
+        )
     else:
         results.append(_step("patch:kong", "skip", "kong already contains business_api route"))
 
@@ -383,7 +787,7 @@ def apply_plan(values: dict[str, str], plan: dict[str, Any]) -> list[StepResult]
     if verify.returncode != 0:
         raise RuntimeError((verify.stderr or verify.stdout or "").strip() or "compose verification failed")
     results.append(_step("verify:compose", "pass", "docker compose config --services succeeded"))
-    return results
+    return results, rollback
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -392,9 +796,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", choices=("staging", "prod"), default="prod")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--json-out", type=Path, default=None)
+    parser.add_argument("--cutover-run-id", default="")
+    parser.add_argument("--operator-identity", default="")
+    parser.add_argument("--public-8443-reopen-evidence", type=Path, default=None)
+    parser.add_argument("--rollback-evidence-out", type=Path, default=None)
     args = parser.parse_args(argv)
 
     values = _parse_env(args.path)
+    rollback_binding: tuple[str, str, Path, Path, dict[str, Any]] | None = None
+    if args.apply:
+        cutover_run_id = args.cutover_run_id or values.get("PHASE9_CUTOVER_RUN_ID", "")
+        operator_identity = args.operator_identity or values.get(
+            "PHASE9_OPERATOR_IDENTITY", ""
+        )
+        raw_reopen = args.public_8443_reopen_evidence or (
+            Path(values["PHASE9_PUBLIC_8443_REOPEN_EVIDENCE"])
+            if values.get("PHASE9_PUBLIC_8443_REOPEN_EVIDENCE")
+            else None
+        )
+        raw_rollback = args.rollback_evidence_out or (
+            Path(values["PHASE9_BUSINESS_API_ROLLBACK_EVIDENCE_OUT"])
+            if values.get("PHASE9_BUSINESS_API_ROLLBACK_EVIDENCE_OUT")
+            else None
+        )
+        rollback_binding = _validate_apply_rollback_inputs(
+            cutover_run_id=cutover_run_id,
+            operator_identity=operator_identity,
+            public_8443_reopen_evidence=raw_reopen,
+            rollback_evidence_out=raw_rollback,
+        )
+        if args.json_out and args.json_out.expanduser().resolve() == rollback_binding[3]:
+            raise ValueError(
+                "--json-out and --rollback-evidence-out must be different files"
+            )
+        _ensure_apply_inputs(values, target=args.target)
     plan = build_plan(values, target=args.target)
     steps: list[StepResult] = [
         _step("inspect:env", "pass", "read remote env file"),
@@ -413,9 +848,25 @@ def main(argv: list[str] | None = None) -> int:
         ),
     ]
 
+    rollback_report: dict[str, Any] | None = None
     if args.apply:
-        _ensure_apply_inputs(values, target=args.target)
-        steps.extend(apply_plan(values, plan))
+        assert rollback_binding is not None
+        run_id, operator, reopen_path, rollback_path, _ = rollback_binding
+        applied_steps, rollback_payload = apply_plan(
+            values,
+            plan,
+            cutover_run_id=run_id,
+            operator_identity=operator,
+            public_8443_reopen_evidence=reopen_path,
+            rollback_evidence_out=rollback_path,
+        )
+        steps.extend(applied_steps)
+        rollback_report = {
+            "schema": rollback_payload["schema"],
+            "ready": rollback_payload["ready"],
+            "path": str(rollback_path),
+            "sha256": _sha256_file(rollback_path),
+        }
     else:
         steps.append(_step("apply", "skip", "dry-run only; no remote files were changed"))
 
@@ -429,6 +880,7 @@ def main(argv: list[str] | None = None) -> int:
             for key, value in plan.items()
             if key not in {"env_new", "compose_new", "kong_new"}
         },
+        "rollback_evidence": rollback_report,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.json_out:

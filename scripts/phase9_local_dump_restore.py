@@ -38,12 +38,14 @@ POSTGRES_FINAL_READY_MARKER = "database system is ready to accept connections"
 READY_ATTEMPTS = 90
 READY_POLL_SECONDS = 1.0
 DEFAULT_TIMEOUT_SECONDS = 900
+APPLICATION_RESTORE_EVIDENCE_TYPE = "costflow.application_restore_gate.v1"
 IDENTITY_FORMAT = (
     '{{.Id}}|{{.Name}}|{{.Image}}|'
     '{{index .Config.Labels "costflow.restore.run_id"}}|'
     '{{index .Config.Labels "costflow.restore.dump_sha256"}}'
 )
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+GIT_OID_RE = re.compile(r"^[0-9a-f]{40}$")
 IMMUTABLE_IMAGE_RE = re.compile(
     r"^(?P<repository>[a-z0-9][a-z0-9._:/-]*)@sha256:(?P<digest>[0-9a-f]{64})$"
 )
@@ -233,10 +235,14 @@ def _validated_request(
     apply: bool,
     no_owner: bool,
     no_acl: bool,
-    schema: str | None,
+    schemas: Sequence[str],
     required_nologin_roles: Sequence[str],
     verify_command: Sequence[str],
-) -> tuple[dict[str, Any], Path]:
+    application_restore_evidence_out: Path | None,
+    expected_commit: str,
+    expected_tree: str,
+    expected_source_archive_sha256: str,
+) -> tuple[dict[str, Any], Path, Path | None]:
     image_match = IMMUTABLE_IMAGE_RE.fullmatch(image)
     if image_match is None:
         raise RestoreFailure("image_provenance_invalid")
@@ -245,7 +251,8 @@ def _validated_request(
         raise RestoreFailure("dump_sha256_invalid")
     if not DATABASE_RE.fullmatch(database):
         raise RestoreFailure("database_name_invalid")
-    if schema is not None and not DATABASE_RE.fullmatch(schema):
+    normalized_schemas = list(dict.fromkeys(str(schema).strip() for schema in schemas))
+    if any(not DATABASE_RE.fullmatch(schema) for schema in normalized_schemas):
         raise RestoreFailure("schema_name_invalid")
     normalized_roles = list(dict.fromkeys(str(role).strip() for role in required_nologin_roles))
     if any(not DATABASE_RE.fullmatch(role) for role in normalized_roles):
@@ -256,6 +263,19 @@ def _validated_request(
     container_name = f"{CONTAINER_PREFIX}{normalized_run_id}"
     if container_name == FORBIDDEN_CONTAINER_NAME or len(container_name) > 128:
         raise RestoreFailure("container_name_invalid")
+    binding = {
+        "commit": str(expected_commit or "").strip().lower(),
+        "tree": str(expected_tree or "").strip().lower(),
+        "source_archive_sha256": str(expected_source_archive_sha256 or "")
+        .strip()
+        .lower(),
+    }
+    if GIT_OID_RE.fullmatch(binding["commit"]) is None:
+        raise RestoreFailure("binding_commit_invalid")
+    if GIT_OID_RE.fullmatch(binding["tree"]) is None:
+        raise RestoreFailure("binding_tree_invalid")
+    if re.fullmatch(r"[0-9a-f]{64}", binding["source_archive_sha256"]) is None:
+        raise RestoreFailure("binding_source_archive_invalid")
     try:
         dump_path = dump.expanduser().resolve(strict=True)
     except OSError as exc:
@@ -268,6 +288,16 @@ def _validated_request(
         command = command[1:]
     if any("\x00" in part for part in command):
         raise RestoreFailure("verification_command_invalid")
+    evidence_path: Path | None = None
+    if application_restore_evidence_out is not None:
+        if not command:
+            raise RestoreFailure("application_restore_command_required")
+        try:
+            evidence_path = application_restore_evidence_out.expanduser().resolve()
+        except OSError as exc:
+            raise RestoreFailure("application_restore_evidence_path_invalid") from exc
+        if evidence_path.exists():
+            raise RestoreFailure("application_restore_evidence_exists")
     command_digest = hashlib.sha256("\x00".join(command).encode("utf-8")).hexdigest()
     manifest: dict[str, Any] = {
         "schema_version": 1,
@@ -275,6 +305,7 @@ def _validated_request(
         "mode": "apply" if apply else "plan",
         "status": "validating",
         "production_touched": False,
+        "binding": binding,
         "dump": {
             "path": str(dump_path),
             "bytes": dump_path.stat().st_size,
@@ -299,7 +330,8 @@ def _validated_request(
         },
         "restore": {
             "database": database,
-            "schema": schema,
+            "schema": normalized_schemas[0] if len(normalized_schemas) == 1 else None,
+            "schemas": normalized_schemas,
             "executor_role": RESTORE_ROLE,
             "executor_role_superuser_verified": False,
             "platform_event_triggers_suspended": None,
@@ -331,12 +363,45 @@ def _validated_request(
                 "PGDATABASE",
             ],
             "status": "pending" if command else "not_requested",
+            "artifact_bytes": None,
+            "artifact_sha256": None,
         },
         "cleanup": {"status": "not_started", "returncode": None},
     }
     if actual != expected:
         raise RestoreFailure("dump_sha256_mismatch")
-    return manifest, dump_path
+    return manifest, dump_path, evidence_path
+
+
+def _validate_application_restore_evidence(
+    payload: str | None,
+    *,
+    output: Path,
+) -> dict[str, Any]:
+    rendered = payload or ""
+    try:
+        evidence = json.loads(rendered)
+    except json.JSONDecodeError as exc:
+        raise RestoreFailure("application_restore_evidence_invalid") from exc
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("schema_version") != 1
+        or evidence.get("evidence_type") != APPLICATION_RESTORE_EVIDENCE_TYPE
+        or evidence.get("status") != "passed"
+        or evidence.get("ready") is not True
+    ):
+        raise RestoreFailure("application_restore_evidence_invalid")
+    raw = rendered.encode("utf-8")
+    try:
+        artifact = output.read_bytes()
+    except OSError as exc:
+        raise RestoreFailure("application_restore_evidence_missing") from exc
+    if artifact != raw:
+        raise RestoreFailure("application_restore_evidence_mismatch")
+    return {
+        "artifact_bytes": len(artifact),
+        "artifact_sha256": hashlib.sha256(artifact).hexdigest(),
+    }
 
 
 def _write_manifest(path: Path, manifest: Mapping[str, Any]) -> None:
@@ -528,7 +593,7 @@ def _restore_dump(
     database: str,
     no_owner: bool,
     no_acl: bool,
-    schema: str | None,
+    schemas: Sequence[str],
     timeout: int,
 ) -> subprocess.CompletedProcess[str]:
     command = [
@@ -546,7 +611,7 @@ def _restore_dump(
         command.append("--no-owner")
     if no_acl:
         command.append("--no-acl")
-    if schema is not None:
+    for schema in schemas:
         command.extend(("--schema", schema))
     command.append("/restore/input.dump")
     return _run(runner, command, timeout=timeout)
@@ -806,9 +871,10 @@ def _execute(
     database: str,
     no_owner: bool,
     no_acl: bool,
-    schema: str | None,
+    schemas: Sequence[str],
     required_nologin_roles: Sequence[str],
     verify_command: Sequence[str],
+    application_restore_evidence_out: Path | None,
     timeout: int,
     runner: Callable[..., subprocess.CompletedProcess[str]],
     secret_factory: Callable[[], str],
@@ -901,7 +967,7 @@ def _execute(
             database=database,
             no_owner=no_owner,
             no_acl=no_acl,
-            schema=schema,
+            schemas=schemas,
             timeout=timeout,
         )
         manifest["restore"].update(_command_summary(restored))
@@ -950,6 +1016,13 @@ def _execute(
             )
             if verified.returncode != 0:
                 raise RestoreFailure("verification_failed")
+            if application_restore_evidence_out is not None:
+                manifest["verification"].update(
+                    _validate_application_restore_evidence(
+                        verified.stdout,
+                        output=application_restore_evidence_out,
+                    )
+                )
     except RestoreFailure as exc:
         failure = exc
         if container_id is not None and identity_verified:
@@ -1014,13 +1087,17 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--database", default=DEFAULT_RESTORE_DATABASE)
+    parser.add_argument("--expected-commit", required=True)
+    parser.add_argument("--expected-tree", required=True)
+    parser.add_argument("--expected-source-archive-sha256", required=True)
     parser.add_argument("--json-out", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--no-owner", action="store_true")
     parser.add_argument("--no-acl", action="store_true")
-    parser.add_argument("--schema")
+    parser.add_argument("--schema", action="append", default=[])
     parser.add_argument("--ensure-nologin-role", action="append", default=[])
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS)
+    parser.add_argument("--application-restore-evidence-out", type=Path)
     parser.add_argument("--verify-command", nargs=argparse.REMAINDER, default=[])
     return parser
 
@@ -1058,7 +1135,7 @@ def main(
         output_stream.write(f"{output}\n")
         return 2
     try:
-        manifest, dump_path = _validated_request(
+        manifest, dump_path, application_restore_evidence_out = _validated_request(
             dump=args.dump,
             expected_sha256=args.expected_sha256,
             image=args.image,
@@ -1067,12 +1144,24 @@ def main(
             apply=args.apply,
             no_owner=args.no_owner,
             no_acl=args.no_acl,
-            schema=args.schema,
+            schemas=args.schema,
             required_nologin_roles=args.ensure_nologin_role,
             verify_command=args.verify_command,
+            application_restore_evidence_out=args.application_restore_evidence_out,
+            expected_commit=args.expected_commit,
+            expected_tree=args.expected_tree,
+            expected_source_archive_sha256=args.expected_source_archive_sha256,
         )
     except RestoreFailure as exc:
         fallback_manifest["error_code"] = exc.error_code
+        _write_manifest(output, fallback_manifest)
+        output_stream.write(f"{output}\n")
+        return 2
+    if (
+        application_restore_evidence_out is not None
+        and output.expanduser().resolve() == application_restore_evidence_out
+    ):
+        fallback_manifest["error_code"] = "application_restore_evidence_path_conflict"
         _write_manifest(output, fallback_manifest)
         output_stream.write(f"{output}\n")
         return 2
@@ -1089,9 +1178,10 @@ def main(
         database=args.database,
         no_owner=args.no_owner,
         no_acl=args.no_acl,
-        schema=args.schema,
+        schemas=manifest["restore"]["schemas"],
         required_nologin_roles=args.ensure_nologin_role,
         verify_command=args.verify_command,
+        application_restore_evidence_out=application_restore_evidence_out,
         timeout=args.timeout_seconds,
         runner=command_runner,
         secret_factory=make_secret,

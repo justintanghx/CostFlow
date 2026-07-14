@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +58,13 @@ FIRST_PRINCIPLES_STANDARDS = {
 
 STAGING_TERMINAL_SCHEMA = "costflow.staging_terminal_evidence.v1"
 STAGING_MACHINE_EVIDENCE_SCHEMA = "costflow.staging_machine_evidence.v1"
+APPLICATION_RESTORE_GATE_SCHEMA = "costflow.application_restore_gate.v1"
+BUSINESS_RESTORE_VERIFY_SCHEMA = "costflow.business_restore_verify.v2"
+BUSINESS_RESTORE_EXPECTED_CAPTURE_SCHEMA = (
+    "costflow.business_restore_expected_capture.v1"
+)
+MIGRATION_ROLLBACK_REAPPLY_SCHEMA = "costflow.migration_rollback_reapply.v1"
+PRODUCTION_ROLLBACK_BINDING_SCHEMA = "costflow.production_rollback_binding.v1"
 STAGING_TERMINAL_SECTIONS = (
     "restore_parity",
     "views",
@@ -113,6 +120,8 @@ STAGING_FIRST_PRINCIPLES_STANDARD = (
 )
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_IMMUTABLE_IMAGE = re.compile(r"^.+@sha256:([0-9a-f]{64})$")
+_LOCAL_IMAGE_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _MUTATION_RESULT_CHECKS = (
     "postgres_roundtrip",
@@ -214,6 +223,749 @@ def _load_json_object(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _object(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _validate_source_binding(
+    raw: Any,
+    *,
+    expected: dict[str, str],
+    label: str,
+) -> list[str]:
+    binding = _object(raw)
+    return [
+        f"{label} binding {field} does not match staging binding"
+        for field in ("commit", "tree", "source_archive_sha256")
+        if binding.get(field) != expected.get(field)
+    ]
+
+
+def _load_subartifact(
+    raw: Any,
+    *,
+    artifact_dir: Path,
+    label: str,
+) -> tuple[dict[str, Any], str, int, list[str]]:
+    ref = _object(raw)
+    path_text = str(ref.get("path") or "").strip()
+    expected_sha256 = str(ref.get("sha256") or "").strip().lower()
+    failures: list[str] = []
+    if not path_text:
+        return {}, "", 0, [f"{label} artifact path is missing"]
+    if not _HEX64.fullmatch(expected_sha256):
+        failures.append(f"{label} artifact SHA-256 is invalid")
+    path = _resolve_evidence_ref(path_text, artifact_dir=artifact_dir)
+    if not path.is_file():
+        failures.append(f"{label} artifact is missing")
+        return {}, "", 0, failures
+    actual_bytes = path.stat().st_size
+    actual_sha256 = _sha256_file(path)
+    if actual_sha256 != expected_sha256:
+        failures.append(f"{label} artifact SHA-256 mismatch")
+    try:
+        payload = _load_json_object(path)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        failures.append(f"{label} artifact is not a JSON object")
+        return {}, actual_sha256, actual_bytes, failures
+    return payload, actual_sha256, actual_bytes, failures
+
+
+def _matching_sha256_pair(
+    payload: dict[str, Any],
+    expected_key: str,
+    actual_key: str,
+) -> bool:
+    expected = str(payload.get(expected_key) or "")
+    actual = str(payload.get(actual_key) or "")
+    return bool(_HEX64.fullmatch(expected)) and actual == expected
+
+
+def _canonical_object_sha256(payload: dict[str, Any]) -> str:
+    rendered = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+
+
+def _validate_local_restore(
+    payload: dict[str, Any],
+    *,
+    application_gate_sha256: str,
+    application_gate_bytes: int,
+    expected_binding: dict[str, str],
+) -> list[str]:
+    failures = _validate_source_binding(
+        payload.get("binding"),
+        expected=expected_binding,
+        label="local restore",
+    )
+    if (
+        payload.get("schema_version") != 1
+        or payload.get("mode") != "apply"
+        or payload.get("status") != "passed"
+        or payload.get("production_touched") is not False
+    ):
+        failures.append("local restore is not a passed apply run with production untouched")
+
+    dump = _object(payload.get("dump"))
+    if not _matching_sha256_pair(dump, "expected_sha256", "actual_sha256"):
+        failures.append("local restore dump SHA-256 is not immutable and matched")
+
+    image = _object(payload.get("image"))
+    reference = str(image.get("reference") or "")
+    image_match = _IMMUTABLE_IMAGE.fullmatch(reference)
+    digest = image_match.group(1) if image_match else ""
+    if (
+        image_match is None
+        or image.get("expected_digest") != digest
+        or _LOCAL_IMAGE_ID.fullmatch(str(image.get("local_image_id") or "")) is None
+        or image.get("provenance_verified") is not True
+        or reference not in (image.get("repo_digests") or [])
+    ):
+        failures.append("local restore immutable image identity is not proven")
+
+    container = _object(payload.get("container"))
+    run_id = str(container.get("run_id") or "")
+    port = container.get("port")
+    readiness = _object(container.get("readiness"))
+    if (
+        not run_id
+        or container.get("name") != f"costflow-restore-{run_id}"
+        or not _HEX64.fullmatch(str(container.get("id") or ""))
+        or container.get("host") != "127.0.0.1"
+        or type(port) is not int
+        or not 1 <= port <= 65535
+        or container.get("loopback_binding") != f"127.0.0.1::{port}"
+        or container.get("ownership_verified") is not True
+        or readiness.get("init_complete") is not True
+        or readiness.get("final_server_ready") is not True
+    ):
+        failures.append("local restore owned disposable container is not proven")
+
+    restore = _object(payload.get("restore"))
+    nologin_roles = restore.get("required_nologin_roles")
+    nologin_roles = nologin_roles if isinstance(nologin_roles, list) else []
+    nologin_verified = any(
+        isinstance(item, dict)
+        and item.get("role") == "costflow_business"
+        and item.get("verified") is True
+        for item in nologin_roles
+    )
+    if (
+        restore.get("returncode") != 0
+        or restore.get("stderr_bytes") != 0
+        or not nologin_verified
+    ):
+        failures.append("local restore pg_restore zero-error/NOLOGIN proof is incomplete")
+
+    verification = _object(payload.get("verification"))
+    if (
+        verification.get("status") != "passed"
+        or verification.get("returncode") != 0
+        or verification.get("dsn_delivery") != "environment_only"
+        or verification.get("stdout_sha256") != application_gate_sha256
+        or verification.get("artifact_sha256") != application_gate_sha256
+        or verification.get("stdout_bytes") != application_gate_bytes
+        or verification.get("artifact_bytes") != application_gate_bytes
+        or application_gate_bytes <= 0
+    ):
+        failures.append(
+            "local restore does not bind the passed application restore gate output"
+        )
+
+    cleanup = _object(payload.get("cleanup"))
+    if cleanup.get("status") != "passed" or cleanup.get("returncode") != 0:
+        failures.append("local restore cleanup is not proven")
+    return failures
+
+
+def _validate_expected_capture(
+    payload: dict[str, Any],
+    *,
+    expected_binding: dict[str, str],
+    expected_dump_sha256: str,
+    expected_manifest_sha256: str,
+) -> list[str]:
+    failures: list[str] = []
+    if (
+        payload.get("schema_version") != 1
+        or payload.get("evidence_type")
+        != BUSINESS_RESTORE_EXPECTED_CAPTURE_SCHEMA
+        or payload.get("status") != "passed"
+    ):
+        failures.append("expected capture is not a clean v1 pass")
+
+    dump = _object(payload.get("dump"))
+    dump_sha256 = str(dump.get("sha256") or "")
+    if not _HEX64.fullmatch(dump_sha256) or dump.get("verified") is not True:
+        failures.append("expected capture dump is not SHA-bound and verified")
+    if dump_sha256 != expected_dump_sha256:
+        failures.append("expected capture dump does not match the restored authority dump")
+
+    identity = _object(payload.get("production_database_identity"))
+    identity_expected = str(identity.get("expected_sha256") or "")
+    identity_actual = str(identity.get("actual_sha256") or "")
+    if (
+        not _HEX64.fullmatch(identity_expected)
+        or identity_actual != identity_expected
+        or identity.get("verified") is not True
+    ):
+        failures.append("expected capture production identity is not independently proven")
+
+    capture_spec = _object(payload.get("capture_spec"))
+    capture_spec_sha256 = str(capture_spec.get("sha256") or "")
+    if (
+        not _HEX64.fullmatch(capture_spec_sha256)
+        or capture_spec.get("business_table_count") != 43
+        or capture_spec.get("permission_probe_count") != 303
+    ):
+        failures.append("expected capture immutable 43-table specification is not proven")
+
+    transaction = _object(payload.get("transaction"))
+    if transaction != {
+        "isolation": "repeatable read",
+        "read_only": True,
+        "rolled_back": True,
+    }:
+        failures.append("expected capture transaction is not read-only repeatable-read")
+
+    expected_manifest = _object(payload.get("expected_manifest"))
+    manifest_sha256 = str(expected_manifest.get("sha256") or "")
+    if (
+        expected_manifest.get("evidence_type")
+        != "costflow.business_restore_expected.v1"
+        or not _HEX64.fullmatch(manifest_sha256)
+    ):
+        failures.append("expected capture manifest is not SHA-bound")
+    if manifest_sha256 != expected_manifest_sha256:
+        failures.append("expected capture manifest does not match the business verifier")
+
+    expected_source = {
+        "commit": expected_binding.get("commit"),
+        "tree": expected_binding.get("tree"),
+        "source_archive_sha256": expected_binding.get("source_archive_sha256"),
+    }
+    source = _object(payload.get("source"))
+    if source != expected_source:
+        failures.append("expected capture source binding does not match staging binding")
+
+    binding = _object(payload.get("binding"))
+    binding_contract = {
+        "dump_sha256": dump_sha256,
+        "production_database_identity_sha256": identity_expected,
+        "capture_spec_sha256": capture_spec_sha256,
+        "expected_manifest_sha256": manifest_sha256,
+        "source": expected_source,
+    }
+    if (
+        set(binding) != {*binding_contract, "sha256"}
+        or any(binding.get(key) != value for key, value in binding_contract.items())
+        or binding.get("sha256") != _canonical_object_sha256(binding_contract)
+    ):
+        failures.append("expected capture canonical binding is incomplete or mismatched")
+
+    summary = _object(payload.get("summary"))
+    nonnegative_counts = (
+        "role_count",
+        "role_membership_count",
+        "policy_count",
+        "account_uuid_count",
+        "mfa_identity_count",
+    )
+    if (
+        summary.get("business_table_count") != 43
+        or summary.get("permission_probe_count") != 303
+        or any(
+            type(summary.get(key)) is not int or summary.get(key, -1) < 0
+            for key in nonnegative_counts
+        )
+    ):
+        failures.append("expected capture terminal summary is incomplete")
+    return failures
+
+
+def _validate_expected_manifest(payload: dict[str, Any]) -> list[str]:
+    failures: list[str] = []
+    expected_keys = {
+        "schema_version",
+        "evidence_type",
+        "business_tables",
+        "roles",
+        "role_memberships",
+        "policies",
+        "permission_probes",
+        "accounts",
+    }
+    tables = payload.get("business_tables")
+    tables = tables if isinstance(tables, list) else []
+    table_names = [
+        str(item.get("name") or "") for item in tables if isinstance(item, dict)
+    ]
+    table_contract_valid = (
+        len(tables) == 43
+        and len(table_names) == 43
+        and all(table_names)
+        and len(set(table_names)) == 43
+        and all(
+            isinstance(item, dict)
+            and set(item)
+            == {
+                "name",
+                "row_count",
+                "content_sha256",
+                "rls_enabled",
+                "rls_forced",
+            }
+            and type(item.get("row_count")) is int
+            and item.get("row_count", -1) >= 0
+            and _HEX64.fullmatch(str(item.get("content_sha256") or ""))
+            is not None
+            and type(item.get("rls_enabled")) is bool
+            and type(item.get("rls_forced")) is bool
+            for item in tables
+        )
+    )
+    if (
+        set(payload) != expected_keys
+        or payload.get("schema_version") != 1
+        or payload.get("evidence_type") != "costflow.business_restore_expected.v1"
+        or not table_contract_valid
+        or not isinstance(payload.get("roles"), list)
+        or not isinstance(payload.get("role_memberships"), list)
+        or not isinstance(payload.get("policies"), dict)
+        or not isinstance(payload.get("permission_probes"), list)
+        or not isinstance(payload.get("accounts"), dict)
+    ):
+        failures.append("expected manifest is not a valid exact 43-table contract")
+    return failures
+
+
+def _validate_business_restore(
+    payload: dict[str, Any],
+    *,
+    expected_manifest_sha256: str,
+) -> list[str]:
+    failures: list[str] = []
+    if (
+        payload.get("schema_version") != 2
+        or payload.get("evidence_type") != BUSINESS_RESTORE_VERIFY_SCHEMA
+        or payload.get("status") != "passed"
+        or payload.get("failure_codes") != []
+    ):
+        failures.append("business verifier status is not a clean v2 pass")
+    target = _object(payload.get("target"))
+    if (
+        target.get("transport") != "loopback"
+        or target.get("loopback_target_verified") is not True
+    ):
+        failures.append("business verifier loopback target is not proven")
+    expected_manifest = _object(payload.get("expected_manifest"))
+    if (
+        expected_manifest.get("evidence_type")
+        != "costflow.business_restore_expected.v1"
+        or not _HEX64.fullmatch(str(expected_manifest.get("sha256") or ""))
+        or expected_manifest.get("sha256") != expected_manifest_sha256
+    ):
+        failures.append("business verifier expected manifest is not SHA-bound")
+
+    tables = _object(payload.get("business_tables"))
+    if (
+        tables.get("expected_count") != 43
+        or tables.get("actual_count") != 43
+        or tables.get("identity_match") is not True
+        or tables.get("counts_match") is not True
+        or tables.get("content_hashes_match") is not True
+        or not _matching_sha256_pair(
+            tables, "expected_identity_sha256", "actual_identity_sha256"
+        )
+        or not _matching_sha256_pair(
+            tables, "expected_aggregate_sha256", "actual_aggregate_sha256"
+        )
+    ):
+        failures.append("business table hash parity is not proven for exactly 43 tables")
+
+    roles = _object(payload.get("roles"))
+    if (
+        roles.get("verified") is not True
+        or roles.get("costflow_business_nologin") is not True
+        or not _matching_sha256_pair(
+            roles, "expected_contract_sha256", "actual_contract_sha256"
+        )
+    ):
+        failures.append("CostFlow role/NOLOGIN contract is not proven")
+
+    rls = _object(payload.get("rls"))
+    if (
+        rls.get("verified") is not True
+        or rls.get("expected_policy_count") != rls.get("actual_policy_count")
+        or not _matching_sha256_pair(
+            rls,
+            "expected_table_contract_sha256",
+            "actual_table_contract_sha256",
+        )
+        or not _matching_sha256_pair(
+            rls,
+            "expected_policy_contract_sha256",
+            "actual_policy_contract_sha256",
+        )
+    ):
+        failures.append("CostFlow RLS/policy contract is not proven")
+
+    accounts = _object(payload.get("accounts"))
+    if (
+        accounts.get("uuid_verified") is not True
+        or accounts.get("mfa_verified") is not True
+        or accounts.get("account_uuid_mfa_verified") is not True
+        or accounts.get("expected_uuid_count") != accounts.get("actual_uuid_count")
+        or accounts.get("expected_mfa_count") != accounts.get("actual_mfa_count")
+        or not _matching_sha256_pair(
+            accounts, "expected_uuid_sha256", "actual_uuid_sha256"
+        )
+        or not _matching_sha256_pair(
+            accounts, "expected_mfa_sha256", "actual_mfa_sha256"
+        )
+    ):
+        failures.append("CostFlow account UUID/MFA parity is not proven")
+
+    permissions = _object(payload.get("permissions"))
+    if (
+        type(permissions.get("probe_count")) is not int
+        or permissions.get("probe_count", 0) <= 0
+        or permissions.get("verified") is not True
+        or not _matching_sha256_pair(
+            permissions, "expected_contract_sha256", "actual_contract_sha256"
+        )
+    ):
+        failures.append("CostFlow permission contract is not proven")
+
+    summary = _object(payload.get("summary"))
+    required_summary = (
+        "all_table_data_match",
+        "costflow_roles_verified",
+        "costflow_business_nologin",
+        "row_security_contract_verified",
+        "account_uuid_mfa_verified",
+        "permissions_verified",
+        "loopback_target_verified",
+    )
+    if summary.get("business_table_count") != 43 or any(
+        summary.get(field) is not True for field in required_summary
+    ):
+        failures.append("business verifier terminal summary is incomplete")
+    return failures
+
+
+def _load_application_gate_child(
+    raw: Any,
+    *,
+    artifact_dir: Path,
+    label: str,
+) -> tuple[dict[str, Any], str, list[str]]:
+    payload, digest, actual_bytes, failures = _load_subartifact(
+        raw,
+        artifact_dir=artifact_dir,
+        label=label,
+    )
+    ref = _object(raw)
+    if (
+        type(ref.get("bytes")) is not int
+        or ref.get("bytes", 0) <= 0
+        or ref.get("bytes") != actual_bytes
+    ):
+        failures.append(f"{label} artifact byte count mismatch")
+    return payload, digest, failures
+
+
+def _validate_application_restore_gate(
+    payload: dict[str, Any],
+    *,
+    artifact_dir: Path,
+    expected_binding: dict[str, str],
+) -> tuple[dict[str, Any], dict[str, Any], str, list[str]]:
+    failures = _validate_source_binding(
+        payload.get("binding"),
+        expected=expected_binding,
+        label="application restore gate",
+    )
+    target = _object(payload.get("target"))
+    target_database = str(target.get("database") or "")
+    checks = _object(payload.get("checks"))
+    if (
+        payload.get("schema_version") != 1
+        or payload.get("evidence_type") != APPLICATION_RESTORE_GATE_SCHEMA
+        or payload.get("status") != "passed"
+        or payload.get("ready") is not True
+        or target.get("transport") != "loopback"
+        or not target_database
+        or target.get("same_instance") is not True
+        or any(
+            checks.get(key) is not True
+            for key in (
+                "business_verify_passed",
+                "migration_rollback_succeeded",
+                "migration_reapply_succeeded",
+                "migration_contract_pairs_equal",
+                "same_instance",
+            )
+        )
+    ):
+        failures.append("application restore gate is not a clean same-instance pass")
+
+    artifacts = _object(payload.get("artifacts"))
+    business_payload, _business_sha256, business_failures = (
+        _load_application_gate_child(
+            artifacts.get("business_verify"),
+            artifact_dir=artifact_dir,
+            label="application restore business verifier",
+        )
+    )
+    migration_payload, _migration_sha256, migration_failures = (
+        _load_application_gate_child(
+            artifacts.get("migration_rollback_reapply"),
+            artifact_dir=artifact_dir,
+            label="application restore migration rollback/reapply",
+        )
+    )
+    failures.extend(business_failures)
+    failures.extend(migration_failures)
+    return business_payload, migration_payload, target_database, failures
+
+
+def _validate_migration_rollback_reapply(
+    payload: dict[str, Any],
+    *,
+    expected_binding: dict[str, str],
+    expected_database: str,
+) -> list[str]:
+    failures = _validate_source_binding(
+        payload.get("binding"),
+        expected=expected_binding,
+        label="migration rollback/reapply",
+    )
+    catalog = _object(payload.get("migration_catalog"))
+    versions = _object(catalog.get("versions"))
+    contract_sha256 = _object(payload.get("contract_sha256"))
+    target = _object(payload.get("target"))
+    contract_hashes_valid = all(
+        _HEX64.fullmatch(str(contract_sha256.get(key) or ""))
+        for key in ("pre_apply", "pre_rollback", "post_rollback", "post_reapply")
+    )
+    if (
+        payload.get("schema_version") != 1
+        or payload.get("evidence_type") != MIGRATION_ROLLBACK_REAPPLY_SCHEMA
+        or payload.get("status") != "passed"
+        or payload.get("rollback_succeeded") is not True
+        or payload.get("reapply_succeeded") is not True
+        or payload.get("ledger_verified") is not True
+        or target.get("transport") != "loopback"
+        or target.get("database") != expected_database
+        or target.get("database_exact_match") is not True
+        or versions != {"first": "013", "last": "031"}
+        or catalog.get("count") != 19
+        or not _HEX64.fullmatch(str(catalog.get("sha256") or ""))
+        or not contract_hashes_valid
+        or contract_sha256.get("pre_apply") != contract_sha256.get("post_rollback")
+        or contract_sha256.get("pre_rollback")
+        != contract_sha256.get("post_reapply")
+    ):
+        failures.append("migration rollback/reapply proof is incomplete")
+    return failures
+
+
+def _validate_production_rollback(
+    payload: dict[str, Any],
+    *,
+    expected_binding: dict[str, str],
+    expected_production_identity_sha256: str,
+) -> list[str]:
+    failures = _validate_source_binding(
+        payload.get("binding"),
+        expected=expected_binding,
+        label="production rollback",
+    )
+    components = payload.get("components")
+    components = components if isinstance(components, list) else []
+    names = [str(item.get("name") or "") for item in components if isinstance(item, dict)]
+    expected_names = [
+        "database",
+        "service_code",
+        "environment",
+        "compose",
+        "kong",
+        "prior_feed",
+        "public_8443_reopen",
+    ]
+    components_valid = (
+        names == expected_names
+        and all(
+            isinstance(item, dict)
+            and set(item) == {"name", "bytes", "sha256"}
+            and type(item.get("bytes")) is int
+            and item.get("bytes", 0) > 0
+            and bool(_HEX64.fullmatch(str(item.get("sha256") or "")))
+            for item in components
+        )
+    )
+    verification = _object(payload.get("verification"))
+    generated_at = str(payload.get("generated_at") or "")
+    try:
+        generated = datetime.fromisoformat(generated_at)
+    except ValueError:
+        generated = None
+    generated_at_valid = (
+        generated is not None
+        and generated.tzinfo is not None
+        and generated.utcoffset() == timedelta(0)
+    )
+    production_identity_sha256 = str(
+        payload.get("production_identity_sha256") or ""
+    )
+    if production_identity_sha256 != expected_production_identity_sha256:
+        failures.append(
+            "production rollback production identity does not match expected capture"
+        )
+    if (
+        set(payload)
+        != {
+            "schema",
+            "status",
+            "release_version",
+            "generated_at",
+            "binding",
+            "production_identity_sha256",
+            "production_identity_verified",
+            "rollback_ready",
+            "components",
+            "verification",
+        }
+        or payload.get("schema") != PRODUCTION_ROLLBACK_BINDING_SCHEMA
+        or payload.get("status") != "ready"
+        or payload.get("release_version") != "2.2.2"
+        or not generated_at_valid
+        or not _HEX64.fullmatch(production_identity_sha256)
+        or production_identity_sha256 != expected_production_identity_sha256
+        or payload.get("rollback_ready") is not True
+        or payload.get("production_identity_verified") is not True
+        or not components_valid
+        or verification
+        != {
+            "commands_present": True,
+            "readbacks_verified": True,
+            "public_8443_reopen_verified": True,
+            "production_untouched": True,
+        }
+    ):
+        failures.append("production rollback is not ready and SHA-bound")
+    return failures
+
+
+def _validate_restore_machine_evidence(
+    payload: dict[str, Any],
+    *,
+    artifact_dir: Path,
+    expected_binding: dict[str, str],
+) -> list[str]:
+    contract = _object(payload.get("restore_contract"))
+    if contract.get("schema") != APPLICATION_RESTORE_GATE_SCHEMA:
+        return ["application restore contract is missing or has the wrong schema"]
+    loaded: dict[str, tuple[dict[str, Any], str, int]] = {}
+    failures: list[str] = []
+    for key, label in (
+        ("expected_manifest", "expected manifest"),
+        ("expected_capture", "expected capture"),
+        ("local_restore", "local restore"),
+        ("application_restore_gate", "application restore gate"),
+        ("production_rollback", "production rollback"),
+    ):
+        subpayload, digest, actual_bytes, subfailures = _load_subartifact(
+            contract.get(key), artifact_dir=artifact_dir, label=label
+        )
+        loaded[key] = (subpayload, digest, actual_bytes)
+        failures.extend(subfailures)
+    gate_ref = _object(contract.get("application_restore_gate"))
+    gate_path_text = str(gate_ref.get("path") or "")
+    gate_artifact_dir = (
+        _resolve_evidence_ref(gate_path_text, artifact_dir=artifact_dir).parent
+        if gate_path_text
+        else artifact_dir
+    )
+    business_payload, migration_payload, target_database, gate_failures = (
+        _validate_application_restore_gate(
+            loaded["application_restore_gate"][0],
+            artifact_dir=gate_artifact_dir,
+            expected_binding=expected_binding,
+        )
+    )
+    failures.extend(gate_failures)
+    local_payload = loaded["local_restore"][0]
+    local_dump = _object(local_payload.get("dump"))
+    expected_manifest_sha256 = loaded["expected_manifest"][1]
+    failures.extend(_validate_expected_manifest(loaded["expected_manifest"][0]))
+    failures.extend(
+        _validate_expected_capture(
+            loaded["expected_capture"][0],
+            expected_binding=expected_binding,
+            expected_dump_sha256=str(local_dump.get("actual_sha256") or ""),
+            expected_manifest_sha256=expected_manifest_sha256,
+        )
+    )
+    failures.extend(
+        _validate_business_restore(
+            business_payload,
+            expected_manifest_sha256=expected_manifest_sha256,
+        )
+    )
+    failures.extend(
+        _validate_local_restore(
+            local_payload,
+            application_gate_sha256=loaded["application_restore_gate"][1],
+            application_gate_bytes=loaded["application_restore_gate"][2],
+            expected_binding=expected_binding,
+        )
+    )
+    failures.extend(
+        _validate_migration_rollback_reapply(
+            migration_payload,
+            expected_binding=expected_binding,
+            expected_database=target_database,
+        )
+    )
+    failures.extend(
+        _validate_production_rollback(
+            loaded["production_rollback"][0],
+            expected_binding=expected_binding,
+            expected_production_identity_sha256=str(
+                _object(loaded["expected_capture"][0].get("binding")).get(
+                    "production_database_identity_sha256"
+                )
+                or ""
+            ),
+        )
+    )
+    summary = _object(payload.get("summary"))
+    required_summary = (
+        "application_restore_verified",
+        "production_untouched",
+        "restore_zero_errors",
+        "costflow_roles_verified",
+        "row_security_contract_verified",
+        "account_uuid_mfa_verified",
+        "permissions_verified",
+        "migration_rollback_reapply",
+        "production_rollback_bound",
+        "cleanup_verified",
+    )
+    if summary.get("business_table_count") != 43 or any(
+        summary.get(field) is not True for field in required_summary
+    ):
+        failures.append("application restore terminal summary is incomplete")
+    return failures
+
+
 def _artifact_status(
     artifacts: Any,
     *,
@@ -310,6 +1062,14 @@ def _artifact_status(
                             f"{machine_evidence_type} machine evidence {field} "
                             "does not match staging binding"
                         )
+                if machine_evidence_type == "restore_parity":
+                    failures.extend(
+                        _validate_restore_machine_evidence(
+                            payload,
+                            artifact_dir=resolved.parent,
+                            expected_binding=expected_binding or {},
+                        )
+                    )
             status[-1]["machine_evidence"] = machine_status
     return status, failures
 
@@ -353,6 +1113,9 @@ def _validate_restore_parity(section: dict[str, Any]) -> list[str]:
     failures = _require_true(
         section,
         (
+            "application_restore_verified",
+            "production_untouched",
+            "production_rollback_bound",
             "restore_zero_errors",
             "table_parity",
             "ledger_complete",

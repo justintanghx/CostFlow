@@ -3,12 +3,17 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `F8BB3A3796BADFC00E5DFB6C22F05757DC5CCA005FCCDD01993B2F4783CB7888`
+- Plan SHA-256: `744966D09437F69D7EFD7AA702B352743F71DD7B9EDD3C0C12BB99114916B2DA`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
-- Scope revision approval: explicit pre-release Supabase reconstruction hard gate
-  approval on 2026-07-14.
+- Recovery revision approval: application-level restore remains a release hard
+  gate; full Supabase platform bare-metal reconstruction is deferred to an
+  independent post-release platform DR activity.
 - Public-ingress revision approval: explicit pre-release public 8443 closure
   approval on 2026-07-14.
+- Public-ingress policy revision: the user explicitly confirmed no real users
+  since 2.2.0, no legacy compatibility need and no known external dependency;
+  therefore no 24-hour log-audit gate applies. Real public-runner and Tencent
+  provider/tool/readback/reopen evidence remains mandatory.
 - Exact development base: `f353dc1c0ccbcafdee6474a3076eca16656ee497`
 - Base tree: `9da186cc3aee70bcd99009c443979b4a3949f202`
 - Status: `ACTIVE_IMPLEMENTATION`
@@ -38,22 +43,22 @@ change only when it preserves every binding outcome and does not widen scope.
 8. Host + Windows Sandbox are the two isolated Windows acceptance contexts and
    must not be described as two physical machines.
 9. Three hours is a controlled-candidate milestone, not terminal-release proof.
-10. Full Supabase platform role/ACL/extension/data reconstruction is a
-    pre-release hard gate. It runs only in a disposable local Docker/WSL
-    environment bound to the exact Supabase image and matching initialization
-    chain, never against production and never by deleting or rebuilding real
-    user accounts. It must wait for the final database instance to be stably
-    healthy and prove roles/ACL, auth/storage/graphql/cron/net, RLS,
-    `costflow_business NOLOGIN`, 43 business tables, account UUID/MFA,
-    permissions, counts and hashes before cleanup. Any unproved provenance,
-    restore, permission or parity boundary stops release.
-11. 2.2.2 has no public 8443 transition period. After every
-    `api.costflowx.com` entry passes smoke and a bounded recent access-log audit
-    proves no external 8443 dependency, release must close only the public 8443
-    ingress while leaving internal container communication unchanged. A
-    verifiable reopen procedure must exist, and the gate must prove the old
-    public entry unreachable and the new domain entries healthy. Missing
-    dependency, rollback or reachability evidence stops release.
+10. The pre-release application recovery gate proves the restored CostFlow
+    business database, 43 tables, CostFlow roles/RLS, UUID/MFA associations,
+    permissions, ledger, counts/hashes and production rollback without touching
+    production identities. Full Supabase platform role/ACL/extension and
+    auth/storage/graphql/cron/net bare-metal reconstruction is deferred to a
+    separate post-release platform DR activity and does not block 2.2.2.
+11. 2.2.2 has no public 8443 transition period and no 24-hour access-log audit
+    gate. After every `api.costflowx.com` entry passes smoke, release validates
+    exact close/reopen/readback operations with the real Tencent Lighthouse
+    tool/version, secret-free principal fingerprint, original-rule hash and
+    elapsed time, then closes only public 8443 while leaving internal container
+    communication unchanged. A hash-bound public-Internet runner with a globally
+    routable egress IP must prove the old entry unreachable and all new-domain
+    entries healthy. Any post-close failure triggers the verified provider reopen
+    command and readback; missing tool, runner, rollback or reachability evidence
+    stops release.
 
 ## Release binding rule
 
@@ -66,16 +71,25 @@ Terminal release identity is instead recorded in immutable release-time
 records.  The immutable promotion manifest is a two-file protocol: the terminal manifest
 never rewrites the prepared manifest and records the prepared file's SHA-256.
 
-The sequence is:
+The automated compliance checks and release sequence are:
 
-1. a prepared manifest binds the final commit/tree/source archive, full gate,
-   staging, signed GUI build, deployed source and production smoke, and defines
-   the feed-last upload order;
-2. versioned assets are uploaded and verified, with `releases.win.json` last;
-3. update verification and post-promote smoke complete, `main` is fast-forwarded,
+1. after the application-restore and focused/static evidence pass, exactly one
+   pre-freeze compliance check verifies the completion definition and future
+   hard-gate schedule; intermediate work runs affected tests only and performs
+   no package build;
+2. the final commit/tree/source archive is frozen, then exactly one staging
+   acceptance, one no-maxfail full gate, one clean signed build and one
+   independent GUI acceptance run against that same final identity;
+3. after deployed-source/production smoke and the public-ingress cutover gate,
+   a prepared manifest binds the final identity and defines feed-last upload;
+4. versioned assets are uploaded and verified, with `releases.win.json` last;
+5. update verification and post-promote smoke complete, `main` is fast-forwarded,
    and the annotated `v2.2.2` tag is created; and
-4. a new terminal manifest binds the unchanged prepared-manifest SHA-256,
-   post-promote evidence, `main` and annotated tag to the same final identity.
+6. without rerunning plan compliance, a new terminal manifest binds the
+   unchanged prepared-manifest SHA-256, post-promote evidence, `main` and
+   annotated tag to the same final identity. It never rewrites prepared and only
+   `terminal.ready=true` completes release. The sole automated plan-compliance
+   check is the pre-freeze check in step 1.
 
 Every prepared and post-promote evidence input uses the machine-readable
 `costflow.release_evidence.v1` schema with `terminal_status=passed`, `ready=true`

@@ -7,6 +7,7 @@ import json
 import unittest
 
 from costflow.services.cloud_ai import (
+    DEFAULT_GATEWAY_URL,
     GatewayAuthError,
     GatewayClient,
     GatewayQuotaError,
@@ -197,8 +198,19 @@ class GatewayTlsHealthUrlTest(unittest.TestCase):
         tr = FakeTransport(200, '{"ok":true}')
         c = GatewayClient("https://x:8443", token_provider=lambda: None, transport=tr)
         self.assertTrue(c.health())  # 未登录也能探活
-        _m, _u, headers, _b = tr.calls[-1]
+        _m, url, headers, _b = tr.calls[-1]
+        self.assertEqual(url, "https://x:8443/ai/health")
         self.assertNotIn("Authorization", headers)  # health 不带 token 头
+
+    def test_default_public_health_uses_single_ai_prefix(self):
+        tr = FakeTransport(200, '{"ok":true}')
+        c = GatewayClient(DEFAULT_GATEWAY_URL, token_provider=lambda: None, transport=tr)
+
+        self.assertTrue(c.health())
+        method, url, _headers, body = tr.calls[-1]
+        self.assertEqual(method, "GET")
+        self.assertEqual(url, "https://api.costflowx.com/ai/health")
+        self.assertIsNone(body)
 
     def test_health_false_when_unreachable(self):
         def boom(method, url, headers, body):

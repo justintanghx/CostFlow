@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import sys
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -11,9 +14,150 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import phase9_restore_business_verify as mod  # noqa: E402
 
 
+def _sha256_lines(lines: list[str]) -> str:
+    canonical = []
+    for line in lines:
+        canonical.append(
+            json.dumps(json.loads(line), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        )
+    return hashlib.sha256("\n".join(sorted(canonical)).encode("utf-8")).hexdigest()
+
+
+def _sha256_contract(value: Any) -> str:
+    payload = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _policy_contract() -> list[dict[str, Any]]:
+    return [
+        {
+            "schema": "public",
+            "table": "business_00",
+            "name": "business_00_scope",
+            "permissive": "PERMISSIVE",
+            "roles": ["costflow_business"],
+            "command": "ALL",
+            "using": "(project_id IS NOT NULL)",
+            "check": "(project_id IS NOT NULL)",
+        }
+    ]
+
+
+def _manifest_payload() -> dict[str, Any]:
+    tables = []
+    for index in range(43):
+        row = json.dumps({"id": index}, separators=(",", ":"))
+        tables.append(
+            {
+                "name": f"business_{index:02d}",
+                "row_count": 1,
+                "content_sha256": _sha256_lines([row]),
+                "rls_enabled": True,
+                "rls_forced": False,
+            }
+        )
+    policies = _policy_contract()
+    return {
+        "schema_version": 1,
+        "evidence_type": "costflow.business_restore_expected.v1",
+        "business_tables": tables,
+        "roles": [
+            {
+                "name": "costflow_business",
+                "can_login": False,
+                "is_superuser": False,
+                "inherits": True,
+                "can_create_role": False,
+                "can_create_database": False,
+                "can_replicate": False,
+                "bypasses_rls": False,
+            }
+        ],
+        "role_memberships": [],
+        "policies": {
+            "count": len(policies),
+            "contract_sha256": _sha256_contract(policies),
+        },
+        "permission_probes": [
+            {
+                "role": "costflow_business",
+                "object_type": "table",
+                "schema": "public",
+                "object": "business_00",
+                "privilege": "SELECT",
+                "allowed": True,
+            }
+        ],
+        "accounts": {
+            "uuid_count": 1,
+            "uuid_sha256": _sha256_lines(['"11111111-1111-1111-1111-111111111111"']),
+            "mfa_count": 1,
+            "mfa_sha256": _sha256_lines(
+                [
+                    json.dumps(
+                        [
+                            "11111111-1111-1111-1111-111111111111",
+                            "22222222-2222-2222-2222-222222222222",
+                            "totp",
+                            "verified",
+                        ],
+                        separators=(",", ":"),
+                    )
+                ]
+            ),
+        },
+    }
+
+
+def _write_manifest(tmp_path: Path, payload: dict[str, Any] | None = None) -> Path:
+    path = tmp_path / "expected-business-restore.json"
+    path.write_text(
+        json.dumps(payload or _manifest_payload(), ensure_ascii=False, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
+
+
+class _Result:
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self._rows = rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
 class _Connection:
-    def __init__(self, table_count: int) -> None:
-        self.table_count = table_count
+    def __init__(
+        self,
+        *,
+        changed_table: str | None = None,
+        role_can_login: bool = False,
+        permission_allowed: bool = True,
+        account_uuid: str = "11111111-1111-1111-1111-111111111111",
+        inventory_identity_mismatch: bool = False,
+        policy_using: str = "(project_id IS NOT NULL)",
+        mfa_status: str = "verified",
+        unexpected_membership: bool = False,
+    ) -> None:
+        self.changed_table = changed_table
+        self.role_can_login = role_can_login
+        self.permission_allowed = permission_allowed
+        self.account_uuid = account_uuid
+        self.inventory_identity_mismatch = inventory_identity_mismatch
+        self.policy_using = policy_using
+        self.mfa_status = mfa_status
+        self.unexpected_membership = unexpected_membership
 
     def __enter__(self):
         return self
@@ -21,51 +165,311 @@ class _Connection:
     def __exit__(self, *_args):
         return None
 
-    def execute(self, sql: str):
-        assert "n.nspname = 'public'" in sql
-        return self
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None):
+        del params
+        if "costflow:table_inventory" in sql:
+            names = [f"business_{index:02d}" for index in range(43)]
+            if self.inventory_identity_mismatch:
+                names[-1] = "unexpected_business_table"
+            return _Result([(name,) for name in names])
+        if "costflow:table_rows" in sql:
+            match = re.search(r'FROM "public"\."([a-z0-9_]+)" AS t', sql)
+            assert match is not None
+            table = match.group(1)
+            index = int(table.rsplit("_", 1)[1])
+            row_id = 999 if table == self.changed_table else index
+            return _Result([(json.dumps({"id": row_id}, separators=(",", ":")),)])
+        if "costflow:roles" in sql:
+            return _Result(
+                [
+                    (
+                        "costflow_business",
+                        self.role_can_login,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        False,
+                    )
+                ]
+            )
+        if "costflow:role_memberships" in sql:
+            if self.unexpected_membership:
+                return _Result([("costflow_business", "postgres", False)])
+            return _Result([])
+        if "costflow:row_security" in sql:
+            return _Result(
+                [(f"business_{index:02d}", True, False) for index in range(43)]
+            )
+        if "costflow:policies" in sql:
+            return _Result(
+                [
+                    (
+                        "public",
+                        "business_00",
+                        "business_00_scope",
+                        "PERMISSIVE",
+                        ["costflow_business"],
+                        "ALL",
+                        self.policy_using,
+                        "(project_id IS NOT NULL)",
+                    )
+                ]
+            )
+        if "costflow:permission_probe" in sql:
+            return _Result([(self.permission_allowed,)])
+        if "costflow:account_uuids" in sql:
+            return _Result([(self.account_uuid,)])
+        if "costflow:mfa_identities" in sql:
+            return _Result(
+                [
+                    (
+                        "11111111-1111-1111-1111-111111111111",
+                        "22222222-2222-2222-2222-222222222222",
+                        "totp",
+                        self.mfa_status,
+                    )
+                ]
+            )
+        raise AssertionError(f"unexpected query: {sql}")
 
-    def fetchone(self):
-        return (self.table_count,)
+
+def _environ(manifest: Path) -> dict[str, str]:
+    return {
+        "COSTFLOW_RESTORE_DSN": "postgresql://restore:private@127.0.0.1:54321/costflow_restore",
+        "COSTFLOW_RESTORE_EXPECTED_MANIFEST": str(manifest),
+    }
 
 
-def test_exact_public_business_table_count_passes_without_rendering_dsn() -> None:
+def test_exact_application_restore_contract_passes_without_rendering_sensitive_facts(
+    tmp_path: Path,
+) -> None:
+    manifest = _write_manifest(tmp_path)
     output = StringIO()
 
     result = mod.main(
-        environ={"COSTFLOW_RESTORE_DSN": "postgresql://private-dsn"},
-        connector=lambda _dsn: _Connection(43),
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(),
         stdout=output,
     )
 
     assert result == 0
     evidence = json.loads(output.getvalue())
+    assert evidence["evidence_type"] == "costflow.business_restore_verify.v2"
     assert evidence["status"] == "passed"
-    assert evidence["business_table_count"] == 43
-    assert "private-dsn" not in output.getvalue()
+    assert evidence["target"] == {
+        "transport": "loopback",
+        "loopback_target_verified": True,
+    }
+    assert evidence["business_tables"]["actual_count"] == 43
+    assert evidence["business_tables"]["counts_match"] is True
+    assert evidence["business_tables"]["content_hashes_match"] is True
+    assert evidence["roles"]["costflow_business_nologin"] is True
+    assert evidence["rls"]["verified"] is True
+    assert evidence["accounts"]["account_uuid_mfa_verified"] is True
+    assert evidence["permissions"]["verified"] is True
+    assert evidence["summary"] == {
+        "business_table_count": 43,
+        "all_table_data_match": True,
+        "costflow_roles_verified": True,
+        "costflow_business_nologin": True,
+        "row_security_contract_verified": True,
+        "account_uuid_mfa_verified": True,
+        "permissions_verified": True,
+        "loopback_target_verified": True,
+    }
+    rendered = output.getvalue()
+    assert "private" not in rendered
+    assert "11111111-1111-1111-1111-111111111111" not in rendered
+    assert "business_00" not in rendered
 
 
-def test_wrong_business_table_count_fails_closed() -> None:
+def test_changed_business_content_fails_closed(tmp_path: Path) -> None:
+    manifest = _write_manifest(tmp_path)
     output = StringIO()
 
     result = mod.main(
-        environ={"COSTFLOW_RESTORE_DSN": "postgresql://private-dsn"},
-        connector=lambda _dsn: _Connection(42),
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(changed_table="business_17"),
         stdout=output,
     )
 
     assert result == 5
-    assert json.loads(output.getvalue())["status"] == "failed"
+    evidence = json.loads(output.getvalue())
+    assert evidence["status"] == "failed"
+    assert evidence["business_tables"]["content_hashes_match"] is False
+    assert "business_table_content_mismatch" in evidence["failure_codes"]
 
 
-def test_missing_dsn_fails_before_connecting() -> None:
+def test_costflow_business_login_capability_fails_closed(tmp_path: Path) -> None:
+    manifest = _write_manifest(tmp_path)
     output = StringIO()
 
     result = mod.main(
-        environ={},
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(role_can_login=True),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["roles"]["costflow_business_nologin"] is False
+    assert "costflow_business_login_enabled" in evidence["failure_codes"]
+
+
+def test_permission_contract_mismatch_fails_closed(tmp_path: Path) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(permission_allowed=False),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["permissions"]["verified"] is False
+    assert "permission_contract_mismatch" in evidence["failure_codes"]
+
+
+def test_account_uuid_mismatch_fails_closed_without_rendering_uuid(tmp_path: Path) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+    changed_uuid = "33333333-3333-3333-3333-333333333333"
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(account_uuid=changed_uuid),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["accounts"]["uuid_verified"] is False
+    assert "account_uuid_mismatch" in evidence["failure_codes"]
+    assert changed_uuid not in output.getvalue()
+
+
+def test_business_table_inventory_missing_one_and_adding_one_fails_closed(
+    tmp_path: Path,
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(inventory_identity_mismatch=True),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["business_tables"]["actual_count"] == 43
+    assert evidence["business_tables"]["identity_match"] is False
+    assert "business_table_identity_mismatch" in evidence["failure_codes"]
+    assert "unexpected_business_table" not in output.getvalue()
+
+
+def test_rls_policy_definition_mismatch_fails_closed(tmp_path: Path) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(policy_using="(project_id IS NULL)"),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["rls"]["verified"] is False
+    assert "policy_contract_mismatch" in evidence["failure_codes"]
+    assert "project_id" not in output.getvalue()
+
+
+def test_mfa_identity_mismatch_fails_closed_without_rendering_identity(
+    tmp_path: Path,
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(mfa_status="unverified"),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["accounts"]["mfa_verified"] is False
+    assert "mfa_identity_mismatch" in evidence["failure_codes"]
+    assert "unverified" not in output.getvalue()
+
+
+def test_unexpected_costflow_role_membership_fails_closed(tmp_path: Path) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(unexpected_membership=True),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["roles"]["verified"] is False
+    assert "costflow_role_contract_mismatch" in evidence["failure_codes"]
+    assert "postgres" not in output.getvalue()
+
+
+def test_missing_expected_manifest_fails_before_connecting() -> None:
+    output = StringIO()
+
+    result = mod.main(
+        environ={
+            "COSTFLOW_RESTORE_DSN": "postgresql://restore@127.0.0.1:54321/costflow_restore"
+        },
         connector=lambda _dsn: (_ for _ in ()).throw(AssertionError("must not connect")),
         stdout=output,
     )
 
     assert result == 2
-    assert json.loads(output.getvalue())["error_code"] == "restore_dsn_missing"
+    assert json.loads(output.getvalue())["error_code"] == "expected_manifest_missing"
+
+
+def test_non_loopback_dsn_fails_before_connecting(tmp_path: Path) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ={
+            "COSTFLOW_RESTORE_DSN": "postgresql://restore:private@prod.example:5432/costflow",
+            "COSTFLOW_RESTORE_EXPECTED_MANIFEST": str(manifest),
+        },
+        connector=lambda _dsn: (_ for _ in ()).throw(AssertionError("must not connect")),
+        stdout=output,
+    )
+
+    assert result == 2
+    evidence = json.loads(output.getvalue())
+    assert evidence["error_code"] == "restore_target_not_loopback"
+    assert "prod.example" not in output.getvalue()
+
+
+def test_manifest_without_exact_43_tables_fails_before_connecting(tmp_path: Path) -> None:
+    payload = _manifest_payload()
+    payload["business_tables"].pop()
+    manifest = _write_manifest(tmp_path, payload)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: (_ for _ in ()).throw(AssertionError("must not connect")),
+        stdout=output,
+    )
+
+    assert result == 2
+    assert json.loads(output.getvalue())["error_code"] == "expected_manifest_invalid"

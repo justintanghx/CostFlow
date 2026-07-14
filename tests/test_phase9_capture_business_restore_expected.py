@@ -1,0 +1,1127 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import sys
+from io import StringIO
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import phase9_capture_business_restore_expected as mod  # noqa: E402
+
+PRODUCTION_IDENTITY = ("7255500247156700000", "postgres", "15.8")
+DISPOSABLE_IDENTITY = ("7255500247156799999", "costflow_restore", "15.8")
+ACCOUNT_UUID = "11111111-1111-1111-1111-111111111111"
+MFA_UUID = "22222222-2222-2222-2222-222222222222"
+SECRET = "capture-secret-must-not-leak"
+SOURCE_COMMIT = "a" * 40
+SOURCE_TREE = "b" * 40
+SOURCE_ARCHIVE_SHA256 = "c" * 64
+D043_BUSINESS_TABLES = (
+    "ai_cost_analysis",
+    "business_compute_jobs",
+    "business_diagnostics",
+    "business_mutations",
+    "business_report_snapshots",
+    "business_revisions",
+    "cell_state",
+    "cloud_account_requests",
+    "cloud_audit_log",
+    "cloud_budget_import_batches",
+    "cloud_budget_rows",
+    "cloud_contract_ledger",
+    "cloud_contract_ledger_lines",
+    "cloud_contract_row_overrides",
+    "cloud_cost_code_dict",
+    "cloud_cost_code_overrides",
+    "cloud_cost_snapshots",
+    "cloud_custom_cell_values",
+    "cloud_custom_columns",
+    "cloud_filter_synonyms",
+    "cloud_off_process_cost",
+    "cloud_permission_rules",
+    "cloud_project_budget_tabs",
+    "cloud_project_budget_versions",
+    "cloud_project_cost_overrides",
+    "cloud_project_mapping",
+    "cloud_project_master",
+    "cloud_project_profile",
+    "cloud_report_versions",
+    "cloud_rescue_requests",
+    "cloud_sessions",
+    "cloud_source_batches",
+    "cloud_source_rows",
+    "cloud_user_column_preferences",
+    "cloud_user_project_permissions",
+    "cloud_vendor_mapping",
+    "cloud_vendor_master",
+    "cloud_worker_master",
+    "data_source_meta",
+    "external_cost_snapshots",
+    "source_import_batches",
+    "source_transactions",
+    "split_rows",
+)
+
+
+def _canonical_sha(value: Any) -> str:
+    payload = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _identity_sha(identity: tuple[str, str, str]) -> str:
+    return _canonical_sha(
+        {
+            "system_identifier": identity[0],
+            "database": identity[1],
+            "server_version": identity[2],
+        }
+    )
+
+
+def _capture_spec(
+    required_dump_sha256: str,
+    *,
+    table_count: int = 43,
+    business_tables: tuple[str, ...] = D043_BUSINESS_TABLES,
+) -> mod.CaptureSpec:
+    return mod.CaptureSpec(
+        expected_business_table_count=table_count,
+        business_tables=business_tables,
+        role="costflow_business",
+        required_dump_sha256=required_dump_sha256,
+        table_privileges=tuple(
+            sorted(
+                {
+                    "DELETE",
+                    "INSERT",
+                    "REFERENCES",
+                    "SELECT",
+                    "TRIGGER",
+                    "TRUNCATE",
+                    "UPDATE",
+                }
+            )
+        ),
+        schema_privileges=("CREATE", "USAGE"),
+    )
+
+
+def _dump(tmp_path: Path) -> tuple[Path, str]:
+    path = tmp_path / "production.dump"
+    path.write_bytes(b"PGDMP\x01capture-source")
+    return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _environ(
+    tmp_path: Path,
+    dump_path: Path,
+    dump_sha256: str,
+    *,
+    identity_sha256: str | None = None,
+) -> dict[str, str]:
+    return {
+        "COSTFLOW_AUTHORITY_DSN": (
+            f"postgresql://capture:{SECRET}@127.0.0.1:65432/postgres"
+        ),
+        "COSTFLOW_AUTHORITY_DUMP": str(dump_path),
+        "COSTFLOW_AUTHORITY_DUMP_SHA256": dump_sha256,
+        "COSTFLOW_EXPECTED_PRODUCTION_DB_IDENTITY_SHA256": (
+            identity_sha256 or _identity_sha(PRODUCTION_IDENTITY)
+        ),
+        "COSTFLOW_SOURCE_COMMIT": SOURCE_COMMIT,
+        "COSTFLOW_SOURCE_TREE": SOURCE_TREE,
+        "COSTFLOW_SOURCE_ARCHIVE_SHA256": SOURCE_ARCHIVE_SHA256,
+        "COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT": str(tmp_path / "expected.json"),
+        "COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT": str(
+            tmp_path / "capture-evidence.json"
+        ),
+    }
+
+
+def _ssh_environ(
+    tmp_path: Path,
+    dump_path: Path,
+    dump_sha256: str,
+) -> dict[str, str]:
+    key_path = tmp_path / "capture_ed25519"
+    key_path.write_text("test-key-placeholder", encoding="utf-8")
+    environment = _environ(tmp_path, dump_path, dump_sha256)
+    environment.pop("COSTFLOW_AUTHORITY_DSN")
+    environment.update(
+        {
+            "COSTFLOW_AUTHORITY_CAPTURE_MODE": "ssh_admin",
+            "PHASE9_SSH_HOST": "capture.example.test",
+            "PHASE9_SSH_PORT": "2222",
+            "PHASE9_SSH_USER": "capture_admin",
+            "PHASE9_SSH_KEY_PATH": str(key_path),
+            "POSTGRES_PASSWORD": SECRET,
+        }
+    )
+    return environment
+
+
+class _Result:
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self._rows = rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class _Connection:
+    def __init__(
+        self,
+        *,
+        spec: mod.CaptureSpec,
+        identity: tuple[str, str, str] = PRODUCTION_IDENTITY,
+        transaction_read_only: str = "on",
+        transaction_isolation: str = "repeatable read",
+        begin_error: Exception | None = None,
+        query_error: Exception | None = None,
+        inventory_table_count: int | None = None,
+        extra_public_tables: tuple[str, ...] = (),
+        role_can_login: bool = False,
+    ) -> None:
+        self.spec = spec
+        actual_table_count = (
+            spec.expected_business_table_count
+            if inventory_table_count is None
+            else inventory_table_count
+        )
+        self.business_tables = spec.business_tables[:actual_table_count]
+        self.public_tables = tuple(
+            sorted({*self.business_tables, *extra_public_tables})
+        )
+        self.identity = identity
+        self.transaction_read_only = transaction_read_only
+        self.transaction_isolation = transaction_isolation
+        self.begin_error = begin_error
+        self.query_error = query_error
+        self.role_can_login = role_can_login
+        self.calls: list[tuple[str, Any]] = []
+        self.rollback_count = 0
+        self.commit_count = 0
+        self.close_count = 0
+
+    def execute(self, sql: str, params: Any = None):
+        self.calls.append((sql, params))
+        if "costflow:capture_begin" in sql:
+            if self.begin_error is not None:
+                raise self.begin_error
+            return _Result([])
+        if "costflow:capture_transaction" in sql:
+            return _Result(
+                [(self.transaction_read_only, self.transaction_isolation)]
+            )
+        if self.query_error is not None:
+            raise self.query_error
+        if "costflow:capture_database_identity" in sql:
+            return _Result([self.identity])
+        if "costflow:capture_table_inventory" in sql:
+            assert params is not None
+            requested_tables = tuple(params[0])
+            return _Result(
+                [
+                    (name,)
+                    for name in self.public_tables
+                    if name in requested_tables
+                ]
+            )
+        if "costflow:capture_table_rows" in sql:
+            name = next(
+                table for table in self.business_tables if f'"{table}"' in sql
+            )
+            return _Result(
+                [(json.dumps({"id": name}, separators=(",", ":")),)]
+            )
+        if "costflow:capture_role_memberships" in sql:
+            return _Result([])
+        if "costflow:capture_roles" in sql:
+            return _Result(
+                [
+                    (
+                        "costflow_business",
+                        self.role_can_login,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        False,
+                    )
+                ]
+            )
+        if "costflow:capture_row_security" in sql:
+            return _Result(
+                [(name, True, False) for name in self.business_tables]
+            )
+        if "costflow:capture_policies" in sql:
+            return _Result(
+                [
+                    (
+                        "public",
+                        self.business_tables[0],
+                        "costflow_business_select",
+                        "PERMISSIVE",
+                        ["costflow_business"],
+                        "SELECT",
+                        "(organization_id IS NOT NULL)",
+                        None,
+                    )
+                ]
+            )
+        if "costflow:capture_permission_probe" in sql:
+            return _Result([(True,)])
+        if "costflow:capture_account_uuids" in sql:
+            return _Result([(ACCOUNT_UUID,)])
+        if "costflow:capture_mfa_identities" in sql:
+            return _Result(
+                [(ACCOUNT_UUID, MFA_UUID, "totp", "verified")]
+            )
+        raise AssertionError(f"unexpected query: {sql}")
+
+    def rollback(self) -> None:
+        self.rollback_count += 1
+
+    def commit(self) -> None:
+        self.commit_count += 1
+
+    def close(self) -> None:
+        self.close_count += 1
+
+
+class _RecordingInput(StringIO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.flush_count = 0
+        self.close_count = 0
+
+    def flush(self) -> None:
+        self.flush_count += 1
+
+    def close(self) -> None:
+        self.close_count += 1
+
+
+class _ScriptedProcess:
+    def __init__(self, stdout_text: str, stderr_text: str = "") -> None:
+        self.stdin = _RecordingInput()
+        self.stdout = StringIO(stdout_text)
+        self.stderr = StringIO(stderr_text)
+        self.returncode: int | None = None
+        self.terminated = False
+
+    def poll(self) -> int | None:
+        if self.stdout.tell() == len(self.stdout.getvalue()) and self.returncode is not None:
+            return self.returncode
+        return None
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        self.returncode = 0 if self.returncode is None else self.returncode
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+        self.returncode = 1
+
+
+def test_capture_allows_loopback_tunnel_but_binds_independent_production_identity(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(spec=spec)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda dsn: connection if SECRET in dsn else None,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 0
+    manifest_path = tmp_path / "expected.json"
+    evidence_path = tmp_path / "capture-evidence.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    assert set(manifest) == {
+        "schema_version",
+        "evidence_type",
+        "business_tables",
+        "roles",
+        "role_memberships",
+        "policies",
+        "permission_probes",
+        "accounts",
+    }
+    assert manifest["evidence_type"] == "costflow.business_restore_expected.v1"
+    assert len(manifest["business_tables"]) == 43
+    assert manifest["roles"] == [
+        {
+            "name": "costflow_business",
+            "can_login": False,
+            "is_superuser": False,
+            "inherits": True,
+            "can_create_role": False,
+            "can_create_database": False,
+            "can_replicate": False,
+            "bypasses_rls": False,
+        }
+    ]
+    assert evidence["evidence_type"] == (
+        "costflow.business_restore_expected_capture.v1"
+    )
+    assert evidence["status"] == "passed"
+    assert evidence["dump"] == {"sha256": dump_sha256, "verified": True}
+    assert evidence["production_database_identity"] == {
+        "expected_sha256": _identity_sha(PRODUCTION_IDENTITY),
+        "actual_sha256": _identity_sha(PRODUCTION_IDENTITY),
+        "verified": True,
+    }
+    assert evidence["source"] == {
+        "commit": SOURCE_COMMIT,
+        "tree": SOURCE_TREE,
+        "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
+    }
+    assert evidence["transaction"] == {
+        "isolation": "repeatable read",
+        "read_only": True,
+        "rolled_back": True,
+    }
+    assert evidence["capture_spec"]["business_table_count"] == 43
+    assert evidence["capture_spec"]["permission_probe_count"] == 303
+    assert evidence["capture_spec"]["sha256"] == _canonical_sha(
+        {
+            "expected_business_table_count": 43,
+            "business_tables": list(D043_BUSINESS_TABLES),
+            "role": "costflow_business",
+            "required_dump_sha256": dump_sha256,
+            "table_privileges": [
+                "DELETE",
+                "INSERT",
+                "REFERENCES",
+                "SELECT",
+                "TRIGGER",
+                "TRUNCATE",
+                "UPDATE",
+            ],
+            "schema_privileges": ["CREATE", "USAGE"],
+        }
+    )
+    assert evidence["expected_manifest"] == {
+        "evidence_type": "costflow.business_restore_expected.v1",
+        "sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+    }
+    binding_contract = {
+        "dump_sha256": dump_sha256,
+        "production_database_identity_sha256": _identity_sha(PRODUCTION_IDENTITY),
+        "capture_spec_sha256": evidence["capture_spec"]["sha256"],
+        "expected_manifest_sha256": evidence["expected_manifest"]["sha256"],
+        "source": evidence["source"],
+    }
+    assert evidence["binding"] == {
+        **binding_contract,
+        "sha256": _canonical_sha(binding_contract),
+    }
+    assert connection.rollback_count == 1
+    assert connection.commit_count == 0
+    assert connection.close_count == 1
+    assert "repeatable read read only" in connection.calls[0][0].lower()
+    assert "costflow:capture_begin" in connection.calls[0][0]
+    rendered = (
+        manifest_path.read_text(encoding="utf-8")
+        + evidence_path.read_text(encoding="utf-8")
+        + output.getvalue()
+    )
+    for sensitive in (
+        SECRET,
+        "127.0.0.1",
+        ACCOUNT_UUID,
+        MFA_UUID,
+        "organization_id",
+        json.dumps({"id": D043_BUSINESS_TABLES[0]}, separators=(",", ":")),
+        PRODUCTION_IDENTITY[0],
+        PRODUCTION_IDENTITY[1],
+    ):
+        assert sensitive not in rendered
+    assert len(manifest["permission_probes"]) == 303
+    assert {
+        item["privilege"]
+        for item in manifest["permission_probes"]
+        if item["object_type"] == "table"
+    } == {"DELETE", "INSERT", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE", "UPDATE"}
+    assert {
+        item["privilege"]
+        for item in manifest["permission_probes"]
+        if item["object_type"] == "schema"
+    } == {"CREATE", "USAGE"}
+
+
+def test_identity_mismatch_prevents_disposable_self_certification(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(spec=spec, identity=DISPOSABLE_IDENTITY)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 5
+    assert json.loads(output.getvalue()) == {
+        "schema_version": 1,
+        "evidence_type": "costflow.business_restore_expected_capture.v1",
+        "status": "failed",
+        "error_code": "production_database_identity_mismatch",
+    }
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+    assert connection.rollback_count == 1
+    assert connection.close_count == 1
+    assert DISPOSABLE_IDENTITY[0] not in output.getvalue()
+    assert DISPOSABLE_IDENTITY[1] not in output.getvalue()
+
+
+def test_invalid_dump_hash_fails_before_database_connection(tmp_path: Path) -> None:
+    dump_path, _dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec("0" * 64)
+    output = StringIO()
+    calls: list[str] = []
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, "0" * 64),
+        connector=lambda dsn: calls.append(dsn),
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 2
+    assert calls == []
+    assert json.loads(output.getvalue())["error_code"] == "dump_sha256_mismatch"
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+def test_non_43_capture_spec_fails_before_database_connection(tmp_path: Path) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256, table_count=42)
+    output = StringIO()
+    calls: list[str] = []
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda dsn: calls.append(dsn),
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 2
+    assert calls == []
+    assert json.loads(output.getvalue())["error_code"] == "capture_spec_invalid"
+
+
+def test_authority_inventory_must_contain_all_43_frozen_d043_business_tables(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(spec=spec, inventory_table_count=42)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 5
+    assert json.loads(output.getvalue())["error_code"] == (
+        "business_table_inventory_mismatch"
+    )
+    assert connection.rollback_count == 1
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+def test_inventory_query_uses_frozen_d043_names_and_excludes_unrelated_public_table(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(
+        spec=spec,
+        extra_public_tables=("graphql_public", "supabase_extension_state"),
+    )
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=StringIO(),
+    )
+
+    assert result == 0
+    manifest = json.loads((tmp_path / "expected.json").read_text(encoding="utf-8"))
+    assert tuple(item["name"] for item in manifest["business_tables"]) == (
+        D043_BUSINESS_TABLES
+    )
+    inventory_call = next(
+        (sql, params)
+        for sql, params in connection.calls
+        if "costflow:capture_table_inventory" in sql
+    )
+    assert "c.relname = any(%s)" in inventory_call[0]
+    assert inventory_call[1] == (list(D043_BUSINESS_TABLES),)
+    assert "graphql_public" not in inventory_call[1][0]
+    assert "supabase_extension_state" not in inventory_call[1][0]
+
+
+def test_capture_spec_rejects_any_change_to_frozen_d043_business_tables(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(
+        dump_sha256,
+        business_tables=(*D043_BUSINESS_TABLES[:-1], "unapproved_business_table"),
+    )
+    calls: list[str] = []
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda dsn: calls.append(dsn),
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 2
+    assert calls == []
+    assert json.loads(output.getvalue())["error_code"] == "capture_spec_invalid"
+
+
+def test_capture_refuses_login_capability_on_costflow_business_role(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(spec=spec, role_can_login=True)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 5
+    assert json.loads(output.getvalue())["error_code"] == (
+        "costflow_business_login_enabled"
+    )
+    assert connection.rollback_count == 1
+    assert not (tmp_path / "expected.json").exists()
+
+
+def test_transaction_must_be_repeatable_read_and_read_only(tmp_path: Path) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(
+        spec=spec,
+        transaction_read_only="off",
+        transaction_isolation="read committed",
+    )
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 3
+    assert json.loads(output.getvalue())["error_code"] == "capture_transaction_not_read_only"
+    assert connection.rollback_count == 1
+    assert connection.commit_count == 0
+    assert connection.close_count == 1
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+def test_transaction_start_failure_is_sanitized_and_writes_no_artifacts(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(
+        spec=spec,
+        begin_error=RuntimeError(f"cannot begin for {SECRET}"),
+    )
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 3
+    assert json.loads(output.getvalue())["error_code"] == "capture_query_failed"
+    assert SECRET not in output.getvalue()
+    assert connection.rollback_count == 1
+    assert connection.close_count == 1
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+def test_query_failure_never_renders_dsn_identity_uuid_mfa_or_policy(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    sensitive_error = RuntimeError(
+        f"{SECRET} {ACCOUNT_UUID} {MFA_UUID} organization_id {PRODUCTION_IDENTITY[0]}"
+    )
+    connection = _Connection(spec=spec, query_error=sensitive_error)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 3
+    assert json.loads(output.getvalue())["error_code"] == "capture_query_failed"
+    for sensitive in (
+        SECRET,
+        "127.0.0.1",
+        ACCOUNT_UUID,
+        MFA_UUID,
+        "organization_id",
+        PRODUCTION_IDENTITY[0],
+    ):
+        assert sensitive not in output.getvalue()
+    assert connection.rollback_count == 1
+    assert connection.close_count == 1
+
+
+def test_missing_independent_identity_hash_fails_before_connecting(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    environment = _environ(tmp_path, dump_path, dump_sha256)
+    environment.pop("COSTFLOW_EXPECTED_PRODUCTION_DB_IDENTITY_SHA256")
+    output = StringIO()
+    calls: list[str] = []
+
+    result = mod.main(
+        environ=environment,
+        connector=lambda dsn: calls.append(dsn),
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 2
+    assert calls == []
+    assert json.loads(output.getvalue())["error_code"] == (
+        "expected_production_database_identity_sha256_invalid"
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error_code"),
+    [
+        ("COSTFLOW_SOURCE_COMMIT", "a" * 39, "source_commit_invalid"),
+        ("COSTFLOW_SOURCE_TREE", "not-a-tree", "source_tree_invalid"),
+        (
+            "COSTFLOW_SOURCE_ARCHIVE_SHA256",
+            "c" * 63,
+            "source_archive_sha256_invalid",
+        ),
+    ],
+)
+def test_invalid_source_identity_fails_before_connecting(
+    tmp_path: Path,
+    field: str,
+    value: str,
+    error_code: str,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    environment = _environ(tmp_path, dump_path, dump_sha256)
+    environment[field] = value
+    output = StringIO()
+    calls: list[str] = []
+
+    result = mod.main(
+        environ=environment,
+        connector=lambda dsn: calls.append(dsn),
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 2
+    assert calls == []
+    assert json.loads(output.getvalue())["error_code"] == error_code
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+def test_default_capture_spec_is_pinned_to_the_verified_d043_authority_dump() -> None:
+    assert mod.CAPTURE_SPEC.expected_business_table_count == 43
+    assert mod.CAPTURE_SPEC.business_tables == D043_BUSINESS_TABLES
+    assert mod.CAPTURE_SPEC.role == "costflow_business"
+    assert mod.CAPTURE_SPEC.required_dump_sha256 == (
+        "d043f19d748f85e4f266f0d970e1e793e34d617de81aa49a259a385bd834ba61"
+    )
+    assert mod.CAPTURE_SPEC.table_privileges == (
+        "DELETE",
+        "INSERT",
+        "REFERENCES",
+        "SELECT",
+        "TRIGGER",
+        "TRUNCATE",
+        "UPDATE",
+    )
+    assert mod.CAPTURE_SPEC.schema_privileges == ("CREATE", "USAGE")
+
+
+def test_ssh_admin_capture_uses_one_read_only_session_for_tables_roles_and_auth(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    environment = _ssh_environ(tmp_path, dump_path, dump_sha256)
+    connection = _Connection(spec=spec)
+    ssh_configs: list[mod.SshAdminConfig] = []
+    dsn_calls: list[str] = []
+
+    result = mod.main(
+        environ=environment,
+        connector=lambda dsn: dsn_calls.append(dsn),
+        ssh_connector=lambda config: (
+            ssh_configs.append(config),
+            connection,
+        )[1],
+        capture_spec=spec,
+        stdout=StringIO(),
+    )
+
+    assert result == 0
+    assert dsn_calls == []
+    assert len(ssh_configs) == 1
+    assert ssh_configs[0].host == "capture.example.test"
+    assert ssh_configs[0].port == 2222
+    assert ssh_configs[0].user == "capture_admin"
+    assert connection.rollback_count == 1
+    assert connection.commit_count == 0
+    assert connection.close_count == 1
+    markers = [
+        marker
+        for sql, _params in connection.calls
+        for marker in (
+            "costflow:capture_begin",
+            "costflow:capture_table_rows",
+            "costflow:capture_roles",
+            "costflow:capture_account_uuids",
+            "costflow:capture_mfa_identities",
+        )
+        if marker in sql
+    ]
+    assert markers[0] == "costflow:capture_begin"
+    assert markers.count("costflow:capture_table_rows") == 43
+    assert "costflow:capture_roles" in markers
+    assert "costflow:capture_account_uuids" in markers
+    assert "costflow:capture_mfa_identities" in markers
+    evidence = json.loads(
+        (tmp_path / "capture-evidence.json").read_text(encoding="utf-8")
+    )
+    assert evidence["authority_transport"] == {"mode": "ssh_admin"}
+
+
+def test_ssh_admin_command_is_fixed_argv_and_never_reads_postgres_password(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    environment = _ssh_environ(tmp_path, dump_path, dump_sha256)
+    config = mod._load_ssh_admin_config(environment)
+
+    argv = mod._ssh_admin_command(config)
+
+    assert argv == [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ConnectTimeout=15",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=2",
+        "-p",
+        "2222",
+        "-i",
+        str(config.key_path),
+        "capture_admin@capture.example.test",
+        "sudo",
+        "-n",
+        "docker",
+        "exec",
+        "-i",
+        "supabase-db",
+        "psql",
+        "--no-psqlrc",
+        "--no-password",
+        "--quiet",
+        "--tuples-only",
+        "--set=ON_ERROR_STOP=1",
+        "--set=VERBOSITY=sqlstate",
+        "--username=postgres",
+        "--dbname=postgres",
+    ]
+    assert SECRET not in " ".join(argv)
+    assert "POSTGRES_PASSWORD" not in " ".join(argv)
+
+
+def test_ssh_admin_csv_frames_return_rows_in_process_without_raw_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", SECRET)
+    monkeypatch.setenv("COSTFLOW_AUTHORITY_DSN", f"postgresql://user:{SECRET}@db/x")
+    dump_path, dump_sha256 = _dump(tmp_path)
+    config = mod._load_ssh_admin_config(
+        _ssh_environ(tmp_path, dump_path, dump_sha256)
+    )
+    process = _ScriptedProcess(
+        "\n".join(
+            (
+                "__COSTFLOW_CAPTURE_BEGIN_begin__",
+                "__COSTFLOW_CAPTURE_END_begin__",
+                "__COSTFLOW_CAPTURE_BEGIN_accounts__",
+                f'"{ACCOUNT_UUID}"',
+                "__COSTFLOW_CAPTURE_END_accounts__",
+                "__COSTFLOW_CAPTURE_BEGIN_rollback__",
+                "__COSTFLOW_CAPTURE_END_rollback__",
+                "",
+            )
+        )
+    )
+    popen_calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    connection = mod.SshAdminPsqlConnection(
+        config,
+        process_factory=lambda argv, **kwargs: (
+            popen_calls.append((argv, kwargs)),
+            process,
+        )[1],
+        nonce_factory=iter(("begin", "accounts", "rollback")).__next__,
+    )
+    connection.execute(
+        "begin isolation level repeatable read read only "
+        "/* costflow:capture_begin */"
+    )
+    rows = list(
+        connection.execute(
+            "select id::text from auth.users order by id::text "
+            "/* costflow:capture_account_uuids */"
+        )
+    )
+    connection.rollback()
+    connection.close()
+
+    assert rows == [(ACCOUNT_UUID,)]
+    assert len(popen_calls) == 1
+    assert popen_calls[0][0] == mod._ssh_admin_command(config)
+    assert popen_calls[0][1]["shell"] is False
+    child_environment = popen_calls[0][1]["env"]
+    assert "POSTGRES_PASSWORD" not in child_environment
+    assert "COSTFLOW_AUTHORITY_DSN" not in child_environment
+    assert SECRET not in json.dumps(child_environment, sort_keys=True)
+    sent = process.stdin.getvalue()
+    assert "begin isolation level repeatable read read only" in sent.lower()
+    assert "COPY (" in sent
+    assert "auth.users" in sent
+    assert ACCOUNT_UUID not in sent
+
+
+def test_ssh_admin_csv_frame_accepts_large_authority_row_and_restores_limit(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    config = mod._load_ssh_admin_config(
+        _ssh_environ(tmp_path, dump_path, dump_sha256)
+    )
+    original_limit = csv.field_size_limit()
+    large_row = "x" * (original_limit + 1)
+    process = _ScriptedProcess(
+        "\n".join(
+            (
+                "__COSTFLOW_CAPTURE_BEGIN_large__",
+                f'"{large_row}"',
+                "__COSTFLOW_CAPTURE_END_large__",
+                "",
+            )
+        )
+    )
+    connection = mod.SshAdminPsqlConnection(
+        config,
+        process_factory=lambda _argv, **_kwargs: process,
+        nonce_factory=lambda: "large",
+    )
+
+    rows = list(
+        connection.execute(
+            "select to_jsonb(t)::text from public.large_table as t "
+            "/* costflow:capture_table_rows */"
+        )
+    )
+    connection.close()
+
+    assert len(rows) == 1
+    assert len(rows[0][0]) == len(large_row)
+    assert csv.field_size_limit() == original_limit
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error_code"),
+    [
+        ("PHASE9_SSH_HOST", "host;touch-owned", "ssh_admin_host_invalid"),
+        ("PHASE9_SSH_PORT", "0", "ssh_admin_port_invalid"),
+        ("PHASE9_SSH_USER", "-oProxyCommand=bad", "ssh_admin_user_invalid"),
+        ("PHASE9_SSH_KEY_PATH", "missing-key", "ssh_admin_key_invalid"),
+    ],
+)
+def test_ssh_admin_invalid_command_input_fails_before_process_start(
+    tmp_path: Path,
+    field: str,
+    value: str,
+    error_code: str,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    environment = _ssh_environ(tmp_path, dump_path, dump_sha256)
+    environment[field] = value
+    output = StringIO()
+    calls: list[Any] = []
+
+    result = mod.main(
+        environ=environment,
+        connector=lambda dsn: calls.append(dsn),
+        ssh_connector=lambda config: calls.append(config),
+        capture_spec=_capture_spec(dump_sha256),
+        stdout=output,
+    )
+
+    assert result == 2
+    assert calls == []
+    assert json.loads(output.getvalue())["error_code"] == error_code
+
+
+def test_ssh_admin_transport_failure_is_sanitized_and_writes_no_artifacts(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    environment = _ssh_environ(tmp_path, dump_path, dump_sha256)
+    output = StringIO()
+
+    result = mod.main(
+        environ=environment,
+        ssh_connector=lambda _config: (_ for _ in ()).throw(
+            mod.CaptureRuntimeError("ssh_admin_psql_sqlstate_42501")
+        ),
+        capture_spec=_capture_spec(dump_sha256),
+        stdout=output,
+    )
+
+    assert result == 3
+    assert json.loads(output.getvalue()) == {
+        "schema_version": 1,
+        "evidence_type": "costflow.business_restore_expected_capture.v1",
+        "status": "failed",
+        "error_code": "ssh_admin_psql_sqlstate_42501",
+    }
+    assert SECRET not in output.getvalue()
+    assert not (tmp_path / "expected.json").exists()
+    assert not (tmp_path / "capture-evidence.json").exists()
+
+
+def test_ssh_admin_process_stderr_retains_only_sanitized_sqlstate(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    config = mod._load_ssh_admin_config(
+        _ssh_environ(tmp_path, dump_path, dump_sha256)
+    )
+    process = _ScriptedProcess("", f"ERROR: 42501 {SECRET}\n")
+    process.returncode = 1
+    connection = mod.SshAdminPsqlConnection(
+        config,
+        process_factory=lambda _argv, **_kwargs: process,
+    )
+
+    with pytest.raises(mod.CaptureRuntimeError) as captured:
+        connection.execute("select 1 /* costflow:capture_database_identity */")
+    connection.close()
+
+    assert captured.value.error_code == "ssh_admin_psql_sqlstate_42501"
+    assert SECRET not in str(captured.value)
+
+
+def test_ssh_admin_transport_rejects_write_and_role_change_before_remote_io(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    config = mod._load_ssh_admin_config(
+        _ssh_environ(tmp_path, dump_path, dump_sha256)
+    )
+    process = _ScriptedProcess("")
+    connection = mod.SshAdminPsqlConnection(
+        config,
+        process_factory=lambda _argv, **_kwargs: process,
+    )
+
+    for sql in (
+        "grant select on public.source_transactions to costflow_business",
+        "set role costflow_business",
+        "delete from public.source_transactions",
+    ):
+        with pytest.raises(mod.CaptureRuntimeError) as captured:
+            connection.execute(sql)
+        assert captured.value.error_code == "ssh_admin_query_not_allowed"
+    assert process.stdin.getvalue() == ""
+    connection.close()

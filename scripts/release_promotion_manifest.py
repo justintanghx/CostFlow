@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -23,14 +24,67 @@ from typing import Any
 FEED_NAME = "releases.win.json"
 RELEASE_EVIDENCE_SCHEMA = "costflow.release_evidence.v1"
 PREPARED_EVIDENCE_TYPES = (
+    "plan_compliance",
     "full_gate",
     "staging",
     "signed_gui",
     "deployed_source",
     "production_smoke",
+    "public_ingress_cutover",
 )
 POST_PROMOTE_EVIDENCE_TYPE = "post_promote_smoke"
+PLAN_COMPLIANCE_SCHEMA = "costflow.plan_compliance.v1"
+PRE_FREEZE_COMPLETION_SCHEMA = "costflow.pre_freeze_completion_matrix.v1"
+COMPLETION_DEFINITION_CHECKS = (
+    "postgres_single_authority",
+    "zero_runtime_local_shared_business",
+    "validated_cache_only",
+    "offline_fail_closed",
+    "revision_hash_consistency",
+    "server_authoritative_compute",
+    "views_14",
+    "imports_11",
+    "retained_edits_cloud",
+    "local_authority_rebuild",
+    "public_tls_only",
+    "application_restore_recovery",
+    "performance_gates_implemented",
+)
+FUTURE_GATE_SCHEDULE = (
+    "staging",
+    "final_full_gate",
+    "clean_signed_build",
+    "independent_gui_acceptance",
+    "production_deploy_smoke",
+    "promotion_post_smoke",
+)
 ROOT = Path(__file__).resolve().parents[1]
+TRACKED_PLAN_PATH = ROOT / "docs" / "plans" / "COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md"
+TRACKED_ATTESTATION_PATH = (
+    ROOT / "docs" / "plans" / "COSTFLOW_2_2_2_PLAN_ATTESTATION.md"
+)
+DOMAIN_HEALTH_URLS = {
+    "supabase_auth": "https://api.costflowx.com/auth/v1/health",
+    "business_api": "https://api.costflowx.com/business-api/health",
+    "admin_api": "https://api.costflowx.com/admin-api/health",
+    "ai_gateway": "https://api.costflowx.com/ai/health",
+}
+PUBLIC_INGRESS_ARTIFACT_LABELS = {
+    "production_smoke",
+    "before_snapshot",
+    "after_snapshot",
+    "post_close_probe",
+    "rollback_plan",
+    "rollback_validation",
+}
+PLAN_COMPLIANCE_ARTIFACT_LABELS = {
+    "completion_matrix",
+    "application_restore",
+    "focused_static",
+    "tracked_plan",
+    "tracked_attestation",
+    "source_archive",
+}
 
 
 def _sha256(path: Path) -> str:
@@ -39,6 +93,15 @@ def _sha256(path: Path) -> str:
         while chunk := handle.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _artifact_descriptor(path: Path) -> dict[str, Any]:
+    resolved = Path(path).resolve()
+    return {
+        "path": str(resolved),
+        "size": resolved.stat().st_size,
+        "sha256": _sha256(resolved),
+    }
 
 
 def _require_hex(value: str, length: int, *, field: str) -> str:
@@ -121,6 +184,163 @@ def _load_json_object(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _validate_full_entry_smoke(payload: dict[str, Any]) -> None:
+    raw = payload.get("full_entry_smoke")
+    smoke = raw if isinstance(raw, dict) else {}
+    if smoke.get("urls") != DOMAIN_HEALTH_URLS:
+        raise ValueError("production_smoke does not cover every api.costflowx.com entry")
+    if smoke.get("system_public_ca") is not True:
+        raise ValueError("production_smoke did not use the system public CA store")
+    if smoke.get("hostname_verified") is not True:
+        raise ValueError("production_smoke did not verify the api.costflowx.com hostname")
+    observed_at = str(smoke.get("observed_at") or "").strip()
+    if observed_at.endswith("Z"):
+        observed_at = f"{observed_at[:-1]}+00:00"
+    try:
+        observed = datetime.fromisoformat(observed_at)
+    except ValueError as exc:
+        raise ValueError("production_smoke full-entry observed_at is invalid") from exc
+    if observed.tzinfo is None:
+        raise ValueError("production_smoke full-entry observed_at has no timezone")
+    results = smoke.get("results")
+    results = results if isinstance(results, dict) else {}
+    if set(results) != set(DOMAIN_HEALTH_URLS):
+        raise ValueError("production_smoke results do not exactly cover every public entry")
+    for name, url in DOMAIN_HEALTH_URLS.items():
+        result = results.get(name)
+        result = result if isinstance(result, dict) else {}
+        if (
+            result.get("url") != url
+            or result.get("status_code") != 200
+            or result.get("passed") is not True
+        ):
+            raise ValueError(f"production_smoke public entry is not healthy: {name}")
+
+
+def _validated_plan_compliance_gate(
+    payload: dict[str, Any], *, artifact_labels: set[str]
+) -> dict[str, Any]:
+    raw = payload.get("plan_compliance")
+    gate = raw if isinstance(raw, dict) else {}
+    if gate.get("schema") != PLAN_COMPLIANCE_SCHEMA:
+        raise ValueError("plan_compliance gate schema is invalid")
+    if artifact_labels != PLAN_COMPLIANCE_ARTIFACT_LABELS:
+        raise ValueError("plan_compliance artifact labels do not bind the exact pre-freeze proof")
+    if gate.get("phase") != "pre_freeze" or gate.get("checks_run") != 1:
+        raise ValueError("plan_compliance must be the one pre-freeze check")
+    for field in (
+        "source_binding_verified",
+        "completion_definition_verified",
+        "hard_gate_matrix_verified",
+    ):
+        if gate.get(field) is not True:
+            raise ValueError(f"plan_compliance {field} is not true")
+    if gate.get("completion_definition_checks") != list(COMPLETION_DEFINITION_CHECKS):
+        raise ValueError("plan_compliance completion-definition checks are not exact")
+    if gate.get("future_gate_schedule") != list(FUTURE_GATE_SCHEDULE):
+        raise ValueError("plan_compliance future-gate schedule is not exact")
+    if gate.get("nonduplication_verified") is not True:
+        raise ValueError("plan_compliance nonduplication contract is not verified")
+    return {
+        "schema": PLAN_COMPLIANCE_SCHEMA,
+        "phase": "pre_freeze",
+        "checks_run": 1,
+        "source_binding_verified": True,
+        "completion_definition_verified": True,
+        "hard_gate_matrix_verified": True,
+        "completion_definition_checks": list(COMPLETION_DEFINITION_CHECKS),
+        "future_gate_schedule": list(FUTURE_GATE_SCHEDULE),
+        "nonduplication_verified": True,
+    }
+
+
+def _validated_public_ingress_gate(
+    payload: dict[str, Any], *, artifact_labels: set[str]
+) -> dict[str, Any]:
+    raw = payload.get("public_ingress_cutover")
+    gate = raw if isinstance(raw, dict) else {}
+    if gate.get("schema") != "costflow.public_ingress_cutover.v1":
+        raise ValueError("public_ingress_cutover gate schema is invalid")
+    if artifact_labels != PUBLIC_INGRESS_ARTIFACT_LABELS:
+        raise ValueError(
+            "public_ingress_cutover artifact labels do not exactly bind the machine proof"
+        )
+    if payload.get("blocking_failures") != []:
+        raise ValueError("public_ingress_cutover contains blocking failures")
+    linked_smoke = _require_hex(
+        gate.get("production_smoke_sha256"),
+        64,
+        field="public_ingress_cutover.production_smoke_sha256",
+    )
+    required_true = (
+        "public_8443_open_before",
+        "other_public_ingress_unchanged",
+        "internal_container_network_unchanged",
+        "new_domain_full_entry_healthy",
+        "external_probe_distinct_machine",
+        "reopen_plan_preserved",
+    )
+    for field in required_true:
+        if gate.get(field) is not True:
+            raise ValueError(f"public_ingress_cutover {field} is not true")
+    if gate.get("public_8443_open_after") is not False:
+        raise ValueError("public_ingress_cutover still exposes public 8443")
+    if gate.get("legacy_public_endpoint_reachable") is not False:
+        raise ValueError("public_ingress_cutover legacy public endpoint remains reachable")
+    if gate.get("failure_reopen_required") is not False:
+        raise ValueError("public_ingress_cutover cannot be prepared from a failed close attempt")
+    if gate.get("failure_reopen_proven") is not False:
+        raise ValueError("public_ingress_cutover success unexpectedly reports a failure reopen")
+    if gate.get("legacy_2_2_1_transition_retained") is not False:
+        raise ValueError("public_ingress_cutover retained a 2.2.1 public transition")
+    public_rule_identities = gate.get("public_rule_identities")
+    if (
+        not isinstance(public_rule_identities, list)
+        or not public_rule_identities
+        or any(not isinstance(item, str) or not item.strip() for item in public_rule_identities)
+        or public_rule_identities != sorted(set(public_rule_identities))
+    ):
+        raise ValueError("public_ingress_cutover public rule identities are invalid")
+    original_public_rules_sha256 = _require_hex(
+        gate.get("original_public_rules_sha256"),
+        64,
+        field="public_ingress_cutover.original_public_rules_sha256",
+    )
+    legacy_endpoint = gate.get("legacy_public_endpoint")
+    legacy_endpoint = legacy_endpoint if isinstance(legacy_endpoint, dict) else {}
+    if not str(legacy_endpoint.get("host") or "").strip() or legacy_endpoint.get("port") != 8443:
+        raise ValueError("public_ingress_cutover legacy public endpoint is invalid")
+    return {
+        "schema": "costflow.public_ingress_cutover.v1",
+        "production_smoke_sha256": linked_smoke,
+        "public_rule_identities": public_rule_identities,
+        "original_public_rules_sha256": original_public_rules_sha256,
+        "legacy_public_endpoint": {
+            "host": str(legacy_endpoint["host"]).strip(),
+            "port": 8443,
+        },
+        **{field: True for field in required_true},
+        "public_8443_open_after": False,
+        "legacy_public_endpoint_reachable": False,
+        "failure_reopen_required": False,
+        "failure_reopen_proven": False,
+        "legacy_2_2_1_transition_retained": False,
+    }
+
+
+def _validate_public_ingress_link(evidence: dict[str, Any]) -> None:
+    smoke = evidence.get("production_smoke")
+    smoke = smoke if isinstance(smoke, dict) else {}
+    ingress = evidence.get("public_ingress_cutover")
+    ingress = ingress if isinstance(ingress, dict) else {}
+    gate = ingress.get("public_ingress_cutover")
+    gate = gate if isinstance(gate, dict) else {}
+    if gate.get("production_smoke_sha256") != smoke.get("sha256"):
+        raise ValueError(
+            "public_ingress_cutover production_smoke SHA-256 does not match prepared evidence"
+        )
+
+
 def _load_bound_evidence(
     path: Path,
     *,
@@ -190,6 +410,20 @@ def _load_bound_evidence(
                 "sha256": actual_sha256,
             }
         )
+    extras: dict[str, Any] = {}
+    if evidence_type == "plan_compliance":
+        extras["plan_compliance"] = _validated_plan_compliance_gate(
+            payload,
+            artifact_labels={str(item["label"]) for item in artifacts},
+        )
+    elif evidence_type == "production_smoke":
+        _validate_full_entry_smoke(payload)
+        extras["full_entry_smoke_verified"] = True
+    elif evidence_type == "public_ingress_cutover":
+        extras["public_ingress_cutover"] = _validated_public_ingress_gate(
+            payload,
+            artifact_labels={str(item["label"]) for item in artifacts},
+        )
     return {
         "path": str(resolved),
         "size": resolved.stat().st_size,
@@ -199,6 +433,7 @@ def _load_bound_evidence(
         "terminal_status": "passed",
         "source": dict(source),
         "artifacts": artifacts,
+        **extras,
         **({"signer_thumbprint": signer_thumbprint} if signer_thumbprint else {}),
     }
 
@@ -241,6 +476,7 @@ def build_promotion_manifest(
         )
         for evidence_type in PREPARED_EVIDENCE_TYPES
     }
+    _validate_public_ingress_link(evidence)
 
     assets: list[dict[str, Any]] = []
     seen_roles: set[str] = set()
@@ -351,6 +587,7 @@ def load_promotion_manifest(path: Path) -> dict[str, Any]:
         )
         if actual != declared:
             raise ValueError(f"{evidence_type} evidence changed after manifest creation")
+    _validate_public_ingress_link(evidence_raw)
     by_name = {
         str(item.get("name")): item
         for item in payload.get("assets") or []
@@ -382,6 +619,144 @@ def _git_output(args: list[str]) -> str:
     if completed.returncode != 0:
         raise ValueError(f"git {' '.join(args)} failed with rc={completed.returncode}")
     return completed.stdout.strip()
+
+
+def build_pre_freeze_plan_compliance(
+    completion_matrix_path: Path,
+    *,
+    source_archive_path: Path,
+    source_commit: str,
+    source_tree: str,
+    plan_path: Path = TRACKED_PLAN_PATH,
+    attestation_path: Path = TRACKED_ATTESTATION_PATH,
+    git_run: Callable[[list[str]], str] = _git_output,
+) -> dict[str, Any]:
+    """Run the single automated plan-compliance check before final-H freeze."""
+
+    commit = _require_hex(source_commit, 40, field="source_commit")
+    tree = _require_hex(source_tree, 40, field="source_tree")
+    archive = Path(source_archive_path).resolve()
+    matrix_path = Path(completion_matrix_path).resolve()
+    tracked_plan = Path(plan_path).resolve()
+    tracked_attestation = Path(attestation_path).resolve()
+    for label, path in (
+        ("source archive", archive),
+        ("pre-freeze completion matrix", matrix_path),
+        ("tracked plan", tracked_plan),
+        ("tracked attestation", tracked_attestation),
+    ):
+        if not path.is_file():
+            raise ValueError(f"{label} is missing: {path}")
+    archive_sha256 = _sha256(archive)
+
+    if git_run(["rev-parse", "HEAD"]).strip().lower() != commit:
+        raise ValueError("pre-freeze source commit does not match repository HEAD")
+    if git_run(["rev-parse", "HEAD^{tree}"]).strip().lower() != tree:
+        raise ValueError("pre-freeze source tree does not match repository HEAD tree")
+    if git_run(["status", "--porcelain"]).strip():
+        raise ValueError("pre-freeze worktree must be clean")
+
+    plan_sha256 = _sha256(tracked_plan).upper()
+    attestation_text = tracked_attestation.read_text(encoding="utf-8")
+    attested = re.search(
+        r"^- Plan SHA-256: `([0-9A-F]{64})`$", attestation_text, re.MULTILINE
+    )
+    if attested is None or attested.group(1) != plan_sha256:
+        raise ValueError("tracked attestation does not bind the exact tracked plan SHA-256")
+
+    matrix = _load_json_object(matrix_path)
+    if matrix.get("schema") != PRE_FREEZE_COMPLETION_SCHEMA:
+        raise ValueError("pre-freeze completion matrix schema is invalid")
+    if matrix.get("release_version") != "2.2.2":
+        raise ValueError("pre-freeze completion matrix release_version must equal 2.2.2")
+    binding = matrix.get("binding")
+    binding = binding if isinstance(binding, dict) else {}
+    if binding.get("commit") != commit or binding.get("tree") != tree:
+        raise ValueError("pre-freeze completion matrix source binding does not match")
+    if binding.get("source_archive_sha256") != archive_sha256:
+        raise ValueError("pre-freeze completion matrix source archive does not match")
+    completion = matrix.get("completion_definition")
+    completion = completion if isinstance(completion, dict) else {}
+    if set(completion) != set(COMPLETION_DEFINITION_CHECKS) or any(
+        completion.get(name) is not True for name in COMPLETION_DEFINITION_CHECKS
+    ):
+        raise ValueError("pre-freeze completion-definition matrix is incomplete or red")
+    schedule = matrix.get("future_gate_schedule")
+    expected_schedule = [
+        {"name": name, "state": "scheduled", "max_runs": 1}
+        for name in FUTURE_GATE_SCHEDULE
+    ]
+    if schedule != expected_schedule:
+        raise ValueError("pre-freeze future hard-gate schedule is missing or incorrect")
+    if matrix.get("nonduplication") != {
+        "intermediate_full_gates": 0,
+        "intermediate_package_builds": 0,
+        "intermediate_full_gui_acceptances": 0,
+        "pre_freeze_plan_checks": 1,
+        "terminal_plan_checks": 0,
+    }:
+        raise ValueError("pre-freeze nonduplication contract is missing or incorrect")
+
+    source = {
+        "commit": commit,
+        "tree": tree,
+        "archive_sha256": archive_sha256,
+    }
+    bound_evidence: dict[str, dict[str, Any]] = {}
+    for evidence_type, descriptor_field in (
+        ("application_restore", "application_restore_evidence"),
+        ("focused_static", "focused_static_evidence"),
+    ):
+        descriptor = matrix.get(descriptor_field)
+        descriptor = descriptor if isinstance(descriptor, dict) else {}
+        raw_path = Path(str(descriptor.get("path") or ""))
+        evidence_path = raw_path if raw_path.is_absolute() else matrix_path.parent / raw_path
+        evidence_path = evidence_path.resolve()
+        if descriptor.get("sha256") != (_sha256(evidence_path) if evidence_path.is_file() else ""):
+            raise ValueError(f"pre-freeze {evidence_type} evidence SHA-256 mismatch")
+        bound_evidence[evidence_type] = _load_bound_evidence(
+            evidence_path,
+            evidence_type=evidence_type,
+            source=source,
+        )
+    return {
+        "schema": RELEASE_EVIDENCE_SCHEMA,
+        "evidence_type": "plan_compliance",
+        "release_version": "2.2.2",
+        "binding": {
+            "commit": commit,
+            "tree": tree,
+            "source_archive_sha256": archive_sha256,
+        },
+        "terminal_status": "passed",
+        "ready": True,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "plan_compliance": {
+            "schema": PLAN_COMPLIANCE_SCHEMA,
+            "phase": "pre_freeze",
+            "checks_run": 1,
+            "source_binding_verified": True,
+            "completion_definition_verified": True,
+            "hard_gate_matrix_verified": True,
+            "completion_definition_checks": list(COMPLETION_DEFINITION_CHECKS),
+            "future_gate_schedule": list(FUTURE_GATE_SCHEDULE),
+            "nonduplication_verified": True,
+        },
+        "artifacts": [
+            {**_artifact_descriptor(matrix_path), "label": "completion_matrix"},
+            {
+                **_artifact_descriptor(Path(bound_evidence["application_restore"]["path"])),
+                "label": "application_restore",
+            },
+            {
+                **_artifact_descriptor(Path(bound_evidence["focused_static"]["path"])),
+                "label": "focused_static",
+            },
+            {**_artifact_descriptor(tracked_plan), "label": "tracked_plan"},
+            {**_artifact_descriptor(tracked_attestation), "label": "tracked_attestation"},
+            {**_artifact_descriptor(archive), "label": "source_archive"},
+        ],
+    }
 
 
 def build_terminal_manifest(
@@ -526,6 +901,13 @@ def _write_manifest(path: Path, payload: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+    pre_freeze = subparsers.add_parser("pre-freeze")
+    pre_freeze.add_argument("--completion-matrix", type=Path, required=True)
+    pre_freeze.add_argument("--source-archive", type=Path, required=True)
+    pre_freeze.add_argument("--source-commit", required=True)
+    pre_freeze.add_argument("--source-tree", required=True)
+    pre_freeze.add_argument("--json-out", type=Path, required=True)
+
     build = subparsers.add_parser("prepared", aliases=["build"])
     build.add_argument("--release-dir", type=Path, required=True)
     build.add_argument("--version", required=True)
@@ -554,6 +936,17 @@ def main(argv: list[str] | None = None) -> int:
     terminal.add_argument("--main-ref", default="main")
     terminal.add_argument("--json-out", type=Path, required=True)
     args = parser.parse_args(argv)
+
+    if args.command == "pre-freeze":
+        payload = build_pre_freeze_plan_compliance(
+            args.completion_matrix,
+            source_archive_path=args.source_archive,
+            source_commit=args.source_commit,
+            source_tree=args.source_tree,
+        )
+        _write_manifest(args.json_out, payload)
+        print(args.json_out)
+        return 0
 
     if args.command in {"prepared", "build"}:
         payload = build_promotion_manifest(

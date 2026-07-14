@@ -10,11 +10,42 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 PREPARED_EVIDENCE_TYPES = (
+    "plan_compliance",
     "full_gate",
     "staging",
     "signed_gui",
     "deployed_source",
     "production_smoke",
+    "public_ingress_cutover",
+)
+DOMAIN_HEALTH_URLS = {
+    "supabase_auth": "https://api.costflowx.com/auth/v1/health",
+    "business_api": "https://api.costflowx.com/business-api/health",
+    "admin_api": "https://api.costflowx.com/admin-api/health",
+    "ai_gateway": "https://api.costflowx.com/ai/health",
+}
+COMPLETION_DEFINITION_CHECKS = (
+    "postgres_single_authority",
+    "zero_runtime_local_shared_business",
+    "validated_cache_only",
+    "offline_fail_closed",
+    "revision_hash_consistency",
+    "server_authoritative_compute",
+    "views_14",
+    "imports_11",
+    "retained_edits_cloud",
+    "local_authority_rebuild",
+    "public_tls_only",
+    "application_restore_recovery",
+    "performance_gates_implemented",
+)
+FUTURE_GATE_SCHEDULE = (
+    "staging",
+    "final_full_gate",
+    "clean_signed_build",
+    "independent_gui_acceptance",
+    "production_deploy_smoke",
+    "promotion_post_smoke",
 )
 
 
@@ -90,6 +121,97 @@ def _write_bound_evidence(
     }
     if evidence_type == "signed_gui":
         payload["signer_thumbprint"] = signer_thumbprint
+    if evidence_type == "plan_compliance":
+        labels = (
+            "completion_matrix",
+            "application_restore",
+            "focused_static",
+            "tracked_plan",
+            "tracked_attestation",
+            "source_archive",
+        )
+        artifacts = []
+        for label in labels:
+            bound = tmp_path / f"plan-compliance-{label}.machine-artifact"
+            bound.write_text(label, encoding="utf-8")
+            artifacts.append(
+                {
+                    "label": label,
+                    "path": str(bound),
+                    "sha256": hashlib.sha256(bound.read_bytes()).hexdigest(),
+                }
+            )
+        payload["artifacts"] = artifacts
+        payload["plan_compliance"] = {
+            "schema": "costflow.plan_compliance.v1",
+            "phase": "pre_freeze",
+            "checks_run": 1,
+            "source_binding_verified": True,
+            "completion_definition_verified": True,
+            "hard_gate_matrix_verified": True,
+            "completion_definition_checks": list(COMPLETION_DEFINITION_CHECKS),
+            "future_gate_schedule": list(FUTURE_GATE_SCHEDULE),
+            "nonduplication_verified": True,
+        }
+    if evidence_type == "production_smoke":
+        payload["full_entry_smoke"] = {
+            "observed_at": "2026-07-14T01:00:00Z",
+            "urls": DOMAIN_HEALTH_URLS,
+            "system_public_ca": True,
+            "hostname_verified": True,
+            "results": {
+                name: {"url": url, "status_code": 200, "passed": True}
+                for name, url in DOMAIN_HEALTH_URLS.items()
+            },
+        }
+    if evidence_type == "public_ingress_cutover":
+        production_smoke = tmp_path / "production_smoke.json"
+        assert production_smoke.is_file()
+        gate_artifacts = [
+            {
+                "label": "production_smoke",
+                "path": str(production_smoke),
+                "sha256": hashlib.sha256(production_smoke.read_bytes()).hexdigest(),
+            }
+        ]
+        for label in (
+            "before_snapshot",
+            "after_snapshot",
+            "post_close_probe",
+            "rollback_plan",
+            "rollback_validation",
+        ):
+            gate_artifact = tmp_path / f"public-ingress-{label}.machine-artifact"
+            gate_artifact.write_text(label, encoding="utf-8")
+            gate_artifacts.append(
+                {
+                    "label": label,
+                    "path": str(gate_artifact),
+                    "sha256": hashlib.sha256(gate_artifact.read_bytes()).hexdigest(),
+                }
+            )
+        payload["artifacts"] = gate_artifacts
+        payload["blocking_failures"] = []
+        payload["public_ingress_cutover"] = {
+            "schema": "costflow.public_ingress_cutover.v1",
+            "production_smoke_sha256": hashlib.sha256(
+                production_smoke.read_bytes()
+            ).hexdigest(),
+            "public_rule_identities": ["legacy-public-https"],
+            "original_public_rules_sha256": "c" * 64,
+            "legacy_public_endpoint": {"host": "124.223.205.189", "port": 8443},
+            "public_8443_open_before": True,
+            "public_8443_open_after": False,
+            "other_public_ingress_unchanged": True,
+            "internal_container_network_unchanged": True,
+            "legacy_public_endpoint_reachable": False,
+            "new_domain_full_entry_healthy": True,
+            "failure_reopen_required": False,
+            "failure_reopen_proven": False,
+            "external_probe_distinct_machine": True,
+            "reopen_plan_preserved": True,
+            "legacy_2_2_1_transition_retained": False,
+        }
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
 
@@ -200,11 +322,171 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert 'Join-Path $portableStage ".portable"' in text
     assert "Compress-Archive -LiteralPath $portableInputs" in text
     assert "$fullSetupSignature" in text
+    assert '[ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "Terminal")]' in text
+    assert "--completion-matrix" in text
+    assert "--plan-compliance-evidence" in text
     assert "--full-gate-evidence" in text
     assert "--production-smoke-evidence" in text
+    assert "--public-ingress-cutover-evidence" in text
     assert "release_promotion_manifest.py terminal" in text
     assert "--post-promote-evidence" in text
     assert 'throw "releases.win.json' in text
+
+
+def _write_pre_freeze_matrix(
+    tmp_path: Path,
+    *,
+    future_gate_schedule: list[dict[str, object]] | None = None,
+) -> tuple[Path, Path, Path, Path]:
+    archive = tmp_path / "source.tar"
+    archive.write_bytes(b"source")
+    archive_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+    plan = tmp_path / "plan.md"
+    plan.write_text("# locked completion definition\n", encoding="utf-8")
+    plan_sha = hashlib.sha256(plan.read_bytes()).hexdigest().upper()
+    attestation = tmp_path / "attestation.md"
+    attestation.write_text(f"- Plan SHA-256: `{plan_sha}`\n", encoding="utf-8")
+    application_restore = _write_bound_evidence(
+        tmp_path,
+        "application_restore",
+        source_archive_sha256=archive_sha,
+    )
+    focused_static = _write_bound_evidence(
+        tmp_path,
+        "focused_static",
+        source_archive_sha256=archive_sha,
+    )
+    matrix = tmp_path / "pre-freeze-completion-matrix.json"
+    matrix.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.pre_freeze_completion_matrix.v1",
+                "release_version": "2.2.2",
+                "binding": {
+                    "commit": "f" * 40,
+                    "tree": "e" * 40,
+                    "source_archive_sha256": archive_sha,
+                },
+                "completion_definition": {
+                    name: True for name in COMPLETION_DEFINITION_CHECKS
+                },
+                "future_gate_schedule": future_gate_schedule
+                or [
+                    {"name": name, "state": "scheduled", "max_runs": 1}
+                    for name in FUTURE_GATE_SCHEDULE
+                ],
+                "nonduplication": {
+                    "intermediate_full_gates": 0,
+                    "intermediate_package_builds": 0,
+                    "intermediate_full_gui_acceptances": 0,
+                    "pre_freeze_plan_checks": 1,
+                    "terminal_plan_checks": 0,
+                },
+                "application_restore_evidence": {
+                    "path": application_restore.name,
+                    "sha256": hashlib.sha256(application_restore.read_bytes()).hexdigest(),
+                },
+                "focused_static_evidence": {
+                    "path": focused_static.name,
+                    "sha256": hashlib.sha256(focused_static.read_bytes()).hexdigest(),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return matrix, archive, plan, attestation
+
+
+def test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    matrix, archive, plan, attestation = _write_pre_freeze_matrix(tmp_path)
+
+    def git_run(args: list[str]) -> str:
+        return {
+            ("rev-parse", "HEAD"): "f" * 40,
+            ("rev-parse", "HEAD^{tree}"): "e" * 40,
+            ("status", "--porcelain"): "",
+        }[tuple(args)]
+
+    payload = module.build_pre_freeze_plan_compliance(
+        matrix,
+        source_archive_path=archive,
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        plan_path=plan,
+        attestation_path=attestation,
+        git_run=git_run,
+    )
+
+    assert payload["ready"] is True
+    assert payload["plan_compliance"]["checks_run"] == 1
+    assert payload["plan_compliance"]["completion_definition_verified"] is True
+    assert payload["plan_compliance"]["hard_gate_matrix_verified"] is True
+    assert {item["label"] for item in payload["artifacts"]} == {
+        "completion_matrix",
+        "application_restore",
+        "focused_static",
+        "tracked_plan",
+        "tracked_attestation",
+        "source_archive",
+    }
+
+
+def test_pre_freeze_plan_compliance_rejects_incomplete_hard_gate_matrix(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    future = [
+        {"name": name, "state": "scheduled", "max_runs": 1}
+        for name in FUTURE_GATE_SCHEDULE
+        if name != "final_full_gate"
+    ]
+    matrix, archive, plan, attestation = _write_pre_freeze_matrix(
+        tmp_path,
+        future_gate_schedule=future,
+    )
+
+    with pytest.raises(ValueError, match="future hard-gate schedule"):
+        module.build_pre_freeze_plan_compliance(
+            matrix,
+            source_archive_path=archive,
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            plan_path=plan,
+            attestation_path=attestation,
+            git_run=lambda args: {
+                ("rev-parse", "HEAD"): "f" * 40,
+                ("rev-parse", "HEAD^{tree}"): "e" * 40,
+                ("status", "--porcelain"): "",
+            }[tuple(args)],
+        )
+
+
+def test_pre_freeze_plan_compliance_rejects_intermediate_full_gui_acceptance(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    matrix, archive, plan, attestation = _write_pre_freeze_matrix(tmp_path)
+    payload = json.loads(matrix.read_text(encoding="utf-8"))
+    payload["nonduplication"]["intermediate_full_gui_acceptances"] = 1
+    matrix.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="nonduplication contract"):
+        module.build_pre_freeze_plan_compliance(
+            matrix,
+            source_archive_path=archive,
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            plan_path=plan,
+            attestation_path=attestation,
+            git_run=lambda args: {
+                ("rev-parse", "HEAD"): "f" * 40,
+                ("rev-parse", "HEAD^{tree}"): "e" * 40,
+                ("status", "--porcelain"): "",
+            }[tuple(args)],
+        )
 
 
 def test_tracked_attestation_uses_external_terminal_identity_binding() -> None:
@@ -262,6 +544,98 @@ def test_prepared_manifest_rejects_placeholder_or_cross_commit_evidence(
         tmp_path, "full_gate", source_commit="c" * 40
     )
     with pytest.raises(ValueError, match="full_gate evidence commit"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256="a" * 64,
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_rejects_unlinked_or_incomplete_public_8443_cutover(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    payload = json.loads(evidence["public_ingress_cutover"].read_text(encoding="utf-8"))
+    payload["public_ingress_cutover"]["production_smoke_sha256"] = "0" * 64
+    evidence["public_ingress_cutover"].write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="production_smoke SHA-256"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256="a" * 64,
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+    evidence["public_ingress_cutover"] = _write_bound_evidence(
+        tmp_path, "public_ingress_cutover"
+    )
+    payload = json.loads(evidence["public_ingress_cutover"].read_text(encoding="utf-8"))
+    payload["artifacts"] = [
+        item for item in payload["artifacts"] if item["label"] != "rollback_plan"
+    ]
+    evidence["public_ingress_cutover"].write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="artifact labels"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256="a" * 64,
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_does_not_reintroduce_retired_access_audit_gate(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    manifest = module.build_promotion_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        source_archive_sha256="a" * 64,
+        signer_thumbprint="B" * 40,
+        evidence_paths=evidence,
+    )
+
+    gate = manifest["evidence"]["public_ingress_cutover"]["public_ingress_cutover"]
+    assert not any("audit" in field for field in gate)
+    labels = {
+        item["label"]
+        for item in manifest["evidence"]["public_ingress_cutover"]["artifacts"]
+    }
+    assert "access_audit" not in labels
+    assert "access_records" not in labels
+
+
+def test_prepared_manifest_rejects_production_smoke_without_full_domain_entries(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    payload = json.loads(evidence["production_smoke"].read_text(encoding="utf-8"))
+    payload.pop("full_entry_smoke")
+    evidence["production_smoke"].write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="api.costflowx.com entry"):
         module.build_promotion_manifest(
             release_dir,
             version="2.2.2",

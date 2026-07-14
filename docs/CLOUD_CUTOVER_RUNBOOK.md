@@ -179,6 +179,27 @@ deployment record:
 - `released_client_package_ref = <fill>`
 - `readonly_fallback_client_ref = <fill>`
 
+Every production `phase9_business_api_deploy.py --apply` run must also create
+one new, immutable `costflow.business_api_deploy_rollback.v1` JSON file before
+the first server source or configuration mutation. The deploy must stop when
+the file already exists or any required binding cannot be proved. The JSON
+must record:
+
+- the exact `cutover_run_id` and operator identity for database rollback;
+- the prior business_api source archive SHA-256 and its remote path;
+- the prior env, compose, and Kong backup paths;
+- hash-bound, validated public-8443 reopen evidence that changes only the
+  public ingress rule and leaves container networking unchanged;
+- exact database rollback, application source/config restore, container
+  restart, and public-domain smoke commands;
+- the exact public 8443 reopen and reopened-state verification operations.
+
+The prior business_api source archive SHA-256 is checked again by the recorded
+restore command. The recorded restore/restart/smoke command set is evidence,
+not an automatic rollback: an operator must execute it in the deployment
+record's stated order and retain the resulting database rollback and smoke
+artifacts.
+
 ## Rollback Direction
 
 If a severe problem is found after the formal cutover:
@@ -189,7 +210,13 @@ If a severe problem is found after the formal cutover:
    already corrupted.
 4. Use the recorded authority inventory/cutover-evidence artifacts to determine
    the exact cutover attempt being rolled back.
-5. Do not re-enable old local write/sync paths as a recovery shortcut.
+5. Use the immutable business API rollback JSON for the exact database
+   rollback and application restore/restart/smoke commands; do not reconstruct
+   commands from memory.
+6. Reopen public 8443 only with the validated public-8443 reopen evidence and
+   only when the public-domain recovery path requires it; verify the original
+   rule identity and TCP/8443 state afterward.
+7. Do not re-enable old local write/sync paths as a recovery shortcut.
 
 ## Current Boundary
 
@@ -207,4 +234,4 @@ It does not yet automate:
 - server-specific backup execution
 - production import into cloud Postgres
 - release-package publication
-- full rollback orchestration
+- automatic execution of the recorded rollback command set

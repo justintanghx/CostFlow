@@ -170,9 +170,10 @@ class GatewayClient:
         if not self._url:
             return False
         try:
+            health_path = "/health" if self._url.endswith("/ai") else "/ai/health"
             status, _ = self._raw_request(
                 "GET",
-                self._url + "/ai/health",
+                self._url + health_path,
                 headers={"X-CostFlow-Client-Version": self._version_provider()},
                 body=None,
             )

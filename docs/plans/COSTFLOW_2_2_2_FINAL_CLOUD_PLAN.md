@@ -162,54 +162,56 @@ compile、JUnit 解析、ruff 和 docs 检查。最终精确提交只运行一�
 如实报告为两套隔离 Windows 环境，不冒充两台物理电脑。覆盖业务操作、事件/revision/hash、
 弱网、旧缓存哨兵，以及遮挡窗口/任务栏/二次启动/最小化恢复/NumPy/pandas/零错误弹窗。
 
-### 完整 Supabase 裸机重建硬门
+### 应用级恢复硬门与平台 DR 延期
 
-完整 Supabase 平台角色、ACL、扩展及数据裸机重建验证必须在发版前通过，且只允许在本机
-Docker/WSL 创建的一次性隔离环境执行。验证不得连接、覆盖或重建生产数据库，不得删除或
-重建真实用户账号，也不得把 Docker/WSL 变成桌面客户端的运行依赖。
+2.2.2 发版前保留应用级恢复硬门：使用已验证备份在一次性隔离 PostgreSQL 中恢复 CostFlow
+业务数据库，验证 43 张业务表、CostFlow 角色/RLS、账号 UUID/MFA 关联、对象权限、ledger、
+计数与内容哈希，并证明生产数据库回滚/重新应用步骤。验证不得连接、覆盖或重建生产数据库，
+不得删除或重建真实用户账号，也不得把 Docker/WSL 变成桌面客户端的运行依赖；证据不得包含
+密码 verifier、token、邮箱或其他敏感值。
 
-硬门必须：
-
-- 绑定已验证备份、精确 Supabase 镜像 digest 及该镜像对应的初始化/迁移流程；
-- 等待初始化阶段结束后的最终 PostgreSQL 实例持续稳定健康，不能以中间阶段的
-  `pg_isready` 作为完成证明；
-- 恢复并验证平台角色和 ACL、`auth`、`storage`、`graphql`、`cron`、`net`、RLS、
-  `costflow_business NOLOGIN`、43 张 CostFlow 业务表；
-- 验证账号 UUID/MFA、对象权限、业务计数和内容哈希，不在日志或证据中泄露密码 verifier、
-  token、邮箱或其他敏感值；
-- 生成绑定精确 commit/tree/source archive、镜像 digest、备份 SHA-256 和底层机器结果的
-  不可变证据，并在成功或失败后只清理该验证创建的容器、卷和临时文件。
-
-精确镜像来源、初始化链、角色权限、数据一致性或恢复过程任一无法证明时，发布必须停止。
+完整 Supabase 平台角色、ACL、扩展以及 `auth`/`storage`/`graphql`/`cron`/`net` 的裸机重建
+不属于 2.2.2 发布硬门，延期为发版后的独立平台 DR 工作。该延期不得削弱上述应用级恢复、
+数据一致性或生产回滚硬门，也不得在 2.2.2 发布过程中触碰生产平台身份。
 
 ### 公网 8443 关闭硬门
 
-2.2.2 不保留 2.2.1 的公网 8443 过渡期。在 `api.costflowx.com` 的 Auth、Business API、
-Admin API 和 AI Gateway 全入口 smoke 通过后，必须审计有界的近期 8443 访问日志并证明无
-外部系统依赖，随后在发版前只关闭公网 8443 入口。容器内部端口、Kong 与服务间通信不得
-因该操作改变。
+用户已明确确认 2.2.0 以来没有实际用户、没有旧兼容需要且没有已知外部系统依赖公网 8443，
+因此 2.2.2 不设置 24 小时访问日志审计门，也不保留 2.2.1 的公网 8443 过渡期。关闭前必须先
+通过 `api.costflowx.com` 的 Auth、Business API、Admin API 和 AI Gateway 全入口 smoke，
+并使用真实腾讯云 Lighthouse 工具、版本、脱敏身份上下文和 provider 只读 readback 验证精确
+关闭/重开/核对命令、原始规则哈希及实测耗时；自写 `exit_code=0` 不构成回滚证明。
 
-关闭前必须保存可验证、可执行且不含秘密的重新开放回滚步骤；关闭后必须同时证明旧公网
-入口不可达、`api.costflowx.com` 全入口仍正常。日志依赖结论、入口变更、回滚材料或双向
-可达性验证任一无法证明时，发布必须停止。
+随后只关闭公网 8443 规则，不改变容器内部端口、Kong 或服务间通信。关闭后必须由绑定已知
+外部执行器身份和全局可路由出口 IP 的公网探针证明旧入口不可达，并立即复验
+`api.costflowx.com` 全入口健康。任一关闭后检查失败时必须执行已验证的真实 provider 重开
+命令并回读证明原规则恢复；缺少站外探针、provider 工具/readback、回滚或新域名健康证据时
+发布必须停止。
 
 ### 发布顺序
 
-1. 提交版本号2.2.2、tracked plan/attestation、文档。
-2. 在本机 Docker/WSL 一次性隔离环境通过完整 Supabase 裸机重建硬门并清理隔离环境。
-3. 保存完整回滚材料。
-4. 先部署向后兼容的增量迁移、API、worker、SSE。
-5. 通过 `api.costflowx.com` 生产 smoke。
-6. 审计近期 8443 访问日志；确认无外部依赖后仅关闭公网入口，保存重新开放步骤，并验证
-   旧入口不可达、`api.costflowx.com` 全入口仍正常。
-7. 从精确提交无缓存构建并签名 EXE/Setup；独立 GUI 验收。
-8. 上传版本化资产并逐项回读 size/hash；最后上传 `releases.win.json`。
-9. feed 可下载后才提升 `MIN_CLIENT_VERSION=2.2.2`。
-10. 宿主机/Sandbox 更新后 post-promote smoke。
-11. 快进 `main` 并创建 annotated `v2.2.2` tag。
+1. 提交版本号 2.2.2、tracked plan/attestation、文档；中间阶段只运行受影响测试且不构建包。
+2. 通过应用级恢复硬门和 focused/static 证据后，自动运行且仅运行一次 pre-freeze 计划符合性
+   检查；它核对完成定义、已有硬门与后续硬门排程，不要求尚未发生的 staging/构建证据。
+3. 冻结唯一 final commit/tree/source archive；此后依次通过真实 PostgreSQL staging 和该
+   final H 唯一一次无 maxfail 八线程完整质量门。
+4. 对同一 final H 进行唯一一次无缓存签名构建，并只对最终签名字节进行唯一一次独立 GUI
+   验收；不得以中间构建或重复 GUI 验收替代。
+5. 保存完整回滚材料，部署向后兼容的增量迁移、API、worker、SSE，并通过
+   `api.costflowx.com` 全入口生产 smoke。
+6. 通过真实 provider 回滚预验证后只关闭公网 8443；由真实公网探针证明旧入口不可达、新域名
+   全入口健康和内部通信未变。失败立即执行并证明重开。
+7. 生成独立且不可变的 prepared 清单，绑定 final H、全部发布硬门与版本化资产；上传并逐项
+   回读 size/hash，最后上传 `releases.win.json`。
+8. feed 可下载后才提升 `MIN_CLIENT_VERSION=2.2.2`，完成宿主机/Sandbox 更新和
+   post-promote smoke，快进 `main` 并创建 annotated `v2.2.2` tag。
+9. 生成新的独立不可变 terminal 清单；terminal 引用 prepared 的 SHA-256、绑定相同 final
+   commit/tree/source archive，且仅当 `ready=true` 才认定 2.2.2 发布完成。terminal 不修改
+   prepared，也不重复运行计划审计；自动计划符合性检查全程只有 final-H 冻结前的一次。
 
-发版入口不得修改源码版本；必须只接受已提交版本、生成 immutable promotion manifest、
-强制 feed 最后上传并回读验证。
+发版入口不得修改源码版本；必须只接受已提交版本、生成上述两阶段 immutable manifests、
+强制 feed 最后上传并回读验证。完整 Supabase 平台裸机重建在发版后独立执行，不得重新打开
+本次已经通过的应用级恢复门。
 
 ## 8. 回滚与停止
 
