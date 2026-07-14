@@ -138,7 +138,7 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
                 )
               )
             union all
-            select project_id, amount
+            select project_id, coalesce(nullif(amount,''),'0')::numeric as amount
             from cloud_off_process_cost
             where org_id=%s and coalesce(is_deleted,0)=0
               and lower(coalesce(include_in_dynamic,'')) in ('yes','true','1','是')
