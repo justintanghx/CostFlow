@@ -160,11 +160,18 @@ def metrics_widget_payload(
 def project_budget_widget_payload(native: Mapping[str, Any]) -> dict[str, Any]:
     versions = [dict(row) for row in native.get("versions") or []]
     tabs = [dict(row) for row in native.get("tabs") or []]
+    project_id = _text(native.get("project_id"))
+    project_ids = [
+        _text(value) for value in native.get("project_ids") or [] if _text(value)
+    ]
+    if not project_ids and project_id and project_id != "__org__":
+        project_ids = [project_id]
     current = next((row for row in versions if bool(row.get("is_current"))), None)
     current = current or (versions[0] if versions else None)
     return {
         "schema_version": "project_budget_widget.v1",
-        "project_id": _text(native.get("project_id")),
+        "project_id": project_id,
+        "project_ids": project_ids,
         "versions": versions,
         "tabs": tabs,
         "current_version_id": _text((current or {}).get("version_id")),

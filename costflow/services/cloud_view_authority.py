@@ -32,6 +32,7 @@ COMPOSITE_WIDGET_FIELDS = {
         {
             "schema_version",
             "project_id",
+            "project_ids",
             "versions",
             "tabs",
             "current_version_id",

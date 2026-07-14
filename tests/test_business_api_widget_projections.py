@@ -138,6 +138,7 @@ def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:
     assert budget["presentation"]["widget_payload"]["schema_version"] == (
         "project_budget_widget.v1"
     )
+    assert budget["presentation"]["widget_payload"]["project_ids"] == ["p1"]
     assert budget["presentation"]["metadata"] == {"project_id": "p1"}
     assert budget["rows"][0]["row_key"] == "v1"
     assert budget["rows"][0]["row_actions"]["budget_version"]["payload"] == {
@@ -212,6 +213,7 @@ def test_org_budget_snapshot_matches_desktop_composite_contract() -> None:
 
     widget_payload = validated.presentation["widget_payload"]
     assert frozenset(widget_payload) == COMPOSITE_WIDGET_FIELDS["project_budget"]
+    assert widget_payload["project_ids"] == ["project-1", "project-2"]
     assert native["project_ids"] == ["project-1", "project-2"]
 
 

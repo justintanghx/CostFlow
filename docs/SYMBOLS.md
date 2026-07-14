@@ -3258,24 +3258,24 @@ _Fail-closed desktop authority state for the fourteen business views.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `SnapshotValidationError` | 78 | Raised when a cloud snapshot is not safe to publish to the UI. |
-| class | `ValidatedViewSnapshot` | 83 |  |
-| class | `CloudAuthorityState` | 96 | Generation-guarded atomic publication state for cloud business views. |
-| method | `CloudAuthorityState.__init__ `(private)`` | 99 |  |
-| method | `CloudAuthorityState.begin` | 105 |  |
-| method | `CloudAuthorityState.cancel` | 114 | Invalidate every in-flight load and return the new generation. |
-| method | `CloudAuthorityState.is_current` | 121 |  |
-| method | `CloudAuthorityState.current` | 129 |  |
-| method | `CloudAuthorityState.discard` | 133 | Discard a current transport-valid snapshot rejected by the UI schema. |
-| method | `CloudAuthorityState.invalidate` | 145 | Forget a previously published scope before a mandatory server reload. |
-| method | `CloudAuthorityState.load` | 155 | Load, verify, and atomically publish one complete authoritative snapshot. |
-| function | `validate_view_snapshot` | 180 |  |
-| function | `_validate_row `(private)`` | 272 |  |
-| function | `_validate_row_action `(private)`` | 342 |  |
-| function | `_required_revision `(private)`` | 372 |  |
-| function | `_validate_presentation_scope `(private)`` | 381 |  |
-| function | `canonical_content_hash` | 400 |  |
-| function | `_scope_signature `(private)`` | 410 |  |
+| class | `SnapshotValidationError` | 79 | Raised when a cloud snapshot is not safe to publish to the UI. |
+| class | `ValidatedViewSnapshot` | 84 |  |
+| class | `CloudAuthorityState` | 97 | Generation-guarded atomic publication state for cloud business views. |
+| method | `CloudAuthorityState.__init__ `(private)`` | 100 |  |
+| method | `CloudAuthorityState.begin` | 106 |  |
+| method | `CloudAuthorityState.cancel` | 115 | Invalidate every in-flight load and return the new generation. |
+| method | `CloudAuthorityState.is_current` | 122 |  |
+| method | `CloudAuthorityState.current` | 130 |  |
+| method | `CloudAuthorityState.discard` | 134 | Discard a current transport-valid snapshot rejected by the UI schema. |
+| method | `CloudAuthorityState.invalidate` | 146 | Forget a previously published scope before a mandatory server reload. |
+| method | `CloudAuthorityState.load` | 156 | Load, verify, and atomically publish one complete authoritative snapshot. |
+| function | `validate_view_snapshot` | 181 |  |
+| function | `_validate_row `(private)`` | 273 |  |
+| function | `_validate_row_action `(private)`` | 343 |  |
+| function | `_required_revision `(private)`` | 373 |  |
+| function | `_validate_presentation_scope `(private)`` | 382 |  |
+| function | `canonical_content_hash` | 401 |  |
+| function | `_scope_signature `(private)`` | 411 |  |
 
 ### `costflow/services/conflict_resolution.py`
 
