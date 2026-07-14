@@ -30,6 +30,11 @@ DEFAULT_EVIDENCE_DIR = ROOT / "full_gate_out" / "local-dump-restore"
 CONTAINER_PREFIX = "costflow-restore-"
 FORBIDDEN_CONTAINER_NAME = "costflow-222-server-pg"
 CONTAINER_PORT = "5432/tcp"
+RESTORE_ROLE = "supabase_admin"
+ADMIN_DATABASE = "postgres"
+DEFAULT_RESTORE_DATABASE = "costflow_restore"
+POSTGRES_INIT_COMPLETE_MARKER = "PostgreSQL init process complete; ready for start up."
+POSTGRES_FINAL_READY_MARKER = "database system is ready to accept connections"
 READY_ATTEMPTS = 90
 READY_POLL_SECONDS = 1.0
 DEFAULT_TIMEOUT_SECONDS = 900
@@ -111,6 +116,88 @@ def _command_summary(completed: subprocess.CompletedProcess[str]) -> dict[str, A
     }
 
 
+def _restore_diagnostic_code(stderr: str | bytes | None) -> str:
+    if stderr is None:
+        normalized = ""
+    elif isinstance(stderr, bytes):
+        normalized = stderr.decode("utf-8", errors="replace").lower()
+    else:
+        normalized = stderr.lower()
+    if "role" in normalized and "does not exist" in normalized:
+        return "missing_role"
+    if "already exists" in normalized:
+        return "object_already_exists"
+    if "must be member of role" in normalized:
+        return "role_membership_required"
+    if "permission denied" in normalized:
+        return "permission_denied"
+    return "unclassified"
+
+
+def _restore_diagnostic_summary(stderr: str | bytes | None) -> str | None:
+    if stderr is None:
+        return None
+    if isinstance(stderr, bytes):
+        text = stderr.decode("utf-8", errors="replace")
+    else:
+        text = stderr
+    if "pg_restore:" not in text.lower():
+        return None
+    headline = text.split("Command was:", 1)[0]
+    headline = re.sub(r'"[^"\r\n]*"', '"<redacted>"', headline)
+    headline = re.sub(r"'[^'\r\n]*'", "'<redacted>'", headline)
+    headline = re.sub(
+        r"postgres(?:ql)?://\S+", "postgresql://<redacted>", headline, flags=re.I
+    )
+    headline = re.sub(r"password=\S+", "password=<redacted>", headline, flags=re.I)
+    return " ".join(headline.split())[:320]
+
+
+def _server_diagnostic_code(logs: str | bytes | None) -> str:
+    if logs is None:
+        normalized = ""
+    elif isinstance(logs, bytes):
+        normalized = logs.decode("utf-8", errors="replace").lower()
+    else:
+        normalized = logs.lower()
+    if "out of memory" in normalized or "oom" in normalized:
+        return "out_of_memory"
+    if "signal 11" in normalized or "segmentation fault" in normalized:
+        return "segmentation_fault"
+    if "signal 9" in normalized or "killed" in normalized:
+        return "process_killed"
+    if "panic" in normalized:
+        return "postgres_panic"
+    if "fatal" in normalized:
+        return "postgres_fatal"
+    return "unclassified"
+
+
+def _server_diagnostic_summary(logs: str | bytes | None) -> str | None:
+    if logs is None:
+        return None
+    if isinstance(logs, bytes):
+        text = logs.decode("utf-8", errors="replace")
+    else:
+        text = logs
+    markers = ("fatal:", "panic:", "terminated by signal", "out of memory")
+    relevant = [
+        line.strip()
+        for line in text.splitlines()
+        if any(marker in line.lower() for marker in markers)
+    ]
+    if not relevant:
+        return None
+    summary = " | ".join(relevant[-4:])
+    summary = re.sub(r'"[^"\r\n]*"', '"<redacted>"', summary)
+    summary = re.sub(r"'[^'\r\n]*'", "'<redacted>'", summary)
+    summary = re.sub(
+        r"postgres(?:ql)?://\S+", "postgresql://<redacted>", summary, flags=re.I
+    )
+    summary = re.sub(r"password=\S+", "password=<redacted>", summary, flags=re.I)
+    return " ".join(summary.split())[:640]
+
+
 def _run(
     runner: Callable[..., subprocess.CompletedProcess[str]],
     command: Sequence[str],
@@ -146,6 +233,8 @@ def _validated_request(
     apply: bool,
     no_owner: bool,
     no_acl: bool,
+    schema: str | None,
+    required_nologin_roles: Sequence[str],
     verify_command: Sequence[str],
 ) -> tuple[dict[str, Any], Path]:
     image_match = IMMUTABLE_IMAGE_RE.fullmatch(image)
@@ -156,6 +245,11 @@ def _validated_request(
         raise RestoreFailure("dump_sha256_invalid")
     if not DATABASE_RE.fullmatch(database):
         raise RestoreFailure("database_name_invalid")
+    if schema is not None and not DATABASE_RE.fullmatch(schema):
+        raise RestoreFailure("schema_name_invalid")
+    normalized_roles = list(dict.fromkeys(str(role).strip() for role in required_nologin_roles))
+    if any(not DATABASE_RE.fullmatch(role) for role in normalized_roles):
+        raise RestoreFailure("required_role_name_invalid")
     normalized_run_id = str(run_id or "").strip().lower()
     if RUN_ID_RE.fullmatch(normalized_run_id) is None:
         raise RestoreFailure("run_id_invalid")
@@ -205,6 +299,15 @@ def _validated_request(
         },
         "restore": {
             "database": database,
+            "schema": schema,
+            "executor_role": RESTORE_ROLE,
+            "executor_role_superuser_verified": False,
+            "platform_event_triggers_suspended": None,
+            "platform_event_triggers_total": None,
+            "platform_event_triggers_disabled": None,
+            "required_nologin_roles": [
+                {"role": role, "verified": False} for role in normalized_roles
+            ],
             "preserve_owner": not no_owner,
             "preserve_acl": not no_acl,
             "returncode": None,
@@ -392,13 +495,26 @@ def _wait_ready(
 ) -> tuple[int, dict[str, Any]]:
     last_summary: dict[str, Any] = {}
     for attempt in range(1, READY_ATTEMPTS + 1):
+        init_logs = _run(
+            runner,
+            ["docker", "logs", "--tail", "200", container_id],
+            timeout=timeout,
+        )
+        combined_logs = (init_logs.stdout or "") + (init_logs.stderr or "")
+        init_marker_index = combined_logs.rfind(POSTGRES_INIT_COMPLETE_MARKER)
+        final_ready_index = combined_logs.lower().rfind(POSTGRES_FINAL_READY_MARKER)
+        init_complete = init_logs.returncode == 0 and init_marker_index >= 0
+        final_server_ready = init_complete and final_ready_index > init_marker_index
         completed = _run(
             runner,
             ["docker", "exec", container_id, "pg_isready", "-U", "postgres", "-d", database],
             timeout=timeout,
         )
         last_summary = _command_summary(completed)
-        if completed.returncode == 0:
+        last_summary["init_complete"] = init_complete
+        last_summary["final_server_ready"] = final_server_ready
+        last_summary["container_log"] = _command_summary(init_logs)
+        if final_server_ready and completed.returncode == 0:
             return attempt, last_summary
         if attempt < READY_ATTEMPTS:
             sleeper(READY_POLL_SECONDS)
@@ -412,6 +528,7 @@ def _restore_dump(
     database: str,
     no_owner: bool,
     no_acl: bool,
+    schema: str | None,
     timeout: int,
 ) -> subprocess.CompletedProcess[str]:
     command = [
@@ -420,7 +537,7 @@ def _restore_dump(
         container_id,
         "pg_restore",
         "-U",
-        "postgres",
+        RESTORE_ROLE,
         "-d",
         database,
         "--exit-on-error",
@@ -429,8 +546,194 @@ def _restore_dump(
         command.append("--no-owner")
     if no_acl:
         command.append("--no-acl")
+    if schema is not None:
+        command.extend(("--schema", schema))
     command.append("/restore/input.dump")
     return _run(runner, command, timeout=timeout)
+
+
+def _verify_restore_role(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    database: str,
+    timeout: int,
+) -> None:
+    completed = _run(
+        runner,
+        [
+            "docker",
+            "exec",
+            container_id,
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            database,
+            "-AtX",
+            "--set=ON_ERROR_STOP=1",
+            "--command",
+            f"select rolsuper from pg_roles where rolname='{RESTORE_ROLE}';",
+        ],
+        timeout=timeout,
+    )
+    if completed.returncode != 0 or (completed.stdout or "").strip() != "t":
+        raise RestoreFailure("restore_role_not_superuser")
+
+
+def _create_restore_database(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    database: str,
+    timeout: int,
+) -> None:
+    completed = _run(
+        runner,
+        [
+            "docker",
+            "exec",
+            container_id,
+            "createdb",
+            "-U",
+            RESTORE_ROLE,
+            "--template=template0",
+            f"--owner={RESTORE_ROLE}",
+            database,
+        ],
+        timeout=timeout,
+    )
+    if completed.returncode != 0:
+        raise RestoreFailure("restore_database_create_failed")
+
+
+def _ensure_nologin_roles(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    roles: Sequence[str],
+    timeout: int,
+) -> list[dict[str, Any]]:
+    verified: list[dict[str, Any]] = []
+    for role in roles:
+        sql = f"""
+do $costflow$
+begin
+  if not exists (select 1 from pg_roles where rolname = '{role}') then
+    execute 'create role {role} nologin';
+  end if;
+end
+$costflow$;
+select rolcanlogin from pg_roles where rolname = '{role}';
+""".strip()
+        completed = _run(
+            runner,
+            [
+                "docker",
+                "exec",
+                container_id,
+                "psql",
+                "-U",
+                RESTORE_ROLE,
+                "-d",
+                ADMIN_DATABASE,
+                "-AtX",
+                "--set=ON_ERROR_STOP=1",
+                "--command",
+                sql,
+            ],
+            timeout=timeout,
+        )
+        if completed.returncode != 0 or (completed.stdout or "").strip().splitlines()[-1:] != [
+            "f"
+        ]:
+            raise RestoreFailure("required_nologin_role_invalid")
+        verified.append({"role": role, "verified": True})
+    return verified
+
+
+def _suspend_platform_event_triggers(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    database: str,
+    timeout: int,
+) -> int:
+    sql = """
+do $costflow$
+declare item record;
+begin
+  for item in select evtname from pg_event_trigger loop
+    execute format('alter event trigger %I disable', item.evtname);
+  end loop;
+end
+$costflow$;
+select count(*) from pg_event_trigger where evtenabled = 'D';
+""".strip()
+    completed = _run(
+        runner,
+        [
+            "docker",
+            "exec",
+            container_id,
+            "psql",
+            "-U",
+            RESTORE_ROLE,
+            "-d",
+            database,
+            "-AtX",
+            "--set=ON_ERROR_STOP=1",
+            "--command",
+            sql,
+        ],
+        timeout=timeout,
+    )
+    if completed.returncode != 0:
+        raise RestoreFailure("platform_event_trigger_suspend_failed")
+    try:
+        return int((completed.stdout or "").strip().splitlines()[-1])
+    except (IndexError, ValueError) as exc:
+        raise RestoreFailure("platform_event_trigger_suspend_invalid") from exc
+
+
+def _verify_platform_event_triggers_enabled(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    database: str,
+    timeout: int,
+) -> tuple[int, int]:
+    completed = _run(
+        runner,
+        [
+            "docker",
+            "exec",
+            container_id,
+            "psql",
+            "-U",
+            RESTORE_ROLE,
+            "-d",
+            database,
+            "-AtX",
+            "--set=ON_ERROR_STOP=1",
+            "--command",
+            (
+                "select count(*), count(*) filter (where evtenabled = 'D') "
+                "from pg_event_trigger;"
+            ),
+        ],
+        timeout=timeout,
+    )
+    if completed.returncode != 0:
+        raise RestoreFailure("platform_event_trigger_verify_failed")
+    parts = (completed.stdout or "").strip().split("|")
+    try:
+        total, disabled = (int(parts[0]), int(parts[1]))
+    except (IndexError, ValueError) as exc:
+        raise RestoreFailure("platform_event_trigger_verify_invalid") from exc
+    if disabled != 0:
+        raise RestoreFailure("platform_event_trigger_left_disabled")
+    return total, disabled
 
 
 def _read_metadata(
@@ -503,6 +806,8 @@ def _execute(
     database: str,
     no_owner: bool,
     no_acl: bool,
+    schema: str | None,
+    required_nologin_roles: Sequence[str],
     verify_command: Sequence[str],
     timeout: int,
     runner: Callable[..., subprocess.CompletedProcess[str]],
@@ -556,12 +861,39 @@ def _execute(
         attempts, readiness = _wait_ready(
             runner=runner,
             container_id=container_id,
-            database=database,
+            database=ADMIN_DATABASE,
             timeout=timeout,
             sleeper=sleeper,
         )
         manifest["container"].update(
             {"readiness_attempts": attempts, "readiness": readiness}
+        )
+        _verify_restore_role(
+            runner=runner,
+            container_id=container_id,
+            database=ADMIN_DATABASE,
+            timeout=timeout,
+        )
+        manifest["restore"]["executor_role_superuser_verified"] = True
+        manifest["restore"]["required_nologin_roles"] = _ensure_nologin_roles(
+            runner=runner,
+            container_id=container_id,
+            roles=required_nologin_roles,
+            timeout=timeout,
+        )
+        _create_restore_database(
+            runner=runner,
+            container_id=container_id,
+            database=database,
+            timeout=timeout,
+        )
+        manifest["restore"]["platform_event_triggers_suspended"] = (
+            _suspend_platform_event_triggers(
+                runner=runner,
+                container_id=container_id,
+                database=database,
+                timeout=timeout,
+            )
         )
         restored = _restore_dump(
             runner=runner,
@@ -569,11 +901,30 @@ def _execute(
             database=database,
             no_owner=no_owner,
             no_acl=no_acl,
+            schema=schema,
             timeout=timeout,
         )
         manifest["restore"].update(_command_summary(restored))
         if restored.returncode != 0:
+            manifest["restore"]["diagnostic_code"] = _restore_diagnostic_code(
+                restored.stderr
+            )
+            diagnostic_summary = _restore_diagnostic_summary(restored.stderr)
+            if diagnostic_summary is not None:
+                manifest["restore"]["diagnostic_summary"] = diagnostic_summary
             raise RestoreFailure("restore_failed")
+        trigger_total, trigger_disabled = _verify_platform_event_triggers_enabled(
+            runner=runner,
+            container_id=container_id,
+            database=database,
+            timeout=timeout,
+        )
+        manifest["restore"].update(
+            {
+                "platform_event_triggers_total": trigger_total,
+                "platform_event_triggers_disabled": trigger_disabled,
+            }
+        )
         manifest["metadata"] = _read_metadata(
             runner=runner,
             container_id=container_id,
@@ -601,6 +952,29 @@ def _execute(
                 raise RestoreFailure("verification_failed")
     except RestoreFailure as exc:
         failure = exc
+        if container_id is not None and identity_verified:
+            try:
+                logs = _run(
+                    runner,
+                    ["docker", "logs", "--tail", "80", container_id],
+                    timeout=timeout,
+                )
+            except RestoreFailure:
+                manifest["container"]["server_diagnostic_code"] = "unavailable"
+            else:
+                manifest["container"].update(
+                    {
+                        "server_diagnostic_code": _server_diagnostic_code(
+                            (logs.stdout or "") + (logs.stderr or "")
+                        ),
+                        "server_log": _command_summary(logs),
+                    }
+                )
+                server_summary = _server_diagnostic_summary(
+                    (logs.stdout or "") + (logs.stderr or "")
+                )
+                if server_summary is not None:
+                    manifest["container"]["server_diagnostic_summary"] = server_summary
     finally:
         if container_id is None:
             manifest["cleanup"]["status"] = "not_needed"
@@ -639,11 +1013,13 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--dump", type=Path, required=True)
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--image", required=True)
-    parser.add_argument("--database", default="postgres")
+    parser.add_argument("--database", default=DEFAULT_RESTORE_DATABASE)
     parser.add_argument("--json-out", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--no-owner", action="store_true")
     parser.add_argument("--no-acl", action="store_true")
+    parser.add_argument("--schema")
+    parser.add_argument("--ensure-nologin-role", action="append", default=[])
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--verify-command", nargs=argparse.REMAINDER, default=[])
     return parser
@@ -691,6 +1067,8 @@ def main(
             apply=args.apply,
             no_owner=args.no_owner,
             no_acl=args.no_acl,
+            schema=args.schema,
+            required_nologin_roles=args.ensure_nologin_role,
             verify_command=args.verify_command,
         )
     except RestoreFailure as exc:
@@ -711,6 +1089,8 @@ def main(
         database=args.database,
         no_owner=args.no_owner,
         no_acl=args.no_acl,
+        schema=args.schema,
+        required_nologin_roles=args.ensure_nologin_role,
         verify_command=args.verify_command,
         timeout=args.timeout_seconds,
         runner=command_runner,

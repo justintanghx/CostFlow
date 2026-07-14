@@ -11,6 +11,11 @@
   5. coscmd 上传 release_out/ 到 COS
   6. 自动校验产物可访问
 
+  2.2.2 uses three explicit fail-closed phases. Build creates and signs local
+  bytes only. PrepareAndPromote requires full-gate, staging, signed-GUI,
+  deployed-source and production-smoke evidence before publishing the feed
+  last. Terminal runs only after post-promote smoke, main and annotated tag.
+
   一次性准备 (仅做一次):
   - winget install Microsoft.DotNet.SDK.8
   - dotnet tool install -g vpk
@@ -57,6 +62,19 @@ param(
     [switch]$SkipBuild,
     [switch]$DryRun,
 
+    [ValidateSet("Build", "PrepareAndPromote", "Terminal")]
+    [string]$ReleasePhase = "Build",
+
+    [string]$FullGateEvidence = "",
+    [string]$StagingEvidence = "",
+    [string]$SignedGuiEvidence = "",
+    [string]$DeployedSourceEvidence = "",
+    [string]$ProductionSmokeEvidence = "",
+    [string]$PreparedManifest = "",
+    [string]$PostPromoteEvidence = "",
+    [string]$ReleaseTag = "v2.2.2",
+    [string]$MainRef = "main",
+
     [string]$PfxPath = "C:\CostFlowSigningCerts\code-signing.pfx",
     [string]$CaCerPath = "C:\CostFlowSigningCerts\costflow_ca.cer",
     [string]$BundleDir = "dist\CostFlow_bundles",
@@ -78,6 +96,49 @@ function Step($n, $msg) {
 # ============================================================================
 Step "0/6" "前置检查"
 
+$preparedEvidence = @{
+    FullGate = $FullGateEvidence
+    Staging = $StagingEvidence
+    SignedGui = $SignedGuiEvidence
+    DeployedSource = $DeployedSourceEvidence
+    ProductionSmoke = $ProductionSmokeEvidence
+}
+
+if ($ReleasePhase -eq "Terminal") {
+    Step "terminal" "Create independent terminal manifest"
+    if (-not $PreparedManifest) {
+        $PreparedManifest = "release_out\promotion-prepared-$Version.json"
+    }
+    if (-not (Test-Path -LiteralPath $PreparedManifest -PathType Leaf)) {
+        throw "prepared manifest is missing: $PreparedManifest"
+    }
+    if (-not $PostPromoteEvidence -or -not (Test-Path -LiteralPath $PostPromoteEvidence -PathType Leaf)) {
+        throw "post-promote evidence is missing: $PostPromoteEvidence"
+    }
+    $terminalManifest = "release_out\promotion-terminal-$Version.json"
+    python scripts\release_promotion_manifest.py terminal `
+        --prepared-manifest $PreparedManifest `
+        --post-promote-evidence $PostPromoteEvidence `
+        --tag $ReleaseTag `
+        --main-ref $MainRef `
+        --json-out $terminalManifest
+    if ($LASTEXITCODE -ne 0) { throw "terminal manifest is not ready" }
+    $terminalPayload = Get-Content -LiteralPath $terminalManifest -Raw | ConvertFrom-Json
+    if ($terminalPayload.ready -ne $true -or $terminalPayload.manifest_type -ne "terminal") {
+        throw "terminal manifest did not return ready=true"
+    }
+    Write-Host "CostFlow $Version terminal release identity READY: $terminalManifest" -ForegroundColor Green
+    return
+}
+if ($ReleasePhase -eq "PrepareAndPromote") {
+    foreach ($entry in $preparedEvidence.GetEnumerator()) {
+        if (-not $entry.Value -or -not (Test-Path -LiteralPath $entry.Value -PathType Leaf)) {
+            throw "$($entry.Key) evidence is missing: $($entry.Value)"
+        }
+    }
+}
+
+if ($ReleasePhase -eq "Build") {
 if (-not (Test-Path $PfxPath)) {
     Write-Error "PFX 找不到: $PfxPath. 先跑 scripts\gen_signing_cert.ps1 生成 CA."
     exit 1
@@ -98,6 +159,7 @@ if (-not (Test-Path $vpk)) {
     Write-Error "vpk 没装. 跑: dotnet tool install -g vpk"
     exit 1
 }
+}
 
 # ============================================================================
 # [1/6] 验证 immutable source/version（发版脚本不得改源码）
@@ -109,6 +171,7 @@ if ($LASTEXITCODE -ne 0) { throw "git status 失败" }
 if ($trackedDirty) {
     throw "tracked worktree 不干净；请先提交版本和文档，再从精确提交构建"
 }
+
 $initPath = "costflow\__init__.py"
 $versionSource = Get-Content $initPath -Raw
 $versionMatch = [regex]::Match($versionSource, '__version__\s*=\s*"([^"]+)"')
@@ -131,6 +194,7 @@ Write-Host "  source=$sourceCommit tree=$sourceTree archive_sha256=$sourceArchiv
 # ============================================================================
 # [2/6] PyInstaller
 # ============================================================================
+if ($ReleasePhase -eq "Build") {
 if (-not $SkipBuild) {
     Step "2/6" "PyInstaller (~5-10 分钟)"
     Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
@@ -190,6 +254,7 @@ if ($FullSetup) {
 } else {
     Step "4/6" "SKIP Full Setup (无 -FullSetup 参数, 老用户走差量更新)"
 }
+}
 
 # ============================================================================
 # [5/6] 生成 immutable promotion manifest；feed 强制最后发布
@@ -213,14 +278,24 @@ if ($FullSetup) {
     }
 }
 
-$promotionManifest = "release_out\promotion-manifest-$Version.json"
-python scripts\release_promotion_manifest.py build `
+if ($ReleasePhase -eq "Build") {
+    Write-Host "Signed build READY; run independent GUI acceptance before PrepareAndPromote" -ForegroundColor Green
+    return
+}
+
+$promotionManifest = "release_out\promotion-prepared-$Version.json"
+python scripts\release_promotion_manifest.py prepared `
     --release-dir release_out `
     --version $Version `
     --source-commit $sourceCommit `
     --source-tree $sourceTree `
     --source-archive-sha256 $sourceArchiveSha256 `
     --signer-thumbprint $mainThumbprint `
+    --full-gate-evidence $FullGateEvidence `
+    --staging-evidence $StagingEvidence `
+    --signed-gui-evidence $SignedGuiEvidence `
+    --deployed-source-evidence $DeployedSourceEvidence `
+    --production-smoke-evidence $ProductionSmokeEvidence `
     --json-out $promotionManifest
 if ($LASTEXITCODE -ne 0) { throw "promotion manifest 未就绪" }
 
@@ -247,7 +322,7 @@ if (-not $DryRun) {
         $r = Invoke-WebRequest "$cosBase/releases.win.json" -UseBasicParsing -ErrorAction Stop
         Write-Host "  ✅ releases.win.json HTTP $($r.StatusCode)"
     } catch {
-        Write-Warning "releases.win.json 拉不到: $_"
+        throw "releases.win.json 拉不到: $_"
     }
 }
 
@@ -255,7 +330,11 @@ if (-not $DryRun) {
 # 完成
 # ============================================================================
 Write-Host ""
-Write-Host "🎉 发版完成: CostFlow $Version" -ForegroundColor Green
+if ($DryRun) {
+    Write-Host "CostFlow $Version prepared manifest READY; no remote upload occurred" -ForegroundColor Yellow
+} else {
+    Write-Host "CostFlow $Version assets promoted; terminal manifest is still required" -ForegroundColor Yellow
+}
 Write-Host ""
 Write-Host "用户体验:"
 Write-Host "  - 老用户开 CostFlow → 4 秒后自动检测 → 弹'发现新版本 $Version' → 点'是' → 升级 → 自动重启"

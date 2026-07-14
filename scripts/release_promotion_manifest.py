@@ -21,6 +21,16 @@ from pathlib import Path
 from typing import Any
 
 FEED_NAME = "releases.win.json"
+RELEASE_EVIDENCE_SCHEMA = "costflow.release_evidence.v1"
+PREPARED_EVIDENCE_TYPES = (
+    "full_gate",
+    "staging",
+    "signed_gui",
+    "deployed_source",
+    "production_smoke",
+)
+POST_PROMOTE_EVIDENCE_TYPE = "post_promote_smoke"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _sha256(path: Path) -> str:
@@ -101,6 +111,98 @@ def _metadata_issues(root: Path, *, version: str, asset_names: set[str]) -> list
     return issues
 
 
+def _load_json_object(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"evidence is not readable JSON: {path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"evidence root must be an object: {path}")
+    return payload
+
+
+def _load_bound_evidence(
+    path: Path,
+    *,
+    evidence_type: str,
+    source: dict[str, str],
+    signer_thumbprint: str = "",
+) -> dict[str, Any]:
+    resolved = Path(path).resolve()
+    if not resolved.is_file():
+        raise ValueError(f"{evidence_type} evidence file is missing: {resolved}")
+    payload = _load_json_object(resolved)
+    if payload.get("schema") != RELEASE_EVIDENCE_SCHEMA:
+        raise ValueError(
+            f"{evidence_type} evidence schema must equal {RELEASE_EVIDENCE_SCHEMA}"
+        )
+    if payload.get("evidence_type") != evidence_type:
+        raise ValueError(f"{evidence_type} evidence type does not match")
+    if payload.get("release_version") != "2.2.2":
+        raise ValueError(f"{evidence_type} evidence release_version must equal 2.2.2")
+    if payload.get("terminal_status") != "passed" or payload.get("ready") is not True:
+        raise ValueError(f"{evidence_type} evidence is not terminal passed")
+    binding = payload.get("binding")
+    binding = binding if isinstance(binding, dict) else {}
+    source_fields = {
+        "commit": "commit",
+        "tree": "tree",
+        "source_archive_sha256": "archive_sha256",
+    }
+    for field, source_field in source_fields.items():
+        actual = str(binding.get(field) or "").strip().lower()
+        if actual != source[source_field]:
+            raise ValueError(f"{evidence_type} evidence {field} does not match source")
+    if signer_thumbprint:
+        actual_signer = str(payload.get("signer_thumbprint") or "").strip().upper()
+        if actual_signer != signer_thumbprint:
+            raise ValueError(f"{evidence_type} evidence signer does not match signed build")
+    raw_artifacts = payload.get("artifacts")
+    if not isinstance(raw_artifacts, list) or not raw_artifacts:
+        raise ValueError(f"{evidence_type} evidence has no bound artifacts")
+    artifacts: list[dict[str, Any]] = []
+    for index, raw_artifact in enumerate(raw_artifacts):
+        if not isinstance(raw_artifact, dict):
+            raise ValueError(f"{evidence_type} artifact[{index}] is not an object")
+        label = str(raw_artifact.get("label") or "").strip()
+        raw_path = Path(str(raw_artifact.get("path") or ""))
+        artifact_path = raw_path if raw_path.is_absolute() else resolved.parent / raw_path
+        artifact_path = artifact_path.resolve()
+        expected_sha256 = _require_hex(
+            raw_artifact.get("sha256"),
+            64,
+            field=f"{evidence_type}.artifacts[{index}].sha256",
+        )
+        if not label:
+            raise ValueError(f"{evidence_type} artifact[{index}] label is missing")
+        if not artifact_path.is_file():
+            raise ValueError(
+                f"{evidence_type} artifact[{index}] file is missing: {artifact_path}"
+            )
+        actual_sha256 = _sha256(artifact_path)
+        if actual_sha256 != expected_sha256:
+            raise ValueError(f"{evidence_type} artifact[{index}] SHA-256 mismatch")
+        artifacts.append(
+            {
+                "label": label,
+                "path": str(artifact_path),
+                "size": artifact_path.stat().st_size,
+                "sha256": actual_sha256,
+            }
+        )
+    return {
+        "path": str(resolved),
+        "size": resolved.stat().st_size,
+        "sha256": _sha256(resolved),
+        "schema": RELEASE_EVIDENCE_SCHEMA,
+        "evidence_type": evidence_type,
+        "terminal_status": "passed",
+        "source": dict(source),
+        "artifacts": artifacts,
+        **({"signer_thumbprint": signer_thumbprint} if signer_thumbprint else {}),
+    }
+
+
 def build_promotion_manifest(
     release_dir: Path,
     *,
@@ -109,19 +211,36 @@ def build_promotion_manifest(
     source_tree: str,
     source_archive_sha256: str,
     signer_thumbprint: str,
+    evidence_paths: dict[str, Path],
 ) -> dict[str, Any]:
     root = release_dir.resolve()
     if not root.is_dir():
         raise ValueError(f"release directory does not exist: {root}")
     clean_version = str(version or "").strip()
-    if not clean_version:
-        raise ValueError("version is required")
+    if clean_version != "2.2.2":
+        raise ValueError("prepared promotion version must equal 2.2.2")
     source = {
         "commit": _require_hex(source_commit, 40, field="source_commit"),
         "tree": _require_hex(source_tree, 40, field="source_tree"),
         "archive_sha256": _require_hex(source_archive_sha256, 64, field="source_archive_sha256"),
     }
     signer = _require_hex(signer_thumbprint, 40, field="signer_thumbprint").upper()
+    if set(evidence_paths) != set(PREPARED_EVIDENCE_TYPES):
+        missing_evidence = sorted(set(PREPARED_EVIDENCE_TYPES) - set(evidence_paths))
+        extra_evidence = sorted(set(evidence_paths) - set(PREPARED_EVIDENCE_TYPES))
+        raise ValueError(
+            "prepared evidence matrix mismatch: "
+            f"missing={missing_evidence}, extra={extra_evidence}"
+        )
+    evidence = {
+        evidence_type: _load_bound_evidence(
+            evidence_paths[evidence_type],
+            evidence_type=evidence_type,
+            source=source,
+            signer_thumbprint=signer if evidence_type == "signed_gui" else "",
+        )
+        for evidence_type in PREPARED_EVIDENCE_TYPES
+    }
 
     assets: list[dict[str, Any]] = []
     seen_roles: set[str] = set()
@@ -169,23 +288,29 @@ def build_promotion_manifest(
     )
     ready = not issues and bool(upload_order) and upload_order[-1] == FEED_NAME
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "manifest_type": "prepared",
         "generated_at": datetime.now(UTC).isoformat(),
         "ready": ready,
         "version": clean_version,
         "release_dir": str(root),
         "source": source,
         "signer_thumbprint": signer,
+        "evidence": evidence,
         "issues": issues,
         "assets": assets,
         "upload_order": upload_order,
-        "feed_published_last": ready,
+        "feed_upload_planned_last": ready,
     }
 
 
 def load_promotion_manifest(path: Path) -> dict[str, Any]:
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict) or payload.get("schema_version", 1) != 1:
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema_version") != 2
+        or payload.get("manifest_type") != "prepared"
+    ):
         raise ValueError("unsupported promotion manifest schema")
     order = payload.get("upload_order")
     if not isinstance(order, list) or not order or order[-1] != FEED_NAME:
@@ -194,6 +319,38 @@ def load_promotion_manifest(path: Path) -> dict[str, Any]:
         raise ValueError("promotion upload_order contains duplicates")
     if payload.get("ready") is not True:
         raise ValueError("promotion manifest is not ready")
+    if payload.get("version") != "2.2.2":
+        raise ValueError("prepared promotion version must equal 2.2.2")
+    if payload.get("feed_upload_planned_last") is not True:
+        raise ValueError("prepared manifest does not bind a feed-last upload plan")
+    source_raw = payload.get("source")
+    source_raw = source_raw if isinstance(source_raw, dict) else {}
+    source = {
+        "commit": _require_hex(source_raw.get("commit"), 40, field="source.commit"),
+        "tree": _require_hex(source_raw.get("tree"), 40, field="source.tree"),
+        "archive_sha256": _require_hex(
+            source_raw.get("archive_sha256"), 64, field="source.archive_sha256"
+        ),
+    }
+    evidence_raw = payload.get("evidence")
+    evidence_raw = evidence_raw if isinstance(evidence_raw, dict) else {}
+    if set(evidence_raw) != set(PREPARED_EVIDENCE_TYPES):
+        raise ValueError("prepared evidence matrix is incomplete")
+    signer = _require_hex(
+        payload.get("signer_thumbprint"), 40, field="signer_thumbprint"
+    ).upper()
+    for evidence_type in PREPARED_EVIDENCE_TYPES:
+        declared = evidence_raw.get(evidence_type)
+        if not isinstance(declared, dict):
+            raise ValueError(f"{evidence_type} evidence descriptor is missing")
+        actual = _load_bound_evidence(
+            Path(str(declared.get("path") or "")),
+            evidence_type=evidence_type,
+            source=source,
+            signer_thumbprint=signer if evidence_type == "signed_gui" else "",
+        )
+        if actual != declared:
+            raise ValueError(f"{evidence_type} evidence changed after manifest creation")
     by_name = {
         str(item.get("name")): item
         for item in payload.get("assets") or []
@@ -213,6 +370,104 @@ def load_promotion_manifest(path: Path) -> dict[str, Any]:
     return payload
 
 
+def _git_output(args: list[str]) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if completed.returncode != 0:
+        raise ValueError(f"git {' '.join(args)} failed with rc={completed.returncode}")
+    return completed.stdout.strip()
+
+
+def build_terminal_manifest(
+    prepared_manifest_path: Path,
+    *,
+    post_promote_evidence_path: Path,
+    tag: str = "v2.2.2",
+    main_ref: str = "main",
+    git_run: Callable[[list[str]], str] = _git_output,
+) -> dict[str, Any]:
+    prepared_path = Path(prepared_manifest_path).resolve()
+    prepared = load_promotion_manifest(prepared_path)
+    source = dict(prepared["source"])
+    post_promote = _load_bound_evidence(
+        post_promote_evidence_path,
+        evidence_type=POST_PROMOTE_EVIDENCE_TYPE,
+        source=source,
+    )
+    tag_name = str(tag or "").strip()
+    if tag_name != f"v{prepared['version']}":
+        raise ValueError("terminal tag must exactly match the prepared version")
+    tag_ref = f"refs/tags/{tag_name}"
+    if git_run(["cat-file", "-t", tag_ref]).strip() != "tag":
+        raise ValueError(f"{tag_name} must be an annotated tag")
+    tag_target = git_run(["rev-list", "-n", "1", tag_name]).strip().lower()
+    if tag_target != source["commit"]:
+        raise ValueError("annotated tag target does not match prepared source commit")
+    main_target = git_run(["rev-parse", main_ref]).strip().lower()
+    if main_target != source["commit"]:
+        raise ValueError("main ref does not match prepared source commit")
+    tag_message = git_run(
+        ["for-each-ref", "--format=%(contents)", tag_ref]
+    )
+    prepared_sha256 = _sha256(prepared_path)
+    required_tag_bindings = {
+        source["commit"],
+        source["tree"],
+        source["archive_sha256"],
+        prepared_sha256,
+        post_promote["sha256"],
+        *(str(item["sha256"]) for item in prepared["assets"]),
+        *(str(item["sha256"]) for item in prepared["evidence"].values()),
+        *(
+            str(artifact["sha256"])
+            for item in prepared["evidence"].values()
+            for artifact in item["artifacts"]
+        ),
+        *(str(artifact["sha256"]) for artifact in post_promote["artifacts"]),
+    }
+    message_lower = tag_message.lower()
+    missing_bindings = sorted(
+        binding for binding in required_tag_bindings if binding.lower() not in message_lower
+    )
+    if missing_bindings:
+        raise ValueError(
+            "tag message does not bind every terminal identity hash: "
+            f"{missing_bindings}"
+        )
+    return {
+        "schema_version": 2,
+        "manifest_type": "terminal",
+        "generated_at": datetime.now(UTC).isoformat(),
+        "ready": True,
+        "version": prepared["version"],
+        "source": source,
+        "signer_thumbprint": prepared["signer_thumbprint"],
+        "prepared_manifest": {
+            "path": str(prepared_path),
+            "size": prepared_path.stat().st_size,
+            "sha256": prepared_sha256,
+        },
+        "prepared_evidence": prepared["evidence"],
+        "promoted_assets": prepared["assets"],
+        "upload_order": prepared["upload_order"],
+        "feed_published_last": prepared["upload_order"][-1] == FEED_NAME,
+        "post_promote_evidence": post_promote,
+        "main_ref": {"name": main_ref, "commit": main_target},
+        "annotated_tag": {
+            "name": tag_name,
+            "target_commit": tag_target,
+            "object_type": "tag",
+            "message_sha256": hashlib.sha256(tag_message.encode("utf-8")).hexdigest(),
+        },
+    }
+
+
 def promote(
     manifest: dict[str, Any],
     *,
@@ -220,6 +475,13 @@ def promote(
     verify: Callable[[str, int, str], None],
     prefix: str,
 ) -> None:
+    if (
+        manifest.get("schema_version") != 2
+        or manifest.get("manifest_type") != "prepared"
+        or manifest.get("ready") is not True
+        or manifest.get("feed_upload_planned_last") is not True
+    ):
+        raise ValueError("only a ready prepared manifest may be promoted")
     order = [str(item) for item in manifest["upload_order"]]
     if order[-1] != FEED_NAME:
         raise ValueError("feed must be the final upload")
@@ -256,19 +518,27 @@ def _http_verify(base_url: str, key: str, expected_size: int, expected_hash: str
 
 def _write_manifest(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with path.open("x", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    build = subparsers.add_parser("build")
+    build = subparsers.add_parser("prepared", aliases=["build"])
     build.add_argument("--release-dir", type=Path, required=True)
     build.add_argument("--version", required=True)
     build.add_argument("--source-commit", required=True)
     build.add_argument("--source-tree", required=True)
     build.add_argument("--source-archive-sha256", required=True)
     build.add_argument("--signer-thumbprint", required=True)
+    for evidence_type in PREPARED_EVIDENCE_TYPES:
+        build.add_argument(
+            f"--{evidence_type.replace('_', '-')}-evidence",
+            type=Path,
+            required=True,
+        )
     build.add_argument("--json-out", type=Path, required=True)
 
     apply = subparsers.add_parser("promote")
@@ -276,9 +546,16 @@ def main(argv: list[str] | None = None) -> int:
     apply.add_argument("--prefix", required=True)
     apply.add_argument("--base-url", required=True)
     apply.add_argument("--i-understand-feed-promotion", action="store_true")
+
+    terminal = subparsers.add_parser("terminal")
+    terminal.add_argument("--prepared-manifest", type=Path, required=True)
+    terminal.add_argument("--post-promote-evidence", type=Path, required=True)
+    terminal.add_argument("--tag", default="v2.2.2")
+    terminal.add_argument("--main-ref", default="main")
+    terminal.add_argument("--json-out", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    if args.command == "build":
+    if args.command in {"prepared", "build"}:
         payload = build_promotion_manifest(
             args.release_dir,
             version=args.version,
@@ -286,10 +563,25 @@ def main(argv: list[str] | None = None) -> int:
             source_tree=args.source_tree,
             source_archive_sha256=args.source_archive_sha256,
             signer_thumbprint=args.signer_thumbprint,
+            evidence_paths={
+                evidence_type: getattr(args, f"{evidence_type}_evidence")
+                for evidence_type in PREPARED_EVIDENCE_TYPES
+            },
         )
         _write_manifest(args.json_out, payload)
         print(args.json_out)
         return 0 if payload["ready"] else 2
+
+    if args.command == "terminal":
+        payload = build_terminal_manifest(
+            args.prepared_manifest,
+            post_promote_evidence_path=args.post_promote_evidence,
+            tag=args.tag,
+            main_ref=args.main_ref,
+        )
+        _write_manifest(args.json_out, payload)
+        print(args.json_out)
+        return 0
 
     if not args.i_understand_feed_promotion:
         raise SystemExit("promotion requires --i-understand-feed-promotion")

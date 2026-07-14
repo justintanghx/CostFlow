@@ -15,9 +15,27 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _artifact(tmp_path: Path, section: str) -> dict[str, str]:
+def _artifact(
+    tmp_path: Path,
+    section: str,
+    *,
+    binding: dict[str, str],
+    terminal_status: str = "passed",
+) -> dict[str, str]:
     path = tmp_path / f"{section}.json"
-    path.write_text(json.dumps({"section": section}), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "schema": mod.STAGING_MACHINE_EVIDENCE_SCHEMA,
+                "evidence_type": section,
+                "release_version": "2.2.2",
+                "binding": binding,
+                "terminal_status": terminal_status,
+                "ready": terminal_status == "passed",
+            }
+        ),
+        encoding="utf-8",
+    )
     return {"label": section, "path": path.name, "sha256": _sha256(path)}
 
 
@@ -39,7 +57,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "ledger_migrations": ["001", "031"],
             "content_hash_parity": True,
             "rollback_reapply": True,
-            "artifacts": [_artifact(tmp_path, "restore_parity")],
+            "artifacts": [_artifact(tmp_path, "restore_parity", binding=binding)],
         },
         "views": {
             "passed": True,
@@ -47,7 +65,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                 {"view_key": key, "postgres_roundtrip": True, "passed": True}
                 for key in sorted(mod.EXPECTED_STAGING_VIEW_KEYS)
             ],
-            "artifacts": [_artifact(tmp_path, "views")],
+            "artifacts": [_artifact(tmp_path, "views", binding=binding)],
         },
         "imports": {
             "passed": True,
@@ -63,7 +81,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                 }
                 for key in mod.EXPECTED_STAGING_IMPORT_TYPES
             ],
-            "artifacts": [_artifact(tmp_path, "imports")],
+            "artifacts": [_artifact(tmp_path, "imports", binding=binding)],
         },
         "typed_mutations_jobs": {
             "passed": True,
@@ -95,7 +113,9 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                     "passed": True,
                 }
             ],
-            "artifacts": [_artifact(tmp_path, "typed_mutations_jobs")],
+            "artifacts": [
+                _artifact(tmp_path, "typed_mutations_jobs", binding=binding)
+            ],
         },
         "dual_windows": {
             "passed": True,
@@ -109,7 +129,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "last_event_id_reconnect": True,
             "missed_event_recovery": True,
             "reported_as_isolated_windows": True,
-            "artifacts": [_artifact(tmp_path, "dual_windows")],
+            "artifacts": [_artifact(tmp_path, "dual_windows", binding=binding)],
         },
         "performance": {
             "passed": True,
@@ -144,7 +164,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             },
             "non_blocking": True,
             "large_transfers": [{"gzip_bytes": 307200, "elapsed_ms": 2500}],
-            "artifacts": [_artifact(tmp_path, "performance")],
+            "artifacts": [_artifact(tmp_path, "performance", binding=binding)],
         },
         "public_tls": {
             "passed": True,
@@ -157,7 +177,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "nginx_reload_monitor": True,
             "nginx_gzip": True,
             "sse_proxy_buffering": False,
-            "artifacts": [_artifact(tmp_path, "public_tls")],
+            "artifacts": [_artifact(tmp_path, "public_tls", binding=binding)],
         },
         "local_authority": {
             "passed": True,
@@ -169,7 +189,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "offline_old_data_displayed": 0,
             "offline_edit_enabled": False,
             "sqlite_write_guard": True,
-            "artifacts": [_artifact(tmp_path, "local_authority")],
+            "artifacts": [_artifact(tmp_path, "local_authority", binding=binding)],
         },
     }
     manifest = tmp_path / "staging-terminal-input.json"
@@ -352,3 +372,49 @@ def test_staging_terminal_evidence_rejects_binding_tls_local_and_performance_red
     assert any("public TLS URLs" in item for item in failures)
     assert any("shared_business_reads must equal zero" in item for item in failures)
     assert any("ui_event_loop_gap_p95_ms exceeds 50 ms" in item for item in failures)
+
+
+def test_staging_terminal_evidence_rejects_placeholder_machine_evidence(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    placeholder = tmp_path / "views.json"
+    placeholder.write_text(json.dumps({"section": "views"}), encoding="utf-8")
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["sections"]["views"]["artifacts"][0]["sha256"] = _sha256(placeholder)
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["views"]["blocking_failures"]
+    assert payload["ready"] is False
+    assert any("machine evidence schema" in item for item in failures)
+    assert any("terminal_status" in item for item in failures)
+
+
+def test_staging_terminal_evidence_rejects_machine_evidence_from_other_commit(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    wrong_binding = dict(binding)
+    wrong_binding["commit"] = "c" * 40
+    wrong = _artifact(tmp_path, "views", binding=wrong_binding)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["sections"]["views"]["artifacts"] = [wrong]
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["views"]["blocking_failures"]
+    assert payload["ready"] is False
+    assert "views machine evidence commit does not match staging binding" in failures

@@ -3,8 +3,10 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `831024E3E63DEBD30CAD48A102887CCBDA7993882691EC832A9B65E1D57A65F0`
+- Plan SHA-256: `7F80BBA06A3EFB0C883A151DCC9742C8F842010AAD190C4F58C736855862ECEF`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
+- Scope revision approval: explicit pre-release Supabase reconstruction hard gate
+  approval on 2026-07-14.
 - Exact development base: `f353dc1c0ccbcafdee6474a3076eca16656ee497`
 - Base tree: `9da186cc3aee70bcd99009c443979b4a3949f202`
 - Status: `ACTIVE_IMPLEMENTATION`
@@ -34,7 +36,15 @@ change only when it preserves every binding outcome and does not widen scope.
 8. Host + Windows Sandbox are the two isolated Windows acceptance contexts and
    must not be described as two physical machines.
 9. Three hours is a controlled-candidate milestone, not terminal-release proof.
-10. Full Supabase platform role/ACL bare-metal reconstruction remains post-release.
+10. Full Supabase platform role/ACL/extension/data reconstruction is a
+    pre-release hard gate. It runs only in a disposable local Docker/WSL
+    environment bound to the exact Supabase image and matching initialization
+    chain, never against production and never by deleting or rebuilding real
+    user accounts. It must wait for the final database instance to be stably
+    healthy and prove roles/ACL, auth/storage/graphql/cron/net, RLS,
+    `costflow_business NOLOGIN`, 43 business tables, account UUID/MFA,
+    permissions, counts and hashes before cleanup. Any unproved provenance,
+    restore, permission or parity boundary stops release.
 
 ## Release binding rule
 
@@ -43,15 +53,38 @@ defines the immutable rule but does not attempt to contain the SHA-1 of the Git
 commit that contains itself.  Such a self-reference cannot be represented by a
 Git commit without changing that commit's identity.
 
-Terminal release identity is instead recorded in both of these immutable
-release-time records:
+Terminal release identity is instead recorded in immutable release-time
+records.  The immutable promotion manifest is a two-file protocol: the terminal manifest
+never rewrites the prepared manifest and records the prepared file's SHA-256.
+
+The sequence is:
+
+1. a prepared manifest binds the final commit/tree/source archive, full gate,
+   staging, signed GUI build, deployed source and production smoke, and defines
+   the feed-last upload order;
+2. versioned assets are uploaded and verified, with `releases.win.json` last;
+3. update verification and post-promote smoke complete, `main` is fast-forwarded,
+   and the annotated `v2.2.2` tag is created; and
+4. a new terminal manifest binds the unchanged prepared-manifest SHA-256,
+   post-promote evidence, `main` and annotated tag to the same final identity.
+
+Every prepared and post-promote evidence input uses the machine-readable
+`costflow.release_evidence.v1` schema with `terminal_status=passed`, `ready=true`
+and the exact final commit/tree/source-archive binding. Placeholder JSON,
+cross-commit evidence and changed evidence files fail closed. Each envelope
+also binds and re-hashes at least one underlying machine result (for example
+the full-gate JUnit or staging verdict); the envelope alone is not proof.
+
+The two terminal identity anchors are:
 
 1. the annotated `v2.2.2` tag, whose target is the final source commit; and
-2. the immutable promotion manifest, which repeats the final commit, tree,
-   source-archive SHA-256, version, signer and every promoted asset SHA-256.
+2. the immutable terminal promotion manifest, which repeats the final commit,
+   tree, source-archive SHA-256, version, signer, prepared-manifest SHA-256 and
+   every promoted asset and terminal evidence SHA-256.
 
 The annotated tag message must also bind the full-gate JUnit, staging evidence,
-promotion manifest, production smoke and post-promote smoke SHA-256 values.
+prepared-manifest, signed GUI/deployed-source, production smoke, promoted asset
+and post-promote smoke SHA-256 values.
 Release tooling must fail closed unless the tag target, manifest source commit,
 source tree, source archive, signed artifacts, deployed source and promoted feed
 all resolve to the same final commit.  Until those two records exist and every

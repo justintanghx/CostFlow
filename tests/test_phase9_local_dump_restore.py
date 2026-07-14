@@ -36,7 +36,7 @@ class SuccessfulDocker:
         self.dump_sha256 = dump_sha256
         self.metadata = metadata or {
             "server_version": "15.8",
-            "database": "postgres",
+            "database": "costflow_restore",
             "role_count": 17,
             "schema_count": 8,
             "table_count": 43,
@@ -73,12 +73,35 @@ class SuccessfulDocker:
         if command[:3] == ["docker", "exec", CONTAINER_ID]:
             if "pg_isready" in command:
                 return _completed(command, "accepting connections\n")
+            if "createdb" in command:
+                return _completed(command)
             if "pg_restore" in command:
                 return _completed(command)
             if "psql" in command:
+                if "select rolsuper" in command[-1]:
+                    return _completed(command, "t\n")
+                if "create role costflow_business nologin" in command[-1].lower():
+                    return _completed(command, "f\n")
+                if "alter event trigger" in command[-1].lower():
+                    return _completed(command, "6\n")
+                if "count(*) filter" in command[-1].lower():
+                    return _completed(command, "6|0\n")
                 return _completed(command, json.dumps(self.metadata) + "\n")
         if command[:3] == ["docker", "rm", "--force"]:
             return _completed(command, CONTAINER_ID + "\n")
+        if command[:2] == ["docker", "logs"]:
+            if command[command.index("--tail") + 1] == "200":
+                return _completed(
+                    command,
+                    (
+                        "PostgreSQL init process complete; ready for start up.\n"
+                        "database system is ready to accept connections\n"
+                    ),
+                )
+            return _completed(
+                command,
+                'server process terminated by signal 11\nFATAL: database "private_db" failed\n',
+            )
         if command == ["python", "verify_restore.py"]:
             env = kwargs["env"]
             assert env["COSTFLOW_RESTORE_DSN"].startswith(
@@ -176,9 +199,13 @@ def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
     assert evidence["container"]["port"] == 49152
     assert evidence["restore"]["returncode"] == 0
     assert evidence["restore"]["stderr_bytes"] == 0
+    assert evidence["restore"]["platform_event_triggers_suspended"] == 6
+    assert evidence["restore"]["platform_event_triggers_total"] == 6
+    assert evidence["restore"]["platform_event_triggers_disabled"] == 0
     assert evidence["verification"]["returncode"] == 0
     assert evidence["cleanup"]["status"] == "passed"
     assert evidence["metadata"]["table_count"] == 43
+    assert evidence["container"]["readiness"]["final_server_ready"] is True
 
     commands = [command for command, _kwargs in runner.calls]
     docker_run = next(command for command in commands if command[:2] == ["docker", "run"])
@@ -191,8 +218,24 @@ def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
     )
     assert "costflow-222-server-pg" not in json.dumps(commands)
     restore = next(command for command in commands if "pg_restore" in command)
+    init_log = next(
+        command
+        for command in commands
+        if command[:4] == ["docker", "logs", "--tail", "200"]
+    )
+    assert commands.index(init_log) < commands.index(restore)
+    assert restore[restore.index("-U") : restore.index("-U") + 2] == [
+        "-U",
+        "supabase_admin",
+    ]
+    assert "--clean" not in restore
+    assert "--if-exists" not in restore
     assert "--no-owner" not in restore
     assert "--no-acl" not in restore
+    createdb = next(command for command in commands if "createdb" in command)
+    assert createdb[-1] == "costflow_restore"
+    assert "--template=template0" in createdb
+    assert "--owner=supabase_admin" in createdb
     assert commands[-1] == ["docker", "rm", "--force", CONTAINER_ID]
     rendered = json_out.read_text(encoding="utf-8")
     assert SECRET not in rendered
@@ -209,6 +252,10 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
             "--apply",
             "--no-owner",
             "--no-acl",
+            "--schema",
+            "public",
+            "--ensure-nologin-role",
+            "costflow_business",
         ],
         runner=runner,
         run_id_factory=lambda: RUN_ID,
@@ -221,6 +268,14 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
     restore = next(command for command, _kwargs in runner.calls if "pg_restore" in command)
     assert "--no-owner" in restore
     assert "--no-acl" in restore
+    assert restore[restore.index("--schema") : restore.index("--schema") + 2] == [
+        "--schema",
+        "public",
+    ]
+    evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert evidence["restore"]["required_nologin_roles"] == [
+        {"role": "costflow_business", "verified": True}
+    ]
 
 
 def test_image_provenance_mismatch_refuses_container_creation(tmp_path: Path) -> None:
@@ -309,5 +364,81 @@ def test_restore_failure_still_cleans_verified_container(tmp_path: Path) -> None
     assert commands[-1] == ["docker", "rm", "--force", CONTAINER_ID]
     evidence = json.loads(json_out.read_text(encoding="utf-8"))
     assert evidence["error_code"] == "restore_failed"
+    assert evidence["restore"]["diagnostic_code"] == "unclassified"
+    assert evidence["container"]["server_diagnostic_code"] == "segmentation_fault"
+    assert "private_db" not in json.dumps(evidence)
+    assert 'database "<redacted>" failed' in evidence["container"][
+        "server_diagnostic_summary"
+    ]
     assert evidence["cleanup"]["status"] == "passed"
     assert "restore failed" not in json.dumps(evidence)
+
+
+def test_restore_failure_records_only_a_sanitized_diagnostic_code(tmp_path: Path) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    json_out = tmp_path / "failed.json"
+    base = SuccessfulDocker(dump_sha256=dump_sha256)
+
+    def runner(command: list[str], **kwargs: Any):
+        if "pg_restore" in command:
+            base.calls.append((command, kwargs))
+            return _completed(
+                command,
+                returncode=1,
+                stderr='ERROR: role "private_role_name" does not exist',
+            )
+        return base(command, **kwargs)
+
+    result = mod.main(
+        [*_main_args(dump_path, dump_sha256, json_out), "--apply"],
+        runner=runner,
+        run_id_factory=lambda: RUN_ID,
+        secret_factory=lambda: SECRET,
+        sleeper=lambda _seconds: None,
+        stdout=StringIO(),
+    )
+
+    assert result == 2
+    evidence = json.loads(json_out.read_text(encoding="utf-8"))
+    assert evidence["restore"]["diagnostic_code"] == "missing_role"
+    rendered = json.dumps(evidence)
+    assert "private_role_name" not in rendered
+
+
+def test_structured_restore_error_keeps_only_a_redacted_headline(tmp_path: Path) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    json_out = tmp_path / "failed.json"
+    base = SuccessfulDocker(dump_sha256=dump_sha256)
+
+    def runner(command: list[str], **kwargs: Any):
+        if "pg_restore" in command:
+            base.calls.append((command, kwargs))
+            return _completed(
+                command,
+                returncode=1,
+                stderr=(
+                    'pg_restore: error: could not execute query: ERROR: '
+                    'relation "private_table" does not exist\n'
+                    'Command was: SELECT * FROM "private_table";'
+                ),
+            )
+        return base(command, **kwargs)
+
+    result = mod.main(
+        [*_main_args(dump_path, dump_sha256, json_out), "--apply"],
+        runner=runner,
+        run_id_factory=lambda: RUN_ID,
+        secret_factory=lambda: SECRET,
+        sleeper=lambda _seconds: None,
+        stdout=StringIO(),
+    )
+
+    assert result == 2
+    evidence = json.loads(json_out.read_text(encoding="utf-8"))
+    summary = evidence["restore"]["diagnostic_summary"]
+    assert summary == (
+        'pg_restore: error: could not execute query: ERROR: relation "<redacted>" '
+        "does not exist"
+    )
+    assert "private_table" not in json.dumps(evidence)
+    assert "Command was" not in summary

@@ -6,7 +6,13 @@ import os
 import uuid
 from pathlib import Path
 
-import pytest
+try:
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+except ModuleNotFoundError as exc:
+    raise RuntimeError(
+        "real PostgreSQL authority gate requires the psycopg staging dependency"
+    ) from exc
 
 from business_api.ai_analysis_jobs import APPLY_AI_COST_ANALYSIS_JOB_TYPE
 from business_api.authority_jobs import ReportSnapshotResult, capture_cost_report_snapshot
@@ -24,15 +30,24 @@ from business_api.postgres_pool import AsyncPostgresPool
 from business_api.postgres_repository import PostgresBusinessRepository
 from costflow.schema import record_id_for_key
 
-POSTGRES_DSN = os.environ.get("COSTFLOW_TEST_POSTGRES_DSN", "").strip()
-POSTGRES_ADMIN_DSN = os.environ.get("COSTFLOW_TEST_POSTGRES_ADMIN_DSN", "").strip()
+
+def _required_staging_dsn(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(
+            f"real PostgreSQL authority gate requires explicit staging DSN in {name}"
+        )
+    return value
+
+
+POSTGRES_DSN = _required_staging_dsn("COSTFLOW_TEST_POSTGRES_DSN")
+POSTGRES_ADMIN_DSN = _required_staging_dsn("COSTFLOW_TEST_POSTGRES_ADMIN_DSN")
 CUTOVER_POLICY_PATH = Path(
     os.environ.get(
         "COSTFLOW_TEST_CUTOVER_POLICY_PATH",
         Path(__file__).resolve().parents[1] / "business_api/full_cloud_cutover_policy_v1.json",
     )
 )
-pytestmark = pytest.mark.skipif(not POSTGRES_DSN, reason="disposable PostgreSQL DSN not configured")
 
 
 def _body(operation: str, entity_type: str, entity_id: str, payload: dict):
@@ -46,15 +61,10 @@ def _body(operation: str, entity_type: str, entity_id: str, payload: dict):
 
 
 def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
-    if not POSTGRES_ADMIN_DSN:
-        pytest.skip("disposable PostgreSQL operator DSN not configured")
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
@@ -76,10 +86,10 @@ def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
 
 
 def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> None:
-    if not POSTGRES_ADMIN_DSN:
-        pytest.skip("disposable PostgreSQL operator DSN not configured")
-    if not CUTOVER_POLICY_PATH.is_file():
-        pytest.skip("full-cloud cutover policy is not present on this candidate branch")
+    assert CUTOVER_POLICY_PATH.is_file(), (
+        f"full-cloud cutover policy is required for the real PostgreSQL gate: "
+        f"{CUTOVER_POLICY_PATH}"
+    )
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -94,9 +104,6 @@ def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> N
     assert len(target_actions) == 39
 
     async def scenario() -> None:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         conn = await AsyncConnection.connect(POSTGRES_ADMIN_DSN, row_factory=dict_row)
         try:
             async with conn.cursor() as cur:
@@ -163,9 +170,6 @@ def test_cloud_authority_targets_upsert_tombstone_restore_in_real_postgres() -> 
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         user = UserContext(user_id="pg-user", role="editor", project_ids=[])
         conn = await AsyncConnection.connect(POSTGRES_DSN, row_factory=dict_row)
         try:
@@ -236,9 +240,6 @@ def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres() -
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         run_id = uuid.uuid4().hex
         project_id = f"pg-report-project-{run_id}"
         job_id = f"pg-report-job-{run_id}"
@@ -292,9 +293,6 @@ def test_source_import_replacement_tombstones_missing_rows_and_keeps_distinct_hi
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         repository = PostgresBusinessRepository(POSTGRES_DSN)
         user = UserContext(user_id="pg-user", role="editor")
         run_id = uuid.uuid4().hex
@@ -365,15 +363,10 @@ def test_source_import_replacement_tombstones_missing_rows_and_keeps_distinct_hi
 
 
 def test_apply_ai_analysis_job_is_leased_idempotent_revision_guarded_and_multi_project() -> None:
-    if not POSTGRES_ADMIN_DSN:
-        pytest.skip("disposable PostgreSQL operator DSN not configured")
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     async def scenario() -> None:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         token = uuid.uuid4().hex
         source_key = f"ai-source-{token}"
         source_batch_id = f"ai-batch-{token}"

@@ -1,9 +1,10 @@
 """Generate fail-closed Phase 9A acceptance evidence artifacts.
 
 This script does not perform UI automation or production actions. It records
-operator-supplied evidence references and verifies that each required
-acceptance check has both an explicit pass flag and at least one local evidence
-file.
+operator-supplied evidence references. Terminal staging sections accept only
+SHA-bound ``costflow.staging_machine_evidence.v1`` JSON whose type, version,
+terminal status and exact source identity match the staging binding; arbitrary
+attachments and self-declared section booleans are not terminal proof.
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ FIRST_PRINCIPLES_STANDARDS = {
 }
 
 STAGING_TERMINAL_SCHEMA = "costflow.staging_terminal_evidence.v1"
+STAGING_MACHINE_EVIDENCE_SCHEMA = "costflow.staging_machine_evidence.v1"
 STAGING_TERMINAL_SECTIONS = (
     "restore_parity",
     "views",
@@ -216,6 +218,8 @@ def _artifact_status(
     artifacts: Any,
     *,
     artifact_dir: Path,
+    machine_evidence_type: str = "",
+    expected_binding: dict[str, str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     if not isinstance(artifacts, list) or not artifacts:
         return [], ["has no SHA-256-bound artifact"]
@@ -253,6 +257,60 @@ def _artifact_status(
             failures.append(f"{label} does not declare a valid SHA-256")
         elif exists and not matches:
             failures.append(f"{label} SHA-256 mismatch")
+        if machine_evidence_type and exists:
+            machine_status: dict[str, Any] = {}
+            try:
+                payload = _load_json_object(resolved)
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+                failures.append(
+                    f"{machine_evidence_type} machine evidence is not a JSON object: {exc}"
+                )
+            else:
+                machine_binding = payload.get("binding")
+                machine_binding = machine_binding if isinstance(machine_binding, dict) else {}
+                machine_status = {
+                    "schema": payload.get("schema"),
+                    "evidence_type": payload.get("evidence_type"),
+                    "release_version": payload.get("release_version"),
+                    "terminal_status": payload.get("terminal_status"),
+                    "ready": payload.get("ready"),
+                    "binding": {
+                        "commit": machine_binding.get("commit"),
+                        "tree": machine_binding.get("tree"),
+                        "source_archive_sha256": machine_binding.get(
+                            "source_archive_sha256"
+                        ),
+                    },
+                }
+                if payload.get("schema") != STAGING_MACHINE_EVIDENCE_SCHEMA:
+                    failures.append(
+                        f"{machine_evidence_type} machine evidence schema must equal "
+                        f"{STAGING_MACHINE_EVIDENCE_SCHEMA}"
+                    )
+                if payload.get("evidence_type") != machine_evidence_type:
+                    failures.append(
+                        f"{machine_evidence_type} machine evidence type does not match section"
+                    )
+                if payload.get("release_version") != "2.2.2":
+                    failures.append(
+                        f"{machine_evidence_type} machine evidence release_version must equal 2.2.2"
+                    )
+                if payload.get("terminal_status") != "passed":
+                    failures.append(
+                        f"{machine_evidence_type} machine evidence terminal_status must equal passed"
+                    )
+                if payload.get("ready") is not True:
+                    failures.append(
+                        f"{machine_evidence_type} machine evidence ready is not true"
+                    )
+                for field in ("commit", "tree", "source_archive_sha256"):
+                    expected = (expected_binding or {}).get(field)
+                    if machine_binding.get(field) != expected:
+                        failures.append(
+                            f"{machine_evidence_type} machine evidence {field} "
+                            "does not match staging binding"
+                        )
+            status[-1]["machine_evidence"] = machine_status
     return status, failures
 
 
@@ -678,7 +736,14 @@ def collect_staging_terminal_evidence(
         if section.get("passed") is not True:
             failures.append("section was not explicitly marked pass")
         artifacts, artifact_failures = _artifact_status(
-            section.get("artifacts"), artifact_dir=evidence_root
+            section.get("artifacts"),
+            artifact_dir=evidence_root,
+            machine_evidence_type=name,
+            expected_binding={
+                "commit": clean_expected_commit,
+                "tree": clean_expected_tree,
+                "source_archive_sha256": clean_expected_archive,
+            },
         )
         failures.extend(artifact_failures)
         failures.extend(_STAGING_SECTION_VALIDATORS[name](section))

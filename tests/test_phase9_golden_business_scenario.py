@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import ast
+import sqlite3
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -28,10 +31,25 @@ def _rows(view_key: str, config: GoldenScenarioConfig) -> list[dict[str, object]
     elif view_key == "supplier":
         values.update(vendor_id=config.vendor_id, supplier_name=config.vendor_name)
     elif view_key == "contract_ledger":
-        values.update(
-            contract_id=config.contract_id,
-            led_contract_amount=str(config.contract_amount),
-        )
+        return [
+            {
+                "row_key": config.contract_id,
+                "values": {
+                    **values,
+                    "contract_id": config.contract_id,
+                    "led_contract_amount": str(config.contract_amount),
+                },
+            },
+            {
+                "row_key": config.contract_line_id,
+                "values": {
+                    **values,
+                    "contract_line_id": config.contract_line_id,
+                    "contract_id": config.contract_id,
+                    "split_amount": str(config.contract_line_amount),
+                },
+            },
+        ]
     elif view_key == "project_budget":
         values.update(version_id=config.budget_version_id, budget_amount=str(config.budget_amount))
     elif view_key == "off_process_cost":
@@ -59,7 +77,6 @@ class FakeAdapter:
         self.config = config
         self.mutations = []
         self.jobs = []
-        self.local_counts = {"reads": 0, "writes": 0, "fallbacks": 0}
         self.hash_override: dict[tuple[str, str], str] = {}
         self.payload_override: dict[str, dict[str, object]] = {}
 
@@ -103,10 +120,6 @@ class FakeAdapter:
         )
         return SnapshotEnvelope(SnapshotManifest(scope, "revision-42", content_hash, 42), payload)
 
-    def local_authority_counts(self):
-        return dict(self.local_counts)
-
-
 def _contexts():
     return (
         ScenarioContext("host", "account-a", "token-a", "session-a"),
@@ -127,6 +140,13 @@ def test_golden_scenario_proves_all_views_jobs_and_zero_local_authority():
     assert all(item["status"] == "succeeded" for item in evidence["jobs"])
     assert all(command.scope.project_id == config.project_id for command in adapter.jobs)
     assert evidence["local_authority"] == {"reads": 0, "writes": 0, "fallbacks": 0}
+    assert evidence["local_authority_proof"] == {
+        "desktop_adapter": "FakeAdapter",
+        "desktop_dao_write_guard": "MasterDataMirrorDAO",
+        "sqlite_write_guard": True,
+        "sqlite_connection_probe": True,
+        "sqlite_connection_attempts": 0,
+    }
     assert evidence["calculations"]["cost_summary"] == "pass"
     assert {command.entity_type for command in adapter.mutations} >= {
         "project_master",
@@ -161,6 +181,49 @@ def test_golden_scenario_fails_closed_on_bad_financial_result():
     adapter.payload_override["cost_summary"] = payload
 
     with pytest.raises(GoldenScenarioError, match="remaining"):
+        run_golden_scenario(adapter, config=config, contexts=_contexts())
+
+
+def test_golden_scenario_compares_summary_to_fixed_seed_facts_not_internal_identities():
+    config = GoldenScenarioConfig()
+    adapter = FakeAdapter(config)
+    payload = {
+        "schema_version": "cloud_ui_snapshot.v1",
+        "view_key": "cost_summary",
+        "complete": True,
+        "rows": _rows("cost_summary", config),
+        "presentation": {},
+    }
+    values = payload["rows"][0]["values"]
+    values.update(
+        summary_budget_amount="2000",
+        summary_incurred_cost="600",
+        summary_dynamic_cost="850",
+        summary_pending_cost="1400",
+        summary_remaining_payment="250",
+        summary_budget_overrun="0",
+        summary_paid_dynamic_ratio=str(Decimal(600) / Decimal(850)),
+    )
+    adapter.payload_override["cost_summary"] = payload
+
+    with pytest.raises(GoldenScenarioError, match="seed budget"):
+        run_golden_scenario(adapter, config=config, contexts=_contexts())
+
+
+def test_golden_scenario_cross_checks_contract_line_seed_fact():
+    config = GoldenScenarioConfig()
+    adapter = FakeAdapter(config)
+    rows = _rows("contract_ledger", config)
+    rows[1]["values"]["split_amount"] = "499"
+    adapter.payload_override["contract_ledger"] = {
+        "schema_version": "cloud_ui_snapshot.v1",
+        "view_key": "contract_ledger",
+        "complete": True,
+        "rows": rows,
+        "presentation": {},
+    }
+
+    with pytest.raises(GoldenScenarioError, match="contract line"):
         run_golden_scenario(adapter, config=config, contexts=_contexts())
 
 
@@ -211,10 +274,36 @@ def test_http_job_payload_normalizes_the_real_integer_revision_contract():
     assert succeeded.output_revision == "19"
 
 
-def test_golden_scenario_rejects_any_local_business_path():
+def test_golden_scenario_rejects_real_sqlite_fallback_despite_valid_cloud_payloads():
     config = GoldenScenarioConfig()
-    adapter = FakeAdapter(config)
-    adapter.local_counts["writes"] = 1
 
-    with pytest.raises(GoldenScenarioError, match="local shared-business"):
+    class SQLiteFallbackAdapter(FakeAdapter):
+        def load_snapshot(self, context, scope):
+            connection = sqlite3.connect(":memory:")
+            connection.close()
+            return super().load_snapshot(context, scope)
+
+    adapter = SQLiteFallbackAdapter(config)
+
+    with pytest.raises(GoldenScenarioError, match="local SQLite"):
         run_golden_scenario(adapter, config=config, contexts=_contexts())
+
+
+def test_real_postgres_gate_contains_no_skip_or_xfail_escape_hatch():
+    path = Path(__file__).with_name("test_business_api_cloud_authority_real_postgres.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    forbidden = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "pytestmark":
+            forbidden.append((node.lineno, "pytestmark"))
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        owner = node.func.value
+        if (
+            isinstance(owner, ast.Name)
+            and owner.id == "pytest"
+            and node.func.attr in {"skip", "skipif", "xfail"}
+        ):
+            forbidden.append((node.lineno, f"pytest.{node.func.attr}"))
+
+    assert forbidden == []

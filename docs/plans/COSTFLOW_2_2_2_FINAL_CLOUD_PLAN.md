@@ -162,18 +162,39 @@ compile、JUnit 解析、ruff 和 docs 检查。最终精确提交只运行一�
 如实报告为两套隔离 Windows 环境，不冒充两台物理电脑。覆盖业务操作、事件/revision/hash、
 弱网、旧缓存哨兵，以及遮挡窗口/任务栏/二次启动/最小化恢复/NumPy/pandas/零错误弹窗。
 
+### 完整 Supabase 裸机重建硬门
+
+完整 Supabase 平台角色、ACL、扩展及数据裸机重建验证必须在发版前通过，且只允许在本机
+Docker/WSL 创建的一次性隔离环境执行。验证不得连接、覆盖或重建生产数据库，不得删除或
+重建真实用户账号，也不得把 Docker/WSL 变成桌面客户端的运行依赖。
+
+硬门必须：
+
+- 绑定已验证备份、精确 Supabase 镜像 digest 及该镜像对应的初始化/迁移流程；
+- 等待初始化阶段结束后的最终 PostgreSQL 实例持续稳定健康，不能以中间阶段的
+  `pg_isready` 作为完成证明；
+- 恢复并验证平台角色和 ACL、`auth`、`storage`、`graphql`、`cron`、`net`、RLS、
+  `costflow_business NOLOGIN`、43 张 CostFlow 业务表；
+- 验证账号 UUID/MFA、对象权限、业务计数和内容哈希，不在日志或证据中泄露密码 verifier、
+  token、邮箱或其他敏感值；
+- 生成绑定精确 commit/tree/source archive、镜像 digest、备份 SHA-256 和底层机器结果的
+  不可变证据，并在成功或失败后只清理该验证创建的容器、卷和临时文件。
+
+精确镜像来源、初始化链、角色权限、数据一致性或恢复过程任一无法证明时，发布必须停止。
+
 ### 发布顺序
 
 1. 提交版本号2.2.2、tracked plan/attestation、文档。
-2. 保存完整回滚材料。
-3. 先部署向后兼容的增量迁移、API、worker、SSE。
-4. 通过 `api.costflowx.com` 生产 smoke。
-5. 从精确提交无缓存构建并签名 EXE/Setup；独立 GUI 验收。
-6. 上传版本化资产并逐项回读 size/hash；最后上传 `releases.win.json`。
-7. feed 可下载后才提升 `MIN_CLIENT_VERSION=2.2.2`。
-8. 宿主机/Sandbox 更新后 post-promote smoke。
-9. 快进 `main` 并创建 annotated `v2.2.2` tag。
-10. 审计 8443；无外部依赖后关闭。
+2. 在本机 Docker/WSL 一次性隔离环境通过完整 Supabase 裸机重建硬门并清理隔离环境。
+3. 保存完整回滚材料。
+4. 先部署向后兼容的增量迁移、API、worker、SSE。
+5. 通过 `api.costflowx.com` 生产 smoke。
+6. 从精确提交无缓存构建并签名 EXE/Setup；独立 GUI 验收。
+7. 上传版本化资产并逐项回读 size/hash；最后上传 `releases.win.json`。
+8. feed 可下载后才提升 `MIN_CLIENT_VERSION=2.2.2`。
+9. 宿主机/Sandbox 更新后 post-promote smoke。
+10. 快进 `main` 并创建 annotated `v2.2.2` tag。
+11. 审计 8443；无外部依赖后关闭。
 
 发版入口不得修改源码版本；必须只接受已提交版本、生成 immutable promotion manifest、
 强制 feed 最后上传并回读验证。
@@ -210,5 +231,4 @@ compile、JUnit 解析、ruff 和 docs 检查。最终精确提交只运行一�
 - 修改 frozen Lark/Ramp transformer。
 - 把文件选择、界面渲染、导出排版迁到服务器。
 - Docker/WSL 成为用户运行依赖（只用于隔离 staging）。
-- 完整 Supabase 平台角色/ACL 裸机重建（发版后单独执行）。
 - 用 silent fallback、旧本地计算、旧缓存、skip/xfail 或 waiver 换工期。

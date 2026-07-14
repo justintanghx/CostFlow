@@ -12,14 +12,18 @@ import argparse
 import csv
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Protocol
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -104,8 +108,6 @@ class ScenarioAdapter(Protocol):
         self, context: ScenarioContext, scope: CloudScope
     ) -> SnapshotEnvelope: ...
 
-    def local_authority_counts(self) -> dict[str, int]: ...
-
 
 def run_golden_scenario(
     adapter: ScenarioAdapter,
@@ -116,6 +118,39 @@ def run_golden_scenario(
     poll_seconds: float = 0.25,
 ) -> dict[str, Any]:
     """Execute the golden scenario and return sanitized machine-readable evidence."""
+    probe = _DesktopLocalAuthorityProbe()
+    _prove_desktop_sqlite_write_guard()
+    with probe.reject_local_sqlite_connections():
+        evidence = _run_golden_scenario(
+            adapter,
+            config=config,
+            contexts=contexts,
+            job_timeout_seconds=job_timeout_seconds,
+            poll_seconds=poll_seconds,
+        )
+    evidence["local_authority"] = {"reads": 0, "writes": 0, "fallbacks": 0}
+    evidence["local_authority_proof"] = {
+        "desktop_adapter": (
+            "HttpCloudRuntime"
+            if isinstance(adapter, HttpScenarioAdapter)
+            else type(adapter).__name__
+        ),
+        "desktop_dao_write_guard": "MasterDataMirrorDAO",
+        "sqlite_write_guard": True,
+        "sqlite_connection_probe": True,
+        "sqlite_connection_attempts": probe.connection_attempts,
+    }
+    return evidence
+
+
+def _run_golden_scenario(
+    adapter: ScenarioAdapter,
+    *,
+    config: GoldenScenarioConfig,
+    contexts: Sequence[ScenarioContext],
+    job_timeout_seconds: float,
+    poll_seconds: float,
+) -> dict[str, Any]:
     if len(contexts) != 2:
         raise GoldenScenarioError("exactly two authenticated contexts are required")
     primary, secondary = contexts
@@ -209,15 +244,7 @@ def run_golden_scenario(
         }
 
     _verify_representative_facts(primary_payloads, config)
-    calculations = _verify_financial_calculations(
-        primary_payloads["cost_summary"], project_id=config.project_id
-    )
-    local_counts = {key: int(value) for key, value in adapter.local_authority_counts().items()}
-    required_local_keys = {"reads", "writes", "fallbacks"}
-    if set(local_counts) != required_local_keys or any(local_counts.values()):
-        raise GoldenScenarioError(
-            f"local shared-business path was used: {json.dumps(local_counts, sort_keys=True)}"
-        )
+    calculations = _verify_financial_calculations(primary_payloads, config=config)
 
     return {
         "schema": EVIDENCE_SCHEMA,
@@ -246,9 +273,58 @@ def run_golden_scenario(
         "jobs": jobs,
         "views": views,
         "calculations": calculations,
-        "local_authority": local_counts,
         "blocking_failures": [],
     }
+
+
+class _DesktopLocalAuthorityProbe:
+    """Reject any SQLite connection opened by the real desktop runtime path."""
+
+    def __init__(self) -> None:
+        self.connection_attempts = 0
+
+    @contextmanager
+    def reject_local_sqlite_connections(self) -> Iterator[None]:
+        original_connect = sqlite3.connect
+
+        def reject_connect(*args: Any, **kwargs: Any) -> Any:
+            del args, kwargs
+            self.connection_attempts += 1
+            raise GoldenScenarioError(
+                "local SQLite connection attempted during the cloud-authority scenario"
+            )
+
+        sqlite3.connect = reject_connect
+        try:
+            yield
+        finally:
+            sqlite3.connect = original_connect
+
+
+@lru_cache(maxsize=1)
+def _prove_desktop_sqlite_write_guard() -> None:
+    """Exercise the real desktop DAO against the connection-level write guard."""
+    from costflow.db import CloudAuthorityLocalWriteError, Database, MasterDataMirrorDAO
+
+    with tempfile.TemporaryDirectory(prefix="costflow-golden-guard-") as temp_dir:
+        database = Database(str(Path(temp_dir) / "guard.db"))
+        try:
+            database.enable_cloud_authority_write_guard()
+            project = SimpleNamespace(
+                project_id="golden-guard-project",
+                project_number="G-GUARD",
+                name="Forbidden Local Project",
+                door_number="",
+                is_parent=True,
+                parent_id=None,
+            )
+            try:
+                MasterDataMirrorDAO(database).replace_projects("local", [project])
+            except CloudAuthorityLocalWriteError:
+                return
+            raise GoldenScenarioError("desktop SQLite write guard accepted a business DAO write")
+        finally:
+            database.close()
 
 
 def _mutation_commands(config: GoldenScenarioConfig) -> list[MutationCommand]:
@@ -428,32 +504,126 @@ def _verify_representative_facts(
         for value in expected:
             if not any(_equivalent(candidate, value) for candidate in flattened):
                 raise GoldenScenarioError(f"{view_key} omitted golden fact {value!s}")
+    contract_line = _golden_row(payloads["contract_ledger"], config.contract_line_id)
+    if contract_line is None:
+        raise GoldenScenarioError("contract ledger omitted its golden contract line")
+    line_values = _row_values(contract_line, label="contract line")
+    if _first_decimal(line_values, ("split_amount", "contract_split_amount"), "contract line") != (
+        config.contract_line_amount
+    ):
+        raise GoldenScenarioError("contract line did not preserve the seeded split amount")
 
 
-def _verify_financial_calculations(payload: Any, *, project_id: str) -> dict[str, str]:
-    row = _golden_row(payload, project_id)
-    values = row.get("values") if isinstance(row, dict) else None
+def _verify_financial_calculations(
+    payloads: dict[str, Any], *, config: GoldenScenarioConfig
+) -> dict[str, str]:
+    row = _golden_row(payloads["cost_summary"], config.project_id)
+    values = _row_values(row, label="cost summary") if row is not None else None
     if not isinstance(values, dict) or "summary_budget_amount" not in values:
         raise GoldenScenarioError("cost summary omitted the golden project calculation")
-    budget = _decimal(values, "summary_budget_amount")
-    incurred = _decimal(values, "summary_incurred_cost")
-    dynamic = _decimal(values, "summary_dynamic_cost")
-    expected = {
-        "summary_pending_cost": max(Decimal(0), budget - incurred),
-        "summary_remaining_payment": max(Decimal(0), dynamic - incurred),
-        "summary_budget_overrun": max(Decimal(0), incurred - budget),
+
+    observed_seed_facts = {
+        "budget": _view_decimal(
+            payloads["project_budget"],
+            config.budget_version_id,
+            ("budget_amount", "summary_budget_amount"),
+            "seed budget",
+        ),
+        "ramp": _view_decimal(
+            payloads["flow"],
+            "ramp",
+            ("split_amount", "amount", "flow_split_amount"),
+            "seed Ramp amount",
+        ),
+        "off_process": _view_decimal(
+            payloads["off_process_cost"],
+            config.off_process_id,
+            ("op_amount", "amount"),
+            "seed off-process amount",
+        ),
+        "contract": _view_decimal(
+            payloads["contract_ledger"],
+            config.contract_id,
+            ("contract_amount", "led_contract_amount"),
+            "contract amount",
+        ),
+        "contract_line": _view_decimal(
+            payloads["contract_ledger"],
+            config.contract_line_id,
+            ("split_amount", "contract_split_amount"),
+            "contract line amount",
+        ),
     }
-    for key, calculated in expected.items():
-        if _decimal(values, key) != calculated:
-            raise GoldenScenarioError(f"cost summary {key.replace('summary_', '')} is incorrect")
+    expected_seed_facts = {
+        "budget": config.budget_amount,
+        "ramp": config.flow_amount,
+        "off_process": config.off_process_amount,
+        "contract": config.contract_amount,
+        "contract_line": config.contract_line_amount,
+    }
+    for name, expected in expected_seed_facts.items():
+        if observed_seed_facts[name] != expected:
+            label = "seed budget" if name == "budget" else name.replace("_", " ")
+            raise GoldenScenarioError(f"{label} does not match its deterministic input")
+
+    expected_dynamic = config.flow_amount + config.off_process_amount
+    expected_summary = {
+        "summary_budget_amount": config.budget_amount,
+        "summary_incurred_cost": config.flow_amount,
+        "summary_dynamic_cost": expected_dynamic,
+        "summary_pending_cost": config.budget_amount - config.flow_amount,
+        "summary_remaining_payment": config.off_process_amount,
+        "summary_budget_overrun": Decimal(0),
+    }
+    for key, expected in expected_summary.items():
+        if _decimal(values, key) != expected:
+            if key == "summary_budget_amount":
+                raise GoldenScenarioError("cost summary seed budget does not match 1000")
+            raise GoldenScenarioError(
+                f"cost summary {key.replace('summary_', '')} does not match seeded cloud facts"
+            )
     ratio = values.get("summary_paid_dynamic_ratio")
-    expected_ratio = None if dynamic <= 0 else incurred / dynamic
-    if expected_ratio is None:
-        if ratio is not None:
-            raise GoldenScenarioError("cost summary paid_dynamic_ratio is incorrect")
-    elif abs(_to_decimal(ratio) - expected_ratio) > Decimal("0.0000001"):
+    expected_ratio = config.flow_amount / expected_dynamic
+    if ratio is None or abs(_to_decimal(ratio) - expected_ratio) > Decimal("0.0000001"):
         raise GoldenScenarioError("cost summary paid_dynamic_ratio is incorrect")
-    return {"cost_summary": "pass"}
+    return {
+        "cost_summary": "pass",
+        "seed_budget": str(config.budget_amount),
+        "seed_ramp": str(config.flow_amount),
+        "seed_off_process": str(config.off_process_amount),
+        "seed_contract": str(config.contract_amount),
+        "seed_contract_line": str(config.contract_line_amount),
+        "expected_dynamic": str(expected_dynamic),
+        "contract_unallocated": str(config.contract_amount - config.contract_line_amount),
+    }
+
+
+def _view_decimal(
+    payload: Any,
+    identity: Any,
+    field_keys: tuple[str, ...],
+    label: str,
+) -> Decimal:
+    row = _golden_row(payload, identity)
+    if row is None:
+        raise GoldenScenarioError(f"{label} row is absent from the cloud snapshot")
+    return _first_decimal(_row_values(row, label=label), field_keys, label)
+
+
+def _row_values(row: dict[str, Any] | None, *, label: str) -> dict[str, Any]:
+    values = row.get("values") if isinstance(row, dict) else None
+    if not isinstance(values, dict):
+        raise GoldenScenarioError(f"{label} row values are malformed")
+    return values
+
+
+def _first_decimal(
+    values: dict[str, Any], field_keys: tuple[str, ...], label: str
+) -> Decimal:
+    for key in field_keys:
+        if key in values:
+            return _to_decimal(values[key])
+    raise GoldenScenarioError(f"{label} omitted {field_keys[0]}")
 
 
 def _golden_row(payload: Any, identity: Any) -> dict[str, Any] | None:
@@ -529,7 +699,6 @@ class HttpScenarioAdapter:
         self._base_url = base_url.rstrip("/")
         self._runtimes: dict[str, HttpCloudRuntime] = {}
         self._clients: dict[str, Any] = {}
-        self._authority_events: list[tuple[str, str]] = []
         for context in contexts:
             ready = SessionReady(context.account_id, context.session_id, True)
             client = httpx.Client(verify=True, timeout=30.0, headers={"Accept-Encoding": "gzip"})
@@ -545,9 +714,6 @@ class HttpScenarioAdapter:
             self._runtimes[context.label] = HttpCloudRuntime(
                 http, cache=_EphemeralSnapshotStore()
             )
-
-    def _record_cloud(self, operation: str) -> None:
-        self._authority_events.append(("cloud", operation))
 
     def _headers(self, context: ScenarioContext) -> dict[str, str]:
         return {
@@ -578,17 +744,14 @@ class HttpScenarioAdapter:
         payload = response.json()
         if not isinstance(payload, dict):
             raise GoldenScenarioError(f"Business API {path} returned a malformed response")
-        self._record_cloud(f"{method} {path}")
         return payload
 
     def ensure_session_ready(self, context: ScenarioContext) -> SessionReady:
-        self._record_cloud("session_ready")
         return self._runtimes[context.label].ensure_session_ready()
 
     def submit_mutation(
         self, context: ScenarioContext, command: MutationCommand
     ) -> MutationResult:
-        self._record_cloud("POST /mutations")
         return self._runtimes[context.label].submit_mutation(command)
 
     def import_representative_flow(
@@ -639,7 +802,6 @@ class HttpScenarioAdapter:
             params={"source_kind": "source_rows", "source_key": source_key},
         )
         response.raise_for_status()
-        self._record_cloud("GET /source/revisions")
         base_revision = int(response.json().get("revision") or 0)
         path.write_bytes(payload)
         request = RawImportRequest(
@@ -658,13 +820,11 @@ class HttpScenarioAdapter:
             transport=HttpxRawImportTransport(verify=True),
         )
         preview = client.upload(request)
-        self._record_cloud("POST /imports/files")
         confirmed = client.confirm(
             request,
             run_id=str(preview["run_id"]),
             preview_token=str(preview["preview_token"]),
         )
-        self._record_cloud("POST /imports/files/{run_id}/confirm")
         confirmed["run_id"] = preview["run_id"]
         return confirmed
 
@@ -698,19 +858,7 @@ class HttpScenarioAdapter:
     def load_snapshot(
         self, context: ScenarioContext, scope: CloudScope
     ) -> SnapshotEnvelope:
-        self._record_cloud(f"GET /runtime/snapshots:{scope.view_key}")
         return self._runtimes[context.label].load_authoritative_snapshot(scope)
-
-    def local_authority_counts(self) -> dict[str, int]:
-        modes = {"read": "reads", "write": "writes", "fallback": "fallbacks"}
-        counts = {target: 0 for target in modes.values()}
-        for authority, operation in self._authority_events:
-            if authority != "local":
-                continue
-            for marker, target in modes.items():
-                if marker in operation:
-                    counts[target] += 1
-        return counts
 
 
 def _job_status_from_http_payload(
