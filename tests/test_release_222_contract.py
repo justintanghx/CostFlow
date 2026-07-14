@@ -137,3 +137,15 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert 'Join-Path $portableStage ".portable"' in text
     assert "Compress-Archive -LiteralPath $portableInputs" in text
     assert "$fullSetupSignature" in text
+
+
+def test_tracked_attestation_uses_external_terminal_identity_binding() -> None:
+    text = (ROOT / "docs" / "plans" / "COSTFLOW_2_2_2_PLAN_ATTESTATION.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Final commit: `unbound`" not in text
+    assert "annotated `v2.2.2` tag" in text
+    assert "immutable promotion manifest" in text
+    assert "does not attempt to contain the SHA-1" in text
+    assert "all resolve to the same final commit" in text

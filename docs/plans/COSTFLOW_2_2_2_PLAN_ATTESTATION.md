@@ -36,23 +36,24 @@ change only when it preserves every binding outcome and does not widen scope.
 9. Three hours is a controlled-candidate milestone, not terminal-release proof.
 10. Full Supabase platform role/ACL bare-metal reconstruction remains post-release.
 
-## Release binding (must be completed before changing status)
+## Release binding rule
 
-The release operator must replace `unbound` below only after terminal evidence
-exists. A partially filled block is not a release attestation.
+Binding clarification approved by the user on 2026-07-14: this tracked file
+defines the immutable rule but does not attempt to contain the SHA-1 of the Git
+commit that contains itself.  Such a self-reference cannot be represented by a
+Git commit without changing that commit's identity.
 
-- Final commit: `unbound`
-- Final tree: `unbound`
-- Source archive SHA-256: `unbound`
-- Full-gate JUnit SHA-256: `unbound`
-- Staging evidence SHA-256: `unbound`
-- Signed EXE SHA-256: `unbound`
-- Signed Setup SHA-256: `unbound`
-- Portable SHA-256: `unbound`
-- Promotion manifest SHA-256: `unbound`
-- Production smoke SHA-256: `unbound`
-- Post-promote smoke SHA-256: `unbound`
-- Annotated tag: `unbound`
+Terminal release identity is instead recorded in both of these immutable
+release-time records:
 
-Until every binding is populated and cross-checked, this document remains
-`ACTIVE_IMPLEMENTATION` and the product must not be called the final 2.2.2 release.
+1. the annotated `v2.2.2` tag, whose target is the final source commit; and
+2. the immutable promotion manifest, which repeats the final commit, tree,
+   source-archive SHA-256, version, signer and every promoted asset SHA-256.
+
+The annotated tag message must also bind the full-gate JUnit, staging evidence,
+promotion manifest, production smoke and post-promote smoke SHA-256 values.
+Release tooling must fail closed unless the tag target, manifest source commit,
+source tree, source archive, signed artifacts, deployed source and promoted feed
+all resolve to the same final commit.  Until those two records exist and every
+binding cross-check passes, this document remains `ACTIVE_IMPLEMENTATION` and
+the product must not be called the final 2.2.2 release.
