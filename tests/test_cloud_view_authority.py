@@ -20,6 +20,7 @@ from costflow.services.cloud_view_authority import (
     SnapshotValidationError,
 )
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+from costflow.views.grid import Grid, GridRow
 from costflow.views.grid_columns import ViewMode
 
 
@@ -840,6 +841,56 @@ def test_ui_event_loop_gap_probe_enforces_p95_and_maximum_hard_gates() -> None:
     failed = probe.snapshot()
     assert failed.maximum_ms == pytest.approx(151)
     assert failed.within_budget is False
+
+
+def test_same_shape_authoritative_grid_refresh_keeps_model_indexes_without_reset(
+    qapp, monkeypatch
+) -> None:
+    """A confirmed revision repaint must not reset a structurally identical grid."""
+
+    grid = Grid()
+    grid.show()
+    initial = [
+        GridRow(
+            row_id=f"row-{index}",
+            record_id=index,
+            level=0,
+            cells={"request_no": f"OLD-{index}"},
+            raw_cells={"request_no": f"OLD-{index}"},
+        )
+        for index in range(3)
+    ]
+    refreshed = [
+        GridRow(
+            row_id=f"row-{index}",
+            record_id=index,
+            level=0,
+            cells={"request_no": f"NEW-{index}"},
+            raw_cells={"request_no": f"NEW-{index}"},
+        )
+        for index in (2, 1, 0)
+    ]
+    grid.apply_authoritative_rows(rows=initial, mode=ViewMode.FLOW, flat_layout=True)
+    grid.setCurrentIndex(grid.grid_model().index(0, 0))
+
+    monkeypatch.setattr(
+        grid.grid_model(),
+        "beginResetModel",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("same-shape cloud repaint reset the complete model")
+        ),
+    )
+
+    grid.apply_authoritative_rows(rows=refreshed, mode=ViewMode.FLOW, flat_layout=True)
+    qapp.processEvents()
+
+    assert grid.currentIndex().row() == 2
+    assert [row.cells["request_no"] for row in grid.grid_model().rows()] == [
+        "NEW-2",
+        "NEW-1",
+        "NEW-0",
+    ]
+    grid.close()
 
 
 def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:

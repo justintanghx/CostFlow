@@ -478,7 +478,7 @@ class CloudAuthorityMixin:
                 state.discard(scope, generation)
             return
         self._v2_cloud_snapshot = snapshot
-        rows = self._v2_cloud_grid_rows(snapshot, mode)
+        rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
             stack.setCurrentWidget(self._v2_dyn_grid)
@@ -486,6 +486,7 @@ class CloudAuthorityMixin:
             rows=rows,
             mode=mode,
             hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+            flat_layout=flat_layout,
         )
         self._v2_base_grid_rows = list(rows)
         hint = getattr(self, "lbl_table_hint", None)
@@ -1047,10 +1048,11 @@ class CloudAuthorityMixin:
             if widget is not None:
                 widget.clear_authoritative()
 
-    def _v2_cloud_grid_rows(self, snapshot, mode: ViewMode) -> list[GridRow]:
+    def _v2_cloud_grid_rows(self, snapshot, mode: ViewMode) -> tuple[list[GridRow], bool]:
         columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
         all_keys = {column.key for column in columns}
         rows: list[GridRow] = []
+        flat_layout = True
         metadata: dict[str, dict[str, Any]] = {}
         for index, item in enumerate(snapshot.rows):
             row_key = str(item.get("row_key") or item.get("entity_id") or f"row-{index}")
@@ -1073,6 +1075,7 @@ class CloudAuthorityMixin:
             }
             cells = {str(key): _display_value(value) for key, value in values.items()}
             raw_cells = {str(key): value for key, value in values.items()}
+            cost_code_level = _safe_int(item.get("cost_code_level"), default=0)
             row = GridRow(
                 row_id=row_key,
                 record_id=_safe_int(item.get("record_id"), default=-1),
@@ -1083,8 +1086,10 @@ class CloudAuthorityMixin:
                 raw_cells=raw_cells,
                 editable_override=editable,
                 readonly_override=all_keys - editable,
-                cost_code_level=_safe_int(item.get("cost_code_level"), default=0),
+                cost_code_level=cost_code_level,
             )
+            if cost_code_level:
+                flat_layout = False
             rows.append(row)
             metadata[row_key] = {
                 "entity_type": str(item.get("entity_type") or mode.value),
@@ -1098,7 +1103,7 @@ class CloudAuthorityMixin:
                 "field_mutations": dict(item.get("field_mutations") or {}),
             }
         self._v2_cloud_row_metadata = metadata
-        return rows
+        return rows, flat_layout
 
     def _v2_submit_authoritative_cell_edit(
         self,

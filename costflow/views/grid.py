@@ -670,6 +670,21 @@ class GridModel(QAbstractTableModel):
         self._recompute_outline()
         self.endResetModel()
 
+    def replace_flat_rows(self, rows: Sequence[GridRow]) -> None:
+        """Replace an equal-shape flat snapshot without invalidating model indexes.
+
+        The caller must prove that the schema and row count are unchanged and
+        that neither snapshot carries spans or outline state. Existing model
+        indexes then remain valid while the view remaps its current row by
+        identity; a complete reset would only cause a synchronous QTableView
+        layout/repaint storm.
+        """
+        self._rows = list(rows)
+        self._levels = [0] * len(self._rows)
+        self._groups = {}
+        self._collapsed = set()
+        self._summary_row = -1
+
     def _recompute_outline(self) -> None:
         """据各行 ``cost_code_level`` 重算折叠层级/分组(大改造III B1b)。
         无任何层级行 → 空分组(不折叠), 纵向表头退化为纯行号, 对旧视图零影响。
@@ -2511,6 +2526,7 @@ class Grid(QTableView):
         rows: Sequence[GridRow],
         mode: ViewMode,
         hidden_keys: set[str] | None = None,
+        flat_layout: bool = False,
     ) -> None:
         """Atomically publish a cloud snapshot without legacy layout storms.
 
@@ -2527,6 +2543,60 @@ class Grid(QTableView):
             and self._model._mode == mode
             and current_keys == target_keys
         )
+        current_rows = self._model._rows
+        same_flat_rows = (
+            same_schema
+            and flat_layout
+            and bool(getattr(self, "_authoritative_flat_layout", False))
+            and not self._footer_active
+            and self._frozen_count == 0
+            and len(current_rows) == len(rows)
+        )
+        if same_flat_rows:
+            current_index = self.currentIndex()
+            current_row_id = ""
+            current_column = -1
+            if current_index.isValid() and current_index.row() < len(current_rows):
+                current_row_id = current_rows[current_index.row()].row_id
+                current_column = current_index.column()
+            self._model.replace_flat_rows(rows)
+            if current_row_id:
+                self.clearSelection()
+                replacement_row = next(
+                    (
+                        index
+                        for index, row in enumerate(rows)
+                        if row.row_id == current_row_id
+                    ),
+                    -1,
+                )
+                if replacement_row >= 0:
+                    self.setCurrentIndex(
+                        self._model.index(
+                            replacement_row,
+                            min(current_column, len(self._model._cols) - 1),
+                        )
+                    )
+                else:
+                    self.setCurrentIndex(QModelIndex())
+            if rows and self._model._cols:
+                first_visible = self.rowAt(0)
+                last_visible = self.rowAt(max(0, self.viewport().height() - 1))
+                first_visible = max(0, first_visible)
+                if last_visible < first_visible:
+                    visible_rows = max(
+                        1,
+                        self.viewport().height()
+                        // max(1, self.verticalHeader().defaultSectionSize()),
+                    )
+                    last_visible = min(len(rows) - 1, first_visible + visible_rows)
+                self._model.dataChanged.emit(
+                    self._model.index(first_visible, 0),
+                    self._model.index(last_visible, len(self._model._cols) - 1),
+                )
+            self.viewport().update()
+            self._outline_was_active = False
+            return
         self.setUpdatesEnabled(False)
         try:
             self._frozen_count = 0
@@ -2567,6 +2637,7 @@ class Grid(QTableView):
                 self._outline_was_active = False
         finally:
             self.setUpdatesEnabled(True)
+        self._authoritative_flat_layout = bool(flat_layout)
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))

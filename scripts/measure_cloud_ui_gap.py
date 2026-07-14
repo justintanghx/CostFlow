@@ -78,6 +78,7 @@ def _measure(args: argparse.Namespace) -> dict[str, object]:
         grid.apply_authoritative_rows(
             rows=row_sets[index % 2],
             mode=ViewMode.FLOW,
+            flat_layout=True,
         )
         app.processEvents()
     grid.show()
@@ -103,6 +104,7 @@ def _measure(args: argparse.Namespace) -> dict[str, object]:
         grid.apply_authoritative_rows(
             rows=row_sets[completed % 2],
             mode=ViewMode.FLOW,
+            flat_layout=True,
         )
         completed += 1
         if completed >= args.iterations:
