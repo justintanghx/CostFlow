@@ -942,6 +942,7 @@ class MainWindow(
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
+            "_v2_cloud_change_worker",
         ):
             self._v2_stop_worker_for_update_apply(getattr(self, attr_name, None), attr_name)
         current_analysis_worker = getattr(
@@ -999,6 +1000,7 @@ class MainWindow(
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
+            "_v2_cloud_change_worker",
         ):
             self._v2_stop_worker_for_update_apply(
                 getattr(self, attr_name, None),

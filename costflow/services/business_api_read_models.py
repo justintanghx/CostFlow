@@ -681,7 +681,7 @@ def load_source_transactions_for_desktop(
                 page_rows = payload.get("rows") if isinstance(payload, dict) else []
                 if isinstance(page_rows, list):
                     rows.extend(row for row in page_rows if isinstance(row, dict))
-                has_more = bool(payload.get("has_more")) if isinstance(payload, dict) else False
+                has_more = payload.get("has_more") is True
                 if not has_more:
                     break
                 next_cursor = str(payload.get("next_cursor") or "")
@@ -1745,8 +1745,14 @@ def _validate_source_transactions_page(
     actual_hash = _canonical_json_hash(canonical_payload)
     if not declared_hash or declared_hash != actual_hash:
         raise BusinessApiError("source transactions canonical hash mismatch")
-    if payload.get("has_more") is True and not str(payload.get("next_cursor") or ""):
+    has_more = payload.get("has_more")
+    next_cursor = str(payload.get("next_cursor") or "")
+    if not isinstance(has_more, bool):
+        raise BusinessApiError("source transactions has_more flag is malformed")
+    if has_more and not next_cursor:
         raise BusinessApiError("source transactions continuation cursor is missing")
+    if not has_more and next_cursor:
+        raise BusinessApiError("source transactions terminal cursor is not empty")
 
 
 def _source_transactions_from_envelope(

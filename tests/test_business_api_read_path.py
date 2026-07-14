@@ -46,9 +46,7 @@ def _source_page(
         "next_cursor": str(cursor),
         "source_keys": clean_source_keys,
         "projection_revision": snapshot,
-        "aggregate_hash": _canonical_hash(
-            {"snapshot": snapshot, "source_keys": clean_source_keys}
-        ),
+        "aggregate_hash": _canonical_hash({"snapshot": snapshot, "source_keys": clean_source_keys}),
         "generated_at": "2026-07-13T00:00:00+00:00",
     }
     payload["canonical_hash"] = _canonical_hash(payload)
@@ -759,6 +757,64 @@ def test_load_source_transactions_for_desktop_reads_paginated_api_without_flow_d
     ]
 
 
+def test_source_transaction_cursor_loader_publishes_all_rows_beyond_first_500(
+    tmp_path, monkeypatch
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    rows = [
+        {
+            "source_key": "speed_lark",
+            "record_key": f"speed-{index:03d}",
+            "request_no": f"REQ-{index:03d}",
+            "source_row": index + 1,
+        }
+        for index in range(501)
+    ]
+    client = _FakeClient(
+        source_transactions_pages=[
+            _source_page(
+                rows=rows[:500],
+                cursor="cursor-after-500",
+                has_more=True,
+                snapshot="source_transactions:snap-501",
+                limit=500,
+            ),
+            _source_page(
+                rows=rows[500:],
+                cursor="",
+                has_more=False,
+                snapshot="source_transactions:snap-501",
+                limit=500,
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: client,
+    )
+
+    result = read_models.load_source_transactions_for_desktop(
+        db,
+        object(),
+        source_keys=("speed_lark",),
+        page_size=500,
+    )
+
+    assert result.source == "api_live"
+    assert len(result.records) == 501
+    assert result.records[-1].record_key == "speed-500"
+    assert client.source_transaction_calls == [
+        {"source_keys": ("speed_lark",), "limit": 500},
+        {
+            "source_keys": ("speed_lark",),
+            "limit": 500,
+            "cursor": "cursor-after-500",
+        },
+    ]
+
+
 @pytest.mark.parametrize(
     ("second_page", "message"),
     [
@@ -828,6 +884,52 @@ def test_source_transactions_rejects_mixed_revision_or_hash_without_partial_publ
         object(),
         source_keys=("speed_lark",),
         page_size=1,
+    )
+
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.records == []
+    assert message in result.diagnostic
+
+
+@pytest.mark.parametrize(
+    ("has_more", "next_cursor", "message"),
+    [
+        (False, "unexpected-terminal-cursor", "terminal cursor"),
+        ("false", "", "has_more flag"),
+    ],
+)
+def test_source_transactions_rejects_invalid_keyset_terminal_contract(
+    tmp_path,
+    monkeypatch,
+    has_more,
+    next_cursor,
+    message,
+) -> None:
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    page = _source_page(
+        rows=[{"record_key": "first", "request_no": "REQ-1"}],
+        cursor="",
+        has_more=False,
+        limit=500,
+    )
+    payload = dict(page["payload"])
+    payload["has_more"] = has_more
+    payload["next_cursor"] = next_cursor
+    payload.pop("canonical_hash", None)
+    payload["canonical_hash"] = _canonical_hash(payload)
+    client = _FakeClient(source_transactions_pages=[{**page, "payload": payload}])
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda db, cloud: client,
+    )
+
+    result = read_models.load_source_transactions_for_desktop(
+        db,
+        object(),
+        source_keys=("speed_lark",),
+        page_size=500,
     )
 
     assert result.source == read_models.API_UNAVAILABLE_SOURCE
@@ -925,20 +1027,20 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
         source_transactions_pages=[
             _source_page(
                 rows=[
-                        {
-                            "source_key": "speed_lark",
-                            "record_key": "speed-live-1",
-                            "flow_type": "Speed Request",
-                            "request_no": "REQ-LIVE",
-                            "desc_project": "Project Via API",
-                            "desc_reason": "Frame",
-                            "desc_details": "Wall",
-                            "desc_cost_code": "06-11-0010",
-                            "payer": "Owner",
-                            "payee": "Vendor Via API",
-                            "amount": "10.0",
-                            "source_row": 1,
-                        }
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "speed-live-1",
+                        "flow_type": "Speed Request",
+                        "request_no": "REQ-LIVE",
+                        "desc_project": "Project Via API",
+                        "desc_reason": "Frame",
+                        "desc_details": "Wall",
+                        "desc_cost_code": "06-11-0010",
+                        "payer": "Owner",
+                        "payee": "Vendor Via API",
+                        "amount": "10.0",
+                        "source_row": 1,
+                    }
                 ],
                 cursor="",
                 has_more=False,
@@ -1017,9 +1119,7 @@ def test_load_default_excel_uses_validated_cache_without_local_source_authority(
 
     assert _wait_until(qapp, lambda: bool(window._costflow_records))
 
-    assert [record.record_key for record in window._costflow_records] == [
-        "speed-cache-window-1"
-    ]
+    assert [record.record_key for record in window._costflow_records] == ["speed-cache-window-1"]
     assert window._business_api_source_runtime_state == "api_cache"
     assert window._business_api_source_read_only is False
     assert "cached source rows loaded" in window.lbl_excel_status.text()

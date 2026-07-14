@@ -116,6 +116,48 @@ class CloudMutationWorker(QThread):
             self.completed.emit(self._generation, result)
 
 
+class CloudChangeListenerWorker(QThread):
+    """Bridge validated runtime scope events into Qt's queued signal boundary."""
+
+    changed = pyqtSignal(int, object, object)
+    failed = pyqtSignal(int, object, str)
+
+    def __init__(
+        self,
+        *,
+        runtime,
+        scope,
+        generation: int,
+        last_event_id: int,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._runtime = runtime
+        self._scope = scope
+        self._generation = int(generation)
+        self._last_event_id = max(0, int(last_event_id or 0))
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def run(self) -> None:
+        try:
+            events = self._runtime.subscribe_scope_changes(
+                self._scope,
+                last_event_id=self._last_event_id,
+                stop_event=self._cancelled,
+            )
+            for event in events:
+                if self._cancelled.is_set():
+                    return
+                self.changed.emit(self._generation, self._scope, event)
+        except Exception as exc:  # noqa: BLE001 - surface terminal listener failure
+            _mark_perf("CLOUD-CHANGE-LISTENER-FAILED", error=str(exc)[:160])
+            if not self._cancelled.is_set():
+                self.failed.emit(self._generation, self._scope, str(exc))
+
+
 class CloudJobWorker(QThread):
     started = pyqtSignal(int, object)
     progress = pyqtSignal(int, object)
@@ -179,4 +221,9 @@ def _mark_perf(event: str, **fields: Any) -> None:
         pass
 
 
-__all__ = ["CloudJobWorker", "CloudMutationWorker", "CloudSnapshotWorker"]
+__all__ = [
+    "CloudChangeListenerWorker",
+    "CloudJobWorker",
+    "CloudMutationWorker",
+    "CloudSnapshotWorker",
+]

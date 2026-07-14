@@ -225,6 +225,15 @@ class CostReportWidget(QWidget):
         self._rebuild_filter_options()
         self._apply_snap_filter()
 
+    def clear_authoritative(self) -> None:
+        """Drop snapshots and rendered reports from a rejected cloud revision."""
+        self.load_snapshots([])
+        self._dynamic_html = ""
+        self._post_html = ""
+        self._dynamic_meta = {}
+        self._post_meta = {}
+        self._set_placeholder()
+
     def _rebuild_filter_options(self) -> None:
         """据当前全集刷新「项目 / 编制人」筛选下拉(保留用户已选, 失效则回「全部」)。req#2。"""
         from costflow.services.i18n import t

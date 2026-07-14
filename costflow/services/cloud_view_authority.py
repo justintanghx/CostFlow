@@ -27,6 +27,52 @@ COMPOSITE_VIEW_KEYS = frozenset(
         ViewMode.COST_REPORT.value,
     }
 )
+COMPOSITE_WIDGET_FIELDS = {
+    ViewMode.PROJECT_BUDGET.value: frozenset(
+        {
+            "schema_version",
+            "project_id",
+            "versions",
+            "tabs",
+            "current_version_id",
+            "current_version",
+            "summary",
+        }
+    ),
+    ViewMode.PAYMENT.value: frozenset(
+        {
+            "schema_version",
+            "granularity",
+            "timelines",
+            "timelines_by_granularity",
+            "desc_by_code",
+            "project_names",
+            "amounts_by_project",
+            "combined_by_code",
+            "all_codes",
+            "budget_total_by_project",
+            "incurred_total_by_project",
+        }
+    ),
+    ViewMode.METRICS.value: frozenset(
+        {
+            "schema_version",
+            "building",
+            "benchmark",
+            "contract",
+            "available_benchmarks",
+        }
+    ),
+    ViewMode.COST_REPORT.value: frozenset(
+        {
+            "schema_version",
+            "snapshots",
+            "capture_action",
+            "history_action",
+            "export_authority",
+        }
+    ),
+}
 
 
 class SnapshotValidationError(RuntimeError):
@@ -83,6 +129,28 @@ class CloudAuthorityState:
     def current(self, scope: Any) -> ValidatedViewSnapshot | None:
         with self._lock:
             return self._snapshots.get(_scope_signature(scope))
+
+    def discard(self, scope: Any, generation: int) -> bool:
+        """Discard a current transport-valid snapshot rejected by the UI schema."""
+        signature = _scope_signature(scope)
+        with self._lock:
+            if (
+                int(generation) != self._generation
+                or signature != self._active_scope_signature
+            ):
+                return False
+            self._snapshots.pop(signature, None)
+            return True
+
+    def invalidate(self, scope: Any) -> bool:
+        """Forget a previously published scope before a mandatory server reload."""
+        signature = _scope_signature(scope)
+        with self._lock:
+            removed = self._snapshots.pop(signature, None) is not None
+            if signature == self._active_scope_signature:
+                self._generation += 1
+                self._active_scope_signature = None
+            return removed
 
     def load(
         self,
@@ -169,6 +237,10 @@ def validate_view_snapshot(
     if expected_view_key in COMPOSITE_VIEW_KEYS:
         if not isinstance(widget_payload, dict) or not widget_payload:
             raise SnapshotValidationError("cloud composite widget payload is malformed")
+        expected_fields = COMPOSITE_WIDGET_FIELDS[expected_view_key]
+        actual_fields = frozenset(str(field) for field in widget_payload)
+        if actual_fields != expected_fields:
+            raise SnapshotValidationError("cloud composite widget payload schema is invalid")
     elif "widget_payload" in presentation:
         raise SnapshotValidationError("cloud grid view must not contain a widget payload")
     preferences = payload.get("preferences")
@@ -349,6 +421,7 @@ def _scope_signature(scope: Any) -> tuple[str, str, str, str]:
 __all__ = [
     "CLOUD_UI_SNAPSHOT_SCHEMA",
     "COMPOSITE_VIEW_KEYS",
+    "COMPOSITE_WIDGET_FIELDS",
     "CLOUD_VIEW_KEYS",
     "CloudAuthorityState",
     "SnapshotValidationError",

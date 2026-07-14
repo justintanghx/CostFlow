@@ -284,6 +284,13 @@ class ProjectBudgetWorkbookWidget(QWidget):
         self._authoritative_submit = submit_action
         self._render_authoritative()
 
+    def clear_authoritative(self) -> None:
+        """Drop a rejected cloud budget revision and all of its action handles."""
+        self._authoritative_payload = None
+        self._authoritative_actions = {}
+        self._authoritative_submit = None
+        self.tabs.clear()
+
     def _render_authoritative(self) -> None:
         from costflow.services.i18n import t as _t
 

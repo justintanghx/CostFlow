@@ -355,6 +355,19 @@ class PaymentViewWidget(QWidget):
             note.setProperty("i18n_role", "overflow")
             self._tabs.addTab(note, t("wd.payment.more_tab"))
 
+    def clear_authoritative(self) -> None:
+        """Drop all payment data retained from a rejected cloud revision."""
+        self.load(
+            {},
+            desc_by_code={},
+            project_names={},
+            amounts_by_project={},
+            combined_by_code={},
+            all_codes=[],
+            budget_total_by_project={},
+            incurred_total_by_project={},
+        )
+
     def _make_tab(
         self,
         timeline: MonthlyPaymentTimeline,

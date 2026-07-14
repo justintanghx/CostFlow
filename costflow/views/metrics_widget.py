@@ -50,6 +50,9 @@ class _AreaTypeDelegate(QStyledItemDelegate):
     def set_options(self, options) -> None:
         self._options = list(options) or list(BENCHMARK_OPTIONS)
 
+    def clear_options(self) -> None:
+        self._options = []
+
     def createEditor(self, parent, option, index):
         cb = QComboBox(parent)
         cb.addItems(self._options)
@@ -203,6 +206,17 @@ class MetricsViewWidget(QWidget):
             self._make_tab("contract", contract, two_line=False), t("wd.metrics.tab_contract")
         )
         self._install_contract_filter_button()
+
+    def clear_authoritative(self) -> None:
+        """Drop all metric tables and descriptors from a rejected cloud revision."""
+        self._tab_state = {}
+        self._measure_groups = {}
+        self._metric_corners = {}
+        self._frozen_ctls = {}
+        self._contract_filter_options = []
+        self._contract_filter_keys = set()
+        self._area_delegate.clear_options()
+        self.load(None, None, None)
 
     def set_contract_filter_options(self, options) -> None:
         clean: list[tuple[str, str]] = []

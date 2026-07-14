@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import queue
+import threading
 import time
 from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
+from PyQt6.QtCore import QEvent, QObject
 from PyQt6.QtWidgets import QMessageBox
 
 from costflow.services.cloud_view_authority import (
@@ -106,6 +110,104 @@ class _ConflictRuntime(_Runtime):
             content_hash="hash-r10",
             event_sequence=10,
         )
+
+
+class _BlockingMutationRuntime(_Runtime):
+    def __init__(self, envelopes: dict[str, _Envelope]) -> None:
+        super().__init__(envelopes)
+        self.first_mutation_started = threading.Event()
+        self.release_first_mutation = threading.Event()
+
+    def submit_mutation(self, command):
+        self.mutations.append(command)
+        if len(self.mutations) == 1:
+            self.first_mutation_started.set()
+            if not self.release_first_mutation.wait(5.0):
+                raise RuntimeError("timed out waiting to release first mutation")
+        return SimpleNamespace(
+            revision=f"field-r{len(self.mutations) + 1}",
+            content_hash=f"hash-r{len(self.mutations) + 1}",
+            event_sequence=7 + len(self.mutations),
+        )
+
+
+class _FailingMutationRuntime(_Runtime):
+    def submit_mutation(self, command):
+        self.mutations.append(command)
+        raise RuntimeError("deterministic mutation failure")
+
+
+class _BlockingJobRuntime(_Runtime):
+    def __init__(self, envelopes: dict[str, _Envelope]) -> None:
+        super().__init__(envelopes)
+        self.first_job_started = threading.Event()
+        self.release_first_job = threading.Event()
+
+    def start_job(self, command):
+        self.jobs.append(command)
+        if len(self.jobs) == 1:
+            self.first_job_started.set()
+            if not self.release_first_job.wait(5.0):
+                raise RuntimeError("timed out waiting to release first job")
+        return SimpleNamespace(
+            job_id=f"job-{len(self.jobs)}",
+            status="succeeded",
+            progress=1.0,
+            output_revision=f"projection-r{len(self.jobs) + 1}",
+            diagnostics_id=f"diag-{len(self.jobs)}",
+        )
+
+
+@dataclass
+class _Subscription:
+    scope: _Scope
+    last_event_id: int
+    stop_event: threading.Event
+    events: queue.Queue
+
+
+class _StreamingRuntime(_Runtime):
+    def __init__(self, envelopes: dict[str, _Envelope]) -> None:
+        super().__init__(envelopes)
+        self.subscriptions: list[_Subscription] = []
+
+    def subscribe_scope_changes(
+        self,
+        scope,
+        *,
+        last_event_id=0,
+        stop_event=None,
+    ):
+        assert stop_event is not None
+        subscription = _Subscription(
+            scope=scope,
+            last_event_id=int(last_event_id),
+            stop_event=stop_event,
+            events=queue.Queue(),
+        )
+        self.subscriptions.append(subscription)
+        while not stop_event.is_set():
+            try:
+                event = subscription.events.get(timeout=0.02)
+            except queue.Empty:
+                continue
+            if event is None:
+                return
+            yield event
+
+
+class _AuthoritativePaintObserver(QObject):
+    def __init__(self, grid) -> None:
+        super().__init__(grid)
+        self._grid = grid
+        self.authoritative_paints = 0
+
+    def eventFilter(self, watched, event):  # noqa: N802 - Qt virtual
+        if event.type() == QEvent.Type.Paint:
+            rows = self._grid.grid_model().rows()
+            if rows and rows[0].raw_cells.get("marker") == "cloud":
+                self.authoritative_paints += 1
+        return super().eventFilter(watched, event)
 
 
 def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
@@ -216,6 +318,139 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
     )
 
 
+def _editable_flow_envelope(scope: _Scope) -> _Envelope:
+    payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "flow-1",
+                entity_type="project_profile",
+                entity_id="entity-1",
+                values={"project_name": "Old"},
+                editable_fields=("project_name",),
+                field_mutations={
+                    "project_name": {
+                        "operation": "upsert",
+                        "entity_type": "project_profile",
+                        "entity_id": "entity-1",
+                        "field_key": "project_name",
+                        "payload": {"field_key": "project_name"},
+                    }
+                },
+            )
+        ],
+    )
+    return _Envelope(_Manifest(scope, "flow:r1", _hash(payload), 7), payload)
+
+
+def _populated_composite_envelope(scope: _Scope) -> _Envelope:
+    envelope = _envelope(scope)
+    payload = copy.deepcopy(envelope.payload)
+    widget_payload = payload["presentation"]["widget_payload"]
+    if scope.view_key == "payment":
+        timeline = {
+            "project": {
+                "months": ["26M7"],
+                "by_code": {"06-01": {"26M7": 12.5}},
+                "code_total": {"06-01": 12.5},
+            }
+        }
+        widget_payload.update(
+            timelines=timeline,
+            timelines_by_granularity={
+                "month": timeline,
+                "week": {},
+                "half_month": {},
+                "quarter": {},
+            },
+            desc_by_code={"06-01": "Materials"},
+            project_names={"project": "Project"},
+            amounts_by_project={"project": {"06-01": {"budget": 20.0, "dynamic": 12.5}}},
+            combined_by_code={"06-01": "06-01 Materials"},
+            all_codes=["06-01"],
+            budget_total_by_project={"project": 20.0},
+            incurred_total_by_project={"project": 12.5},
+        )
+    elif scope.view_key == "metrics":
+        contract = {
+            "columns": [
+                {
+                    "key": "mc_remark",
+                    "label": "Remark",
+                    "group_id": "mc_fixed",
+                    "width": 120,
+                }
+            ],
+            "rows": [
+                {
+                    "row_id": "contract-row",
+                    "cells": {"mc_remark": "Old"},
+                    "raw_cells": {"contract_id": "C1"},
+                    "editable_override": ["mc_remark"],
+                    "field_mutations": {
+                        "mc_remark": {
+                            "operation": "upsert",
+                            "entity_type": "contract_ledger",
+                            "entity_id": "C1",
+                            "field_key": "mc_remark",
+                            "expected_revision": "field-r1",
+                            "payload": {"project_id": "project"},
+                        }
+                    },
+                }
+            ],
+            "group_labels": {"mc_fixed": "Contract"},
+            "mid_labels": {},
+            "project_meta": {},
+        }
+        widget_payload["contract"] = contract
+        widget_payload["available_benchmarks"] = ["Gross Area"]
+    elif scope.view_key == "project_budget":
+        version = {
+            "project_id": "project",
+            "version_id": "budget-v1",
+            "budget_amount": 20.0,
+            "is_current": 1,
+            "snapshot_json": {"values": [], "n_rows": 0, "n_cols": 0},
+            "recognized_json": {},
+            "column_label_map_json": {},
+        }
+        descriptor = {
+            "entity_type": "project_budget_version",
+            "entity_id": "project",
+            "expected_revision": "budget-r1",
+            "operations": ["rename", "soft_delete"],
+            "payload": {"project_id": "project", "version_id": "budget-v1"},
+        }
+        payload["rows"] = [
+            _row(
+                "budget-v1",
+                entity_type="project_budget_version",
+                entity_id="project",
+                row_revision="budget-r1",
+                values=version,
+                row_actions={"budget_version": descriptor},
+            )
+        ]
+        widget_payload.update(
+            versions=[version],
+            tabs=[{"project_id": "project", "tab_alias": "Project"}],
+            current_version_id="budget-v1",
+            current_version=version,
+            summary={
+                "budget_amount": 20.0,
+                "source_file_name": "budget.xlsx",
+                "source_sheet_name": "Budget",
+                "imported_at": "2026-07-13T12:00:00Z",
+                "imported_by": "tester",
+            },
+        )
+    return _Envelope(
+        _Manifest(scope, f"{scope.view_key}:populated-r1", _hash(payload), 7),
+        payload,
+    )
+
+
 def _payload(
     scope: _Scope,
     *,
@@ -299,7 +534,7 @@ def test_main_window_refuses_unscoped_cloud_runtime_composition(
 
 
 def test_org_scope_budget_fails_closed_until_explicit_authorized_project_selection(
-    main_window
+    main_window,
 ) -> None:
     main_window._v2_configure_cloud_runtime(
         object(),
@@ -430,9 +665,7 @@ def test_snapshot_contract_rejects_native_partial_or_untyped_payloads(case) -> N
     elif case == "field_descriptor":
         payload["rows"][0]["field_mutations"] = {}
     else:
-        payload["rows"][0]["field_mutations"]["cost_owner"]["operation"] = (
-            "field.update"
-        )
+        payload["rows"][0]["field_mutations"]["cost_owner"]["operation"] = "field.update"
     runtime = _Runtime(
         {
             scope.view_key: _Envelope(
@@ -474,6 +707,37 @@ def test_composite_snapshot_requires_nonempty_server_widget_payload(
 
     with pytest.raises(SnapshotValidationError, match="composite widget payload"):
         state.load(runtime, scope, generation=state.begin(scope))
+
+
+@pytest.mark.parametrize(
+    "view_key",
+    ["project_budget", "payment", "metrics", "cost_report"],
+)
+def test_composite_snapshot_rejects_widget_payload_outside_exact_schema(
+    view_key,
+) -> None:
+    scope = _Scope("acct", "org", "project", view_key)
+    envelope = _envelope(scope)
+    payload = dict(envelope.payload)
+    presentation = dict(payload["presentation"])
+    widget_payload = dict(presentation["widget_payload"])
+    widget_payload["unexpected_client_guess"] = True
+    presentation["widget_payload"] = widget_payload
+    payload["presentation"] = presentation
+    runtime = _Runtime(
+        {
+            view_key: _Envelope(
+                _Manifest(scope, f"{view_key}-r2", _hash(payload), 8),
+                payload,
+            )
+        }
+    )
+    state = CloudAuthorityState()
+
+    with pytest.raises(SnapshotValidationError, match="widget payload schema"):
+        state.load(runtime, scope, generation=state.begin(scope))
+
+    assert state.current(scope) is None
 
 
 def test_grid_snapshot_rejects_composite_widget_payload() -> None:
@@ -622,9 +886,7 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
         )
         assert _wait_until(
             qapp,
-            lambda: not any(
-                worker.isRunning() for worker in window._v2_cloud_workers
-            ),
+            lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
         )
         if mode == ViewMode.PAYMENT:
             assert window._v2_center_stack.currentWidget() is window._v2_payment_widget
@@ -826,9 +1088,7 @@ def test_payment_composite_uses_only_server_widget_payload(
                             "project": {
                                 "months": (["26W28"] if granularity == "week" else ["26M7"]),
                                 "by_code": {
-                                    "06-01": {
-                                        ("26W28" if granularity == "week" else "26M7"): 12.5
-                                    }
+                                    "06-01": {("26W28" if granularity == "week" else "26M7"): 12.5}
                                 },
                                 "code_total": {"06-01": 12.5},
                             }
@@ -841,9 +1101,7 @@ def test_payment_composite_uses_only_server_widget_payload(
                 "desc_by_code": {"06-01": "材料"},
                 "project_names": {"project": "Project"},
                 "amounts_by_project": {
-                    "project": {
-                        "06-01": {"budget": 20.0, "dynamic": 12.5, "desc": "材料"}
-                    }
+                    "project": {"06-01": {"budget": 20.0, "dynamic": 12.5, "desc": "材料"}}
                 },
                 "combined_by_code": {"06-01": "06-01 Materials"},
                 "all_codes": ["06-01"],
@@ -1186,6 +1444,54 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     )
 
 
+def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "cost_report")
+    runtime = _Runtime({"cost_report": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.COST_REPORT
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_cloud_cost_report_actions["capture"]["job_type"] == (
+        "capture_cost_report_snapshot"
+    )
+
+    invalid_payload = copy.deepcopy(runtime.envelopes["cost_report"].payload)
+    invalid_payload["presentation"]["widget_payload"]["capture_action"] = {
+        "kind": "server_job",
+        "method": "POST",
+        "path": "/jobs",
+        "job_type": "client_guessed_job",
+        "scope_type": "project",
+    }
+    runtime.envelopes["cost_report"] = _Envelope(
+        _Manifest(scope, "cost_report:r2", _hash(invalid_payload), 8),
+        invalid_payload,
+    )
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: "presentation is incomplete" in window.lbl_table_hint.text(),
+    )
+
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_cloud_cost_report_actions == {}
+    assert window._v2_cloud_cost_report_payloads == {}
+    assert window._v2_cloud_cost_report_lifecycle == {}
+    assert window._v2_cloud_authority_state.current(runtime.scopes[-1]) is None
+
+
 def test_recalculate_and_resplit_user_entries_start_exact_server_jobs_without_local_compute(
     loaded_window, qapp, monkeypatch
 ) -> None:
@@ -1446,9 +1752,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
     assert deleted_line.expected_revision == "line-r1"
 
 
-def test_cloud_batch_action_submits_every_item_in_order_off_ui_thread(
-    loaded_window, qapp
-) -> None:
+def test_cloud_batch_action_submits_every_item_in_order_off_ui_thread(loaded_window, qapp) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "worker_roster")
     payload = _payload(
@@ -1465,11 +1769,7 @@ def test_cloud_batch_action_submits_every_item_in_order_off_ui_thread(
         ],
     )
     runtime = _Runtime(
-        {
-            "worker_roster": _Envelope(
-                _Manifest(scope, "workers-r1", _hash(payload), 9), payload
-            )
-        }
+        {"worker_roster": _Envelope(_Manifest(scope, "workers-r1", _hash(payload), 9), payload)}
     )
     window._v2_configure_cloud_runtime(
         runtime,
@@ -1482,9 +1782,7 @@ def test_cloud_batch_action_submits_every_item_in_order_off_ui_thread(
     )
     window._v2_view_mode = ViewMode.WORKER_ROSTER
     assert window._v2_request_authoritative_view()
-    assert _wait_until(
-        qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0
-    )
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None, timeout=8.0)
 
     started = time.perf_counter()
     assert window._v2_submit_authoritative_action_batch(
@@ -1539,6 +1837,49 @@ def test_cloud_runtime_default_load_never_enters_legacy_source_or_projection_cac
     window.load_default_excel(startup=True)
 
     assert calls == [None]
+
+
+def test_cloud_runtime_default_load_does_not_initialize_legacy_business_caches(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The real startup entry stays out of AutoCache/SplitCache in cloud mode."""
+    import CostFlow
+
+    monkeypatch.setattr(
+        CostFlow.MainWindow,
+        "script_dir",
+        lambda _self: str(tmp_path),
+    )
+    window = CostFlow.MainWindow()
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    try:
+        assert window._costflow_cache is None
+        assert getattr(window, "_costflow_split_cache", None) is None
+
+        window.load_default_excel(startup=True)
+
+        assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+        assert window._costflow_cache is None
+        assert getattr(window, "_costflow_split_cache", None) is None
+    finally:
+        db = getattr(window, "_costflow_db", None)
+        window.close()
+        qapp.processEvents()
+        if db is not None:
+            db.close()
+            window._costflow_db = None
+        window.deleteLater()
+        qapp.processEvents()
 
 
 def test_cloud_source_refresh_entry_routes_all_three_sources_to_preview_lifecycle(
@@ -1616,3 +1957,375 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
         "project_budget",
     ]
     assert len(calls) == 8
+
+
+@pytest.mark.parametrize(
+    "view_key",
+    ["payment", "metrics", "project_budget", "cost_report"],
+)
+def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
+    loaded_window, qapp, view_key
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", view_key)
+    valid = _populated_composite_envelope(scope)
+    runtime = _Runtime({view_key: valid})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode(view_key)
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    if view_key == "payment":
+        assert window._v2_payment_widget._loaded[0]
+        assert window._v2_payment_widget._amounts_by_project
+        assert window._v2_payment_widget._combined_by_code
+    elif view_key == "metrics":
+        assert window._v2_metrics_widget._loaded["contract"].rows
+        assert window._v2_cloud_metrics_mutations
+    elif view_key == "project_budget":
+        assert window._v2_budget_workbook._authoritative_payload is not None
+        assert window._v2_budget_workbook._authoritative_actions
+    else:
+        assert window._v2_cost_report_widget._all_snapshots
+        assert window._v2_cloud_cost_report_actions
+        window._v2_cost_report_widget.set_report_html(
+            dynamic_html="<p>prior authoritative report</p>",
+            dynamic_meta={"snapshot_id": "report-1"},
+        )
+
+    invalid_payload = copy.deepcopy(valid.payload)
+    invalid_payload["presentation"]["widget_payload"]["unexpected_client_guess"] = True
+    runtime.envelopes[view_key] = _Envelope(
+        _Manifest(scope, f"{view_key}:invalid-r2", _hash(invalid_payload), 8),
+        invalid_payload,
+    )
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: "payload schema is invalid" in window.lbl_table_hint.text(),
+    )
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_cloud_row_metadata == {}
+    assert window._v2_base_grid_rows == []
+    assert window._v2_cloud_authority_state.current(scope) is None
+
+    if view_key == "payment":
+        widget = window._v2_payment_widget
+        assert widget._loaded == ({}, {}, {})
+        assert widget._amounts_by_project == {}
+        assert widget._combined_by_code == {}
+        assert widget._all_codes == []
+        assert widget._budget_total_by_project == {}
+        assert widget._incurred_total_by_project == {}
+    elif view_key == "metrics":
+        widget = window._v2_metrics_widget
+        assert widget._loaded == {
+            "building": None,
+            "benchmark": None,
+            "contract": None,
+        }
+        assert widget._tab_state == {}
+        assert widget._contract_filter_options == []
+        assert widget._contract_filter_keys == set()
+        assert widget._area_delegate._options == []
+        assert window._v2_cloud_metrics_mutations == {}
+    elif view_key == "project_budget":
+        widget = window._v2_budget_workbook
+        assert widget._authoritative_payload is None
+        assert widget._authoritative_actions == {}
+        assert widget._authoritative_submit is None
+        assert widget.tabs.count() == 0
+    else:
+        widget = window._v2_cost_report_widget
+        assert widget._all_snapshots == []
+        assert widget.current_snapshot_id() == ""
+        assert widget.current_report_html() == ""
+        assert widget.current_report_snapshot_meta() == {}
+        assert window._v2_cloud_cost_report_actions == {}
+        assert window._v2_cloud_cost_report_payloads == {}
+        assert window._v2_cloud_cost_report_lifecycle == {}
+
+
+def test_authoritative_user_entry_repaints_published_rows_after_event_loop_turn(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope, marker="cloud")})
+    observer = _AuthoritativePaintObserver(window._v2_dyn_grid)
+    window._v2_dyn_grid.viewport().installEventFilter(observer)
+    window.resize(1000, 700)
+    window.show()
+    qapp.processEvents()
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None and observer.authoritative_paints > 0,
+    )
+    assert window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "cloud"
+
+
+def test_rapid_cloud_edits_are_serial_exactly_once_and_refresh_after_queue_drain(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _BlockingMutationRuntime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    initial_loads = len(runtime.scopes)
+
+    window._v2_on_cell_edited("flow-1", "project_name", "Old", "First")
+    assert _wait_until(qapp, runtime.first_mutation_started.is_set)
+    first_worker = window._v2_cloud_mutation_worker
+    try:
+        window._v2_on_cell_edited("flow-1", "project_name", "First", "Second")
+        assert not _wait_until(qapp, lambda: len(runtime.mutations) > 1, timeout=0.2)
+        assert not first_worker._cancelled.is_set()
+        assert "queued" in window.lbl_table_hint.text().casefold()
+        assert len(runtime.scopes) == initial_loads
+    finally:
+        runtime.release_first_mutation.set()
+
+    assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
+    assert _wait_until(
+        qapp,
+        lambda: (
+            not window._v2_cloud_mutation_queue
+            and window._v2_cloud_mutation_worker is None
+            and len(runtime.scopes) > initial_loads
+        ),
+        timeout=8.0,
+    )
+    first, second = runtime.mutations
+    assert [command.payload["new_value"] for command in (first, second)] == [
+        "First",
+        "Second",
+    ]
+    assert first.idempotency_key == first.client_mutation_id
+    assert second.idempotency_key == second.client_mutation_id
+    assert first.idempotency_key != second.idempotency_key
+
+
+def test_cloud_mutation_failure_remains_visible_after_authoritative_refresh(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _FailingMutationRuntime({"flow": _editable_flow_envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        mutation_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    initial_loads = len(runtime.scopes)
+
+    window._v2_on_cell_edited("flow-1", "project_name", "Old", "Rejected")
+
+    assert _wait_until(qapp, lambda: len(runtime.scopes) > initial_loads)
+    assert _wait_until(qapp, lambda: window._v2_cloud_mutation_worker is None)
+    assert _wait_until(
+        qapp,
+        lambda: (
+            window._v2_cloud_snapshot is not None
+            and "Cloud edit failed" in window.lbl_table_hint.text()
+        ),
+    )
+    assert "deterministic mutation failure" in window.lbl_table_hint.text()
+
+
+def test_rapid_server_job_entry_rejects_second_without_cancelling_active_poller(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _BlockingJobRuntime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+        job_factory=SimpleNamespace,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    monkeypatch.setattr("PyQt6.QtWidgets.QMessageBox.exec", lambda _box: 0)
+    monkeypatch.setattr(
+        "PyQt6.QtWidgets.QMessageBox.clickedButton",
+        lambda box: box.buttons()[0],
+    )
+
+    window._v2_force_recalc()
+    assert _wait_until(qapp, runtime.first_job_started.is_set)
+    first_worker = window._v2_cloud_job_worker
+    try:
+        window._v2_force_recalc()
+        assert not _wait_until(qapp, lambda: len(runtime.jobs) > 1, timeout=0.2)
+        assert not first_worker._cancelled.is_set()
+        assert "already running" in window.lbl_table_hint.text().casefold()
+    finally:
+        runtime.release_first_job.set()
+
+    assert _wait_until(
+        qapp,
+        lambda: not window._v2_cloud_job_workers_by_scope,
+        timeout=8.0,
+    )
+    assert len(runtime.jobs) == 1
+    assert runtime.jobs[0].idempotency_key == runtime.jobs[0].client_job_id
+
+
+def test_scope_change_listener_reloads_verified_authority_and_ignores_event_payload(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _StreamingRuntime({"flow": _envelope(scope, marker="initial")})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: len(runtime.subscriptions) == 1)
+    subscription = runtime.subscriptions[0]
+    assert subscription.last_event_id == 7
+    published_markers = []
+    original_publish = window._v2_dyn_grid.apply_authoritative_rows
+
+    def record_publish(**kwargs):
+        published_markers.extend(
+            row.raw_cells.get("marker") for row in kwargs["rows"] if row.raw_cells
+        )
+        return original_publish(**kwargs)
+
+    monkeypatch.setattr(window._v2_dyn_grid, "apply_authoritative_rows", record_publish)
+    fresh = _envelope(scope, marker="verified-refresh")
+    runtime.envelopes["flow"] = _Envelope(
+        _Manifest(scope, "flow:r2", _hash(fresh.payload), 8),
+        fresh.payload,
+    )
+    subscription.events.put(
+        SimpleNamespace(
+            sequence=8,
+            scope=scope,
+            revision="event-r2",
+            content_hash="event-hash",
+            event_type="row_changed",
+            payload={"marker": "untrusted-event-payload"},
+        )
+    )
+
+    assert _wait_until(qapp, lambda: len(runtime.scopes) >= 2)
+    assert _wait_until(
+        qapp,
+        lambda: (
+            window._v2_cloud_snapshot is not None
+            and window._v2_dyn_grid.grid_model().rows()[0].raw_cells["marker"] == "verified-refresh"
+        ),
+    )
+    assert "verified-refresh" in published_markers
+    assert "untrusted-event-payload" not in published_markers
+
+
+def test_scope_session_and_window_transitions_cancel_stale_change_listeners(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    flow = _Scope("acct", "org", "project", "flow")
+    supplier = _Scope("acct", "org", "project", "supplier")
+    runtime = _StreamingRuntime(
+        {
+            "flow": _envelope(flow),
+            "supplier": _envelope(supplier),
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: len(runtime.subscriptions) == 1)
+    old_generation = window._v2_cloud_change_generation
+    flow_subscription = runtime.subscriptions[0]
+
+    window._v2_view_mode = ViewMode.SUPPLIER
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, flow_subscription.stop_event.is_set)
+    assert _wait_until(qapp, lambda: len(runtime.subscriptions) == 2)
+    supplier_subscription = runtime.subscriptions[1]
+    load_count = len(runtime.scopes)
+    window._v2_on_cloud_scope_changed(
+        old_generation,
+        flow,
+        SimpleNamespace(scope=flow, payload={"marker": "stale"}),
+    )
+    qapp.processEvents()
+    assert len(runtime.scopes) == load_count
+
+    replacement = _StreamingRuntime({"supplier": _envelope(supplier)})
+    window._v2_configure_cloud_runtime(
+        replacement,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    assert _wait_until(qapp, supplier_subscription.stop_event.is_set)
+    window._v2_view_mode = ViewMode.SUPPLIER
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: len(replacement.subscriptions) == 1)
+    replacement_subscription = replacement.subscriptions[0]
+
+    window.show()
+    qapp.processEvents()
+    window.close()
+    qapp.processEvents()
+    assert _wait_until(qapp, replacement_subscription.stop_event.is_set)

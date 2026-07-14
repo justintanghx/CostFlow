@@ -2567,7 +2567,6 @@ class Grid(QTableView):
                 self._outline_was_active = False
         finally:
             self.setUpdatesEnabled(True)
-        self.viewport().update()
 
     def set_marked_header_keys(self, keys: Set[str]) -> None:
         self._header.set_marked_keys(set(keys or ()))

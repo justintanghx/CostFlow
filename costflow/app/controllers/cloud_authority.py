@@ -10,6 +10,7 @@ from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
 from costflow.views.grid_columns import ViewMode, visible_columns
 from costflow.workers.cloud_runtime_worker import (
+    CloudChangeListenerWorker,
     CloudJobWorker,
     CloudMutationWorker,
     CloudSnapshotWorker,
@@ -47,6 +48,7 @@ class CloudAuthorityMixin:
         )
         if clean_project_id != "__org__" and clean_project_id not in authorized:
             raise ValueError("initial cloud project scope is not authorized")
+        self._v2_cancel_cloud_change_listener()
         self._v2_cloud_runtime = runtime
         self._v2_cloud_account_id = clean_account_id
         self._v2_cloud_org_id = clean_org_id
@@ -60,8 +62,18 @@ class CloudAuthorityMixin:
         self._v2_cloud_snapshot_worker = None
         self._v2_cloud_mutation_worker = None
         self._v2_cloud_job_worker = None
+        self._v2_cloud_change_worker = None
+        self._v2_cloud_change_scope = None
+        self._v2_cloud_change_generation = int(
+            self.__dict__.get("_v2_cloud_change_generation") or 0
+        )
+        self._v2_cloud_job_workers_by_scope = {}
+        self._v2_cloud_job_scope_by_generation = {}
         self._v2_cloud_workers = []
         self._v2_cloud_mutation_generation = 0
+        self._v2_cloud_mutation_queue = []
+        self._v2_cloud_active_mutation = None
+        self._v2_cloud_last_mutation_error = ""
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_snapshot = None
         self._v2_install_ui_responsiveness_probe()
@@ -135,6 +147,7 @@ class CloudAuthorityMixin:
         if mode == ViewMode.PROJECT_BUDGET and str(
             self.__dict__.get("_v2_cloud_project_id") or ""
         ) == "__org__":
+            self._v2_cancel_cloud_change_listener()
             self._v2_cloud_snapshot = None
             self._v2_cloud_row_metadata = {}
             self._v2_publish_cloud_empty_state(
@@ -150,6 +163,11 @@ class CloudAuthorityMixin:
         if prior is not None and prior.isRunning():
             prior.cancel()
         scope = self._v2_cloud_scope_for_mode(mode)
+        listener_scope = self.__dict__.get("_v2_cloud_change_scope")
+        if listener_scope is not None and _cloud_scope_identity(
+            listener_scope
+        ) != _cloud_scope_identity(scope):
+            self._v2_cancel_cloud_change_listener()
         generation = state.begin(scope)
         self._v2_cloud_snapshot = None
         self._v2_cloud_row_metadata = {}
@@ -178,10 +196,21 @@ class CloudAuthorityMixin:
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         if mode != getattr(self, "_v2_view_mode", None):
             return
-        self._v2_cloud_snapshot = snapshot
         self._v2_hidden_keys = self._v2_cloud_hidden_keys(snapshot, mode)
-        if self._v2_publish_authoritative_composite(snapshot, mode):
+        if mode in {
+            ViewMode.PROJECT_BUDGET,
+            ViewMode.PAYMENT,
+            ViewMode.METRICS,
+            ViewMode.COST_REPORT,
+        }:
+            if self._v2_publish_authoritative_composite(snapshot, mode):
+                self._v2_cloud_snapshot = snapshot
+                self._v2_ensure_cloud_change_listener(scope, snapshot)
+                self._v2_restore_cloud_mutation_failure_hint()
+            else:
+                state.discard(scope, generation)
             return
+        self._v2_cloud_snapshot = snapshot
         rows = self._v2_cloud_grid_rows(snapshot, mode)
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
@@ -199,6 +228,83 @@ class CloudAuthorityMixin:
                 f"revision {snapshot.revision}"
             )
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
+        self._v2_ensure_cloud_change_listener(scope, snapshot)
+        self._v2_restore_cloud_mutation_failure_hint()
+
+    def _v2_ensure_cloud_change_listener(self, scope, snapshot) -> None:
+        runtime = self._v2_cloud_runtime_instance()
+        subscribe = getattr(runtime, "subscribe_scope_changes", None)
+        if not callable(subscribe):
+            return
+        current = self.__dict__.get("_v2_cloud_change_worker")
+        current_scope = self.__dict__.get("_v2_cloud_change_scope")
+        if (
+            current is not None
+            and current.isRunning()
+            and _cloud_scope_identity(current_scope) == _cloud_scope_identity(scope)
+        ):
+            return
+        generation = self._v2_cancel_cloud_change_listener()
+        worker = CloudChangeListenerWorker(
+            runtime=runtime,
+            scope=scope,
+            generation=generation,
+            last_event_id=int(getattr(snapshot, "event_sequence", 0) or 0),
+            parent=self,
+        )
+        worker.changed.connect(self._v2_on_cloud_scope_changed)
+        worker.failed.connect(self._v2_on_cloud_change_listener_failed)
+        self._v2_retain_cloud_worker(worker)
+        self._v2_cloud_change_worker = worker
+        self._v2_cloud_change_scope = scope
+        worker.start()
+
+    def _v2_cancel_cloud_change_listener(self) -> int:
+        generation = int(self.__dict__.get("_v2_cloud_change_generation") or 0) + 1
+        self._v2_cloud_change_generation = generation
+        worker = self.__dict__.get("_v2_cloud_change_worker")
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+        self._v2_cloud_change_worker = None
+        self._v2_cloud_change_scope = None
+        return generation
+
+    def _v2_on_cloud_scope_changed(self, generation, scope, event) -> None:
+        if int(generation) != int(
+            self.__dict__.get("_v2_cloud_change_generation") or 0
+        ):
+            return
+        active_scope = self.__dict__.get("_v2_cloud_change_scope")
+        if _cloud_scope_identity(active_scope) != _cloud_scope_identity(scope):
+            return
+        if _cloud_scope_identity(getattr(event, "scope", None)) != _cloud_scope_identity(
+            scope
+        ):
+            return
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is None:
+            return
+        state.invalidate(scope)
+        mode = ViewMode(str(getattr(scope, "view_key", "")))
+        self._v2_request_authoritative_view(mode)
+
+    def _v2_on_cloud_change_listener_failed(self, generation, scope, error: str) -> None:
+        if int(generation) != int(
+            self.__dict__.get("_v2_cloud_change_generation") or 0
+        ):
+            return
+        if _cloud_scope_identity(
+            self.__dict__.get("_v2_cloud_change_scope")
+        ) != _cloud_scope_identity(scope):
+            return
+        self._v2_cancel_cloud_change_listener()
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                "Cloud change listener unavailable; use Refresh to reload authority: "
+                f"{error}"
+            )
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_publish_authoritative_composite(
         self,
@@ -220,7 +326,7 @@ class CloudAuthorityMixin:
                 mode,
                 f"Cloud {mode.value} presentation contract is missing; local fallback disabled.",
             )
-            return True
+            return False
         if mode == ViewMode.COST_REPORT:
             return self._v2_publish_cloud_cost_report(snapshot)
         if mode == ViewMode.PAYMENT:
@@ -265,7 +371,7 @@ class CloudAuthorityMixin:
                 ViewMode.COST_REPORT,
                 "Cloud cost report presentation is incomplete; local fallback disabled.",
             )
-            return True
+            return False
         row_ids = {
             str((row.get("values") or {}).get("id") or row.get("entity_id") or "")
             for row in snapshot.rows
@@ -286,7 +392,7 @@ class CloudAuthorityMixin:
                     ViewMode.COST_REPORT,
                     "Cloud cost report lifecycle is malformed; local fallback disabled.",
                 )
-                return True
+                return False
             lifecycle_actions[snapshot_id] = dict(descriptor)
         snapshots = []
         required = {"id", "project_id", "label", "created_at", "author", "total_dynamic"}
@@ -296,20 +402,20 @@ class CloudAuthorityMixin:
                     ViewMode.COST_REPORT,
                     "Cloud cost report presentation is malformed; local fallback disabled.",
                 )
-                return True
+                return False
             values = dict(item)
             if any(key not in values for key in required):
                 self._v2_publish_cloud_empty_state(
                     ViewMode.COST_REPORT,
                     "Cloud cost report presentation is incomplete; local fallback disabled.",
                 )
-                return True
+                return False
             if str(values["id"]) not in row_ids:
                 self._v2_publish_cloud_empty_state(
                     ViewMode.COST_REPORT,
                     "Cloud cost report identity mismatch; local fallback disabled.",
                 )
-                return True
+                return False
             snapshots.append(
                 {
                     "id": str(values["id"]),
@@ -328,7 +434,7 @@ class CloudAuthorityMixin:
                 ViewMode.COST_REPORT,
                 "Cloud cost report rows are incomplete; local fallback disabled.",
             )
-            return True
+            return False
         self._v2_cloud_cost_report_actions = {
             "capture": dict(capture_action),
             "history": dict(history_action),
@@ -358,7 +464,7 @@ class CloudAuthorityMixin:
                 ViewMode.PAYMENT,
                 "Cloud payment presentation is incomplete; local fallback disabled.",
             )
-            return True
+            return False
         try:
             if str(widget_payload.get("schema_version") or "") != "payment_widget.v1":
                 raise ValueError("payment widget schema is unsupported")
@@ -403,7 +509,7 @@ class CloudAuthorityMixin:
                 ViewMode.PAYMENT,
                 f"Cloud payment presentation is invalid; local fallback disabled: {exc}",
             )
-            return True
+            return False
         stack.setCurrentWidget(widget)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
@@ -437,7 +543,7 @@ class CloudAuthorityMixin:
                 ViewMode.METRICS,
                 "Cloud metrics presentation is incomplete; local fallback disabled.",
             )
-            return True
+            return False
         try:
             if str(widget_payload.get("schema_version") or "") != "metrics_widget.v1":
                 raise ValueError("metrics widget schema is unsupported")
@@ -470,7 +576,7 @@ class CloudAuthorityMixin:
                 ViewMode.METRICS,
                 f"Cloud metrics presentation is invalid; local fallback disabled: {exc}",
             )
-            return True
+            return False
         self._v2_cloud_metrics_mutations = mutation_descriptors
         widget.set_benchmark_options(benchmarks)
         widget.load(building, benchmark, contract)
@@ -494,7 +600,7 @@ class CloudAuthorityMixin:
                 ViewMode.PROJECT_BUDGET,
                 "Cloud project budget presentation is incomplete; local fallback disabled.",
             )
-            return True
+            return False
         try:
             if str(widget_payload.get("schema_version") or "") != "project_budget_widget.v1":
                 raise ValueError("project budget widget schema is unsupported")
@@ -529,7 +635,7 @@ class CloudAuthorityMixin:
                 ViewMode.PROJECT_BUDGET,
                 f"Cloud project budget presentation is invalid; local fallback disabled: {exc}",
             )
-            return True
+            return False
         stack.setCurrentWidget(widget)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
@@ -622,6 +728,7 @@ class CloudAuthorityMixin:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None or not state.is_current(scope, generation):
             return
+        state.invalidate(scope)
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         self._v2_cloud_snapshot = None
         self._v2_cloud_row_metadata = {}
@@ -631,6 +738,7 @@ class CloudAuthorityMixin:
         )
 
     def _v2_publish_cloud_empty_state(self, mode, message: str) -> None:
+        self._v2_clear_cloud_publication_state(mode)
         grid = getattr(self, "_v2_dyn_grid", None)
         if grid is not None:
             stack = getattr(self, "_v2_center_stack", None)
@@ -645,6 +753,32 @@ class CloudAuthorityMixin:
         if hint is not None:
             hint.setText(str(message))
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+
+    def _v2_clear_cloud_publication_state(self, mode: ViewMode) -> None:
+        """Remove every UI-side reference to the rejected or stale revision."""
+        self._v2_cloud_snapshot = None
+        self._v2_cloud_row_metadata = {}
+        self._v2_base_grid_rows = []
+        if mode == ViewMode.COST_REPORT:
+            self._v2_cloud_cost_report_actions = {}
+            self._v2_cloud_cost_report_payloads = {}
+            self._v2_cloud_cost_report_lifecycle = {}
+            widget = getattr(self, "_v2_cost_report_widget", None)
+            if widget is not None:
+                widget.clear_authoritative()
+        elif mode == ViewMode.PAYMENT:
+            widget = getattr(self, "_v2_payment_widget", None)
+            if widget is not None:
+                widget.clear_authoritative()
+        elif mode == ViewMode.METRICS:
+            self._v2_cloud_metrics_mutations = {}
+            widget = getattr(self, "_v2_metrics_widget", None)
+            if widget is not None:
+                widget.clear_authoritative()
+        elif mode == ViewMode.PROJECT_BUDGET:
+            widget = getattr(self, "_v2_budget_workbook", None)
+            if widget is not None:
+                widget.clear_authoritative()
 
     def _v2_cloud_grid_rows(self, snapshot, mode: ViewMode) -> list[GridRow]:
         columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
@@ -983,18 +1117,37 @@ class CloudAuthorityMixin:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return
-        previous = self.__dict__.get("_v2_cloud_mutation_worker")
-        if previous is not None and previous.isRunning():
-            previous.cancel()
+        queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
+        active = self.__dict__.get("_v2_cloud_active_mutation")
+        if active is None and not queue:
+            self._v2_cloud_last_mutation_error = ""
+        queue.append(
+            {
+                "command": command,
+                "context": dict(self.__dict__.get("_v2_cloud_mutation_context") or {}),
+            }
+        )
+        if active is None:
+            self._v2_start_next_authoritative_mutation()
+        else:
+            self._v2_update_cloud_mutation_pending_hint()
+
+    def _v2_start_next_authoritative_mutation(self) -> None:
+        if self.__dict__.get("_v2_cloud_active_mutation") is not None:
+            return
+        runtime = self._v2_cloud_runtime_instance()
+        queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
+        if runtime is None or not queue:
+            return
+        entry = queue.pop(0)
         self._v2_cloud_mutation_generation = int(
             self.__dict__.get("_v2_cloud_mutation_generation") or 0
         ) + 1
         generation = self._v2_cloud_mutation_generation
-        hint = getattr(self, "lbl_table_hint", None)
-        if hint is not None:
-            field_key = str(getattr(command, "field_key", "") or "business change")
-            hint.setText(f"Saving {field_key} to cloud...")
-            hint.setStyleSheet("color: #b06000; font-weight: bold;")
+        entry["generation"] = generation
+        self._v2_cloud_active_mutation = entry
+        command = entry["command"]
+        self._v2_update_cloud_mutation_pending_hint()
         worker = CloudMutationWorker(
             runtime=runtime,
             command=command,
@@ -1007,14 +1160,43 @@ class CloudAuthorityMixin:
         self._v2_cloud_mutation_worker = worker
         worker.start()
 
-    def _v2_on_authoritative_mutation_completed(self, generation, result) -> None:
-        if int(generation) != int(self.__dict__.get("_v2_cloud_mutation_generation") or 0):
+    def _v2_update_cloud_mutation_pending_hint(self) -> None:
+        entry = self.__dict__.get("_v2_cloud_active_mutation") or {}
+        command = entry.get("command")
+        if command is None:
+            return
+        queued = len(self.__dict__.get("_v2_cloud_mutation_queue") or ())
+        field_key = str(getattr(command, "field_key", "") or "business change")
+        suffix = f" ({queued} queued)" if queued else ""
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(f"Saving {field_key} to cloud...{suffix}")
+            hint.setStyleSheet("color: #b06000; font-weight: bold;")
+
+    def _v2_take_active_mutation(self, generation: int):
+        entry = self.__dict__.get("_v2_cloud_active_mutation")
+        if entry is None or int(entry.get("generation") or 0) != int(generation):
+            return None
+        self._v2_cloud_active_mutation = None
+        self._v2_cloud_mutation_worker = None
+        return entry
+
+    def _v2_continue_authoritative_mutations(self) -> None:
+        if self.__dict__.get("_v2_cloud_mutation_queue"):
+            self._v2_start_next_authoritative_mutation()
             return
         self._v2_request_authoritative_view()
 
-    def _v2_on_authoritative_mutation_failed(self, generation, error) -> None:
-        if int(generation) != int(self.__dict__.get("_v2_cloud_mutation_generation") or 0):
+    def _v2_on_authoritative_mutation_completed(self, generation, result) -> None:
+        if self._v2_take_active_mutation(generation) is None:
             return
+        self._v2_continue_authoritative_mutations()
+
+    def _v2_on_authoritative_mutation_failed(self, generation, error) -> None:
+        entry = self._v2_take_active_mutation(generation)
+        if entry is None:
+            return
+        retry_entry = None
         if _is_revision_conflict(error):
             resolver = self.__dict__.get("_v2_cloud_conflict_resolver")
             if resolver is None:
@@ -1023,7 +1205,7 @@ class CloudAuthorityMixin:
                 )
 
                 resolver = resolve_cloud_revision_conflict
-            context = self.__dict__.get("_v2_cloud_mutation_context") or {}
+            context = entry.get("context") or {}
             decision = resolver(
                 self,
                 error,
@@ -1041,24 +1223,61 @@ class CloudAuthorityMixin:
                 factory = context.get("factory")
                 if factory is not None and kwargs["expected_revision"]:
                     context["kwargs"] = kwargs
-                    self._v2_cloud_mutation_context = context
-                    self._v2_dispatch_authoritative_mutation(factory(**kwargs))
-                    return
-            self._v2_request_authoritative_view()
+                    retry_entry = {
+                        "command": factory(**kwargs),
+                        "context": context,
+                    }
+            if retry_entry is None:
+                self._v2_cloud_last_mutation_error = str(error)
+        else:
+            self._v2_cloud_last_mutation_error = str(error)
+        if retry_entry is not None:
+            self.__dict__.setdefault("_v2_cloud_mutation_queue", []).insert(
+                0, retry_entry
+            )
+        if self._v2_cloud_last_mutation_error:
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(
+                    "Cloud edit failed; authoritative value will be restored: "
+                    f"{self._v2_cloud_last_mutation_error}"
+                )
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        self._v2_continue_authoritative_mutations()
+
+    def _v2_restore_cloud_mutation_failure_hint(self) -> None:
+        error = str(self.__dict__.get("_v2_cloud_last_mutation_error") or "")
+        if not error or self.__dict__.get("_v2_cloud_active_mutation") is not None:
+            return
+        if self.__dict__.get("_v2_cloud_mutation_queue"):
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(f"Cloud edit failed; authoritative value will be restored: {error}")
+            hint.setText(
+                f"Cloud edit failed; authoritative value restored: {error}"
+            )
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
-        self._v2_request_authoritative_view()
 
     def _v2_start_authoritative_job(self, command) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return False
-        previous = self.__dict__.get("_v2_cloud_job_worker")
+        scope = getattr(command, "scope", None)
+        signature = _cloud_scope_identity(scope)
+        if not all(signature):
+            raise ValueError("cloud job scope is incomplete")
+        workers = self.__dict__.setdefault("_v2_cloud_job_workers_by_scope", {})
+        previous = workers.get(signature)
         if previous is not None and previous.isRunning():
-            previous.cancel()
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(
+                    "A cloud job is already running for this scope; "
+                    "the second request was not started."
+                )
+                hint.setStyleSheet("color: #b06000; font-weight: bold;")
+            return False
+        workers.pop(signature, None)
         generation = int(self.__dict__.get("_v2_cloud_job_generation") or 0) + 1
         self._v2_cloud_job_generation = generation
         worker = CloudJobWorker(
@@ -1072,6 +1291,10 @@ class CloudAuthorityMixin:
         worker.failed.connect(self._v2_on_authoritative_job_failed)
         self._v2_retain_cloud_worker(worker)
         self._v2_cloud_job_worker = worker
+        workers[signature] = worker
+        self.__dict__.setdefault("_v2_cloud_job_scope_by_generation", {})[
+            generation
+        ] = signature
         worker.start()
         return True
 
@@ -1103,24 +1326,45 @@ class CloudAuthorityMixin:
         return self._v2_start_authoritative_job(command)
 
     def _v2_on_authoritative_job_progress(self, generation, status) -> None:
-        if int(generation) != int(self.__dict__.get("_v2_cloud_job_generation") or 0):
+        if int(generation) not in self.__dict__.get(
+            "_v2_cloud_job_scope_by_generation", {}
+        ):
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(f"Cloud job: {float(getattr(status, 'progress', 0) or 0):.0%}")
 
     def _v2_on_authoritative_job_completed(self, generation, status) -> None:
-        if int(generation) != int(self.__dict__.get("_v2_cloud_job_generation") or 0):
+        signature = self._v2_finish_authoritative_job(generation)
+        if signature is None:
             return
-        self._v2_request_authoritative_view()
+        current_scope = self._v2_cloud_scope_for_mode(
+            getattr(self, "_v2_view_mode", ViewMode.FLOW)
+        )
+        if _cloud_scope_identity(current_scope) == signature:
+            self._v2_request_authoritative_view()
 
     def _v2_on_authoritative_job_failed(self, generation, error: str) -> None:
-        if int(generation) != int(self.__dict__.get("_v2_cloud_job_generation") or 0):
+        if self._v2_finish_authoritative_job(generation) is None:
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(f"Cloud job failed: {error}")
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+
+    def _v2_finish_authoritative_job(self, generation: int):
+        generation = int(generation)
+        scopes = self.__dict__.setdefault("_v2_cloud_job_scope_by_generation", {})
+        signature = scopes.pop(generation, None)
+        if signature is None:
+            return None
+        workers = self.__dict__.setdefault("_v2_cloud_job_workers_by_scope", {})
+        worker = workers.get(signature)
+        if worker is not None and int(getattr(worker, "_generation", 0)) == generation:
+            workers.pop(signature, None)
+            if self.__dict__.get("_v2_cloud_job_worker") is worker:
+                self._v2_cloud_job_worker = None
+        return signature
 
     def _v2_retain_cloud_worker(self, worker) -> None:
         """Keep Qt threads alive until their terminal signal; never block the UI."""
@@ -1135,6 +1379,13 @@ def _display_value(value: Any) -> str:
     if isinstance(value, bool):
         return "Yes" if value else "No"
     return str(value)
+
+
+def _cloud_scope_identity(scope: Any) -> tuple[str, str, str, str]:
+    return tuple(
+        str(getattr(scope, field, "") or "")
+        for field in ("account_id", "org_id", "project_id", "view_key")
+    )
 
 
 def _safe_int(value: Any, *, default: int) -> int:

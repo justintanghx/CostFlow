@@ -53,6 +53,15 @@ class WorkbookMixin:
 
     def ensure_costflow(self):
         """Initialise the costflow package state on first use (item 10 + 14)."""
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            # Cloud-authoritative startup must not construct legacy business
+            # caches, read local mirrors, or seed the ``local`` cost-code DAO.
+            # The login gate has already opened the session/runtime resources
+            # required by the authoritative snapshot path.
+            return
         # Full-init marker is the *cache*, not the DB: ensure_db_only() (login
         # gate) may have already opened the DB, but this heavy warm-up must still
         # run exactly once.
@@ -301,7 +310,6 @@ class WorkbookMixin:
         threading.Thread(target=run, daemon=True).start()
 
     def load_default_excel(self, startup=False, allow_during_refresh=False):
-        self.ensure_costflow()
         if (
             hasattr(self, "_v2_cloud_authority_active")
             and self._v2_cloud_authority_active()
@@ -312,6 +320,7 @@ class WorkbookMixin:
             # runtime's online manifest/revision/hash validation completes.
             self._v2_request_authoritative_view()
             return
+        self.ensure_costflow()
         source_started = self._load_business_api_default_source_snapshot()
         self._load_business_api_flow_projection_snapshot()
         if source_started:
