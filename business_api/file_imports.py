@@ -25,11 +25,31 @@ MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
 PARSER_VERSION = "2026-07-11.1"
 ORG_ID = "local"
 
-SOURCE_IMPORT_TYPES = {
+_PRODUCTION_SOURCE_IMPORT_TYPES = {
     "source_speed_lark": SOURCE_SPEED_LARK,
     "source_payment_lark": SOURCE_PAYMENT_LARK,
     "source_ramp": SOURCE_RAMP,
 }
+_PHASE9_FIXTURE_SOURCE_IMPORT_TYPES = {
+    "phase9_fixture_source_ramp": "phase9.fixture.golden.ramp",
+    "phase9_fixture_source_payment_lark": "phase9.fixture.golden.payment_lark",
+}
+_PHASE9_FIXTURE_PARSER_SOURCE_KEYS = {
+    "phase9_fixture_source_ramp": SOURCE_RAMP,
+    "phase9_fixture_source_payment_lark": SOURCE_PAYMENT_LARK,
+}
+
+
+def configured_source_import_types() -> dict[str, str]:
+    """Return fixed import identities; Phase 9 fixtures require an explicit staging flag."""
+
+    configured = dict(_PRODUCTION_SOURCE_IMPORT_TYPES)
+    if os.environ.get("COSTFLOW_PHASE9_FIXTURE_IMPORTS", "").strip() == "1":
+        configured.update(_PHASE9_FIXTURE_SOURCE_IMPORT_TYPES)
+    return configured
+
+
+SOURCE_IMPORT_TYPES = configured_source_import_types()
 
 BUSINESS_IMPORT_ENTITY_TYPES = {
     "contract_ledger": "contract_ledger",
@@ -79,7 +99,7 @@ def parse_import_path(*, import_type: str, filename: str, upload_path: str) -> P
     """Parse an already-authorized, staged upload without rereading its source stream."""
     clean_type = str(import_type or "").strip()
     safe_name = os.path.basename(str(filename or "upload.bin").strip()) or "upload.bin"
-    if clean_type in SOURCE_IMPORT_TYPES:
+    if clean_type in configured_source_import_types():
         return _parse_source_import(clean_type, safe_name, upload_path)
     if clean_type not in BUSINESS_IMPORT_ENTITY_TYPES:
         raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
@@ -100,13 +120,21 @@ def _write_upload(stream: BinaryIO, upload_path: str, *, max_bytes: int) -> None
 
 
 def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> ParsedImportFile:
-    source_key = SOURCE_IMPORT_TYPES[import_type]
+    source_key = configured_source_import_types()[import_type]
     from costflow.integrations.source_ingestion import (
         find_suspicious_amounts,
         transform_artifact_to_flow_rows,
     )
 
-    rows = [dict(row) for row in transform_artifact_to_flow_rows(source_key, upload_path)]
+    parser_source_key = _PHASE9_FIXTURE_PARSER_SOURCE_KEYS.get(import_type, source_key)
+    rows = [
+        _with_source_identity(
+            dict(row),
+            source_key=source_key,
+            parser_source_key=parser_source_key,
+        )
+        for row in transform_artifact_to_flow_rows(parser_source_key, upload_path)
+    ]
     warnings = []
     suspicious = find_suspicious_amounts(rows)
     if suspicious:
@@ -120,6 +148,20 @@ def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> 
         rows=rows,
         warnings=warnings,
     )
+
+
+def _with_source_identity(
+    row: dict[str, Any], *, source_key: str, parser_source_key: str
+) -> dict[str, Any]:
+    if source_key == parser_source_key:
+        return row
+    record_key = str(row.get("record_key") or "")
+    prefix = parser_source_key + ":"
+    if not record_key.startswith(prefix):
+        raise ValueError("fixture import parser returned an unexpected record identity")
+    row["source_key"] = source_key
+    row["record_key"] = source_key + record_key[len(parser_source_key) :]
+    return row
 
 
 def _parse_business_import(import_type: str, safe_name: str, upload_path: str) -> ParsedImportFile:

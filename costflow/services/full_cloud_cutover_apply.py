@@ -32,6 +32,22 @@ from costflow.services.full_cloud_cutover import (
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _HISTORY_SOURCES = frozenset({"audit_log", "adjustment_log"})
 _TOMBSTONE_COLUMNS = frozenset({"is_deleted", "deleted_at", "revision"})
+_REBUILDABLE_SOURCE_COLUMNS = {
+    "flow_transactions": frozenset(
+        {
+            "recognized_project_id",
+            "recognized_project_name",
+            "recognized_project_state",
+            "recognized_project_method",
+            "recognized_project_score",
+            "recognized_vendor_id",
+            "recognized_vendor_name",
+            "recognized_vendor_state",
+            "recognized_vendor_method",
+            "recognized_vendor_score",
+        }
+    )
+}
 
 
 @dataclass(frozen=True)
@@ -234,7 +250,11 @@ def build_cutover_apply_plan(
             mapped_target_columns = tuple(
                 column for column in source_columns if column in set(target_columns)
             )
-            skipped_source = set(source_columns) - set(mapped_target_columns)
+            skipped_source = (
+                set(source_columns)
+                - set(mapped_target_columns)
+                - set(_REBUILDABLE_SOURCE_COLUMNS.get(source_table, ()))
+            )
             if skipped_source:
                 table_issues.append(
                     "source columns have no target mapping: " + ", ".join(sorted(skipped_source))
@@ -303,6 +323,22 @@ def _history_amount(value: Any) -> str:
         raise ValueError(f"invalid adjustment amount: {value!r}") from exc
 
 
+def _source_transaction_json(value: Any) -> Any:
+    """Match SQLite JSON text to the PostgreSQL jsonb round-trip type."""
+
+    if value is None or isinstance(value, (dict, list)):
+        return value
+    if not isinstance(value, str):
+        raise ValueError("flow_transactions raw_json must be JSON text")
+    try:
+        payload = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise ValueError("flow_transactions raw_json is invalid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("flow_transactions raw_json must be a JSON object")
+    return payload
+
+
 def transform_cutover_row(
     table: CutoverApplyTablePlan,
     row: dict[str, Any],
@@ -337,6 +373,8 @@ def transform_cutover_row(
             raise ValueError(f"unsupported durable history source: {table.source_table}")
     else:
         result = {column: row.get(column) for column in table.target_columns}
+        if table.source_table == "flow_transactions" and "raw_json" in result:
+            result["raw_json"] = _source_transaction_json(result["raw_json"])
         if "org_id" in result:
             raw_org_id = str(result.get("org_id") or "").strip()
             if raw_org_id not in {source_org_id, authoritative_org_id}:

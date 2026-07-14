@@ -87,6 +87,8 @@ class GoldenScenarioConfig:
     off_process_amount: Decimal = Decimal("125")
     flow_amount: Decimal = Decimal("300")
     payment_request_no: str = "202602130135"
+    ramp_source_key: str = "phase9.fixture.golden.ramp"
+    payment_source_key: str = "phase9.fixture.golden.payment_lark"
 
 
 class ScenarioAdapter(Protocol):
@@ -190,10 +192,10 @@ def _run_golden_scenario(
         "recalculate_contract_rollups",
         "recalculate_project_rollups",
     ):
-        client_job_id = f"golden-222-{job_type}"
+        client_job_id = f"golden-222-fixture-{job_type}"
         job_payload = {"project_id": config.project_id}
         if job_type == "rebuild_split_rows":
-            job_payload["source_key"] = "ramp"
+            job_payload["source_key"] = config.ramp_source_key
         started = adapter.start_job(
             primary,
             JobCommand(
@@ -276,6 +278,11 @@ def _run_golden_scenario(
         "jobs": jobs,
         "views": views,
         "calculations": calculations,
+        "fixtures": {
+            "source_keys": [config.ramp_source_key, config.payment_source_key],
+            "production_parity_excluded": True,
+            "cleanup_required": True,
+        },
         "blocking_failures": [],
     }
 
@@ -499,7 +506,10 @@ def _verify_representative_facts(
             config.off_process_id,
             (config.off_process_id, config.off_process_amount),
         ),
-        "flow": ("ramp", ("ramp", config.flow_amount)),
+        "flow": (
+            config.ramp_source_key,
+            (config.ramp_source_key, config.flow_amount),
+        ),
         "payment": (
             config.project_id,
             (config.project_id, config.cost_code, config.flow_amount),
@@ -540,7 +550,7 @@ def _verify_financial_calculations(
         ),
         "ramp": _view_decimal(
             payloads["flow"],
-            "ramp",
+            config.ramp_source_key,
             ("split_amount", "amount", "flow_split_amount"),
             "seed Ramp amount",
         ),
@@ -770,20 +780,20 @@ class HttpScenarioAdapter:
             ramp = self._import_file(
                 context,
                 config,
-                import_type="source_ramp",
-                source_key="ramp",
+                import_type="phase9_fixture_source_ramp",
+                source_key=config.ramp_source_key,
                 path=Path(temp_dir) / "golden-ramp.zip",
                 payload=_ramp_zip_bytes(config),
-                idempotency_key="golden-222-ramp-import",
+                idempotency_key="golden-222-fixture-ramp-import",
             )
             payment = self._import_file(
                 context,
                 config,
-                import_type="source_payment_lark",
-                source_key="payment_lark",
+                import_type="phase9_fixture_source_payment_lark",
+                source_key=config.payment_source_key,
                 path=Path(temp_dir) / "golden-payment.xlsx",
                 payload=_payment_workbook_bytes(config),
-                idempotency_key="golden-222-payment-import",
+                idempotency_key="golden-222-fixture-payment-import",
             )
         return {
             "run_id": ramp.get("run_id"),

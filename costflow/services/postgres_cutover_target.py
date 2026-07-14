@@ -135,6 +135,7 @@ class PostgresCutoverTargetAdapter:
             "authoritative_org_id": self._authoritative_org_id,
         }
         with self._connection.cursor() as cursor:
+            cursor.execute("set local extra_float_digits = 3")
             cursor.execute(
                 "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
                 ("costflow:full-cloud-cutover",),

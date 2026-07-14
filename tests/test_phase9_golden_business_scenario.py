@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import ast
+import json
+import os
 import sqlite3
+import subprocess
+import sys
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
+from business_api.file_imports import (
+    SOURCE_IMPORT_TYPES,
+    configured_source_import_types,
+    parse_import_path,
+)
 from costflow.services.cloud_runtime import (
     CLOUD_UI_VIEW_KEYS,
     JobStatus,
@@ -20,6 +29,8 @@ from scripts.phase9_golden_business_scenario import (
     GoldenScenarioError,
     ScenarioContext,
     _job_status_from_http_payload,
+    _payment_workbook_bytes,
+    _ramp_zip_bytes,
     _wait_for_job,
     run_golden_scenario,
 )
@@ -56,7 +67,7 @@ def _rows(view_key: str, config: GoldenScenarioConfig) -> list[dict[str, object]
     elif view_key == "off_process_cost":
         values.update(row_id=config.off_process_id, op_amount=str(config.off_process_amount))
     elif view_key == "flow":
-        values.update(source_key="ramp", amount=str(config.flow_amount))
+        values.update(source_key=config.ramp_source_key, amount=str(config.flow_amount))
     elif view_key == "payment":
         values.update(
             project_id=config.project_id,
@@ -145,12 +156,26 @@ def test_golden_scenario_proves_all_views_jobs_and_zero_local_authority():
     assert all(item["converged"] for item in evidence["views"].values())
     assert all(item["status"] == "succeeded" for item in evidence["jobs"])
     assert all(command.scope.project_id == config.project_id for command in adapter.jobs)
+    assert all(
+        command.client_job_id.startswith("golden-222-fixture-")
+        for command in adapter.jobs
+    )
     rebuild = next(
         command for command in adapter.jobs if command.job_type == "rebuild_split_rows"
     )
     assert rebuild.payload == {
         "project_id": config.project_id,
-        "source_key": "ramp",
+        "source_key": config.ramp_source_key,
+    }
+    assert config.ramp_source_key.startswith("phase9.fixture.golden.")
+    assert config.payment_source_key.startswith("phase9.fixture.golden.")
+    assert {config.ramp_source_key, config.payment_source_key}.isdisjoint(
+        {"speed_lark", "ramp", "payment_lark"}
+    )
+    assert evidence["fixtures"] == {
+        "source_keys": [config.ramp_source_key, config.payment_source_key],
+        "production_parity_excluded": True,
+        "cleanup_required": True,
     }
     assert evidence["local_authority"] == {"reads": 0, "writes": 0, "fallbacks": 0}
     assert evidence["local_authority_proof"] == {
@@ -174,6 +199,122 @@ def test_golden_scenario_proves_all_views_jobs_and_zero_local_authority():
     )
     assert budget.entity_id == config.project_id
     assert budget.payload["version"]["version_id"] == config.budget_version_id
+
+
+def test_golden_file_import_types_resolve_to_fixture_sources_only_when_staging_enabled(
+    monkeypatch,
+):
+    config = GoldenScenarioConfig()
+    monkeypatch.delenv("COSTFLOW_PHASE9_FIXTURE_IMPORTS", raising=False)
+    assert "phase9_fixture_source_ramp" not in configured_source_import_types()
+    assert "phase9_fixture_source_payment_lark" not in configured_source_import_types()
+
+    monkeypatch.setenv("COSTFLOW_PHASE9_FIXTURE_IMPORTS", "1")
+    configured = configured_source_import_types()
+    assert configured["phase9_fixture_source_ramp"] == config.ramp_source_key
+    assert (
+        configured["phase9_fixture_source_payment_lark"]
+        == config.payment_source_key
+    )
+    assert configured["source_ramp"] == "ramp"
+    assert configured["source_payment_lark"] == "payment_lark"
+
+
+def test_production_import_manifest_excludes_phase9_fixture_types_until_preimport_flag(
+    monkeypatch,
+) -> None:
+    expected_production = {
+        "source_speed_lark": "speed_lark",
+        "source_payment_lark": "payment_lark",
+        "source_ramp": "ramp",
+    }
+    assert SOURCE_IMPORT_TYPES == expected_production
+
+    script = (
+        "import json; "
+        "from business_api.file_imports import SOURCE_IMPORT_TYPES; "
+        "from business_api.secure_file_imports import IMPORT_MANIFEST; "
+        "print(json.dumps({"
+        "'sources': SOURCE_IMPORT_TYPES, "
+        "'fixture_manifest': sorted(k for k in IMPORT_MANIFEST if k.startswith('phase9_'))"
+        "}, sort_keys=True))"
+    )
+    production_env = os.environ.copy()
+    production_env.pop("COSTFLOW_PHASE9_FIXTURE_IMPORTS", None)
+    production = subprocess.run(
+        [sys.executable, "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=production_env,
+    )
+    assert json.loads(production.stdout) == {
+        "fixture_manifest": [],
+        "sources": expected_production,
+    }
+
+    staging_env = dict(production_env, COSTFLOW_PHASE9_FIXTURE_IMPORTS="1")
+    staging = subprocess.run(
+        [sys.executable, "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=staging_env,
+    )
+    staging_payload = json.loads(staging.stdout)
+    assert staging_payload["fixture_manifest"] == [
+        "phase9_fixture_source_payment_lark",
+        "phase9_fixture_source_ramp",
+    ]
+    assert staging_payload["sources"] == {
+        **expected_production,
+        "phase9_fixture_source_payment_lark": "phase9.fixture.golden.payment_lark",
+        "phase9_fixture_source_ramp": "phase9.fixture.golden.ramp",
+    }
+
+
+def test_golden_ramp_artifact_parses_rows_into_fixed_fixture_namespace(
+    monkeypatch, tmp_path: Path
+) -> None:
+    config = GoldenScenarioConfig()
+    artifact = tmp_path / "golden-ramp.zip"
+    artifact.write_bytes(_ramp_zip_bytes(config))
+    monkeypatch.setenv("COSTFLOW_PHASE9_FIXTURE_IMPORTS", "1")
+
+    parsed = parse_import_path(
+        import_type="phase9_fixture_source_ramp",
+        filename=artifact.name,
+        upload_path=str(artifact),
+    )
+
+    assert parsed.source_key == config.ramp_source_key
+    assert len(parsed.rows) == 1
+    assert parsed.rows[0]["source_key"] == config.ramp_source_key
+    assert str(parsed.rows[0]["record_key"]).startswith(config.ramp_source_key + ":")
+
+
+def test_golden_payment_artifact_parses_rows_into_fixed_fixture_namespace(
+    monkeypatch, tmp_path: Path
+) -> None:
+    config = GoldenScenarioConfig()
+    artifact = tmp_path / "golden-payment.xlsx"
+    artifact.write_bytes(_payment_workbook_bytes(config))
+    monkeypatch.setenv("COSTFLOW_PHASE9_FIXTURE_IMPORTS", "1")
+
+    parsed = parse_import_path(
+        import_type="phase9_fixture_source_payment_lark",
+        filename=artifact.name,
+        upload_path=str(artifact),
+    )
+
+    assert parsed.source_key == config.payment_source_key
+    assert len(parsed.rows) == 1
+    assert parsed.rows[0]["source_key"] == config.payment_source_key
+    record_key = str(parsed.rows[0]["record_key"])
+    assert record_key.startswith(config.payment_source_key + ":")
+    assert record_key != "payment_lark:request:202602130135"
 
 
 def test_golden_scenario_fails_closed_on_cross_client_hash_mismatch():

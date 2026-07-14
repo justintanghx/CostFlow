@@ -126,15 +126,16 @@ def test_begin_finish_commit_records_one_operator_only_cutover_run() -> None:
 
     assert connection.commits == 1
     assert connection.rollbacks == 0
-    assert "pg_advisory_xact_lock" in connection.calls[0][0]
-    assert "insert into public.business_cutover_runs" in connection.calls[1][0]
-    assert connection.calls[1][1][0:4] == (
+    assert connection.calls[0] == ("set local extra_float_digits = 3", ())
+    assert "pg_advisory_xact_lock" in connection.calls[1][0]
+    assert "insert into public.business_cutover_runs" in connection.calls[2][0]
+    assert connection.calls[2][1][0:4] == (
         "run-1",
         "a" * 64,
         "b" * 64,
         "release-operator",
     )
-    assert "status = 'committed'" in connection.calls[2][0]
+    assert "status = 'committed'" in connection.calls[3][0]
 
 
 class _HarnessAdapter(PostgresCutoverTargetAdapter):

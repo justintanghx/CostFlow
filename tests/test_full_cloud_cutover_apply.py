@@ -88,6 +88,182 @@ def _schema() -> TargetTableSchema:
     )
 
 
+def _flow_bundle(tmp_path: Path, *, extra_column: bool = False):
+    database = tmp_path / "flow-authority.db"
+    connection = sqlite3.connect(database)
+    try:
+        extra_definition = ", local_only TEXT" if extra_column else ""
+        extra_value = ", 'must-block'" if extra_column else ""
+        connection.executescript(
+            f"""
+            CREATE TABLE flow_transactions(
+                record_key TEXT PRIMARY KEY,
+                source_key TEXT NOT NULL,
+                request_no TEXT,
+                recognized_project_id TEXT,
+                recognized_vendor_score REAL
+                {extra_definition}
+            );
+            INSERT INTO flow_transactions VALUES(
+                'ramp:1', 'ramp', 'REQ-1', 'project-1', 0.9{extra_value}
+            );
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    digest = hashlib.sha256(database.read_bytes()).hexdigest()
+    policy_path = tmp_path / "flow-policy.json"
+    policy_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "tables": {
+                    "flow_transactions": {
+                        "disposition": "durable_business",
+                        "target_table": "source_transactions",
+                        "cloud_absent_action": "tombstone",
+                        "rebuild_job": "rebuild_split_rows",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    policy = load_table_policy(policy_path)
+    bundle = write_cutover_bundle(
+        database,
+        expected_sha256=digest,
+        policy=policy,
+        output_dir=tmp_path / "flow-bundle",
+    )
+    return Path(bundle.manifest_path), digest, policy
+
+
+def test_flow_cutover_explicitly_rebuilds_recognition_fields_without_skipping_business_data(
+    tmp_path: Path,
+) -> None:
+    manifest, digest, policy = _flow_bundle(tmp_path)
+    schema = TargetTableSchema(
+        table_name="source_transactions",
+        columns=(
+            "org_id",
+            "record_key",
+            "source_key",
+            "request_no",
+            "revision",
+            "is_deleted",
+            "deleted_at",
+        ),
+        primary_key=("org_id", "record_key"),
+        required_insert_columns=("org_id", "record_key", "source_key"),
+    )
+
+    plan = build_cutover_apply_plan(
+        manifest,
+        expected_source_sha256=digest,
+        expected_policy=policy,
+        target_schemas={"source_transactions": schema},
+        authoritative_org_id="local",
+    )
+
+    assert plan.ready is True
+    assert plan.tables[0].target_columns == ("record_key", "source_key", "request_no")
+
+
+def test_flow_cutover_still_blocks_unknown_unmapped_business_column(tmp_path: Path) -> None:
+    manifest, digest, policy = _flow_bundle(tmp_path, extra_column=True)
+    schema = TargetTableSchema(
+        table_name="source_transactions",
+        columns=(
+            "org_id",
+            "record_key",
+            "source_key",
+            "request_no",
+            "revision",
+            "is_deleted",
+            "deleted_at",
+        ),
+        primary_key=("org_id", "record_key"),
+    )
+
+    plan = build_cutover_apply_plan(
+        manifest,
+        expected_source_sha256=digest,
+        expected_policy=policy,
+        target_schemas={"source_transactions": schema},
+        authoritative_org_id="local",
+    )
+
+    assert plan.ready is False
+    assert "source columns have no target mapping: local_only" in plan.issues[0]
+
+
+def test_flow_cutover_normalizes_sqlite_json_text_to_postgres_jsonb() -> None:
+    table = CutoverApplyTablePlan(
+        source_table="flow_transactions",
+        target_table="source_transactions",
+        file_name="flow_transactions.jsonl",
+        file_sha256="0" * 64,
+        source_columns=("record_key", "source_key", "raw_json"),
+        target_columns=("record_key", "source_key", "raw_json"),
+        primary_key=("org_id", "record_key"),
+        selected_rows=1,
+        cloud_absent_action="tombstone",
+        transform="direct",
+        constant_columns=(("org_id", "org-prod"),),
+        status="ready",
+        issues=(),
+    )
+
+    transformed = transform_cutover_row(
+        table,
+        {
+            "record_key": "ramp:1",
+            "source_key": "ramp",
+            "raw_json": '{"amount":12.5,"nested":{"ok":true}}',
+        },
+        authoritative_org_id="org-prod",
+    )
+
+    assert transformed["raw_json"] == {
+        "amount": 12.5,
+        "nested": {"ok": True},
+    }
+    persisted = {**transformed, "raw_json": {"nested": {"ok": True}, "amount": 12.5}}
+    assert canonical_target_rows_hash(
+        [transformed], primary_key=table.primary_key, columns=cutover_parity_columns(table)
+    ) == canonical_target_rows_hash(
+        [persisted], primary_key=table.primary_key, columns=cutover_parity_columns(table)
+    )
+
+
+@pytest.mark.parametrize("raw_json", ["not-json", "[]", 42])
+def test_flow_cutover_rejects_non_object_raw_json(raw_json: object) -> None:
+    table = CutoverApplyTablePlan(
+        source_table="flow_transactions",
+        target_table="source_transactions",
+        file_name="flow_transactions.jsonl",
+        file_sha256="0" * 64,
+        source_columns=("record_key", "source_key", "raw_json"),
+        target_columns=("record_key", "source_key", "raw_json"),
+        primary_key=("org_id", "record_key"),
+        selected_rows=1,
+        cloud_absent_action="tombstone",
+        transform="direct",
+        constant_columns=(("org_id", "org-prod"),),
+        status="ready",
+        issues=(),
+    )
+
+    with pytest.raises(ValueError, match="raw_json"):
+        transform_cutover_row(
+            table,
+            {"record_key": "ramp:1", "source_key": "ramp", "raw_json": raw_json},
+            authoritative_org_id="org-prod",
+        )
+
+
 def test_apply_plan_rewrites_only_the_explicit_source_org(tmp_path: Path) -> None:
     manifest, digest, policy = _bundle(tmp_path)
 
