@@ -81,11 +81,18 @@ change only when it preserves every binding outcome and does not widen scope.
     are release hard gates; scoped Golden evidence cannot substitute for them.
     Production and distribution-preserving 2x datasets run on the same 4-core/
     8-GB environment, exact H and database configuration after one warm-up each;
-    three measured runs use their medians. The 2x/production median ratio is
+    three measured runs use their medians for the 15-second/30-second targets
+    and the scale ratio, while every individual production run must remain at
+    or below 30 seconds and every individual 2x run at or below 60 seconds. A
+    single measured-run hard-limit breach is release-blocking RED. The
+    2x/production median ratio is
     GREEN at most 2.2, AMBER above 2.2 through 2.5, and release-blocking RED above
     2.5. AMBER remains releasable only when the 30-second/60-second absolute and
     every result/hash/parity gate pass, and the terminal report records both
-    medians, the unrounded ratio and a warning. Inflating the production baseline,
+    medians, the unrounded ratio and a warning. Ratio status remains separate
+    from overall performance status: missed 15-second/30-second median targets
+    make the overall result AMBER/PASS WITH WARNING even when the ratio is GREEN;
+    any measured-run, result, hash or parity failure makes it RED. Inflating the production baseline,
     rounding the ratio or changing the 2x distribution to evade the gate is
     prohibited.
 

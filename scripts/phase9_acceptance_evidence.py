@@ -339,6 +339,7 @@ def _performance_ratio_summary(
     ):
         return {
             "status": "red",
+            "ratio_status": "red",
             "release_allowed": False,
             "production_median_ms": None,
             "synthetic_2x_median_ms": None,
@@ -353,21 +354,34 @@ def _performance_ratio_summary(
     synthetic_median = sorted(synthetic_runs)[1]
     exact_ratio = Fraction(synthetic_median, production_median)
     ratio = float(exact_ratio)
-    status = (
+    ratio_status = (
         "green"
         if exact_ratio <= Fraction(22, 10)
         else "amber"
         if exact_ratio <= Fraction(25, 10)
         else "red"
     )
-    warnings = (
-        ["synthetic_2x median ratio exceeds target 2.2 but remains within release hard maximum 2.5"]
-        if status == "amber"
-        else []
+    warnings: list[str] = []
+    if ratio_status == "amber":
+        warnings.append(
+            "synthetic_2x median ratio exceeds target 2.2 but remains within "
+            "release hard maximum 2.5"
+        )
+    if production_median > 15_000:
+        warnings.append("production median exceeds target 15000 ms")
+    if synthetic_median > 30_000:
+        warnings.append("synthetic_2x median exceeds target 30000 ms")
+    status = (
+        "red"
+        if blocking_failures or ratio_status == "red"
+        else "amber"
+        if warnings
+        else "green"
     )
     return {
         "status": status,
-        "release_allowed": status != "red" and not blocking_failures,
+        "ratio_status": ratio_status,
+        "release_allowed": status != "red",
         "production_median_ms": production_median,
         "synthetic_2x_median_ms": synthetic_median,
         "median_ratio": ratio,

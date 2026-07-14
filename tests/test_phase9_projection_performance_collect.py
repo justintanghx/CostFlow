@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from business_api.job_control import checkpoint_job
 from scripts import phase9_projection_performance_collect as mod
 
 
@@ -22,6 +23,7 @@ def _result(seconds: tuple[float, float, float]) -> mod.DatasetResult:
         projection_sha256="a" * 64,
         measured_projection_sha256=("a" * 64, "a" * 64, "a" * 64),
         measured_projection_rows=(43_315, 43_315, 43_315),
+        measured_run_observations=(),
     )
 
 
@@ -38,6 +40,7 @@ def _result_with_median_nanoseconds(nanoseconds: int) -> mod.DatasetResult:
         projection_sha256="a" * 64,
         measured_projection_sha256=("a" * 64, "a" * 64, "a" * 64),
         measured_projection_rows=(43_315, 43_315, 43_315),
+        measured_run_observations=(),
     )
 
 
@@ -59,7 +62,7 @@ def test_ratio_gate_uses_unrounded_medians_and_preserves_amber_band() -> None:
     assert failures == []
 
 
-def test_ratio_status_stays_green_when_only_absolute_targets_are_missed() -> None:
+def test_target_missed_is_amber_even_when_ratio_status_stays_green() -> None:
     gates, failures = mod._gate_payload(
         _result((19.9, 20.0, 20.1)),
         _result((39.9, 40.0, 40.1)),
@@ -67,13 +70,27 @@ def test_ratio_status_stays_green_when_only_absolute_targets_are_missed() -> Non
     )
 
     assert gates["ratio_status"] == "green"
-    assert gates["status"] == "green"
+    assert gates["status"] == "amber"
     assert gates["passed"] is True
     assert gates["target_met"] is False
     assert gates["warnings"] == [
         "production median is above 15 second target",
         "synthetic_2x median is above 30 second target",
     ]
+
+
+def test_any_measured_run_above_absolute_hard_limit_is_red() -> None:
+    production = _result((21.709686021, 26.790523883, 24.347936536))
+    doubled = _result((70.383238988, 52.274273996, 41.190219549))
+
+    gates, failures = mod._gate_payload(production, doubled, parity=True)
+
+    assert gates["ratio_status"] == "green"
+    assert gates["median_ratio_exact"] == "52274273996/24347936536"
+    assert gates["status"] == "red"
+    assert gates["passed"] is False
+    assert gates["release_allowed"] is False
+    assert failures == ["synthetic_2x measured run 1 exceeds 60 second hard limit"]
 
 
 @pytest.mark.parametrize(
@@ -121,8 +138,8 @@ def test_ratio_gate_does_not_let_float_rounding_cross_exact_boundaries(
 @pytest.mark.parametrize(
     ("production_seconds", "doubled_seconds", "failure"),
     [
-        (30.01, 40.0, "production median exceeds"),
-        (20.0, 60.01, "synthetic_2x median exceeds"),
+        (30.01, 40.0, "production measured run 1 exceeds"),
+        (20.0, 60.01, "synthetic_2x measured run 1 exceeds"),
         (10.0, 25.01, "ratio exceeds 2.5"),
     ],
 )
@@ -341,11 +358,13 @@ def test_unoptimized_oracle_disables_prefilter_and_parallel_workers_temporarily(
 ) -> None:
     observed: dict[str, object] = {}
 
-    async def fake_run_once(*_args: object, **_kwargs: object) -> tuple[float, int, list[str]]:
+    async def fake_run_once(
+        *_args: object, **_kwargs: object
+    ) -> tuple[float, int, list[str], dict[str, object]]:
         observed["workers"] = mod.os.environ.get("COSTFLOW_PROJECTION_WORKERS")
         observed["process"] = mod.budget_recognition._rf_process
         observed["fuzz"] = mod.budget_recognition._rf_fuzz
-        return 1.0, 2, ["oracle"]
+        return 1.0, 2, ["oracle"], {}
 
     process = object()
     fuzz = object()
@@ -361,3 +380,56 @@ def test_unoptimized_oracle_disables_prefilter_and_parallel_workers_temporarily(
     assert mod.os.environ["COSTFLOW_PROJECTION_WORKERS"] == "4"
     assert mod.budget_recognition._rf_process is process
     assert mod.budget_recognition._rf_fuzz is fuzz
+
+
+def test_run_observation_records_checkpoint_offsets_and_process_cpu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wall = iter((100, 200, 300, 400))
+    cpu = iter((10, 20))
+
+    class Cursor:
+        async def execute(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+    class Result:
+        output_revision = 1
+        leaf_rows = 2
+
+    async def fake_rebuild(_cur: object, job: dict[str, object]) -> Result:
+        await checkpoint_job(job, stage="flow_projection_prepare", current=0, total=3)
+        await checkpoint_job(job, stage="flow_leaf_projection", current=2, total=3)
+        return Result()
+
+    monkeypatch.setattr(mod.time, "perf_counter_ns", lambda: next(wall))
+    monkeypatch.setattr(mod.time, "process_time_ns", lambda: next(cpu))
+    monkeypatch.setattr(mod, "rebuild_flow_projection", fake_rebuild)
+
+    elapsed, rows, lines, observation = asyncio.run(
+        mod._run_once(
+            Cursor(),
+            savepoint="observed",
+            duplicate_record_ids={},
+            collect_hash=False,
+        )
+    )
+
+    assert (elapsed, rows, lines) == (300, 2, [])
+    assert observation == {
+        "wall_nanoseconds": 300,
+        "process_cpu_nanoseconds": 10,
+        "checkpoints": [
+            {
+                "stage": "flow_projection_prepare",
+                "current": 0,
+                "total": 3,
+                "offset_nanoseconds": 100,
+            },
+            {
+                "stage": "flow_leaf_projection",
+                "current": 2,
+                "total": 3,
+                "offset_nanoseconds": 200,
+            },
+        ],
+    }

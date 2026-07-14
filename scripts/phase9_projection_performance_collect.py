@@ -34,6 +34,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from business_api.flow_projection_jobs import rebuild_flow_projection  # noqa: E402
+from business_api.job_control import (  # noqa: E402
+    bind_job_runtime_control,
+    reset_job_runtime_control,
+)
 from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_DOUBLE_HARD_SECONDS,
     FLOW_PROJECTION_DOUBLE_TARGET_SECONDS,
@@ -99,6 +103,39 @@ class DatasetResult:
     projection_sha256: str
     measured_projection_sha256: tuple[str, str, str]
     measured_projection_rows: tuple[int, int, int]
+    measured_run_observations: tuple[dict[str, Any], dict[str, Any], dict[str, Any]]
+
+
+class _RunCheckpointObserver:
+    """Capture existing projection checkpoints without changing compute semantics."""
+
+    def __init__(self, *, started_nanoseconds: int) -> None:
+        self._started_nanoseconds = started_nanoseconds
+        self.checkpoints: list[dict[str, Any]] = []
+
+    async def checkpoint(
+        self,
+        _job: dict[str, Any],
+        *,
+        stage: str,
+        current: int,
+        total: int,
+    ) -> bool:
+        self.checkpoints.append(
+            {
+                "stage": stage,
+                "current": current,
+                "total": total,
+                "offset_nanoseconds": time.perf_counter_ns() - self._started_nanoseconds,
+            }
+        )
+        return False
+
+    async def observe_cancellation(self, _job: dict[str, Any]) -> bool:
+        return False
+
+    async def finalize_cancelled(self, _job: dict[str, Any]) -> None:
+        return None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -418,19 +455,26 @@ async def _run_once(
     savepoint: str,
     duplicate_record_ids: dict[int, tuple[int, str]],
     collect_hash: bool,
-) -> tuple[int, int, list[str]]:
+) -> tuple[int, int, list[str], dict[str, Any]]:
     await cur.execute(f"savepoint {savepoint}")
     started = time.perf_counter_ns()
-    result = await rebuild_flow_projection(
-        cur,
-        {
-            "job_id": f"performance-{savepoint}",
-            "job_type": "rebuild_split_rows",
-            "source_key": "",
-            "source_batch_id": "performance-measurement",
-        },
-    )
+    process_cpu_started = time.process_time_ns()
+    observer = _RunCheckpointObserver(started_nanoseconds=started)
+    token = bind_job_runtime_control(observer)
+    try:
+        result = await rebuild_flow_projection(
+            cur,
+            {
+                "job_id": f"performance-{savepoint}",
+                "job_type": "rebuild_split_rows",
+                "source_key": "",
+                "source_batch_id": "performance-measurement",
+            },
+        )
+    finally:
+        reset_job_runtime_control(token)
     elapsed = time.perf_counter_ns() - started
+    process_cpu_elapsed = time.process_time_ns() - process_cpu_started
     lines = (
         await _projection_lines(
             cur,
@@ -441,7 +485,16 @@ async def _run_once(
         else []
     )
     await cur.execute(f"rollback to savepoint {savepoint}")
-    return elapsed, result.leaf_rows, lines
+    return (
+        elapsed,
+        result.leaf_rows,
+        lines,
+        {
+            "wall_nanoseconds": elapsed,
+            "process_cpu_nanoseconds": process_cpu_elapsed,
+            "checkpoints": observer.checkpoints,
+        },
+    )
 
 
 async def _measure_dataset(
@@ -451,7 +504,7 @@ async def _measure_dataset(
     source_rows: int,
     duplicate_record_ids: dict[int, tuple[int, str]],
 ) -> tuple[DatasetResult, list[str]]:
-    warmup, _warmup_rows, _lines = await _run_once(
+    warmup, _warmup_rows, _lines, _warmup_observation = await _run_once(
         cur,
         savepoint=f"{label}_warmup",
         duplicate_record_ids=duplicate_record_ids,
@@ -460,10 +513,11 @@ async def _measure_dataset(
     durations_ns: list[int] = []
     hashes: list[str] = []
     measured_rows: list[int] = []
+    measured_run_observations: list[dict[str, Any]] = []
     canonical_lines: list[str] = []
     projection_rows = 0
     for index in range(3):
-        elapsed, projection_rows, lines = await _run_once(
+        elapsed, projection_rows, lines, observation = await _run_once(
             cur,
             savepoint=f"{label}_measured_{index}",
             duplicate_record_ids=duplicate_record_ids,
@@ -472,6 +526,7 @@ async def _measure_dataset(
         durations_ns.append(elapsed)
         hashes.append(_lines_sha256(lines))
         measured_rows.append(projection_rows)
+        measured_run_observations.append(observation)
         if not canonical_lines:
             canonical_lines = lines
     return (
@@ -486,6 +541,11 @@ async def _measure_dataset(
             projection_sha256=hashes[0],
             measured_projection_sha256=(hashes[0], hashes[1], hashes[2]),
             measured_projection_rows=(measured_rows[0], measured_rows[1], measured_rows[2]),
+            measured_run_observations=(
+                measured_run_observations[0],
+                measured_run_observations[1],
+                measured_run_observations[2],
+            ),
         ),
         canonical_lines,
     )
@@ -502,12 +562,13 @@ async def _oracle_projection(
     budget_recognition._rf_process = None
     budget_recognition._rf_fuzz = None
     try:
-        return await _run_once(
+        elapsed, rows, lines, _observation = await _run_once(
             cur,
             savepoint="production_unoptimized_oracle",
             duplicate_record_ids={},
             collect_hash=True,
         )
+        return elapsed, rows, lines
     finally:
         budget_recognition._rf_process = original_process
         budget_recognition._rf_fuzz = original_fuzz
@@ -623,10 +684,16 @@ def _gate_payload(
     ratio_target = Fraction(str(RATIO_TARGET))
     ratio_hard = Fraction(str(RATIO_HARD))
     failures: list[str] = []
-    if production.median_seconds > PRODUCTION_HARD_SECONDS:
-        failures.append("production median exceeds 30 second hard limit")
-    if doubled.median_seconds > DOUBLE_HARD_SECONDS:
-        failures.append("synthetic_2x median exceeds 60 second hard limit")
+    for index, value in enumerate(production.measured_seconds, start=1):
+        if value > PRODUCTION_HARD_SECONDS:
+            failures.append(
+                f"production measured run {index} exceeds 30 second hard limit"
+            )
+    for index, value in enumerate(doubled.measured_seconds, start=1):
+        if value > DOUBLE_HARD_SECONDS:
+            failures.append(
+                f"synthetic_2x measured run {index} exceeds 60 second hard limit"
+            )
     if exact_ratio > ratio_hard:
         failures.append("synthetic_2x/production median ratio exceeds 2.5")
     if not parity:
@@ -640,14 +707,14 @@ def _gate_payload(
         "green" if exact_ratio <= ratio_target else "amber" if exact_ratio <= ratio_hard else "red"
     )
     warnings: list[str] = []
-    if not failures and not target_met:
+    if not target_met:
         if exact_ratio > ratio_target:
             warnings.append("synthetic_2x/production median ratio is above 2.2 target")
         if production.median_seconds > PRODUCTION_TARGET_SECONDS:
             warnings.append("production median is above 15 second target")
         if doubled.median_seconds > DOUBLE_TARGET_SECONDS:
             warnings.append("synthetic_2x median is above 30 second target")
-    status = "red" if failures else ratio_status
+    status = "red" if failures else "green" if target_met else "amber"
     return (
         {
             "status": status,

@@ -1404,6 +1404,51 @@ def test_staging_performance_requires_warmed_three_run_near_linear_contract(
     assert "synthetic_2x median ratio exceeds release hard maximum 2.5: 2.5" not in failures
 
 
+def test_staging_performance_single_hard_run_is_red_with_green_ratio(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    production = raw["sections"]["performance"]["scale_runs"]["production"]
+    production.update(
+        {
+            "measured_runs_ms": [21_710, 26_791, 24_348],
+            "elapsed_ms": 24_348,
+            "median_ms": 24_348,
+        }
+    )
+    synthetic = raw["sections"]["performance"]["scale_runs"]["synthetic_2x"]
+    synthetic.update(
+        {
+            "measured_runs_ms": [70_383, 52_274, 41_190],
+            "elapsed_ms": 52_274,
+            "median_ms": 52_274,
+            "median_ratio": 52_274 / 24_348,
+            "median_ratio_exact": "52274/24348",
+            "target_ratio_met": True,
+            "near_linear": True,
+        }
+    )
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_performance_evidence(
+        _performance_machine_evidence(tmp_path, manifest, binding),
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    summary = payload["performance_summary"]
+    assert payload["ready"] is False
+    assert summary["ratio_status"] == "green"
+    assert summary["status"] == "red"
+    assert summary["release_allowed"] is False
+    assert (
+        "synthetic_2x measured run exceeds 60000 ms: 70383"
+        in (summary["release_blocking_failures"])
+    )
+
+
 def test_staging_performance_rejects_unconstrained_runtime_self_declaration(
     tmp_path: Path,
 ) -> None:
@@ -1497,6 +1542,7 @@ def test_staging_performance_reports_amber_exact_ratio_without_rounding(
     assert payload["ready"] is True
     assert payload["performance_summary"] == {
         "status": "amber",
+        "ratio_status": "amber",
         "release_allowed": True,
         "production_median_ms": 15_000,
         "synthetic_2x_median_ms": 34_501,
@@ -1507,7 +1553,8 @@ def test_staging_performance_reports_amber_exact_ratio_without_rounding(
         "release_blocking_failures": [],
         "warnings": [
             "synthetic_2x median ratio exceeds target 2.2 but remains within "
-            "release hard maximum 2.5"
+            "release hard maximum 2.5",
+            "synthetic_2x median exceeds target 30000 ms",
         ],
     }
     terminal = mod.collect_staging_terminal_evidence(
@@ -1552,11 +1599,13 @@ def test_staging_performance_amber_is_not_releasable_when_parity_is_red(
 
     summary = payload["performance_summary"]
     assert payload["ready"] is False
-    assert summary["status"] == "amber"
+    assert summary["ratio_status"] == "amber"
+    assert summary["status"] == "red"
     assert summary["release_allowed"] is False
     assert summary["median_ratio_exact"] == "34501/15000"
     assert summary["warnings"] == [
-        "synthetic_2x median ratio exceeds target 2.2 but remains within release hard maximum 2.5"
+        "synthetic_2x median ratio exceeds target 2.2 but remains within release hard maximum 2.5",
+        "synthetic_2x median exceeds target 30000 ms",
     ]
     assert (
         "synthetic_2x parity content_hash does not match" in (summary["release_blocking_failures"])
@@ -1569,7 +1618,8 @@ def test_staging_performance_amber_is_not_releasable_when_parity_is_red(
     )
     terminal_summary = terminal["section_status"]["performance"]["performance_summary"]
     assert terminal["ready"] is False
-    assert terminal_summary["status"] == "amber"
+    assert terminal_summary["ratio_status"] == "amber"
+    assert terminal_summary["status"] == "red"
     assert terminal_summary["release_allowed"] is False
     assert (
         "synthetic_2x parity content_hash does not match"
@@ -1577,10 +1627,10 @@ def test_staging_performance_amber_is_not_releasable_when_parity_is_red(
     )
 
 
-def test_staging_performance_ratio_boundaries_are_exact_and_releasable(
+def test_staging_performance_ratio_boundaries_remain_releasable_with_target_warning(
     tmp_path: Path,
 ) -> None:
-    for median, expected_status in ((33_000, "green"), (37_500, "amber")):
+    for median, expected_ratio_status in ((33_000, "green"), (37_500, "amber")):
         case_dir = tmp_path / str(median)
         case_dir.mkdir()
         manifest, binding = _staging_manifest(case_dir)
@@ -1607,7 +1657,8 @@ def test_staging_performance_ratio_boundaries_are_exact_and_releasable(
         )
 
         assert payload["ready"] is True
-        assert payload["performance_summary"]["status"] == expected_status
+        assert payload["performance_summary"]["status"] == "amber"
+        assert payload["performance_summary"]["ratio_status"] == expected_ratio_status
         assert payload["performance_summary"]["median_ratio_exact"] == (f"{median}/15000")
 
 
@@ -1649,11 +1700,12 @@ def test_performance_summary_uses_exact_ratio_at_float_precision_boundaries(
 
     assert summary["median_ratio"] == synthetic_median / production_median
     assert summary["median_ratio_exact"] == f"{synthetic_median}/{production_median}"
-    assert summary["status"] == expected_status
+    assert summary["ratio_status"] == expected_status
+    assert summary["status"] == ("red" if expected_status == "red" else "amber")
     assert summary["release_allowed"] is expected_release_allowed
 
 
-def test_amber_performance_summary_is_not_releasable_with_blocking_failures() -> None:
+def test_performance_summary_is_red_with_blocking_failures() -> None:
     production_median = 1_000_000_000_000_000_000
     synthetic_median = 2_200_000_000_000_000_001
     section = {
@@ -1672,9 +1724,29 @@ def test_amber_performance_summary_is_not_releasable_with_blocking_failures() ->
         blocking_failures=["parity failed"],
     )
 
-    assert summary["status"] == "amber"
+    assert summary["ratio_status"] == "amber"
+    assert summary["status"] == "red"
     assert summary["release_allowed"] is False
     assert summary["release_blocking_failures"] == ["parity failed"]
+
+
+def test_performance_summary_is_amber_when_absolute_targets_are_missed() -> None:
+    section = {
+        "scale_runs": {
+            "production": {"measured_runs_ms": [19_000, 20_000, 21_000]},
+            "synthetic_2x": {"measured_runs_ms": [39_000, 40_000, 41_000]},
+        }
+    }
+
+    summary = mod._performance_ratio_summary(section)
+
+    assert summary["ratio_status"] == "green"
+    assert summary["status"] == "amber"
+    assert summary["release_allowed"] is True
+    assert summary["warnings"] == [
+        "production median exceeds target 15000 ms",
+        "synthetic_2x median exceeds target 30000 ms",
+    ]
 
 
 def test_staging_performance_rejects_declared_ratio_and_elapsed_gaming(
