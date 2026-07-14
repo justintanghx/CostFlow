@@ -1410,7 +1410,10 @@ async def apply_worker_master_mutation(
         if field_key == "recognized_name":
             await cur.execute(
                 """update cloud_worker_master set
-                raw_json=jsonb_set(coalesce(raw_json,'{}'::jsonb),'{recognized_name}',%s::jsonb,true),
+                raw_json=jsonb_set(
+                    coalesce(nullif(raw_json,''),'{}')::jsonb,
+                    '{recognized_name}',%s::jsonb,true
+                )::text,
                 updated_at=now(),revision=revision+1 where org_id=%s and id=%s""",
                 (_json_payload_value(body.payload.get("new_value"), default=""), ORG_ID, worker_id),
             )
@@ -1436,7 +1439,7 @@ async def apply_worker_master_mutation(
         """insert into cloud_worker_master(
             id,org_id,worker_name,labor_trade,day_rate,hour_rate,scope_cost_code,raw_json,
             created_at,updated_at,revision,is_deleted,deleted_at
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s::jsonb,now(),now(),1,0,null)
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,now(),now(),1,0,null)
         on conflict(id) do update set worker_name=excluded.worker_name,
             labor_trade=excluded.labor_trade,day_rate=excluded.day_rate,
             hour_rate=excluded.hour_rate,scope_cost_code=excluded.scope_cost_code,

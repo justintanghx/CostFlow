@@ -33,6 +33,33 @@ CONTRACT_LEDGER_LINE_FIELDS = {
     "led_scope_split_amount": "split_amount",
 }
 
+COST_CODE_DICT_FIELDS = {
+    "ccd_desc": "description",
+    "ccd_desc_zh": "desc_zh",
+    "ccd_scope_en": "scope_en",
+    "ccd_scope_zh": "scope_zh",
+}
+
+OFF_PROCESS_COST_FIELDS = {
+    "op_project": "project_id",
+    "op_cost_code": "cost_code",
+    "op_payee": "payee",
+    "op_amount": "amount",
+    "op_cost_item": "cost_item",
+    "op_cost_desc": "cost_desc",
+    "op_pay_date": "pay_date",
+    "op_include_dynamic": "include_in_dynamic",
+}
+
+SUPPLIER_VALUE_FIELDS = {"supplier_name": "vendor_name"}
+
+WORKER_ROSTER_FIELDS = {
+    "wk_name": "worker_name",
+    "wk_trade": "labor_trade",
+    "wk_cost_code": "scope_cost_code",
+    "wk_recognized_name": "recognized_name",
+}
+
 VIEW_ALIASES = {
     "contracts": "contract_ledger",
     "contract": "contract_ledger",
@@ -93,6 +120,46 @@ PROJECT_INFO_PROFILE_FIELDS = {
     "project_info_adu_exterior_wall_area": "adu_exterior_wall_area",
     "project_info_adu_roof_area": "adu_roof_area",
     "project_info_show_in_cost_summary": "show_in_cost_summary",
+}
+
+PROJECT_INFO_VALUE_FIELDS = {
+    "project_info_project_id": "project_number",
+    "project_info_project_name": "project_name",
+    "project_info_is_sub_row": "is_sub_row",
+    "project_info_project_type": "project_type",
+    "project_info_cost_owner": "project_cost_owner",
+    "project_info_latest_progress": "project_latest_progress",
+    "project_info_area_type": "area_type",
+    "project_info_house_type": "house_type",
+    "project_info_floor_count": "floor_count",
+    "project_info_construction_type": "construction_type",
+    "project_info_zone": "zone",
+    "project_info_occupancy_group": "occupancy_group",
+    "project_info_plot_area": "plot_area",
+    "project_info_main_living_area": "main_living_area",
+    "project_info_main_floor_1_area": "main_floor_1_area",
+    "project_info_main_floor_2_area": "main_floor_2_area",
+    "project_info_main_floor_3_area": "main_floor_3_area",
+    "project_info_main_garage_area": "main_garage_area",
+    "project_info_main_porch_area": "main_porch_area",
+    "project_info_main_balcony_deck_area": "main_balcony_deck_area",
+    "project_info_main_exterior_wall_area": "main_exterior_wall_area",
+    "project_info_main_roof_area": "main_roof_area",
+    "project_info_adu_living_area": "adu_living_area",
+    "project_info_adu_garage_area": "adu_garage_area",
+    "project_info_adu_porch_area": "adu_porch_area",
+    "project_info_adu_balcony_deck_area": "adu_balcony_deck_area",
+    "project_info_adu_exterior_wall_area": "adu_exterior_wall_area",
+    "project_info_adu_roof_area": "adu_roof_area",
+    "project_info_show_in_cost_summary": "show_in_cost_summary",
+}
+
+DISPLAY_VALUE_FIELDS_BY_VIEW = {
+    "cost_code_dict": COST_CODE_DICT_FIELDS,
+    "off_process_cost": OFF_PROCESS_COST_FIELDS,
+    "project_info": PROJECT_INFO_VALUE_FIELDS,
+    "supplier": SUPPLIER_VALUE_FIELDS,
+    "worker_roster": WORKER_ROSTER_FIELDS,
 }
 
 
@@ -205,6 +272,9 @@ def _normalize_row(
             if row.get("row_kind") == "line"
             else CONTRACT_LEDGER_FIELDS
         )
+    else:
+        fields = DISPLAY_VALUE_FIELDS_BY_VIEW.get(view_key, {})
+    if fields:
         for display_field, canonical_field in fields.items():
             if display_field not in values and canonical_field in values:
                 values[display_field] = values[canonical_field]
@@ -363,12 +433,6 @@ def _field_mutations(
             for column in ("vendor_id", "supplier_name", "vendor_scope_of_work")
         }
     if view_key == "cost_code_dict":
-        fields = {
-            "ccd_desc": "description",
-            "ccd_desc_zh": "desc_zh",
-            "ccd_scope_en": "scope_en",
-            "ccd_scope_zh": "scope_zh",
-        }
         return {
             column: _descriptor(
                 entity_type="cost_code_dict",
@@ -377,7 +441,7 @@ def _field_mutations(
                 expected_revision=row_revision,
                 payload={"code": entity_id, "field_key": field},
             )
-            for column, field in fields.items()
+            for column, field in COST_CODE_DICT_FIELDS.items()
         }
     if view_key == "worker_roster":
         return {
@@ -388,12 +452,7 @@ def _field_mutations(
                 expected_revision=row_revision,
                 payload={"id": entity_id, "field_key": field},
             )
-            for column, field in {
-                "wk_name": "worker_name",
-                "wk_trade": "labor_trade",
-                "wk_cost_code": "scope_cost_code",
-                "wk_recognized_name": "recognized_name",
-            }.items()
+            for column, field in WORKER_ROSTER_FIELDS.items()
         }
     if view_key == "off_process_cost":
         project_id = str(values.get("project_id") or "")
@@ -405,16 +464,7 @@ def _field_mutations(
                 expected_revision=row_revision,
                 payload={"row_id": entity_id, "project_id": project_id, "field_key": field},
             )
-            for column, field in {
-                "op_project": "project_id",
-                "op_cost_code": "cost_code",
-                "op_payee": "payee",
-                "op_amount": "amount",
-                "op_cost_item": "cost_item",
-                "op_cost_desc": "cost_desc",
-                "op_pay_date": "pay_date",
-                "op_include_dynamic": "include_in_dynamic",
-            }.items()
+            for column, field in OFF_PROCESS_COST_FIELDS.items()
         }
     if view_key in {"flow", "flow_projection"}:
         return _flow_mutations(row, values, row_revision)

@@ -211,6 +211,40 @@ def test_snapshot_descriptor_new_value_updates_only_the_declared_field(
         assert params[0] == new_value
 
 
+def test_worker_recognized_name_preserves_text_raw_json_schema() -> None:
+    snapshot = normalize_runtime_snapshot(
+        "worker_roster",
+        {
+            "rows": [
+                {
+                    "id": "worker-1",
+                    "worker_name": "Ada",
+                    "recognized_name": "A. Lovelace",
+                }
+            ]
+        },
+    )
+    descriptor = snapshot["rows"][0]["field_mutations"]["wk_recognized_name"]
+    body = MutationDryRunRequest(
+        operation=descriptor["operation"],
+        entity_type=descriptor["entity_type"],
+        entity_id=descriptor["entity_id"],
+        expected_revision=descriptor["expected_revision"],
+        revision_scope=descriptor["revision_scope"],
+        field_key=descriptor["field_key"],
+        payload={**descriptor["payload"], "new_value": "Ada L."},
+        client_mutation_id="descriptor-worker-recognized-name",
+    )
+    cursor = _Cursor(fetchones=[{"id": "worker-1", "raw_json": "{}"}])
+
+    asyncio.run(apply_typed_mutation(cursor, body, ADMIN))
+
+    sql, params = cursor.calls[-1]
+    assert "coalesce(nullif(raw_json,''),'{}')::jsonb" in sql.lower()
+    assert ")::text" in sql.lower()
+    assert params[0] == '"Ada L."'
+
+
 def test_postgres_budget_rename_requires_target_revision_guard_before_connecting() -> None:
     body = _body(
         "rename",

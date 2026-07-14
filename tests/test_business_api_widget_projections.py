@@ -211,6 +211,189 @@ def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -
             assert row["field_mutations"][field]["field_key"] == field
 
 
+def test_cost_code_snapshot_publishes_authoritative_editable_ui_values() -> None:
+    snapshot = normalize_runtime_snapshot(
+        "cost_code_dict",
+        {
+            "rows": [
+                {
+                    "code": "01-100",
+                    "description": "Concrete",
+                    "desc_zh": "混凝土",
+                    "scope_en": "Foundation",
+                    "scope_zh": "基础",
+                    "revision": 4,
+                }
+            ]
+        },
+    )
+
+    row = snapshot["rows"][0]
+    expected_values = {
+        "ccd_desc": "Concrete",
+        "ccd_desc_zh": "混凝土",
+        "ccd_scope_en": "Foundation",
+        "ccd_scope_zh": "基础",
+    }
+    assert {field: row["values"][field] for field in expected_values} == expected_values
+    for field in row["editable_fields"]:
+        assert field in row["values"]
+        assert field in row["field_revisions"]
+        assert row["field_mutations"][field]["field_key"] == field
+
+
+def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
+    project_values = {
+        "project_id": "project-1",
+        "project_number": "P-001",
+        "project_name": "Alpha",
+        "is_sub_row": "Sub",
+        "project_type": "Residential",
+        "project_cost_owner": "Owner A",
+        "project_latest_progress": "Framing",
+        "area_type": "building_area",
+        "house_type": "Detached",
+        "floor_count": 2,
+        "construction_type": "Wood",
+        "zone": "Z1",
+        "occupancy_group": "R3",
+        "plot_area": 100,
+        "main_living_area": 80,
+        "main_floor_1_area": 40,
+        "main_floor_2_area": 40,
+        "main_floor_3_area": 0,
+        "main_garage_area": 20,
+        "main_porch_area": 5,
+        "main_balcony_deck_area": 3,
+        "main_exterior_wall_area": 120,
+        "main_roof_area": 60,
+        "adu_living_area": 30,
+        "adu_garage_area": 10,
+        "adu_porch_area": 2,
+        "adu_balcony_deck_area": 1,
+        "adu_exterior_wall_area": 50,
+        "adu_roof_area": 25,
+        "show_in_cost_summary": "yes",
+    }
+    cases = {
+        "off_process_cost": {
+            "native": {
+                "rows": [
+                    {
+                        "id": "off-1",
+                        "project_id": "project-1",
+                        "cost_code": "01-100",
+                        "payee": "Vendor A",
+                        "amount": "125.50",
+                        "cost_item": "Permit",
+                        "cost_desc": "City permit",
+                        "pay_date": "20260714",
+                        "include_in_dynamic": "yes",
+                        "revision": 5,
+                    }
+                ]
+            },
+            "expected": {
+                "op_project": "project-1",
+                "op_cost_code": "01-100",
+                "op_payee": "Vendor A",
+                "op_amount": "125.50",
+                "op_cost_item": "Permit",
+                "op_cost_desc": "City permit",
+                "op_pay_date": "20260714",
+                "op_include_dynamic": "yes",
+            },
+        },
+        "project_info": {
+            "native": {
+                "rows": [
+                    {
+                        "row_key": "project-1",
+                        "values": project_values,
+                        "project_revision": 2,
+                        "profile_revision": 3,
+                    }
+                ]
+            },
+            "expected": {
+                "project_info_project_id": "P-001",
+                "project_info_project_name": "Alpha",
+                "project_info_is_sub_row": "Sub",
+                "project_info_project_type": "Residential",
+                "project_info_cost_owner": "Owner A",
+                "project_info_latest_progress": "Framing",
+                "project_info_area_type": "building_area",
+                "project_info_house_type": "Detached",
+                "project_info_floor_count": 2,
+                "project_info_construction_type": "Wood",
+                "project_info_zone": "Z1",
+                "project_info_occupancy_group": "R3",
+                "project_info_plot_area": 100,
+                "project_info_main_living_area": 80,
+                "project_info_main_floor_1_area": 40,
+                "project_info_main_floor_2_area": 40,
+                "project_info_main_floor_3_area": 0,
+                "project_info_main_garage_area": 20,
+                "project_info_main_porch_area": 5,
+                "project_info_main_balcony_deck_area": 3,
+                "project_info_main_exterior_wall_area": 120,
+                "project_info_main_roof_area": 60,
+                "project_info_adu_living_area": 30,
+                "project_info_adu_garage_area": 10,
+                "project_info_adu_porch_area": 2,
+                "project_info_adu_balcony_deck_area": 1,
+                "project_info_adu_exterior_wall_area": 50,
+                "project_info_adu_roof_area": 25,
+                "project_info_show_in_cost_summary": "yes",
+            },
+        },
+        "supplier": {
+            "native": {
+                "rows": [
+                    {
+                        "row_key": "vendor-1",
+                        "vendor_id": "vendor-1",
+                        "vendor_name": "Vendor A",
+                        "vendor_scope_of_work": "Framing",
+                        "revision": 6,
+                    }
+                ]
+            },
+            "expected": {"supplier_name": "Vendor A"},
+        },
+        "worker_roster": {
+            "native": {
+                "rows": [
+                    {
+                        "row_key": "worker-1",
+                        "id": "worker-1",
+                        "worker_name": "Worker A",
+                        "labor_trade": "Carpenter",
+                        "scope_cost_code": "01-100",
+                        "recognized_name": "W. A.",
+                        "revision": 7,
+                    }
+                ]
+            },
+            "expected": {
+                "wk_name": "Worker A",
+                "wk_trade": "Carpenter",
+                "wk_cost_code": "01-100",
+                "wk_recognized_name": "W. A.",
+            },
+        },
+    }
+
+    for view_key, case in cases.items():
+        row = normalize_runtime_snapshot(view_key, case["native"])["rows"][0]
+        expected = case["expected"]
+        assert {field: row["values"][field] for field in expected} == expected
+        for field in row["editable_fields"]:
+            assert field in row["values"]
+            assert field in row["field_revisions"]
+            assert row["field_mutations"][field]["field_key"] == field
+
+
 class _Cursor:
     def __init__(self, fetchones: list[dict[str, Any] | None]) -> None:
         self.fetchones = list(fetchones)

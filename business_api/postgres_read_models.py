@@ -572,7 +572,10 @@ class PostgresReadModelProvider:
             table="cloud_worker_master",
             select="""
                 id as row_key, id, worker_name, labor_trade, day_rate, hour_rate,
-                scope_cost_code, revision, updated_at
+                scope_cost_code,
+                (coalesce(nullif(raw_json, ''), '{}')::jsonb)->>'recognized_name'
+                    as recognized_name,
+                revision, updated_at
             """,
             order_by="worker_name asc, id asc",
             cursor_columns=("worker_name", "id"),

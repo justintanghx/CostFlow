@@ -252,6 +252,12 @@ Contract-ledger contract and detail rows publish their editable `led_*` display
 keys, including award status, from the same canonical PostgreSQL values used by
 their typed mutations,
 so desktop authority validation never has to infer or locally rebuild them.
+The Cost Code dictionary, project information, supplier, worker roster and
+off-process cost views apply the same rule to their editable `ccd_*`,
+`project_info_*`, supplier, `wk_*` and `op_*` display keys. The runtime snapshot
+boundary projects each display key from the exact canonical PostgreSQL value
+used by its typed mutation; worker recognized names are read from their durable
+worker JSON rather than reconstructed on the desktop.
 Payment, metrics, project-budget and cost-report views additionally receive explicit
 server-built widget payloads; metrics benchmark choices and contract remarks
 are shared typed PostgreSQL writes, while cost-report capture is a persisted

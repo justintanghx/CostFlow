@@ -796,6 +796,54 @@ def test_postgres_contract_ledger_reads_editable_award_status() -> None:
     assert payload["contracts"][0]["award_status"] == "Awarded"
 
 
+def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    def runner(query: str, _params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        if "coalesce(max(revision)" in lowered:
+            return [{"revision": 4, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "from cloud_worker_master" in lowered:
+            row = {
+                "row_key": "worker-1",
+                "id": "worker-1",
+                "worker_name": "Worker A",
+                "revision": 4,
+            }
+            if "nullif(raw_json, '')" in lowered and "::jsonb" in lowered:
+                row["recognized_name"] = "W. A."
+            return [row]
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example", query_runner=runner
+    ).worker_roster()
+
+    assert payload["rows"][0]["recognized_name"] == "W. A."
+
+
+def test_postgres_worker_roster_matches_text_raw_json_schema() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    queries: list[str] = []
+
+    def runner(query: str, _params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        queries.append(lowered)
+        if "coalesce(max(revision)" in lowered:
+            return [{"revision": 0, "generated_at": ""}]
+        if "from cloud_worker_master" in lowered:
+            return []
+        raise AssertionError(lowered)
+
+    PostgresReadModelProvider(
+        "postgresql://example", query_runner=runner
+    ).worker_roster()
+
+    worker_query = next(query for query in queries if "recognized_name" in query)
+    assert "coalesce(nullif(raw_json, ''), '{}')::jsonb" in worker_query
+
+
 def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
