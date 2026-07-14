@@ -16,6 +16,7 @@ from scripts.phase9_golden_business_scenario import (
     GoldenScenarioConfig,
     GoldenScenarioError,
     ScenarioContext,
+    _job_status_from_http_payload,
     run_golden_scenario,
 )
 
@@ -37,6 +38,8 @@ def _rows(view_key: str, config: GoldenScenarioConfig) -> list[dict[str, object]
         values.update(row_id=config.off_process_id, op_amount=str(config.off_process_amount))
     elif view_key == "flow":
         values.update(source_key="ramp", amount=str(config.flow_amount))
+    elif view_key == "payment":
+        values.update(source_key="payment_lark", request_no=config.payment_request_no)
     elif view_key == "cost_summary":
         values.update(
             summary_project_id=config.project_id,
@@ -69,7 +72,13 @@ class FakeAdapter:
         return MutationResult(f"m{sequence}", f"mh{sequence}", sequence, command.payload)
 
     def import_representative_flow(self, context, config):
-        return {"run_id": "golden-import", "status": "applied", "imported_rows": 1}
+        return {
+            "run_id": "golden-import",
+            "status": "applied",
+            "imported_rows": 1,
+            "payment_run_id": "golden-payment-import",
+            "payment_rows_imported": 1,
+        }
 
     def start_job(self, context, command):
         self.jobs.append(command)
@@ -116,6 +125,7 @@ def test_golden_scenario_proves_all_views_jobs_and_zero_local_authority():
     assert set(evidence["views"]) == set(CLOUD_UI_VIEW_KEYS)
     assert all(item["converged"] for item in evidence["views"].values())
     assert all(item["status"] == "succeeded" for item in evidence["jobs"])
+    assert all(command.scope.project_id == config.project_id for command in adapter.jobs)
     assert evidence["local_authority"] == {"reads": 0, "writes": 0, "fallbacks": 0}
     assert evidence["calculations"]["cost_summary"] == "pass"
     assert {command.entity_type for command in adapter.mutations} >= {
@@ -152,6 +162,53 @@ def test_golden_scenario_fails_closed_on_bad_financial_result():
 
     with pytest.raises(GoldenScenarioError, match="remaining"):
         run_golden_scenario(adapter, config=config, contexts=_contexts())
+
+
+def test_golden_scenario_does_not_mix_facts_from_different_rows():
+    config = GoldenScenarioConfig()
+    adapter = FakeAdapter(config)
+    adapter.payload_override["project_info"] = {
+        "schema_version": "cloud_ui_snapshot.v1",
+        "view_key": "project_info",
+        "complete": True,
+        "rows": [
+            {"row_key": config.project_id, "values": {"project_id": config.project_id}},
+            {"row_key": "other", "values": {"project_name": config.project_name}},
+        ],
+        "presentation": {},
+    }
+
+    with pytest.raises(GoldenScenarioError, match="project_info.*golden fact"):
+        run_golden_scenario(adapter, config=config, contexts=_contexts())
+
+
+def test_golden_scenario_requires_representative_payment_projection():
+    config = GoldenScenarioConfig()
+    adapter = FakeAdapter(config)
+    adapter.payload_override["payment"] = {
+        "schema_version": "cloud_ui_snapshot.v1",
+        "view_key": "payment",
+        "complete": True,
+        "rows": [],
+        "presentation": {},
+    }
+
+    with pytest.raises(GoldenScenarioError, match="payment.*golden row"):
+        run_golden_scenario(adapter, config=config, contexts=_contexts())
+
+
+def test_http_job_payload_normalizes_the_real_integer_revision_contract():
+    queued = _job_status_from_http_payload(
+        {"job_id": "job-1", "status": "queued", "output_revision": None}
+    )
+    succeeded = _job_status_from_http_payload(
+        {"job_id": "job-1", "status": "succeeded", "output_revision": 19}
+    )
+
+    assert queued.progress == 0.0
+    assert queued.output_revision == ""
+    assert succeeded.progress == 1.0
+    assert succeeded.output_revision == "19"
 
 
 def test_golden_scenario_rejects_any_local_business_path():

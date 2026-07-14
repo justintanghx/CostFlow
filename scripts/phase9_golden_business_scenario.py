@@ -82,6 +82,7 @@ class GoldenScenarioConfig:
     off_process_id: str = "golden-222-off-process"
     off_process_amount: Decimal = Decimal("125")
     flow_amount: Decimal = Decimal("300")
+    payment_request_no: str = "202602130135"
 
 
 class ScenarioAdapter(Protocol):
@@ -144,9 +145,11 @@ def run_golden_scenario(
         raise GoldenScenarioError("representative Ramp import did not reach applied state")
     if int(imported.get("imported_rows") or imported.get("applied_rows") or 0) != 1:
         raise GoldenScenarioError("representative Ramp import did not apply exactly one row")
+    if int(imported.get("payment_rows_imported") or 0) != 1:
+        raise GoldenScenarioError("representative Payment import did not apply exactly one row")
 
     jobs = []
-    scope = CloudScope(primary.account_id, config.org_id, config.scope_key, "flow")
+    scope = CloudScope(primary.account_id, config.org_id, config.project_id, "flow")
     for job_type in (
         "rebuild_split_rows",
         "recalculate_contract_rollups",
@@ -206,7 +209,9 @@ def run_golden_scenario(
         }
 
     _verify_representative_facts(primary_payloads, config)
-    calculations = _verify_financial_calculations(primary_payloads["cost_summary"])
+    calculations = _verify_financial_calculations(
+        primary_payloads["cost_summary"], project_id=config.project_id
+    )
     local_counts = {key: int(value) for key, value in adapter.local_authority_counts().items()}
     required_local_keys = {"reads", "writes", "fallbacks"}
     if set(local_counts) != required_local_keys or any(local_counts.values()):
@@ -228,7 +233,14 @@ def run_golden_scenario(
         "mutations": mutations,
         "import": {
             key: imported.get(key)
-            for key in ("run_id", "status", "imported_rows", "applied_rows", "diagnostics_id")
+            for key in (
+                "run_id",
+                "status",
+                "imported_rows",
+                "payment_run_id",
+                "payment_rows_imported",
+                "diagnostics_id",
+            )
             if key in imported
         },
         "jobs": jobs,
@@ -388,46 +400,70 @@ def _verify_representative_facts(
     payloads: dict[str, Any], config: GoldenScenarioConfig
 ) -> None:
     checks = {
-        "project_info": (config.project_id, config.project_name),
-        "supplier": (config.vendor_id, config.vendor_name),
-        "contract_ledger": (config.contract_id, config.contract_amount),
-        "project_budget": (config.budget_version_id, config.budget_amount),
-        "off_process_cost": (config.off_process_id, config.off_process_amount),
-        "flow": ("ramp", config.flow_amount),
+        "project_info": (config.project_id, (config.project_id, config.project_name)),
+        "supplier": (config.vendor_id, (config.vendor_id, config.vendor_name)),
+        "contract_ledger": (
+            config.contract_id,
+            (config.contract_id, config.contract_amount),
+        ),
+        "project_budget": (
+            config.budget_version_id,
+            (config.budget_version_id, config.budget_amount),
+        ),
+        "off_process_cost": (
+            config.off_process_id,
+            (config.off_process_id, config.off_process_amount),
+        ),
+        "flow": ("ramp", ("ramp", config.flow_amount)),
+        "payment": (
+            config.payment_request_no,
+            ("payment_lark", config.payment_request_no),
+        ),
     }
-    for view_key, expected in checks.items():
-        flattened = list(_leaf_values(payloads[view_key]))
+    for view_key, (identity, expected) in checks.items():
+        row = _golden_row(payloads[view_key], identity)
+        if row is None:
+            raise GoldenScenarioError(f"{view_key} omitted its golden row {identity!s}")
+        flattened = list(_leaf_values(row))
         for value in expected:
             if not any(_equivalent(candidate, value) for candidate in flattened):
                 raise GoldenScenarioError(f"{view_key} omitted golden fact {value!s}")
 
 
-def _verify_financial_calculations(payload: Any) -> dict[str, str]:
+def _verify_financial_calculations(payload: Any, *, project_id: str) -> dict[str, str]:
+    row = _golden_row(payload, project_id)
+    values = row.get("values") if isinstance(row, dict) else None
+    if not isinstance(values, dict) or "summary_budget_amount" not in values:
+        raise GoldenScenarioError("cost summary omitted the golden project calculation")
+    budget = _decimal(values, "summary_budget_amount")
+    incurred = _decimal(values, "summary_incurred_cost")
+    dynamic = _decimal(values, "summary_dynamic_cost")
+    expected = {
+        "summary_pending_cost": max(Decimal(0), budget - incurred),
+        "summary_remaining_payment": max(Decimal(0), dynamic - incurred),
+        "summary_budget_overrun": max(Decimal(0), incurred - budget),
+    }
+    for key, calculated in expected.items():
+        if _decimal(values, key) != calculated:
+            raise GoldenScenarioError(f"cost summary {key.replace('summary_', '')} is incorrect")
+    ratio = values.get("summary_paid_dynamic_ratio")
+    expected_ratio = None if dynamic <= 0 else incurred / dynamic
+    if expected_ratio is None:
+        if ratio is not None:
+            raise GoldenScenarioError("cost summary paid_dynamic_ratio is incorrect")
+    elif abs(_to_decimal(ratio) - expected_ratio) > Decimal("0.0000001"):
+        raise GoldenScenarioError("cost summary paid_dynamic_ratio is incorrect")
+    return {"cost_summary": "pass"}
+
+
+def _golden_row(payload: Any, identity: Any) -> dict[str, Any] | None:
     rows = payload.get("rows") if isinstance(payload, dict) else None
     for row in rows or []:
-        values = row.get("values") if isinstance(row, dict) else None
-        if not isinstance(values, dict) or "summary_budget_amount" not in values:
-            continue
-        budget = _decimal(values, "summary_budget_amount")
-        incurred = _decimal(values, "summary_incurred_cost")
-        dynamic = _decimal(values, "summary_dynamic_cost")
-        expected = {
-            "summary_pending_cost": max(Decimal(0), budget - incurred),
-            "summary_remaining_payment": max(Decimal(0), dynamic - incurred),
-            "summary_budget_overrun": max(Decimal(0), incurred - budget),
-        }
-        for key, calculated in expected.items():
-            if _decimal(values, key) != calculated:
-                raise GoldenScenarioError(f"cost summary {key.replace('summary_', '')} is incorrect")
-        ratio = values.get("summary_paid_dynamic_ratio")
-        expected_ratio = None if dynamic <= 0 else incurred / dynamic
-        if expected_ratio is None:
-            if ratio is not None:
-                raise GoldenScenarioError("cost summary paid_dynamic_ratio is incorrect")
-        elif abs(_to_decimal(ratio) - expected_ratio) > Decimal("0.0000001"):
-            raise GoldenScenarioError("cost summary paid_dynamic_ratio is incorrect")
-        return {"cost_summary": "pass"}
-    raise GoldenScenarioError("cost summary omitted the golden project calculation")
+        if isinstance(row, dict) and any(
+            _equivalent(candidate, identity) for candidate in _leaf_values(row)
+        ):
+            return row
+    return None
 
 
 def _decimal(values: dict[str, Any], key: str) -> Decimal:
@@ -464,91 +500,240 @@ def _equivalent(left: Any, right: Any) -> bool:
         return False
 
 
+class _EphemeralSnapshotStore:
+    """Process-only verified cache so the staging runner never writes a local DB."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, SnapshotEnvelope] = {}
+
+    def load(self, manifest) -> SnapshotEnvelope | None:
+        item = self._items.get(manifest.scope.canonical())
+        if item is None or item.manifest != manifest:
+            return None
+        return item
+
+    def activate(self, envelope: SnapshotEnvelope) -> SnapshotEnvelope:
+        self._items[envelope.manifest.scope.canonical()] = envelope
+        return envelope
+
+    def clear_scope(self, scope: CloudScope) -> None:
+        self._items.pop(scope.canonical(), None)
+
+
 class HttpScenarioAdapter:
     """Production-contract adapter for an already-authenticated staging pair."""
 
     def __init__(self, *, base_url: str, contexts: Sequence[ScenarioContext]) -> None:
+        import httpx
+
         self._base_url = base_url.rstrip("/")
         self._runtimes: dict[str, HttpCloudRuntime] = {}
+        self._clients: dict[str, Any] = {}
+        self._authority_events: list[tuple[str, str]] = []
         for context in contexts:
             ready = SessionReady(context.account_id, context.session_id, True)
+            client = httpx.Client(verify=True, timeout=30.0, headers={"Accept-Encoding": "gzip"})
+            self._clients[context.label] = client
             http = HttpxCloudRuntimeAdapter(
                 base_url=self._base_url,
                 token_provider=lambda context=context: context.token,
                 session_id_provider=lambda context=context: context.session_id,
                 session_registrar=lambda ready=ready: ready,
                 session_ready_provider=lambda ready=ready: ready,
-                verify=True,
+                client=client,
             )
-            self._runtimes[context.label] = HttpCloudRuntime(http)
+            self._runtimes[context.label] = HttpCloudRuntime(
+                http, cache=_EphemeralSnapshotStore()
+            )
+
+    def _record_cloud(self, operation: str) -> None:
+        self._authority_events.append(("cloud", operation))
+
+    def _headers(self, context: ScenarioContext) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {context.token}",
+            "X-CostFlow-Actor-Session-Id": context.session_id,
+            "X-CostFlow-Client-Version": __version__,
+        }
+
+    def _request(
+        self,
+        context: ScenarioContext,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        idempotency_key: str = "",
+    ) -> dict[str, Any]:
+        headers = self._headers(context)
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        response = self._clients[context.label].request(
+            method,
+            self._base_url + path,
+            headers=headers,
+            json=json_body,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise GoldenScenarioError(f"Business API {path} returned a malformed response")
+        self._record_cloud(f"{method} {path}")
+        return payload
 
     def ensure_session_ready(self, context: ScenarioContext) -> SessionReady:
+        self._record_cloud("session_ready")
         return self._runtimes[context.label].ensure_session_ready()
 
     def submit_mutation(
         self, context: ScenarioContext, command: MutationCommand
     ) -> MutationResult:
+        self._record_cloud("POST /mutations")
         return self._runtimes[context.label].submit_mutation(command)
 
     def import_representative_flow(
         self, context: ScenarioContext, config: GoldenScenarioConfig
     ) -> dict[str, Any]:
-        import httpx
-
-        headers = {
-            "Authorization": f"Bearer {context.token}",
-            "X-CostFlow-Actor-Session-Id": context.session_id,
-            "X-CostFlow-Client-Version": __version__,
-        }
-        with httpx.Client(verify=True, timeout=30.0) as client:
-            response = client.get(
-                self._base_url + "/source/revisions",
-                headers=headers,
-                params={"source_kind": "source_rows", "source_key": "ramp"},
-            )
-            response.raise_for_status()
-            base_revision = int(response.json().get("revision") or 0)
         with tempfile.TemporaryDirectory(prefix="costflow-golden-222-") as temp_dir:
-            path = Path(temp_dir) / "golden-ramp.zip"
-            path.write_bytes(_ramp_zip_bytes(config))
-            request = RawImportRequest(
+            ramp = self._import_file(
+                context,
+                config,
                 import_type="source_ramp",
-                file_path=str(path),
-                org_id=config.org_id,
-                actor_session_id=context.session_id,
+                source_key="ramp",
+                path=Path(temp_dir) / "golden-ramp.zip",
+                payload=_ramp_zip_bytes(config),
                 idempotency_key="golden-222-ramp-import",
-                project_ids=(config.project_id,),
-                base_revision=base_revision,
-                client_version=__version__,
             )
-            client = RawFileImportClient(
-                base_url=self._base_url,
-                token_provider=lambda: context.token,
-                transport=HttpxRawImportTransport(verify=True),
+            payment = self._import_file(
+                context,
+                config,
+                import_type="source_payment_lark",
+                source_key="payment_lark",
+                path=Path(temp_dir) / "golden-payment.xlsx",
+                payload=_payment_workbook_bytes(config),
+                idempotency_key="golden-222-payment-import",
             )
-            preview = client.upload(request)
-            result = client.confirm(
-                request,
-                run_id=str(preview["run_id"]),
-                preview_token=str(preview["preview_token"]),
-            )
-        result["status"] = "applied"
-        result["imported_rows"] = int(result.get("rows_imported") or 0)
-        return result
+        return {
+            "run_id": ramp.get("run_id"),
+            "status": "applied",
+            "imported_rows": int(ramp.get("rows_imported") or 0),
+            "payment_run_id": payment.get("run_id"),
+            "payment_rows_imported": int(payment.get("rows_imported") or 0),
+            "diagnostics_id": str(ramp.get("diagnostics_id") or ""),
+        }
+
+    def _import_file(
+        self,
+        context: ScenarioContext,
+        config: GoldenScenarioConfig,
+        *,
+        import_type: str,
+        source_key: str,
+        path: Path,
+        payload: bytes,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        response = self._clients[context.label].get(
+            self._base_url + "/source/revisions",
+            headers=self._headers(context),
+            params={"source_kind": "source_rows", "source_key": source_key},
+        )
+        response.raise_for_status()
+        self._record_cloud("GET /source/revisions")
+        base_revision = int(response.json().get("revision") or 0)
+        path.write_bytes(payload)
+        request = RawImportRequest(
+            import_type=import_type,
+            file_path=str(path),
+            org_id=config.org_id,
+            actor_session_id=context.session_id,
+            idempotency_key=idempotency_key,
+            project_ids=(config.project_id,),
+            base_revision=base_revision,
+            client_version=__version__,
+        )
+        client = RawFileImportClient(
+            base_url=self._base_url,
+            token_provider=lambda: context.token,
+            transport=HttpxRawImportTransport(verify=True),
+        )
+        preview = client.upload(request)
+        self._record_cloud("POST /imports/files")
+        confirmed = client.confirm(
+            request,
+            run_id=str(preview["run_id"]),
+            preview_token=str(preview["preview_token"]),
+        )
+        self._record_cloud("POST /imports/files/{run_id}/confirm")
+        confirmed["run_id"] = preview["run_id"]
+        return confirmed
 
     def start_job(self, context: ScenarioContext, command: JobCommand) -> JobStatus:
-        return self._runtimes[context.label].start_job(command)
+        payload = self._request(
+            context,
+            "POST",
+            "/jobs",
+            json_body={
+                "job_type": command.job_type,
+                "scope": {
+                    "account_id": command.scope.account_id,
+                    "org_id": command.scope.org_id,
+                    "project_id": command.scope.project_id,
+                    "view_key": command.scope.view_key,
+                },
+                "payload": command.payload,
+                "idempotency_key": command.idempotency_key,
+                "client_job_id": command.client_job_id,
+            },
+            idempotency_key=command.idempotency_key,
+        )
+        return _job_status_from_http_payload(payload)
 
     def observe_job(self, context: ScenarioContext, job_id: str) -> JobStatus:
-        return self._runtimes[context.label].observe_job(job_id)
+        from urllib.parse import quote
+
+        payload = self._request(context, "GET", f"/jobs/{quote(job_id, safe='')}")
+        return _job_status_from_http_payload(payload, expected_job_id=job_id)
 
     def load_snapshot(
         self, context: ScenarioContext, scope: CloudScope
     ) -> SnapshotEnvelope:
+        self._record_cloud(f"GET /runtime/snapshots:{scope.view_key}")
         return self._runtimes[context.label].load_authoritative_snapshot(scope)
 
     def local_authority_counts(self) -> dict[str, int]:
-        return {"reads": 0, "writes": 0, "fallbacks": 0}
+        modes = {"read": "reads", "write": "writes", "fallback": "fallbacks"}
+        counts = {target: 0 for target in modes.values()}
+        for authority, operation in self._authority_events:
+            if authority != "local":
+                continue
+            for marker, target in modes.items():
+                if marker in operation:
+                    counts[target] += 1
+        return counts
+
+
+def _job_status_from_http_payload(
+    payload: dict[str, Any], *, expected_job_id: str = ""
+) -> JobStatus:
+    job_id = str(payload.get("job_id") or "").strip()
+    status = str(payload.get("status") or "").strip()
+    if expected_job_id and job_id != expected_job_id:
+        raise GoldenScenarioError("Business API job response changed job identity")
+    if not job_id or not status:
+        raise GoldenScenarioError("Business API job response omitted terminal identity")
+    if status == "done":
+        status = "succeeded"
+    raw_revision = payload.get("output_revision")
+    output_revision = "" if raw_revision is None else str(raw_revision)
+    progress = 1.0 if status == "succeeded" else 0.0
+    return JobStatus(
+        job_id=job_id,
+        status=status,
+        progress=progress,
+        output_revision=output_revision,
+        diagnostics_id=str(payload.get("diagnostics_id") or ""),
+    )
 
 
 def _ramp_zip_bytes(config: GoldenScenarioConfig) -> bytes:
@@ -591,6 +776,21 @@ def _ramp_zip_bytes(config: GoldenScenarioConfig) -> bytes:
     output = io.BytesIO()
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         archive.writestr("ramp.csv", csv_output.getvalue())
+    return output.getvalue()
+
+
+def _payment_workbook_bytes(config: GoldenScenarioConfig) -> bytes:
+    import io
+
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Payment Request 2026"
+    sheet.append(["Request No.", "Level"])
+    sheet.append([config.payment_request_no, "Project Expense (Hard Cost)"])
+    output = io.BytesIO()
+    workbook.save(output)
     return output.getvalue()
 
 
