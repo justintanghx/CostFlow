@@ -118,9 +118,20 @@ rename/current/hard-delete）必须由服务端真实 handler 支持。每次 mu
 5. staging 验证43业务表、实际最新计数、五层结果、14视图、FK 和内容 hash。
 6. 生产切换：本地存在的业务事实权威 upsert；云端独有业务行写 tombstone；云账号、角色、
    MFA、session、permission/config、diagnostics、release state 保持不动。
-7. 服务端重新运行识别、拆分、汇总和 projection jobs。
-8. parity 全绿后，把旧 SQLite 加密移出运行路径；应用绝不读取。
-9. 隔离30天后才可自动删除，且删除必须以 parity 证据为前提。
+7. `flow_transactions` 的本地权威固定为30,141条 active 源记录：`speed_lark=24,295`、
+   `ramp=3,076`、`payment_lark=2,770`。本地源表没有删除语义，因此三类记录必须全部
+   active upsert；不得把 Ramp 与 Payment 的5,846条记录解释为墓碑，也不得用24,295条
+   speed_lark 代替生产 active 基线。必须逐来源核对 record key 集合、计数和内容 hash，
+   并恢复曾被 Golden fixture 覆盖的真实 Payment 内容。
+8. 以下四条既有 Golden fixture 必须从生产 parity 中排除并在验收后清理：
+   `ramp/ramp:request:20260714`、
+   `phase9.acceptance.20260708T145909Z/phase9-row-1`、
+   `pg-source-ec4c7676954a4a86af88a0ed4078c912/row-1`、
+   `pg-source-ec4c7676954a4a86af88a0ed4078c912/row-2`。新的验收 fixture 也必须使用隔离
+   source namespace 并在场景结束后清理，不得覆盖真实来源键。
+9. 服务端重新运行识别、拆分、汇总和 projection jobs。
+10. parity 全绿后，把旧 SQLite 加密移出运行路径；应用绝不读取。
+11. 隔离30天后才可自动删除，且删除必须以 parity 证据为前提。
 
 ## 6. 不卡顿硬门
 

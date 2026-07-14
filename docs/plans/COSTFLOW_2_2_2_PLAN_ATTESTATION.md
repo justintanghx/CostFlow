@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `073EE7E2B602244E808312C5C0ED67428A145349BB7AF11C3C2184DCD2BF6A75`
+- Plan SHA-256: `D5514D3AA58DFFCF648BFF57201D0122E480A5F5F4EF9F3A8B9542DB7BBA0ADC`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -37,7 +37,12 @@ change only when it preserves every binding outcome and does not widen scope.
    revision/hash, and never used as authority. Unvalidated/offline means empty
    business state and disabled editing.
 4. Current-computer durable business facts and retained history are the one-time
-   cutover authority. Cloud-only business rows are tombstoned. Cloud identity,
+   cutover authority. Its `flow_transactions` authority is exactly 30,141 active
+   records (`speed_lark=24,295`, `ramp=3,076`, `payment_lark=2,770`); the source
+   table has no deletion field, so all three source groups are active-upserted
+   and only cloud-only rows may be tombstoned. The four explicitly enumerated
+   Golden fixture records are excluded from production parity and cleaned after
+   acceptance, and fixture imports may not reuse real source keys. Cloud identity,
    access, session, configuration, diagnostics, and release state are preserved.
 5. Cloud revisions are field/row/collection scoped; projection revision verifies
    snapshots only. No silent last-write-wins.
