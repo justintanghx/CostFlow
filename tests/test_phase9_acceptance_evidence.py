@@ -412,6 +412,96 @@ def _artifact(
     return {"label": section, "path": path.name, "sha256": _sha256(path)}
 
 
+def _valid_projection_parity(rows: int, *, revision: int) -> dict:
+    return {
+        "rows": {"expected": rows, "actual": rows, "match": True},
+        "amounts": {"expected": "a" * 64, "actual": "a" * 64, "match": True},
+        "recognition": {"expected": "b" * 64, "actual": "b" * 64, "match": True},
+        "revision": {"expected": revision, "actual": revision, "match": True},
+        "content_hash": {"expected": "c" * 64, "actual": "c" * 64, "match": True},
+    }
+
+
+def _valid_query_plan(**extra: object) -> dict:
+    statement = {
+        "sql_sha256": "1" * 64,
+        "params_sha256": "2" * 64,
+        "plan_sha256": "3" * 64,
+        "predicate_present": True,
+        "index_names": ["idx_fixture"],
+        "seq_scan_actual_rows_max": 0,
+        "explain_analyze_buffers": True,
+    }
+    return {
+        "explain_analyze_buffers": True,
+        "n_plus_one_free": True,
+        "unreasonable_full_scan_free": True,
+        "predicate_index_verified": True,
+        "plan_sha256": "d" * 64,
+        "statement_count": 1,
+        "statement_sha256": "4" * 64,
+        "params_sha256": "5" * 64,
+        "predicate_sha256": "6" * 64,
+        "index_evidence_sha256": "7" * 64,
+        "executed_statements": [statement],
+        **extra,
+    }
+
+
+def _valid_source_reconciliation(counts: dict[str, int]) -> dict:
+    return {
+        source_key: {
+            "local_count": count,
+            "staging_count": count,
+            "local_record_key_sha256": "e" * 64,
+            "staging_record_key_sha256": "e" * 64,
+            "local_business_content_sha256": "f" * 64,
+            "staging_business_content_sha256": "f" * 64,
+            "match": True,
+        }
+        for source_key, count in counts.items()
+    }
+
+
+def _valid_golden_fixture_records() -> list[dict]:
+    identities = (
+        ("ramp", "ramp:request:20260714"),
+        ("phase9.acceptance.20260708T145909Z", "phase9-row-1"),
+        ("pg-source-ec4c7676954a4a86af88a0ed4078c912", "row-1"),
+        ("pg-source-ec4c7676954a4a86af88a0ed4078c912", "row-2"),
+    )
+    return [
+        {
+            "source_key": source_key,
+            "record_key": record_key,
+            "identity_sha256": f"{index}" * 64,
+            "excluded": True,
+            "cleanup_verified": True,
+        }
+        for index, (source_key, record_key) in enumerate(identities, start=1)
+    ]
+
+
+def _performance_machine_evidence(tmp_path: Path, manifest: Path, binding: dict[str, str]) -> Path:
+    terminal = json.loads(manifest.read_text(encoding="utf-8"))
+    path = tmp_path / "performance-machine.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": mod.STAGING_MACHINE_EVIDENCE_SCHEMA,
+                "evidence_type": "performance",
+                "release_version": "2.2.2",
+                "binding": binding,
+                "terminal_status": "passed",
+                "ready": True,
+                "performance": terminal["sections"]["performance"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
 def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     source_archive = tmp_path / "source.tar"
     source_archive.write_bytes(b"exact source archive")
@@ -461,9 +551,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         },
         "typed_mutations_jobs": {
             "passed": True,
-            "expected_mutations": [
-                {"operation": "upsert", "entity_type": "project_master"}
-            ],
+            "expected_mutations": [{"operation": "upsert", "entity_type": "project_master"}],
             "mutations": [
                 {
                     "operation": "upsert",
@@ -489,9 +577,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                     "passed": True,
                 }
             ],
-            "artifacts": [
-                _artifact(tmp_path, "typed_mutations_jobs", binding=binding)
-            ],
+            "artifacts": [_artifact(tmp_path, "typed_mutations_jobs", binding=binding)],
         },
         "dual_windows": {
             "passed": True,
@@ -521,17 +607,20 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                 "login_session_ready_p95_ms": 5000,
                 "login_session_ready_max_ms": 10000,
                 "main_interactive_max_ms": 2000,
-                "hot_view_p95_ms": 1000,
-                "cold_view_p95_ms": 3000,
+                "hot_view_p95_ms": 300,
+                "cold_view_p95_ms": 1500,
                 "cold_view_max_ms": 5000,
-                "cell_pending_max_ms": 100,
-                "cell_confirm_p95_ms": 2000,
-                "cell_confirm_max_ms": 5000,
-                "propagation_normal_p95_ms": 1000,
-                "propagation_weak_p95_ms": 2000,
-                "propagation_weak_max_ms": 5000,
-                "incremental_recalc_p95_ms": 2000,
-                "incremental_recalc_max_ms": 5000,
+                "cell_pending_max_ms": 50,
+                "cell_confirm_p95_ms": 400,
+                "cell_confirm_max_ms": 800,
+                "current_repaint_p95_ms": 500,
+                "current_repaint_max_ms": 1000,
+                "propagation_normal_p95_ms": 800,
+                "propagation_normal_max_ms": 1500,
+                "propagation_weak_p95_ms": 800,
+                "propagation_weak_max_ms": 1500,
+                "incremental_recalc_p95_ms": 500,
+                "incremental_recalc_max_ms": 1000,
                 "task_progress_interval_max_ms": 500,
                 "task_cancel_max_ms": 1000,
                 "task_ui_gap_max_ms": 150,
@@ -539,6 +628,130 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                 "server_query_500_max_ms": 1000,
             },
             "non_blocking": True,
+            "benchmark_environment": {
+                "cpu_quota_cores": 4,
+                "visible_cpu_cores": 4,
+                "memory_limit_bytes": 8 * 1024**3,
+                "runtime_identity": "docker:costflow-222-performance",
+                "evidence_sha256": "7" * 64,
+                "production_environment_sha256": "6" * 64,
+                "synthetic_2x_environment_sha256": "6" * 64,
+                "same_commit": True,
+                "same_database_config": True,
+            },
+            "projection_contract": {
+                "immutable_output": True,
+                "input_revision_hash_bound": True,
+                "master_data_revision_bound": True,
+                "rules_version_bound": True,
+                "fingerprints": {
+                    "input": "1" * 64,
+                    "master_data": "2" * 64,
+                    "rules": "3" * 64,
+                    "output": "4" * 64,
+                },
+                "fingerprint_idempotent_reuse": True,
+                "stale_job_protection": True,
+                "no_recompute_triggers": {
+                    "startup": True,
+                    "login": True,
+                    "view_navigation": True,
+                    "sort": True,
+                    "filter": True,
+                    "unrelated_edit": True,
+                },
+                "no_recompute_events": {
+                    trigger: {
+                        "observed_events": 1,
+                        "full_recompute_jobs": 0,
+                        "evidence_sha256": "9" * 64,
+                    }
+                    for trigger in (
+                        "startup",
+                        "login",
+                        "view_navigation",
+                        "sort",
+                        "filter",
+                        "unrelated_edit",
+                    )
+                },
+            },
+            "scale_runs": {
+                "production": {
+                    "source_input_rows": 30141,
+                    "active_source_rows": 30141,
+                    "active_source_rows_by_source": {
+                        "speed_lark": 24295,
+                        "ramp": 3076,
+                        "payment_lark": 2770,
+                    },
+                    "source_reconciliation": _valid_source_reconciliation(
+                        {"speed_lark": 24295, "ramp": 3076, "payment_lark": 2770}
+                    ),
+                    "existing_split_rows": 43315,
+                    "actual_projection_rows": 43315,
+                    "golden_fixture_rows": 4,
+                    "golden_fixture_excluded": True,
+                    "golden_fixture_cleanup_verified": True,
+                    "golden_fixture_records": _valid_golden_fixture_records(),
+                    "current_run_fixture_sources": [
+                        {
+                            "source_key": "phase9.performance.current-run",
+                            "cleanup_verified": True,
+                            "remaining_rows": 0,
+                            "evidence_sha256": "8" * 64,
+                        }
+                    ],
+                    "elapsed_ms": 15000,
+                    "median_ms": 15000,
+                    "warmup_runs": 1,
+                    "measured_runs_ms": [14000, 15000, 16000],
+                    "parity": _valid_projection_parity(43315, revision=20),
+                },
+                "synthetic_2x": {
+                    "source_input_rows": 60282,
+                    "active_source_rows": 60282,
+                    "active_source_rows_by_source": {
+                        "speed_lark": 48590,
+                        "ramp": 6152,
+                        "payment_lark": 5540,
+                    },
+                    "source_reconciliation": _valid_source_reconciliation(
+                        {"speed_lark": 48590, "ramp": 6152, "payment_lark": 5540}
+                    ),
+                    "existing_split_rows": 86630,
+                    "actual_projection_rows": 86630,
+                    "elapsed_ms": 30000,
+                    "median_ms": 30000,
+                    "warmup_runs": 1,
+                    "measured_runs_ms": [28000, 30000, 32000],
+                    "median_ratio": 2.0,
+                    "median_ratio_exact": "30000/15000",
+                    "target_ratio_met": True,
+                    "near_linear": True,
+                    "real_distribution_preserved": True,
+                    "independent_primary_keys": True,
+                    "duplicate_key_cache_advantage": False,
+                    "parity": _valid_projection_parity(86630, revision=21),
+                },
+            },
+            "query_plans": {
+                dataset: {
+                    "views": [
+                        _valid_query_plan(view_key=view_key)
+                        for view_key in sorted(mod.EXPECTED_STAGING_VIEW_KEYS)
+                    ],
+                    "mutation": _valid_query_plan(),
+                    "sse": _valid_query_plan(),
+                    "job": _valid_query_plan(),
+                }
+                for dataset in ("production", "synthetic_2x")
+            },
+            "projection_write": {
+                "method": "copy",
+                "row_by_row_executemany": False,
+                "evidence_sha256": "e" * 64,
+            },
             "large_transfers": [{"gzip_bytes": 307200, "elapsed_ms": 2500}],
             "artifacts": [_artifact(tmp_path, "performance", binding=binding)],
         },
@@ -635,9 +848,7 @@ def _rewrite_restore_subartifact(
             sync_application_gate_and_local()
     outer_path.write_text(json.dumps(outer), encoding="utf-8")
     raw = json.loads(manifest.read_text(encoding="utf-8"))
-    raw["sections"]["restore_parity"]["artifacts"][0]["sha256"] = _sha256(
-        outer_path
-    )
+    raw["sections"]["restore_parity"]["artifacts"][0]["sha256"] = _sha256(outer_path)
     manifest.write_text(json.dumps(raw), encoding="utf-8")
 
 
@@ -645,9 +856,7 @@ def _replace_restore_outer(manifest: Path, tmp_path: Path, payload: dict) -> Non
     outer_path = tmp_path / "restore_parity.json"
     outer_path.write_text(json.dumps(payload), encoding="utf-8")
     raw = json.loads(manifest.read_text(encoding="utf-8"))
-    raw["sections"]["restore_parity"]["artifacts"][0]["sha256"] = _sha256(
-        outer_path
-    )
+    raw["sections"]["restore_parity"]["artifacts"][0]["sha256"] = _sha256(outer_path)
     manifest.write_text(json.dumps(raw), encoding="utf-8")
 
 
@@ -765,6 +974,72 @@ def test_cli_writes_machine_readable_staging_terminal_verdict(tmp_path: Path) ->
     assert payload["ready"] is True
 
 
+def test_cli_staging_performance_fails_closed_on_wrong_scale_and_accepts_exact_evidence(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    terminal = json.loads(manifest.read_text(encoding="utf-8"))
+    evidence = {
+        "schema": mod.STAGING_MACHINE_EVIDENCE_SCHEMA,
+        "evidence_type": "performance",
+        "release_version": "2.2.2",
+        "binding": binding,
+        "terminal_status": "passed",
+        "ready": True,
+        "performance": terminal["sections"]["performance"],
+    }
+    evidence["performance"]["scale_runs"]["production"]["active_source_rows"] = 24_295
+    evidence_path = tmp_path / "performance-machine.json"
+    evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+    red_out = tmp_path / "performance-red-verdict.json"
+
+    red_exit = mod.main(
+        [
+            "staging-performance",
+            "--evidence-manifest",
+            str(evidence_path),
+            "--expected-commit",
+            binding["commit"],
+            "--expected-tree",
+            binding["tree"],
+            "--expected-source-archive-sha256",
+            binding["source_archive_sha256"],
+            "--json-out",
+            str(red_out),
+        ]
+    )
+    red = json.loads(red_out.read_text(encoding="utf-8"))
+
+    assert red_exit == 2
+    assert red["ready"] is False
+    assert "production active_source_rows must equal 30141" in red["blocking_failures"]
+    assert red["evidence_manifest_sha256"] == _sha256(evidence_path)
+
+    evidence["performance"]["scale_runs"]["production"]["active_source_rows"] = 30_141
+    evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+    green_out = tmp_path / "performance-green-verdict.json"
+    green_exit = mod.main(
+        [
+            "staging-performance",
+            "--evidence-manifest",
+            str(evidence_path),
+            "--expected-commit",
+            binding["commit"],
+            "--expected-tree",
+            binding["tree"],
+            "--expected-source-archive-sha256",
+            binding["source_archive_sha256"],
+            "--json-out",
+            str(green_out),
+        ]
+    )
+    green = json.loads(green_out.read_text(encoding="utf-8"))
+
+    assert green_exit == 0
+    assert green["acceptance_type"] == "staging-performance"
+    assert green["ready"] is True
+
+
 def test_staging_terminal_evidence_fails_closed_on_matrix_gap_and_tampering(
     tmp_path: Path,
 ) -> None:
@@ -809,6 +1084,785 @@ def test_staging_terminal_evidence_rejects_binding_tls_local_and_performance_red
     assert any("public TLS URLs" in item for item in failures)
     assert any("shared_business_reads must equal zero" in item for item in failures)
     assert any("ui_event_loop_gap_p95_ms exceeds 50 ms" in item for item in failures)
+
+
+def test_staging_performance_rejects_speed_only_production_scale(tmp_path: Path) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["sections"]["performance"]["scale_runs"] = {
+        "production": {
+            "active_source_rows": 24_295,
+            "active_source_rows_by_source": {
+                "speed_lark": 24_295,
+                "ramp": 0,
+                "payment_lark": 0,
+            },
+            "existing_split_rows": 35_190,
+            "golden_fixture_rows": 4,
+            "golden_fixture_excluded": False,
+            "golden_fixture_cleanup_verified": False,
+        }
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert payload["ready"] is False
+    assert "production active_source_rows must equal 30141" in failures
+    assert "production existing_split_rows must equal 43315" in failures
+    assert (
+        "production source counts do not match the authoritative three-source baseline" in failures
+    )
+    assert "production Golden fixture rows were not excluded and cleaned up" in failures
+
+
+def test_staging_performance_enforces_final_cloud_latency_contract(tmp_path: Path) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    metrics = raw["sections"]["performance"]["metrics"]
+    metrics.update(
+        {
+            "hot_view_p95_ms": 301,
+            "cold_view_p95_ms": 1_501,
+            "cell_pending_max_ms": 51,
+            "cell_confirm_p95_ms": 401,
+            "cell_confirm_max_ms": 801,
+            "current_repaint_p95_ms": 501,
+            "current_repaint_max_ms": 1_001,
+            "propagation_normal_p95_ms": 801,
+            "propagation_normal_max_ms": 1_501,
+            "propagation_weak_p95_ms": 801,
+            "propagation_weak_max_ms": 1_501,
+            "incremental_recalc_p95_ms": 501,
+            "incremental_recalc_max_ms": 1_001,
+        }
+    )
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    for expected in (
+        "hot_view_p95_ms exceeds 300 ms",
+        "cold_view_p95_ms exceeds 1500 ms",
+        "cell_pending_max_ms exceeds 50 ms",
+        "cell_confirm_p95_ms exceeds 400 ms",
+        "cell_confirm_max_ms exceeds 800 ms",
+        "current_repaint_p95_ms exceeds 500 ms",
+        "current_repaint_max_ms exceeds 1000 ms",
+        "propagation_normal_p95_ms exceeds 800 ms",
+        "propagation_normal_max_ms exceeds 1500 ms",
+        "propagation_weak_p95_ms exceeds 800 ms",
+        "propagation_weak_max_ms exceeds 1500 ms",
+        "incremental_recalc_p95_ms exceeds 500 ms",
+        "incremental_recalc_max_ms exceeds 1000 ms",
+    ):
+        assert any(expected in failure for failure in failures)
+
+
+def test_staging_performance_requires_projection_binding_and_no_recompute(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["sections"]["performance"]["projection_contract"] = {
+        "immutable_output": False,
+        "input_revision_hash_bound": False,
+        "master_data_revision_bound": False,
+        "rules_version_bound": False,
+        "fingerprints": {
+            "input": "not-a-sha",
+            "master_data": "",
+            "rules": "",
+            "output": "",
+        },
+        "fingerprint_idempotent_reuse": False,
+        "stale_job_protection": False,
+        "no_recompute_triggers": {
+            "startup": False,
+            "login": False,
+            "view_navigation": False,
+            "sort": False,
+            "filter": False,
+            "unrelated_edit": False,
+        },
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    for field in (
+        "immutable_output",
+        "input_revision_hash_bound",
+        "master_data_revision_bound",
+        "rules_version_bound",
+        "fingerprint_idempotent_reuse",
+        "stale_job_protection",
+    ):
+        assert f"projection_contract {field} is not true" in failures
+    for field in ("input", "master_data", "rules", "output"):
+        assert f"projection_contract fingerprint {field} is not a SHA-256" in failures
+    for trigger in ("startup", "login", "view_navigation", "sort", "filter", "unrelated_edit"):
+        assert f"projection_contract no-recompute {trigger} is not true" in failures
+
+
+def test_staging_performance_requires_source_reconciliation_fixture_identities_and_events(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    performance = raw["sections"]["performance"]
+    performance["scale_runs"] = {
+        "production": {
+            "source_input_rows": 24_295,
+            "source_reconciliation": {
+                "speed_lark": {
+                    "local_count": 24_295,
+                    "staging_count": 24_294,
+                    "local_record_key_sha256": "1" * 64,
+                    "staging_record_key_sha256": "2" * 64,
+                    "local_business_content_sha256": "3" * 64,
+                    "staging_business_content_sha256": "4" * 64,
+                    "match": False,
+                }
+            },
+            "golden_fixture_records": [
+                {
+                    "source_key": "ramp",
+                    "record_key": "fixture-1",
+                    "identity_sha256": "invalid",
+                    "excluded": False,
+                    "cleanup_verified": False,
+                }
+            ],
+        }
+    }
+    performance["projection_contract"]["no_recompute_events"] = {
+        trigger: {
+            "observed_events": 0,
+            "full_recompute_jobs": 1,
+            "evidence_sha256": "invalid",
+        }
+        for trigger in ("startup", "login", "view_navigation", "sort", "filter", "unrelated_edit")
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert "production source_input_rows must equal 30141" in failures
+    assert "production source reconciliation matrix mismatch" in failures
+    assert "production source speed_lark local/staging count or hash does not match" in failures
+    assert "production Golden fixture identities must match the four diagnosed records" in failures
+    assert "production Golden fixture ramp/fixture-1 was not excluded and cleaned up" in failures
+    assert "production current-run Golden fixture sources were not cleaned" in failures
+    for trigger in ("startup", "login", "view_navigation", "sort", "filter", "unrelated_edit"):
+        assert f"projection_contract no-recompute {trigger} has no observed events" in failures
+        assert f"projection_contract no-recompute {trigger} started a full recompute" in failures
+        assert (
+            f"projection_contract no-recompute {trigger} evidence_sha256 is not a SHA-256"
+            in failures
+        )
+
+
+def test_staging_performance_rejects_scale_runtime_and_projection_parity_reds(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    mismatch = {
+        "rows": {"expected": 43_315, "actual": 43_314, "match": False},
+        "amounts": {"expected": "1" * 64, "actual": "2" * 64, "match": False},
+        "recognition": {"expected": "3" * 64, "actual": "4" * 64, "match": False},
+        "revision": {"expected": 20, "actual": 19, "match": False},
+        "content_hash": {"expected": "5" * 64, "actual": "6" * 64, "match": False},
+    }
+    raw["sections"]["performance"]["scale_runs"] = {
+        "production": {
+            "active_source_rows": 30_141,
+            "active_source_rows_by_source": {
+                "speed_lark": 24_295,
+                "ramp": 3_076,
+                "payment_lark": 2_770,
+            },
+            "existing_split_rows": 43_315,
+            "golden_fixture_rows": 4,
+            "golden_fixture_excluded": True,
+            "golden_fixture_cleanup_verified": True,
+            "elapsed_ms": 30_001,
+            "parity": mismatch,
+        },
+        "synthetic_2x": {
+            "active_source_rows": 60_282,
+            "active_source_rows_by_source": {
+                "speed_lark": 48_590,
+                "ramp": 6_151,
+                "payment_lark": 5_540,
+            },
+            "existing_split_rows": 86_630,
+            "elapsed_ms": 60_001,
+            "near_linear": False,
+            "parity": mismatch,
+        },
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert "production elapsed_ms exceeds 30000 ms: 30001" in failures
+    assert "synthetic_2x elapsed_ms exceeds 60000 ms: 60001" in failures
+    assert "synthetic_2x source counts do not equal twice the production baseline" in failures
+    assert "synthetic_2x measured_runs_ms must contain exactly three finite runs" in failures
+    for dataset in ("production", "synthetic_2x"):
+        for field in ("rows", "amounts", "recognition", "revision", "content_hash"):
+            assert f"{dataset} parity {field} does not match" in failures
+
+
+def test_staging_performance_requires_warmed_three_run_near_linear_contract(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    performance = raw["sections"]["performance"]
+    performance["benchmark_environment"] = {
+        "cpu_quota_cores": 8,
+        "visible_cpu_cores": 8,
+        "memory_limit_bytes": 16 * 1024**3,
+        "runtime_identity": "",
+        "evidence_sha256": "invalid",
+        "production_environment_sha256": "1" * 64,
+        "synthetic_2x_environment_sha256": "2" * 64,
+        "same_commit": False,
+        "same_database_config": False,
+    }
+    production = performance["scale_runs"]["production"]
+    production.update({"warmup_runs": 0, "measured_runs_ms": [10_000, 15_000]})
+    synthetic = performance["scale_runs"]["synthetic_2x"]
+    synthetic.update(
+        {
+            "warmup_runs": 2,
+            "measured_runs_ms": [30_000, 37_500, 60_001],
+            "real_distribution_preserved": False,
+            "independent_primary_keys": False,
+            "duplicate_key_cache_advantage": True,
+        }
+    )
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert "benchmark environment effective limits must be 4 cores and 8 GiB" in failures
+    assert "benchmark environment runtime identity is not SHA-bound" in failures
+    assert "benchmark production and synthetic_2x environments do not match" in failures
+    assert "benchmark environment must use the same H and database config" in failures
+    assert "production warmup_runs must equal 1" in failures
+    assert "production measured_runs_ms must contain exactly three finite runs" in failures
+    assert "synthetic_2x warmup_runs must equal 1" in failures
+    assert "synthetic_2x measured run exceeds 60000 ms: 60001" in failures
+    assert (
+        "synthetic_2x did not preserve the real source/field/project/cost-code distribution"
+        in failures
+    )
+    assert "synthetic_2x primary keys are not independently generated" in failures
+    assert "synthetic_2x used a duplicate-key cache advantage" in failures
+    assert "synthetic_2x median ratio exceeds release hard maximum 2.5: 2.5" not in failures
+
+
+def test_staging_performance_rejects_unconstrained_runtime_self_declaration(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    raw["sections"]["performance"]["benchmark_environment"] = {
+        "cpu_cores": 4,
+        "memory_gb": 8,
+        "cpu_quota_cores": 0,
+        "visible_cpu_cores": 4,
+        "memory_limit_bytes": 0,
+        "runtime_identity": "docker:unconstrained",
+        "evidence_sha256": "5" * 64,
+        "production_environment_sha256": "6" * 64,
+        "synthetic_2x_environment_sha256": "6" * 64,
+        "same_commit": True,
+        "same_database_config": True,
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert "benchmark environment effective limits must be 4 cores and 8 GiB" in failures
+
+
+def test_staging_performance_rejects_median_ratio_above_release_hard_maximum(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    synthetic = raw["sections"]["performance"]["scale_runs"]["synthetic_2x"]
+    synthetic.update(
+        {
+            "measured_runs_ms": [37_000, 38_000, 39_000],
+            "elapsed_ms": 38_000,
+            "median_ms": 38_000,
+            "median_ratio": 38_000 / 15_000,
+            "median_ratio_exact": "38000/15000",
+            "target_ratio_met": False,
+            "near_linear": False,
+        }
+    )
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert any(
+        failure.startswith("synthetic_2x median ratio exceeds release hard maximum 2.5: 2.533")
+        for failure in failures
+    )
+
+
+def test_staging_performance_reports_amber_exact_ratio_without_rounding(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    synthetic = raw["sections"]["performance"]["scale_runs"]["synthetic_2x"]
+    synthetic.update(
+        {
+            "measured_runs_ms": [34_000, 34_501, 35_000],
+            "elapsed_ms": 34_501,
+            "median_ms": 34_501,
+            "median_ratio": 34_501 / 15_000,
+            "median_ratio_exact": "34501/15000",
+            "target_ratio_met": False,
+            "near_linear": True,
+        }
+    )
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_performance_evidence(
+        _performance_machine_evidence(tmp_path, manifest, binding),
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    assert payload["ready"] is True
+    assert payload["performance_summary"] == {
+        "status": "amber",
+        "production_median_ms": 15_000,
+        "synthetic_2x_median_ms": 34_501,
+        "median_ratio": 34_501 / 15_000,
+        "median_ratio_exact": "34501/15000",
+        "warnings": [
+            "synthetic_2x median ratio exceeds target 2.2 but remains within "
+            "release hard maximum 2.5"
+        ],
+    }
+
+
+def test_staging_performance_ratio_boundaries_are_exact_and_releasable(
+    tmp_path: Path,
+) -> None:
+    for median, expected_status in ((33_000, "green"), (37_500, "amber")):
+        case_dir = tmp_path / str(median)
+        case_dir.mkdir()
+        manifest, binding = _staging_manifest(case_dir)
+        raw = json.loads(manifest.read_text(encoding="utf-8"))
+        synthetic = raw["sections"]["performance"]["scale_runs"]["synthetic_2x"]
+        synthetic.update(
+            {
+                "measured_runs_ms": [median - 1, median, median + 1],
+                "elapsed_ms": median,
+                "median_ms": median,
+                "median_ratio": median / 15_000,
+                "median_ratio_exact": f"{median}/15000",
+                "target_ratio_met": median <= 33_000,
+                "near_linear": True,
+            }
+        )
+        manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+        payload = mod.collect_staging_performance_evidence(
+            _performance_machine_evidence(case_dir, manifest, binding),
+            expected_commit=binding["commit"],
+            expected_tree=binding["tree"],
+            expected_source_archive_sha256=binding["source_archive_sha256"],
+        )
+
+        assert payload["ready"] is True
+        assert payload["performance_summary"]["status"] == expected_status
+        assert payload["performance_summary"]["median_ratio_exact"] == (f"{median}/15000")
+
+
+def test_staging_performance_rejects_declared_ratio_and_elapsed_gaming(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    production = raw["sections"]["performance"]["scale_runs"]["production"]
+    production["elapsed_ms"] = 29_999
+    synthetic = raw["sections"]["performance"]["scale_runs"]["synthetic_2x"]
+    synthetic.update(
+        {
+            "measured_runs_ms": [37_499, 37_501, 37_502],
+            "elapsed_ms": 37_501,
+            "median_ms": 37_501,
+            "median_ratio": 2.5,
+            "median_ratio_exact": "37500/15000",
+            "target_ratio_met": False,
+            "near_linear": True,
+        }
+    )
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_performance_evidence(
+        _performance_machine_evidence(tmp_path, manifest, binding),
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    assert payload["ready"] is False
+    assert "production elapsed_ms must equal the measured median" in payload["blocking_failures"]
+    assert (
+        "synthetic_2x median_ratio_exact does not match measured runs"
+        in payload["blocking_failures"]
+    )
+    assert "synthetic_2x median_ratio does not match measured runs" in payload["blocking_failures"]
+    assert any(
+        failure.startswith("synthetic_2x median ratio exceeds release hard maximum 2.5:")
+        for failure in payload["blocking_failures"]
+    )
+    assert payload["performance_summary"]["median_ratio_exact"] == "37501/15000"
+
+
+def test_staging_performance_does_not_conflate_existing_splits_with_rebuilt_projection(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    scale_runs = raw["sections"]["performance"]["scale_runs"]
+    scale_runs["production"]["actual_projection_rows"] = 50_001
+    scale_runs["production"]["parity"] = _valid_projection_parity(50_001, revision=20)
+    scale_runs["synthetic_2x"]["actual_projection_rows"] = 99_777
+    scale_runs["synthetic_2x"]["parity"] = _valid_projection_parity(99_777, revision=21)
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert not any("actual_projection_rows" in failure for failure in failures)
+
+
+def test_staging_performance_requires_query_plans_and_set_based_projection_write(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    invalid_plan = {
+        "explain_analyze_buffers": False,
+        "n_plus_one_free": False,
+        "unreasonable_full_scan_free": False,
+        "predicate_index_verified": False,
+        "plan_sha256": "invalid",
+    }
+    raw["sections"]["performance"]["query_plans"] = {
+        dataset: {
+            "views": [
+                {"view_key": "flow", **invalid_plan},
+            ],
+            "mutation": invalid_plan,
+            "sse": invalid_plan,
+            "job": invalid_plan,
+        }
+        for dataset in ("production", "synthetic_2x")
+    }
+    raw["sections"]["performance"]["projection_write"] = {
+        "method": "executemany",
+        "row_by_row_executemany": True,
+        "evidence_sha256": "invalid",
+    }
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    for dataset in ("production", "synthetic_2x"):
+        assert f"{dataset} query-plan view matrix mismatch" in failures
+        for category in ("mutation", "sse", "job"):
+            assert f"{dataset} {category} query plan is not acceptable" in failures
+    assert "projection_write method must be copy or set_based" in failures
+    assert "projection_write row_by_row_executemany must be false" in failures
+    assert "projection_write evidence_sha256 is not a SHA-256" in failures
+
+
+def test_query_plan_sampler_executes_exact_14_read_paths_and_sql_categories() -> None:
+    class Runner:
+        def __init__(self) -> None:
+            self.records: list[dict] = []
+            self.statements: list[str] = []
+
+        def __call__(self, sql: str, params: tuple = ()) -> list[dict]:
+            self.statements.append(sql)
+            self.records.append(
+                mod._query_plan_record(
+                    sql,
+                    params,
+                    {
+                        "Plan": {
+                            "Node Type": "Index Scan",
+                            "Index Name": "idx_phase9_fixture",
+                            "Actual Rows": 1,
+                        }
+                    },
+                )
+            )
+            return []
+
+        def explain_only(self, sql: str, params: tuple = ()) -> None:
+            self.__call__(sql, params)
+
+    class Provider:
+        def __init__(self, runner: Runner) -> None:
+            self.runner = runner
+            self.calls: list[str] = []
+
+        def _call(self, view_key: str) -> dict:
+            self.calls.append(view_key)
+            self.runner(
+                f"select id from cloud_{view_key} where org_id=%s and id=%s",
+                ("local", "row-1"),
+            )
+            return {}
+
+        def __getattr__(self, name: str):
+            if name == "analysis_projection":
+                return lambda **kwargs: self._call(kwargs["view_key"])
+            aliases = {
+                "off_process_costs": "off_process_cost",
+                "flow_projection": "flow",
+            }
+            return lambda **_kwargs: self._call(aliases.get(name, name))
+
+    runner = Runner()
+    provider = Provider(runner)
+
+    payload = mod.sample_staging_query_plans(
+        provider,
+        runner,
+        project_ids=("project-1",),
+    )
+
+    assert set(provider.calls) == mod.EXPECTED_STAGING_VIEW_KEYS
+    assert len(provider.calls) == 14
+    assert set(row["view_key"] for row in payload["views"]) == (
+        mod.EXPECTED_STAGING_VIEW_KEYS
+    )
+    for category in ("mutation", "sse", "job"):
+        assert payload[category]["statement_count"] == 1
+        assert payload[category]["explain_analyze_buffers"] is True
+    assert all(sql.lstrip().lower().startswith("select") for sql in runner.statements)
+    assert "for update skip locked" in runner.statements[-1].lower()
+
+
+def test_query_plan_contract_rejects_unbound_statement_evidence() -> None:
+    assert mod._query_plan_is_acceptable(
+        {
+            "explain_analyze_buffers": True,
+            "n_plus_one_free": True,
+            "unreasonable_full_scan_free": True,
+            "predicate_index_verified": True,
+            "plan_sha256": "a" * 64,
+        }
+    ) is False
+
+
+def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -> None:
+    class Cursor:
+        def __init__(self, *, one=None, many=None) -> None:
+            self._one = one
+            self._many = many or []
+
+        def fetchone(self):
+            return self._one
+
+        def fetchall(self):
+            return self._many
+
+    class Connection:
+        def __init__(self) -> None:
+            self.statements: list[str] = []
+            self.rolled_back = False
+            self.closed = False
+
+        def execute(self, sql: str, _params: tuple = ()) -> Cursor:
+            normalized = " ".join(sql.split()).lower()
+            self.statements.append(normalized)
+            if "select current_database()" in normalized:
+                return Cursor(one={"database_name": "costflow_staging"})
+            if "select project_id from cloud_project_master" in normalized:
+                return Cursor(many=[{"project_id": "project-1"}])
+            if normalized.startswith("explain (analyze, buffers, format json)"):
+                return Cursor(
+                    one={
+                        "QUERY PLAN": [
+                            {
+                                "Plan": {
+                                    "Node Type": "Index Scan",
+                                    "Index Name": "idx_phase9_fixture",
+                                    "Actual Rows": 1,
+                                }
+                            }
+                        ]
+                    }
+                )
+            return Cursor(many=[])
+
+        def rollback(self) -> None:
+            self.rolled_back = True
+
+        def close(self) -> None:
+            self.closed = True
+
+    class Provider:
+        def __init__(self, _dsn: str, *, query_runner, **_kwargs) -> None:
+            self.runner = query_runner
+
+        def _call(self, view_key: str) -> dict:
+            self.runner(
+                f"select id from cloud_{view_key} where org_id=%s and id=%s",
+                ("local", "row-1"),
+            )
+            return {}
+
+        def __getattr__(self, name: str):
+            if name == "analysis_projection":
+                return lambda **kwargs: self._call(kwargs["view_key"])
+            aliases = {
+                "off_process_costs": "off_process_cost",
+                "flow_projection": "flow",
+            }
+            return lambda **_kwargs: self._call(aliases.get(name, name))
+
+    import business_api.postgres_read_models as read_models
+
+    monkeypatch.setattr(read_models, "PostgresReadModelProvider", Provider)
+    monkeypatch.setenv(
+        "PHASE9_QUERY_PLAN_TEST_DSN",
+        "postgresql://fixture:secret@127.0.0.1/costflow_staging",
+    )
+    connection = Connection()
+    captured: list[str] = []
+
+    def connection_factory(dsn: str) -> Connection:
+        captured.append(dsn)
+        return connection
+
+    payload = mod.collect_staging_query_plan_evidence(
+        dataset="production",
+        dsn_env="PHASE9_QUERY_PLAN_TEST_DSN",
+        commit="1" * 40,
+        tree="2" * 40,
+        source_archive_sha256="3" * 64,
+        connection_factory=connection_factory,
+    )
+
+    assert captured == ["postgresql://fixture:secret@127.0.0.1/costflow_staging"]
+    assert payload["ready"] is True
+    assert payload["target"] == {
+        "database": "costflow_staging",
+        "dsn_env": "PHASE9_QUERY_PLAN_TEST_DSN",
+        "rollback_verified": True,
+        "production_mutation": False,
+    }
+    assert connection.rolled_back is True
+    assert connection.closed is True
+    assert not any(
+        sql.startswith(("insert ", "update ", "delete ", "truncate ", "drop "))
+        for sql in connection.statements
+    )
+
+
+def test_query_plan_collector_rejects_non_staging_dsn_before_connect(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv(
+        "PHASE9_QUERY_PLAN_TEST_DSN",
+        "postgresql://fixture:secret@127.0.0.1/postgres",
+    )
+
+    def forbidden_connection(_dsn: str):
+        raise AssertionError("must reject the database identity before connecting")
+
+    try:
+        mod.collect_staging_query_plan_evidence(
+            dataset="production",
+            dsn_env="PHASE9_QUERY_PLAN_TEST_DSN",
+            commit="1" * 40,
+            tree="2" * 40,
+            source_archive_sha256="3" * 64,
+            connection_factory=forbidden_connection,
+        )
+    except ValueError as exc:
+        assert str(exc) == "query-plan sampler requires the exact costflow_staging database"
+    else:  # pragma: no cover - fail-closed assertion
+        raise AssertionError("non-staging DSN must be rejected")
 
 
 def test_staging_terminal_evidence_rejects_placeholder_machine_evidence(
@@ -963,9 +2017,7 @@ def test_restore_gate_rejects_capture_bound_to_different_dump_or_manifest(
     capture["expected_manifest"]["sha256"] = "f" * 64
     capture["binding"]["dump_sha256"] = "e" * 64
     capture["binding"]["expected_manifest_sha256"] = "f" * 64
-    binding_contract = {
-        key: value for key, value in capture["binding"].items() if key != "sha256"
-    }
+    binding_contract = {key: value for key, value in capture["binding"].items() if key != "sha256"}
     capture["binding"]["sha256"] = _canonical_object_sha256(binding_contract)
     _rewrite_restore_subartifact(manifest, tmp_path, "expected_capture", capture)
 
