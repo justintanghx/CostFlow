@@ -948,7 +948,14 @@ class _DesktopHarness:
         rows = list(self.window._v2_dyn_grid.grid_model().rows())
         if not rows:
             raise SamplingError("real MainWindow view has no rows to filter")
-        sample = str(rows[0].cells.get(column_key, "") or "")
+        sample = next(
+            (
+                str(row.cells.get(column_key, "") or "")
+                for row in rows
+                if str(row.cells.get(column_key, "") or "")
+            ),
+            "",
+        )
         if not sample:
             raise SamplingError(f"scenario filter_key has no non-empty sample: {column_key}")
         self.window._v2_grid_header_sorts = {}

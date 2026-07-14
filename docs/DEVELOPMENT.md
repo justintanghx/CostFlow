@@ -209,7 +209,9 @@ close boundaries; the product's normal user close confirmation is unchanged.
 The measured login sends the same committed client-version header as the desktop,
 so the server's minimum-client gate remains part of the live acceptance path. TLS
 hostname verification, active-session enforcement and the measured CONNECT
-profile remain unchanged.
+profile remain unchanged. The live filter probe follows current row order to use
+the first non-empty value for its configured column and fails closed only when
+the entire published view has no usable sample.
 AI cost analysis follows the same authority boundary. Single and batch results
 become typed cloud mutations, the summary is populated from the verified
 internal `ai_cost_analysis` snapshot, and apply delegates the split rebuild to

@@ -6,6 +6,7 @@ import json
 import threading
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -242,6 +243,49 @@ def test_scenario_contract_requires_safe_mutation_restore_task_and_job_markers(t
 
     with pytest.raises(mod.SamplingError, match="scenario"):
         mod._load_scenario(path)
+
+
+def test_desktop_filter_uses_first_non_empty_value_in_current_row_order():
+    mod = _module()
+
+    class FakeGridModel:
+        current_rows = [
+            SimpleNamespace(cells={"payee": ""}),
+            SimpleNamespace(cells={"payee": "Vendor B"}),
+            SimpleNamespace(cells={"payee": "Vendor C"}),
+        ]
+
+        @staticmethod
+        def rows():
+            return FakeGridModel.current_rows
+
+    class FakeGrid:
+        @staticmethod
+        def grid_model():
+            return FakeGridModel()
+
+    class FakeWindow:
+        _v2_dyn_grid = FakeGrid()
+        _v2_grid_header_sorts = {"payee": "asc"}
+        _v2_grid_header_filters = {}
+
+        @staticmethod
+        def _v2_apply_header_filters():
+            return None
+
+    desktop = mod._DesktopHarness.__new__(mod._DesktopHarness)
+    desktop.window = FakeWindow()
+    desktop.app = SimpleNamespace(processEvents=lambda: None)
+
+    elapsed_ms = desktop.apply_filter("payee")
+
+    assert elapsed_ms >= 0
+    assert desktop.window._v2_grid_header_sorts == {}
+    assert desktop.window._v2_grid_header_filters["payee"].text_query == "Vend"
+
+    FakeGridModel.current_rows = [SimpleNamespace(cells={"payee": ""})]
+    with pytest.raises(mod.SamplingError, match="no non-empty sample: payee"):
+        desktop.apply_filter("payee")
 
 
 def test_summarize_samples_uses_nearest_rank_p95_and_preserves_raw_values():
