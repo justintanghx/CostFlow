@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `271F04ACF7925CD5E83F77C2F4B0A647AA5D9D51CC848A27C264CF6B7CF5F42A`
+- Plan SHA-256: `073EE7E2B602244E808312C5C0ED67428A145349BB7AF11C3C2184DCD2BF6A75`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -76,9 +76,13 @@ change only when it preserves every binding outcome and does not widen scope.
     are release hard gates; scoped Golden evidence cannot substitute for them.
     Production and distribution-preserving 2x datasets run on the same 4-core/
     8-GB environment, exact H and database configuration after one warm-up each;
-    three measured runs use their medians. The 2x/production median ratio targets
-    at most 2.2 and fails release above 2.5, in addition to the 30-second and
-    60-second absolute release limits.
+    three measured runs use their medians. The 2x/production median ratio is
+    GREEN at most 2.2, AMBER above 2.2 through 2.5, and release-blocking RED above
+    2.5. AMBER remains releasable only when the 30-second/60-second absolute and
+    every result/hash/parity gate pass, and the terminal report records both
+    medians, the unrounded ratio and a warning. Inflating the production baseline,
+    rounding the ratio or changing the 2x distribution to evade the gate is
+    prohibited.
 
 ## Release binding rule
 
