@@ -238,6 +238,7 @@ def _validated_request(
     schemas: Sequence[str],
     required_login_least_privilege_roles: Sequence[str],
     required_nologin_owner_roles: Sequence[str],
+    required_restore_schemas: Sequence[str],
     verify_command: Sequence[str],
     application_restore_evidence_out: Path | None,
     expected_commit: str,
@@ -267,6 +268,13 @@ def _validated_request(
     )
     if any(not DATABASE_RE.fullmatch(role) for role in normalized_owner_roles):
         raise RestoreFailure("required_owner_role_name_invalid")
+    normalized_required_schemas = list(
+        dict.fromkeys(str(schema).strip() for schema in required_restore_schemas)
+    )
+    if any(
+        not DATABASE_RE.fullmatch(schema) for schema in normalized_required_schemas
+    ):
+        raise RestoreFailure("required_restore_schema_name_invalid")
     normalized_run_id = str(run_id or "").strip().lower()
     if RUN_ID_RE.fullmatch(normalized_run_id) is None:
         raise RestoreFailure("run_id_invalid")
@@ -352,6 +360,10 @@ def _validated_request(
             ],
             "required_nologin_owner_roles": [
                 {"role": role, "verified": False} for role in normalized_owner_roles
+            ],
+            "required_restore_schemas": [
+                {"schema": schema, "owner": RESTORE_ROLE, "verified": False}
+                for schema in normalized_required_schemas
             ],
             "preserve_owner": not no_owner,
             "preserve_acl": not no_acl,
@@ -685,6 +697,51 @@ def _create_restore_database(
         raise RestoreFailure("restore_database_create_failed")
 
 
+def _ensure_restore_schemas(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]],
+    container_id: str,
+    database: str,
+    schemas: Sequence[str],
+    timeout: int,
+) -> list[dict[str, Any]]:
+    verified: list[dict[str, Any]] = []
+    for schema in schemas:
+        sql = f"""
+create schema if not exists {schema} authorization {RESTORE_ROLE};
+select role.rolname
+  from pg_namespace namespace
+  join pg_roles role on role.oid = namespace.nspowner
+ where namespace.nspname = '{schema}';
+""".strip()
+        completed = _run(
+            runner,
+            [
+                "docker",
+                "exec",
+                container_id,
+                "psql",
+                "-U",
+                RESTORE_ROLE,
+                "-d",
+                database,
+                "-AtX",
+                "--set=ON_ERROR_STOP=1",
+                "--command",
+                sql,
+            ],
+            timeout=timeout,
+        )
+        if completed.returncode != 0 or (completed.stdout or "").strip().splitlines()[
+            -1:
+        ] != [RESTORE_ROLE]:
+            raise RestoreFailure("required_restore_schema_invalid")
+        verified.append(
+            {"schema": schema, "owner": RESTORE_ROLE, "verified": True}
+        )
+    return verified
+
+
 def _ensure_login_least_privilege_roles(
     *,
     runner: Callable[..., subprocess.CompletedProcess[str]],
@@ -942,6 +999,7 @@ def _execute(
     schemas: Sequence[str],
     required_login_least_privilege_roles: Sequence[str],
     required_nologin_owner_roles: Sequence[str],
+    required_restore_schemas: Sequence[str],
     verify_command: Sequence[str],
     application_restore_evidence_out: Path | None,
     timeout: int,
@@ -1030,6 +1088,13 @@ def _execute(
             runner=runner,
             container_id=container_id,
             database=database,
+            timeout=timeout,
+        )
+        manifest["restore"]["required_restore_schemas"] = _ensure_restore_schemas(
+            runner=runner,
+            container_id=container_id,
+            database=database,
+            schemas=required_restore_schemas,
             timeout=timeout,
         )
         manifest["restore"]["platform_event_triggers_suspended"] = (
@@ -1178,6 +1243,7 @@ def _parser() -> argparse.ArgumentParser:
         "--ensure-login-least-privilege-role", action="append", default=[]
     )
     parser.add_argument("--ensure-nologin-owner-role", action="append", default=[])
+    parser.add_argument("--ensure-restore-schema", action="append", default=[])
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--application-restore-evidence-out", type=Path)
     parser.add_argument("--verify-command", nargs=argparse.REMAINDER, default=[])
@@ -1231,6 +1297,7 @@ def main(
                 args.ensure_login_least_privilege_role
             ),
             required_nologin_owner_roles=args.ensure_nologin_owner_role,
+            required_restore_schemas=args.ensure_restore_schema,
             verify_command=args.verify_command,
             application_restore_evidence_out=args.application_restore_evidence_out,
             expected_commit=args.expected_commit,
@@ -1268,6 +1335,7 @@ def main(
             args.ensure_login_least_privilege_role
         ),
         required_nologin_owner_roles=args.ensure_nologin_owner_role,
+        required_restore_schemas=args.ensure_restore_schema,
         verify_command=args.verify_command,
         application_restore_evidence_out=application_restore_evidence_out,
         timeout=args.timeout_seconds,

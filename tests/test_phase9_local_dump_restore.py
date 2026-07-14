@@ -108,6 +108,8 @@ class SuccessfulDocker:
                     return _completed(command, "t|f|f|f|f|f\n")
                 if " nologin nosuperuser " in command[-1].lower():
                     return _completed(command, "f|f|f|f|f|f\n")
+                if "create schema if not exists auth" in command[-1].lower():
+                    return _completed(command, "supabase_admin\n")
                 if "alter event trigger" in command[-1].lower():
                     return _completed(command, "6\n")
                 if "count(*) filter" in command[-1].lower():
@@ -500,6 +502,79 @@ def test_apply_creates_nologin_owner_placeholders_before_preserve_owner_restore(
         {"role": role, "verified": True} for role in owner_roles
     ]
     assert evidence["restore"]["required_login_least_privilege_roles"] == []
+
+
+def test_apply_creates_and_verifies_required_schema_before_filtered_restore(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    runner = SuccessfulDocker(dump_sha256=dump_sha256)
+
+    result = mod.main(
+        [
+            *_main_args(dump_path, dump_sha256, tmp_path / "result.json"),
+            "--apply",
+            "--schema",
+            "public",
+            "--schema",
+            "auth",
+            "--ensure-restore-schema",
+            "auth",
+        ],
+        runner=runner,
+        run_id_factory=lambda: RUN_ID,
+        secret_factory=lambda: SECRET,
+        sleeper=lambda _seconds: None,
+        stdout=StringIO(),
+    )
+
+    assert result == 0
+    commands = [command for command, _kwargs in runner.calls]
+    createdb_index = next(
+        index for index, command in enumerate(commands) if "createdb" in command
+    )
+    schema_index = next(
+        index
+        for index, command in enumerate(commands)
+        if "create schema if not exists auth" in command[-1].lower()
+    )
+    restore_index = next(
+        index for index, command in enumerate(commands) if "pg_restore" in command
+    )
+    assert createdb_index < schema_index < restore_index
+    schema_command = commands[schema_index]
+    assert schema_command[schema_command.index("-d") + 1] == "costflow_restore"
+    assert "authorization supabase_admin" in schema_command[-1].lower()
+
+    evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
+    assert evidence["restore"]["required_restore_schemas"] == [
+        {"schema": "auth", "owner": "supabase_admin", "verified": True}
+    ]
+
+
+def test_required_restore_schema_identifier_is_validated_before_docker(
+    tmp_path: Path,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    calls: list[list[str]] = []
+    json_out = tmp_path / "invalid-schema.json"
+
+    result = mod.main(
+        [
+            *_main_args(dump_path, dump_sha256, json_out),
+            "--apply",
+            "--ensure-restore-schema",
+            "auth;drop-schema",
+        ],
+        runner=lambda command, **_kwargs: calls.append(command),
+        run_id_factory=lambda: RUN_ID,
+        stdout=StringIO(),
+    )
+
+    assert result == 2
+    assert calls == []
+    evidence = json.loads(json_out.read_text(encoding="utf-8"))
+    assert evidence["error_code"] == "required_restore_schema_name_invalid"
 
 
 def test_image_provenance_mismatch_refuses_container_creation(tmp_path: Path) -> None:

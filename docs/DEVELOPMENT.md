@@ -283,7 +283,12 @@ arguments create or converge only those named roles to `NOLOGIN`,
 `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION` and
 `NOBYPASSRLS` before restore. These isolated owner/ACL placeholders neither
 grant platform capability nor alter the separate `costflow_business LOGIN`
-runtime-role contract. The native verifier argument array must publish the same
+runtime-role contract. A schema-filtered restore may explicitly repeat
+`--ensure-restore-schema` for a missing selected schema such as `auth`; after
+creating the disposable target database, the runner creates only that validated
+identifier with `supabase_admin` ownership and verifies its `pg_namespace`
+owner before `pg_restore`. It does not infer or initialize other platform
+schemas. The native verifier argument array must publish the same
 immutable `costflow.application_restore_gate.v1` bytes that it writes to disk;
 that gate binds the independently captured expected authority, the frozen 43
 `TABLE DATA public` relations from the D043 authority dump, CostFlow
