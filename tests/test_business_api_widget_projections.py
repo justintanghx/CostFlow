@@ -3,10 +3,17 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from business_api.app import _runtime_org_project_budget_payload
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import apply_typed_mutation
-from business_api.runtime_snapshots import normalize_runtime_snapshot
+from business_api.runtime_snapshots import merge_runtime_pages, normalize_runtime_snapshot
 from business_api.widget_projections import metrics_widget_payload, payment_widget_payload
+from costflow.services.cloud_runtime import CloudScope, SnapshotEnvelope, SnapshotManifest
+from costflow.services.cloud_view_authority import (
+    COMPOSITE_WIDGET_FIELDS,
+    canonical_content_hash,
+    validate_view_snapshot,
+)
 
 
 def _fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
@@ -149,6 +156,63 @@ def test_budget_and_report_widget_actions_are_in_normalized_contract() -> None:
         "operations": ["delete", "restore"],
         "payload": {"project_id": "p1"},
     }
+
+
+def test_org_budget_snapshot_matches_desktop_composite_contract() -> None:
+    class BudgetProvider:
+        def project_budget(
+            self, *, project_id: str, limit: int = 1000, cursor: str = ""
+        ) -> dict[str, Any]:
+            assert limit == 1000
+            assert cursor == ""
+            return {
+                "schema_version": "a8_project_budget.v1",
+                "project_id": project_id,
+                "projection_revision": f"budget:{project_id}:1",
+                "versions": [
+                    {
+                        "version_id": f"{project_id}-v1",
+                        "revision": 1,
+                        "is_current": 1,
+                    }
+                ],
+                "tabs": [
+                    {
+                        "version_id": f"{project_id}-v1",
+                        "tab_alias": "Current",
+                    }
+                ],
+                "has_more": False,
+                "next_cursor": "",
+                "generated_at": "2026-07-14T00:00:00Z",
+            }
+
+    native = asyncio.run(
+        _runtime_org_project_budget_payload(
+            BudgetProvider(),
+            project_ids=("project-1", "project-2"),
+            limit=1000,
+        )
+    )
+    payload = normalize_runtime_snapshot(
+        "project_budget", merge_runtime_pages("project_budget", [native])
+    )
+    scope = CloudScope("account-1", "local", "__org__", "project_budget")
+    envelope = SnapshotEnvelope(
+        manifest=SnapshotManifest(
+            scope=scope,
+            revision="budget-org:1",
+            content_hash=canonical_content_hash(payload),
+            event_sequence=1,
+        ),
+        payload=payload,
+    )
+
+    validated = validate_view_snapshot(envelope, expected_scope=scope)
+
+    widget_payload = validated.presentation["widget_payload"]
+    assert frozenset(widget_payload) == COMPOSITE_WIDGET_FIELDS["project_budget"]
+    assert native["project_ids"] == ["project-1", "project-2"]
 
 
 def test_contract_ledger_snapshot_publishes_authoritative_editable_ui_values() -> None:
@@ -481,7 +545,9 @@ def test_metrics_retained_edits_have_cloud_only_typed_handlers() -> None:
         )
     )
 
-    assert any("insert into cloud_custom_cell_values" in query for query, _ in override_cursor.calls)
+    assert any(
+        "insert into cloud_custom_cell_values" in query for query, _ in override_cursor.calls
+    )
     contract_sql = " ".join(query for query, _ in contract_cursor.calls)
     assert "update cloud_contract_ledger set remark=%s" in contract_sql
     assert "insert into cloud_contract_ledger" not in contract_sql

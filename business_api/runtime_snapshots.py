@@ -203,8 +203,6 @@ def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
     clean_view = canonical_view_key(view_key)
     if clean_view == "project_budget":
         widget_payload = project_budget_widget_payload(merged)
-        if isinstance(merged.get("project_ids"), list):
-            widget_payload["project_ids"] = list(merged["project_ids"])
         merged["widget_payload"] = widget_payload
     elif clean_view == "cost_report":
         merged["widget_payload"] = cost_report_widget_payload(merged)

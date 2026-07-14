@@ -935,7 +935,6 @@ async def _runtime_org_project_budget_payload(
         "generated_at": generated_at,
     }
     widget_payload = project_budget_widget_payload({**payload, "project_id": ORG_SCOPE_KEY})
-    widget_payload["project_ids"] = list(project_ids)
     payload["widget_payload"] = widget_payload
     return payload
 
