@@ -99,8 +99,8 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
              'project_cost_override:' || p.project_id || ':override_pending_cost_note'
         left join (
           select recognized_project_id as project_id, sum(split_amount) as paid_amount
-          from split_rows
-          where org_id=%s and coalesce(is_deleted,0)=0
+          from business_flow_projection_leaf_rows
+          where org_id=%s and is_leaf=true
             and coalesce(recognized_project_id,'')<>''
           group by recognized_project_id
         ) paid on paid.project_id=p.project_id
@@ -111,16 +111,45 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
           group by project_id
         ) budget on budget.project_id=p.project_id
         left join (
-          select project_id, sum(total_dynamic) as dynamic_cost
-          from cloud_cost_snapshots
-          where org_id=%s and coalesce(is_deleted,0)=0
+          select project_id, sum(amount) as dynamic_cost
+          from (
+            select leaf.recognized_project_id as project_id,
+                   leaf.split_amount as amount
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key
+             and source.record_key=leaf.record_key
+             and coalesce(source.is_deleted,0)=0
+            left join cell_state cell
+              on cell.org_id=leaf.org_id
+             and cell.record_id=leaf.record_id
+             and cell.column='include_in_dynamic'
+             and coalesce(cell.is_deleted,0)=0
+            where leaf.org_id=%s and leaf.is_leaf=true
+              and coalesce(leaf.recognized_project_id,'')<>''
+              and (
+                lower(coalesce(cell.value,'')) in ('yes','true','1','是')
+                or (
+                  lower(coalesce(cell.value,'')) not in ('no','false','0','否')
+                  and source.flow_type in (
+                    'Speed Lark','Ramp','Payment - Project Expense (Hard Cost)'
+                  )
+                  and source.status in ('Approved','Under Review','Ramp')
+                )
+              )
+            union all
+            select project_id, amount
+            from cloud_off_process_cost
+            where org_id=%s and coalesce(is_deleted,0)=0
+              and lower(coalesce(include_in_dynamic,'')) in ('yes','true','1','是')
+          ) dynamic_inputs
           group by project_id
         ) dynamic on dynamic.project_id=p.project_id
         where p.org_id=%s and coalesce(p.is_deleted,0)=0
           and (cardinality(%s::text[])=0 or p.project_id=any(%s::text[]))
         order by coalesce(nullif(p.project_number,''),p.project_id),p.project_name
         """,
-        (ORG_ID, ORG_ID, ORG_ID, ORG_ID, list(project_ids), list(project_ids)),
+        (ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, list(project_ids), list(project_ids)),
     )
     source_rows = [dict(row) for row in await cur.fetchall()]
 

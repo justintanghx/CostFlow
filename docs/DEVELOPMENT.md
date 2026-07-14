@@ -900,7 +900,9 @@ rows.
   `ColumnPreferenceService` hidden-column preferences for cost summary columns.
   In PostgreSQL authority mode, incurred and paid totals aggregate the durable
   `business_flow_projection_leaf_rows` leaf projection; the legacy `split_rows`
-  table is not a runtime cost-summary authority.
+  table is not a runtime cost-summary authority. The persisted project-rollup
+  job derives dynamic cost from eligible authoritative flow leaves plus enabled
+  off-process costs rather than from previously captured report snapshots.
   Confirmed project rows are shown only when `show_in_cost_summary` resolves to
   `是` (explicit yes, or the default for projects with a cost owner); the bottom
   unconfirmed section remains available for unmatched source tokens and selection

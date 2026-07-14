@@ -308,6 +308,11 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert values["summary_paid_dynamic_ratio"] == pytest.approx(0.625)
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "business_projection_revisions" in sql
+    assert "from business_flow_projection_leaf_rows" in sql
+    assert "from cloud_off_process_cost" in sql
+    assert "include_in_dynamic" in sql
+    assert "from split_rows" not in sql
+    assert "from cloud_cost_snapshots" not in sql
     assert "insert into business_project_rollup_outputs" in sql
 
 
