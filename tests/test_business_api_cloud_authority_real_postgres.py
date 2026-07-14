@@ -175,6 +175,75 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 assert all(row["roles"] == ["costflow_business"] for row in policies)
                 assert all(row["qual"] == "true" for row in policies)
                 assert policies[1]["with_check"] == "true"
+                runtime_write_tables = [
+                    "cloud_budget_rows",
+                    "cloud_contract_ledger",
+                    "cloud_contract_ledger_lines",
+                    "cloud_contract_row_overrides",
+                    "cloud_cost_code_dict",
+                    "cloud_off_process_cost",
+                    "cloud_worker_master",
+                ]
+                await cur.execute(
+                    """select table_name,
+                      has_table_privilege(
+                        'costflow_business',format('public.%I',table_name),'SELECT'
+                      ) as can_select,
+                      has_table_privilege(
+                        'costflow_business',format('public.%I',table_name),'INSERT'
+                      ) as can_insert,
+                      has_table_privilege(
+                        'costflow_business',format('public.%I',table_name),'UPDATE'
+                      ) as can_update,
+                      has_table_privilege(
+                        'costflow_business',format('public.%I',table_name),'DELETE'
+                      ) as can_delete
+                    from unnest(%s::text[]) as target(table_name)
+                    order by table_name""",
+                    (runtime_write_tables,),
+                )
+                grants = [dict(row) for row in await cur.fetchall()]
+                assert [row["table_name"] for row in grants] == sorted(runtime_write_tables)
+                assert all(
+                    row["can_select"] and row["can_insert"] and row["can_update"]
+                    for row in grants
+                )
+                assert {
+                    row["table_name"] for row in grants if row["can_delete"]
+                } == {"cloud_budget_rows"}
+                await cur.execute(
+                    """select tablename,cmd,roles,qual,with_check
+                    from pg_policies
+                    where schemaname='public'
+                      and tablename=any(%s::text[])
+                      and policyname='costflow_business_runtime_write'
+                    order by tablename""",
+                    (runtime_write_tables,),
+                )
+                write_policies = [dict(row) for row in await cur.fetchall()]
+                assert [row["tablename"] for row in write_policies] == sorted(
+                    runtime_write_tables
+                )
+                assert all(row["cmd"] == "ALL" for row in write_policies)
+                assert all(row["roles"] == ["costflow_business"] for row in write_policies)
+                assert all(row["qual"] == "true" for row in write_policies)
+                assert all(row["with_check"] == "true" for row in write_policies)
+                await cur.execute(
+                    """select table_name,
+                      has_table_privilege(
+                        'costflow_business',format('public.%I',table_name),'DELETE'
+                      ) as can_delete
+                    from unnest(%s::text[]) as target(table_name)
+                    order by table_name""",
+                    (
+                        [
+                            "cloud_budget_rows",
+                            "cloud_project_budget_tabs",
+                            "cloud_project_budget_versions",
+                        ],
+                    ),
+                )
+                assert all(row["can_delete"] for row in await cur.fetchall())
                 await cur.execute(
                     """insert into cloud_project_master(
                       org_id,project_id,project_name,project_number,raw_json,revision,is_deleted

@@ -220,7 +220,11 @@ The active-session boundary grants that role only `SELECT` on
 `cloud_sessions(session_id, user_id, revoked_at, login_at)` and `UPDATE` on
 `revoked_at`, with role-scoped RLS policies. Typed project/vendor master
 creation and soft deletion use explicit role-scoped INSERT/UPDATE RLS policies;
-neither path grants runtime DELETE.
+neither path grants runtime DELETE. Migration 032 also closes the measured
+typed-mutation ACL gaps for budget rows, contracts and contract lines, contract
+row overrides, Cost Codes, off-process costs and workers. Direct DELETE remains
+revoked there except for the three budget tables used by the explicit
+project-budget permanent-delete operation.
 For the 2.2.2 cutover this existing runtime identity remains `LOGIN`; the
 application-restore gate proves it is simultaneously `NOSUPERUSER`,
 `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION` and `NOBYPASSRLS`, together with
@@ -1697,8 +1701,10 @@ Every code change ships matching tests: new pure logic → unit test under
   `costflow_business` runtime binding executes business contracts, while the
   migration/admin binding is limited to isolated-fixture setup, migration
   metadata inspection and cleanup. Missing or identical bindings fail closed.
-  Its ordered 013–032 catalog hashes canonical LF-normalized SQL so Windows
-  LF/CRLF checkouts share one immutable migration identity, including the 2.2.2 cloud
+  Its ordered 013–032 catalog writes canonical LF-normalized SQL hashes while
+  accepting an unchanged historical LF/CRLF ledger hash without rewriting that
+  ledger, so Windows checkouts share one migration identity without reinterpreting
+  already-applied migrations, including the 2.2.2 cloud
   runtime authority schema, and its real-PostgreSQL
   contract tests select the Windows-compatible asyncio loop before opening
   psycopg asynchronous runtime connections.

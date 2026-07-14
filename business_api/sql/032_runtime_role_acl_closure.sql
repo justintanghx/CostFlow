@@ -68,3 +68,58 @@ begin
   end if;
 end
 $do$;
+
+-- Close the remaining typed-mutation tables that migration 009 intentionally
+-- exposed as read-only. The runtime role receives only the DML used by the
+-- registered Business API handlers; direct DELETE remains denied except for
+-- the three tables used by the explicit project-budget hard-delete operation.
+do $do$
+declare
+  target text;
+  runtime_write_tables text[] := array[
+    'cloud_budget_rows',
+    'cloud_contract_ledger',
+    'cloud_contract_ledger_lines',
+    'cloud_contract_row_overrides',
+    'cloud_cost_code_dict',
+    'cloud_off_process_cost',
+    'cloud_worker_master'
+  ];
+begin
+  if exists (select 1 from pg_roles where rolname = 'costflow_business') then
+    foreach target in array runtime_write_tables loop
+      if to_regclass('public.' || target) is not null then
+        execute format(
+          'grant select, insert, update on table public.%I to costflow_business',
+          target
+        );
+        execute format(
+          'revoke delete on table public.%I from costflow_business',
+          target
+        );
+        execute format(
+          'drop policy if exists costflow_business_runtime_write on public.%I',
+          target
+        );
+        execute format(
+          'create policy costflow_business_runtime_write on public.%I for all to costflow_business using (true) with check (true)',
+          target
+        );
+      end if;
+    end loop;
+
+    foreach target in array array[
+      'cloud_budget_rows',
+      'cloud_project_budget_versions',
+      'cloud_project_budget_tabs'
+    ] loop
+      if to_regclass('public.' || target) is not null then
+        execute format(
+          'grant delete on table public.%I to costflow_business',
+          target
+        );
+      end if;
+    end loop;
+  end if;
+end
+$do$;

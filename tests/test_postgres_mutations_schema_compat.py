@@ -531,4 +531,32 @@ def test_runtime_acl_closure_grants_exact_session_and_master_write_rls() -> None
         assert f"revoke delete on public.{table}" in lowered
     assert "for insert to costflow_business with check (true)" in lowered
     assert "for update to costflow_business using (true) with check (true)" in lowered
-    assert "grant delete" not in lowered
+    for table in (
+        "cloud_budget_rows",
+        "cloud_contract_ledger",
+        "cloud_contract_ledger_lines",
+        "cloud_contract_row_overrides",
+        "cloud_cost_code_dict",
+        "cloud_off_process_cost",
+        "cloud_worker_master",
+    ):
+        assert f"'{table}'" in lowered
+    assert (
+        "grant select, insert, update on table public.%i to costflow_business"
+        in lowered
+    )
+    assert "costflow_business_runtime_write" in lowered
+    assert (
+        "create policy costflow_business_runtime_write on public.%i for all "
+        "to costflow_business using (true) with check (true)"
+        in lowered
+    )
+    for table in (
+        "cloud_budget_rows",
+        "cloud_project_budget_versions",
+        "cloud_project_budget_tabs",
+    ):
+        assert f"'{table}'" in lowered
+    assert "grant delete on table public.%i to costflow_business" in lowered
+    assert "grant delete on public.cloud_project_master" not in lowered
+    assert "grant delete on public.cloud_vendor_master" not in lowered

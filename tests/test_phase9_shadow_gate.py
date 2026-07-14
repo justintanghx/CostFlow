@@ -334,6 +334,37 @@ def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsy
     assert payload["test_result"]["stdout_bytes"] > 0
 
 
+def test_apply_accepts_historical_crlf_checksum_without_rewriting_ledger(
+    tmp_path, capsys
+):
+    root, expected = _migration_root(tmp_path)
+    migration = mod.discover_migrations(root)[0]
+    crlf_sha256 = hashlib.sha256(
+        migration.sql.replace("\n", "\r\n").encode("utf-8")
+    ).hexdigest()
+    connection = _Connection(
+        ledger={migration.version: (migration.filename, crlf_sha256)}
+    )
+
+    exit_code = mod.main(
+        _apply_args(),
+        root=root,
+        environ=_shadow_env(
+            "postgresql://costflow_business:runtime-secret@db/costflow_shadow"
+        ),
+        connector=lambda _dsn: connection,
+        test_runner=lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 0, stdout=b"", stderr=b""
+        ),
+    )
+
+    assert exit_code == 0
+    _raw, payload = _output(capsys)
+    assert payload["migration_result"]["already_applied"] == [migration.version]
+    assert connection.ledger[migration.version] == (migration.filename, crlf_sha256)
+    assert connection.ledger["032"][1] == expected[-1][2]
+
+
 def test_apply_rejects_missing_migration_binding_without_runtime_fallback(tmp_path, capsys):
     root, _expected = _migration_root(tmp_path)
 

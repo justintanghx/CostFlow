@@ -94,6 +94,7 @@ class Migration:
     filename: str
     sha256: str
     sql: str
+    compatible_sha256: tuple[str, ...] = ()
 
     def public_dict(self) -> dict[str, str]:
         return {
@@ -101,6 +102,9 @@ class Migration:
             "filename": self.filename,
             "sha256": self.sha256,
         }
+
+    def accepts_checksum(self, value: str) -> bool:
+        return value == self.sha256 or value in self.compatible_sha256
 
 
 class GateFailure(RuntimeError):
@@ -147,11 +151,23 @@ def discover_migrations(root: Path = ROOT) -> tuple[Migration, ...]:
                 context={"version": version},
             ) from exc
         sql = _canonical_sql_text(sql)
+        canonical_payload = sql.encode("utf-8")
+        crlf_payload = sql.replace("\n", "\r\n").encode("utf-8")
+        compatible_sha256 = tuple(
+            sorted(
+                {
+                    hashlib.sha256(payload).hexdigest(),
+                    hashlib.sha256(crlf_payload).hexdigest(),
+                }
+                - {hashlib.sha256(canonical_payload).hexdigest()}
+            )
+        )
         found[version] = Migration(
             version=version,
             filename=path.name,
-            sha256=hashlib.sha256(sql.encode("utf-8")).hexdigest(),
+            sha256=hashlib.sha256(canonical_payload).hexdigest(),
             sql=sql,
+            compatible_sha256=compatible_sha256,
         )
     missing = [version for version in MIGRATION_VERSIONS if version not in found]
     if missing:
@@ -303,9 +319,9 @@ def _apply_migrations(
 
             for migration in migrations:
                 recorded = existing.get(migration.version)
-                if recorded is not None and recorded != (
-                    migration.filename,
-                    migration.sha256,
+                if recorded is not None and (
+                    recorded[0] != migration.filename
+                    or not migration.accepts_checksum(recorded[1])
                 ):
                     failure = GateFailure(
                         "migration_checksum_drift",
