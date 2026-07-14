@@ -1677,9 +1677,11 @@ def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
 
     class _Cloud:
         clear_calls = 0
+        revoke_remote_values = []
 
-        def clear_live_session(self):
+        def clear_live_session(self, *, revoke_remote=True):
             self.clear_calls += 1
+            self.revoke_remote_values.append(revoke_remote)
 
     class _Bridge(QObject):
         _v2_session_loss_signal = pyqtSignal()
@@ -1710,6 +1712,7 @@ def test_delayed_heartbeat_loss_is_queued_back_to_qt_ui_thread(qapp):
 
     assert delivered == [ui_thread]
     assert cloud.clear_calls == 1
+    assert cloud.revoke_remote_values == [False]
     assert "late heartbeat failure" in bridge._v2_pending_session_loss
 
 

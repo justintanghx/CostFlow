@@ -554,6 +554,54 @@ def test_cloud_client_rejects_heartbeat_without_explicit_active_and_clears_live_
         db.close()
 
 
+def test_clear_live_session_can_fail_closed_without_remote_sign_out(tmp_path):
+    from costflow.db import open_db
+    from costflow.services.cloud import CloudClient
+
+    sign_out_calls = []
+
+    class _Auth:
+        def sign_out(self):
+            sign_out_calls.append(True)
+            raise AssertionError("remote sign-out must not delay the fail-closed path")
+
+    class _Supabase:
+        auth = _Auth()
+
+    db = open_db(str(tmp_path / "cloud.db"))
+    client = CloudClient(db)
+    client._client = _Supabase()
+    client._business_access_token = "access-1"
+    client._business_refresh_token = "refresh-1"
+    client._session_ready = True
+    client._user_id = "u1"
+    client._user_email = "justin@costflow.local"
+    client._username = "justin"
+    client._user_role = "editor"
+    client._org_id = "org1"
+    client._project_ids = ("p1", "p2")
+    client._user_force_password_change = True
+    client._user_metadata = {"force_password_change": True}
+    try:
+        client.clear_live_session(revoke_remote=False)
+
+        assert sign_out_calls == []
+        assert client.is_logged_in is False
+        assert client.is_session_ready is False
+        assert client._business_access_token == ""
+        assert client._business_refresh_token == ""
+        assert client._user_id is None
+        assert client._user_email is None
+        assert client._username is None
+        assert client._user_role is None
+        assert client._org_id == ""
+        assert client._project_ids == ()
+        assert client._user_force_password_change is False
+        assert client._user_metadata == {}
+    finally:
+        db.close()
+
+
 def test_admin_requests_send_exact_client_version(tmp_path, monkeypatch):
     import httpx
 

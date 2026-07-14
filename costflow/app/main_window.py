@@ -1410,7 +1410,14 @@ class MainWindow(
     def _v2_record_session_loss(self, cloud, exc: Exception) -> None:
         """Drop live identity and queue the UI-thread fail-closed transition."""
         try:
-            cloud.clear_live_session()
+            cloud.clear_live_session(revoke_remote=False)
+        except TypeError:
+            # Compatibility for narrow test doubles and third-party adapters
+            # that still expose the former no-argument method.
+            try:
+                cloud.clear_live_session()
+            except Exception:
+                pass
         except Exception:
             pass
         code = str(getattr(exc, "code", "") or type(exc).__name__)

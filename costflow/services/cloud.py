@@ -719,18 +719,19 @@ class CloudClient:
         self._save_setting(CONFIG_KEYS["password_enc"], "")
         self._save_setting(CONFIG_KEYS["force_password_change"], "0")
 
-    def clear_live_session(self) -> None:
-        """Drop only the live auth state while preserving remembered identity."""
+    def clear_live_session(self, *, revoke_remote: bool = True) -> None:
+        """Drop live auth state immediately, optionally revoking it remotely.
+
+        Local identity and scope are cleared before any network operation so a
+        lost server session can make the desktop fail closed without waiting
+        for a remote sign-out timeout.  Explicit logout keeps remote revocation
+        enabled; heartbeat-loss handling disables it because the server already
+        rejected the session.
+        """
         with self._auth_lock:
             self._business_access_token = ""
             self._business_refresh_token = ""
             self._session_ready = False
-        if self._client:
-            try:
-                self._client.auth.sign_out()
-            except Exception:
-                pass
-        with self._auth_lock:
             self._user_id = None
             self._user_email = None
             self._username = None
@@ -739,6 +740,11 @@ class CloudClient:
             self._project_ids = ()
             self._user_force_password_change = False
             self._user_metadata = {}
+        if revoke_remote and self._client:
+            try:
+                self._client.auth.sign_out()
+            except Exception:
+                pass
 
     def restore_user_from_settings(self) -> Optional[str]:
         """Return remembered prefill identity without publishing a live login.
