@@ -60,6 +60,7 @@ ZERO_RECOMPUTE_EVENTS = (
     "startup",
     "login",
     "view_navigation",
+    "hot_view",
     "sort",
     "filter",
     "unrelated_edit",
@@ -74,6 +75,7 @@ REQUIRED_METRIC_NAMES = (
     "sort_ms",
     "filter_ms",
     "unrelated_edit_pending_ms",
+    "cell_pending_ms",
     "cell_confirm_ms",
     "current_client_repaint_ms",
     "second_client_sse_normal_ms",
@@ -344,6 +346,13 @@ def _load_scenario(path: Path) -> dict[str, Any]:
         or not all(str(item or "").strip() for item in full_types)
     ):
         raise SamplingError("scenario full_recompute_job_types is missing")
+    incremental_types = payload.get("incremental_job_types")
+    if (
+        not isinstance(incremental_types, list)
+        or not incremental_types
+        or not all(str(item or "").strip() for item in incremental_types)
+    ):
+        raise SamplingError("scenario incremental_job_types is missing")
     return payload
 
 
@@ -384,6 +393,7 @@ def _assert_metric_budgets(metrics: Mapping[str, Mapping[str, Any]]) -> None:
         "sort_ms": {"p95_ms": 300.0},
         "filter_ms": {"p95_ms": 300.0},
         "unrelated_edit_pending_ms": {"max_ms": 50.0},
+        "cell_pending_ms": {"max_ms": 50.0},
         "cell_confirm_ms": {"p95_ms": 400.0, "max_ms": 800.0},
         "current_client_repaint_ms": {"p95_ms": 500.0, "max_ms": 1_000.0},
         "second_client_sse_normal_ms": {"p95_ms": 800.0, "max_ms": 1_500.0},
@@ -408,6 +418,16 @@ def _job_identity(item: Mapping[str, Any]) -> tuple[str, str]:
     return str(item.get("job_id") or ""), str(item.get("job_type") or "")
 
 
+def _job_state(item: Mapping[str, Any]) -> tuple[Any, ...]:
+    return (
+        str(item.get("status") or ""),
+        int(item.get("attempts") or 0),
+        item.get("output_revision"),
+        str(item.get("started_at") or ""),
+        str(item.get("finished_at") or ""),
+    )
+
+
 def _assert_no_full_recompute(
     *,
     event_name: str,
@@ -415,18 +435,56 @@ def _assert_no_full_recompute(
     after: Sequence[Mapping[str, Any]],
     full_job_types: set[str],
 ) -> dict[str, Any]:
-    before_ids = {_job_identity(item)[0] for item in before}
-    created = [item for item in after if _job_identity(item)[0] not in before_ids]
+    before_by_id = {_job_identity(item)[0]: item for item in before}
+    created = [item for item in after if _job_identity(item)[0] not in before_by_id]
     full = [item for item in created if _job_identity(item)[1] in full_job_types]
     if full:
         raise SamplingError(f"{event_name} created {len(full)} forbidden full recompute job(s)")
+    transitioned = [
+        item
+        for item in after
+        if (before_item := before_by_id.get(_job_identity(item)[0])) is not None
+        and _job_identity(item)[1] in full_job_types
+        and _job_state(item) != _job_state(before_item)
+    ]
+    if transitioned:
+        raise SamplingError(
+            f"{event_name} transitioned {len(transitioned)} forbidden full recompute job(s)"
+        )
     return {
         "jobs_before": len(before),
         "jobs_after": len(after),
         "jobs_created": len(created),
         "full_recompute_jobs_created": 0,
+        "full_recompute_jobs_transitioned": 0,
         "created_job_type_hashes": sorted(_digest_text(_job_identity(item)[1]) for item in created),
     }
+
+
+def _validate_incremental_jobs(
+    queued: Sequence[Mapping[str, Any]],
+    *,
+    allowed_job_types: set[str],
+    full_job_types: set[str],
+    expected_project_id: str,
+) -> list[Mapping[str, Any]]:
+    expected_project = str(expected_project_id or "").strip()
+    if not expected_project or expected_project == "__org__":
+        raise SamplingError("incremental mutation expected project scope is missing")
+    validated: list[Mapping[str, Any]] = []
+    for item in queued:
+        job_type = str(item.get("job_type") or "").strip()
+        project_ids = {
+            str(project_id or "").strip()
+            for project_id in (item.get("project_ids") or [])
+            if str(project_id or "").strip()
+        }
+        if job_type in full_job_types or job_type not in allowed_job_types:
+            raise SamplingError("incremental mutation returned a forbidden projection job type")
+        if expected_project not in project_ids:
+            raise SamplingError("incremental mutation returned an empty or unexpected project scope")
+        validated.append(item)
+    return validated
 
 
 def _pointer(payload: Any, pointer: str) -> Any:
@@ -1083,6 +1141,9 @@ def _run_profile_mutation(
     app,
     run_id: str,
     timeout_seconds: float,
+    allowed_job_types: set[str],
+    full_job_types: set[str],
+    expected_project_id: str,
     repaint: Callable[[], float] | None = None,
 ) -> dict[str, Any]:
     substitutions: dict[str, Any] = {"RUN_ID": run_id}
@@ -1126,10 +1187,16 @@ def _run_profile_mutation(
         queued = response.get("queued_jobs")
         if not isinstance(queued, list) or not queued:
             raise SamplingError("incremental mutation did not return a queued projection job")
+        validated_jobs = _validate_incremental_jobs(
+            queued,
+            allowed_job_types=allowed_job_types,
+            full_job_types=full_job_types,
+            expected_project_id=expected_project_id,
+        )
         incremental_started = time.perf_counter()
         output_revisions = []
         progress_samples = []
-        for queued_job in queued:
+        for queued_job in validated_jobs:
             if not isinstance(queued_job, dict) or not str(queued_job.get("job_id") or ""):
                 raise SamplingError("incremental mutation returned an invalid job identity")
             job_id = str(queued_job["job_id"])
@@ -1169,7 +1236,7 @@ def _run_profile_mutation(
             "stream_elapsed_ms": stream_elapsed_ms,
             "incremental_projection_ms": incremental_ms,
             "event_sequence": int(event.get("event_sequence") or event.get("sequence") or 0),
-            "queued_job_count": len(queued),
+            "queued_job_count": len(validated_jobs),
             "output_revisions": output_revisions,
             "job_poll_samples_ms": progress_samples,
             "event_identity_hash": _digest_text(
@@ -1293,7 +1360,9 @@ def _machine_payload(
             f"machine evidence incomplete: metrics={missing_metrics}, events={missing_events}"
         )
     if any(
-        observations[name].get("full_recompute_jobs_created") != 0 for name in ZERO_RECOMPUTE_EVENTS
+        observations[name].get("full_recompute_jobs_created") != 0
+        or observations[name].get("full_recompute_jobs_transitioned") != 0
+        for name in ZERO_RECOMPUTE_EVENTS
     ):
         raise SamplingError("machine evidence includes a forbidden full recompute")
     payload = {
@@ -1389,6 +1458,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
     observations: dict[str, Any] = {}
     samples: dict[str, list[float]] = {name: [] for name in REQUIRED_METRIC_NAMES}
     full_types = {str(item) for item in scenario["full_recompute_job_types"]}
+    incremental_types = {str(item) for item in scenario["incremental_job_types"]}
     view = scenario["view"]
     query_spec = _request_spec_for_query(view)
     run_id = uuid.uuid4().hex
@@ -1481,7 +1551,15 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             samples["cold_view_500_ms"].append(cold_ms)
             samples["server_query_500_ms"].append(query_ms)
 
-            _, hot_ms = desktop.load_view(str(view["view_key"]))
+            hot_result, observations["hot_view"] = _observe_no_recompute(
+                event_name="hot_view",
+                client=normal_a,
+                full_types=full_types,
+                call=lambda d=current_desktop, key=str(view["view_key"]): d.load_view(key),
+                executor=executor,
+                app=app,
+            )
+            _, hot_ms = hot_result
             samples["hot_view_ms"].append(hot_ms)
 
             sort_key = str(view["sort_key"])
@@ -1541,8 +1619,6 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 full_job_types=full_types,
             )
             samples["unrelated_edit_pending_ms"].append(unrelated_result["pending_ms"])
-            samples["cell_confirm_ms"].append(unrelated_result["confirm_ms"])
-            samples["current_client_repaint_ms"].append(unrelated_result["repaint_ms"])
 
             normal_result = _run_profile_mutation(
                 profile="normal",
@@ -1556,7 +1632,16 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 app=app,
                 run_id=f"{run_id}-normal-{sample_index}",
                 timeout_seconds=args.timeout_seconds,
+                allowed_job_types=incremental_types,
+                full_job_types=full_types,
+                expected_project_id=str(view["scope_key"]),
+                repaint=lambda d=current_desktop, key=str(view["view_key"]): (
+                    d.repaint_authoritative(key)
+                ),
             )
+            samples["cell_pending_ms"].append(normal_result["pending_ms"])
+            samples["cell_confirm_ms"].append(normal_result["confirm_ms"])
+            samples["current_client_repaint_ms"].append(normal_result["repaint_ms"])
             samples["second_client_sse_normal_ms"].append(normal_result["propagation_ms"])
             samples["incremental_projection_ms"].append(normal_result["incremental_projection_ms"])
 
@@ -1589,6 +1674,9 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 app=app,
                 run_id=f"{run_id}-weak-{sample_index}",
                 timeout_seconds=args.timeout_seconds,
+                allowed_job_types=incremental_types,
+                full_job_types=full_types,
+                expected_project_id=str(view["scope_key"]),
             )
             samples["second_client_sse_weak_ms"].append(weak_result["propagation_ms"])
 

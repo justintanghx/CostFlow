@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .flow_leaf_projection import rebuild_flow_leaf_projection
+from .flow_leaf_projection import rebuild_flow_leaf_projection, source_record_scope
 from .job_control import checkpoint_job
 from .models import ComputeJobRunItem, ComputeJobRunResponse
 
@@ -65,6 +65,7 @@ async def claim_flow_job(
 async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjectionResult:
     """Persist recognized flow detail and project rollups in one transaction."""
     source_key = str(job.get("source_key") or "").strip()
+    source_records = source_record_scope(job)
     await checkpoint_job(job, stage="flow_projection_prepare", current=0, total=3)
     await cur.execute(
         """insert into business_projection_revisions(projection_key,revision,updated_at)
@@ -76,15 +77,56 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     )
     current = await cur.fetchone()
     output_revision = int((current or {}).get("revision") or 0) + 1
-    scope_params = (source_key, source_key)
-    await cur.execute(
-        """delete from business_flow_projection_rows
-        where (%s='' or source_key=%s)""",
-        scope_params,
-    )
-    await cur.execute(
-        """
-        with project_tokens as not materialized (
+    source_keys: list[str] = []
+    record_keys: list[str] = []
+    if source_records is not None:
+        source_keys = [item[0] for item in source_records]
+        record_keys = [item[1] for item in source_records]
+        if source_records:
+            await cur.execute(
+                """with scoped(source_key,record_key) as (
+                  select * from unnest(%s::text[], %s::text[])
+                )
+                delete from business_flow_projection_rows target
+                using scoped
+                where target.source_key=scoped.source_key
+                  and target.record_key=scoped.record_key""",
+                (source_keys, record_keys),
+            )
+    else:
+        await cur.execute(
+            """delete from business_flow_projection_rows
+            where (%s='' or source_key=%s)""",
+            (source_key, source_key),
+        )
+    if source_records is None or source_records:
+        record_scope_cte = (
+            """scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            ),"""
+            if source_records is not None
+            else ""
+        )
+        source_join = (
+            """join scoped on scoped.source_key=source.source_key
+             and scoped.record_key=source.record_key"""
+            if source_records is not None
+            else ""
+        )
+        source_predicate = (
+            "coalesce(source.is_deleted,0)=0"
+            if source_records is not None
+            else "coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)"
+        )
+        insert_params: tuple[Any, ...] = (
+            (source_keys, record_keys, output_revision)
+            if source_records is not None
+            else (output_revision, source_key, source_key)
+        )
+        await cur.execute(
+            f"""
+        with {record_scope_cte}
+        project_tokens as not materialized (
             select token, min(project_id) as project_id
             from (
                 select lower(trim(project_name)) as token, project_id
@@ -123,19 +165,40 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             ),
             now(), now()
         from source_transactions source
+        {source_join}
         left join project_tokens project
           on project.token=lower(trim(source.desc_project))
-        where coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)
+        where {source_predicate}
         """,
-        (output_revision, source_key, source_key),
-    )
-    await cur.execute(
-        """delete from business_flow_projection_rollups
-        where (%s='' or source_key=%s)""",
-        scope_params,
-    )
-    await cur.execute(
-        """
+            insert_params,
+        )
+    rollup_source_keys = sorted(set(source_keys))
+    if source_records is not None:
+        if rollup_source_keys:
+            await cur.execute(
+                """delete from business_flow_projection_rollups
+                where source_key=any(%s::text[])""",
+                (rollup_source_keys,),
+            )
+    else:
+        await cur.execute(
+            """delete from business_flow_projection_rollups
+            where (%s='' or source_key=%s)""",
+            (source_key, source_key),
+        )
+    if source_records is None or rollup_source_keys:
+        rollup_predicate = (
+            "source_key=any(%s::text[])"
+            if source_records is not None
+            else "(%s='' or source_key=%s)"
+        )
+        rollup_params: tuple[Any, ...] = (
+            (output_revision, rollup_source_keys)
+            if source_records is not None
+            else (output_revision, source_key, source_key)
+        )
+        await cur.execute(
+            f"""
         insert into business_flow_projection_rollups(
             org_id, source_key, recognized_project_id, split_amount,
             row_count, output_revision, created_at, updated_at
@@ -143,11 +206,11 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         select org_id, source_key, recognized_project_id, sum(split_amount),
                count(*), %s, now(), now()
         from business_flow_projection_rows
-        where output_revision=%s and (%s='' or source_key=%s)
+        where {rollup_predicate}
         group by org_id, source_key, recognized_project_id
         """,
-        (output_revision, output_revision, source_key, source_key),
-    )
+            rollup_params,
+        )
     leaf_rows = await rebuild_flow_leaf_projection(
         cur,
         source_key=source_key,

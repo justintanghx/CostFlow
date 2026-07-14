@@ -119,6 +119,7 @@ class QueuedJob(BaseModel):
     project_ids: list[str] = Field(default_factory=list)
     source_key: str = ""
     source_batch_id: str = ""
+    request_scope: dict[str, Any] = Field(default_factory=dict)
 
 
 class MutationCommitResponse(BaseModel):

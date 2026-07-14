@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from business_api import postgres_repository
 from business_api.models import ImpactRule, MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import MUTATION_HANDLERS, apply_typed_mutation
 from business_api.postgres_repository import PostgresBusinessRepository
@@ -55,6 +56,96 @@ def test_postgres_registry_closes_every_desktop_emitted_mutation_gap() -> None:
         ("hard_delete", "project_budget_version"),
         ("rename", "project_budget_version"),
     } <= set(MUTATION_HANDLERS)
+
+
+def test_project_mapping_job_scope_uses_authoritative_records_and_old_project_ids() -> None:
+    cursor = _Cursor(
+        fetchalls=[
+            [
+                {"source_key": "speed_lark", "record_key": "speed:1", "project_id": "old"},
+                {"source_key": "ramp", "record_key": "ramp:2", "project_id": ""},
+            ]
+        ]
+    )
+    body = _body(
+        "bind",
+        "project_mapping",
+        "Legacy Alpha",
+        {"project_id": "new"},
+    )
+    authoritative = {
+        "mapping": {"source_project_token": "Legacy Alpha", "project_id": "new"},
+        "affected_sources": [
+            {"source_key": "speed_lark", "record_key": "speed:1"},
+            {"source_key": "ramp", "record_key": "ramp:2"},
+        ],
+    }
+
+    project_ids, request_scope = asyncio.run(
+        postgres_repository._derive_mutation_job_scope(
+            cursor,
+            body=body,
+            authoritative=authoritative,
+        )
+    )
+
+    assert project_ids == ["new", "old"]
+    assert request_scope == {
+        "source_records": [
+            {"source_key": "ramp", "record_key": "ramp:2"},
+            {"source_key": "speed_lark", "record_key": "speed:1"},
+        ]
+    }
+    sql, params = cursor.calls[-1]
+    assert "business_flow_projection_leaf_rows" in sql
+    assert "unnest(%s::text[], %s::text[])" in sql
+    assert params[-2:] == (["ramp", "speed_lark"], ["ramp:2", "speed:1"])
+
+
+def test_project_master_job_scope_unions_existing_rows_and_current_tokens() -> None:
+    cursor = _Cursor(
+        fetchalls=[
+            [{"source_key": "speed_lark", "record_key": "speed:old"}],
+            [{"source_key": "ramp", "record_key": "ramp:new"}],
+            [
+                {
+                    "source_key": "speed_lark",
+                    "record_key": "speed:old",
+                    "project_id": "project-1",
+                },
+                {
+                    "source_key": "ramp",
+                    "record_key": "ramp:new",
+                    "project_id": "project-2",
+                },
+            ],
+        ]
+    )
+    body = _body("upsert", "project_master", "project-1", {"field_key": "project_name"})
+    authoritative = {
+        "project_id": "project-1",
+        "project_number": "P-001",
+        "project_name": "Alpha Project",
+    }
+
+    project_ids, request_scope = asyncio.run(
+        postgres_repository._derive_mutation_job_scope(
+            cursor,
+            body=body,
+            authoritative=authoritative,
+        )
+    )
+
+    assert project_ids == ["project-1", "project-2"]
+    assert request_scope == {
+        "source_records": [
+            {"source_key": "ramp", "record_key": "ramp:new"},
+            {"source_key": "speed_lark", "record_key": "speed:old"},
+        ]
+    }
+    calls = [sql.lower() for sql, _params in cursor.calls]
+    assert "recognized_project_id=%s" in calls[0]
+    assert "regexp_split_to_table" in calls[1]
 
 
 @pytest.mark.parametrize(

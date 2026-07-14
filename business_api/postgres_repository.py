@@ -209,6 +209,114 @@ async def _event_sequence_for_audit(cur, audit_id: str) -> int:
     return int(row["event_sequence"] if row else 0)
 
 
+async def _derive_mutation_job_scope(
+    cur,
+    *,
+    body: MutationDryRunRequest,
+    authoritative: dict[str, object],
+) -> tuple[list[str], dict[str, object]]:
+    """Freeze the exact source records affected by project authority mutations."""
+    project_ids = list(_job_project_ids(body))
+    entity_type = str(body.entity_type or "").strip()
+    if entity_type not in {"project_mapping", "project_master"}:
+        return project_ids, {}
+
+    records: set[tuple[str, str]] = set()
+    if entity_type == "project_mapping":
+        raw_records = authoritative.get("affected_sources")
+        if isinstance(raw_records, list):
+            records.update(_source_record_pairs(raw_records))
+    else:
+        project_id = str(body.entity_id or "").strip()
+        await cur.execute(
+            """select distinct source_key,record_key
+            from business_flow_projection_leaf_rows
+            where org_id='local' and recognized_project_id=%s
+            order by source_key,record_key""",
+            (project_id,),
+        )
+        records.update(_source_record_pairs(await cur.fetchall()))
+        tokens = sorted(
+            {
+                str(authoritative.get(key) or "").strip().casefold()
+                for key in ("project_number", "project_name")
+                if str(authoritative.get(key) or "").strip()
+            }
+        )
+        if tokens:
+            await cur.execute(
+                """select distinct source.source_key,source.record_key
+                from source_transactions source
+                cross join lateral unnest(array[
+                  coalesce(source.desc_project,''),
+                  coalesce(source.desc_project_addr,''),
+                  coalesce(source.sw_project_addr,''),
+                  coalesce(source.raw_json->>'source_project_token',''),
+                  coalesce(source.raw_json->>'source_project_text','')
+                ]) candidate(value)
+                cross join lateral regexp_split_to_table(candidate.value, '\\|') token(value)
+                where source.org_id='local' and coalesce(source.is_deleted,0)=0
+                  and lower(trim(token.value))=any(%s::text[])
+                order by source.source_key,source.record_key""",
+                (tokens,),
+            )
+            records.update(_source_record_pairs(await cur.fetchall()))
+
+    ordered_records = sorted(records)
+    if ordered_records:
+        source_keys = [item[0] for item in ordered_records]
+        record_keys = [item[1] for item in ordered_records]
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            )
+            select distinct leaf.source_key,leaf.record_key,
+              leaf.recognized_project_id as project_id
+            from business_flow_projection_leaf_rows leaf
+            join scoped on scoped.source_key=leaf.source_key
+             and scoped.record_key=leaf.record_key
+            where leaf.org_id='local'
+            order by leaf.source_key,leaf.record_key,leaf.recognized_project_id""",
+            (source_keys, record_keys),
+        )
+        project_ids.extend(
+            str(row.get("project_id") or "").strip()
+            for row in await cur.fetchall()
+            if str(row.get("project_id") or "").strip()
+        )
+    return _ordered_unique(project_ids), {
+        "source_records": [
+            {"source_key": source_key, "record_key": record_key}
+            for source_key, record_key in ordered_records
+        ]
+    }
+
+
+def _source_record_pairs(rows) -> set[tuple[str, str]]:
+    pairs: set[tuple[str, str]] = set()
+    for raw in rows:
+        row = dict(raw)
+        pair = (
+            str(row.get("source_key") or "").strip(),
+            str(row.get("record_key") or "").strip(),
+        )
+        if all(pair):
+            pairs.add(pair)
+    return pairs
+
+
+def _ordered_unique(values) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in values:
+        value = str(raw or "").strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ordered.append(value)
+    return ordered
+
+
 class PostgresBusinessRepository:
     def __init__(self, dsn: str, *, connection_pool: AsyncPostgresPool | None = None) -> None:
         self._dsn = dsn
@@ -384,7 +492,11 @@ class PostgresBusinessRepository:
                     content_hash=content_hash,
                 )
                 queued_jobs: list[QueuedJob] = []
-                project_ids = list(_job_project_ids(body))
+                project_ids, request_scope = await _derive_mutation_job_scope(
+                    cur,
+                    body=body,
+                    authoritative=authoritative,
+                )
                 source_key, source_batch_id = _job_source_scope(body)
                 for job_type in impact.compute_jobs:
                     job = QueuedJob(
@@ -394,6 +506,7 @@ class PostgresBusinessRepository:
                         project_ids=project_ids,
                         source_key=source_key,
                         source_batch_id=source_batch_id,
+                        request_scope=request_scope,
                     )
                     queued_jobs.append(job)
                     await cur.execute(
@@ -408,12 +521,13 @@ class PostgresBusinessRepository:
                             project_ids,
                             source_key,
                             source_batch_id,
+                            request_scope,
                             source_detail,
                             rows_imported,
                             rows_skipped,
                             status
                         )
-                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             job.job_id,
@@ -425,6 +539,7 @@ class PostgresBusinessRepository:
                             Jsonb(job.project_ids),
                             job.source_key,
                             job.source_batch_id,
+                            Jsonb(job.request_scope),
                             "",
                             0,
                             0,
@@ -474,6 +589,7 @@ class PostgresBusinessRepository:
                 project_ids,
                 source_key,
                 source_batch_id,
+                request_scope,
                 source_detail,
                 rows_imported,
                 rows_skipped,
@@ -505,6 +621,7 @@ class PostgresBusinessRepository:
                     ],
                     source_key=str(job["source_key"] or ""),
                     source_batch_id=str(job["source_batch_id"] or ""),
+                    request_scope=dict(job.get("request_scope") or {}),
                 )
                 for job in job_rows
             ],

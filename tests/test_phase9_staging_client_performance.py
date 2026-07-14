@@ -440,6 +440,18 @@ def test_metric_budgets_fail_closed_on_server_confirmation_regression():
         mod._assert_metric_budgets(metrics)
 
 
+def test_metric_contract_requires_related_cell_pending_and_hot_view_no_recompute():
+    mod = _module()
+
+    assert "cell_pending_ms" in mod.REQUIRED_METRIC_NAMES
+    assert "hot_view" in mod.ZERO_RECOMPUTE_EVENTS
+
+    metrics = {name: mod._summarize([1.0]) for name in mod.REQUIRED_METRIC_NAMES}
+    metrics["cell_pending_ms"] = mod._summarize([51.0])
+    with pytest.raises(mod.SamplingError, match="cell_pending_ms"):
+        mod._assert_metric_budgets(metrics)
+
+
 def test_binding_verifies_git_identity_and_source_archive(tmp_path, monkeypatch):
     mod = _module()
     archive = tmp_path / "source.tar"
@@ -478,6 +490,71 @@ def test_zero_recompute_observation_fails_when_full_job_is_created():
         )
 
 
+def test_zero_recompute_observation_fails_when_existing_full_job_transitions():
+    mod = _module()
+    before = [
+        {
+            "job_id": "existing-full",
+            "job_type": "rebuild_all",
+            "status": "queued",
+            "output_revision": None,
+        }
+    ]
+    after = [
+        {
+            "job_id": "existing-full",
+            "job_type": "rebuild_all",
+            "status": "running",
+            "output_revision": None,
+        }
+    ]
+
+    with pytest.raises(mod.SamplingError, match="transitioned"):
+        mod._assert_no_full_recompute(
+            event_name="hot_view",
+            before=before,
+            after=after,
+            full_job_types={"rebuild_all"},
+        )
+
+
+def test_incremental_job_contract_requires_allowed_type_and_expected_project_scope():
+    mod = _module()
+    allowed = {"recalculate_project_rollups"}
+    full = {"rebuild_split_rows"}
+    valid = [
+        {
+            "job_id": "incremental-1",
+            "job_type": "recalculate_project_rollups",
+            "project_ids": ["S0014"],
+        }
+    ]
+
+    assert (
+        mod._validate_incremental_jobs(
+            valid,
+            allowed_job_types=allowed,
+            full_job_types=full,
+            expected_project_id="S0014",
+        )
+        == valid
+    )
+
+    for invalid in (
+        [{**valid[0], "job_type": "rebuild_split_rows"}],
+        [{**valid[0], "job_type": "unexpected_incremental"}],
+        [{**valid[0], "project_ids": []}],
+        [{**valid[0], "project_ids": ["OTHER"]}],
+    ):
+        with pytest.raises(mod.SamplingError, match="incremental mutation"):
+            mod._validate_incremental_jobs(
+                invalid,
+                allowed_job_types=allowed,
+                full_job_types=full,
+                expected_project_id="S0014",
+            )
+
+
 def test_machine_payload_binds_external_identity_and_contains_required_event_metrics():
     mod = _module()
     metrics = {name: mod._summarize([1.0, 2.0, 3.0]) for name in mod.REQUIRED_METRIC_NAMES}
@@ -494,7 +571,11 @@ def test_machine_payload_binds_external_identity_and_contains_required_event_met
         networks={"normal": {}, "weak": {}},
         scenario_sha256="6" * 64,
         observations={
-            name: {"full_recompute_jobs_created": 0} for name in mod.ZERO_RECOMPUTE_EVENTS
+            name: {
+                "full_recompute_jobs_created": 0,
+                "full_recompute_jobs_transitioned": 0,
+            }
+            for name in mod.ZERO_RECOMPUTE_EVENTS
         },
         metrics=metrics,
         ui_gap={"samples_ms": [1.0], "p95_ms": 1.0, "max_ms": 1.0},

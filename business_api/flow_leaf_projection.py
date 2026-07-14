@@ -78,12 +78,32 @@ async def rebuild_flow_leaf_projection(
     job: dict[str, Any] | None = None,
 ) -> int:
     """Replace the scoped automatic SplitEngine tree in the caller's transaction."""
-    sources = await _source_rows(cur, source_key=source_key)
-    await cur.execute(
-        """delete from business_flow_projection_leaf_rows
-        where (%s='' or source_key=%s)""",
-        (source_key, source_key),
+    source_records = source_record_scope(job or {})
+    sources = await _source_rows(
+        cur,
+        source_key=source_key,
+        source_records=source_records,
     )
+    if source_records is not None:
+        if not source_records:
+            return 0
+        source_keys, record_keys = zip(*source_records, strict=True)
+        await cur.execute(
+            """with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            )
+            delete from business_flow_projection_leaf_rows target
+            using scoped
+            where target.source_key=scoped.source_key
+              and target.record_key=scoped.record_key""",
+            (list(source_keys), list(record_keys)),
+        )
+    else:
+        await cur.execute(
+            """delete from business_flow_projection_leaf_rows
+            where (%s='' or source_key=%s)""",
+            (source_key, source_key),
+        )
     if not sources:
         return 0
     manual_by_key, manual_by_record_id = await _manual_rows(cur, sources=sources)
@@ -409,20 +429,63 @@ async def _persist_leaf_rows(
     return persisted
 
 
-async def _source_rows(cur: Any, *, source_key: str) -> list[dict[str, Any]]:
-    await cur.execute(
-        """select source_key,record_key,source_batch_id,source_row,
+def source_record_scope(job: dict[str, Any]) -> tuple[tuple[str, str], ...] | None:
+    """Return an exact persisted record scope, or ``None`` for legacy source scope."""
+    request_scope = job.get("request_scope")
+    if not isinstance(request_scope, dict) or "source_records" not in request_scope:
+        return None
+    raw_records = request_scope.get("source_records")
+    if not isinstance(raw_records, list):
+        raise RuntimeError("projection request_scope source_records must be a list")
+    records: set[tuple[str, str]] = set()
+    for raw in raw_records:
+        if not isinstance(raw, dict):
+            raise RuntimeError("projection request_scope source record must be an object")
+        pair = (_text(raw.get("source_key")), _text(raw.get("record_key")))
+        if not all(pair):
+            raise RuntimeError("projection request_scope source record identity is incomplete")
+        records.add(pair)
+    return tuple(sorted(records))
+
+
+async def _source_rows(
+    cur: Any,
+    *,
+    source_key: str,
+    source_records: tuple[tuple[str, str], ...] | None = None,
+) -> list[dict[str, Any]]:
+    select_sql = """select source.source_key,source.record_key,source.source_batch_id,
+          source.source_row,
           desc_project,desc_project_addr,sw_project_addr,desc_details,desc_reason,
           desc_cost_code,sw_cost_code,payee,amount,flow_split_amount,sw_split_amount,
           jsonb_strip_nulls(jsonb_build_object(
             'source_project_token',raw_json->'source_project_token',
             'source_project_text',raw_json->'source_project_text'
           )) as raw_json
-        from source_transactions
-        where coalesce(is_deleted,0)=0 and (%s='' or source_key=%s)
-        order by source_key,record_key""",
-        (source_key, source_key),
-    )
+        from source_transactions source"""
+    if source_records is not None:
+        if not source_records:
+            return []
+        source_keys, record_keys = zip(*source_records, strict=True)
+        await cur.execute(
+            f"""with scoped(source_key,record_key) as (
+              select * from unnest(%s::text[], %s::text[])
+            )
+            {select_sql}
+            join scoped on scoped.source_key=source.source_key
+             and scoped.record_key=source.record_key
+            where coalesce(source.is_deleted,0)=0
+            order by source.source_key,source.record_key""",
+            (list(source_keys), list(record_keys)),
+        )
+    else:
+        await cur.execute(
+            f"""{select_sql}
+            where coalesce(source.is_deleted,0)=0
+              and (%s='' or source.source_key=%s)
+            order by source.source_key,source.record_key""",
+            (source_key, source_key),
+        )
     return [dict(row) for row in await cur.fetchall()]
 
 

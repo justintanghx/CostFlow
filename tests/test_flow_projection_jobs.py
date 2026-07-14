@@ -93,6 +93,63 @@ def test_real_projection_persists_detail_rollup_and_output_revision() -> None:
     assert "business_projection_revisions" in sql
 
 
+def test_record_scoped_projection_never_treats_empty_source_key_as_full_rebuild() -> None:
+    cursor = _Cursor(
+        [
+            {"revision": 4},
+            {"detail_rows": 2, "rollup_rows": 2},
+        ]
+    )
+    job = _job(
+        source_key="",
+        request_scope={
+            "source_records": [
+                {"source_key": "speed_lark", "record_key": "speed:1"},
+                {"source_key": "ramp", "record_key": "ramp:2"},
+            ]
+        },
+    )
+
+    result = asyncio.run(rebuild_flow_projection(cursor, job))
+
+    assert result.output_revision == 5
+    scoped_calls = [
+        (sql.lower(), params)
+        for sql, params in cursor.calls
+        if "delete from business_flow_projection_rows" in sql.lower()
+        or "insert into business_flow_projection_rows" in sql.lower()
+        or "from source_transactions source" in sql.lower()
+        or "delete from business_flow_projection_leaf_rows" in sql.lower()
+    ]
+    assert scoped_calls
+    assert all("unnest(%s::text[], %s::text[])" in sql for sql, _params in scoped_calls)
+    assert all(
+        params[:2] == (["ramp", "speed_lark"], ["ramp:2", "speed:1"])
+        for _sql, params in scoped_calls
+    )
+
+
+def test_explicit_empty_record_scope_is_a_noop_not_a_full_rebuild() -> None:
+    cursor = _Cursor([{"revision": 4}])
+
+    result = asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            _job(source_key="", request_scope={"source_records": []}),
+        )
+    )
+
+    assert result == FlowProjectionResult(
+        output_revision=5,
+        detail_rows=0,
+        rollup_rows=0,
+        leaf_rows=0,
+    )
+    sql = "\n".join(call[0].lower() for call in cursor.calls)
+    assert "delete from business_flow_projection_rows" not in sql
+    assert "from source_transactions source" not in sql
+
+
 def test_success_requires_persisted_output_revision() -> None:
     cursor = _Cursor([None])
 
