@@ -25,6 +25,7 @@ from business_api.postgres_repository import (
 )
 from business_api.repository import MutationRejected, RevisionConflict
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
+from scripts.phase9_shadow_gate import discover_migrations
 
 _SHADOW_SCHEMA_RE = re.compile(r"^costflow_lane_a_[0-9a-f]+$")
 _RUNTIME_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
@@ -159,6 +160,8 @@ def postgres_dsn():
             conn.execute("set statement_timeout = '15s'")
             conn.execute("set application_name = 'costflow-lane-a-tests'")
             conn.execute(Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
+            conn.execute(Path("business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8"))
+            conn.execute(Path("business_api/sql/007_source_row_imports.sql").read_text(encoding="utf-8"))
             conn.execute(
                 Path("business_api/sql/010_business_mutation_write_contract.sql").read_text(
                     encoding="utf-8"
@@ -212,6 +215,16 @@ def postgres_dsn():
                     deleted_at text, created_at text, updated_at text,
                     revision integer not null default 1, primary key(org_id,project_id)
                 );
+                create table cloud_cost_code_dict(
+                    cost_code text primary key, description text not null default ''
+                );
+                create table cloud_off_process_cost(
+                    id text primary key, org_id text, project_name text, cost_code text,
+                    amount text, cost_item text, cost_desc text, vendor_id text, payee text,
+                    pay_date text, include_in_dynamic text, project_id text, created_at text,
+                    updated_at text, revision integer not null default 1,
+                    is_deleted integer not null default 0, deleted_at text, raw_json text
+                );
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
                 insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
                 insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
@@ -233,6 +246,9 @@ def postgres_dsn():
                     encoding="utf-8"
                 )
             )
+            for migration in discover_migrations():
+                if migration.version >= "031":
+                    conn.execute(migration.sql.replace("public.", f'"{schema}".'))
         admin.execute(f'grant usage on schema "{schema}" to costflow_business')
         admin.execute(
             f'grant select, insert, update on all tables in schema "{schema}" to costflow_business'
@@ -657,18 +673,60 @@ async def _assert_postgres_master_mutations(postgres_dsn: str) -> None:
             operation_id="op-stale",
             diagnostics_id="diag-stale",
         )
-    unsupported = vendor.model_copy(
+    off_process = vendor.model_copy(
         update={
             "entity_type": "off_process_cost",
-            "idempotency_key": "unsupported",
-            "client_mutation_id": "unsupported",
+            "entity_id": "off-process-1",
+            "base_revision": 0,
+            "payload": {
+                "row_id": "off-process-1",
+                "project_id": "project-1",
+                "project_name": "Alpha",
+                "cost_code": "01",
+                "amount": "125.50",
+                "cost_item": "Permit",
+                "include_in_dynamic": "Yes",
+            },
+            "idempotency_key": "off-process-1",
+            "client_mutation_id": "off-process-1",
         }
     )
-    with pytest.raises(MutationRejected, match="not implemented"):
+    off_process_response = await repository.commit_mutation(
+        off_process,
+        user=admin,
+        impact=ImpactGraph().resolve("upsert", "off_process_cost"),
+        operation_id="op-off-process",
+        diagnostics_id="diag-off-process",
+    )
+    assert off_process_response.revision == 1
+    assert off_process_response.authoritative["id"] == "off-process-1"
+    assert off_process_response.authoritative["amount"] == "125.50"
+    assert off_process_response.event_sequence is not None
+    assert off_process_response.content_hash
+    assert (
         await repository.commit_mutation(
-            unsupported,
+            off_process,
             user=admin,
             impact=ImpactGraph().resolve("upsert", "off_process_cost"),
-            operation_id="op-u",
-            diagnostics_id="diag-u",
+            operation_id="op-off-process-replay",
+            diagnostics_id="diag-off-process-replay",
         )
+        == off_process_response
+    )
+
+    from psycopg import AsyncConnection
+    from psycopg.rows import dict_row
+
+    async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                """select entity_type,revision,authoritative_result
+                from business_mutations where audit_id=%s""",
+                (off_process_response.audit_id,),
+            )
+            audit = await cur.fetchone()
+    assert audit == {
+        "entity_type": "off_process_cost",
+        "revision": 1,
+        "authoritative_result": off_process_response.authoritative,
+    }
