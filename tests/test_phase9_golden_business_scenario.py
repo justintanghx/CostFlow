@@ -20,6 +20,7 @@ from scripts.phase9_golden_business_scenario import (
     GoldenScenarioError,
     ScenarioContext,
     _job_status_from_http_payload,
+    _wait_for_job,
     run_golden_scenario,
 )
 
@@ -278,6 +279,62 @@ def test_http_job_payload_normalizes_the_real_integer_revision_contract():
     assert queued.output_revision == ""
     assert succeeded.progress == 1.0
     assert succeeded.output_revision == "19"
+
+
+def test_job_wait_observes_authority_once_at_the_exact_timeout_boundary(monkeypatch):
+    config = GoldenScenarioConfig()
+    adapter = FakeAdapter(config)
+    observed: list[str] = []
+
+    def observe_job(context, job_id):
+        observed.append(job_id)
+        return JobStatus(job_id, "succeeded", 1.0, "revision-at-boundary")
+
+    adapter.observe_job = observe_job
+    clock = iter((10.0, 11.0))
+    monkeypatch.setattr(
+        "scripts.phase9_golden_business_scenario.time.monotonic",
+        lambda: next(clock),
+    )
+
+    status = _wait_for_job(
+        adapter,
+        _contexts()[0],
+        JobStatus("job-at-boundary", "running"),
+        timeout_seconds=1.0,
+        poll_seconds=0.0,
+    )
+
+    assert status.status == "succeeded"
+    assert observed == ["job-at-boundary"]
+
+
+def test_job_wait_still_fails_when_boundary_observation_is_not_terminal(monkeypatch):
+    config = GoldenScenarioConfig()
+    adapter = FakeAdapter(config)
+    observed: list[str] = []
+
+    def observe_job(context, job_id):
+        observed.append(job_id)
+        return JobStatus(job_id, "running")
+
+    adapter.observe_job = observe_job
+    clock = iter((10.0, 11.0))
+    monkeypatch.setattr(
+        "scripts.phase9_golden_business_scenario.time.monotonic",
+        lambda: next(clock),
+    )
+
+    with pytest.raises(GoldenScenarioError, match="did not reach a terminal state"):
+        _wait_for_job(
+            adapter,
+            _contexts()[0],
+            JobStatus("job-still-running", "running"),
+            timeout_seconds=1.0,
+            poll_seconds=0.0,
+        )
+
+    assert observed == ["job-still-running"]
 
 
 def test_golden_scenario_rejects_real_sqlite_fallback_despite_valid_cloud_payloads():

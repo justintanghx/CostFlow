@@ -452,10 +452,16 @@ def _wait_for_job(
     deadline = time.monotonic() + max(0.0, timeout_seconds)
     status = started
     while status.status not in {"succeeded", *TERMINAL_JOB_FAILURES}:
-        if time.monotonic() >= deadline:
-            raise GoldenScenarioError(f"job {status.job_id} did not reach a terminal state")
+        remaining_seconds = deadline - time.monotonic()
+        if remaining_seconds <= 0:
+            status = adapter.observe_job(context, status.job_id)
+            if status.status not in {"succeeded", *TERMINAL_JOB_FAILURES}:
+                raise GoldenScenarioError(
+                    f"job {status.job_id} did not reach a terminal state"
+                )
+            break
         if poll_seconds:
-            time.sleep(poll_seconds)
+            time.sleep(min(poll_seconds, remaining_seconds))
         status = adapter.observe_job(context, status.job_id)
     if status.status != "succeeded" or not status.output_revision:
         raise GoldenScenarioError(f"job {status.job_id} ended as {status.status}")
