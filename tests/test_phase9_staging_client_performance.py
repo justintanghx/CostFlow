@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import threading
 from argparse import Namespace
 from pathlib import Path
 
@@ -136,6 +137,10 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
             calls.append((url, dict(json), dict(headers)))
             return Response()
 
+        @staticmethod
+        def close():
+            return None
+
     session = mod._Session(
         label="A",
         token="old-token",
@@ -148,6 +153,8 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
     live.business_url = "https://example.test/business-api"
     live.client = Client()
     live.session = session
+    live.timeout_seconds = 1.0
+    live._deadline_expired = threading.Event()
     live.heartbeat = lambda: ({"active": True}, 5.0)
 
     heartbeat, elapsed = live.authenticate_and_register(

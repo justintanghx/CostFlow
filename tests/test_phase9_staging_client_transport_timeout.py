@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import select
 import socket
 import socketserver
@@ -9,6 +10,7 @@ import ssl
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -140,6 +142,20 @@ def _module():
     return module
 
 
+def test_stage_evidence_is_immediately_persisted_and_secret_free(tmp_path):
+    mod = _module()
+    path = tmp_path / "sampler.stages.jsonl"
+    stages = mod._StageEvidence(path)
+
+    stages.mark("client_constructed")
+    stages.mark("jobs_start")
+
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [row["stage"] for row in rows] == ["client_constructed", "jobs_start"]
+    assert all(set(row) == {"stage", "monotonic_ms"} for row in rows)
+    assert rows[0]["monotonic_ms"] <= rows[1]["monotonic_ms"]
+
+
 class _ThreadingServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -158,7 +174,7 @@ class _DripResponse(socketserver.BaseRequestHandler):
         request = b""
         while b"\r\n\r\n" not in request:
             request += self.request.recv(4096)
-        body = b'{"items":[]}'
+        body = getattr(self.server, "response_body", b'{"items":[]}')
         self.request.sendall(
             b"HTTP/1.1 200 OK\r\n"
             + f"Content-Length: {len(body)}\r\n".encode()
@@ -220,7 +236,12 @@ class _SilentTlsTunnel(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def _connect_tls_drip_server(tmp_path: Path, *, delay_seconds: float = 0.08):
+def _connect_tls_drip_server(
+    tmp_path: Path,
+    *,
+    delay_seconds: float = 0.08,
+    response_body: bytes = b'{"items":[]}',
+):
     cert_path = tmp_path / "localhost-cert.pem"
     key_path = tmp_path / "localhost-key.pem"
     cert_path.write_text(_CERTIFICATE, encoding="ascii")
@@ -231,6 +252,7 @@ def _connect_tls_drip_server(tmp_path: Path, *, delay_seconds: float = 0.08):
     origin = _TlsServer(("127.0.0.1", 0), _DripResponse)
     origin.ssl_context = context
     origin.delay_seconds = delay_seconds
+    origin.response_body = response_body
     proxy = _ThreadingServer(("127.0.0.1", 0), _ConnectProxy)
     proxy.origin_address = origin.server_address
     threads = [
@@ -351,6 +373,152 @@ def test_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(
             assert elapsed < 0.7
         finally:
             live.close()
+
+
+def test_authentication_has_total_deadline_across_connect_tls_and_drip_response(
+    tmp_path, monkeypatch
+):
+    mod = _module()
+    real_client = httpx.Client
+    login_body = json.dumps(
+        {
+            "access_token": "fresh-token",
+            "user_id": "account",
+            "org_id": "org",
+            "project_ids": ["project"],
+            "padding": "x" * 100,
+        }
+    ).encode("utf-8")
+
+    with _connect_tls_drip_server(
+        tmp_path,
+        delay_seconds=0.01,
+        response_body=login_body,
+    ) as (cert_path, origin_port, proxy_port):
+
+        def client_factory(**kwargs):
+            context = ssl.create_default_context(cafile=str(cert_path))
+            return real_client(**{**kwargs, "verify": context})
+
+        monkeypatch.setattr(httpx, "Client", client_factory)
+        live = mod._LiveHttp(
+            business_url=f"https://localhost:{origin_port}/business-api",
+            admin_url=f"https://localhost:{origin_port}/admin-api",
+            session=mod._Session(
+                label="A",
+                token="token",
+                session_id="session",
+                account_id="account",
+                org_id="org",
+                project_id="project",
+            ),
+            proxy=f"http://127.0.0.1:{proxy_port}",
+            timeout_seconds=0.05,
+        )
+        live.heartbeat = lambda: ({"active": True}, 0.0)
+        started = time.perf_counter()
+        try:
+            with pytest.raises(mod.SamplingError, match=r"timed out.*0\.05"):
+                live.authenticate_and_register(
+                    mod._LoginCredentials(username="user", password="password")
+                )
+            assert time.perf_counter() - started < 0.4
+        finally:
+            live.close()
+
+
+def test_sse_wait_and_blocking_cancel_have_a_total_deadline():
+    mod = _module()
+    release = threading.Event()
+
+    class Stream:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        @staticmethod
+        def iter_lines():
+            while True:
+                time.sleep(0.01)
+                yield ": keepalive"
+
+    class Client:
+        @staticmethod
+        def stream(*_args, **_kwargs):
+            return Stream()
+
+        @staticmethod
+        def close():
+            release.wait(5.0)
+
+    live = object.__new__(mod._LiveHttp)
+    live.business_url = "https://example.test/business-api"
+    live.client = Client()
+    live.session = mod._Session(
+        label="A",
+        token="token",
+        session_id="session",
+        account_id="account",
+        org_id="org",
+        project_id="project",
+    )
+    live.timeout_seconds = 0.05
+    live._deadline_expired = threading.Event()
+    started = time.perf_counter()
+    try:
+        with pytest.raises(mod.SamplingError, match=r"timed out.*0\.05"):
+            live.wait_for_event(
+                scope_key="org:project",
+                after_event_id=1,
+                ready=threading.Event(),
+                timeout_seconds=0.05,
+                expected={
+                    "operation": "update_field",
+                    "entity_type": "flow_transaction",
+                    "entity_id": "row-1",
+                    "client_mutation_id": "mutation-1",
+                },
+            )
+        assert time.perf_counter() - started < 0.3
+        assert live._deadline_expired.is_set()
+    finally:
+        release.set()
+
+
+def test_live_client_close_and_executor_shutdown_never_join_blocked_work():
+    mod = _module()
+    release = threading.Event()
+
+    class Client:
+        @staticmethod
+        def close():
+            release.wait(5.0)
+
+    live = object.__new__(mod._LiveHttp)
+    live.client = Client()
+    live.timeout_seconds = 0.05
+    live._deadline_expired = threading.Event()
+    started = time.perf_counter()
+    try:
+        live.close()
+        assert time.perf_counter() - started < 0.3
+        assert live._deadline_expired.is_set()
+    finally:
+        release.set()
+
+    executor_release = threading.Event()
+    executor = ThreadPoolExecutor(max_workers=1)
+    executor.submit(executor_release.wait)
+    started = time.perf_counter()
+    try:
+        mod._shutdown_executor(executor)
+        assert time.perf_counter() - started < 0.3
+    finally:
+        executor_release.set()
 
 
 def test_desktop_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(

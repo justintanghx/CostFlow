@@ -90,6 +90,27 @@ class SamplingError(RuntimeError):
     """A required live measurement or identity proof is missing."""
 
 
+class _StageEvidence:
+    """Persist secret-free sampler phase boundaries as they happen."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._started = time.perf_counter()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text("", encoding="utf-8")
+
+    def mark(self, stage: str) -> None:
+        payload = {
+            "stage": str(stage),
+            "monotonic_ms": round((time.perf_counter() - self._started) * 1_000.0, 3),
+        }
+        with self.path.open("a", encoding="utf-8", newline="\n") as stream:
+            json.dump(payload, stream, ensure_ascii=True, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+
 class _Session:
     def __init__(
         self,
@@ -525,7 +546,14 @@ class _LiveHttp:
     def close(self) -> None:
         if self._deadline_expired.is_set():
             return
-        self.client.close()
+        try:
+            run_with_deadline(
+                self.client.close,
+                timeout_seconds=min(1.0, self.timeout_seconds),
+                label="live client close",
+            )
+        except RequestDeadlineExceeded:
+            self._deadline_expired.set()
 
     def _headers(self) -> dict[str, str]:
         from costflow import __version__
@@ -544,14 +572,22 @@ class _LiveHttp:
     ) -> tuple[dict[str, Any], float]:
         started = time.perf_counter()
         try:
-            response = self.client.post(
-                self.business_url + "/auth/login",
-                json={
-                    "username": credentials.username,
-                    "password": credentials.password,
-                },
-                headers={"Accept": "application/json"},
+            response = run_with_deadline(
+                lambda: self.client.post(
+                    self.business_url + "/auth/login",
+                    json={
+                        "username": credentials.username,
+                        "password": credentials.password,
+                    },
+                    headers={"Accept": "application/json"},
+                ),
+                timeout_seconds=self.timeout_seconds,
+                label="live authentication request",
+                cancel=self.client.close,
             )
+        except RequestDeadlineExceeded as exc:
+            self._deadline_expired.set()
+            raise SamplingError(str(exc)) from exc
         except Exception as exc:
             raise SamplingError(f"live authentication endpoint unavailable: {exc}") from exc
         if response.status_code != 200:
@@ -702,8 +738,9 @@ class _LiveHttp:
                 "Last-Event-ID": str(after_event_id),
             }
         )
-        started = time.perf_counter()
-        try:
+
+        def read_event() -> tuple[dict[str, Any], float]:
+            started = time.perf_counter()
             with self.client.stream(
                 "GET",
                 self.business_url + "/events",
@@ -723,11 +760,22 @@ class _LiveHttp:
                         if isinstance(payload, dict) and _event_matches(payload, expected):
                             return payload, (time.perf_counter() - started) * 1000.0
                         data_lines.clear()
+            raise SamplingError("SSE stream ended before a change event was observed")
+
+        try:
+            return run_with_deadline(
+                read_event,
+                timeout_seconds=timeout_seconds,
+                label="live SSE event wait",
+                cancel=self.client.close,
+            )
+        except RequestDeadlineExceeded as exc:
+            self._deadline_expired.set()
+            raise SamplingError(str(exc)) from exc
         except SamplingError:
             raise
         except Exception as exc:
             raise SamplingError(f"SSE propagation was not observed: {exc}") from exc
-        raise SamplingError("SSE stream ended before a change event was observed")
 
 
 def _rows_from_payload(value: Any) -> list[dict[str, Any]]:
@@ -766,6 +814,12 @@ def _measure_nonblocking(
     app.processEvents()
     elapsed_ms = (time.perf_counter() - scheduled) * 1000.0
     return future.result(), pending_ms, elapsed_ms
+
+
+def _shutdown_executor(executor: ThreadPoolExecutor) -> None:
+    """Cancel queued work without joining a network task during cleanup."""
+
+    executor.shutdown(wait=False, cancel_futures=True)
 
 
 def _qt_context():
@@ -1193,6 +1247,10 @@ def _machine_payload(
 
 
 def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
+    stage_path = getattr(args, "stage_evidence", None)
+    if stage_path is None:
+        stage_path = args.output.with_name(f"{args.output.stem}.stages.jsonl")
+    stages = _StageEvidence(Path(stage_path))
     binding = _verify_binding(args)
     scenario = _load_scenario(args.scenario)
     session_a, session_b = _load_sessions()
@@ -1237,6 +1295,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
         for profile, urls in (("normal", normal_urls), ("weak", weak_urls))
         for session in (session_a, session_b)
     }
+    stages.mark("client_constructed")
     app = _qt_context()
     from PyQt6.QtCore import QTimer
 
@@ -1273,14 +1332,22 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
         weak_b = clients[("weak", "B")]
 
         for sample_index in range(args.samples):
-            before_startup, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
+            stages.mark("jobs_start")
+            try:
+                before_startup, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
+            except Exception:
+                stages.mark("jobs_error")
+                raise
+            stages.mark("jobs_end")
             if desktop is not None:
                 desktop.close()
+            stages.mark("desktop_construct_start")
             desktop = _DesktopHarness(
                 app=app,
                 client=normal_a,
                 timeout_seconds=args.timeout_seconds,
             )
+            stages.mark("desktop_construct_end")
             current_desktop = desktop
             samples["startup_ms"].append(desktop.startup_ms)
             observations["startup"] = _assert_no_full_recompute(
@@ -1291,11 +1358,15 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
             )
 
             login_jobs_before, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
-            (_, _login_pending_ms, login_ms) = _measure_nonblocking(
-                executor,
-                app,
-                lambda: normal_a.authenticate_and_register(login_a),
-            )
+            stages.mark("auth_start")
+            try:
+                (_, _login_pending_ms, login_ms) = _measure_nonblocking(
+                    executor,
+                    app,
+                    lambda: normal_a.authenticate_and_register(login_a),
+                )
+            finally:
+                stages.mark("auth_end")
             observations["login"] = _assert_no_full_recompute(
                 event_name="login",
                 before=login_jobs_before,
@@ -1493,15 +1564,17 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 if profile_name == "weak":
                     samples["large_gzip_transfer_ms"].append(transfer_ms)
     finally:
+        stages.mark("close_start")
         timer.stop()
         if desktop is not None:
             desktop.close()
         app.processEvents()
         app.closeAllWindows()
         app.quit()
-        executor.shutdown(wait=True, cancel_futures=True)
+        _shutdown_executor(executor)
         for client in clients.values():
             client.close()
+        stages.mark("close_end")
 
     stats = probe.snapshot()
     ui_gap = {
@@ -1543,6 +1616,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--normal-network-evidence", required=True, type=Path)
     parser.add_argument("--weak-network-evidence", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--stage-evidence", type=Path)
     parser.add_argument("--timeout-seconds", type=float, default=30.0)
     parser.add_argument("--samples", type=int, default=3, choices=range(1, 21))
     return parser
@@ -1550,6 +1624,9 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    stage_evidence = args.stage_evidence or args.output.with_name(
+        f"{args.output.stem}.stages.jsonl"
+    )
     try:
         payload = _live_measure(args)
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -1569,6 +1646,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {
                     "ready": True,
                     "output": str(args.output),
+                    "stage_evidence": str(stage_evidence),
                     "sha256": _sha256(args.output),
                 },
                 sort_keys=True,
@@ -1582,6 +1660,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "ready": False,
                     "error": str(exc),
                     "output": str(args.output),
+                    "stage_evidence": str(stage_evidence),
                 },
                 ensure_ascii=False,
                 sort_keys=True,
