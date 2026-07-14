@@ -35,7 +35,7 @@ def _business_payload(*, status: str = "passed") -> dict:
             "business_table_count": 43,
             "all_table_data_match": passed,
             "costflow_roles_verified": passed,
-            "costflow_business_nologin": passed,
+            "costflow_business_login_least_privilege": passed,
             "row_security_contract_verified": passed,
             "account_uuid_mfa_verified": passed,
             "permissions_verified": passed,

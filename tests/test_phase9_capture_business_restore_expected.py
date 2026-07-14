@@ -198,7 +198,12 @@ class _Connection:
         query_error: Exception | None = None,
         inventory_table_count: int | None = None,
         extra_public_tables: tuple[str, ...] = (),
-        role_can_login: bool = False,
+        role_can_login: bool = True,
+        role_is_superuser: bool = False,
+        role_can_create_role: bool = False,
+        role_can_create_database: bool = False,
+        role_can_replicate: bool = False,
+        role_bypasses_rls: bool = False,
     ) -> None:
         self.spec = spec
         actual_table_count = (
@@ -216,6 +221,11 @@ class _Connection:
         self.begin_error = begin_error
         self.query_error = query_error
         self.role_can_login = role_can_login
+        self.role_is_superuser = role_is_superuser
+        self.role_can_create_role = role_can_create_role
+        self.role_can_create_database = role_can_create_database
+        self.role_can_replicate = role_can_replicate
+        self.role_bypasses_rls = role_bypasses_rls
         self.calls: list[tuple[str, Any]] = []
         self.rollback_count = 0
         self.commit_count = 0
@@ -260,12 +270,12 @@ class _Connection:
                     (
                         "costflow_business",
                         self.role_can_login,
-                        False,
+                        self.role_is_superuser,
                         True,
-                        False,
-                        False,
-                        False,
-                        False,
+                        self.role_can_create_role,
+                        self.role_can_create_database,
+                        self.role_can_replicate,
+                        self.role_bypasses_rls,
                     )
                 ]
             )
@@ -379,7 +389,7 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
     assert manifest["roles"] == [
         {
             "name": "costflow_business",
-            "can_login": False,
+            "can_login": True,
             "is_superuser": False,
             "inherits": True,
             "can_create_role": False,
@@ -625,12 +635,12 @@ def test_capture_spec_rejects_any_change_to_frozen_d043_business_tables(
     assert json.loads(output.getvalue())["error_code"] == "capture_spec_invalid"
 
 
-def test_capture_refuses_login_capability_on_costflow_business_role(
+def test_capture_requires_login_capability_on_costflow_business_role(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
     spec = _capture_spec(dump_sha256)
-    connection = _Connection(spec=spec, role_can_login=True)
+    connection = _Connection(spec=spec, role_can_login=False)
     output = StringIO()
 
     result = mod.main(
@@ -642,8 +652,47 @@ def test_capture_refuses_login_capability_on_costflow_business_role(
 
     assert result == 5
     assert json.loads(output.getvalue())["error_code"] == (
-        "costflow_business_login_enabled"
+        "costflow_business_login_required"
     )
+    assert connection.rollback_count == 1
+    assert not (tmp_path / "expected.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("connection_kwargs", "error_code"),
+    (
+        ({"role_is_superuser": True}, "costflow_business_superuser_forbidden"),
+        (
+            {"role_can_create_role": True},
+            "costflow_business_createrole_forbidden",
+        ),
+        (
+            {"role_can_create_database": True},
+            "costflow_business_createdb_forbidden",
+        ),
+        ({"role_can_replicate": True}, "costflow_business_replication_forbidden"),
+        ({"role_bypasses_rls": True}, "costflow_business_bypassrls_forbidden"),
+    ),
+)
+def test_capture_rejects_forbidden_costflow_business_capability(
+    tmp_path: Path,
+    connection_kwargs: dict[str, bool],
+    error_code: str,
+) -> None:
+    dump_path, dump_sha256 = _dump(tmp_path)
+    spec = _capture_spec(dump_sha256)
+    connection = _Connection(spec=spec, **connection_kwargs)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(tmp_path, dump_path, dump_sha256),
+        connector=lambda _dsn: connection,
+        capture_spec=spec,
+        stdout=output,
+    )
+
+    assert result == 5
+    assert json.loads(output.getvalue())["error_code"] == error_code
     assert connection.rollback_count == 1
     assert not (tmp_path / "expected.json").exists()
 

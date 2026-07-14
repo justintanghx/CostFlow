@@ -170,6 +170,12 @@ compile、JUnit 解析、ruff 和 docs 检查。最终精确提交只运行一�
 不得删除或重建真实用户账号，也不得把 Docker/WSL 变成桌面客户端的运行依赖；证据不得包含
 密码 verifier、token、邮箱或其他敏感值。
 
+2.2.2 保留 Business API 当前实际使用的 `costflow_business LOGIN`。恢复门必须证明该角色
+同时为 `NOSUPERUSER`、`NOCREATEDB`、`NOCREATEROLE`、`NOREPLICATION`、
+`NOBYPASSRLS`，并继续严格验证 RLS、对象权限、43 张业务表、计数及内容哈希。本次不得
+直接改为 `NOLOGIN` 或中断生产连接；“独立 LOGIN 服务角色 + `costflow_business
+NOLOGIN`”的角色拆分随完整 Supabase 平台灾备延期，不阻塞 2.2.2。
+
 完整 Supabase 平台角色、ACL、扩展以及 `auth`/`storage`/`graphql`/`cron`/`net` 的裸机重建
 不属于 2.2.2 发布硬门，延期为发版后的独立平台 DR 工作。该延期不得削弱上述应用级恢复、
 数据一致性或生产回滚硬门，也不得在 2.2.2 发布过程中触碰生产平台身份。

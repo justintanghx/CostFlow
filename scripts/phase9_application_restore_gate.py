@@ -202,7 +202,7 @@ def _business_passed(payload: Mapping[str, Any], returncode: int) -> bool:
     required_summary = (
         "all_table_data_match",
         "costflow_roles_verified",
-        "costflow_business_nologin",
+        "costflow_business_login_least_privilege",
         "row_security_contract_verified",
         "account_uuid_mfa_verified",
         "permissions_verified",

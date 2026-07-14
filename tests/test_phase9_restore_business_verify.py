@@ -8,6 +8,8 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -69,7 +71,7 @@ def _manifest_payload() -> dict[str, Any]:
         "roles": [
             {
                 "name": "costflow_business",
-                "can_login": False,
+                "can_login": True,
                 "is_superuser": False,
                 "inherits": True,
                 "can_create_role": False,
@@ -142,7 +144,12 @@ class _Connection:
         self,
         *,
         changed_table: str | None = None,
-        role_can_login: bool = False,
+        role_can_login: bool = True,
+        role_is_superuser: bool = False,
+        role_can_create_role: bool = False,
+        role_can_create_database: bool = False,
+        role_can_replicate: bool = False,
+        role_bypasses_rls: bool = False,
         permission_allowed: bool = True,
         account_uuid: str = "11111111-1111-1111-1111-111111111111",
         inventory_identity_mismatch: bool = False,
@@ -152,6 +159,11 @@ class _Connection:
     ) -> None:
         self.changed_table = changed_table
         self.role_can_login = role_can_login
+        self.role_is_superuser = role_is_superuser
+        self.role_can_create_role = role_can_create_role
+        self.role_can_create_database = role_can_create_database
+        self.role_can_replicate = role_can_replicate
+        self.role_bypasses_rls = role_bypasses_rls
         self.permission_allowed = permission_allowed
         self.account_uuid = account_uuid
         self.inventory_identity_mismatch = inventory_identity_mismatch
@@ -185,12 +197,12 @@ class _Connection:
                     (
                         "costflow_business",
                         self.role_can_login,
-                        False,
+                        self.role_is_superuser,
                         True,
-                        False,
-                        False,
-                        False,
-                        False,
+                        self.role_can_create_role,
+                        self.role_can_create_database,
+                        self.role_can_replicate,
+                        self.role_bypasses_rls,
                     )
                 ]
             )
@@ -265,7 +277,7 @@ def test_exact_application_restore_contract_passes_without_rendering_sensitive_f
     assert evidence["business_tables"]["actual_count"] == 43
     assert evidence["business_tables"]["counts_match"] is True
     assert evidence["business_tables"]["content_hashes_match"] is True
-    assert evidence["roles"]["costflow_business_nologin"] is True
+    assert evidence["roles"]["costflow_business_login_least_privilege"] is True
     assert evidence["rls"]["verified"] is True
     assert evidence["accounts"]["account_uuid_mfa_verified"] is True
     assert evidence["permissions"]["verified"] is True
@@ -273,7 +285,7 @@ def test_exact_application_restore_contract_passes_without_rendering_sensitive_f
         "business_table_count": 43,
         "all_table_data_match": True,
         "costflow_roles_verified": True,
-        "costflow_business_nologin": True,
+        "costflow_business_login_least_privilege": True,
         "row_security_contract_verified": True,
         "account_uuid_mfa_verified": True,
         "permissions_verified": True,
@@ -302,20 +314,55 @@ def test_changed_business_content_fails_closed(tmp_path: Path) -> None:
     assert "business_table_content_mismatch" in evidence["failure_codes"]
 
 
-def test_costflow_business_login_capability_fails_closed(tmp_path: Path) -> None:
+def test_costflow_business_login_is_required(tmp_path: Path) -> None:
     manifest = _write_manifest(tmp_path)
     output = StringIO()
 
     result = mod.main(
         environ=_environ(manifest),
-        connector=lambda _dsn: _Connection(role_can_login=True),
+        connector=lambda _dsn: _Connection(role_can_login=False),
         stdout=output,
     )
 
     assert result == 5
     evidence = json.loads(output.getvalue())
-    assert evidence["roles"]["costflow_business_nologin"] is False
-    assert "costflow_business_login_enabled" in evidence["failure_codes"]
+    assert evidence["roles"]["costflow_business_login_least_privilege"] is False
+    assert (
+        "costflow_business_login_least_privilege_required"
+        in evidence["failure_codes"]
+    )
+
+
+@pytest.mark.parametrize(
+    "connection_kwargs",
+    (
+        {"role_is_superuser": True},
+        {"role_can_create_role": True},
+        {"role_can_create_database": True},
+        {"role_can_replicate": True},
+        {"role_bypasses_rls": True},
+    ),
+)
+def test_costflow_business_forbidden_capability_fails_closed(
+    tmp_path: Path,
+    connection_kwargs: dict[str, bool],
+) -> None:
+    manifest = _write_manifest(tmp_path)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: _Connection(**connection_kwargs),
+        stdout=output,
+    )
+
+    assert result == 5
+    evidence = json.loads(output.getvalue())
+    assert evidence["roles"]["costflow_business_login_least_privilege"] is False
+    assert (
+        "costflow_business_login_least_privilege_required"
+        in evidence["failure_codes"]
+    )
 
 
 def test_permission_contract_mismatch_fails_closed(tmp_path: Path) -> None:

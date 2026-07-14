@@ -347,20 +347,24 @@ def _validate_local_restore(
         failures.append("local restore owned disposable container is not proven")
 
     restore = _object(payload.get("restore"))
-    nologin_roles = restore.get("required_nologin_roles")
-    nologin_roles = nologin_roles if isinstance(nologin_roles, list) else []
-    nologin_verified = any(
+    least_privilege_roles = restore.get("required_login_least_privilege_roles")
+    least_privilege_roles = (
+        least_privilege_roles if isinstance(least_privilege_roles, list) else []
+    )
+    least_privilege_verified = any(
         isinstance(item, dict)
         and item.get("role") == "costflow_business"
         and item.get("verified") is True
-        for item in nologin_roles
+        for item in least_privilege_roles
     )
     if (
         restore.get("returncode") != 0
         or restore.get("stderr_bytes") != 0
-        or not nologin_verified
+        or not least_privilege_verified
     ):
-        failures.append("local restore pg_restore zero-error/NOLOGIN proof is incomplete")
+        failures.append(
+            "local restore pg_restore zero-error/least-privilege LOGIN proof is incomplete"
+        )
 
     verification = _object(payload.get("verification"))
     if (
@@ -591,12 +595,12 @@ def _validate_business_restore(
     roles = _object(payload.get("roles"))
     if (
         roles.get("verified") is not True
-        or roles.get("costflow_business_nologin") is not True
+        or roles.get("costflow_business_login_least_privilege") is not True
         or not _matching_sha256_pair(
             roles, "expected_contract_sha256", "actual_contract_sha256"
         )
     ):
-        failures.append("CostFlow role/NOLOGIN contract is not proven")
+        failures.append("CostFlow least-privilege LOGIN role contract is not proven")
 
     rls = _object(payload.get("rls"))
     if (
@@ -646,7 +650,7 @@ def _validate_business_restore(
     required_summary = (
         "all_table_data_match",
         "costflow_roles_verified",
-        "costflow_business_nologin",
+        "costflow_business_login_least_privilege",
         "row_security_contract_verified",
         "account_uuid_mfa_verified",
         "permissions_verified",

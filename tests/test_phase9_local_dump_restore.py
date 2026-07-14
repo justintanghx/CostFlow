@@ -104,8 +104,8 @@ class SuccessfulDocker:
             if "psql" in command:
                 if "select rolsuper" in command[-1]:
                     return _completed(command, "t\n")
-                if "create role costflow_business nologin" in command[-1].lower():
-                    return _completed(command, "f\n")
+                if "alter role costflow_business login" in command[-1].lower():
+                    return _completed(command, "t|f|f|f|f|f\n")
                 if "alter event trigger" in command[-1].lower():
                     return _completed(command, "6\n")
                 if "count(*) filter" in command[-1].lower():
@@ -419,7 +419,7 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
             "public",
             "--schema",
             "auth",
-            "--ensure-nologin-role",
+            "--ensure-login-least-privilege-role",
             "costflow_business",
         ],
         runner=runner,
@@ -441,7 +441,7 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
     assert schema_args == ["public", "auth"]
     evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
     assert evidence["restore"]["schemas"] == ["public", "auth"]
-    assert evidence["restore"]["required_nologin_roles"] == [
+    assert evidence["restore"]["required_login_least_privilege_roles"] == [
         {"role": "costflow_business", "verified": True}
     ]
 

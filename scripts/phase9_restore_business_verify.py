@@ -193,8 +193,17 @@ def _normalize_roles(raw: Any) -> list[dict[str, Any]]:
         (item for item in normalized if item["name"] == "costflow_business"),
         None,
     )
-    if costflow_role is None or costflow_role["can_login"] is not False:
-        raise ExpectedManifestError("costflow_business_nologin_required")
+    if costflow_role is None or costflow_role["can_login"] is not True:
+        raise ExpectedManifestError("costflow_business_login_required")
+    forbidden_fields = (
+        "is_superuser",
+        "can_create_role",
+        "can_create_database",
+        "can_replicate",
+        "bypasses_rls",
+    )
+    if any(costflow_role[field] for field in forbidden_fields):
+        raise ExpectedManifestError("costflow_business_least_privilege_required")
     return sorted(normalized, key=lambda item: item["name"])
 
 
@@ -501,12 +510,20 @@ def _role_facts(
         (item for item in actual_roles if item["name"] == "costflow_business"),
         None,
     )
-    nologin = costflow_role is not None and costflow_role["can_login"] is False
+    login_least_privilege = (
+        costflow_role is not None
+        and costflow_role["can_login"] is True
+        and costflow_role["is_superuser"] is False
+        and costflow_role["can_create_role"] is False
+        and costflow_role["can_create_database"] is False
+        and costflow_role["can_replicate"] is False
+        and costflow_role["bypasses_rls"] is False
+    )
     failures = []
     if not roles_verified:
         failures.append("costflow_role_contract_mismatch")
-    if not nologin:
-        failures.append("costflow_business_login_enabled")
+    if not login_least_privilege:
+        failures.append("costflow_business_login_least_privilege_required")
     return (
         {
             "expected_count": len(expected_roles),
@@ -514,7 +531,7 @@ def _role_facts(
             "expected_contract_sha256": _contract_sha256(expected_contract),
             "actual_contract_sha256": _contract_sha256(actual_contract),
             "verified": roles_verified,
-            "costflow_business_nologin": nologin,
+            "costflow_business_login_least_privilege": login_least_privilege,
         },
         failures,
     )
@@ -727,7 +744,9 @@ def _verify(connection: Any, expected: dict[str, Any], manifest_sha256: str) -> 
             and tables["content_hashes_match"]
         ),
         "costflow_roles_verified": roles["verified"],
-        "costflow_business_nologin": roles["costflow_business_nologin"],
+        "costflow_business_login_least_privilege": roles[
+            "costflow_business_login_least_privilege"
+        ],
         "row_security_contract_verified": rls["verified"],
         "account_uuid_mfa_verified": accounts["account_uuid_mfa_verified"],
         "permissions_verified": permissions["verified"],

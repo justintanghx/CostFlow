@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `744966D09437F69D7EFD7AA702B352743F71DD7B9EDD3C0C12BB99114916B2DA`
+- Plan SHA-256: `681B1D8599ABF4483390ED9C99FE01296916CCD3C938E6DFA025922856BBD208`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -46,9 +46,13 @@ change only when it preserves every binding outcome and does not widen scope.
 10. The pre-release application recovery gate proves the restored CostFlow
     business database, 43 tables, CostFlow roles/RLS, UUID/MFA associations,
     permissions, ledger, counts/hashes and production rollback without touching
-    production identities. Full Supabase platform role/ACL/extension and
-    auth/storage/graphql/cron/net bare-metal reconstruction is deferred to a
-    separate post-release platform DR activity and does not block 2.2.2.
+    production identities. For 2.2.2 the existing Business API role remains
+    `costflow_business LOGIN` and must be proven `NOSUPERUSER`, `NOCREATEDB`,
+    `NOCREATEROLE`, `NOREPLICATION` and `NOBYPASSRLS`; changing it to
+    `NOLOGIN` is forbidden for this release. The separate LOGIN service role plus
+    `costflow_business NOLOGIN`, full Supabase platform role/ACL/extension and
+    auth/storage/graphql/cron/net bare-metal reconstruction are deferred to a
+    post-release platform DR activity and do not block 2.2.2.
 11. 2.2.2 has no public 8443 transition period and no 24-hour access-log audit
     gate. After every `api.costflowx.com` entry passes smoke, release validates
     exact close/reopen/readback operations with the real Tencent Lighthouse

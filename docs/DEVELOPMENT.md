@@ -216,6 +216,13 @@ cannot create schema objects or directly delete those rows. Migration/admin
 identities remain separate for schema setup, migration metadata and cleanup;
 diagnostic pruning runs through its security-definer function rather than a
 runtime DELETE grant.
+For the 2.2.2 cutover this existing runtime identity remains `LOGIN`; the
+application-restore gate proves it is simultaneously `NOSUPERUSER`,
+`NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION` and `NOBYPASSRLS`, together with
+its exact RLS, object-permission, 43-table, count and content-hash contracts.
+Splitting it into a separate LOGIN service identity plus a
+`costflow_business NOLOGIN` group role belongs to the deferred full-platform DR
+exercise and is not performed during this release.
 Authoritative PostgreSQL mutation snapshots normalize database time, decimal and
 UUID scalars before they are written to JSONB audit history, so the committed
 audit row remains replayable across typed project/profile and master writes.

@@ -60,7 +60,7 @@ def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
             "expected_contract_sha256": role_hash,
             "actual_contract_sha256": role_hash,
             "verified": True,
-            "costflow_business_nologin": True,
+            "costflow_business_login_least_privilege": True,
         },
         "rls": {
             "expected_table_contract_sha256": rls_table_hash,
@@ -95,7 +95,7 @@ def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
             "business_table_count": 43,
             "all_table_data_match": True,
             "costflow_roles_verified": True,
-            "costflow_business_nologin": True,
+            "costflow_business_login_least_privilege": True,
             "row_security_contract_verified": True,
             "account_uuid_mfa_verified": True,
             "permissions_verified": True,
@@ -228,7 +228,7 @@ def _restore_artifact(
         "restore": {
             "returncode": 0,
             "stderr_bytes": 0,
-            "required_nologin_roles": [
+            "required_login_least_privilege_roles": [
                 {"role": "costflow_business", "verified": True}
             ],
         },

@@ -967,8 +967,18 @@ def _capture_role_facts(
     if [item["name"] for item in roles] != relevant_names:
         raise CaptureRuntimeError("costflow_role_contract_invalid", exit_code=5)
     costflow_role = next(item for item in roles if item["name"] == role_name)
-    if costflow_role["can_login"]:
-        raise CaptureRuntimeError("costflow_business_login_enabled", exit_code=5)
+    if costflow_role["can_login"] is not True:
+        raise CaptureRuntimeError("costflow_business_login_required", exit_code=5)
+    forbidden_capabilities = {
+        "is_superuser": "costflow_business_superuser_forbidden",
+        "can_create_role": "costflow_business_createrole_forbidden",
+        "can_create_database": "costflow_business_createdb_forbidden",
+        "can_replicate": "costflow_business_replication_forbidden",
+        "bypasses_rls": "costflow_business_bypassrls_forbidden",
+    }
+    for field, error_code in forbidden_capabilities.items():
+        if costflow_role[field]:
+            raise CaptureRuntimeError(error_code, exit_code=5)
     return roles, memberships
 
 
