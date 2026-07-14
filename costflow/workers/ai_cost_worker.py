@@ -23,10 +23,22 @@ class AICostAnalysisWorker(QThread):
     done = pyqtSignal(dict)
     failed = pyqtSignal(str)
 
-    def __init__(self, payload, index, flow_amount=0.0, *, vision_fn=None, chat_fn=None, parent=None):
+    def __init__(
+        self,
+        payload,
+        index,
+        flow_amount=0.0,
+        *,
+        index_provider=None,
+        vision_fn=None,
+        chat_fn=None,
+        parent=None,
+    ):
         super().__init__(parent)
         self._payload = payload
         self._index = index
+        self._index_provider = index_provider
+        self.resolved_index = index
         self._flow_amount = flow_amount
         self._vision_fn = vision_fn
         self._chat_fn = chat_fn
@@ -35,9 +47,11 @@ class AICostAnalysisWorker(QThread):
         try:
             from costflow.services.ai_cost_analysis import analyze_one
 
+            index = self._index_provider() if self._index_provider is not None else self._index
+            self.resolved_index = index
             result = analyze_one(
                 self._payload,
-                self._index,
+                index,
                 self._flow_amount,
                 vision_fn=self._vision_fn,
                 chat_fn=self._chat_fn,
@@ -73,11 +87,22 @@ class AICostBatchWorker(QThread):
     finished_all = pyqtSignal(int, int, bool)  # (已完成数, 总数, 是否因额度提前停)
     failed = pyqtSignal(str)  # worker 自身异常(兜底)
 
-    def __init__(self, jobs, index, *, vision_fn=None, chat_fn=None, parent=None):
+    def __init__(
+        self,
+        jobs,
+        index,
+        *,
+        index_provider=None,
+        vision_fn=None,
+        chat_fn=None,
+        parent=None,
+    ):
         """``jobs``: ``[{"record_id", "path", "flow_amount", "label"}, ...]``(主线程已解析好)。"""
         super().__init__(parent)
         self._jobs = list(jobs or [])
         self._index = index
+        self._index_provider = index_provider
+        self.resolved_index = index
         self._vision_fn = vision_fn
         self._chat_fn = chat_fn
         self._quota_hit = False
@@ -104,6 +129,8 @@ class AICostBatchWorker(QThread):
         quota_stopped = False
         total = len(self._jobs)
         try:
+            index = self._index_provider() if self._index_provider is not None else self._index
+            self.resolved_index = index
             for i, job in enumerate(self._jobs):
                 self.progress.emit(i + 1, total, str(job.get("label") or ""))
                 self._quota_hit = False
@@ -112,7 +139,7 @@ class AICostBatchWorker(QThread):
                 payload = read_attachment_payload(job.get("path") or "")
                 result = analyze_one(
                     payload,
-                    self._index,
+                    index,
                     job.get("flow_amount") or 0.0,
                     vision_fn=vfn,
                     chat_fn=cfn,

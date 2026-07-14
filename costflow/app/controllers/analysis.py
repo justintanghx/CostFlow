@@ -3741,14 +3741,35 @@ class AnalysisMixin:
 
         流程(对齐计划 §3.1): 取 record → 查附件是否下载 → 未下载弹窗[立即下载并分析](复用
         ``_v2_download_single_row``, 下载完自动续) → 已下载则 ``read_attachment_payload`` → 后台
-        ``analyze_one`` 两段式 → 主线程弹确认窗 → 应用 ``apply_ai_cost_split`` 回填 / 保存待确认。
+        ``analyze_one`` 两段式 → 主线程弹确认窗。云模式提交 typed AI result / server apply
+        job；legacy 模式保留本地 ``apply_ai_cost_split`` / pending DAO。
         """
         from costflow.db import DownloadsIndexDAO
         from costflow.services.ai_cost_log import log_ai
 
         rid = int(record_id)
-        rec = self._record_by_id(rid) if hasattr(self, "_record_by_id") else None
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        rec = (
+            self._v2_ai_cost_authoritative_record(rid)
+            if cloud_active
+            else (self._record_by_id(rid) if hasattr(self, "_record_by_id") else None)
+        )
         if rec is None:
+            if cloud_active:
+                log_ai(
+                    "authoritative_record_not_found",
+                    record_id=rid,
+                    view_mode=str(getattr(self, "_v2_view_mode", "")),
+                )
+                QMessageBox.information(
+                    self,
+                    "AI 造价分析",
+                    "当前已验证云快照中找不到该流程；请刷新后重试。",
+                )
+                return
             # owner 真机报障(2026-06-26): 实库取证证此 record_id **确实可加载**，且科目/流程视角
             # 0 条 record_id 落在 _costflow_records 之外、
             # 0 条无流程成本行 —— 故内存里取不到必是**运行态偶发**(不是数据/逻辑问题, 静态复现不出)。
@@ -3790,6 +3811,34 @@ class AnalysisMixin:
             self._v2_ai_cost_download_then_analyze(rid)
             return
         self._v2_ai_cost_run_analysis(rid, rec, path)
+
+    def _v2_ai_cost_authoritative_record(self, record_id):
+        """Return one flow from the currently verified grid, never legacy business state."""
+        from costflow.services.cloud_ai_result_authority import AuthoritativeAIFlowRecord
+
+        rid = int(record_id)
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        if model is None:
+            return None
+        for row in model.rows():
+            if int(getattr(row, "record_id", -1)) != rid:
+                continue
+            values = dict(getattr(row, "raw_cells", None) or {})
+            values.setdefault("row_id", str(getattr(row, "row_id", "") or ""))
+            values.setdefault("level", int(getattr(row, "level", 0) or 0))
+            return AuthoritativeAIFlowRecord(record_id=rid, values=values)
+        return None
+
+    @staticmethod
+    def _v2_ai_cost_record_id(rec) -> int:
+        value = getattr(rec, "record_id", None)
+        if value is None and hasattr(rec, "get"):
+            value = rec.get("record_id", 0)
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
 
     def _v2_ai_cost_reload_record_from_db(self, rid):
         """Recover a record cache miss from the current cloud source snapshot."""
@@ -3844,14 +3893,23 @@ class AnalysisMixin:
         断网)→ 返回 ``None``(上层提示登录重试)。``vision_fn``(图片/扫描件段一)可能为 None, 由调用方
         按附件是否为图片自行判定是否早退。``client`` 供批量 ``usage()`` 预检与 429 判定。
         """
-        from costflow.cost_code import load_cost_codes_from_db
         from costflow.services.ai_cost_log import log_ai, wrap_logged
         from costflow.services.cloud_ai import build_gateway_client
 
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return None
-        index = load_cost_codes_from_db(db, "local")
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        index_provider = self._v2_ai_cost_cloud_index_provider() if cloud_active else None
+        if cloud_active:
+            index = None
+        else:
+            from costflow.cost_code import load_cost_codes_from_db
+
+            index = load_cost_codes_from_db(db, "local")
         # chat_fn(段二配码 + 数字 PDF/Excel 文本段一): 复用现有网关 chat 通路。
         chat_fn = self._v2_gateway_code_matcher()
         # vision_fn(图片/扫描件段一): 适配 GatewayClient.vision 的 dict 返回 → JSON 文本。
@@ -3868,10 +3926,25 @@ class AnalysisMixin:
         # owner 真机报障(2026-06-26): 把视觉/对话**原始回复**落 ai_cost.log, 空/截断/非JSON 一目了然。
         return {
             "index": index,
+            "index_provider": index_provider,
             "vision_fn": wrap_logged(vision_fn, "vision"),
             "chat_fn": wrap_logged(chat_fn, "chat"),
             "client": client,
         }
+
+    def _v2_ai_cost_cloud_index_provider(self):
+        """Return a worker-thread provider for the verified cloud dictionary."""
+        runtime = self._v2_cloud_runtime_instance()
+        scope = self._v2_cloud_scope_for_mode("cost_code_dict")
+
+        def _load():
+            from costflow.services.cloud_ai_result_authority import (
+                cost_code_index_from_snapshot,
+            )
+
+            return cost_code_index_from_snapshot(runtime.load_authoritative_snapshot(scope))
+
+        return _load
 
     def _v2_ai_cost_run_analysis(self, record_id, rec, path) -> None:
         """已下载: 读附件 → 构造 index/vision_fn/chat_fn → 后台 worker 跑两段式分析。"""
@@ -3922,9 +3995,14 @@ class AnalysisMixin:
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.show()
 
-        worker = AICostAnalysisWorker(
-            payload, index, flow_amount, vision_fn=vision_fn, chat_fn=chat_fn, parent=self
-        )
+        worker_kwargs = {
+            "vision_fn": vision_fn,
+            "chat_fn": chat_fn,
+            "parent": self,
+        }
+        if fns.get("index_provider") is not None:
+            worker_kwargs["index_provider"] = fns["index_provider"]
+        worker = AICostAnalysisWorker(payload, index, flow_amount, **worker_kwargs)
         self._v2_ai_cost_worker = worker
         self._v2_ai_cost_progress = progress
 
@@ -3950,7 +4028,7 @@ class AnalysisMixin:
         from costflow.services.ai_cost_log import log_ai
         from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
 
-        rid = int(getattr(rec, "record_id", 0) or 0)
+        rid = self._v2_ai_cost_record_id(rec)
         result = result or {}
         rows = result.get("rows") or []
         err = result.get("error")
@@ -3970,14 +4048,28 @@ class AnalysisMixin:
             return
 
         label = str(rec.get("desc_project_addr") or rec.get("sw_project_addr") or f"流程 {rid}")
-        engine = getattr(self, "_costflow_split_engine", None)
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        engine = None if cloud_active else getattr(self, "_costflow_split_engine", None)
+        project_picklist = (
+            self._v2_ai_cost_cloud_project_picklist()
+            if cloud_active
+            else self._v2_project_picklist()
+        )
+        cost_code_picklist = (
+            self._v2_ai_cost_cloud_code_picklist()
+            if cloud_active
+            else self._v2_cost_code_picklist()
+        )
         dlg = AICostAnalysisDialog(
             rows,
             flow_amount,
             advice=result.get("advice") or "",
             warnings=result.get("warnings") or {},
-            project_picklist=self._v2_project_picklist(),
-            cost_code_picklist=self._v2_cost_code_picklist(),
+            project_picklist=project_picklist,
+            cost_code_picklist=cost_code_picklist,
             record_label=label,
             flow_info=self._v2_ai_cost_flow_info(rec, engine=engine),
             parent=self,
@@ -3990,12 +4082,57 @@ class AnalysisMixin:
         elif dlg.outcome == "apply":
             self._v2_ai_cost_apply(rid, rec, flow_amount, final_rows, result)
 
-    def _v2_ai_cost_apply(self, record_id, rec, flow_amount, rows, result, dao_id=None) -> None:
-        """应用: ``apply_ai_cost_split`` 落拆分行 → 持久化/刷新/审计 → 落 applied 记录。
+    def _v2_ai_cost_cloud_project_picklist(self) -> list[str]:
+        values = []
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        for row in model.rows() if model is not None else ():
+            payload = dict(getattr(row, "raw_cells", None) or {})
+            for key in (
+                "recognized_project_name",
+                "project_name",
+                "desc_project_addr",
+                "sw_project_addr",
+            ):
+                value = str(payload.get(key) or "").strip()
+                if value:
+                    values.append(value)
+                    break
+        return list(dict.fromkeys(values))
+
+    def _v2_ai_cost_cloud_code_picklist(self) -> list[str]:
+        worker = getattr(self, "_v2_ai_cost_worker", None)
+        index = getattr(worker, "resolved_index", None)
+        return list(index.dropdown_options()) if index is not None else []
+
+    def _v2_ai_cost_apply(
+        self,
+        record_id,
+        rec,
+        flow_amount,
+        rows,
+        result,
+        dao_id=None,
+        dao_revision=None,
+    ) -> None:
+        """Apply reviewed rows through the cloud job or the legacy local split path.
 
         ``dao_id`` 给定(汇总窗确认一条已有 pending)→ 原地把该行更新为 applied(不另建新行);
         缺省(右键单条首次应用)→ upsert 生成新 uuid。
         """
+        if hasattr(self, "_v2_cloud_authority_active") and self._v2_cloud_authority_active():
+            self._v2_ai_cost_submit_cloud_result(
+                apply=True,
+                record_id=int(record_id),
+                rec=rec,
+                flow_amount=flow_amount,
+                rows=rows,
+                result=result,
+                analysis_id=str(dao_id or ""),
+                expected_revision=str(dao_revision or "0"),
+            )
+            return
+
         import json
 
         from costflow.db import AICostAnalysisDAO
@@ -4058,12 +4195,32 @@ class AnalysisMixin:
         )
 
     def _v2_ai_cost_save_pending(
-        self, record_id, rec, flow_amount, rows, result, dao_id=None
+        self,
+        record_id,
+        rec,
+        flow_amount,
+        rows,
+        result,
+        dao_id=None,
+        dao_revision=None,
     ) -> None:
         """保存待确认: 只落 pending 记录(不写流程拆分行), 汇总窗可重开继续。
 
         ``dao_id`` 给定(汇总窗里再存一次)→ 原地更新该 pending 行; 缺省 → 生成新 uuid。
         """
+        if hasattr(self, "_v2_cloud_authority_active") and self._v2_cloud_authority_active():
+            self._v2_ai_cost_submit_cloud_result(
+                apply=False,
+                record_id=int(record_id),
+                rec=rec,
+                flow_amount=flow_amount,
+                rows=rows,
+                result=result,
+                analysis_id=str(dao_id or ""),
+                expected_revision=str(dao_revision or "0"),
+            )
+            return
+
         import json
 
         from costflow.db import AICostAnalysisDAO
@@ -4091,6 +4248,162 @@ class AnalysisMixin:
             )
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "AI 造价分析", f"保存待确认失败：\n{e}")
+
+    def _v2_ai_cost_submit_cloud_result(
+        self,
+        *,
+        apply: bool,
+        record_id: int,
+        rec,
+        flow_amount,
+        rows,
+        result,
+        analysis_id: str,
+        expected_revision: str,
+    ) -> None:
+        """Persist reviewed AI rows, optionally delegating application to the server job."""
+        runtime = self._v2_cloud_runtime_instance()
+        command = self._v2_ai_cost_build_cloud_result_command(
+            record_id=record_id,
+            rec=rec,
+            rows=rows,
+            result=result,
+            analysis_id=analysis_id,
+            expected_revision=expected_revision,
+        )
+        action = "apply" if apply else "pending"
+        self._v2_ai_cost_start_cloud_worker(
+            action=action,
+            runtime=runtime,
+            command=command,
+            scope=self._v2_cloud_scope_for_mode(getattr(self, "_v2_view_mode", "flow")),
+        )
+
+    def _v2_ai_cost_build_cloud_result_command(
+        self,
+        *,
+        record_id: int,
+        rec,
+        rows,
+        result,
+        analysis_id: str = "",
+        expected_revision: str = "0",
+    ):
+        """Build one typed AI-result command without any split-row payload."""
+        import uuid
+
+        from costflow.services.cloud_ai_result_authority import build_ai_result_mutation
+
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        clean_id = str(analysis_id or "").strip() or uuid.uuid4().hex
+        return build_ai_result_mutation(
+            factory,
+            analysis_id=clean_id,
+            expected_revision=str(expected_revision or "0"),
+            record_id=int(record_id),
+            project_id=self._v2_ai_cost_project_id(rec),
+            rows=[dict(row) for row in rows],
+            result=dict(result or {}),
+            created_by=self._v2_ai_cost_user_name(),
+        )
+
+    def _v2_ai_cost_build_cloud_discard_command(self, entry):
+        from costflow.services.cloud_ai_result_authority import build_ai_discard_mutation
+
+        factory = self.__dict__.get("_v2_cloud_mutation_factory")
+        if factory is None:
+            from costflow.services.cloud_runtime import MutationCommand
+
+            factory = MutationCommand
+        return build_ai_discard_mutation(
+            factory,
+            analysis_id=str(entry.get("id") or ""),
+            expected_revision=str(entry.get("revision") or ""),
+        )
+
+    def _v2_ai_cost_start_cloud_worker(
+        self,
+        *,
+        action: str,
+        runtime,
+        command=None,
+        scope=None,
+    ) -> None:
+        from costflow.workers.cloud_ai_result_worker import CloudAIResultWorker
+
+        previous = self.__dict__.get("_v2_ai_cost_authority_worker")
+        if previous is not None and previous.isRunning():
+            previous.cancel()
+        job_factory = self.__dict__.get("_v2_cloud_job_factory")
+        if job_factory is None and action == "apply":
+            from costflow.services.cloud_runtime import JobCommand
+
+            job_factory = JobCommand
+        worker = CloudAIResultWorker(
+            runtime=runtime,
+            action=action,
+            command=command,
+            scope=scope,
+            job_factory=job_factory,
+            parent=self,
+        )
+        worker.completed.connect(self._v2_ai_cost_on_cloud_result_completed)
+        worker.failed.connect(self._v2_ai_cost_on_cloud_result_failed)
+        self._v2_ai_cost_authority_worker = worker
+        retain = getattr(self, "_v2_retain_cloud_worker", None)
+        if callable(retain):
+            retain(worker)
+        worker.start()
+
+    def _v2_ai_cost_on_cloud_result_completed(self, action: str, result) -> None:
+        if action == "load_context":
+            from costflow.services.cloud_ai_result_authority import (
+                cost_code_index_from_snapshot,
+            )
+
+            summary_snapshot, cost_code_snapshot = result
+            self._v2_ai_cost_summary_snapshot = summary_snapshot
+            self._v2_ai_cost_summary_index = cost_code_index_from_snapshot(
+                cost_code_snapshot
+            )
+            self._v2_open_ai_cost_summary_from_snapshot()
+            return
+        if action == "batch_pending":
+            message = str(
+                self.__dict__.pop(
+                    "_v2_ai_cost_batch_completion_message",
+                    "批量分析结果已保存到云端。",
+                )
+            )
+            QMessageBox.information(self, "批量 AI 造价分析", message)
+            self._v2_open_ai_cost_summary()
+            return
+        if action == "discard":
+            self._v2_open_ai_cost_summary()
+            return
+        if action == "pending":
+            QMessageBox.information(
+                self,
+                "AI 造价分析",
+                "已保存为云端待确认结果（未写回流程）。",
+            )
+        elif action == "apply":
+            QMessageBox.information(
+                self,
+                "AI 造价分析",
+                "云端已应用分析结果并生成新的权威流程 revision。",
+            )
+        if hasattr(self, "_v2_request_authoritative_view"):
+            self._v2_request_authoritative_view()
+
+    def _v2_ai_cost_on_cloud_result_failed(self, action: str, error: str) -> None:
+        QMessageBox.warning(self, "AI 造价分析", f"云端 {action} 失败：\n{error}")
+        if hasattr(self, "_v2_request_authoritative_view"):
+            self._v2_request_authoritative_view()
 
     def _v2_ai_cost_project_id(self, rec) -> str:
         """取该流程的项目 id(落库 project_id 字段; 取不到留空)。"""
@@ -4232,16 +4545,24 @@ class AnalysisMixin:
         if db is None:
             QMessageBox.warning(self, "批量 AI 造价分析", "数据库未初始化，无法分析。")
             return
-        records = self._v2_visible_flow_records()
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        records = (
+            self._v2_ai_cost_cloud_visible_records()
+            if cloud_active
+            else self._v2_visible_flow_records()
+        )
         if not records:
             QMessageBox.information(self, "批量 AI 造价分析", "当前视角没有可分析的流程。")
             return
         di = DownloadsIndexDAO(db)
-        engine = getattr(self, "_costflow_split_engine", None)
+        engine = None if cloud_active else getattr(self, "_costflow_split_engine", None)
         rec_by_id = {}
         flows = []
         for rec in records:
-            rid = int(getattr(rec, "record_id", 0) or 0)
+            rid = self._v2_ai_cost_record_id(rec)
             if rid <= 0:
                 continue
             rec_by_id[rid] = rec
@@ -4303,12 +4624,29 @@ class AnalysisMixin:
             return
         self._v2_ai_cost_batch_start(jobs, fns, rec_by_id)
 
+    def _v2_ai_cost_cloud_visible_records(self):
+        """Return unique records from the verified cloud grid only."""
+        records = []
+        seen = set()
+        grid = getattr(self, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None else None
+        for row in model.rows() if model is not None else ():
+            rid = int(getattr(row, "record_id", -1))
+            if rid < 0 or rid in seen:
+                continue
+            seen.add(rid)
+            record = self._v2_ai_cost_authoritative_record(rid)
+            if record is not None:
+                records.append(record)
+        return records
+
     def _v2_ai_cost_batch_start(self, jobs, fns, rec_by_id) -> None:
         """启动批量后台 worker + 进度条(可「在后台继续」), 接 per-flow 落 pending 与完成汇总。"""
         from costflow.workers.ai_cost_worker import AICostBatchWorker
 
         self._v2_ai_cost_batch_recs = rec_by_id
         self._v2_ai_cost_batch_stats = {"saved": 0, "empty": 0, "failures": []}
+        self._v2_ai_cost_batch_cloud_commands = []
         total = len(jobs)
 
         # owner 报障(2026-06-26)「进度条没动」: 原来用确定型(0..total), 单条批量时值恒为 0 看着像卡死。
@@ -4326,13 +4664,14 @@ class AnalysisMixin:
         progress.canceled.connect(progress.close)  # 「在后台继续」只藏进度条, worker 不停
         progress.show()
 
-        worker = AICostBatchWorker(
-            jobs,
-            fns["index"],
-            vision_fn=fns["vision_fn"],
-            chat_fn=fns["chat_fn"],
-            parent=self,
-        )
+        worker_kwargs = {
+            "vision_fn": fns["vision_fn"],
+            "chat_fn": fns["chat_fn"],
+            "parent": self,
+        }
+        if fns.get("index_provider") is not None:
+            worker_kwargs["index_provider"] = fns["index_provider"]
+        worker = AICostBatchWorker(jobs, fns["index"], **worker_kwargs)
         self._v2_ai_cost_batch_worker = worker
         self._v2_ai_cost_batch_progress = progress
 
@@ -4362,9 +4701,6 @@ class AnalysisMixin:
 
     def _v2_ai_cost_batch_on_one(self, record_id, result) -> None:
         """批量逐条完成(主线程槽): 有 rows → 落 pending 表; 无明细 → 计 empty。"""
-        import json
-
-        from costflow.db import AICostAnalysisDAO
         from costflow.services.ai_cost_log import log_ai
 
         rid = int(record_id or 0)
@@ -4394,6 +4730,27 @@ class AnalysisMixin:
             self._v2_ai_cost_batch_stats = stats
             return
         rec = (getattr(self, "_v2_ai_cost_batch_recs", None) or {}).get(rid)
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        if cloud_active:
+            command = self._v2_ai_cost_build_cloud_result_command(
+                record_id=rid,
+                rec=rec,
+                rows=rows,
+                result=result,
+            )
+            commands = self.__dict__.setdefault("_v2_ai_cost_batch_cloud_commands", [])
+            commands.append(command)
+            stats["saved"] = int(stats.get("saved", 0)) + 1
+            self._v2_ai_cost_batch_stats = stats
+            return
+
+        import json
+
+        from costflow.db import AICostAnalysisDAO
+
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return
@@ -4440,13 +4797,59 @@ class AnalysisMixin:
                 f"剩余 {remain} 条请明日继续。"
             )
         msg += "\n\n现在打开汇总窗，逐条「查看并确认」回填到流程。"
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        commands = tuple(getattr(self, "_v2_ai_cost_batch_cloud_commands", ()) or ())
+        self._v2_ai_cost_batch_cloud_commands = []
+        if cloud_active and commands:
+            self._v2_ai_cost_batch_completion_message = msg
+            self._v2_ai_cost_start_cloud_worker(
+                action="batch_pending",
+                runtime=self._v2_cloud_runtime_instance(),
+                command=commands,
+                scope=self._v2_cloud_scope_for_mode("ai_cost_analysis"),
+            )
+            return
         QMessageBox.information(self, "批量 AI 造价分析", msg)
         self._v2_open_ai_cost_summary()
 
     # ---- 汇总窗(可重开; 读 pending 表) ----------------------------------
 
     def _v2_ai_cost_summary_entries(self):
-        """从 ``AICostAnalysisDAO.list_pending`` 解析出汇总窗要的 entries(含可读流程标签/警告摘要)。"""
+        """Build summary entries from verified cloud rows or the legacy local DAO."""
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        if cloud_active:
+            from costflow.services.cloud_ai_result_authority import (
+                pending_entries_from_snapshot,
+            )
+
+            snapshot = getattr(self, "_v2_ai_cost_summary_snapshot", None)
+            if snapshot is None:
+                return []
+            entries = pending_entries_from_snapshot(snapshot)
+            for entry in entries:
+                rec = self._v2_ai_cost_authoritative_record(entry["record_id"])
+                if rec is None:
+                    continue
+                info = self._v2_ai_cost_flow_info(rec, engine=None)
+                entry.update(
+                    {
+                        "label": self._v2_ai_cost_flow_label(rec),
+                        "request_no": str(info.get("request_no") or ""),
+                        "desc": str(info.get("desc") or ""),
+                        "payee": str(
+                            info.get("payee") or info.get("recognized_payee") or ""
+                        ),
+                        "flow_amount": info.get("amount"),
+                    }
+                )
+            return entries
+
         import json
 
         from costflow.db import AICostAnalysisDAO
@@ -4498,11 +4901,34 @@ class AnalysisMixin:
         return out
 
     def _v2_open_ai_cost_summary(self) -> None:
-        """打开/重开 AI 造价分析汇总窗(读 pending 表; 逐条确认/丢弃)。菜单与批量完成后均可调。"""
+        """Open the AI summary after loading its cloud context or legacy pending rows."""
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        if cloud_active:
+            runtime = self._v2_cloud_runtime_instance()
+            self._v2_ai_cost_start_cloud_worker(
+                action="load_context",
+                runtime=runtime,
+                scope=(
+                    self._v2_cloud_scope_for_mode("ai_cost_analysis"),
+                    self._v2_cloud_scope_for_mode("cost_code_dict"),
+                ),
+            )
+            return
+        self._v2_open_ai_cost_summary_from_snapshot()
+
+    def _v2_open_ai_cost_summary_from_snapshot(self) -> None:
+        """Open the summary dialog from local rows or a verified cloud snapshot."""
         from costflow.views.ai_cost_batch_dialog import AICostSummaryDialog
 
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
         db = getattr(self, "_costflow_db", None)
-        if db is None:
+        if not cloud_active and db is None:
             QMessageBox.warning(self, "AI 造价分析汇总", "数据库未初始化。")
             return
         entries = self._v2_ai_cost_summary_entries()
@@ -4520,7 +4946,15 @@ class AnalysisMixin:
         from costflow.views.ai_cost_analysis_dialog import AICostAnalysisDialog
 
         rid = int(entry.get("record_id") or 0)
-        rec = self._record_by_id(rid) if rid and hasattr(self, "_record_by_id") else None
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        rec = (
+            self._v2_ai_cost_authoritative_record(rid)
+            if cloud_active
+            else (self._record_by_id(rid) if rid and hasattr(self, "_record_by_id") else None)
+        )
         if rec is None:
             QMessageBox.information(
                 self, "AI 造价分析", "找不到该流程数据，无法回填。可在汇总窗「丢弃」此结果。"
@@ -4532,14 +4966,24 @@ class AnalysisMixin:
             "advice": entry.get("advice"),
             "warnings": entry.get("warnings") or {},
         }
-        engine = getattr(self, "_costflow_split_engine", None)
+        engine = None if cloud_active else getattr(self, "_costflow_split_engine", None)
+        project_picklist = (
+            self._v2_ai_cost_cloud_project_picklist()
+            if cloud_active
+            else self._v2_project_picklist()
+        )
+        if cloud_active:
+            index = getattr(self, "_v2_ai_cost_summary_index", None)
+            cost_code_picklist = list(index.dropdown_options()) if index is not None else []
+        else:
+            cost_code_picklist = self._v2_cost_code_picklist()
         dlg = AICostAnalysisDialog(
             entry.get("rows") or [],
             flow_amount,
             advice=str(entry.get("advice") or ""),
             warnings=entry.get("warnings") or {},
-            project_picklist=self._v2_project_picklist(),
-            cost_code_picklist=self._v2_cost_code_picklist(),
+            project_picklist=project_picklist,
+            cost_code_picklist=cost_code_picklist,
             record_label=str(entry.get("label") or f"流程 {rid}"),
             flow_info=self._v2_ai_cost_flow_info(rec, engine=engine),
             parent=self,
@@ -4548,13 +4992,43 @@ class AnalysisMixin:
             return
         final_rows = dlg.result_rows()
         dao_id = str(entry.get("id") or "")
+        dao_revision = str(entry.get("revision") or "0")
         if dlg.outcome == "pending":
-            self._v2_ai_cost_save_pending(rid, rec, flow_amount, final_rows, result, dao_id=dao_id)
+            self._v2_ai_cost_save_pending(
+                rid,
+                rec,
+                flow_amount,
+                final_rows,
+                result,
+                dao_id=dao_id,
+                dao_revision=dao_revision,
+            )
         elif dlg.outcome == "apply":
-            self._v2_ai_cost_apply(rid, rec, flow_amount, final_rows, result, dao_id=dao_id)
+            self._v2_ai_cost_apply(
+                rid,
+                rec,
+                flow_amount,
+                final_rows,
+                result,
+                dao_id=dao_id,
+                dao_revision=dao_revision,
+            )
 
     def _v2_ai_cost_summary_discard(self, entry) -> None:
-        """汇总窗「丢弃」: 软删该 pending 记录(status=discarded + is_deleted, 多机同步)。"""
+        """Discard through a typed cloud delete or the legacy local soft-delete path."""
+        cloud_active = bool(
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        )
+        if cloud_active:
+            self._v2_ai_cost_start_cloud_worker(
+                action="discard",
+                runtime=self._v2_cloud_runtime_instance(),
+                command=self._v2_ai_cost_build_cloud_discard_command(entry),
+                scope=self._v2_cloud_scope_for_mode("ai_cost_analysis"),
+            )
+            return
+
         from costflow.db import AICostAnalysisDAO
 
         db = getattr(self, "_costflow_db", None)
