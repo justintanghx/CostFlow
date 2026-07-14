@@ -1181,7 +1181,7 @@ def _check_security_baseline_closure_static() -> GateCheck:
         ("business_api/security.py", "self._escalation_seconds", security),
         (
             "tests/test_login_gate.py",
-            "test_login_gate_offline_expired_sets_session_readonly",
+            "test_login_gate_rejects_programmatic_offline_entry",
             login_tests,
         ),
         (
