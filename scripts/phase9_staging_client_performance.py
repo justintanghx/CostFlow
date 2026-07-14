@@ -1,0 +1,1578 @@
+"""Collect the live desktop/runtime performance evidence for the 2.2.2 staging gate.
+
+This runner does not invent a business mutation and does not own network
+shaping.  Two staging identities and their login material are read exclusively
+from the process environment.  A hash-bound, non-secret scenario selects disposable
+staging records and supplies the matching restore action.  Normal and weak
+network profiles must each be backed by machine evidence from the active
+shaping tool; missing endpoints, sessions, restore steps or shaping evidence
+fail closed.
+
+Example (credentials are environment-only and intentionally omitted)::
+
+    python scripts/phase9_staging_client_performance.py ^
+      --commit <40-hex> --tree <40-hex> --source-archive <source.tar> ^
+      --source-archive-sha256 <64-hex> ^
+      --scenario staging/performance-scenario.json ^
+      --normal-network-evidence staging/network-normal.json ^
+      --weak-network-evidence staging/network-weak.json ^
+      --output staging/client-performance.json
+
+The live command must run on the exact integrated H.  Unit tests use fakes;
+they are not live performance evidence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import platform
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+_HEX40 = re.compile(r"^[0-9a-f]{40}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_SENSITIVE_KEY = re.compile(r"(?:token|secret|password|dsn|authorization|cookie)", re.I)
+
+ZERO_RECOMPUTE_EVENTS = (
+    "startup",
+    "login",
+    "view_navigation",
+    "sort",
+    "filter",
+    "unrelated_edit",
+)
+REQUIRED_METRIC_NAMES = (
+    "startup_ms",
+    "login_session_ready_ms",
+    "main_interactive_ms",
+    "view_navigation_feedback_ms",
+    "hot_view_ms",
+    "cold_view_500_ms",
+    "sort_ms",
+    "filter_ms",
+    "unrelated_edit_pending_ms",
+    "cell_confirm_ms",
+    "current_client_repaint_ms",
+    "second_client_sse_normal_ms",
+    "second_client_sse_weak_ms",
+    "incremental_projection_ms",
+    "task_progress_interval_ms",
+    "task_cancel_ms",
+    "server_query_500_ms",
+    "large_gzip_transfer_ms",
+)
+
+
+class SamplingError(RuntimeError):
+    """A required live measurement or identity proof is missing."""
+
+
+class _Session:
+    def __init__(
+        self,
+        *,
+        label: str,
+        token: str,
+        session_id: str,
+        account_id: str,
+        org_id: str,
+        project_id: str,
+    ) -> None:
+        self.label = label
+        self.token = token
+        self.session_id = session_id
+        self.account_id = account_id
+        self.org_id = org_id
+        self.project_id = project_id
+
+    def public_identity(self) -> dict[str, str]:
+        return {
+            "label": self.label,
+            "account_hash": _digest_text(self.account_id),
+            "session_hash": _digest_text(self.session_id),
+            "scope_hash": _digest_text(f"{self.org_id}\n{self.project_id}"),
+        }
+
+
+class _LoginCredentials:
+    def __init__(self, *, username: str, password: str) -> None:
+        self.username = username
+        self.password = password
+
+
+def _digest_text(value: str) -> str:
+    return hashlib.sha256(str(value).encode("utf-8")).hexdigest()
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _verify_binding(args: argparse.Namespace) -> dict[str, str]:
+    binding = {
+        "commit": str(args.commit).lower(),
+        "tree": str(args.tree).lower(),
+        "source_archive_sha256": str(args.source_archive_sha256).lower(),
+    }
+    if not _HEX40.fullmatch(binding["commit"]) or not _HEX40.fullmatch(binding["tree"]):
+        raise SamplingError("commit and tree must be exact 40-character lowercase hashes")
+    if not _HEX64.fullmatch(binding["source_archive_sha256"]):
+        raise SamplingError("source archive SHA-256 must be exact lowercase 64-hex")
+    try:
+        actual_commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+        actual_tree = subprocess.check_output(
+            ["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True
+        ).strip()
+    except Exception as exc:
+        raise SamplingError(f"git source binding is unavailable: {exc}") from exc
+    if actual_commit != binding["commit"] or actual_tree != binding["tree"]:
+        raise SamplingError("sampler source checkout does not match commit/tree binding")
+    if not args.source_archive.is_file():
+        raise SamplingError("bound source archive is unavailable")
+    if _sha256(args.source_archive) != binding["source_archive_sha256"]:
+        raise SamplingError("source archive SHA-256 binding mismatch")
+    return binding
+
+
+def _load_sessions() -> tuple[_Session, _Session]:
+    sessions: list[_Session] = []
+    required = ("TOKEN", "SESSION_ID", "ACCOUNT_ID", "ORG_ID", "PROJECT_ID")
+    for suffix in ("A", "B"):
+        values: dict[str, str] = {}
+        for name in required:
+            env_name = f"COSTFLOW_STAGING_PERF_{name}_{suffix}"
+            value = str(os.environ.get(env_name) or "").strip()
+            if not value:
+                raise SamplingError(f"required environment value {env_name} is missing")
+            values[name] = value
+        sessions.append(
+            _Session(
+                label=suffix,
+                token=values["TOKEN"],
+                session_id=values["SESSION_ID"],
+                account_id=values["ACCOUNT_ID"],
+                org_id=values["ORG_ID"],
+                project_id=values["PROJECT_ID"],
+            )
+        )
+    if sessions[0].account_id == sessions[1].account_id:
+        raise SamplingError("the two staging performance sessions must use different accounts")
+    if (sessions[0].org_id, sessions[0].project_id) != (
+        sessions[1].org_id,
+        sessions[1].project_id,
+    ):
+        raise SamplingError("the two staging performance sessions must share one scope")
+    return sessions[0], sessions[1]
+
+
+def _load_login_credentials(suffix: str) -> _LoginCredentials:
+    username_name = f"COSTFLOW_STAGING_PERF_USERNAME_{suffix}"
+    password_name = f"COSTFLOW_STAGING_PERF_PASSWORD_{suffix}"
+    username = str(os.environ.get(username_name) or "").strip()
+    password = str(os.environ.get(password_name) or "")
+    if not username or not password:
+        raise SamplingError(
+            f"required environment login values {username_name}/{password_name} are missing"
+        )
+    return _LoginCredentials(username=username, password=password)
+
+
+def _load_json(path: Path, *, label: str) -> dict[str, Any]:
+    if not path.is_file():
+        raise SamplingError(f"{label} file is unavailable: {path}")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise SamplingError(f"{label} is not valid UTF-8 JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise SamplingError(f"{label} must be a JSON object")
+    if _contains_sensitive_key(payload):
+        raise SamplingError(f"{label} must not contain credentials or other sensitive values")
+    return payload
+
+
+def _contains_sensitive_key(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(
+            _SENSITIVE_KEY.search(str(key)) or _contains_sensitive_key(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_sensitive_key(item) for item in value)
+    return False
+
+
+def _load_network_evidence(
+    path: Path,
+    profile: str,
+    *,
+    proxy_identity_sha256: str,
+    business_endpoint_sha256: str,
+    admin_endpoint_sha256: str,
+) -> dict[str, Any]:
+    payload = _load_json(path, label=f"{profile} network evidence")
+    if payload.get("schema_version") != "costflow.network_shaper_evidence.v1":
+        raise SamplingError(f"{profile} network evidence schema is unsupported")
+    if payload.get("profile") != profile or payload.get("active") is not True:
+        raise SamplingError(f"{profile} network profile is not active")
+    try:
+        bandwidth = float(payload["bandwidth_mbps"])
+        rtt = float(payload["rtt_ms"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SamplingError(f"{profile} network profile measurements are missing") from exc
+    if not math.isfinite(bandwidth) or not math.isfinite(rtt):
+        raise SamplingError(f"{profile} network profile measurements are not finite")
+    if profile == "normal" and (bandwidth < 10 or rtt > 50):
+        raise SamplingError("normal network profile must be at least 10Mbps and at most 50ms RTT")
+    if profile == "weak" and (bandwidth <= 0 or bandwidth > 3 or rtt < 150):
+        raise SamplingError("weak network profile must be bounded to 3Mbps and at least 150ms RTT")
+    tool = payload.get("tool")
+    if not isinstance(tool, dict):
+        raise SamplingError(f"{profile} network profile omitted tool identity")
+    if not str(tool.get("name") or "") or not str(tool.get("version") or ""):
+        raise SamplingError(f"{profile} network profile tool identity is incomplete")
+    if not _HEX64.fullmatch(str(tool.get("binary_sha256") or "").lower()):
+        raise SamplingError(f"{profile} network profile tool hash is invalid")
+    expected_bindings = {
+        "proxy_identity_sha256": proxy_identity_sha256,
+        "business_endpoint_sha256": business_endpoint_sha256,
+        "admin_endpoint_sha256": admin_endpoint_sha256,
+    }
+    for key, expected in expected_bindings.items():
+        actual = str(payload.get(key) or "").lower()
+        if not _HEX64.fullmatch(actual) or actual != expected:
+            raise SamplingError(f"{profile} network evidence {key} binding mismatch")
+    return {
+        "bandwidth_mbps": bandwidth,
+        "rtt_ms": rtt,
+        "artifact_sha256": _sha256(path),
+        "tool": {
+            "name": str(tool["name"]),
+            "version": str(tool["version"]),
+            "binary_sha256": str(tool["binary_sha256"]).lower(),
+        },
+        **expected_bindings,
+    }
+
+
+def _required_mapping(value: Any, *, label: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or not value:
+        raise SamplingError(f"scenario {label} is missing")
+    return dict(value)
+
+
+def _load_scenario(path: Path) -> dict[str, Any]:
+    payload = _load_json(path, label="scenario")
+    if payload.get("schema_version") != "costflow.staging_client_performance_scenario.v1":
+        raise SamplingError("scenario schema is missing or unsupported")
+    view = _required_mapping(payload.get("view"), label="view")
+    for key in ("view_key", "scope_key", "query_500_path", "sort_key", "filter_key"):
+        if not str(view.get(key) or "").strip():
+            raise SamplingError(f"scenario view.{key} is missing")
+    mutations = _required_mapping(payload.get("mutations"), label="mutations")
+    for key in (
+        "unrelated",
+        "unrelated_restore",
+        "incremental_normal",
+        "incremental_normal_restore",
+        "incremental_weak",
+        "incremental_weak_restore",
+    ):
+        _validate_request_spec(mutations.get(key), label=f"mutations.{key}")
+    task = _required_mapping(payload.get("task"), label="task")
+    for key in ("start", "status", "cancel"):
+        _validate_request_spec(task.get(key), label=f"task.{key}")
+    for key in ("id_pointer", "progress_pointer", "status_pointer", "cancelled_value"):
+        if not str(task.get(key) or "").strip():
+            raise SamplingError(f"scenario task.{key} is missing")
+    transfer = _required_mapping(payload.get("large_transfer"), label="large_transfer")
+    _validate_request_spec(transfer, label="large_transfer")
+    full_types = payload.get("full_recompute_job_types")
+    if (
+        not isinstance(full_types, list)
+        or not full_types
+        or not all(str(item or "").strip() for item in full_types)
+    ):
+        raise SamplingError("scenario full_recompute_job_types is missing")
+    return payload
+
+
+def _validate_request_spec(value: Any, *, label: str) -> None:
+    if not isinstance(value, dict):
+        raise SamplingError(f"scenario {label} request is missing")
+    method = str(value.get("method") or "GET").upper()
+    if method not in {"GET", "POST", "PATCH", "DELETE"}:
+        raise SamplingError(f"scenario {label} method is unsupported")
+    path = str(value.get("path") or "")
+    if not path.startswith("/") or path.startswith("//"):
+        raise SamplingError(f"scenario {label} path must be relative")
+    if value.get("service", "business") not in {"business", "admin"}:
+        raise SamplingError(f"scenario {label} service is unsupported")
+
+
+def _summarize(samples: Sequence[float]) -> dict[str, Any]:
+    raw = [float(value) for value in samples]
+    if not raw or any(not math.isfinite(value) or value < 0 for value in raw):
+        raise SamplingError("metric samples must be finite non-negative values")
+    ordered = sorted(raw)
+    rank = max(1, math.ceil(0.95 * len(ordered)))
+    return {
+        "samples_ms": raw,
+        "median_ms": statistics.median(ordered),
+        "p95_ms": ordered[rank - 1],
+        "max_ms": ordered[-1],
+    }
+
+
+def _assert_metric_budgets(metrics: Mapping[str, Mapping[str, Any]]) -> None:
+    limits = {
+        "login_session_ready_ms": {"p95_ms": 5_000.0, "max_ms": 10_000.0},
+        "main_interactive_ms": {"max_ms": 2_000.0},
+        "view_navigation_feedback_ms": {"max_ms": 100.0},
+        "hot_view_ms": {"p95_ms": 300.0},
+        "cold_view_500_ms": {"p95_ms": 1_500.0},
+        "sort_ms": {"p95_ms": 300.0},
+        "filter_ms": {"p95_ms": 300.0},
+        "unrelated_edit_pending_ms": {"max_ms": 50.0},
+        "cell_confirm_ms": {"p95_ms": 400.0, "max_ms": 800.0},
+        "current_client_repaint_ms": {"p95_ms": 500.0, "max_ms": 1_000.0},
+        "second_client_sse_normal_ms": {"p95_ms": 800.0, "max_ms": 1_500.0},
+        "second_client_sse_weak_ms": {"p95_ms": 2_000.0, "max_ms": 5_000.0},
+        "incremental_projection_ms": {"p95_ms": 1_000.0, "max_ms": 2_000.0},
+        "task_progress_interval_ms": {"max_ms": 500.0},
+        "task_cancel_ms": {"max_ms": 1_000.0},
+        "server_query_500_ms": {"p95_ms": 300.0, "max_ms": 1_000.0},
+    }
+    violations: list[str] = []
+    for metric_name, bounds in limits.items():
+        summary = metrics.get(metric_name) or {}
+        for statistic_name, maximum in bounds.items():
+            actual = float(summary.get(statistic_name, math.inf))
+            if actual > maximum:
+                violations.append(f"{metric_name}.{statistic_name}={actual:.3f}>{maximum:.3f}")
+    if violations:
+        raise SamplingError("staging client performance hard gate failed: " + "; ".join(violations))
+
+
+def _job_identity(item: Mapping[str, Any]) -> tuple[str, str]:
+    return str(item.get("job_id") or ""), str(item.get("job_type") or "")
+
+
+def _assert_no_full_recompute(
+    *,
+    event_name: str,
+    before: Sequence[Mapping[str, Any]],
+    after: Sequence[Mapping[str, Any]],
+    full_job_types: set[str],
+) -> dict[str, Any]:
+    before_ids = {_job_identity(item)[0] for item in before}
+    created = [item for item in after if _job_identity(item)[0] not in before_ids]
+    full = [item for item in created if _job_identity(item)[1] in full_job_types]
+    if full:
+        raise SamplingError(f"{event_name} created {len(full)} forbidden full recompute job(s)")
+    return {
+        "jobs_before": len(before),
+        "jobs_after": len(after),
+        "jobs_created": len(created),
+        "full_recompute_jobs_created": 0,
+        "created_job_type_hashes": sorted(_digest_text(_job_identity(item)[1]) for item in created),
+    }
+
+
+def _pointer(payload: Any, pointer: str) -> Any:
+    value = payload
+    for part in str(pointer or "").strip("/").split("/"):
+        if not part:
+            continue
+        if isinstance(value, dict) and part in value:
+            value = value[part]
+        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        else:
+            raise SamplingError(f"response omitted required JSON pointer /{pointer.strip('/')}")
+    return value
+
+
+def _expand(value: Any, substitutions: Mapping[str, Any]) -> Any:
+    if isinstance(value, dict):
+        return {key: _expand(item, substitutions) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_expand(item, substitutions) for item in value]
+    if isinstance(value, str):
+        result = value
+        for key, item in substitutions.items():
+            result = result.replace("{" + key + "}", str(item))
+        return result
+    return value
+
+
+def _event_matches(payload: Mapping[str, Any], expected: Mapping[str, str]) -> bool:
+    """Match only the change event caused by the measured mutation.
+
+    Some deployments wrap the mutation identity in ``payload`` or
+    ``authoritative``.  Flatten only dictionaries; never accept an event that
+    omits one of the exact operation/entity/client-mutation identities.
+    """
+
+    candidates: list[Mapping[str, Any]] = [payload]
+    index = 0
+    while index < len(candidates):
+        item = candidates[index]
+        index += 1
+        for child in item.values():
+            if isinstance(child, dict):
+                candidates.append(child)
+
+    aliases = {
+        "operation": ("operation",),
+        "entity_type": ("entity_type", "entityType"),
+        "entity_id": ("entity_id", "entity_key", "entityId"),
+        "client_mutation_id": ("client_mutation_id", "clientMutationId"),
+    }
+    for identity, keys in aliases.items():
+        wanted = str(expected.get(identity) or "")
+        if not wanted:
+            return False
+        observed = {
+            str(item.get(key) or "")
+            for item in candidates
+            for key in keys
+            if str(item.get(key) or "")
+        }
+        if wanted not in observed:
+            return False
+    return True
+
+
+def _mutation_event_identity(
+    spec: Mapping[str, Any], substitutions: Mapping[str, Any]
+) -> dict[str, str]:
+    expanded = _expand(dict(spec), substitutions)
+    body = expanded.get("json")
+    if not isinstance(body, dict):
+        raise SamplingError("measured mutation request omitted its JSON identity")
+    identity = {
+        "operation": str(body.get("operation") or ""),
+        "entity_type": str(body.get("entity_type") or ""),
+        "entity_id": str(body.get("entity_id") or body.get("entity_key") or ""),
+        "client_mutation_id": str(body.get("client_mutation_id") or ""),
+    }
+    if not all(identity.values()):
+        raise SamplingError(
+            "measured mutation must include operation/entity_type/entity_id/client_mutation_id"
+        )
+    return identity
+
+
+class _LiveHttp:
+    def __init__(
+        self,
+        *,
+        business_url: str,
+        admin_url: str,
+        session: _Session,
+        proxy: str,
+        timeout_seconds: float,
+    ) -> None:
+        import httpx
+
+        if not business_url.startswith("https://") or not admin_url.startswith("https://"):
+            raise SamplingError("live staging endpoints must use HTTPS")
+        self.business_url = business_url.rstrip("/")
+        self.admin_url = admin_url.rstrip("/")
+        self.session = session
+        if not str(proxy or "").strip():
+            raise SamplingError("live staging profile requires an explicit HTTPS CONNECT proxy")
+        self.client = httpx.Client(
+            verify=True,
+            proxy=proxy,
+            trust_env=False,
+            timeout=timeout_seconds,
+            headers={"Accept-Encoding": "gzip"},
+        )
+
+    def close(self) -> None:
+        self.client.close()
+
+    def _headers(self) -> dict[str, str]:
+        from costflow import __version__
+
+        return {
+            "Authorization": f"Bearer {self.session.token}",
+            "X-CostFlow-Actor-Session-Id": self.session.session_id,
+            "X-CostFlow-Client-Version": str(__version__),
+            "X-CostFlow-Operation-Id": uuid.uuid4().hex,
+            "X-CostFlow-Diagnostics-Id": uuid.uuid4().hex,
+        }
+
+    def authenticate_and_register(
+        self,
+        credentials: _LoginCredentials,
+    ) -> tuple[dict[str, Any], float]:
+        started = time.perf_counter()
+        try:
+            response = self.client.post(
+                self.business_url + "/auth/login",
+                json={
+                    "username": credentials.username,
+                    "password": credentials.password,
+                },
+                headers={"Accept": "application/json"},
+            )
+        except Exception as exc:
+            raise SamplingError(f"live authentication endpoint unavailable: {exc}") from exc
+        if response.status_code != 200:
+            raise SamplingError(f"live authentication failed with HTTP {response.status_code}")
+        try:
+            payload = response.json()
+        except Exception as exc:
+            raise SamplingError("live authentication response was not JSON") from exc
+        if not isinstance(payload, dict):
+            raise SamplingError("live authentication response was not an object")
+        token = str(payload.get("access_token") or "").strip()
+        user_id = str(payload.get("user_id") or "").strip()
+        org_id = str(payload.get("org_id") or "").strip()
+        project_ids = {
+            str(value or "").strip()
+            for value in (payload.get("project_ids") or [])
+            if str(value or "").strip()
+        }
+        if (
+            not token
+            or user_id != self.session.account_id
+            or org_id != self.session.org_id
+            or (self.session.project_id != "__org__" and self.session.project_id not in project_ids)
+        ):
+            raise SamplingError("live authentication scope did not match the bound session")
+        self.session.token = token
+        heartbeat, _ = self.heartbeat()
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        return heartbeat, elapsed_ms
+
+    def request(
+        self,
+        spec: Mapping[str, Any],
+        substitutions: Mapping[str, Any],
+    ) -> tuple[dict[str, Any], float, dict[str, Any]]:
+        expanded = _expand(dict(spec), substitutions)
+        service = str(expanded.get("service") or "business")
+        base = self.admin_url if service == "admin" else self.business_url
+        headers = self._headers()
+        body = expanded.get("json")
+        if isinstance(body, dict) and str(body.get("idempotency_key") or ""):
+            headers["Idempotency-Key"] = str(body["idempotency_key"])
+        started = time.perf_counter()
+        try:
+            response = self.client.request(
+                str(expanded.get("method") or "GET").upper(),
+                base + str(expanded["path"]),
+                headers=headers,
+                params=dict(expanded.get("params") or {}),
+                json=body,
+            )
+        except Exception as exc:
+            raise SamplingError(f"live endpoint unavailable for {service} request: {exc}") from exc
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        expected = expanded.get("expected_status", 200)
+        expected_statuses = (
+            {int(expected)} if isinstance(expected, int) else {int(value) for value in expected}
+        )
+        if response.status_code not in expected_statuses:
+            raise SamplingError(f"live {service} request failed with HTTP {response.status_code}")
+        body_bytes = len(response.content)
+        content_length = str(response.headers.get("content-length") or "").strip()
+        try:
+            wire_bytes = int(content_length) if content_length else body_bytes
+        except ValueError:
+            wire_bytes = body_bytes
+        try:
+            payload = response.json()
+        except Exception as exc:
+            raise SamplingError(f"live {service} response was not JSON") from exc
+        if not isinstance(payload, dict):
+            raise SamplingError(f"live {service} response was not an object")
+        return (
+            payload,
+            elapsed_ms,
+            {
+                "body_bytes": body_bytes,
+                "wire_bytes": wire_bytes,
+                "content_encoding": str(response.headers.get("content-encoding") or "").lower(),
+            },
+        )
+
+    def jobs(self) -> list[dict[str, Any]]:
+        payload, _, _ = self.request(
+            {"service": "business", "method": "GET", "path": "/jobs", "params": {"limit": 200}},
+            {},
+        )
+        items = payload.get("items")
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise SamplingError("compute job inventory is unavailable")
+        return [dict(item) for item in items]
+
+    def heartbeat(self) -> tuple[dict[str, Any], float]:
+        payload, elapsed, _ = self.request(
+            {
+                "service": "admin",
+                "method": "POST",
+                "path": "/sessions/heartbeat",
+                "json": {
+                    "session_id": self.session.session_id,
+                    "device_name": "2.2.2-staging-performance",
+                    "machine_id": _digest_text(platform.node())[:24],
+                    "app_version": "2.2.2",
+                },
+            },
+            {},
+        )
+        if payload.get("active") is not True:
+            raise SamplingError("staging heartbeat did not confirm an active session")
+        heartbeat_projects = {
+            str(value or "").strip()
+            for value in (payload.get("project_ids") or [])
+            if str(value or "").strip()
+        }
+        if (
+            str(payload.get("user_id") or "") != self.session.account_id
+            or str(payload.get("org_id") or "") != self.session.org_id
+            or (
+                self.session.project_id != "__org__"
+                and self.session.project_id not in heartbeat_projects
+            )
+        ):
+            raise SamplingError("staging heartbeat scope did not match the bound session")
+        return payload, elapsed
+
+    def wait_for_event(
+        self,
+        *,
+        scope_key: str,
+        after_event_id: int,
+        ready: threading.Event,
+        timeout_seconds: float,
+        expected: Mapping[str, str],
+    ) -> tuple[dict[str, Any], float]:
+        headers = self._headers()
+        headers.update(
+            {
+                "Accept": "text/event-stream",
+                "Cache-Control": "no-cache",
+                "Last-Event-ID": str(after_event_id),
+            }
+        )
+        started = time.perf_counter()
+        try:
+            with self.client.stream(
+                "GET",
+                self.business_url + "/events",
+                headers=headers,
+                params={"scope_key": scope_key, "last_event_id": after_event_id},
+                timeout=timeout_seconds,
+            ) as response:
+                if response.status_code != 200:
+                    raise SamplingError(f"SSE endpoint failed with HTTP {response.status_code}")
+                ready.set()
+                data_lines: list[str] = []
+                for line in response.iter_lines():
+                    if line.startswith("data:"):
+                        data_lines.append(line[5:].strip())
+                    elif not line and data_lines:
+                        payload = json.loads("\n".join(data_lines))
+                        if isinstance(payload, dict) and _event_matches(payload, expected):
+                            return payload, (time.perf_counter() - started) * 1000.0
+                        data_lines.clear()
+        except SamplingError:
+            raise
+        except Exception as exc:
+            raise SamplingError(f"SSE propagation was not observed: {exc}") from exc
+        raise SamplingError("SSE stream ended before a change event was observed")
+
+
+def _rows_from_payload(value: Any) -> list[dict[str, Any]]:
+    candidates: list[list[dict[str, Any]]] = []
+
+    def visit(item: Any) -> None:
+        if isinstance(item, list) and item and all(isinstance(row, dict) for row in item):
+            candidates.append([dict(row) for row in item])
+        elif isinstance(item, dict):
+            for child in item.values():
+                visit(child)
+
+    visit(value)
+    if not candidates:
+        raise SamplingError("500-row query response did not contain business rows")
+    return max(candidates, key=len)
+
+
+def _measure_call(call: Callable[[], Any]) -> tuple[Any, float]:
+    started = time.perf_counter()
+    result = call()
+    return result, (time.perf_counter() - started) * 1000.0
+
+
+def _measure_nonblocking(
+    executor: ThreadPoolExecutor,
+    app,
+    call: Callable[[], Any],
+) -> tuple[Any, float, float]:
+    scheduled = time.perf_counter()
+    future = executor.submit(call)
+    pending_ms = (time.perf_counter() - scheduled) * 1000.0
+    while not future.done():
+        app.processEvents()
+        time.sleep(0.001)
+    app.processEvents()
+    elapsed_ms = (time.perf_counter() - scheduled) * 1000.0
+    return future.result(), pending_ms, elapsed_ms
+
+
+def _qt_context():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+class _DesktopHarness:
+    """Exercise the real MainWindow cloud-authority and grid controller paths."""
+
+    def __init__(
+        self,
+        *,
+        app,
+        client: _LiveHttp,
+        timeout_seconds: float,
+    ) -> None:
+        from costflow.app.main_window import MainWindow
+
+        self.app = app
+        self.client = client
+        self.timeout_seconds = timeout_seconds
+        self._temporary = tempfile.TemporaryDirectory(prefix="costflow-staging-perf-")
+        started = time.perf_counter()
+        self.window = MainWindow()
+        self.startup_ms = (time.perf_counter() - started) * 1000.0
+
+    def configure(self) -> float:
+        from costflow.services.cloud_runtime import (
+            HttpCloudRuntime,
+            HttpxCloudRuntimeAdapter,
+            SessionReady,
+            VerifiedSnapshotStore,
+        )
+
+        started = time.perf_counter()
+        session = self.client.session
+
+        def ready() -> SessionReady:
+            return SessionReady(
+                user_id=session.account_id,
+                session_id=session.session_id,
+                active=True,
+            )
+
+        adapter = HttpxCloudRuntimeAdapter(
+            base_url=self.client.business_url,
+            token_provider=lambda: session.token,
+            session_id_provider=lambda: session.session_id,
+            session_registrar=ready,
+            session_ready_provider=ready,
+            client=self.client.client,
+            sse_read_timeout_seconds=min(2.0, self.timeout_seconds),
+        )
+        cache_path = Path(self._temporary.name) / "cache.sqlite"
+        runtime = HttpCloudRuntime(
+            adapter,
+            cache=VerifiedSnapshotStore(cache_path),
+            authorized_project_ids=(session.project_id,),
+            max_reconnect_attempts=1,
+        )
+        self.window._v2_configure_cloud_runtime(
+            runtime,
+            account_id=session.account_id,
+            org_id=session.org_id,
+            project_id=session.project_id,
+            authorized_project_ids=(session.project_id,),
+        )
+        self.window.show()
+        self.app.processEvents()
+        if not self.window.isVisible() or not self.window.isEnabled():
+            raise SamplingError("real MainWindow did not become interactive after session ready")
+        return (time.perf_counter() - started) * 1000.0
+
+    def load_view(self, view_key: str) -> tuple[float, float]:
+        from costflow.views.grid_columns import ViewMode
+
+        try:
+            mode = ViewMode(view_key)
+        except ValueError as exc:
+            raise SamplingError(f"scenario view_key is not a real ViewMode: {view_key}") from exc
+        self.window._v2_view_mode = mode
+        feedback_started = time.perf_counter()
+        if not self.window._v2_request_authoritative_view(mode):
+            raise SamplingError("real MainWindow authoritative view request did not start")
+        feedback_ms = (time.perf_counter() - feedback_started) * 1000.0
+        started = feedback_started
+        deadline = time.monotonic() + self.timeout_seconds
+        while self.window._v2_cloud_snapshot is None:
+            self.app.processEvents()
+            worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
+            if worker is not None and not worker.isRunning():
+                self.app.processEvents()
+                if self.window._v2_cloud_snapshot is None:
+                    raise SamplingError("real MainWindow cloud snapshot failed to publish")
+            if time.monotonic() >= deadline:
+                raise SamplingError("real MainWindow cloud view load timed out")
+            time.sleep(0.001)
+        self.app.processEvents()
+        return feedback_ms, (time.perf_counter() - started) * 1000.0
+
+    def published_row_count(self) -> int:
+        return len(self.window._v2_dyn_grid.grid_model().rows())
+
+    def apply_sort(self, column_key: str) -> float:
+        if column_key not in {
+            column.key for column in self.window._v2_dyn_grid.grid_model().columns()
+        }:
+            raise SamplingError(f"scenario sort_key is not visible: {column_key}")
+        self.window._v2_grid_header_filters = {}
+        self.window._v2_grid_header_sorts = {column_key: "asc"}
+        _, elapsed = _measure_call(self.window._v2_apply_header_filters)
+        self.app.processEvents()
+        return elapsed
+
+    def apply_filter(self, column_key: str) -> float:
+        from costflow.views.excel_header_menu import TEXT_CONTAINS, HeaderFilterSpec
+
+        rows = list(self.window._v2_dyn_grid.grid_model().rows())
+        if not rows:
+            raise SamplingError("real MainWindow view has no rows to filter")
+        sample = str(rows[0].cells.get(column_key, "") or "")
+        if not sample:
+            raise SamplingError(f"scenario filter_key has no non-empty sample: {column_key}")
+        self.window._v2_grid_header_sorts = {}
+        self.window._v2_grid_header_filters = {
+            column_key: HeaderFilterSpec(
+                column_key=column_key,
+                text_mode=TEXT_CONTAINS,
+                text_query=sample[: max(1, len(sample) // 2)],
+            )
+        }
+        _, elapsed = _measure_call(self.window._v2_apply_header_filters)
+        self.app.processEvents()
+        return elapsed
+
+    def repaint_authoritative(self, view_key: str) -> float:
+        _, elapsed = self.load_view(view_key)
+        rows = self.window._v2_dyn_grid.grid_model().rows()
+        if not rows:
+            raise SamplingError("authoritative mutation repaint published no rows")
+        return elapsed
+
+    def close(self) -> None:
+        self.window.close()
+        self.app.processEvents()
+        self.window.deleteLater()
+        self.app.processEvents()
+        self._temporary.cleanup()
+
+
+def _request_spec_for_query(view: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "service": "business",
+        "method": "GET",
+        "path": str(view["query_500_path"]),
+        "params": {**dict(view.get("query_500_params") or {}), "limit": 500},
+    }
+
+
+def _observe_no_recompute(
+    *,
+    event_name: str,
+    client: _LiveHttp,
+    full_types: set[str],
+    call: Callable[[], Any],
+    executor: ThreadPoolExecutor,
+    app,
+) -> tuple[Any, dict[str, Any]]:
+    before, _, _ = _measure_nonblocking(executor, app, client.jobs)
+    result = call()
+    after, _, _ = _measure_nonblocking(executor, app, client.jobs)
+    return result, _assert_no_full_recompute(
+        event_name=event_name,
+        before=before,
+        after=after,
+        full_job_types=full_types,
+    )
+
+
+def _run_profile_mutation(
+    *,
+    profile: str,
+    primary: _LiveHttp,
+    secondary: _LiveHttp,
+    spec: Mapping[str, Any],
+    restore_spec: Mapping[str, Any],
+    scope_key: str,
+    manifest_event_sequence: int,
+    executor: ThreadPoolExecutor,
+    app,
+    run_id: str,
+    timeout_seconds: float,
+    repaint: Callable[[], float] | None = None,
+) -> dict[str, Any]:
+    substitutions: dict[str, Any] = {"RUN_ID": run_id}
+    expected_event = _mutation_event_identity(spec, substitutions)
+    ready = threading.Event()
+    event_future = executor.submit(
+        secondary.wait_for_event,
+        scope_key=scope_key,
+        after_event_id=manifest_event_sequence,
+        ready=ready,
+        timeout_seconds=timeout_seconds,
+        expected=expected_event,
+    )
+    if not ready.wait(min(5.0, timeout_seconds)):
+        raise SamplingError(f"{profile} SSE stream did not become ready")
+    mutation_started = time.perf_counter()
+    try:
+        (response, request_ms, _), pending_ms, confirm_ms = _measure_nonblocking(
+            executor,
+            app,
+            lambda: primary.request(spec, substitutions),
+        )
+        substitutions.update(
+            {
+                "REVISION": response.get("revision", ""),
+                "ENTITY_ID": response.get("entity_id") or response.get("entity_key") or "",
+            }
+        )
+        event_deadline = time.monotonic() + timeout_seconds
+        while not event_future.done():
+            app.processEvents()
+            if time.monotonic() >= event_deadline:
+                raise SamplingError(f"{profile} exact SSE mutation event timed out")
+            time.sleep(0.001)
+        event, stream_elapsed_ms = event_future.result()
+        propagation_ms = (time.perf_counter() - mutation_started) * 1000.0
+        authoritative = response.get("authoritative")
+        if not isinstance(authoritative, dict):
+            raise SamplingError("mutation response omitted authoritative readback")
+        repaint_ms = float(repaint()) if repaint is not None else 0.0
+        queued = response.get("queued_jobs")
+        if not isinstance(queued, list) or not queued:
+            raise SamplingError("incremental mutation did not return a queued projection job")
+        incremental_started = time.perf_counter()
+        output_revisions = []
+        progress_samples = []
+        for queued_job in queued:
+            if not isinstance(queued_job, dict) or not str(queued_job.get("job_id") or ""):
+                raise SamplingError("incremental mutation returned an invalid job identity")
+            job_id = str(queued_job["job_id"])
+            deadline = time.monotonic() + timeout_seconds
+            while True:
+                (job, _, _), _, _ = _measure_nonblocking(
+                    executor,
+                    app,
+                    lambda identity=job_id: primary.request(
+                        {
+                            "service": "business",
+                            "method": "GET",
+                            "path": f"/jobs/{identity}",
+                        },
+                        substitutions,
+                    ),
+                )
+                progress_samples.append((time.perf_counter() - incremental_started) * 1000.0)
+                if str(job.get("status") or "") in {"succeeded", "done"}:
+                    if job.get("output_revision") is None:
+                        raise SamplingError("incremental projection job omitted output_revision")
+                    output_revisions.append(int(job["output_revision"]))
+                    break
+                if str(job.get("status") or "") in {"failed", "dead"}:
+                    raise SamplingError("incremental projection job failed")
+                if time.monotonic() >= deadline:
+                    raise SamplingError("incremental projection job timed out")
+                app.processEvents()
+                time.sleep(0.01)
+        incremental_ms = (time.perf_counter() - incremental_started) * 1000.0
+        return {
+            "pending_ms": pending_ms,
+            "request_ms": request_ms,
+            "confirm_ms": confirm_ms,
+            "repaint_ms": repaint_ms,
+            "propagation_ms": propagation_ms,
+            "stream_elapsed_ms": stream_elapsed_ms,
+            "incremental_projection_ms": incremental_ms,
+            "event_sequence": int(event.get("event_sequence") or event.get("sequence") or 0),
+            "queued_job_count": len(queued),
+            "output_revisions": output_revisions,
+            "job_poll_samples_ms": progress_samples,
+            "event_identity_hash": _digest_text(
+                json.dumps(expected_event, sort_keys=True, separators=(",", ":"))
+            ),
+        }
+    finally:
+        try:
+            _measure_nonblocking(
+                executor,
+                app,
+                lambda: primary.request(restore_spec, substitutions),
+            )
+        except Exception as exc:
+            raise SamplingError(f"{profile} staging mutation restore failed: {exc}") from exc
+
+
+def _run_unrelated_mutation(
+    *,
+    primary: _LiveHttp,
+    spec: Mapping[str, Any],
+    restore_spec: Mapping[str, Any],
+    executor: ThreadPoolExecutor,
+    app,
+    run_id: str,
+    repaint: Callable[[], float],
+) -> dict[str, float]:
+    substitutions: dict[str, Any] = {"RUN_ID": run_id}
+    try:
+        (response, _request_ms, _), pending_ms, confirm_ms = _measure_nonblocking(
+            executor,
+            app,
+            lambda: primary.request(spec, substitutions),
+        )
+        authoritative = response.get("authoritative")
+        if not isinstance(authoritative, dict):
+            raise SamplingError("unrelated mutation omitted authoritative readback")
+        substitutions.update(
+            {
+                "REVISION": response.get("revision", ""),
+                "ENTITY_ID": response.get("entity_id") or response.get("entity_key") or "",
+            }
+        )
+        return {
+            "pending_ms": pending_ms,
+            "confirm_ms": confirm_ms,
+            "repaint_ms": float(repaint()),
+        }
+    finally:
+        try:
+            _measure_nonblocking(
+                executor,
+                app,
+                lambda: primary.request(restore_spec, substitutions),
+            )
+            repaint()
+        except Exception as exc:
+            raise SamplingError(f"unrelated staging mutation restore failed: {exc}") from exc
+
+
+def _measure_task(
+    *,
+    client: _LiveHttp,
+    task: Mapping[str, Any],
+    run_id: str,
+    timeout_seconds: float,
+) -> tuple[list[float], float]:
+    substitutions: dict[str, Any] = {"RUN_ID": run_id}
+    started, _, _ = client.request(task["start"], substitutions)
+    task_id = str(_pointer(started, str(task["id_pointer"])))
+    if not task_id:
+        raise SamplingError("task start returned an empty identity")
+    substitutions["TASK_ID"] = task_id
+    progress_times: list[float] = []
+    last_progress: Any = object()
+    deadline = time.monotonic() + timeout_seconds
+    cancellation_confirmed = False
+    try:
+        while len(progress_times) < 2:
+            status, _, _ = client.request(task["status"], substitutions)
+            progress = _pointer(status, str(task["progress_pointer"]))
+            if progress != last_progress:
+                progress_times.append(time.perf_counter() * 1000.0)
+                last_progress = progress
+            if time.monotonic() >= deadline:
+                raise SamplingError("task did not publish two progress updates")
+            time.sleep(0.05)
+        cancel_started = time.perf_counter()
+        cancelled, _, _ = client.request(task["cancel"], substitutions)
+        cancel_ms = (time.perf_counter() - cancel_started) * 1000.0
+        if str(_pointer(cancelled, str(task["status_pointer"]))) != str(task["cancelled_value"]):
+            raise SamplingError("task cancel response did not confirm cancellation")
+        cancellation_confirmed = True
+        intervals = [
+            right - left for left, right in zip(progress_times, progress_times[1:], strict=False)
+        ]
+        return intervals, cancel_ms
+    finally:
+        if not cancellation_confirmed:
+            try:
+                client.request(task["cancel"], substitutions)
+            except Exception as exc:
+                raise SamplingError(f"staging task cleanup failed: {exc}") from exc
+
+
+def _machine_payload(
+    *,
+    binding: dict[str, str],
+    sessions: list[dict[str, str]],
+    networks: dict[str, Any],
+    scenario_sha256: str,
+    observations: dict[str, Any],
+    metrics: dict[str, Any],
+    ui_gap: dict[str, Any],
+    tool_identity: dict[str, Any],
+) -> dict[str, Any]:
+    missing_metrics = sorted(set(REQUIRED_METRIC_NAMES) - set(metrics))
+    missing_events = sorted(set(ZERO_RECOMPUTE_EVENTS) - set(observations))
+    if missing_metrics or missing_events:
+        raise SamplingError(
+            f"machine evidence incomplete: metrics={missing_metrics}, events={missing_events}"
+        )
+    if any(
+        observations[name].get("full_recompute_jobs_created") != 0 for name in ZERO_RECOMPUTE_EVENTS
+    ):
+        raise SamplingError("machine evidence includes a forbidden full recompute")
+    payload = {
+        "schema_version": "costflow.staging_client_performance.v1",
+        "ready": True,
+        "claim_scope": "live_staging_client_runtime",
+        "binding": dict(binding),
+        "sessions": sessions,
+        "network_profiles": networks,
+        "scenario_sha256": scenario_sha256,
+        "observations": observations,
+        "metrics": metrics,
+        "ui_event_loop_gap": ui_gap,
+        "tool_identity": tool_identity,
+    }
+    if _contains_sensitive_key(payload):
+        raise SamplingError("machine evidence unexpectedly contains a sensitive field")
+    return payload
+
+
+def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
+    binding = _verify_binding(args)
+    scenario = _load_scenario(args.scenario)
+    session_a, session_b = _load_sessions()
+    login_a = _load_login_credentials("A")
+    normal_urls = (
+        str(os.environ.get("COSTFLOW_STAGING_PERF_BUSINESS_API_URL_NORMAL") or "").strip(),
+        str(os.environ.get("COSTFLOW_STAGING_PERF_ADMIN_API_URL_NORMAL") or "").strip(),
+    )
+    weak_urls = (
+        str(os.environ.get("COSTFLOW_STAGING_PERF_BUSINESS_API_URL_WEAK") or "").strip(),
+        str(os.environ.get("COSTFLOW_STAGING_PERF_ADMIN_API_URL_WEAK") or "").strip(),
+    )
+    if not all((*normal_urls, *weak_urls)):
+        raise SamplingError("normal and weak live endpoint environment values are required")
+    proxies = {
+        "normal": str(os.environ.get("COSTFLOW_STAGING_PERF_HTTPS_PROXY_NORMAL") or "").strip(),
+        "weak": str(os.environ.get("COSTFLOW_STAGING_PERF_HTTPS_PROXY_WEAK") or "").strip(),
+    }
+    if not all(proxies.values()):
+        raise SamplingError("normal and weak HTTPS CONNECT proxy environment values are required")
+    networks = {
+        profile: _load_network_evidence(
+            evidence,
+            profile,
+            proxy_identity_sha256=_digest_text(proxies[profile]),
+            business_endpoint_sha256=_digest_text(urls[0].rstrip("/")),
+            admin_endpoint_sha256=_digest_text(urls[1].rstrip("/")),
+        )
+        for profile, urls, evidence in (
+            ("normal", normal_urls, args.normal_network_evidence),
+            ("weak", weak_urls, args.weak_network_evidence),
+        )
+    }
+    clients = {
+        (profile, session.label): _LiveHttp(
+            business_url=urls[0],
+            admin_url=urls[1],
+            session=session,
+            proxy=proxies[profile],
+            timeout_seconds=args.timeout_seconds,
+        )
+        for profile, urls in (("normal", normal_urls), ("weak", weak_urls))
+        for session in (session_a, session_b)
+    }
+    app = _qt_context()
+    from PyQt6.QtCore import QTimer
+
+    from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+
+    probe = UiEventLoopGapProbe(p95_limit_ms=50.0, maximum_limit_ms=150.0)
+    timer = QTimer()
+    timer.setInterval(5)
+    gap_samples: list[float] = []
+    last_tick = time.perf_counter()
+
+    def record_gap() -> None:
+        nonlocal last_tick
+        observed = time.perf_counter()
+        gap_samples.append(max(0.0, (observed - last_tick) * 1000.0))
+        last_tick = observed
+        probe.record(observed)
+
+    probe.record(last_tick)
+    timer.timeout.connect(record_gap)
+    timer.start()
+    executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="staging-perf")
+    observations: dict[str, Any] = {}
+    samples: dict[str, list[float]] = {name: [] for name in REQUIRED_METRIC_NAMES}
+    full_types = {str(item) for item in scenario["full_recompute_job_types"]}
+    view = scenario["view"]
+    query_spec = _request_spec_for_query(view)
+    run_id = uuid.uuid4().hex
+    desktop = None
+    try:
+        normal_a = clients[("normal", "A")]
+        normal_b = clients[("normal", "B")]
+        weak_a = clients[("weak", "A")]
+        weak_b = clients[("weak", "B")]
+
+        for sample_index in range(args.samples):
+            before_startup, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
+            if desktop is not None:
+                desktop.close()
+            desktop = _DesktopHarness(
+                app=app,
+                client=normal_a,
+                timeout_seconds=args.timeout_seconds,
+            )
+            current_desktop = desktop
+            samples["startup_ms"].append(desktop.startup_ms)
+            observations["startup"] = _assert_no_full_recompute(
+                event_name="startup",
+                before=before_startup,
+                after=_measure_nonblocking(executor, app, normal_a.jobs)[0],
+                full_types=full_types,
+            )
+
+            login_jobs_before, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
+            (_, _login_pending_ms, login_ms) = _measure_nonblocking(
+                executor,
+                app,
+                lambda: normal_a.authenticate_and_register(login_a),
+            )
+            observations["login"] = _assert_no_full_recompute(
+                event_name="login",
+                before=login_jobs_before,
+                after=_measure_nonblocking(executor, app, normal_a.jobs)[0],
+                full_job_types=full_types,
+            )
+            samples["login_session_ready_ms"].append(login_ms)
+            (weak_heartbeat, weak_heartbeat_ms), _, _ = _measure_nonblocking(
+                executor, app, weak_a.heartbeat
+            )
+            del weak_heartbeat
+            networks["weak"].setdefault("observed_heartbeat_ms", []).append(weak_heartbeat_ms)
+            if weak_heartbeat_ms < networks["weak"]["rtt_ms"]:
+                raise SamplingError("weak live endpoint bypassed the declared RTT shaping")
+            if sample_index == 0:
+                _measure_nonblocking(executor, app, normal_b.heartbeat)
+                _measure_nonblocking(executor, app, weak_b.heartbeat)
+
+            samples["main_interactive_ms"].append(desktop.configure())
+
+            navigation_jobs_before, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
+            navigation_feedback_ms, cold_ms = desktop.load_view(str(view["view_key"]))
+            samples["view_navigation_feedback_ms"].append(navigation_feedback_ms)
+            if desktop.published_row_count() < 500:
+                raise SamplingError(
+                    "real MainWindow cold view did not publish at least 500 authoritative rows"
+                )
+            observations["view_navigation"] = _assert_no_full_recompute(
+                event_name="view_navigation",
+                before=navigation_jobs_before,
+                after=_measure_nonblocking(executor, app, normal_a.jobs)[0],
+                full_job_types=full_types,
+            )
+            (query_payload, query_ms, _), _, _ = _measure_nonblocking(
+                executor, app, lambda: normal_a.request(query_spec, {})
+            )
+            rows = _rows_from_payload(query_payload)
+            if len(rows) < 500:
+                raise SamplingError(f"500-row query returned only {len(rows)} rows")
+            samples["cold_view_500_ms"].append(cold_ms)
+            samples["server_query_500_ms"].append(query_ms)
+
+            _, hot_ms = desktop.load_view(str(view["view_key"]))
+            samples["hot_view_ms"].append(hot_ms)
+
+            sort_key = str(view["sort_key"])
+            sort_ms, observations["sort"] = _observe_no_recompute(
+                event_name="sort",
+                client=normal_a,
+                full_types=full_types,
+                call=lambda d=current_desktop, key=sort_key: d.apply_sort(key),
+                executor=executor,
+                app=app,
+            )
+            samples["sort_ms"].append(float(sort_ms))
+            filter_key = str(view["filter_key"])
+            filter_ms, observations["filter"] = _observe_no_recompute(
+                event_name="filter",
+                client=normal_a,
+                full_types=full_types,
+                call=lambda d=current_desktop, key=filter_key: d.apply_filter(key),
+                executor=executor,
+                app=app,
+            )
+            samples["filter_ms"].append(float(filter_ms))
+
+            (manifest, _, _), _, _ = _measure_nonblocking(
+                executor,
+                app,
+                lambda: normal_a.request(
+                    {
+                        "service": "business",
+                        "method": "GET",
+                        "path": "/runtime/snapshots/manifest",
+                        "params": {
+                            "view_key": view["view_key"],
+                            "scope_key": view["scope_key"],
+                            "limit": 500,
+                        },
+                    },
+                    {},
+                ),
+            )
+            before_unrelated, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)
+            unrelated_result = _run_unrelated_mutation(
+                primary=normal_a,
+                spec=scenario["mutations"]["unrelated"],
+                restore_spec=scenario["mutations"]["unrelated_restore"],
+                executor=executor,
+                app=app,
+                run_id=f"{run_id}-unrelated-{sample_index}",
+                repaint=lambda d=current_desktop, key=str(view["view_key"]): (
+                    d.repaint_authoritative(key)
+                ),
+            )
+            observations["unrelated_edit"] = _assert_no_full_recompute(
+                event_name="unrelated_edit",
+                before=before_unrelated,
+                after=_measure_nonblocking(executor, app, normal_a.jobs)[0],
+                full_job_types=full_types,
+            )
+            samples["unrelated_edit_pending_ms"].append(unrelated_result["pending_ms"])
+            samples["cell_confirm_ms"].append(unrelated_result["confirm_ms"])
+            samples["current_client_repaint_ms"].append(unrelated_result["repaint_ms"])
+
+            normal_result = _run_profile_mutation(
+                profile="normal",
+                primary=normal_a,
+                secondary=normal_b,
+                spec=scenario["mutations"]["incremental_normal"],
+                restore_spec=scenario["mutations"]["incremental_normal_restore"],
+                scope_key=str(view["scope_key"]),
+                manifest_event_sequence=int(manifest.get("event_sequence") or 0),
+                executor=executor,
+                app=app,
+                run_id=f"{run_id}-normal-{sample_index}",
+                timeout_seconds=args.timeout_seconds,
+            )
+            samples["second_client_sse_normal_ms"].append(normal_result["propagation_ms"])
+            samples["incremental_projection_ms"].append(normal_result["incremental_projection_ms"])
+
+            (weak_manifest, _, _), _, _ = _measure_nonblocking(
+                executor,
+                app,
+                lambda: weak_a.request(
+                    {
+                        "service": "business",
+                        "method": "GET",
+                        "path": "/runtime/snapshots/manifest",
+                        "params": {
+                            "view_key": view["view_key"],
+                            "scope_key": view["scope_key"],
+                            "limit": 500,
+                        },
+                    },
+                    {},
+                ),
+            )
+            weak_result = _run_profile_mutation(
+                profile="weak",
+                primary=weak_a,
+                secondary=weak_b,
+                spec=scenario["mutations"]["incremental_weak"],
+                restore_spec=scenario["mutations"]["incremental_weak_restore"],
+                scope_key=str(view["scope_key"]),
+                manifest_event_sequence=int(weak_manifest.get("event_sequence") or 0),
+                executor=executor,
+                app=app,
+                run_id=f"{run_id}-weak-{sample_index}",
+                timeout_seconds=args.timeout_seconds,
+            )
+            samples["second_client_sse_weak_ms"].append(weak_result["propagation_ms"])
+
+            (progress_intervals, cancel_ms), _, _ = _measure_nonblocking(
+                executor,
+                app,
+                lambda index=sample_index: _measure_task(
+                    client=normal_a,
+                    task=scenario["task"],
+                    run_id=f"{run_id}-task-{index}",
+                    timeout_seconds=args.timeout_seconds,
+                ),
+            )
+            samples["task_progress_interval_ms"].extend(progress_intervals)
+            samples["task_cancel_ms"].append(cancel_ms)
+
+            for profile_name, transfer_client in (
+                ("normal", normal_a),
+                ("weak", weak_a),
+            ):
+                (transfer_payload, transfer_ms, transfer_meta), _, _ = _measure_nonblocking(
+                    executor,
+                    app,
+                    lambda c=transfer_client, profile=profile_name, index=sample_index: c.request(
+                        scenario["large_transfer"],
+                        {"RUN_ID": f"{run_id}-{profile}-{index}"},
+                    ),
+                )
+                del transfer_payload
+                transfer_bytes = int(transfer_meta["wire_bytes"])
+                if transfer_bytes <= 0:
+                    raise SamplingError("large gzip transfer returned no bytes")
+                if "gzip" not in str(transfer_meta["content_encoding"]):
+                    raise SamplingError("large transfer response was not gzip encoded")
+                transfer_budget_ms = 1_500.0 + (transfer_bytes / (300.0 * 1024.0)) * 1_000.0
+                if transfer_ms > transfer_budget_ms:
+                    raise SamplingError(f"{profile_name} gzip transfer exceeded size-bound budget")
+                networks[profile_name].setdefault("large_transfer_samples", []).append(
+                    {
+                        "gzip_bytes": transfer_bytes,
+                        "elapsed_ms": transfer_ms,
+                        "budget_ms": transfer_budget_ms,
+                    }
+                )
+                if profile_name == "weak":
+                    samples["large_gzip_transfer_ms"].append(transfer_ms)
+    finally:
+        timer.stop()
+        if desktop is not None:
+            desktop.close()
+        app.processEvents()
+        app.closeAllWindows()
+        app.quit()
+        executor.shutdown(wait=True, cancel_futures=True)
+        for client in clients.values():
+            client.close()
+
+    stats = probe.snapshot()
+    ui_gap = {
+        "samples_ms": gap_samples,
+        "p95_ms": stats.p95_ms,
+        "max_ms": stats.maximum_ms,
+        "within_budget": stats.within_budget,
+    }
+    if not stats.within_budget:
+        raise SamplingError("Qt event-loop gap exceeded the staging hard gate")
+    metrics = {key: _summarize(value) for key, value in samples.items()}
+    _assert_metric_budgets(metrics)
+    script_path = Path(__file__).resolve()
+    return _machine_payload(
+        binding=binding,
+        sessions=[session_a.public_identity(), session_b.public_identity()],
+        networks=networks,
+        scenario_sha256=_sha256(args.scenario),
+        observations=observations,
+        metrics=metrics,
+        ui_gap=ui_gap,
+        tool_identity={
+            "script_sha256": _sha256(script_path),
+            "python_executable_sha256": _sha256(Path(sys.executable)),
+            "python_version": platform.python_version(),
+            "platform": platform.platform(),
+            "processor_count": os.cpu_count(),
+        },
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--tree", required=True)
+    parser.add_argument("--source-archive", required=True, type=Path)
+    parser.add_argument("--source-archive-sha256", required=True)
+    parser.add_argument("--scenario", required=True, type=Path)
+    parser.add_argument("--normal-network-evidence", required=True, type=Path)
+    parser.add_argument("--weak-network-evidence", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--timeout-seconds", type=float, default=30.0)
+    parser.add_argument("--samples", type=int, default=3, choices=range(1, 21))
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        payload = _live_measure(args)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            newline="\n",
+            dir=args.output.parent,
+            delete=False,
+        ) as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write("\n")
+            temporary = Path(stream.name)
+        os.replace(temporary, args.output)
+        print(
+            json.dumps(
+                {
+                    "ready": True,
+                    "output": str(args.output),
+                    "sha256": _sha256(args.output),
+                },
+                sort_keys=True,
+            )
+        )
+        return 0
+    except Exception as exc:
+        print(
+            json.dumps(
+                {
+                    "ready": False,
+                    "error": str(exc),
+                    "output": str(args.output),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
