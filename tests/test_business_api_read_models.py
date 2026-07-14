@@ -916,7 +916,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
             return [{"project_id": "project-1", "paid_amount": 120.0}]
         if "from cloud_project_budget_versions" in lowered:
             return [{"project_id": "project-1", "budget_amount": 1000.0}]
-        if "from cloud_cost_snapshots" in lowered:
+        if "from business_project_rollup_rows" in lowered:
             return [{"project_id": "project-1", "dynamic_cost": 250.0}]
         if "from cloud_user_column_preferences" in lowered:
             return [{"preferences_json": {"hidden_columns": ["summary_budget_overrun"]}}]
@@ -944,7 +944,8 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 1000.0
     assert any("from business_flow_projection_leaf_rows" in query for query in observed_queries)
     assert not any("from split_rows" in query for query in observed_queries)
-    assert any("sum(total_dynamic)" in query for query in observed_queries)
+    assert any("summary_dynamic_cost" in query for query in observed_queries)
+    assert not any("from cloud_cost_snapshots" in query for query in observed_queries)
     assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
     assert cost_summary["entity_revisions"] == {
         "project-1:override_pending_cost": 5,
@@ -984,7 +985,7 @@ def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
                 "cloud_user_column_preferences",
                 "business_flow_projection_leaf_rows",
                 "cloud_project_budget_versions",
-                "cloud_cost_snapshots",
+                "business_project_rollup_rows",
                 "data_source_meta",
                 "cloud_off_process_cost",
             )

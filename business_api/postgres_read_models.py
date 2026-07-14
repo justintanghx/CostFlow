@@ -1224,10 +1224,11 @@ class PostgresReadModelProvider:
     def _dynamic_costs_by_project(self) -> dict[str, float]:
         rows = self._fetchall_optional(
             """
-            select project_id, sum(total_dynamic) as dynamic_cost
-            from cloud_cost_snapshots
-            where org_id = %s and coalesce(is_deleted, 0) = 0
-            group by project_id
+            select project_id,
+                   coalesce(nullif(values->>'summary_dynamic_cost', ''), '0')::numeric
+                     as dynamic_cost
+            from business_project_rollup_rows
+            where org_id = %s
             """,
             (self._org_id,),
         )
