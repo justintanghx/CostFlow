@@ -67,7 +67,9 @@ cloud-only desktop runtime:
 - `/events` replays durable PostgreSQL change events from `Last-Event-ID` and
   streams new `LISTEN/NOTIFY` events without proxy buffering. Organization
   subscriptions combine only `__org__` events and the caller's authorized
-  project events;
+  project events. Mutation-backed frames carry the durable
+  `client_mutation_id`; import and other non-mutation frames carry an empty
+  value;
 - typed mutations use field/row/collection revisions, idempotency keys and
   authoritative conflict metadata;
 - every registered compute job has a persisted-output handler, including

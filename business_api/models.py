@@ -330,6 +330,7 @@ class ChangeEventItem(BaseModel):
     audit_id: str
     operation_id: str
     diagnostics_id: str
+    client_mutation_id: str = ""
     operation: str
     entity_type: str
     entity_id: str = ""

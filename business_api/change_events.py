@@ -139,13 +139,19 @@ class PostgresChangeEventStore:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
-                    select event_sequence,event_id,scope_key,audit_id,operation_id,
-                           diagnostics_id,operation,entity_type,entity_id,field_key,
-                           revision_scope,revision,actor_id,actor_display_name,
-                           authoritative_result,content_hash,is_deleted,created_at
-                    from business_change_events
-                    where scope_key=any(%s) and event_sequence>%s
-                    order by event_sequence
+                    select events.event_sequence,events.event_id,events.scope_key,
+                           events.audit_id,events.operation_id,events.diagnostics_id,
+                           coalesce(mutation.client_mutation_id,'') as client_mutation_id,
+                           events.operation,events.entity_type,events.entity_id,
+                           events.field_key,events.revision_scope,events.revision,
+                           events.actor_id,events.actor_display_name,
+                           events.authoritative_result,events.content_hash,
+                           events.is_deleted,events.created_at
+                    from business_change_events events
+                    left join business_mutations mutation
+                      on mutation.audit_id=events.audit_id
+                    where events.scope_key=any(%s) and events.event_sequence>%s
+                    order by events.event_sequence
                     limit %s
                     """,
                     (list(visible_scopes), max(0, int(after_event_id)), bounded + 1),
@@ -261,6 +267,7 @@ def _event_item(row: dict[str, Any]) -> ChangeEventItem:
         audit_id=str(row.get("audit_id") or ""),
         operation_id=str(row.get("operation_id") or ""),
         diagnostics_id=str(row.get("diagnostics_id") or ""),
+        client_mutation_id=str(row.get("client_mutation_id") or ""),
         operation=str(row.get("operation") or ""),
         entity_type=str(row.get("entity_type") or ""),
         entity_id=str(row.get("entity_id") or ""),

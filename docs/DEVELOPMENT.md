@@ -284,7 +284,10 @@ server-built widget payloads; metrics benchmark choices and contract remarks
 are shared typed PostgreSQL writes, while cost-report capture is a persisted
 server job. Durable change events use SSE replay plus `LISTEN/NOTIFY`; an
 organization subscription combines `__org__` events with only the caller's
-authorized project events. Sessions have a server-side seven-day absolute age,
+authorized project events. Mutation-backed events expose the persisted
+`client_mutation_id` through one indexed audit join, while non-mutation events
+retain an explicit empty value, so clients can correlate an exact write without
+accepting an adjacent event. Sessions have a server-side seven-day absolute age,
 and every async database component shares one bounded PostgreSQL pool with
 pool-wait metrics. Full flow-leaf rebuilds partition the stable source order
 across at most four spawn-isolated compute processes, retain the established

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from business_api.app import create_app
 from business_api.change_events import (
     InMemoryChangeEventStore,
+    PostgresChangeEventStore,
     canonical_content_hash,
     sse_event_stream,
 )
@@ -150,6 +152,7 @@ def _event(sequence: int = 41, *, scope_key: str = "p1") -> ChangeEventItem:
         audit_id="audit-1",
         operation_id="op-1",
         diagnostics_id="diag-1",
+        client_mutation_id="client-1",
         operation="upsert",
         entity_type="project_profile",
         entity_id="p1",
@@ -350,6 +353,82 @@ def test_sse_replays_last_event_id_with_durable_sequence() -> None:
     assert frame.startswith("id: 42\nevent: business-change\n")
     assert '"event_sequence":42' in frame
     assert '"scope_key":"p1"' in frame
+    assert '"client_mutation_id":"client-1"' in frame
+
+
+def test_postgres_event_store_joins_durable_mutation_identity_once() -> None:
+    row = {
+        "event_sequence": 42,
+        "event_id": "evt-42",
+        "scope_key": "p1",
+        "audit_id": "audit-42",
+        "operation_id": "op-42",
+        "diagnostics_id": "diag-42",
+        "client_mutation_id": "client-42",
+        "operation": "upsert",
+        "entity_type": "project_profile",
+        "entity_id": "p1",
+        "field_key": "latest_progress",
+        "revision_scope": "field",
+        "revision": 8,
+        "actor_id": "u1",
+        "actor_display_name": "Tester",
+        "authoritative_result": {"project_id": "p1", "value": "new"},
+        "content_hash": "a" * 64,
+        "is_deleted": False,
+        "created_at": "2026-07-15T00:00:00Z",
+    }
+    non_mutation_row = {
+        **row,
+        "event_sequence": 43,
+        "event_id": "evt-43",
+        "audit_id": "import-audit-43",
+        "client_mutation_id": None,
+        "operation": "import",
+    }
+
+    class Cursor:
+        query = ""
+        executions = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, query, _params):
+            self.executions += 1
+            self.query = " ".join(str(query).split()).lower()
+
+        async def fetchall(self):
+            return [row, non_mutation_row]
+
+    cursor = Cursor()
+
+    class Connection:
+        @staticmethod
+        def cursor():
+            return cursor
+
+    class Pool:
+        @asynccontextmanager
+        async def connection(self):
+            yield Connection()
+
+    page = asyncio.run(
+        PostgresChangeEventStore("postgresql://unused", connection_pool=Pool()).list_events(
+            scope_key="p1",
+            after_event_id=41,
+        )
+    )
+
+    assert page.items[0].client_mutation_id == "client-42"
+    assert page.items[1].client_mutation_id == ""
+    assert cursor.executions == 1
+    assert cursor.query.count("business_mutations") == 1
+    assert "left join business_mutations" in cursor.query
+    assert "mutation.audit_id=events.audit_id" in cursor.query
 
 
 def test_org_sse_replays_org_and_authorized_project_events_without_cross_project_leak() -> None:

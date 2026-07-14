@@ -1907,6 +1907,12 @@ def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -
         sql.startswith(("insert ", "update ", "delete ", "truncate ", "drop "))
         for sql in connection.statements
     )
+    sse_plans = [
+        sql for sql in connection.statements if "from business_change_events events" in sql
+    ]
+    assert len(sse_plans) == 1
+    assert sse_plans[0].count("left join business_mutations mutation") == 1
+    assert "mutation.audit_id=events.audit_id" in sse_plans[0]
 
 
 def test_query_plan_collector_rejects_non_staging_dsn_before_connect(
