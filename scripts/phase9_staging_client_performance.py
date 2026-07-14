@@ -966,7 +966,19 @@ class _DesktopHarness:
         return elapsed
 
     def close(self) -> None:
-        self.window.close()
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QMessageBox
+
+        # This is the acceptance harness' own deterministic teardown, not a
+        # simulated user click.  Keep the product confirmation unchanged while
+        # ensuring an offscreen native modal cannot hold the evidence runner.
+        with patch.object(
+            QMessageBox,
+            "question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            self.window.close()
         self.app.processEvents()
         self.window.deleteLater()
         self.app.processEvents()
@@ -1340,7 +1352,9 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 raise
             stages.mark("jobs_end")
             if desktop is not None:
+                stages.mark("desktop_recycle_close_start")
                 desktop.close()
+                stages.mark("desktop_recycle_close_end")
             stages.mark("desktop_construct_start")
             desktop = _DesktopHarness(
                 app=app,
@@ -1567,13 +1581,21 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
         stages.mark("close_start")
         timer.stop()
         if desktop is not None:
+            stages.mark("desktop_close_start")
             desktop.close()
+            stages.mark("desktop_close_end")
+        stages.mark("qt_shutdown_start")
         app.processEvents()
         app.closeAllWindows()
         app.quit()
+        stages.mark("qt_shutdown_end")
+        stages.mark("executor_shutdown_start")
         _shutdown_executor(executor)
+        stages.mark("executor_shutdown_end")
+        stages.mark("clients_close_start")
         for client in clients.values():
             client.close()
+        stages.mark("clients_close_end")
         stages.mark("close_end")
 
     stats = probe.snapshot()

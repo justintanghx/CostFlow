@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import json
 import select
 import socket
@@ -519,6 +520,57 @@ def test_live_client_close_and_executor_shutdown_never_join_blocked_work():
         assert time.perf_counter() - started < 0.3
     finally:
         executor_release.set()
+
+
+def test_desktop_harness_close_confirms_only_its_automation_exit(monkeypatch):
+    mod = _module()
+    from PyQt6.QtWidgets import QMessageBox
+
+    observed = []
+
+    class Window:
+        @staticmethod
+        def close():
+            observed.append(QMessageBox.question(None, "close", "close"))
+
+        @staticmethod
+        def deleteLater():
+            observed.append("deleted")
+
+    class App:
+        @staticmethod
+        def processEvents():
+            return None
+
+    class Temporary:
+        @staticmethod
+        def cleanup():
+            observed.append("cleaned")
+
+    def would_block(*_args, **_kwargs):
+        raise AssertionError("the live harness must not open a native modal confirmation")
+
+    monkeypatch.setattr(QMessageBox, "question", would_block)
+    harness = object.__new__(mod._DesktopHarness)
+    harness.window = Window()
+    harness.app = App()
+    harness._temporary = Temporary()
+
+    harness.close()
+
+    assert observed == [QMessageBox.StandardButton.Yes, "deleted", "cleaned"]
+    assert QMessageBox.question is would_block
+
+
+def test_live_measure_persists_the_desktop_close_boundary():
+    mod = _module()
+    source = inspect.getsource(mod._live_measure)
+
+    start = source.index('stages.mark("desktop_close_start")')
+    close = source.index("desktop.close()", start)
+    end = source.index('stages.mark("desktop_close_end")')
+
+    assert start < close < end
 
 
 def test_desktop_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(
