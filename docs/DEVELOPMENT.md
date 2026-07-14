@@ -246,6 +246,8 @@ retain exact project identity in project-budget rows and widget payloads.
 Provider keyset pages are aggregated under one unchanged projection revision,
 hashed only after completion, and published with entity identity, editable
 fields, typed mutation descriptors, row actions and cloud preferences.
+An integer preference revision of zero is the authoritative empty-preference
+state; missing, blank or malformed revisions still fail before publication.
 Contract-ledger contract and detail rows publish their editable `led_*` display
 keys, including award status, from the same canonical PostgreSQL values used by
 their typed mutations,

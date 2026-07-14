@@ -279,6 +279,28 @@ def test_ui_snapshot_contract_fails_closed_before_cache_activation(tmp_path, cas
     assert store.load(manifest) is None
 
 
+def test_ui_snapshot_accepts_zero_revision_for_empty_cloud_preferences(tmp_path) -> None:
+    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+
+    payload = _ui_payload([{"id": "1", "amount": "10"}])
+    payload["preferences"]["revision"] = 0
+    manifest = _manifest("r-no-preferences", payload, 1)
+    store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=store,
+    )
+
+    loaded = runtime.load_authoritative_snapshot(_scope())
+
+    assert loaded.manifest == manifest
+    assert loaded.payload["preferences"] == {
+        "view_key": "flow",
+        "preferences": {},
+        "revision": 0,
+    }
+
+
 @pytest.mark.parametrize("view_key", ["payment", "project_budget", "metrics", "cost_report"])
 def test_composite_widget_snapshot_requires_nonempty_widget_payload(tmp_path, view_key):
     from costflow.services.cloud_runtime import (

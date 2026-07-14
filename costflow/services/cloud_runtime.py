@@ -1105,7 +1105,13 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot preference view key mismatch")
     if not isinstance(preferences.get("preferences"), dict):
         raise SnapshotVerificationError("cloud UI snapshot preference values are malformed")
-    if not str(preferences.get("revision") or "").strip():
+    preference_revision = preferences.get("revision")
+    revision_is_valid = (
+        isinstance(preference_revision, int)
+        and not isinstance(preference_revision, bool)
+        and preference_revision >= 0
+    ) or (isinstance(preference_revision, str) and bool(preference_revision.strip()))
+    if not revision_is_valid:
         raise SnapshotVerificationError("cloud UI snapshot preference revision is missing")
 
 

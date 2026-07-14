@@ -3221,17 +3221,17 @@ _Single cloud-authority runtime used by every desktop business view.._
 | function | `_verify_snapshot `(private)`` | 1012 |  |
 | function | `_validate_requested_scope `(private)`` | 1021 |  |
 | function | `_validate_authoritative_snapshot_payload `(private)`` | 1048 | Reject incomplete normalized UI snapshots before cache/UI publication. |
-| function | `_validate_cloud_ui_row `(private)`` | 1112 |  |
-| function | `_validate_presentation_project_identity `(private)`` | 1155 |  |
-| function | `_validate_mutation `(private)`` | 1180 |  |
-| function | `_validate_mutation_result `(private)`` | 1189 |  |
-| function | `_validate_change_event `(private)`` | 1200 |  |
-| function | `_scope_params `(private)`` | 1209 |  |
-| function | `_manifest_from_payload `(private)`` | 1216 |  |
-| function | `_job_from_payload `(private)`` | 1225 |  |
-| function | `_validate_job_status `(private)`` | 1253 |  |
-| function | `_response_payload `(private)`` | 1287 |  |
-| function | `_iter_sse_events `(private)`` | 1305 |  |
+| function | `_validate_cloud_ui_row `(private)`` | 1118 |  |
+| function | `_validate_presentation_project_identity `(private)`` | 1161 |  |
+| function | `_validate_mutation `(private)`` | 1186 |  |
+| function | `_validate_mutation_result `(private)`` | 1195 |  |
+| function | `_validate_change_event `(private)`` | 1206 |  |
+| function | `_scope_params `(private)`` | 1215 |  |
+| function | `_manifest_from_payload `(private)`` | 1222 |  |
+| function | `_job_from_payload `(private)`` | 1231 |  |
+| function | `_validate_job_status `(private)`` | 1259 |  |
+| function | `_response_payload `(private)`` | 1293 |  |
+| function | `_iter_sse_events `(private)`` | 1311 |  |
 
 ### `costflow/services/cloud_view_authority.py`
 
