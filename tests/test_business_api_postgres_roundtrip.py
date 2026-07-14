@@ -231,7 +231,9 @@ def postgres_dsn():
                 );
                 insert into cloud_project_master(org_id, project_id) values ('local', 'project-1');
                 insert into cloud_vendor_master(org_id, vendor_id, vendor_name) values ('local', 'vendor-1', 'Acme');
-                insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
+                insert into cloud_sessions(session_id, user_id) values
+                  ('session-1', 'user-1'),
+                  ('session-other', 'user-1');
                 """
             )
             conn.execute(_schema_scoped_sql("business_api/sql/009_phase9_business_role_rls.sql", schema))
@@ -398,9 +400,6 @@ async def _assert_postgres_password_change_security(postgres_dsn: str) -> None:
 
     async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
         async with conn.cursor() as cur:
-            await cur.execute(
-                "insert into cloud_sessions(session_id, user_id) values ('session-other', 'user-1')"
-            )
             await cur.execute(
                 "insert into business_user_security(user_id, force_password_change) values ('user-1', true)"
             )
