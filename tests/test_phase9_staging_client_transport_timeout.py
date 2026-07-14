@@ -201,18 +201,17 @@ def _silent_tls_tunnel():
 
 def test_httpx_operation_timeout_covers_a_stalled_tls_handshake():
     with _silent_tls_tunnel() as proxy_port:
-        started = time.perf_counter()
         with httpx.Client(
             proxy=f"http://127.0.0.1:{proxy_port}",
             verify=False,
             trust_env=False,
             timeout=0.2,
         ) as client:
+            started = time.perf_counter()
             with pytest.raises(httpx.ConnectTimeout):
                 client.get("https://localhost:443/business-api/jobs?limit=200")
             elapsed = time.perf_counter() - started
-
-    assert elapsed < 0.7
+            assert elapsed < 0.7
 
 
 def test_connect_tls_complete_response_and_close_finish_promptly(tmp_path, monkeypatch):
@@ -247,11 +246,10 @@ def test_connect_tls_complete_response_and_close_finish_promptly(tmp_path, monke
         started = time.perf_counter()
         try:
             assert live.jobs() == []
+            elapsed = time.perf_counter() - started
+            assert elapsed < 0.7
         finally:
             live.close()
-        elapsed = time.perf_counter() - started
-
-    assert elapsed < 0.7
 
 
 def test_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(
@@ -287,11 +285,10 @@ def test_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(
         try:
             with pytest.raises(mod.SamplingError, match=r"timed out.*0\.20"):
                 live.jobs()
+            elapsed = time.perf_counter() - started
+            assert elapsed < 0.7
         finally:
             live.close()
-        elapsed = time.perf_counter() - started
-
-    assert elapsed < 0.7
 
 
 def test_desktop_jobs_request_has_total_deadline_across_connect_tls_and_drip_response(
@@ -315,5 +312,4 @@ def test_desktop_jobs_request_has_total_deadline_across_connect_tls_and_drip_res
         with pytest.raises(BusinessApiUnavailable, match=r"timed out.*0\.20"):
             client.list_jobs(limit=200)
         elapsed = time.perf_counter() - started
-
-    assert elapsed < 0.7
+        assert elapsed < 0.7

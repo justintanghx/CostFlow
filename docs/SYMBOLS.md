@@ -2478,18 +2478,18 @@ _Desktop client for the CostFlow business API.._
 | method | `BusinessApiClient.validate_mutation` | 311 |  |
 | method | `BusinessApiClient.commit_mutation` | 314 |  |
 | method | `BusinessApiClient.import_file` | 317 |  |
-| method | `BusinessApiClient.source_revision` | 350 |  |
-| method | `BusinessApiClient.list_jobs` | 358 |  |
-| method | `BusinessApiClient.read_job` | 383 |  |
-| method | `BusinessApiClient.cancel_job` | 387 |  |
-| method | `BusinessApiClient.generate_report_snapshot` | 391 |  |
-| method | `BusinessApiClient.list_report_snapshots` | 394 |  |
-| method | `BusinessApiClient.read_report_snapshot` | 416 |  |
-| method | `BusinessApiClient.record_client_diagnostic` | 420 |  |
-| method | `BusinessApiClient.list_client_diagnostics` | 423 |  |
-| method | `BusinessApiClient._token `(private)`` | 446 |  |
-| method | `BusinessApiClient._request `(private)`` | 452 |  |
-| method | `BusinessApiClient._request_multipart `(private)`` | 536 |  |
+| method | `BusinessApiClient.source_revision` | 348 |  |
+| method | `BusinessApiClient.list_jobs` | 356 |  |
+| method | `BusinessApiClient.read_job` | 381 |  |
+| method | `BusinessApiClient.cancel_job` | 385 |  |
+| method | `BusinessApiClient.generate_report_snapshot` | 389 |  |
+| method | `BusinessApiClient.list_report_snapshots` | 392 |  |
+| method | `BusinessApiClient.read_report_snapshot` | 414 |  |
+| method | `BusinessApiClient.record_client_diagnostic` | 418 |  |
+| method | `BusinessApiClient.list_client_diagnostics` | 421 |  |
+| method | `BusinessApiClient._token `(private)`` | 444 |  |
+| method | `BusinessApiClient._request `(private)`` | 450 |  |
+| method | `BusinessApiClient._request_multipart `(private)`` | 534 |  |
 | method | `BusinessApiClient._retry_session_unknown_once `(private)`` | 616 | Re-register exactly once for the server's explicit session_unknown code. |
 | method | `BusinessApiClient._raw_request `(private)`` | 649 |  |
 | method | `BusinessApiClient._handle `(private)`` | 724 |  |
