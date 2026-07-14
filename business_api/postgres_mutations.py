@@ -907,6 +907,8 @@ async def apply_contract_row_override_mutation(
     project_id = str(body.payload.get("project_id") or "").strip()
     await _require_project(cur, project_id, user)
     raw_contract_ids = body.payload.get("contract_ids")
+    if raw_contract_ids is None and _descriptor_field_key(body) == "contract_ids":
+        raw_contract_ids = body.payload.get("new_value")
     if not isinstance(raw_contract_ids, list):
         raise MutationRejected(400, "contract_ids_required", "contract_ids must be a list")
     contract_ids = list(
@@ -982,6 +984,39 @@ async def apply_off_process_cost_mutation(
             """update cloud_off_process_cost set updated_at=now(),revision=revision+1,
             is_deleted=0,deleted_at=null where org_id=%s and id=%s""",
             (ORG_ID, row_id),
+        )
+        return
+    field_key = _descriptor_field_key(body)
+    if field_key and "new_value" in body.payload:
+        if existing is None:
+            raise MutationRejected(404, "entity_not_found", "off-process cost row no longer exists")
+        field_columns = {
+            "project_id": "project_id",
+            "project_name": "project_name",
+            "cost_code": "cost_code",
+            "amount": "amount",
+            "cost_item": "cost_item",
+            "cost_desc": "cost_desc",
+            "vendor_id": "vendor_id",
+            "payee": "payee",
+            "pay_date": "pay_date",
+            "include_in_dynamic": "include_in_dynamic",
+        }
+        column = field_columns.get(field_key)
+        if column is None:
+            raise MutationRejected(400, "unsupported_field", "off-process field is not editable")
+        value = body.payload.get("new_value")
+        if field_key == "project_id":
+            value = str(value or "").strip()
+            await _require_project(cur, value, user)
+        elif field_key == "include_in_dynamic":
+            value = normalised_in_dynamic(value)
+        elif field_key != "amount":
+            value = _stringify(value)
+        await cur.execute(
+            f"""update cloud_off_process_cost set {column}=%s,updated_at=now(),
+            revision=revision+1 where org_id=%s and id=%s""",
+            (value, ORG_ID, row_id),
         )
         return
     payload = {
@@ -1077,6 +1112,29 @@ async def apply_split_row_mutation(
         raise MutationRejected(404, "entity_not_found", "split row no longer exists")
     if body.operation == "restore" and (not existing or not bool(existing.get("is_deleted", 0))):
         raise MutationRejected(404, "entity_not_found", "deleted split row no longer exists")
+    field_key = _descriptor_field_key(body)
+    if field_key and "new_value" in body.payload:
+        if not existing or bool(existing.get("is_deleted", 0)):
+            raise MutationRejected(404, "entity_not_found", "split row no longer exists")
+        field_columns = {
+            "project_name": "project_name",
+            "cost_code": "cost_code",
+            "split_amount": "split_amount",
+            "split_basis": "split_basis",
+        }
+        column = field_columns.get(field_key)
+        if column is None:
+            raise MutationRejected(400, "unsupported_field", "split field is not editable")
+        value = body.payload.get("new_value")
+        if field_key != "split_amount":
+            value = _stringify(value)
+        await cur.execute(
+            f"""update split_rows set {column}=%s,is_user_modified=1,
+            updated_at=extract(epoch from now()),revision=revision+1
+            where org_id=%s and row_id=%s""",
+            (value, ORG_ID, row_id),
+        )
+        return
     required = ("record_id", "level", "sort_order")
     if any(key not in body.payload for key in required):
         raise MutationRejected(400, "split_payload_required", "split row payload is incomplete")
@@ -1089,7 +1147,7 @@ async def apply_split_row_mutation(
             org_id,revision,is_deleted
         ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,extract(epoch from now()),
                  %s,%s,%s,%s,%s,%s,%s,1,0)
-        on conflict(row_id) do update set
+        on conflict(org_id,row_id) do update set
             record_id=excluded.record_id,parent_row_id=excluded.parent_row_id,
             level=excluded.level,sort_order=excluded.sort_order,
             project_name=excluded.project_name,cost_code=excluded.cost_code,
@@ -1154,7 +1212,7 @@ async def apply_contract_ledger_mutation(
             (ORG_ID, contract_id),
         )
         return
-    field_key = str(body.field_key or body.payload.get("field_key") or "").strip()
+    field_key = _descriptor_field_key(body)
     if existing and field_key:
         field_columns = {
             "contract_no": "contract_no",
@@ -1167,11 +1225,15 @@ async def apply_contract_ledger_mutation(
             "contract_kind": "contract_kind",
             "contracting_method": "contracting_method",
             "award_status": "award_status",
+            "project_id": "project_id",
         }
         column = field_columns.get(field_key)
         if column is None:
             raise MutationRejected(400, "unsupported_field", "contract field is not editable")
         value = body.payload.get("new_value")
+        if field_key == "project_id":
+            value = str(value or "").strip()
+            await _require_project(cur, value, user)
         await cur.execute(
             f"""update cloud_contract_ledger set {column}=%s,updated_at=now(),
             revision=revision+1 where org_id=%s and id=%s""",
@@ -1242,8 +1304,15 @@ async def apply_contract_ledger_line_mutation(
     contract = dict(await cur.fetchone() or {})
     if not contract:
         raise MutationRejected(404, "entity_not_found", "parent contract no longer exists")
-    project_id = str(body.payload.get("project_id") or existing.get("project_id") or contract.get("project_id") or "").strip()
-    if project_id != str(contract.get("project_id") or "").strip():
+    field_key = _descriptor_field_key(body)
+    is_field_update = bool(field_key and "new_value" in body.payload)
+    project_id = str(
+        body.payload.get("project_id")
+        or existing.get("project_id")
+        or contract.get("project_id")
+        or ""
+    ).strip()
+    if not is_field_update and project_id != str(contract.get("project_id") or "").strip():
         raise MutationRejected(400, "project_mismatch", "contract line project differs from parent")
     await _require_project(cur, project_id, user)
     if body.operation in {"delete", "restore"}:
@@ -1255,6 +1324,29 @@ async def apply_contract_ledger_line_mutation(
             f"""update cloud_contract_ledger_lines set {deleted_sql},updated_at=now(),revision=revision+1
             where org_id=%s and id=%s""",
             (ORG_ID, line_id),
+        )
+        return
+    if is_field_update:
+        if not existing or bool(existing.get("is_deleted", 0)):
+            raise MutationRejected(404, "entity_not_found", "contract line no longer exists")
+        field_columns = {
+            "project_id": "project_id",
+            "scope_cost_code": "scope_cost_code",
+            "split_amount": "split_amount",
+        }
+        column = field_columns.get(field_key)
+        if column is None:
+            raise MutationRejected(400, "unsupported_field", "contract line field is not editable")
+        value = body.payload.get("new_value")
+        if field_key == "project_id":
+            value = str(value or "").strip()
+            await _require_project(cur, value, user)
+        elif field_key == "scope_cost_code":
+            value = _stringify(value)
+        await cur.execute(
+            f"""update cloud_contract_ledger_lines set {column}=%s,updated_at=now(),
+            revision=revision+1 where org_id=%s and id=%s""",
+            (value, ORG_ID, line_id),
         )
         return
     raw = body.payload.get("raw_json")
@@ -1302,6 +1394,37 @@ async def apply_worker_master_mutation(
             f"""update cloud_worker_master set {deleted_sql},updated_at=now(),revision=revision+1
             where org_id=%s and id=%s""",
             (ORG_ID, worker_id),
+        )
+        return
+    field_key = _descriptor_field_key(body)
+    if field_key and "new_value" in body.payload:
+        if not existing or bool(existing.get("is_deleted", 0)):
+            raise MutationRejected(404, "entity_not_found", "worker row no longer exists")
+        field_columns = {
+            "worker_name": "worker_name",
+            "labor_trade": "labor_trade",
+            "day_rate": "day_rate",
+            "hour_rate": "hour_rate",
+            "scope_cost_code": "scope_cost_code",
+        }
+        if field_key == "recognized_name":
+            await cur.execute(
+                """update cloud_worker_master set
+                raw_json=jsonb_set(coalesce(raw_json,'{}'::jsonb),'{recognized_name}',%s::jsonb,true),
+                updated_at=now(),revision=revision+1 where org_id=%s and id=%s""",
+                (_json_payload_value(body.payload.get("new_value"), default=""), ORG_ID, worker_id),
+            )
+            return
+        column = field_columns.get(field_key)
+        if column is None:
+            raise MutationRejected(400, "unsupported_field", "worker field is not editable")
+        value = body.payload.get("new_value")
+        if field_key not in {"day_rate", "hour_rate"}:
+            value = _stringify(value)
+        await cur.execute(
+            f"""update cloud_worker_master set {column}=%s,updated_at=now(),
+            revision=revision+1 where org_id=%s and id=%s""",
+            (value, ORG_ID, worker_id),
         )
         return
     worker_name = str(body.payload.get("worker_name") or "").strip()
@@ -1354,6 +1477,25 @@ async def apply_cost_code_dict_mutation(
             deleted_at=case when %s=1 then now() else null end,
             updated_at=now(),revision=revision+1 where org_id=%s and code=%s""",
             (is_deleted, is_deleted, ORG_ID, code),
+        )
+        return
+    field_key = _descriptor_field_key(body)
+    if field_key and "new_value" in body.payload:
+        if not existing or bool(existing.get("is_deleted", 0)):
+            raise MutationRejected(404, "entity_not_found", "cost code row no longer exists")
+        field_columns = {
+            "description": "description",
+            "desc_zh": "desc_zh",
+            "scope_en": "scope_en",
+            "scope_zh": "scope_zh",
+        }
+        column = field_columns.get(field_key)
+        if column is None:
+            raise MutationRejected(400, "unsupported_field", "cost code field is not editable")
+        await cur.execute(
+            f"""update cloud_cost_code_dict set {column}=%s,updated_at=now(),
+            revision=revision+1 where org_id=%s and code=%s""",
+            (_stringify(body.payload.get("new_value")), ORG_ID, code),
         )
         return
     await cur.execute(
@@ -1908,6 +2050,10 @@ def _canonical_project_id(body: MutationDryRunRequest) -> str:
 
 def _stringify(value: Any) -> str:
     return "" if value is None else str(value)
+
+
+def _descriptor_field_key(body: MutationDryRunRequest) -> str:
+    return str(body.payload.get("field_key") or body.field_key or "").strip()
 
 
 def _json_payload(payload: dict[str, Any]) -> str:

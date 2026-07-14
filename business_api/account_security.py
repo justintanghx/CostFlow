@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from .postgres_pool import AsyncPostgresPool
 from .security import LockoutDecision, LoginLockoutStore
 
 
@@ -67,12 +68,14 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
     escalation_seconds: int
     escalation_after_locks: int
     window_seconds: int
+    connection_pool: AsyncPostgresPool | None = None
+    _pool: AsyncPostgresPool = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_pool", self.connection_pool or AsyncPostgresPool(self.dsn))
 
     async def check_lock(self, *, username: str, ip_address: str) -> LockoutDecision:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
-        async with await AsyncConnection.connect(self.dsn, row_factory=dict_row) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -88,11 +91,8 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
         return LockoutDecision(retry_after > 0, retry_after)
 
     async def record_failure(self, *, username: str, ip_address: str) -> LockoutDecision:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         scopes = _scopes(username, ip_address)
-        async with await AsyncConnection.connect(self.dsn, row_factory=dict_row) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 retry_after = 0
                 for scope_type, scope_key in scopes:
@@ -156,9 +156,7 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
         return LockoutDecision(retry_after > 0, retry_after)
 
     async def record_success(self, *, username: str, ip_address: str) -> None:
-        from psycopg import AsyncConnection
-
-        async with await AsyncConnection.connect(self.dsn) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 for scope_type, scope_key in _scopes(username, ip_address):
                     await cur.execute(
@@ -167,10 +165,7 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
                     )
 
     async def requires_password_change(self, *, user_id: str, token_flag: bool) -> bool:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
-        async with await AsyncConnection.connect(self.dsn, row_factory=dict_row) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     "select force_password_change from business_user_security where user_id = %s",
@@ -187,9 +182,7 @@ class PostgresAccountSecurityStore(AccountSecurityStore):
         operation_id: str,
         diagnostics_id: str,
     ) -> None:
-        from psycopg import AsyncConnection
-
-        async with await AsyncConnection.connect(self.dsn) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """

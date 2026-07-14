@@ -17,6 +17,7 @@ from .account_security import (
     InMemoryAccountSecurityStore,
     PostgresAccountSecurityStore,
 )
+from .ai_analysis_jobs import APPLY_AI_COST_ANALYSIS_JOB_TYPE
 from .analysis_projections import ANALYSIS_VIEW_KEYS
 from .auth import AuthBackend, AuthError, SupabaseAuthBackend
 from .change_events import (
@@ -63,6 +64,7 @@ from .models import (
     VersionInfo,
 )
 from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission, mutation_action
+from .postgres_pool import AsyncPostgresPool
 from .read_models import (
     InvalidReadModelCursor,
     ReadModelProvider,
@@ -89,6 +91,7 @@ from .secure_file_import_router import create_secure_file_import_router
 from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
+from .widget_projections import project_budget_widget_payload
 
 VERSION_EXEMPT_PATHS = {"/health", "/ready", "/meta/version", "/docs", "/redoc", "/openapi.json"}
 FORCED_PASSWORD_CHANGE_PATHS = {"/auth/logout", "/auth/password"}
@@ -489,11 +492,16 @@ def _json_error(
     return response
 
 
-def _default_repository(settings: Settings) -> BusinessRepository:
+def _default_repository(
+    settings: Settings, *, connection_pool: AsyncPostgresPool | None = None
+) -> BusinessRepository:
     if settings.business_db_dsn:
         from .postgres_repository import PostgresBusinessRepository
 
-        return PostgresBusinessRepository(settings.business_db_dsn)
+        return PostgresBusinessRepository(
+            settings.business_db_dsn,
+            connection_pool=connection_pool,
+        )
     if settings.business_read_db_path:
         from .sqlite_repository import SQLiteBusinessRepository
 
@@ -528,9 +536,25 @@ def _validate_production_components(app: FastAPI) -> None:
         raise RuntimeError("production requires PostgresAccountSecurityStore")
     if not isinstance(app.state.import_lifecycle_store, PostgresImportLifecycleStore):
         raise RuntimeError("production requires PostgresImportLifecycleStore")
+    if not isinstance(app.state.change_event_store, PostgresChangeEventStore):
+        raise RuntimeError("production requires PostgresChangeEventStore")
+    shared_pool = app.state.async_postgres_pool
+    if shared_pool is None:
+        raise RuntimeError("production requires the bounded async PostgreSQL pool")
+    for name in (
+        "repository",
+        "session_checker",
+        "account_security",
+        "change_event_store",
+        "import_lifecycle_store",
+    ):
+        if getattr(getattr(app.state, name), "_pool", None) is not shared_pool:
+            raise RuntimeError(f"production {name} must use the shared async PostgreSQL pool")
 
 
-def _default_account_security(settings: Settings) -> AccountSecurityStore:
+def _default_account_security(
+    settings: Settings, *, connection_pool: AsyncPostgresPool | None = None
+) -> AccountSecurityStore:
     if settings.business_db_dsn:
         return PostgresAccountSecurityStore(
             dsn=settings.business_db_dsn,
@@ -539,6 +563,7 @@ def _default_account_security(settings: Settings) -> AccountSecurityStore:
             escalation_seconds=settings.login_lockout_escalation_seconds,
             escalation_after_locks=settings.login_lockout_escalation_after_locks,
             window_seconds=settings.login_failure_window_seconds,
+            connection_pool=connection_pool,
         )
     return InMemoryAccountSecurityStore(
         LoginLockoutStore(
@@ -551,12 +576,9 @@ def _default_account_security(settings: Settings) -> AccountSecurityStore:
     )
 
 
-async def _require_postgres_ready(dsn: str) -> None:
+async def _require_postgres_ready(connection_pool: AsyncPostgresPool) -> None:
     """Verify the running production API is using the restricted, migrated database path."""
-    from psycopg import AsyncConnection
-    from psycopg.rows import dict_row
-
-    async with await AsyncConnection.connect(dsn, row_factory=dict_row) as conn:
+    async with connection_pool.connection() as conn:
         async with conn.cursor() as cur:
             await cur.execute(
                 """
@@ -676,11 +698,14 @@ def _default_read_model_provider(settings: Settings) -> ReadModelProvider:
     return UnavailableReadModelProvider("BUSINESS_READ_DB_PATH is not configured")
 
 
-def _default_session_checker(settings: Settings) -> SessionChecker:
+def _default_session_checker(
+    settings: Settings, *, connection_pool: AsyncPostgresPool | None = None
+) -> SessionChecker:
     if settings.business_db_dsn:
         return PostgresSessionChecker(
             settings.business_db_dsn,
             enabled=settings.active_session_enforcement_enabled,
+            connection_pool=connection_pool,
         )
     return NoopSessionChecker()
 
@@ -701,24 +726,12 @@ async def _runtime_snapshot_payload(
     cursor: str = "",
     limit: int = 1000,
     source_keys: tuple[str, ...] = (),
+    project_ids: tuple[str, ...] | None = None,
 ) -> Any:
     """Route the cloud runtime seam to the same authoritative provider as read-model APIs."""
     clean_view = canonical_view_key(view_key)
-    if scope_key != ORG_SCOPE_KEY:
-        project_ids = (scope_key,)
-    elif user.project_ids:
-        project_ids = tuple(dict.fromkeys(str(value) for value in user.project_ids if str(value)))
-    elif user.role in {"super_admin", "admin"}:
-        projects = await run_in_threadpool(provider.project_master)
-        project_ids = tuple(
-            dict.fromkeys(
-                str(row.get("project_uid") or row.get("project_id") or "").strip()
-                for row in projects
-                if str(row.get("project_uid") or row.get("project_id") or "").strip()
-            )
-        )
-    else:
-        project_ids = ()
+    if project_ids is None:
+        project_ids = await _runtime_project_ids(provider, scope_key=scope_key, user=user)
     bounded = max(1, min(int(limit), 1000))
     if clean_view in {"projects", "project_master"}:
         return _scope_project_payload(await run_in_threadpool(provider.project_master), user)
@@ -765,7 +778,11 @@ async def _runtime_snapshot_payload(
         )
     if clean_view in {"project_budget", "project_budgets"}:
         if scope_key == ORG_SCOPE_KEY:
-            raise ValueError("project_budget requires a project scope_key")
+            return await _runtime_org_project_budget_payload(
+                provider,
+                project_ids=project_ids,
+                limit=bounded,
+            )
         return await run_in_threadpool(
             lambda: provider.project_budget(
                 project_id=scope_key,
@@ -825,6 +842,104 @@ async def _runtime_snapshot_payload(
     raise ValueError(f"unknown runtime view_key {view_key!r}")
 
 
+async def _runtime_project_ids(
+    provider: ReadModelProvider,
+    *,
+    scope_key: str,
+    user: UserContext,
+) -> tuple[str, ...]:
+    if scope_key != ORG_SCOPE_KEY:
+        return (scope_key,)
+    if user.project_ids:
+        return tuple(dict.fromkeys(str(value) for value in user.project_ids if str(value)))
+    if user.role not in {"super_admin", "admin"}:
+        return ()
+    projects = await run_in_threadpool(provider.project_master)
+    return tuple(
+        dict.fromkeys(
+            str(row.get("project_uid") or row.get("project_id") or "").strip()
+            for row in projects
+            if str(row.get("project_uid") or row.get("project_id") or "").strip()
+        )
+    )
+
+
+async def _runtime_event_scope_keys(
+    provider: ReadModelProvider,
+    *,
+    scope_key: str,
+    user: UserContext,
+) -> tuple[str, ...]:
+    if scope_key != ORG_SCOPE_KEY:
+        return (scope_key,)
+    project_ids = await _runtime_project_ids(provider, scope_key=scope_key, user=user)
+    return tuple(dict.fromkeys((ORG_SCOPE_KEY, *project_ids)))
+
+
+async def _runtime_org_project_budget_payload(
+    provider: ReadModelProvider,
+    *,
+    project_ids: tuple[str, ...],
+    limit: int,
+) -> dict[str, Any]:
+    versions: list[dict[str, Any]] = []
+    tabs: list[dict[str, Any]] = []
+    revisions: dict[str, str] = {}
+    generated_at = ""
+    source_schema = "a8_project_budget.v1"
+    for project_id in project_ids:
+        pages: list[dict[str, Any]] = []
+        page_cursor = ""
+        for _page_index in range(10_000):
+            page = await run_in_threadpool(
+                lambda project_id=project_id, page_cursor=page_cursor: provider.project_budget(
+                    project_id=project_id,
+                    limit=limit,
+                    cursor=page_cursor,
+                )
+            )
+            if not isinstance(page, dict):
+                raise ReadModelUnavailable("project budget read model returned a malformed page")
+            pages.append(page)
+            if not bool(page.get("has_more")):
+                break
+            next_cursor = str(page.get("next_cursor") or "").strip()
+            if not next_cursor or next_cursor == page_cursor:
+                raise ReadModelUnavailable("project budget pagination did not advance")
+            page_cursor = next_cursor
+        else:
+            raise ReadModelUnavailable("project budget snapshot exceeded the maximum page count")
+        merged = merge_runtime_pages("project_budget", pages)
+        source_schema = str(merged.get("schema_version") or source_schema)
+        revisions[project_id] = str(merged.get("projection_revision") or "0")
+        generated_at = max(generated_at, str(merged.get("generated_at") or ""))
+        versions.extend(
+            {**dict(row), "project_id": project_id}
+            for row in merged.get("versions") or []
+            if isinstance(row, dict)
+        )
+        tabs.extend(
+            {**dict(row), "project_id": project_id}
+            for row in merged.get("tabs") or []
+            if isinstance(row, dict)
+        )
+    payload = {
+        "schema_version": source_schema,
+        "project_id": ORG_SCOPE_KEY,
+        "project_ids": list(project_ids),
+        "versions": versions,
+        "tabs": tabs,
+        "has_more": False,
+        "next_cursor": "",
+        "projection_revision": f"project_budget:{canonical_content_hash(revisions)[:24]}",
+        "generated_at": generated_at,
+    }
+    widget_payload = project_budget_widget_payload({**payload, "project_id": ORG_SCOPE_KEY})
+    widget_payload["project_ids"] = list(project_ids)
+    payload["widget_payload"] = widget_payload
+    return payload
+
+
 async def _runtime_complete_snapshot_payload(
     provider: ReadModelProvider,
     *,
@@ -838,6 +953,7 @@ async def _runtime_complete_snapshot_payload(
     """Aggregate every revision-bound provider page before publishing a UI snapshot."""
     if str(cursor or "").strip():
         raise ValueError("runtime snapshots are complete and do not accept a page cursor")
+    project_ids = await _runtime_project_ids(provider, scope_key=scope_key, user=user)
     pages: list[Any] = []
     page_cursor = ""
     for _page_index in range(10_000):
@@ -849,6 +965,7 @@ async def _runtime_complete_snapshot_payload(
             cursor=page_cursor,
             limit=limit,
             source_keys=source_keys,
+            project_ids=project_ids,
         )
         pages.append(page)
         if not isinstance(page, dict) or not bool(page.get("has_more")):
@@ -860,6 +977,14 @@ async def _runtime_complete_snapshot_payload(
     else:
         raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
     merged = merge_runtime_pages(view_key, pages)
+    if not isinstance(merged, dict):
+        merged = {"rows": list(merged or [])}
+    else:
+        merged = dict(merged)
+    if scope_key == ORG_SCOPE_KEY:
+        merged["project_ids"] = list(project_ids)
+    else:
+        merged["project_id"] = scope_key
     preference_reader = getattr(provider, "user_column_preferences", None)
     if callable(preference_reader):
         preferences = await run_in_threadpool(
@@ -941,26 +1066,72 @@ def create_app(
     app.state.settings = settings
     app.state.auth_backend = auth_backend or SupabaseAuthBackend(settings)
     app.state.impact_graph = graph
-    app.state.repository = repository or _default_repository(settings)
+    supplied_pool = getattr(repository, "_pool", None) if repository is not None else None
+    app.state.async_postgres_pool = supplied_pool or (
+        AsyncPostgresPool(
+            settings.business_db_dsn,
+            min_size=settings.postgres_async_pool_min_size,
+            max_size=settings.postgres_async_pool_max_size,
+            timeout_seconds=settings.postgres_async_pool_timeout_seconds,
+        )
+        if settings.business_db_dsn
+        else None
+    )
+    app.state.repository = repository or _default_repository(
+        settings,
+        connection_pool=app.state.async_postgres_pool,
+    )
     app.state.read_model_provider = read_model_provider or _default_read_model_provider(settings)
-    app.state.session_checker = session_checker or _default_session_checker(settings)
-    app.state.account_security = account_security or _default_account_security(settings)
+    app.state.session_checker = session_checker or _default_session_checker(
+        settings,
+        connection_pool=app.state.async_postgres_pool,
+    )
+    app.state.account_security = account_security or _default_account_security(
+        settings,
+        connection_pool=app.state.async_postgres_pool,
+    )
     app.state.change_event_store = change_event_store or (
-        PostgresChangeEventStore(settings.business_db_dsn)
+        PostgresChangeEventStore(
+            settings.business_db_dsn,
+            connection_pool=app.state.async_postgres_pool,
+        )
         if settings.business_db_dsn
         else InMemoryChangeEventStore()
     )
+    if app.state.async_postgres_pool is not None:
+        for component in (
+            app.state.repository,
+            app.state.session_checker,
+            app.state.account_security,
+            app.state.change_event_store,
+        ):
+            if hasattr(component, "_pool"):
+                object.__setattr__(component, "_pool", app.state.async_postgres_pool)
 
-    async def close_postgres_read_pool() -> None:
-        close = getattr(app.state.read_model_provider, "close", None)
-        if callable(close):
-            await run_in_threadpool(close)
+    async def close_postgres_pools() -> None:
+        try:
+            close = getattr(app.state.read_model_provider, "close", None)
+            if callable(close):
+                await run_in_threadpool(close)
+        finally:
+            async_pool = app.state.async_postgres_pool
+            if async_pool is not None:
+                await async_pool.close()
 
-    app.router.add_event_handler("shutdown", close_postgres_read_pool)
+    app.router.add_event_handler("shutdown", close_postgres_pools)
     app.state.import_lifecycle_store = import_lifecycle_store
     if app.state.import_lifecycle_store is None and settings.is_production:
         app.state.import_lifecycle_store = PostgresImportLifecycleStore(
-            settings.business_db_dsn
+            settings.business_db_dsn,
+            connection_pool=app.state.async_postgres_pool,
+        )
+    if app.state.async_postgres_pool is not None and hasattr(
+        app.state.import_lifecycle_store, "_pool"
+    ):
+        object.__setattr__(
+            app.state.import_lifecycle_store,
+            "_pool",
+            app.state.async_postgres_pool,
         )
 
     async def secure_import_revision(import_request: ImportRequest) -> int:
@@ -1102,7 +1273,7 @@ def create_app(
     async def ready() -> HealthInfo:
         if settings.is_production:
             try:
-                await _require_postgres_ready(settings.business_db_dsn)
+                await _require_postgres_ready(app.state.async_postgres_pool)
             except Exception as exc:
                 raise HTTPException(
                     status_code=503,
@@ -1131,10 +1302,24 @@ def create_app(
         _require_admin_access(user, feature="read-model metrics")
         provider: ReadModelProvider = app.state.read_model_provider
         snapshot = getattr(provider, "metrics_snapshot", None)
+        async_pool = app.state.async_postgres_pool
+        async_pool_metrics = (
+            dict(vars(async_pool.metrics_snapshot())) if async_pool is not None else {}
+        )
         if not callable(snapshot):
-            return {"ok": True, "available": False, "metrics": {}}
+            return {
+                "ok": True,
+                "available": False,
+                "metrics": {},
+                "async_pool_metrics": async_pool_metrics,
+            }
         metrics = await run_in_threadpool(snapshot)
-        return {"ok": True, "available": True, "metrics": dict(vars(metrics))}
+        return {
+            "ok": True,
+            "available": True,
+            "metrics": dict(vars(metrics)),
+            "async_pool_metrics": async_pool_metrics,
+        }
 
     @app.post("/auth/login", response_model=TokenResponse)
     async def login(body: LoginRequest, request: Request) -> TokenResponse:
@@ -1304,7 +1489,11 @@ def create_app(
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
         event_store: ChangeEventStore = app.state.change_event_store
-        event_sequence = await event_store.latest_event_sequence(scope_key=scope)
+        event_scope_keys = await _runtime_event_scope_keys(provider, scope_key=scope, user=user)
+        event_sequence = await event_store.latest_event_sequence(
+            scope_key=scope,
+            scope_keys=event_scope_keys,
+        )
         content_hash = canonical_content_hash(payload)
         projection_revision = str(
             payload.get("projection_revision")
@@ -1360,7 +1549,11 @@ def create_app(
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
         event_store: ChangeEventStore = app.state.change_event_store
-        event_sequence = await event_store.latest_event_sequence(scope_key=scope)
+        event_scope_keys = await _runtime_event_scope_keys(provider, scope_key=scope, user=user)
+        event_sequence = await event_store.latest_event_sequence(
+            scope_key=scope,
+            scope_keys=event_scope_keys,
+        )
         content_hash = canonical_content_hash(payload)
         revision = str(
             payload.get("projection_revision")
@@ -1395,8 +1588,21 @@ def create_app(
                 detail={"code": "invalid_last_event_id", "message": "Last-Event-ID must be numeric"},
             ) from exc
         store: ChangeEventStore = app.state.change_event_store
+        provider: ReadModelProvider = app.state.read_model_provider
+        authorized_project_ids = await _runtime_project_ids(
+            provider,
+            scope_key=scope,
+            user=user,
+        )
         return StreamingResponse(
-            sse_event_stream(store, scope_key=scope, after_event_id=cursor),
+            sse_event_stream(
+                store,
+                scope_key=scope,
+                authorized_project_ids=(
+                    authorized_project_ids if scope == ORG_SCOPE_KEY else ()
+                ),
+                after_event_id=cursor,
+            ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache, no-transform",
@@ -2148,7 +2354,8 @@ def create_app(
                     "message": "job account scope does not match the authenticated user",
                 },
             )
-        _require_project_access(list(body.resolved_project_ids()), user)
+        if str(body.job_type or "").strip() != APPLY_AI_COST_ANALYSIS_JOB_TYPE:
+            _require_project_access(list(body.resolved_project_ids()), user)
         repository: BusinessRepository = app.state.repository
         operation_id, diagnostics_id = _ids(request)
         try:

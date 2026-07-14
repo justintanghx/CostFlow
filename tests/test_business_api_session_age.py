@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -31,13 +29,10 @@ class _Cursor:
 
 
 class _Connection:
-    row = None
     cursor_instance = None
 
-    @classmethod
-    async def connect(cls, dsn, row_factory=None):
-        del dsn, row_factory
-        return cls()
+    def __init__(self, row) -> None:
+        self.row = row
 
     async def __aenter__(self):
         return self
@@ -46,29 +41,34 @@ class _Connection:
         return None
 
     def cursor(self):
-        self.__class__.cursor_instance = _Cursor(self.__class__.row)
+        self.__class__.cursor_instance = _Cursor(self.row)
         return self.__class__.cursor_instance
+
+
+class _Pool:
+    def __init__(self, row) -> None:
+        self.row = row
+
+    def connection(self) -> _Connection:
+        return _Connection(self.row)
 
 
 def _run(coro):
     return asyncio.run(coro)
 
 
-def _install_fake_psycopg(monkeypatch, row) -> None:
-    _Connection.row = row
+def _checker(row) -> PostgresSessionChecker:
     _Connection.cursor_instance = None
-    monkeypatch.setitem(sys.modules, "psycopg", SimpleNamespace(AsyncConnection=_Connection))
-    monkeypatch.setitem(sys.modules, "psycopg.rows", SimpleNamespace(dict_row=object()))
+    return PostgresSessionChecker("postgresql://test", connection_pool=_Pool(row))
 
 
-def test_postgres_session_checker_accepts_session_within_absolute_age(monkeypatch) -> None:
-    _install_fake_psycopg(
-        monkeypatch,
+def test_postgres_session_checker_accepts_session_within_absolute_age() -> None:
+    checker = _checker(
         {"revoked_at": None, "login_at": datetime.now(UTC) - timedelta(days=6)},
     )
 
     _run(
-        PostgresSessionChecker("postgresql://test").require_active(
+        checker.require_active(
             user=UserContext(user_id="user-1"),
             session_id="session-1",
         )
@@ -77,15 +77,14 @@ def test_postgres_session_checker_accepts_session_within_absolute_age(monkeypatc
     assert "login_at" in _Connection.cursor_instance.sql
 
 
-def test_postgres_session_checker_rejects_session_over_seven_days(monkeypatch) -> None:
-    _install_fake_psycopg(
-        monkeypatch,
+def test_postgres_session_checker_rejects_session_over_seven_days() -> None:
+    checker = _checker(
         {"revoked_at": None, "login_at": datetime.now(UTC) - timedelta(days=8)},
     )
 
     with pytest.raises(SessionCheckError) as exc:
         _run(
-            PostgresSessionChecker("postgresql://test").require_active(
+            checker.require_active(
                 user=UserContext(user_id="user-1"),
                 session_id="session-1",
             )
@@ -95,12 +94,12 @@ def test_postgres_session_checker_rejects_session_over_seven_days(monkeypatch) -
     assert exc.value.message == "session exceeded the seven day absolute age limit"
 
 
-def test_postgres_session_checker_keeps_session_unknown_stable(monkeypatch) -> None:
-    _install_fake_psycopg(monkeypatch, None)
+def test_postgres_session_checker_keeps_session_unknown_stable() -> None:
+    checker = _checker(None)
 
     with pytest.raises(SessionCheckError) as exc:
         _run(
-            PostgresSessionChecker("postgresql://test").require_active(
+            checker.require_active(
                 user=UserContext(user_id="user-1"),
                 session_id="missing-session",
             )

@@ -13,6 +13,13 @@ import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+from costflow.schema import record_id_for_key
+
+from .ai_analysis_jobs import (
+    APPLY_AI_COST_ANALYSIS_JOB_TYPE,
+    ApplyAiCostAnalysisRequestError,
+    validate_apply_ai_request_payload,
+)
 from .compute_projection_jobs import run_compute_projection_jobs
 from .jobs import KNOWN_JOB_TYPES
 from .models import (
@@ -41,6 +48,7 @@ from .models import (
 )
 from .permissions import PermissionRule
 from .postgres_mutations import apply_typed_mutation, read_authoritative_mutation
+from .postgres_pool import AsyncPostgresPool
 from .repository import (
     ComputeJobNotFound,
     MutationRejected,
@@ -50,13 +58,14 @@ from .repository import (
     UnknownImpact,
     _entity_key,
     _expected_revision_value,
-    _guard_revisions,
+    _expected_revisions,
     _job_project_ids,
     _job_source_scope,
     _report_generated_at,
     _report_snapshot_version,
     _report_summary,
     _source_meta_record,
+    _trusted_compute_job_project_ids,
     _user_can_access_compute_job,
     _user_can_access_report,
 )
@@ -198,8 +207,9 @@ async def _event_sequence_for_audit(cur, audit_id: str) -> int:
 
 
 class PostgresBusinessRepository:
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, *, connection_pool: AsyncPostgresPool | None = None) -> None:
         self._dsn = dsn
+        self._pool = connection_pool or AsyncPostgresPool(dsn)
 
     async def commit_mutation(
         self,
@@ -212,10 +222,6 @@ class PostgresBusinessRepository:
     ) -> MutationCommitResponse:
         if impact.operation == "*":
             raise UnknownImpact
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-        from psycopg.types.json import Jsonb
-
         entity_key = _entity_key(body)
         # Reject every unimplemented operation/entity pair before revisions, audit, or jobs.
         # The registry performs the same check again inside the transaction.
@@ -225,9 +231,13 @@ class PostgresBusinessRepository:
             raise MutationRejected(
                 400, "unregistered_typed_mutation", "mutation is not implemented for PostgreSQL"
             )
-        guard_revisions = dict(_guard_revisions(body, primary_entity_key=entity_key))
-        expected_revisions = {entity_key: _expected_revision_value(body), **guard_revisions}
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        expected_revisions = dict(_expected_revisions(body, primary_entity_key=entity_key))
+        guard_revisions = {
+            key: value for key, value in expected_revisions.items() if key != entity_key
+        }
+        from psycopg.types.json import Jsonb
+
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 existing = await self._mutation_by_idempotency_key(
@@ -616,10 +626,9 @@ class PostgresBusinessRepository:
         operation_id: str,
         diagnostics_id: str,
     ) -> ClientDiagnosticResponse:
-        from psycopg import AsyncConnection
         from psycopg.types.json import Jsonb
 
-        conn = await AsyncConnection.connect(self._dsn)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -659,8 +668,6 @@ class PostgresBusinessRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> ClientDiagnosticListResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
         where = ["true"]
         params: list[object] = []
@@ -677,7 +684,7 @@ class PostgresBusinessRepository:
             where.append("context ->> 'machine_id' = %s")
             params.append(machine_id)
         params.extend([limit + 1, offset])
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -733,8 +740,6 @@ class PostgresBusinessRepository:
         source_key = str(body.source_key or "").strip()
         if not source_key:
             raise ValueError("source_key is required")
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
         from psycopg.types.json import Jsonb
 
         source_kind = str(body.source_kind or "").strip()
@@ -746,7 +751,7 @@ class PostgresBusinessRepository:
         payload = body.model_dump(mode="python")
         payload["source_batch_id"] = source_batch_id
         current_ts = datetime.now(UTC).timestamp()
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 existing = await self._mutation_by_idempotency_key(cur, idempotency_key)
@@ -960,7 +965,8 @@ class PostgresBusinessRepository:
                             _flow_text(normalized.get("source_artifact_path")),
                             _flow_text(normalized.get("source_sheet")),
                             _flow_int(normalized.get("source_row")),
-                            _flow_text(normalized.get("source_record_id")),
+                            _flow_text(normalized.get("source_record_id"))
+                            or str(record_id_for_key(record_key)),
                             _flow_float(normalized.get("imported_at"), current_ts),
                             _flow_float(normalized.get("updated_at"), current_ts),
                             Jsonb(raw_json),
@@ -1211,11 +1217,9 @@ class PostgresBusinessRepository:
         )
 
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
         entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1230,10 +1234,8 @@ class PostgresBusinessRepository:
         return int(row["revision"]) if row else 0
 
     async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1261,10 +1263,8 @@ class PostgresBusinessRepository:
         ]
 
     async def project_type(self, *, project_id: str) -> str:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1281,10 +1281,8 @@ class PostgresBusinessRepository:
         return str(row["project_type"] or "") if row else ""
 
     async def project_cost_owner(self, *, project_id: str) -> str:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1301,11 +1299,9 @@ class PostgresBusinessRepository:
         return str(row["cost_owner"] or "") if row else ""
 
     async def queue_counts(self) -> QueueCounts:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
         counts = QueueCounts()
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1343,18 +1339,27 @@ class PostgresBusinessRepository:
         operation_id: str,
         diagnostics_id: str,
     ) -> ComputeJobResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
         from psycopg.types.json import Jsonb
 
         clean_job_type = str(body.job_type or "").strip()
         if clean_job_type not in KNOWN_JOB_TYPES:
             raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
-        project_ids = body.resolved_project_ids()
+        project_ids = _trusted_compute_job_project_ids(body, user)
+        if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
+            try:
+                validate_apply_ai_request_payload(body.payload)
+            except ApplyAiCostAnalysisRequestError as exc:
+                raise MutationRejected(400, "invalid_apply_ai_payload", str(exc)) from exc
+            if not project_ids:
+                raise MutationRejected(
+                    403,
+                    "project_access_denied",
+                    "authenticated user has no project grant for AI analysis apply",
+                )
         if not _user_can_access_compute_job(project_ids, user):
             raise MutationRejected(403, "project_access_denied", "user cannot start this compute job")
         idempotency_key = str(body.idempotency_key or "").strip()
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1363,6 +1368,23 @@ class PostgresBusinessRepository:
                 )
                 existing = await cur.fetchone()
                 if existing is not None:
+                    existing_row = dict(existing)
+                    existing_payload = existing_row.get("request_payload")
+                    if isinstance(existing_payload, str):
+                        existing_payload = json.loads(existing_payload or "{}")
+                    existing_projects = existing_row.get("project_ids")
+                    if isinstance(existing_projects, str):
+                        existing_projects = json.loads(existing_projects or "[]")
+                    if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE and (
+                        str(existing_row.get("job_type") or "").strip() != clean_job_type
+                        or tuple(existing_projects or ()) != project_ids
+                        or dict(existing_payload or {}) != body.payload
+                    ):
+                        raise MutationRejected(
+                            409,
+                            "idempotency_conflict",
+                            "idempotency key is already bound to a different AI analysis request",
+                        )
                     return ComputeJobResponse(**_compute_job_summary(existing).model_dump())
                 audit_id = uuid.uuid4().hex
                 job_id = uuid.uuid4().hex
@@ -1426,10 +1448,8 @@ class PostgresBusinessRepository:
         *,
         user: UserContext,
     ) -> ComputeJobResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1476,10 +1496,8 @@ class PostgresBusinessRepository:
         limit: int = 50,
         offset: int = 0,
     ) -> ComputeJobListResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1539,11 +1557,9 @@ class PostgresBusinessRepository:
         )
 
     async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
         bounded_limit = max(1, min(int(max_jobs or 50), 200))
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             return await run_compute_projection_jobs(
                 conn,
@@ -1602,8 +1618,6 @@ class PostgresBusinessRepository:
         operation_id: str,
         diagnostics_id: str,
     ) -> ReportSnapshotResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
         from psycopg.types.json import Jsonb
 
         generated_by = str(user.display_name or user.user_id or "").strip() or user.user_id
@@ -1615,7 +1629,7 @@ class PostgresBusinessRepository:
         )
         idempotency_key = str(body.idempotency_key or body.client_snapshot_id or "").strip()
         report_id = uuid.uuid4().hex
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 existing = await self._report_by_idempotency_key(cur, idempotency_key)
@@ -1689,10 +1703,8 @@ class PostgresBusinessRepository:
         *,
         user: UserContext,
     ) -> ReportSnapshotResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
 
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(
@@ -1745,8 +1757,6 @@ class PostgresBusinessRepository:
         limit: int = 50,
         offset: int = 0,
     ) -> ReportSnapshotListResponse:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
         from psycopg.types.json import Jsonb
 
         clauses: list[str] = []
@@ -1788,7 +1798,7 @@ class PostgresBusinessRepository:
             offset %s
         """
         params.extend([bounded_limit + 1, bounded_offset])
-        conn = await AsyncConnection.connect(self._dsn, row_factory=dict_row)
+        conn = await self._pool.acquire()
         async with conn:
             async with conn.cursor() as cur:
                 await cur.execute(query, params)

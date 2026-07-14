@@ -1,7 +1,6 @@
-# Add this service to the Supabase docker-compose.yml (under `services:`), then
-# `docker compose up -d --build business_api`. It joins the same network so it
-# can reach Kong at http://kong:8000 and Postgres at db:5432. Clients reach it
-# through Kong's TLS at /business-api/ (see kong-route.snippet.yml).
+# Production compose overlay for the API and the single daily retention worker.
+# Run it with the Supabase compose project so both services join the existing
+# network and reach Kong/Postgres by their compose service names.
 #
 # Required remote env:
 #   BUSINESS_DB_DSN                         authoritative Postgres DSN
@@ -12,9 +11,13 @@
 #   BUSINESS_API_LOGIN_FAILURE_LIMIT        defaults to 5
 #   BUSINESS_API_LOGIN_LOCKOUT_SECONDS      defaults to 900
 #   BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS defaults to 3600
+#   BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE defaults to 1
+#   BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE defaults to 8
+#   BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS defaults to 5
 #   DIAGNOSTICS_RETENTION_DAYS              defaults to 180
 #   AUDIT_RETENTION_DAYS                    defaults to 3650
 
+services:
   business_api:
     build:
       context: .
@@ -31,7 +34,37 @@
       BUSINESS_API_LOGIN_FAILURE_LIMIT: "${BUSINESS_API_LOGIN_FAILURE_LIMIT:-5}"
       BUSINESS_API_LOGIN_LOCKOUT_SECONDS: "${BUSINESS_API_LOGIN_LOCKOUT_SECONDS:-900}"
       BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS: "${BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS:-3600}"
+      BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE: "${BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE:-1}"
+      BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE: "${BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE:-8}"
+      BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS: "${BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS:-5}"
       DIAGNOSTICS_RETENTION_DAYS: "${DIAGNOSTICS_RETENTION_DAYS:-180}"
       AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-3650}"
     expose:
       - "8080"
+
+  diagnostics_retention:
+    build:
+      context: .
+      dockerfile: business_api/Dockerfile
+    command:
+      - python
+      - -m
+      - business_api.diagnostics_retention_scheduler
+      - --apply
+      - --loop
+      - --target
+      - prod
+      - --i-understand-production
+      - --interval-seconds
+      - "86400"
+      - --max-run-seconds
+      - "60"
+      - --statement-timeout-ms
+      - "55000"
+    restart: unless-stopped
+    stop_grace_period: 70s
+    environment:
+      PHASE9_PROD_DB_DSN: "${BUSINESS_DB_DSN}"
+    deploy:
+      resources:
+        limits: {cpus: "0.25", memory: 256M, pids: 64}

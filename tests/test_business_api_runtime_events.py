@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from business_api.app import create_app
@@ -13,8 +14,8 @@ from business_api.change_events import (
     sse_event_stream,
 )
 from business_api.config import Settings
-from business_api.models import ChangeEventItem, TokenResponse, UserContext
-from business_api.repository import InMemoryBusinessRepository
+from business_api.models import ChangeEventItem, ComputeJobStartRequest, TokenResponse, UserContext
+from business_api.repository import InMemoryBusinessRepository, MutationRejected
 
 
 class _Auth:
@@ -25,17 +26,127 @@ class _Auth:
         return UserContext(user_id="u1", role="editor", project_ids=["p1"])
 
 
+class _MultiProjectAuth(_Auth):
+    async def user_from_bearer(self, token: str) -> UserContext:
+        return UserContext(user_id="u1", role="editor", project_ids=["p1", "p2"])
+
+
 class _Provider:
     def project_master(self) -> list[dict]:
         return [{"project_uid": "p1", "project_name": "Alpha", "revision": 7}]
 
+    def project_info(self) -> list[dict]:
+        return [{"project_id": "p1", "project_name": "Alpha", "revision": 7}]
 
-def _event(sequence: int = 41) -> ChangeEventItem:
-    payload = {"project_id": "p1", "value": "new"}
+    def cost_summary(self, *, user: UserContext, project_ids: tuple[str, ...]) -> dict:
+        del user
+        return {
+            "rows": [
+                {
+                    "row_key": "p1",
+                    "project_id": "p1",
+                    "project_name": "Alpha",
+                    "revision": 7,
+                }
+            ],
+            "project_ids": list(project_ids),
+        }
+
+    def off_process_costs(self) -> list[dict]:
+        return [{"id": "op-1", "project_id": "p1", "amount": 12.5, "revision": 3}]
+
+    def cost_code_dict(self, *, limit: int, cursor: str = "") -> dict:
+        del limit, cursor
+        return {"rows": [], "has_more": False, "next_cursor": "", "projection_revision": 1}
+
+    def worker_roster(self, *, limit: int, cursor: str = "") -> dict:
+        del limit, cursor
+        return {"rows": [], "has_more": False, "next_cursor": "", "projection_revision": 1}
+
+    def flow_projection(
+        self, *, project_ids: tuple[str, ...], limit: int, cursor: str = ""
+    ) -> dict:
+        del limit, cursor
+        return {
+            "details": [],
+            "project_ids": list(project_ids),
+            "has_more": False,
+            "next_cursor": "",
+            "projection_revision": 1,
+        }
+
+    def project_budget(self, *, project_id: str, limit: int, cursor: str = "") -> dict:
+        del limit, cursor
+        return {
+            "project_id": project_id,
+            "versions": [
+                {
+                    "version_id": f"budget-{project_id}",
+                    "project_id": project_id,
+                    "budget_amount": 100.0,
+                    "revision": 2,
+                }
+            ],
+            "tabs": [],
+            "has_more": False,
+            "next_cursor": "",
+            "projection_revision": 2,
+        }
+
+    def contract_ledger(
+        self, *, project_ids: tuple[str, ...], limit: int, cursor: str = ""
+    ) -> dict:
+        del limit, cursor
+        return {
+            "contracts": [],
+            "lines": [],
+            "project_ids": list(project_ids),
+            "has_more": False,
+            "next_cursor": "",
+            "projection_revision": 1,
+        }
+
+    def cost_report(self, *, project_ids: tuple[str, ...], limit: int, cursor: str = "") -> dict:
+        del limit, cursor
+        return {
+            "snapshots": [],
+            "project_ids": list(project_ids),
+            "has_more": False,
+            "next_cursor": "",
+            "projection_revision": 1,
+        }
+
+    def analysis_projection(
+        self,
+        *,
+        view_key: str,
+        project_ids: tuple[str, ...],
+        limit: int,
+        cursor: str = "",
+    ) -> dict:
+        del limit, cursor
+        payload = {
+            "rows": [],
+            "project_ids": list(project_ids),
+            "has_more": False,
+            "next_cursor": "",
+            "projection_revision": 1,
+        }
+        if view_key in {"metrics", "payment"}:
+            payload["widget_payload"] = {"schema_version": f"{view_key}_widget.v1"}
+        return payload
+
+    def user_column_preferences(self, *, user_id: str, view_key: str) -> dict:
+        del user_id, view_key
+        return {"preferences": {}, "revision": 0}
+
+
+def _event(sequence: int = 41, *, scope_key: str = "p1") -> ChangeEventItem:
+    payload = {"project_id": scope_key, "value": "new"}
     return ChangeEventItem(
         event_sequence=sequence,
         event_id=f"evt-{sequence}",
-        scope_key="p1",
+        scope_key=scope_key,
         audit_id="audit-1",
         operation_id="op-1",
         diagnostics_id="diag-1",
@@ -57,6 +168,7 @@ def _client(
     *,
     repository: InMemoryBusinessRepository | None = None,
     provider: object | None = None,
+    auth_backend: object | None = None,
 ) -> TestClient:
     settings = Settings(
         api_version="0.1.0",
@@ -67,7 +179,7 @@ def _client(
     return TestClient(
         create_app(
             settings,
-            auth_backend=_Auth(),
+            auth_backend=auth_backend or _Auth(),
             read_model_provider=provider or _Provider(),
             change_event_store=store,
             repository=repository,
@@ -179,34 +291,52 @@ def test_runtime_scope_is_plain_project_id_and_fail_closed_for_other_project() -
     assert denied.json()["code"] == "project_access_denied"
 
 
-def test_runtime_org_scope_is_explicit_and_project_budget_requires_selection() -> None:
+def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity() -> None:
     client = _client(InMemoryChangeEventStore())
-
-    org_snapshot = client.get(
-        "/runtime/snapshots",
-        params={"scope_key": "__org__", "view_key": "project_master"},
-        headers=_headers(),
+    views = (
+        "cost_summary",
+        "project_info",
+        "cost_code",
+        "flow",
+        "supplier",
+        "metrics",
+        "fee_category",
+        "project_budget",
+        "contract_ledger",
+        "worker_roster",
+        "payment",
+        "cost_report",
+        "off_process_cost",
+        "cost_code_dict",
     )
-    budget = client.get(
-        "/runtime/snapshots",
-        params={"scope_key": "__org__", "view_key": "project_budget"},
-        headers=_headers(),
-    )
 
-    assert org_snapshot.status_code == 200
-    assert org_snapshot.json()["scope_key"] == "__org__"
-    payload = org_snapshot.json()["payload"]
-    assert payload["schema_version"] == "cloud_ui_snapshot.v1"
-    assert payload["complete"] is True
-    assert payload["projection_revision"] == "0"
-    assert payload["rows"][0]["row_key"] == "p1"
-    assert payload["rows"][0]["values"] == {
-        "project_uid": "p1",
-        "project_name": "Alpha",
-        "revision": 7,
+    snapshots = {
+        view: client.get(
+            "/runtime/snapshots",
+            params={"scope_key": "__org__", "view_key": view},
+            headers=_headers(),
+        )
+        for view in views
     }
-    assert budget.status_code == 400
-    assert budget.json()["code"] == "invalid_runtime_snapshot"
+
+    assert {view: response.status_code for view, response in snapshots.items()} == {
+        view: 200 for view in views
+    }
+    for response in snapshots.values():
+        body = response.json()
+        assert body["scope_key"] == "__org__"
+        assert body["payload"]["schema_version"] == "cloud_ui_snapshot.v1"
+        assert body["payload"]["complete"] is True
+        assert body["payload"]["presentation"]["metadata"]["project_ids"] == ["p1"]
+
+    budget_row = snapshots["project_budget"].json()["payload"]["rows"][0]
+    assert budget_row["values"]["project_id"] == "p1"
+    assert budget_row["row_actions"]["budget_version"]["payload"]["project_id"] == "p1"
+    budget_widget = snapshots["project_budget"].json()["payload"]["presentation"]["widget_payload"]
+    assert budget_widget["schema_version"] == "project_budget_widget.v1"
+    assert budget_widget["project_id"] == "__org__"
+    assert budget_widget["project_ids"] == ["p1"]
+    assert budget_widget["versions"][0]["project_id"] == "p1"
 
 
 def test_sse_replays_last_event_id_with_durable_sequence() -> None:
@@ -220,6 +350,32 @@ def test_sse_replays_last_event_id_with_durable_sequence() -> None:
     assert frame.startswith("id: 42\nevent: business-change\n")
     assert '"event_sequence":42' in frame
     assert '"scope_key":"p1"' in frame
+
+
+def test_org_sse_replays_org_and_authorized_project_events_without_cross_project_leak() -> None:
+    async def scenario() -> tuple[str, str]:
+        store = InMemoryChangeEventStore(
+            [
+                _event(42, scope_key="p1"),
+                _event(43, scope_key="p2"),
+                _event(44, scope_key="__org__"),
+            ]
+        )
+        stream = sse_event_stream(
+            store,
+            scope_key="__org__",
+            authorized_project_ids=("p1",),
+            after_event_id=41,
+        )
+        return await anext(stream), await anext(stream)
+
+    first, second = asyncio.run(scenario())
+
+    assert first.startswith("id: 42\nevent: business-change\n")
+    assert '"scope_key":"p1"' in first
+    assert second.startswith("id: 44\nevent: business-change\n")
+    assert '"scope_key":"__org__"' in second
+    assert '"scope_key":"p2"' not in first + second
 
 
 def test_post_jobs_is_idempotent_and_only_accepts_registered_server_job() -> None:
@@ -265,6 +421,84 @@ def test_post_jobs_is_idempotent_and_only_accepts_registered_server_job() -> Non
     )
     assert denied.status_code == 403
     assert denied.json()["code"] == "account_scope_denied"
+
+
+def test_apply_ai_cost_analysis_job_accepts_only_server_analysis_reference() -> None:
+    repository = InMemoryBusinessRepository()
+    client = _client(
+        InMemoryChangeEventStore(),
+        repository=repository,
+        auth_backend=_MultiProjectAuth(),
+    )
+    payload = {
+        "job_type": "apply_ai_cost_analysis",
+        "scope": {"account_id": "u1", "org_id": "local"},
+        "project_ids": ["untrusted-project"],
+        "payload": {"analysis_id": "analysis-1", "expected_analysis_revision": 4},
+        "client_job_id": "client-ai-1",
+        "idempotency_key": "job-ai-1",
+    }
+
+    accepted = client.post("/jobs", json=payload, headers=_headers())
+    extra_rows = client.post(
+        "/jobs",
+        json={
+            **payload,
+            "payload": {**payload["payload"], "rows": [{"code": "03-30-0010"}]},
+            "idempotency_key": "job-ai-2",
+        },
+        headers=_headers(),
+    )
+    idempotency_conflict = client.post(
+        "/jobs",
+        json={
+            **payload,
+            "payload": {"analysis_id": "analysis-2", "expected_analysis_revision": 4},
+        },
+        headers=_headers(),
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["job_type"] == "apply_ai_cost_analysis"
+    assert accepted.json()["project_ids"] == ["p1", "p2"]
+    assert extra_rows.status_code == 400
+    assert extra_rows.json()["code"] == "invalid_apply_ai_payload"
+    assert idempotency_conflict.status_code == 409
+    assert idempotency_conflict.json()["code"] == "idempotency_conflict"
+
+
+def test_apply_ai_cost_analysis_admin_without_project_list_gets_explicit_global_scope() -> None:
+    repository = InMemoryBusinessRepository()
+    body = ComputeJobStartRequest(
+        job_type="apply_ai_cost_analysis",
+        payload={"analysis_id": "analysis-1", "expected_analysis_revision": 1},
+        project_ids=["untrusted-project"],
+        idempotency_key="ai-admin-1",
+    )
+
+    response = asyncio.run(
+        repository.queue_compute_job(
+            body,
+            user=UserContext(user_id="admin-1", role="admin", project_ids=[]),
+            operation_id="op-1",
+            diagnostics_id="diag-1",
+        )
+    )
+
+    assert response.project_ids == ["__all__"]
+
+    with pytest.raises(MutationRejected, match="no project grant"):
+        asyncio.run(
+            repository.queue_compute_job(
+                ComputeJobStartRequest(
+                    job_type="apply_ai_cost_analysis",
+                    payload={"analysis_id": "analysis-2", "expected_analysis_revision": 1},
+                    idempotency_key="ai-editor-1",
+                ),
+                user=UserContext(user_id="editor-1", role="editor", project_ids=[]),
+                operation_id="op-2",
+                diagnostics_id="diag-2",
+            )
+        )
 
 
 def test_revision_conflict_response_keeps_cloud_value_modifier_and_time() -> None:

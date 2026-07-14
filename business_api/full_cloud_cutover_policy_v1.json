@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "adjustment_log": {
+      "disposition": "history_180d",
+      "target_table": "business_adjustment_history",
+      "timestamp_column": "adjusted_at",
+      "cloud_absent_action": "preserve",
+      "reason": "Retain the approved 180-day business adjustment history without deleting server evidence."
+    },
+    "ai_cost_analysis": {
+      "disposition": "durable_business",
+      "target_table": "ai_cost_analysis",
+      "cloud_absent_action": "tombstone"
+    },
+    "audit_log": {
+      "disposition": "history_180d",
+      "target_table": "business_audit_history",
+      "timestamp_column": "created_at",
+      "cloud_absent_action": "preserve",
+      "reason": "Retain the approved 180-day business audit history without deleting server evidence."
+    },
+    "budgets": {
+      "disposition": "derived_rebuild_exclude",
+      "cloud_absent_action": "preserve",
+      "rebuild_job": "recalculate_project_rollups"
+    },
+    "cell_state": {
+      "disposition": "durable_business",
+      "target_table": "cell_state",
+      "row_predicate": "COALESCE(is_user_modified, 0) = 1",
+      "cloud_absent_action": "tombstone",
+      "reason": "Only explicit user overrides are durable; automatic state is rebuilt."
+    },
+    "cloud_account_requests": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "cloud_budget_import_batches": {
+      "disposition": "durable_business",
+      "target_table": "cloud_budget_import_batches",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_budget_rows": {
+      "disposition": "durable_business",
+      "target_table": "cloud_budget_rows",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_contract_ledger": {
+      "disposition": "durable_business",
+      "target_table": "cloud_contract_ledger",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_contract_ledger_lines": {
+      "disposition": "durable_business",
+      "target_table": "cloud_contract_ledger_lines",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_contract_row_overrides": {
+      "disposition": "durable_business",
+      "target_table": "cloud_contract_row_overrides",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_cost_code_dict": {
+      "disposition": "durable_business",
+      "target_table": "cloud_cost_code_dict",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_cost_code_overrides": {
+      "disposition": "durable_business",
+      "target_table": "cloud_cost_code_overrides",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_cost_snapshots": {
+      "disposition": "durable_business",
+      "target_table": "cloud_cost_snapshots",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_custom_cell_values": {
+      "disposition": "durable_business",
+      "target_table": "cloud_custom_cell_values",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_custom_columns": {
+      "disposition": "durable_business",
+      "target_table": "cloud_custom_columns",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_filter_synonyms": {
+      "disposition": "durable_business",
+      "target_table": "cloud_filter_synonyms",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_labor_entries": {
+      "disposition": "durable_business",
+      "target_table": "cloud_labor_entries",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_labor_recognition_rules": {
+      "disposition": "durable_business",
+      "target_table": "cloud_labor_recognition_rules",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_off_process_cost": {
+      "disposition": "durable_business",
+      "target_table": "cloud_off_process_cost",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_permission_rules": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve",
+      "reason": "Production access policy remains server-authoritative."
+    },
+    "cloud_profiles": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "cloud_project_budget_tabs": {
+      "disposition": "durable_business",
+      "target_table": "cloud_project_budget_tabs",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_project_budget_versions": {
+      "disposition": "durable_business",
+      "target_table": "cloud_project_budget_versions",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_project_cost_overrides": {
+      "disposition": "durable_business",
+      "target_table": "cloud_project_cost_overrides",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_project_mapping": {
+      "disposition": "durable_business",
+      "target_table": "cloud_project_mapping",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_project_master": {
+      "disposition": "durable_business",
+      "target_table": "cloud_project_master",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_project_profile": {
+      "disposition": "durable_business",
+      "target_table": "cloud_project_profile",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_report_definitions": {
+      "disposition": "durable_business",
+      "target_table": "cloud_report_definitions",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_report_revision_versions": {
+      "disposition": "durable_business",
+      "target_table": "cloud_report_revision_versions",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_report_snapshots": {
+      "disposition": "durable_business",
+      "target_table": "cloud_report_snapshots",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_report_versions": {
+      "disposition": "durable_business",
+      "target_table": "cloud_report_versions",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_rescue_requests": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "cloud_sessions": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "cloud_source_import_versions": {
+      "disposition": "durable_business",
+      "target_table": "cloud_source_import_versions",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_source_row_fingerprints": {
+      "disposition": "derived_rebuild_exclude",
+      "cloud_absent_action": "preserve",
+      "rebuild_job": "fingerprint_source_rows"
+    },
+    "cloud_source_version_records": {
+      "disposition": "durable_business",
+      "target_table": "cloud_source_version_records",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_user_column_preferences": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "cloud_user_project_permissions": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "cloud_user_roles": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "cloud_vendor_mapping": {
+      "disposition": "durable_business",
+      "target_table": "cloud_vendor_mapping",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_vendor_master": {
+      "disposition": "durable_business",
+      "target_table": "cloud_vendor_master",
+      "cloud_absent_action": "tombstone"
+    },
+    "cloud_worker_master": {
+      "disposition": "durable_business",
+      "target_table": "cloud_worker_master",
+      "cloud_absent_action": "tombstone"
+    },
+    "conflict_log": {
+      "disposition": "sync_control_exclude",
+      "pending_predicate": "resolution IS NULL",
+      "unresolved_action": "discard_after_authority_capture",
+      "cloud_absent_action": "preserve",
+      "reason": "The user-approved cutover makes this computer's durable business facts authoritative; retired sync conflicts are control state, not uploadable business facts."
+    },
+    "contract_rows": {
+      "disposition": "derived_rebuild_exclude",
+      "cloud_absent_action": "preserve",
+      "rebuild_job": "recalculate_contract_rollups"
+    },
+    "contract_splits": {
+      "disposition": "derived_rebuild_exclude",
+      "cloud_absent_action": "preserve",
+      "rebuild_job": "recalculate_contract_rollups"
+    },
+    "contracts": {
+      "disposition": "derived_rebuild_exclude",
+      "cloud_absent_action": "preserve",
+      "rebuild_job": "recalculate_contract_rollups"
+    },
+    "cost_code_embeddings": {
+      "disposition": "rebuildable_cache_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "data_source_meta": {
+      "disposition": "durable_business",
+      "target_table": "business_source_metadata",
+      "cloud_absent_action": "tombstone"
+    },
+    "downloads_index": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "flow_transactions": {
+      "disposition": "durable_business",
+      "target_table": "source_transactions",
+      "cloud_absent_action": "tombstone",
+      "rebuild_job": "rebuild_split_rows"
+    },
+    "knowledge_base_entries": {
+      "disposition": "durable_business",
+      "target_table": "cloud_knowledge_base_entries",
+      "cloud_absent_action": "tombstone"
+    },
+    "ocr_text_cache": {
+      "disposition": "rebuildable_cache_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "presenter_cache": {
+      "disposition": "rebuildable_cache_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "reconciliation_results": {
+      "disposition": "durable_business",
+      "target_table": "cloud_reconciliation_results",
+      "cloud_absent_action": "tombstone"
+    },
+    "schema_meta": {
+      "disposition": "schema_runtime_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "settings": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "source_import_batches": {
+      "disposition": "durable_business",
+      "target_table": "source_import_batches",
+      "cloud_absent_action": "tombstone"
+    },
+    "source_transactions": {
+      "disposition": "derived_rebuild_exclude",
+      "cloud_absent_action": "preserve",
+      "rebuild_job": "rebuild_split_rows",
+      "reason": "The local table is a retired cloud mirror; flow_transactions is the cutover source."
+    },
+    "split_cache_meta": {
+      "disposition": "rebuildable_cache_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "split_rows": {
+      "disposition": "durable_business",
+      "target_table": "split_rows",
+      "row_predicate": "COALESCE(is_user_modified, 0) = 1",
+      "cloud_absent_action": "tombstone",
+      "rebuild_job": "rebuild_split_rows",
+      "reason": "Manual rows are durable; automatic split rows are rebuilt by the server."
+    },
+    "sync_queue": {
+      "disposition": "sync_control_exclude",
+      "pending_predicate": "status IN ('pending', 'retry', 'dead')",
+      "unresolved_action": "discard_after_authority_capture",
+      "cloud_absent_action": "preserve",
+      "reason": "The user-approved cutover captures the durable rows behind this retired delivery queue; queue entries themselves are not business authority."
+    },
+    "sync_runtime": {
+      "disposition": "schema_runtime_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "sync_state": {
+      "disposition": "schema_runtime_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "translation_cache": {
+      "disposition": "rebuildable_cache_exclude",
+      "cloud_absent_action": "preserve"
+    },
+    "undo_redo": {
+      "disposition": "local_private_exclude",
+      "cloud_absent_action": "preserve"
+    }
+  }
+}

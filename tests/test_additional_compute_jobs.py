@@ -7,6 +7,11 @@ from typing import Any
 
 import pytest
 
+from business_api.ai_analysis_jobs import (
+    APPLY_AI_COST_ANALYSIS_JOB_TYPE,
+    ApplyAiCostAnalysisResult,
+    apply_ai_cost_analysis,
+)
 from business_api.authority_jobs import (
     ContractRollupResult,
     ReportSnapshotResult,
@@ -148,23 +153,16 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
         "recalculate_supplier_rollups",
         "recalculate_contract_rollups",
         "capture_cost_report_snapshot",
+        "apply_ai_cost_analysis",
     }
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_split_rows"] is rebuild_flow_projection
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_project_resolution"] is rebuild_flow_projection
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_vendor_resolution"] is rebuild_vendor_resolution
-    assert (
-        PERSISTED_OUTPUT_HANDLERS["recalculate_supplier_rollups"]
-        is recalculate_supplier_rollups
-    )
+    assert PERSISTED_OUTPUT_HANDLERS["recalculate_supplier_rollups"] is recalculate_supplier_rollups
     assert PERSISTED_OUTPUT_HANDLERS["fingerprint_source_rows"] is fingerprint_source_rows
-    assert (
-        PERSISTED_OUTPUT_HANDLERS["recalculate_contract_rollups"]
-        is recalculate_contract_rollups
-    )
-    assert (
-        PERSISTED_OUTPUT_HANDLERS["capture_cost_report_snapshot"]
-        is capture_cost_report_snapshot
-    )
+    assert PERSISTED_OUTPUT_HANDLERS["recalculate_contract_rollups"] is recalculate_contract_rollups
+    assert PERSISTED_OUTPUT_HANDLERS["capture_cost_report_snapshot"] is capture_cost_report_snapshot
+    assert PERSISTED_OUTPUT_HANDLERS[APPLY_AI_COST_ANALYSIS_JOB_TYPE] is apply_ai_cost_analysis
     for unsupported in ("manual_review_required",):
         assert unsupported not in PERSISTED_OUTPUT_HANDLERS
 
@@ -231,9 +229,7 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
         ],
     )
 
-    result = asyncio.run(
-        recalculate_contract_rollups(cursor, _job("recalculate_contract_rollups"))
-    )
+    result = asyncio.run(recalculate_contract_rollups(cursor, _job("recalculate_contract_rollups")))
 
     assert result == ContractRollupResult(output_revision=5, row_count=1)
     insert = next(
@@ -296,7 +292,9 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
 
     assert result == ProjectRollupResult(output_revision=5, row_count=1)
     row_insert = next(
-        call for call in cursor.calls if "insert into business_project_rollup_rows" in call[0].lower()
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_rows" in call[0].lower()
     )
     values = json.loads(row_insert[1][2])
     assert values["summary_project_id"] == "project-1"
@@ -378,6 +376,15 @@ def test_project_rollup_completion_requires_its_persisted_manifest() -> None:
             "capture_cost_report_snapshot",
             ReportSnapshotResult(output_revision=5, row_count=1),
         ),
+        (
+            "apply_ai_cost_analysis",
+            ApplyAiCostAnalysisResult(
+                output_revision=5,
+                row_count=2,
+                analysis_revision=8,
+                event_sequences=(42, 43),
+            ),
+        ),
     ],
 )
 def test_new_registered_types_complete_only_after_typed_output(
@@ -390,6 +397,7 @@ def test_new_registered_types_complete_only_after_typed_output(
         | SourceFingerprintResult
         | ContractRollupResult
         | ReportSnapshotResult
+        | ApplyAiCostAnalysisResult
     ),
 ) -> None:
     job = _job(job_type)
@@ -413,6 +421,13 @@ def test_new_registered_types_complete_only_after_typed_output(
         manifest = {
             "output_revision": handler_result.output_revision,
             "row_count": handler_result.row_count,
+        }
+    elif isinstance(handler_result, ApplyAiCostAnalysisResult):
+        manifest = {
+            "output_revision": handler_result.output_revision,
+            "row_count": handler_result.row_count,
+            "analysis_revision": handler_result.analysis_revision,
+            "event_sequences": list(handler_result.event_sequences),
         }
     else:
         manifest = {"output_revision": handler_result.output_revision}
@@ -483,6 +498,7 @@ def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str)
         "rebuild_vendor_resolution",
         "recalculate_supplier_rollups",
         "capture_cost_report_snapshot",
+        "apply_ai_cost_analysis",
     ],
 )
 def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) -> None:
@@ -531,9 +547,7 @@ def test_no_handler_job_is_claimed_and_fails_visibly(job_type: str) -> None:
 
 
 def test_migration_026_defines_only_typed_project_rollup_outputs() -> None:
-    sql = Path("business_api/sql/026_project_rollup_jobs.sql").read_text(
-        encoding="utf-8"
-    ).lower()
+    sql = Path("business_api/sql/026_project_rollup_jobs.sql").read_text(encoding="utf-8").lower()
 
     assert "business_project_rollup_rows" in sql
     assert "business_project_rollup_outputs" in sql

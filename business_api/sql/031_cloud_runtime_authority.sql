@@ -72,6 +72,33 @@ alter table if exists public.cell_state
 alter table if exists public.cell_state
   add column if not exists raw_json text;
 
+create table if not exists public.split_rows (
+  row_id text not null,
+  record_id bigint not null,
+  record_key text not null default '',
+  parent_row_id text,
+  level integer not null,
+  sort_order integer not null,
+  project_name text,
+  cost_code text,
+  split_amount double precision,
+  split_basis text,
+  warning_flags text,
+  is_user_modified integer not null default 0,
+  updated_at double precision not null default 0,
+  recognized_project_id text not null default '',
+  recognized_project_state text not null default '',
+  recognized_project_name text not null default '',
+  recognized_cost_code text not null default '',
+  recognized_cost_code_state text not null default '',
+  recognized_cost_code_desc text not null default '',
+  org_id text not null default 'local',
+  revision bigint not null default 1,
+  is_deleted integer not null default 0,
+  deleted_at timestamptz,
+  raw_json text,
+  primary key (org_id, row_id)
+);
 alter table if exists public.split_rows
   add column if not exists org_id text not null default 'local';
 alter table if exists public.split_rows
@@ -82,6 +109,10 @@ alter table if exists public.split_rows
   add column if not exists deleted_at timestamptz;
 alter table if exists public.split_rows
   add column if not exists raw_json text;
+alter table if exists public.split_rows
+  add column if not exists record_key text not null default '';
+create index if not exists idx_split_rows_record_key
+  on public.split_rows(org_id, record_key, sort_order);
 
 create table if not exists public.business_change_events (
   event_sequence bigserial primary key,
@@ -118,6 +149,38 @@ create table if not exists public.business_source_snapshot_manifests (
   source_batch_id text not null,
   generated_at timestamptz not null default now()
 );
+
+-- Existing production source rows predate the manifest contract.  Backfill one
+-- deterministic revision boundary per source before the v2 reader is enabled;
+-- later imports replace these rows transactionally with the canonical SHA-256.
+with active_sources as (
+  select
+    source_key,
+    greatest(coalesce(max(revision), 0), 1) as revision,
+    count(*)::bigint as row_count,
+    coalesce(max(nullif(source_batch_id, '')), 'legacy-backfill') as source_batch_id,
+    greatest(coalesce(max(imported_at), 0), coalesce(max(updated_at), 0), 0) as generated_epoch,
+    string_agg(
+      record_key || chr(31) || revision::text || chr(31) || coalesce(raw_json::text, '{}'),
+      chr(30)
+      order by record_key
+    ) as canonical_rows
+  from public.source_transactions
+  where coalesce(is_deleted, 0) = 0
+  group by source_key
+)
+insert into public.business_source_snapshot_manifests(
+  source_key, revision, content_hash, row_count, source_batch_id, generated_at
+)
+select
+  source_key,
+  revision,
+  md5(canonical_rows) || md5('costflow:' || canonical_rows),
+  row_count,
+  source_batch_id,
+  to_timestamp(generated_epoch)
+from active_sources
+on conflict(source_key) do nothing;
 
 -- Final 2.2.2 cloud-authority targets.  These preserve every durable column
 -- from the legacy SQLite sources while adding only the scope/tombstone fields
@@ -322,6 +385,20 @@ create table if not exists public.business_report_capture_outputs (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.business_ai_analysis_apply_outputs (
+  job_id text primary key,
+  analysis_id text not null,
+  analysis_revision bigint not null,
+  record_id bigint not null,
+  output_revision bigint not null,
+  row_count bigint not null,
+  event_sequences jsonb not null default '[]'::jsonb,
+  content_hash text not null,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists idx_business_ai_analysis_apply_output_revision
+  on public.business_ai_analysis_apply_outputs(output_revision, job_id);
+
 create table if not exists public.cloud_cost_snapshots (
   id text primary key,
   org_id text not null,
@@ -460,6 +537,11 @@ begin
       to costflow_business;
     grant select, insert, update on public.business_source_snapshot_manifests
       to costflow_business;
+    grant select, insert, update on public.source_transactions, public.split_rows
+      to costflow_business;
+    revoke delete on public.source_transactions, public.split_rows from costflow_business;
+    grant select on public.cloud_project_master, public.cloud_cost_code_dict
+      to costflow_business;
     foreach target in array array[
       'business_source_metadata',
       'cell_state',
@@ -479,13 +561,15 @@ begin
       'business_source_fingerprint_outputs',
       'business_contract_rollup_rows',
       'business_contract_rollup_outputs',
-      'business_report_capture_outputs'
+      'business_report_capture_outputs',
+      'business_ai_analysis_apply_outputs'
     ] loop
       if to_regclass('public.' || target) is not null then
         execute format(
-          'grant select, insert, update, delete on public.%I to costflow_business',
+          'grant select, insert, update on public.%I to costflow_business',
           target
         );
+        execute format('revoke delete on public.%I from costflow_business', target);
       end if;
     end loop;
     grant execute on function public.prune_business_change_events(timestamptz)
@@ -512,6 +596,8 @@ begin
     'business_change_events',
     'business_source_snapshot_manifests',
     'business_source_metadata',
+    'source_transactions',
+    'split_rows',
     'cell_state',
     'cloud_user_column_preferences',
     'cloud_knowledge_base_entries',
@@ -524,6 +610,7 @@ begin
     'business_contract_rollup_rows',
     'business_contract_rollup_outputs',
     'business_report_capture_outputs',
+    'business_ai_analysis_apply_outputs',
     'cloud_cost_snapshots',
     'cloud_report_definitions',
     'cloud_report_revision_versions',

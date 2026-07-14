@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
 
+from .postgres_pool import AsyncPostgresPool
+
 STATES = frozenset({"uploaded", "validating", "awaiting_confirmation", "applying", "succeeded", "failed", "cancelled"})
 
 
@@ -111,12 +113,14 @@ class PostgresImportLifecycleStore:
         dsn: str,
         *,
         connect: Callable[[str], Awaitable[Any]] | None = None,
+        connection_pool: AsyncPostgresPool | None = None,
         lease_seconds: int = 60,
     ) -> None:
         if not str(dsn).strip():
             raise RuntimeError("production import lifecycle requires PostgreSQL")
         self.dsn = dsn
         self._connect = connect
+        self._pool = connection_pool or AsyncPostgresPool(dsn)
         self.lease_seconds = int(lease_seconds)
         if self.lease_seconds <= 0:
             raise ValueError("import apply lease must be positive")
@@ -486,10 +490,7 @@ class PostgresImportLifecycleStore:
     async def _connection(self):
         if self._connect is not None:
             return await self._connect(self.dsn)
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
-        return await AsyncConnection.connect(self.dsn, row_factory=dict_row)
+        return await self._pool.acquire()
 
     def _json_param(self, value: Any) -> Any:
         if self._connect is not None:

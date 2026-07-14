@@ -10,6 +10,11 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
+from .ai_analysis_jobs import (
+    APPLY_AI_COST_ANALYSIS_JOB_TYPE,
+    ApplyAiCostAnalysisRequestError,
+    validate_apply_ai_request_payload,
+)
 from .jobs import KNOWN_JOB_TYPES, execute_compute_job
 from .models import (
     ClientDiagnosticItem,
@@ -271,6 +276,7 @@ class StoredComputeJob:
     rows_skipped: int = 0
     created_at: str = ""
     idempotency_key: str = ""
+    request_payload: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -484,6 +490,27 @@ def _user_can_access_compute_job(project_ids: tuple[str, ...], user: UserContext
         str(project_id or "").strip() for project_id in user.project_ids if str(project_id).strip()
     }
     return set(clean_project_ids).issubset(allowed)
+
+
+def _trusted_compute_job_project_ids(
+    body: ComputeJobStartRequest,
+    user: UserContext,
+) -> tuple[str, ...]:
+    """Use authenticated grants, never client scope, for AI analysis writes."""
+    if str(body.job_type or "").strip() != APPLY_AI_COST_ANALYSIS_JOB_TYPE:
+        return body.resolved_project_ids()
+    authorized = tuple(
+        dict.fromkeys(
+            str(project_id or "").strip()
+            for project_id in user.project_ids
+            if str(project_id or "").strip()
+        )
+    )
+    if authorized:
+        return authorized
+    if str(user.role or "").strip() in {"super_admin", "admin"}:
+        return ("__all__",)
+    return ()
 
 
 def _job_project_ids(body: MutationDryRunRequest) -> tuple[str, ...]:
@@ -880,7 +907,18 @@ class InMemoryBusinessRepository:
         clean_job_type = str(body.job_type or "").strip()
         if clean_job_type not in KNOWN_JOB_TYPES:
             raise MutationRejected(400, "unknown_job_type", "compute job type is not registered")
-        project_ids = body.resolved_project_ids()
+        project_ids = _trusted_compute_job_project_ids(body, user)
+        if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
+            try:
+                validate_apply_ai_request_payload(body.payload)
+            except ApplyAiCostAnalysisRequestError as exc:
+                raise MutationRejected(400, "invalid_apply_ai_payload", str(exc)) from exc
+            if not project_ids:
+                raise MutationRejected(
+                    403,
+                    "project_access_denied",
+                    "authenticated user has no project grant for AI analysis apply",
+                )
         if not _user_can_access_compute_job(project_ids, user):
             raise MutationRejected(403, "project_access_denied", "user cannot start this compute job")
         async with self._lock:
@@ -889,6 +927,16 @@ class InMemoryBusinessRepository:
                 None,
             )
             if existing is not None:
+                if clean_job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE and (
+                    existing.job_type != clean_job_type
+                    or existing.project_ids != project_ids
+                    or existing.request_payload != body.payload
+                ):
+                    raise MutationRejected(
+                        409,
+                        "idempotency_conflict",
+                        "idempotency key is already bound to a different AI analysis request",
+                    )
                 return _compute_job_response(existing)
             stored = StoredComputeJob(
                 job_id=uuid.uuid4().hex,
@@ -902,6 +950,7 @@ class InMemoryBusinessRepository:
                 source_batch_id=body.resolved_source_batch_id(),
                 created_at=datetime.now(UTC).isoformat(),
                 idempotency_key=str(body.idempotency_key),
+                request_payload=dict(body.payload),
             )
             self.jobs.append(stored)
         return _compute_job_response(stored)

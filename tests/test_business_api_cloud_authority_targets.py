@@ -6,9 +6,13 @@ from typing import Any
 
 import pytest
 
+from business_api.app import create_app
+from business_api.config import Settings
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import MUTATION_HANDLERS, apply_typed_mutation
+from business_api.postgres_pool import AsyncPostgresPool
 from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.read_models import ReadModelUnavailable
 
 ROOT = Path(__file__).resolve().parents[1]
 USER = UserContext(user_id="user-1", role="editor", project_ids=["project-1"])
@@ -67,9 +71,11 @@ def _body(operation: str, entity_type: str, entity_id: str, payload: dict[str, A
 
 
 def test_migration_031_creates_every_missing_cloud_authority_target_with_tombstones() -> None:
-    sql = (ROOT / "business_api/sql/031_cloud_runtime_authority.sql").read_text(
-        encoding="utf-8"
-    ).casefold()
+    sql = (
+        (ROOT / "business_api/sql/031_cloud_runtime_authority.sql")
+        .read_text(encoding="utf-8")
+        .casefold()
+    )
 
     for table in (
         "business_source_metadata",
@@ -85,9 +91,7 @@ def test_migration_031_creates_every_missing_cloud_authority_target_with_tombsto
         "cloud_labor_entries",
     ):
         assert f"create table if not exists public.{table}" in sql
-        table_sql = sql.split(f"create table if not exists public.{table}", 1)[1].split(
-            ");", 1
-        )[0]
+        table_sql = sql.split(f"create table if not exists public.{table}", 1)[1].split(");", 1)[0]
         assert "revision" in table_sql
         assert "is_deleted" in table_sql
         assert "deleted_at" in table_sql
@@ -120,9 +124,11 @@ def test_production_readiness_requires_exact_external_business_schema_baseline()
 
 
 def test_migration_031_adds_cutover_scope_and_tombstones_to_bridge_targets() -> None:
-    sql = (ROOT / "business_api/sql/031_cloud_runtime_authority.sql").read_text(
-        encoding="utf-8"
-    ).casefold()
+    sql = (
+        (ROOT / "business_api/sql/031_cloud_runtime_authority.sql")
+        .read_text(encoding="utf-8")
+        .casefold()
+    )
     for table in (
         "source_transactions",
         "source_import_batches",
@@ -212,7 +218,9 @@ def test_cloud_authority_upserts_never_use_local_sync_or_replace(
 ) -> None:
     cursor = _Cursor(fetchones)
 
-    asyncio.run(apply_typed_mutation(cursor, _body("upsert", entity_type, entity_id, payload), USER))
+    asyncio.run(
+        apply_typed_mutation(cursor, _body("upsert", entity_type, entity_id, payload), USER)
+    )
 
     statements = " ".join(query for query, _params in cursor.calls)
     assert f"insert into {expected_table}" in statements
@@ -258,9 +266,7 @@ def test_cloud_authority_read_pages_are_revision_bound_and_do_not_hide_truncatio
 
 
 def test_source_import_replacement_uses_tombstones_and_distinct_import_history() -> None:
-    source = (ROOT / "business_api/postgres_repository.py").read_text(
-        encoding="utf-8"
-    ).casefold()
+    source = (ROOT / "business_api/postgres_repository.py").read_text(encoding="utf-8").casefold()
 
     assert "delete from source_transactions where source_key" not in source
     assert "update source_transactions" in source
@@ -268,6 +274,31 @@ def test_source_import_replacement_uses_tombstones_and_distinct_import_history()
     assert "on conflict(source_key,record_key) do update set" in source
     assert "insert into cloud_source_import_versions" in source
     assert "on conflict(org_id,source_key,version_id,client_id)" in source
+
+
+def test_migration_031_backfills_existing_source_snapshot_manifests() -> None:
+    sql = (
+        (ROOT / "business_api/sql/031_cloud_runtime_authority.sql")
+        .read_text(encoding="utf-8")
+        .casefold()
+    )
+
+    assert "insert into public.business_source_snapshot_manifests" in sql
+    assert "from public.source_transactions" in sql
+    assert "group by source_key" in sql
+    assert "on conflict(source_key) do nothing" in sql
+
+
+def test_source_transactions_fail_closed_when_legacy_rows_have_no_manifest() -> None:
+    def runner(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
+        if "business_source_snapshot_manifests" in query.casefold():
+            return []
+        return [{"source_key": "legacy", "record_key": "row-1"}]
+
+    provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
+
+    with pytest.raises(ReadModelUnavailable, match="manifest is unavailable"):
+        provider.source_transactions()
 
 
 def test_ai_analysis_content_hash_is_server_generated_and_read_authoritatively() -> None:
@@ -286,14 +317,16 @@ def test_ai_analysis_content_hash_is_server_generated_and_read_authoritatively()
         )
     )
 
-    insert = next((call for call in cursor.calls if "insert into ai_cost_analysis" in call[0]), None)
+    insert = next(
+        (call for call in cursor.calls if "insert into ai_cost_analysis" in call[0]), None
+    )
     assert insert is not None
     assert "content_hash" in insert[0]
     assert any(isinstance(value, str) and len(value) == 64 for value in insert[1])
 
-    read_source = (ROOT / "business_api/postgres_read_models.py").read_text(
-        encoding="utf-8"
-    ).casefold()
+    read_source = (
+        (ROOT / "business_api/postgres_read_models.py").read_text(encoding="utf-8").casefold()
+    )
     assert '"warnings_json,created_by,created_at,updated_at,revision,content_hash,"' in read_source
 
 
@@ -366,3 +399,185 @@ def test_postgres_read_provider_uses_bounded_pool_and_reports_wait_query_metrics
 
     provider.close()
     assert pool.closed is True
+
+
+def test_source_manifest_and_rows_share_one_repeatable_read_pool_transaction() -> None:
+    class Cursor:
+        def __init__(self, statements: list[str]) -> None:
+            self._statements = statements
+            self.query = ""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, query: str, _params: tuple = ()) -> None:
+            self.query = " ".join(query.casefold().split())
+            self._statements.append(self.query)
+
+        def fetchall(self) -> list[dict[str, Any]]:
+            if "business_source_snapshot_manifests" in self.query:
+                return [
+                    {
+                        "source_key": "speed_lark",
+                        "revision": 3,
+                        "content_hash": "a" * 64,
+                        "row_count": 1,
+                        "source_batch_id": "batch-3",
+                        "generated_at": "2026-07-14T00:00:00+00:00",
+                    }
+                ]
+            if "from source_transactions" in self.query:
+                return [{"source_key": "speed_lark", "record_key": "row-1"}]
+            return []
+
+    class Connection:
+        def __init__(self, statements: list[str]) -> None:
+            self._statements = statements
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def transaction(self):
+            return self
+
+        def cursor(self) -> Cursor:
+            return Cursor(self._statements)
+
+    class Pool:
+        def __init__(self) -> None:
+            self.connection_count = 0
+            self.statements: list[str] = []
+
+        def connection(self, *, timeout: int) -> Connection:
+            assert timeout == 5
+            self.connection_count += 1
+            return Connection(self.statements)
+
+        def close(self) -> None:
+            return None
+
+    pool = Pool()
+    provider = PostgresReadModelProvider(
+        "postgresql://example",
+        connection_pool=pool,
+    )
+
+    page = provider.source_transactions(source_keys=("speed_lark",), limit=10)
+
+    assert page["rows"] == [{"source_key": "speed_lark", "record_key": "row-1"}]
+    assert pool.connection_count == 1
+    assert pool.statements[0] == "set transaction isolation level repeatable read read only"
+    assert "business_source_snapshot_manifests" in pool.statements[1]
+    assert "from source_transactions" in pool.statements[2]
+
+
+def test_shared_async_postgres_pool_reports_bounded_lease_wait_metrics() -> None:
+    class Lease:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+    class Pool:
+        def __init__(self) -> None:
+            self.timeouts: list[float] = []
+
+        def connection(self, *, timeout: float) -> Lease:
+            self.timeouts.append(timeout)
+            return Lease()
+
+        async def close(self) -> None:
+            return None
+
+    async def scenario() -> tuple[object, object]:
+        raw_pool = Pool()
+        shared = AsyncPostgresPool(
+            "postgresql://example",
+            pool=raw_pool,
+            min_size=1,
+            max_size=2,
+            timeout_seconds=4,
+        )
+        async with shared.connection():
+            async with shared.connection():
+                assert shared.metrics_snapshot().in_use == 2
+        metrics = shared.metrics_snapshot()
+        await shared.close()
+        return raw_pool, metrics
+
+    raw_pool, metrics = asyncio.run(scenario())
+
+    assert raw_pool.timeouts == [4, 4]
+    assert metrics.acquire_count == 2
+    assert metrics.acquire_failure_count == 0
+    assert metrics.pool_wait_seconds_total >= 0
+    assert metrics.pool_wait_seconds_max >= 0
+    assert metrics.in_use == 0
+    assert metrics.in_use_max == 2
+
+
+def test_production_components_share_one_bounded_async_postgres_pool() -> None:
+    app = create_app(
+        Settings(
+            runtime_environment="production",
+            business_db_dsn="postgresql://costflow_business@db/costflow",
+            postgres_async_pool_min_size=2,
+            postgres_async_pool_max_size=6,
+            postgres_async_pool_timeout_seconds=3,
+        )
+    )
+
+    shared = app.state.async_postgres_pool
+    assert shared is not None
+    assert app.state.repository._pool is shared
+    assert app.state.session_checker._pool is shared
+    assert app.state.account_security._pool is shared
+    assert app.state.change_event_store._pool is shared
+    assert app.state.import_lifecycle_store._pool is shared
+    metrics = shared.metrics_snapshot()
+    assert (metrics.min_size, metrics.max_size, metrics.timeout_seconds) == (2, 6, 3)
+
+
+def test_admin_metrics_endpoint_exposes_async_pool_wait_metrics_contract() -> None:
+    source = (ROOT / "business_api/app.py").read_text(encoding="utf-8")
+
+    assert '"async_pool_metrics": async_pool_metrics' in source
+    for field in (
+        "acquire_count",
+        "acquire_failure_count",
+        "pool_wait_seconds_total",
+        "pool_wait_seconds_max",
+        "in_use",
+        "in_use_max",
+        "max_size",
+        "timeout_seconds",
+    ):
+        assert field in AsyncPostgresPool("postgresql://example").metrics_snapshot().__dict__
+
+
+def test_async_database_paths_do_not_open_unbounded_direct_connections() -> None:
+    paths = (
+        "account_security.py",
+        "app.py",
+        "change_events.py",
+        "diagnostics_retention_scheduler.py",
+        "file_imports.py",
+        "import_lifecycle.py",
+        "postgres_repository.py",
+        "sessions.py",
+    )
+
+    offenders = {
+        path: "AsyncConnection.connect"
+        for path in paths
+        if "AsyncConnection.connect" in (ROOT / "business_api" / path).read_text(encoding="utf-8")
+    }
+
+    assert offenders == {}

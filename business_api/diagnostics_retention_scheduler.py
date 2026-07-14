@@ -189,15 +189,17 @@ class DiagnosticsRetentionScheduler:
 
 
 def _build_worker(dsn: str) -> RetentionWorker:
-    from psycopg import AsyncConnection
-    from psycopg.rows import dict_row
-
     from .postgres_diagnostics_store import DiagnosticsRetentionWorker
+    from .postgres_pool import AsyncPostgresPool
 
-    async def connection_factory():
-        return await AsyncConnection.connect(dsn, row_factory=dict_row)
-
-    return DiagnosticsRetentionWorker(connection_factory)
+    pool = AsyncPostgresPool(
+        dsn,
+        min_size=1,
+        max_size=2,
+        timeout_seconds=5,
+        name="costflow-diagnostics-retention",
+    )
+    return DiagnosticsRetentionWorker(pool.acquire)
 
 
 def _emit(payload: dict[str, Any]) -> None:

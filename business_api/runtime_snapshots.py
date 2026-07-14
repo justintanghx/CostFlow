@@ -114,7 +114,10 @@ def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
     merged.pop("canonical_hash", None)
     clean_view = canonical_view_key(view_key)
     if clean_view == "project_budget":
-        merged["widget_payload"] = project_budget_widget_payload(merged)
+        widget_payload = project_budget_widget_payload(merged)
+        if isinstance(merged.get("project_ids"), list):
+            widget_payload["project_ids"] = list(merged["project_ids"])
+        merged["widget_payload"] = widget_payload
     elif clean_view == "cost_report":
         merged["widget_payload"] = cost_report_widget_payload(merged)
     return merged
@@ -191,6 +194,10 @@ def _normalize_row(
         row_revision=row_revision,
         native=native,
     )
+    mutations = {
+        field_key: {**descriptor, "field_key": field_key}
+        for field_key, descriptor in mutations.items()
+    }
     field_revisions = {
         field: _int(descriptor.get("expected_revision", row_revision))
         for field, descriptor in mutations.items()
@@ -401,7 +408,7 @@ def _row_actions(
 ) -> dict[str, dict[str, Any]]:
     del row
     if view_key == "project_budget":
-        project_id = str(native.get("project_id") or "")
+        project_id = str(values.get("project_id") or native.get("project_id") or "")
         return {
             "budget_version": {
                 "entity_type": "project_budget_version",
@@ -574,7 +581,7 @@ def _flow_mutations(
         entity_id=row_id,
         field_key="contract_ids",
         expected_revision=_int(values.get("contract_override_revision")),
-        payload={"row_id": row_id, "project_id": project_id},
+        payload={"row_id": row_id, "project_id": project_id, "field_key": "contract_ids"},
     )
     return mutations
 
@@ -631,6 +638,7 @@ def _descriptor(
         "entity_type": entity_type,
         "entity_id": entity_id,
         "field_key": field_key,
+        "revision_scope": "field",
         "expected_revision": expected_revision,
         "payload": dict(payload),
     }

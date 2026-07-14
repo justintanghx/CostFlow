@@ -447,13 +447,17 @@ async def apply_business_file_import(
             idempotency_key=idempotency_key,
         )
 
-    from psycopg import AsyncConnection
-    from psycopg.rows import dict_row
     from psycopg.types.json import Jsonb
+
+    from .postgres_pool import AsyncPostgresPool
 
     entity_key = f"file_import:{parsed.import_type}"
     audit_id = uuid.uuid4().hex
-    conn = await AsyncConnection.connect(dsn, row_factory=dict_row)
+    pool = getattr(repository, "_pool", None)
+    if pool is None:
+        pool = AsyncPostgresPool(dsn)
+        repository._pool = pool
+    conn = await pool.acquire()
     async with conn:
         async with conn.cursor() as cur:
             await cur.execute(

@@ -5,8 +5,10 @@ from typing import Any
 
 import pytest
 
-from business_api.models import MutationDryRunRequest, UserContext
+from business_api.models import ImpactRule, MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import MUTATION_HANDLERS, apply_typed_mutation
+from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.runtime_snapshots import normalize_runtime_snapshot
 
 
 class _Cursor:
@@ -32,6 +34,7 @@ class _Cursor:
 
 
 USER = UserContext(user_id="u1", role="editor", project_ids=["p1", "p2"])
+ADMIN = UserContext(user_id="admin-1", role="admin", project_ids=["p1", "p2"])
 
 
 def _body(operation: str, entity_type: str, entity_id: str, payload: dict[str, Any]):
@@ -52,6 +55,188 @@ def test_postgres_registry_closes_every_desktop_emitted_mutation_gap() -> None:
         ("hard_delete", "project_budget_version"),
         ("rename", "project_budget_version"),
     } <= set(MUTATION_HANDLERS)
+
+
+@pytest.mark.parametrize(
+    (
+        "view_key",
+        "native",
+        "editable_field",
+        "new_value",
+        "fetchones",
+        "fetchalls",
+        "user",
+        "expected_sql",
+    ),
+    [
+        (
+            "cost_code_dict",
+            {"rows": [{"code": "CC-1", "description": "Old", "revision": 2}]},
+            "ccd_desc",
+            "New description",
+            [{"code": "CC-1", "description": "Old"}],
+            [],
+            ADMIN,
+            "update cloud_cost_code_dict set description=%s",
+        ),
+        (
+            "worker_roster",
+            {"rows": [{"id": "worker-1", "worker_name": "Ada", "labor_trade": "Old"}]},
+            "wk_trade",
+            "Electrician",
+            [{"id": "worker-1", "worker_name": "Ada", "labor_trade": "Old"}],
+            [],
+            ADMIN,
+            "update cloud_worker_master set labor_trade=%s",
+        ),
+        (
+            "off_process_cost",
+            {"rows": [{"id": "op-1", "project_id": "p1", "amount": "10"}]},
+            "op_amount",
+            "25",
+            [{"id": "op-1", "project_id": "p1", "amount": "10"}, {"exists": 1}],
+            [],
+            USER,
+            "update cloud_off_process_cost set amount=%s",
+        ),
+        (
+            "flow",
+            {
+                "details": [
+                    {
+                        "row_id": "split-1",
+                        "record_id": 7,
+                        "recognized_project_id": "p1",
+                        "split_amount": "10",
+                    }
+                ]
+            },
+            "split_amount",
+            "30",
+            [
+                {
+                    "row_id": "split-1",
+                    "record_id": 7,
+                    "recognized_project_id": "p1",
+                    "split_amount": "10",
+                },
+                {"exists": 1},
+            ],
+            [],
+            USER,
+            "update split_rows set split_amount=%s",
+        ),
+        (
+            "contract_ledger",
+            {
+                "contracts": [],
+                "lines": [
+                    {
+                        "id": "line-1",
+                        "contract_id": "contract-1",
+                        "project_id": "p1",
+                        "split_amount": "10",
+                    }
+                ],
+            },
+            "led_scope_split_amount",
+            "40",
+            [
+                {
+                    "id": "line-1",
+                    "contract_id": "contract-1",
+                    "project_id": "p1",
+                    "split_amount": "10",
+                },
+                {"project_id": "p1"},
+                {"exists": 1},
+            ],
+            [],
+            USER,
+            "update cloud_contract_ledger_lines set split_amount=%s",
+        ),
+        (
+            "flow",
+            {
+                "details": [
+                    {
+                        "row_id": "split-2",
+                        "record_id": 8,
+                        "recognized_project_id": "p1",
+                        "attributed_contract": ["contract-1"],
+                    }
+                ]
+            },
+            "attributed_contract",
+            ["contract-2"],
+            [{"exists": 1}],
+            [[{"id": "contract-2"}]],
+            USER,
+            "insert into cloud_contract_row_overrides",
+        ),
+    ],
+)
+def test_snapshot_descriptor_new_value_updates_only_the_declared_field(
+    view_key: str,
+    native: dict[str, Any],
+    editable_field: str,
+    new_value: Any,
+    fetchones: list[dict[str, Any] | None],
+    fetchalls: list[list[dict[str, Any]]],
+    user: UserContext,
+    expected_sql: str,
+) -> None:
+    snapshot = normalize_runtime_snapshot(view_key, native)
+    row = snapshot["rows"][0]
+    descriptor = row["field_mutations"][editable_field]
+    assert descriptor["field_key"] == editable_field
+    assert descriptor["revision_scope"] == "field"
+    body = MutationDryRunRequest(
+        operation=descriptor["operation"],
+        entity_type=descriptor["entity_type"],
+        entity_id=descriptor["entity_id"],
+        expected_revision=descriptor["expected_revision"],
+        revision_scope=descriptor.get("revision_scope", "row"),
+        field_key=descriptor["field_key"],
+        payload={**descriptor["payload"], "new_value": new_value},
+        client_mutation_id=f"descriptor-{view_key}-{editable_field}",
+    )
+    cursor = _Cursor(fetchones=fetchones, fetchalls=fetchalls)
+
+    asyncio.run(apply_typed_mutation(cursor, body, user))
+
+    sql, params = cursor.calls[-1]
+    assert expected_sql in sql.lower()
+    if editable_field != "attributed_contract":
+        assert params[0] == new_value
+
+
+def test_postgres_budget_rename_requires_target_revision_guard_before_connecting() -> None:
+    body = _body(
+        "rename",
+        "project_budget_version",
+        "p1",
+        {"project_id": "p1", "new_project_id": "p2", "new_alias": "Beta"},
+    )
+    impact = ImpactRule(
+        operation="rename",
+        entity_type="project_budget_version",
+        direct_tables=["cloud_project_budget_versions", "cloud_project_budget_tabs"],
+        read_models=["project_budget"],
+        compute_jobs=[],
+        cache_scopes=["project_budget"],
+    )
+
+    with pytest.raises(ValueError, match="guard_revisions.*project_budget_version:p2"):
+        asyncio.run(
+            PostgresBusinessRepository("postgresql://must-not-connect").commit_mutation(
+                body,
+                user=USER,
+                impact=impact,
+                operation_id="operation-rename",
+                diagnostics_id="diagnostics-rename",
+            )
+        )
 
 
 def test_contract_override_validates_contract_scope_and_persists_forced_empty() -> None:

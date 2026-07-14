@@ -82,6 +82,7 @@ class PostgresReadModelProvider:
         self._pool_timeout_seconds = max(1, int(pool_timeout_seconds))
         self._pool = connection_pool
         self._pool_lock = threading.Lock()
+        self._read_context = threading.local()
         self._metrics_lock = threading.Lock()
         self._query_count = 0
         self._query_failure_count = 0
@@ -377,6 +378,41 @@ class PostgresReadModelProvider:
         offset: int = 0,
         cursor: str = "",
     ) -> dict[str, Any]:
+        if self._query_runner is not None:
+            return self._source_transactions_snapshot(
+                source_keys=source_keys,
+                limit=limit,
+                offset=offset,
+                cursor=cursor,
+            )
+        pool_wait_started = time.perf_counter()
+        pool = self._connection_pool()
+        with pool.connection(timeout=self._pool_timeout_seconds) as conn:
+            pool_wait_seconds = time.perf_counter() - pool_wait_started
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("set transaction isolation level repeatable read read only")
+                self._read_context.connection = conn
+                self._read_context.pool_wait_seconds = pool_wait_seconds
+                try:
+                    return self._source_transactions_snapshot(
+                        source_keys=source_keys,
+                        limit=limit,
+                        offset=offset,
+                        cursor=cursor,
+                    )
+                finally:
+                    self._read_context.connection = None
+                    self._read_context.pool_wait_seconds = 0.0
+
+    def _source_transactions_snapshot(
+        self,
+        *,
+        source_keys: tuple[str, ...] = (),
+        limit: int = 500,
+        offset: int = 0,
+        cursor: str = "",
+    ) -> dict[str, Any]:
         clean_source_keys = tuple(dict.fromkeys(_text(item) for item in source_keys if _text(item)))
         clean_limit = max(1, min(int(limit or 500), 1000))
         if int(offset or 0) != 0:
@@ -397,6 +433,8 @@ class PostgresReadModelProvider:
             """,
             manifest_params,
         )
+        if not manifest_rows:
+            raise ReadModelUnavailable("source transaction snapshot manifest is unavailable")
         if clean_source_keys and {
             _text(row.get("source_key")) for row in manifest_rows
         } != set(clean_source_keys):
@@ -439,7 +477,7 @@ class PostgresReadModelProvider:
         if after:
             where += " and (source_key, record_key) > (%s, %s)"
             params.extend(after)
-        rows = self._fetchall_optional(
+        rows = self._fetchall(
             f"""
             select
                 source_key,
@@ -482,6 +520,11 @@ class PostgresReadModelProvider:
             """,
             tuple(params + [clean_limit + 1]),
         )
+        manifest_sources = {_text(row.get("source_key")) for row in manifest_rows}
+        if any(_text(row.get("source_key")) not in manifest_sources for row in rows):
+            raise ReadModelUnavailable(
+                "source transaction rows are not covered by the authoritative manifest"
+            )
         has_more = len(rows) > clean_limit
         page_rows = rows[:clean_limit]
         next_cursor = ""
@@ -1407,6 +1450,27 @@ class PostgresReadModelProvider:
                 self._record_query_metrics(
                     pool_wait_seconds=0.0,
                     query_seconds=time.perf_counter() - started,
+                    failed=failed,
+                )
+        active_connection = getattr(self._read_context, "connection", None)
+        if active_connection is not None:
+            query_started = time.perf_counter()
+            failed = False
+            pool_wait_seconds = float(
+                getattr(self._read_context, "pool_wait_seconds", 0.0) or 0.0
+            )
+            self._read_context.pool_wait_seconds = 0.0
+            try:
+                with active_connection.cursor() as cur:
+                    cur.execute(query, params)
+                    return [_row_dict(row) for row in cur.fetchall()]
+            except Exception:
+                failed = True
+                raise
+            finally:
+                self._record_query_metrics(
+                    pool_wait_seconds=pool_wait_seconds,
+                    query_seconds=time.perf_counter() - query_started,
                     failed=failed,
                 )
         pool_wait_started = time.perf_counter()

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+from .ai_analysis_jobs import (
+    APPLY_AI_COST_ANALYSIS_JOB_TYPE,
+    ApplyAiCostAnalysisResult,
+    apply_ai_cost_analysis,
+)
 from .authority_jobs import (
     CONTRACT_ROLLUP_JOB_TYPE,
     REPORT_SNAPSHOT_JOB_TYPE,
@@ -48,6 +54,7 @@ ProjectionResult = (
     | SourceFingerprintResult
     | ContractRollupResult
     | ReportSnapshotResult
+    | ApplyAiCostAnalysisResult
 )
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
@@ -60,6 +67,7 @@ PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
     SUPPLIER_ROLLUP_JOB_TYPE: recalculate_supplier_rollups,
     CONTRACT_ROLLUP_JOB_TYPE: recalculate_contract_rollups,
     REPORT_SNAPSHOT_JOB_TYPE: capture_cost_report_snapshot,
+    APPLY_AI_COST_ANALYSIS_JOB_TYPE: apply_ai_cost_analysis,
 }
 
 
@@ -112,7 +120,40 @@ async def complete_compute_job(
     if result.output_revision <= 0:
         raise RuntimeError("compute job cannot succeed without an output revision")
 
-    if job_type == SOURCE_FINGERPRINT_JOB_TYPE:
+    if job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
+        await cur.execute(
+            """select output_revision,row_count,analysis_revision,event_sequences
+            from business_ai_analysis_apply_outputs
+            where job_id=%s and output_revision=%s""",
+            (job_id, result.output_revision),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None or not isinstance(result, ApplyAiCostAnalysisResult):
+            raise RuntimeError(
+                "compute job cannot succeed without persisted AI analysis apply output"
+            )
+        if (
+            int(manifest.get("row_count") or 0) != result.row_count
+            or int(manifest.get("analysis_revision") or 0) != result.analysis_revision
+            or tuple(
+                int(item)
+                for item in _json_list_value(manifest.get("event_sequences"))
+            )
+            != result.event_sequences
+        ):
+            raise RuntimeError(
+                "compute job cannot succeed with a partial AI analysis apply manifest"
+            )
+        output_detail_sql = (
+            "jsonb_build_object('row_count',%s,'analysis_revision',%s,"
+            "'event_sequences',%s::jsonb)"
+        )
+        output_params = (
+            result.row_count,
+            result.analysis_revision,
+            json.dumps(list(result.event_sequences), separators=(",", ":")),
+        )
+    elif job_type == SOURCE_FINGERPRINT_JOB_TYPE:
         await cur.execute(
             """select output_revision,row_count
             from business_source_fingerprint_outputs
@@ -352,3 +393,14 @@ async def _dead_letter_expired_compute_jobs(cur: Any) -> None:
           and lease_expires_at < now() and attempts >= max_attempts
         """
     )
+
+
+def _json_list_value(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return list(value)
+    if isinstance(value, tuple):
+        return list(value)
+    if isinstance(value, str):
+        parsed = json.loads(value or "[]")
+        return list(parsed) if isinstance(parsed, list) else []
+    return []

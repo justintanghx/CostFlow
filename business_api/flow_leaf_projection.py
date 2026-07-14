@@ -154,10 +154,10 @@ async def _project_mappings(cur: Any) -> dict[str, dict[str, Any]]:
 
 async def _cost_code_index(cur: Any) -> CostCodeIndex:
     await cur.execute(
-        """select code,description,desc_zh,scope_en,scope_zh,level,sort_order
+        """select code,description,desc_zh,scope_en,scope_zh,level,sort_index
         from cloud_cost_code_dict
         where org_id=%s and coalesce(is_deleted,0)=0
-        order by sort_order,code""",
+        order by sort_index,code""",
         (ORG_ID,),
     )
     entries = []
@@ -172,7 +172,7 @@ async def _cost_code_index(cur: Any) -> CostCodeIndex:
                 scope_en=_text(row.get("scope_en")),
                 scope_zh=_text(row.get("scope_zh")),
                 level=_int(row.get("level"), default=classify_level(code)),
-                sort_index=_int(row.get("sort_order")),
+                sort_index=_int(row.get("sort_index")),
             )
         )
     return CostCodeIndex(entries)

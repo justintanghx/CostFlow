@@ -27,7 +27,10 @@ BUSINESS_DB_DSN=postgresql://costflow_business:***@db:5432/postgres
 MIN_CLIENT_VERSION=2.2.1
 BUSINESS_API_VERSION=0.1.0
 VERIFY_TLS=1
-DIAGNOSTICS_RETENTION_DAYS=90
+BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE=1
+BUSINESS_API_POSTGRES_ASYNC_POOL_MAX_SIZE=8
+BUSINESS_API_POSTGRES_ASYNC_POOL_TIMEOUT_SECONDS=5
+DIAGNOSTICS_RETENTION_DAYS=180
 AUDIT_RETENTION_DAYS=3650
 MAX_WORKER_COUNT=2
 MAX_INLINE_COMPUTE_MS=1500
@@ -58,20 +61,34 @@ cloud-only desktop runtime:
 
 - authenticated sessions have a server-enforced seven-day absolute age;
 - `/runtime/snapshots` publishes one complete, revision-bound
-  `cloud_ui_snapshot.v1` envelope instead of exposing a partial 500-row page;
+  `cloud_ui_snapshot.v1` envelope instead of exposing a partial 500-row page.
+  Organization scope covers all 14 desktop views, and project-budget rows and
+  widget payloads retain their exact project identities;
 - `/events` replays durable PostgreSQL change events from `Last-Event-ID` and
-  streams new `LISTEN/NOTIFY` events without proxy buffering;
+  streams new `LISTEN/NOTIFY` events without proxy buffering. Organization
+  subscriptions combine only `__org__` events and the caller's authorized
+  project events;
 - typed mutations use field/row/collection revisions, idempotency keys and
   authoritative conflict metadata;
 - every registered compute job has a persisted-output handler, including
   source fingerprints, contract rollups and server-created cost-report
   snapshots;
+- `apply_ai_cost_analysis` accepts only `analysis_id` and
+  `expected_analysis_revision`. The worker locks the server analysis, rebuilds
+  the authoritative split hierarchy from `rows_json`, advances the analysis
+  revision, rebuilds projections, and emits one durable event per affected
+  project. Authorized project scope comes from the authenticated user context,
+  not the client job payload;
 - the four composite desktop widgets receive explicit JSON presentation
   payloads. Retained metrics edits carry typed cloud mutation descriptors and
   never write a local dictionary or SQLite row;
-- bounded PostgreSQL reads report pool-wait/query timings; source transaction
-  pages use revision-bound keyset cursors and reject the retired nonzero offset;
-- change-event history and diagnostics are pruned at 180 days.
+- all async PostgreSQL components share one bounded pool and report pool-wait
+  metrics; source transaction pages use revision-bound keyset cursors and
+  reject the retired nonzero offset;
+- source snapshot manifests and their rows are read in the same repeatable-read
+  transaction. Migration 031 backfills manifests for existing source snapshots;
+- change-event history and diagnostics are pruned at 180 days by the single
+  daily, resource-bounded compose retention worker.
 
 Migration 031 is deliberately an additive release migration, not a replacement
 for the approved production business-schema baseline. It creates only the
@@ -84,6 +101,13 @@ machine-checks the exact 25-table authority baseline contract enumerated in
 named schema. The policy-driven real-PostgreSQL cutover matrix must prove all
 39 target tables, primary keys, required insert columns, and tombstone
 capability on a schema clone before cutover.
+
+`full_cloud_cutover_policy_v1.json` is the server-contained policy used for
+cutover checks (66 policies covering 39 targets). Release validation restores
+the exact production dump into an isolated PostgreSQL database, verifies every
+dump `TABLE DATA public` entry, applies the candidate migration chain there,
+and runs the focused runtime-role tests against that clone. It never applies a
+candidate migration or test mutation to production.
 
 The operator-only cutover journal stores both before-image and post-apply
 content hashes. A committed rollback must first prove every current target row

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from .models import UserContext
+from .postgres_pool import AsyncPostgresPool
 
 SESSION_MAX_ABSOLUTE_AGE = timedelta(days=7)
 
@@ -55,6 +56,11 @@ class NoopSessionChecker(SessionChecker):
 class PostgresSessionChecker(SessionChecker):
     dsn: str
     enabled: bool = True
+    connection_pool: AsyncPostgresPool | None = None
+    _pool: AsyncPostgresPool = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_pool", self.connection_pool or AsyncPostgresPool(self.dsn))
 
     async def require_active(self, *, user: UserContext, session_id: str) -> None:
         if not self.enabled:
@@ -65,10 +71,7 @@ class PostgresSessionChecker(SessionChecker):
                 "actor_session_id_required",
                 "X-CostFlow-Actor-Session-Id is required",
             )
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
-        async with await AsyncConnection.connect(self.dsn, row_factory=dict_row) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -101,9 +104,7 @@ class PostgresSessionChecker(SessionChecker):
                 "actor_session_id_required",
                 "X-CostFlow-Actor-Session-Id is required",
             )
-        from psycopg import AsyncConnection
-
-        async with await AsyncConnection.connect(self.dsn) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """

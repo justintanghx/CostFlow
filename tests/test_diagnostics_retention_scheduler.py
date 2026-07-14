@@ -156,11 +156,11 @@ def test_cli_default_is_no_open_dry_run_and_output_is_sanitized(capsys):
 
 
 def test_cli_returns_actionable_migration_failure_and_production_guard(capsys):
-    migration_worker = FakeWorker(
-        RetentionExecution(status="migration_not_ready", deleted=0)
-    )
+    migration_worker = FakeWorker(RetentionExecution(status="migration_not_ready", deleted=0))
 
-    migration_exit = main(["--apply"], worker=migration_worker, clock=FakeClock(datetime(2026, 7, 11, tzinfo=UTC)))
+    migration_exit = main(
+        ["--apply"], worker=migration_worker, clock=FakeClock(datetime(2026, 7, 11, tzinfo=UTC))
+    )
     production_exit = main(
         ["--apply", "--target", "prod"],
         worker=FakeWorker(RetentionExecution(status="succeeded", deleted=0)),
@@ -175,9 +175,7 @@ def test_cli_returns_actionable_migration_failure_and_production_guard(capsys):
 
 
 def test_migration_not_ready_exit_survives_unavailable_audit_table(capsys):
-    worker = AuditFailWorker(
-        RetentionExecution(status="migration_not_ready", deleted=0)
-    )
+    worker = AuditFailWorker(RetentionExecution(status="migration_not_ready", deleted=0))
 
     exit_code = main(
         ["--apply"],
@@ -205,8 +203,8 @@ def test_cli_failure_exit_and_output_do_not_include_worker_exception(capsys):
     assert "password=" not in output
 
 
-def test_scheduler_fragment_is_bounded_secret_referenced_and_not_final_integration():
-    path = Path("business_api/diagnostics-retention.scheduler.snippet.yml")
+def test_production_compose_contains_bounded_daily_180_day_retention_worker():
+    path = Path("business_api/docker-compose.snippet.yml")
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     service = payload["services"]["diagnostics_retention"]
 
@@ -216,6 +214,11 @@ def test_scheduler_fragment_is_bounded_secret_referenced_and_not_final_integrati
         "business_api.diagnostics_retention_scheduler",
     ]
     assert "--loop" in service["command"]
-    assert service["environment"]["PHASE9_PROD_DB_DSN"] == "${PHASE9_PROD_DB_DSN}"
+    target_index = service["command"].index("--target")
+    interval_index = service["command"].index("--interval-seconds")
+    assert service["command"][target_index + 1] == "prod"
+    assert service["command"][interval_index + 1] == "86400"
+    assert "--i-understand-production" in service["command"]
+    assert service["environment"]["PHASE9_PROD_DB_DSN"] == "${BUSINESS_DB_DSN}"
     assert service["deploy"]["resources"]["limits"]["memory"] == "256M"
     assert service["restart"] == "unless-stopped"

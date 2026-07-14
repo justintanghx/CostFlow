@@ -13,6 +13,7 @@ KNOWN_JOB_TYPES = {
     "recalculate_project_rollups",
     "recalculate_supplier_rollups",
     "capture_cost_report_snapshot",
+    "apply_ai_cost_analysis",
 }
 
 

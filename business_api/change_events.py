@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from .models import ChangeEventItem, ChangeEventPage
+from .postgres_pool import AsyncPostgresPool
 
 ORG_SCOPE_KEY = "__org__"
 
@@ -36,15 +37,24 @@ class ChangeEventStore(Protocol):
         self,
         *,
         scope_key: str,
+        scope_keys: Sequence[str] = (),
         after_event_id: int = 0,
         limit: int = 200,
     ) -> ChangeEventPage:
         """Return one durable event page in ascending sequence order."""
 
-    async def latest_event_sequence(self, *, scope_key: str) -> int:
+    async def latest_event_sequence(
+        self, *, scope_key: str, scope_keys: Sequence[str] = ()
+    ) -> int:
         """Return the current durable sequence for one scope."""
 
-    async def wait_for_change(self, *, after_event_id: int, timeout: float) -> bool:
+    async def wait_for_change(
+        self,
+        *,
+        after_event_id: int,
+        timeout: float,
+        scope_keys: Sequence[str] = (),
+    ) -> bool:
         """Wait for PostgreSQL NOTIFY (or a test-store equivalent)."""
 
 
@@ -57,15 +67,17 @@ class InMemoryChangeEventStore:
         self,
         *,
         scope_key: str,
+        scope_keys: Sequence[str] = (),
         after_event_id: int = 0,
         limit: int = 200,
     ) -> ChangeEventPage:
         scope = normalize_scope_key(scope_key)
+        visible_scopes = _normalized_scope_keys(scope, scope_keys)
         bounded = max(1, min(int(limit), 500))
         visible = [
             item
             for item in self.items
-            if item.scope_key == scope and item.event_sequence > int(after_event_id)
+            if item.scope_key in visible_scopes and item.event_sequence > int(after_event_id)
         ]
         selected = visible[:bounded]
         return ChangeEventPage(
@@ -75,15 +87,28 @@ class InMemoryChangeEventStore:
             has_more=len(visible) > bounded,
         )
 
-    async def latest_event_sequence(self, *, scope_key: str) -> int:
+    async def latest_event_sequence(
+        self, *, scope_key: str, scope_keys: Sequence[str] = ()
+    ) -> int:
         scope = normalize_scope_key(scope_key)
+        visible_scopes = _normalized_scope_keys(scope, scope_keys)
         return max(
-            (item.event_sequence for item in self.items if item.scope_key == scope),
+            (item.event_sequence for item in self.items if item.scope_key in visible_scopes),
             default=0,
         )
 
-    async def wait_for_change(self, *, after_event_id: int, timeout: float) -> bool:
-        if max((item.event_sequence for item in self.items), default=0) > int(after_event_id):
+    async def wait_for_change(
+        self,
+        *,
+        after_event_id: int,
+        timeout: float,
+        scope_keys: Sequence[str] = (),
+    ) -> bool:
+        visible_scopes = _normalized_scope_keys(ORG_SCOPE_KEY, scope_keys)
+        if max(
+            (item.event_sequence for item in self.items if item.scope_key in visible_scopes),
+            default=0,
+        ) > int(after_event_id):
             return True
         try:
             async with asyncio.timeout(max(0.01, float(timeout))):
@@ -95,22 +120,22 @@ class InMemoryChangeEventStore:
 
 
 class PostgresChangeEventStore:
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, *, connection_pool: AsyncPostgresPool | None = None) -> None:
         self._dsn = str(dsn or "").strip()
+        self._pool = connection_pool or AsyncPostgresPool(self._dsn)
 
     async def list_events(
         self,
         *,
         scope_key: str,
+        scope_keys: Sequence[str] = (),
         after_event_id: int = 0,
         limit: int = 200,
     ) -> ChangeEventPage:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
         scope = normalize_scope_key(scope_key)
+        visible_scopes = _normalized_scope_keys(scope, scope_keys)
         bounded = max(1, min(int(limit), 500))
-        async with await AsyncConnection.connect(self._dsn, row_factory=dict_row) as conn:
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     """
@@ -119,11 +144,11 @@ class PostgresChangeEventStore:
                            revision_scope,revision,actor_id,actor_display_name,
                            authoritative_result,content_hash,is_deleted,created_at
                     from business_change_events
-                    where scope_key=%s and event_sequence>%s
+                    where scope_key=any(%s) and event_sequence>%s
                     order by event_sequence
                     limit %s
                     """,
-                    (scope, max(0, int(after_event_id)), bounded + 1),
+                    (list(visible_scopes), max(0, int(after_event_id)), bounded + 1),
                 )
                 rows = [dict(row) for row in await cur.fetchall()]
         items = [_event_item(row) for row in rows[:bounded]]
@@ -134,29 +159,34 @@ class PostgresChangeEventStore:
             has_more=len(rows) > bounded,
         )
 
-    async def latest_event_sequence(self, *, scope_key: str) -> int:
-        from psycopg import AsyncConnection
-        from psycopg.rows import dict_row
-
+    async def latest_event_sequence(
+        self, *, scope_key: str, scope_keys: Sequence[str] = ()
+    ) -> int:
         scope = normalize_scope_key(scope_key)
-        async with await AsyncConnection.connect(self._dsn, row_factory=dict_row) as conn:
+        visible_scopes = _normalized_scope_keys(scope, scope_keys)
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
                     "select coalesce(max(event_sequence),0) as value "
-                    "from business_change_events where scope_key=%s",
-                    (scope,),
+                    "from business_change_events where scope_key=any(%s)",
+                    (list(visible_scopes),),
                 )
                 row = await cur.fetchone()
         return int((row or {}).get("value") or 0)
 
-    async def wait_for_change(self, *, after_event_id: int, timeout: float) -> bool:
+    async def wait_for_change(
+        self,
+        *,
+        after_event_id: int,
+        timeout: float,
+        scope_keys: Sequence[str] = (),
+    ) -> bool:
         """Use NOTIFY only as a wake-up; durable rows remain the source of truth."""
-        from psycopg import AsyncConnection
-
-        conn = await AsyncConnection.connect(self._dsn, autocommit=True)
-        async with conn:
+        del scope_keys
+        async with self._pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute("listen costflow_business_events")
+            await conn.commit()
 
             async def first_notification() -> bool:
                 async for notification in conn.notifies():
@@ -182,15 +212,22 @@ async def sse_event_stream(
     store: ChangeEventStore,
     *,
     scope_key: str,
+    authorized_project_ids: Sequence[str] = (),
     after_event_id: int,
     heartbeat_seconds: float = 15.0,
 ) -> AsyncIterator[str]:
     """Yield replayable SSE frames; comments keep proxies and clients alive."""
     cursor = max(0, int(after_event_id))
     scope = normalize_scope_key(scope_key)
+    scope_keys = (
+        _normalized_scope_keys(scope, (ORG_SCOPE_KEY, *authorized_project_ids))
+        if scope == ORG_SCOPE_KEY
+        else (scope,)
+    )
     while True:
         page = await store.list_events(
             scope_key=scope,
+            scope_keys=scope_keys,
             after_event_id=cursor,
             limit=200,
         )
@@ -207,6 +244,7 @@ async def sse_event_stream(
         changed = await store.wait_for_change(
             after_event_id=cursor,
             timeout=heartbeat_seconds,
+            scope_keys=scope_keys,
         )
         if not changed:
             yield ": heartbeat\n\n"
@@ -236,6 +274,17 @@ def _event_item(row: dict[str, Any]) -> ChangeEventItem:
         is_deleted=bool(row.get("is_deleted")),
         created_at=str(row.get("created_at") or ""),
     )
+
+
+def _normalized_scope_keys(scope_key: str, scope_keys: Sequence[str]) -> tuple[str, ...]:
+    values = tuple(
+        dict.fromkeys(
+            normalize_scope_key(value)
+            for value in scope_keys
+            if str(value or "").strip()
+        )
+    )
+    return values or (normalize_scope_key(scope_key),)
 
 
 def _json_default(value: Any) -> str:
