@@ -1144,7 +1144,7 @@ def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
                 "job_id": "job-1",
                 "status": "succeeded",
                 "progress": 1,
-                "output_revision": 2,
+                "output_revision": True,
             },
             "",
             "output revision",
@@ -1190,6 +1190,38 @@ def test_http_jobs_fail_closed_on_invalid_authority(method, response, expected_j
                     client_job_id="client-job-1",
                 )
             )
+
+
+def test_http_job_normalizes_server_integer_output_revision() -> None:
+    from costflow.services.cloud_runtime import (
+        HttpxCloudRuntimeAdapter,
+        JobCommand,
+        SessionReady,
+    )
+
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=_HttpClient(
+            [
+                _Response(
+                    200,
+                    {
+                        "job_id": "job-1",
+                        "status": "succeeded",
+                        "progress": 1,
+                        "output_revision": 2,
+                    },
+                )
+            ]
+        ),
+    )
+
+    status = adapter.start_job(JobCommand(job_type="recalculate_project_rollups", scope=_scope()))
+
+    assert status.output_revision == "2"
 
 
 def test_http_sse_repeated_session_unknown_does_not_reregister_twice():

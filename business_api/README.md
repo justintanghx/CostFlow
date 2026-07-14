@@ -89,6 +89,11 @@ cloud-only desktop runtime:
   transaction. Migration 031 backfills manifests for existing source snapshots;
 - change-event history and diagnostics are pruned at 180 days by the single
   daily, resource-bounded compose retention worker.
+- migration 033 adds durable compute-job stages/counters and cancellation
+  timestamps. `POST /jobs/{job_id}/cancel` is owner-or-admin and scope checked;
+  queued work is cancelled atomically, while active work is observed on a
+  separate control connection within one second and its domain transaction is
+  rolled back before an output revision can be published.
 
 Migration 031 is deliberately an additive release migration, not a replacement
 for the approved production business-schema baseline. It creates only the

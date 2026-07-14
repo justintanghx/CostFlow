@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, NonNegativeInt
+from pydantic import BaseModel, Field, NonNegativeInt, computed_field
 
 
 class ApiError(BaseModel):
@@ -105,9 +105,16 @@ class MutationDryRunResponse(BaseModel):
 class QueuedJob(BaseModel):
     job_id: str
     job_type: str
-    status: Literal["queued", "leased", "running", "succeeded", "failed", "dead", "done"] = (
-        "queued"
-    )
+    status: Literal[
+        "queued",
+        "leased",
+        "running",
+        "succeeded",
+        "failed",
+        "dead",
+        "done",
+        "cancelled",
+    ] = "queued"
     cache_scopes: list[str]
     project_ids: list[str] = Field(default_factory=list)
     source_key: str = ""
@@ -216,6 +223,7 @@ class QueueCounts(BaseModel):
     succeeded: int = 0
     dead: int = 0
     done: int = 0
+    cancelled: int = 0
 
 
 class QueueStatus(BaseModel):
@@ -232,9 +240,9 @@ class ComputeJobSummary(BaseModel):
     operation_id: str
     diagnostics_id: str
     job_type: str
-    status: Literal["queued", "leased", "running", "succeeded", "failed", "dead", "done"] = (
-        "queued"
-    )
+    status: Literal[
+        "queued", "leased", "running", "succeeded", "failed", "dead", "done", "cancelled"
+    ] = "queued"
     cache_scopes: list[str] = Field(default_factory=list)
     project_ids: list[str] = Field(default_factory=list)
     source_key: str = ""
@@ -244,7 +252,23 @@ class ComputeJobSummary(BaseModel):
     rows_skipped: int = 0
     attempts: int = 0
     output_revision: int | None = None
+    progress_stage: str = "queued"
+    progress_current: int = Field(default=0, ge=0)
+    progress_total: int = Field(default=1, ge=1)
+    progress_updated_at: str = ""
+    cancel_requested_at: str = ""
+    cancelled_at: str = ""
+    started_at: str = ""
+    heartbeat_at: str = ""
+    finished_at: str = ""
     created_at: str = ""
+
+    @computed_field
+    @property
+    def progress(self) -> float:
+        if self.status in {"succeeded", "done"}:
+            return 1.0
+        return min(1.0, max(0.0, self.progress_current / self.progress_total))
 
 
 class ComputeJobResponse(ComputeJobSummary):
@@ -262,7 +286,7 @@ class ComputeJobListResponse(BaseModel):
 class ComputeJobRunItem(BaseModel):
     job_id: str
     job_type: str
-    status: Literal["failed", "dead", "succeeded", "done"]
+    status: Literal["failed", "dead", "succeeded", "done", "cancelled"]
     detail: str = ""
     output_revision: int | None = None
 

@@ -5,14 +5,19 @@ import json
 from io import BytesIO
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
 from business_api import create_app
 from business_api.config import Settings
-from business_api.models import QueuedJob, TokenResponse, UserContext
+from business_api.models import ComputeJobStartRequest, QueuedJob, TokenResponse, UserContext
 from business_api.permissions import PermissionRule, check_business_permission
-from business_api.repository import InMemoryBusinessRepository
+from business_api.repository import (
+    ComputeJobNotFound,
+    InMemoryBusinessRepository,
+    StoredComputeJob,
+)
 from business_api.security import LoginLockoutStore
 from business_api.sessions import SessionCheckError
 from costflow.constants import SOURCE_SPEED_LARK
@@ -70,7 +75,16 @@ class FakeSessionChecker:
 
 
 def test_mutation_queued_job_contract_preserves_live_worker_status() -> None:
-    statuses = ("queued", "leased", "running", "succeeded", "failed", "dead", "done")
+    statuses = (
+        "queued",
+        "leased",
+        "running",
+        "succeeded",
+        "failed",
+        "dead",
+        "done",
+        "cancelled",
+    )
 
     assert [
         QueuedJob(
@@ -81,6 +95,88 @@ def test_mutation_queued_job_contract_preserves_live_worker_status() -> None:
         ).status
         for status in statuses
     ] == list(statuses)
+
+
+def test_job_owner_can_cancel_queued_work_through_authenticated_api() -> None:
+    client = _client()
+    started = client.post(
+        "/jobs",
+        headers=_headers(),
+        json={
+            "job_type": "recalculate_project_rollups",
+            "scope": {"project_id": "project-1"},
+            "project_ids": ["project-1"],
+            "idempotency_key": "cancel-api-job-1",
+            "client_job_id": "cancel-api-client-job-1",
+        },
+    )
+    assert started.status_code == 200
+
+    cancelled = client.post(
+        f"/jobs/{started.json()['job_id']}/cancel",
+        headers=_headers(),
+    )
+
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+    assert cancelled.json()["progress_stage"] == "cancelled"
+    assert cancelled.json()["cancel_requested_at"]
+    assert cancelled.json()["cancelled_at"]
+
+
+def test_job_cancel_hides_same_scope_job_from_non_owner() -> None:
+    repository = InMemoryBusinessRepository()
+    owner = UserContext(user_id="owner-1", project_ids=["project-1"])
+    other = UserContext(user_id="other-1", project_ids=["project-1"])
+    started = asyncio.run(
+        repository.queue_compute_job(
+            ComputeJobStartRequest(
+                job_type="recalculate_project_rollups",
+                project_ids=["project-1"],
+                idempotency_key="owner-only-cancel-1",
+            ),
+            user=owner,
+            operation_id="op-owner",
+            diagnostics_id="diag-owner",
+        )
+    )
+
+    with pytest.raises(ComputeJobNotFound):
+        asyncio.run(repository.cancel_compute_job(started.job_id, user=other))
+
+    with pytest.raises(ComputeJobNotFound):
+        asyncio.run(
+            repository.cancel_compute_job(
+                started.job_id,
+                user=UserContext(user_id="owner-1", project_ids=["project-2"]),
+            )
+        )
+
+
+def test_source_scoped_job_owner_can_poll_and_cancel_without_project_ids() -> None:
+    repository = InMemoryBusinessRepository()
+    owner = UserContext(user_id="source-owner", project_ids=[])
+    repository.jobs.append(
+        StoredComputeJob(
+            job_id="source-job-1",
+            audit_id="source-audit-1",
+            operation_id="source-operation-1",
+            diagnostics_id="source-diagnostics-1",
+            job_type="fingerprint_source_rows",
+            status="running",
+            source_key="speed_lark",
+            owner_user_id=owner.user_id,
+        )
+    )
+
+    observed = asyncio.run(repository.get_compute_job("source-job-1", user=owner))
+    listed = asyncio.run(repository.list_compute_jobs(user=owner))
+    requested = asyncio.run(repository.cancel_compute_job("source-job-1", user=owner))
+
+    assert observed.status == "running"
+    assert [item.job_id for item in listed.items] == ["source-job-1"]
+    assert requested.status == "running"
+    assert requested.cancel_requested_at
 
 
 def _client() -> TestClient:
@@ -2893,9 +2989,7 @@ def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
     assert confirmed.status_code == 200
     assert replay.json() == confirmed.json()
     assert duplicate_confirm.json()["revision"] == confirmed.json()["revision"]
-    assert duplicate_confirm.json()["source_batch_id"] == confirmed.json()[
-        "source_batch_id"
-    ]
+    assert duplicate_confirm.json()["source_batch_id"] == confirmed.json()["source_batch_id"]
     repository = client.app.state.repository
     assert len(repository.jobs) == len(confirmed.json()["queued_jobs"])
 

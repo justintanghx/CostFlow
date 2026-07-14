@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from costflow.split_engine import SplitEngine, SplitRow
 from .change_events import canonical_content_hash
 from .flow_leaf_projection import _cost_code_index, _project_index, _record_from_source
 from .flow_projection_jobs import rebuild_flow_projection
+from .job_control import checkpoint_job
 
 APPLY_AI_COST_ANALYSIS_JOB_TYPE = "apply_ai_cost_analysis"
 ORG_ID = "local"
@@ -96,6 +98,7 @@ def affected_ai_project_scopes(
 async def apply_ai_cost_analysis(cur: Any, job: dict[str, Any]) -> ApplyAiCostAnalysisResult:
     """Lock, revision-check and atomically apply one server-side AI analysis."""
     job_id = _text(job.get("job_id"))
+    await checkpoint_job(job, stage="apply_ai_analysis", current=0, total=3)
     await cur.execute(
         """select output_revision,row_count,analysis_revision,event_sequences
         from business_ai_analysis_apply_outputs where job_id=%s""",
@@ -141,13 +144,17 @@ async def apply_ai_cost_analysis(cur: Any, job: dict[str, Any]) -> ApplyAiCostAn
         raise RuntimeError("AI cost analysis requires a positive record_id")
     source = await _source_for_record_id(cur, record_id=record_id)
     analysis_rows = _analysis_rows(analysis.get("rows_json"))
-    split_rows = build_ai_split_rows(
+    project_index = await _project_index(cur)
+    cost_code_index = await _cost_code_index(cur)
+    split_rows = await asyncio.to_thread(
+        build_ai_split_rows,
         analysis_record_id=record_id,
         analysis_rows=analysis_rows,
         source=source,
-        project_index=await _project_index(cur),
-        cost_code_index=await _cost_code_index(cur),
+        project_index=project_index,
+        cost_code_index=cost_code_index,
     )
+    await checkpoint_job(job, stage="apply_ai_analysis", current=1, total=3)
     resolved_project_ids = {
         _text(row.recognized_project_id) for row in split_rows if _text(row.recognized_project_id)
     }
@@ -170,6 +177,7 @@ async def apply_ai_cost_analysis(cur: Any, job: dict[str, Any]) -> ApplyAiCostAn
             "source_batch_id": _text(source.get("source_batch_id")),
         },
     )
+    await checkpoint_job(job, stage="apply_ai_analysis", current=2, total=3)
 
     await cur.execute(
         """update ai_cost_analysis

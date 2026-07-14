@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .flow_leaf_projection import rebuild_flow_leaf_projection
+from .job_control import checkpoint_job
 from .models import ComputeJobRunItem, ComputeJobRunResponse
 
 FLOW_JOB_TYPE = "rebuild_split_rows"
@@ -36,6 +37,7 @@ async def claim_flow_job(
             from business_compute_jobs
             where job_type = %s
               and attempts < max_attempts
+              and cancel_requested_at is null
               and (
                 (status in ('queued','failed') and not_before <= now())
                 or (status in ('leased','running') and lease_expires_at < now())
@@ -63,6 +65,7 @@ async def claim_flow_job(
 async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjectionResult:
     """Persist recognized flow detail and project rollups in one transaction."""
     source_key = str(job.get("source_key") or "").strip()
+    await checkpoint_job(job, stage="flow_projection_prepare", current=0, total=3)
     await cur.execute(
         """insert into business_projection_revisions(projection_key,revision,updated_at)
         values('flow',0,now()) on conflict(projection_key) do nothing"""
@@ -144,7 +147,9 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
         cur,
         source_key=source_key,
         output_revision=output_revision,
+        job=job,
     )
+    await checkpoint_job(job, stage="flow_projection_rollup", current=2, total=3)
     await cur.execute(
         """
         select
@@ -179,7 +184,7 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
 
 
 async def lock_running_flow_job(cur: Any, job: dict[str, Any]) -> dict[str, Any]:
-    """Hold the job row lock for the entire projection transaction."""
+    """Verify the live lease without blocking a concurrent cancellation update."""
     job_id = str(job.get("job_id") or "")
     lease_token = str(job.get("lease_token") or "")
     await cur.execute(
@@ -187,19 +192,12 @@ async def lock_running_flow_job(cur: Any, job: dict[str, Any]) -> dict[str, Any]
                   source_key, source_batch_id
         from business_compute_jobs
         where job_id=%s and status='running' and lease_token=%s
-        for update""",
+          and cancel_requested_at is null""",
         (job_id, lease_token),
     )
     locked = await cur.fetchone()
     if locked is None:
         raise RuntimeError("flow job lease was lost before domain writes")
-    await cur.execute(
-        """update business_compute_jobs set heartbeat_at=now()
-        where job_id=%s and status='running' and lease_token=%s""",
-        (job_id, lease_token),
-    )
-    if cur.rowcount != 1:
-        raise RuntimeError("flow job heartbeat failed after row lock")
     return dict(locked)
 
 
@@ -230,6 +228,7 @@ async def complete_flow_job(
             finished_at=now(), lease_owner=null, lease_token=null,
             lease_expires_at=null, heartbeat_at=now(), last_error=null
         where job_id=%s and status='running' and lease_token=%s
+          and cancel_requested_at is null
         """,
         (
             result.output_revision,
@@ -261,7 +260,7 @@ async def fail_flow_job(
             not_before=now() + (%s * interval '1 second'),
             lease_owner=null, lease_token=null, lease_expires_at=null,
             heartbeat_at=now()
-        where job_id=%s and lease_token=%s
+        where job_id=%s and lease_token=%s and cancel_requested_at is null
         """,
         (
             str(error)[:1000],
@@ -304,7 +303,8 @@ async def run_flow_projection_jobs(
                 await cur.execute(
                     """update business_compute_jobs set status='running', heartbeat_at=now(),
                     lease_expires_at=now() + (%s * interval '1 second')
-                    where job_id=%s and status='leased' and lease_token=%s returning job_id""",
+                    where job_id=%s and status='leased' and lease_token=%s
+                      and cancel_requested_at is null returning job_id""",
                     (
                         max(1, int(lease_seconds)),
                         str(job.get("job_id") or ""),
@@ -361,6 +361,7 @@ async def _dead_letter_expired_jobs(cur: Any) -> None:
         set status='dead', finished_at=now(), last_error='lease expired after maximum attempts',
             lease_owner=null, lease_token=null, lease_expires_at=null
         where job_type=%s and status in ('leased','running')
+          and cancel_requested_at is null
           and lease_expires_at < now() and attempts >= max_attempts
         """,
         (FLOW_JOB_TYPE,),

@@ -1253,8 +1253,8 @@ def _validate_migration_rollback_reapply(
         or target.get("transport") != "loopback"
         or target.get("database") != expected_database
         or target.get("database_exact_match") is not True
-        or versions != {"first": "013", "last": "032"}
-        or catalog.get("count") != 20
+        or versions != {"first": "013", "last": "033"}
+        or catalog.get("count") != 21
         or not _HEX64.fullmatch(str(catalog.get("sha256") or ""))
         or not contract_hashes_valid
         or contract_sha256.get("pre_apply") != contract_sha256.get("post_rollback")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -29,6 +30,13 @@ from .flow_projection_jobs import (
     fail_flow_job,
     lock_running_flow_job,
     rebuild_flow_projection,
+)
+from .job_control import (
+    ComputeJobCancelled,
+    JobRuntimeControl,
+    bind_job_runtime_control,
+    checkpoint_job,
+    reset_job_runtime_control,
 )
 from .models import ComputeJobRunItem, ComputeJobRunResponse
 from .project_rollup_jobs import (
@@ -58,6 +66,36 @@ ProjectionResult = (
 )
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
+
+async def _monitor_compute_job_cancellation(
+    control: JobRuntimeControl,
+    job: dict[str, Any],
+    observed: asyncio.Event,
+) -> None:
+    """Observe durable requests every 250 ms without coupling projection workers."""
+    while not observed.is_set():
+        if await control.observe_cancellation(job):
+            observed.set()
+            return
+        await asyncio.sleep(0.25)
+
+
+async def _stop_cancellation_monitor(
+    task: asyncio.Task[None] | None,
+    *,
+    suppress_errors: bool = False,
+) -> None:
+    if task is None:
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        if not suppress_errors:
+            raise
+
 PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
     SOURCE_FINGERPRINT_JOB_TYPE: fingerprint_source_rows,
     FLOW_JOB_TYPE: rebuild_flow_projection,
@@ -85,6 +123,7 @@ async def claim_compute_job(
           select job_id
           from business_compute_jobs
           where attempts < max_attempts
+            and cancel_requested_at is null
             and (
               (status in ('queued','failed') and not_before <= now())
               or (status in ('leased','running') and lease_expires_at < now())
@@ -98,6 +137,8 @@ async def claim_compute_job(
             lease_expires_at=now() + (%s * interval '1 second'),
             heartbeat_at=now(),attempts=job.attempts+1,
             started_at=coalesce(job.started_at,now()),finished_at=null,last_error=null
+            ,progress_stage='leased',progress_current=1,progress_total=4,
+            progress_updated_at=now()
         from candidate
         where job.job_id=candidate.job_id
         returning job.*
@@ -289,8 +330,11 @@ async def complete_compute_job(
         set status='succeeded',output_revision=%s,
             output_detail={output_detail_sql},
             finished_at=now(),lease_owner=null,lease_token=null,
-            lease_expires_at=null,heartbeat_at=now(),last_error=null
+            lease_expires_at=null,heartbeat_at=now(),last_error=null,
+            progress_stage='succeeded',progress_current=1,progress_total=1,
+            progress_updated_at=now()
         where job_id=%s and status='running' and lease_token=%s
+          and cancel_requested_at is null
         """,
         (result.output_revision, *output_params, job_id, lease_token),
     )
@@ -306,6 +350,7 @@ async def run_compute_projection_jobs(
     lease_seconds: int = 60,
     retry_delay_seconds: int = 5,
     handlers: Mapping[str, ProjectionHandler] | None = None,
+    control: JobRuntimeControl | None = None,
 ) -> ComputeJobRunResponse:
     """Run all queued types through the explicit registry; unsupported types fail."""
     bounded_limit = max(0, min(int(max_jobs), 200))
@@ -325,13 +370,19 @@ async def run_compute_projection_jobs(
             break
         job_id = str(job.get("job_id") or "")
         job_type = str(job.get("job_type") or "").strip()
+        control_token = bind_job_runtime_control(control)
+        cancel_observed = asyncio.Event()
+        cancel_monitor: asyncio.Task[None] | None = None
         try:
             async with connection.cursor() as cur:
                 await cur.execute(
                     """
                     update business_compute_jobs set status='running',heartbeat_at=now(),
-                      lease_expires_at=now() + (%s * interval '1 second')
+                      lease_expires_at=now() + (%s * interval '1 second'),
+                      progress_stage='preparing',progress_current=1,progress_total=4,
+                      progress_updated_at=now()
                     where job_id=%s and status='leased' and lease_token=%s
+                      and cancel_requested_at is null
                     returning job_id
                     """,
                     (max(1, int(lease_seconds)), job_id, str(job.get("lease_token") or "")),
@@ -339,12 +390,23 @@ async def run_compute_projection_jobs(
                 if await cur.fetchone() is None:
                     raise RuntimeError("compute job lease was lost before execution")
             await connection.commit()
+            await checkpoint_job(job, stage="executing", current=1, total=4)
+            if control is not None:
+                cancel_monitor = asyncio.create_task(
+                    _monitor_compute_job_cancellation(control, job, cancel_observed)
+                )
             async with connection.cursor() as cur:
                 await lock_running_flow_job(cur, job)
                 handler = active_handlers.get(job_type)
                 if handler is None:
                     raise RuntimeError(f"no persisted-output handler for compute job type {job_type!r}")
                 result = await handler(cur, job)
+                if cancel_observed.is_set():
+                    raise ComputeJobCancelled("compute job cancellation observed")
+                monitor_to_stop = cancel_monitor
+                cancel_monitor = None
+                await _stop_cancellation_monitor(monitor_to_stop)
+                await checkpoint_job(job, stage="validating_output", current=3, total=4)
                 await complete_compute_job(cur, job, result)
             await connection.commit()
             items.append(
@@ -356,8 +418,35 @@ async def run_compute_projection_jobs(
                     output_revision=result.output_revision,
                 )
             )
+        except ComputeJobCancelled as exc:
+            await connection.rollback()
+            if control is None:
+                raise RuntimeError("compute job cancellation requires durable runtime control") from exc
+            await control.finalize_cancelled(job)
+            items.append(
+                ComputeJobRunItem(
+                    job_id=job_id,
+                    job_type=job_type,
+                    status="cancelled",
+                    detail="cancelled at a safe server boundary",
+                )
+            )
         except Exception as exc:
             await connection.rollback()
+            if control is not None:
+                try:
+                    await checkpoint_job(job, stage="failed", current=1, total=1)
+                except ComputeJobCancelled:
+                    await control.finalize_cancelled(job)
+                    items.append(
+                        ComputeJobRunItem(
+                            job_id=job_id,
+                            job_type=job_type,
+                            status="cancelled",
+                            detail="cancelled at a safe server boundary",
+                        )
+                    )
+                    continue
             async with connection.cursor() as cur:
                 status = await fail_flow_job(
                     cur,
@@ -374,6 +463,11 @@ async def run_compute_projection_jobs(
                     detail=str(exc)[:1000],
                 )
             )
+        finally:
+            try:
+                await _stop_cancellation_monitor(cancel_monitor, suppress_errors=True)
+            finally:
+                reset_job_runtime_control(control_token)
     return ComputeJobRunResponse(
         attempted=len(items),
         completed=sum(item.status == "succeeded" for item in items),
@@ -389,7 +483,7 @@ async def _dead_letter_expired_compute_jobs(cur: Any) -> None:
         set status='dead',finished_at=now(),
             last_error='lease expired after maximum attempts',
             lease_owner=null,lease_token=null,lease_expires_at=null
-        where status in ('leased','running')
+        where status in ('leased','running') and cancel_requested_at is null
           and lease_expires_at < now() and attempts >= max_attempts
         """
     )

@@ -47,7 +47,9 @@ CLOUD_UI_VIEW_KEYS = frozenset(
 CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis"})
 CLOUD_AUTHORITY_SNAPSHOT_KEYS = CLOUD_UI_VIEW_KEYS | CLOUD_INTERNAL_SNAPSHOT_KEYS
 COMPOSITE_WIDGET_VIEW_KEYS = frozenset({"payment", "project_budget", "metrics", "cost_report"})
-CLOUD_JOB_STATUSES = frozenset({"queued", "leased", "running", "failed", "succeeded", "dead"})
+CLOUD_JOB_STATUSES = frozenset(
+    {"queued", "leased", "running", "failed", "succeeded", "dead", "cancelled"}
+)
 
 
 class CloudRuntimeError(RuntimeError):
@@ -156,6 +158,9 @@ class JobStatus:
     progress: float = 0.0
     output_revision: str = ""
     diagnostics_id: str = ""
+    progress_stage: str = "queued"
+    progress_updated_at: str = ""
+    cancel_requested_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -182,6 +187,8 @@ class CloudRuntime(Protocol):
 
     def observe_job(self, job_id: str) -> JobStatus: ...
 
+    def cancel_job(self, job_id: str) -> JobStatus: ...
+
     def subscribe_scope_changes(
         self,
         scope: CloudScope,
@@ -203,6 +210,8 @@ class CloudRuntimeAdapter(Protocol):
     def start_job(self, command: JobCommand) -> JobStatus: ...
 
     def observe_job(self, job_id: str) -> JobStatus: ...
+
+    def cancel_job(self, job_id: str) -> JobStatus: ...
 
     def stream_scope_changes(
         self,
@@ -430,6 +439,15 @@ class HttpCloudRuntime:
         _validate_job_status(status, expected_job_id=clean_job_id)
         return status
 
+    def cancel_job(self, job_id: str) -> JobStatus:
+        self.ensure_session_ready()
+        clean_job_id = str(job_id or "").strip()
+        if not clean_job_id:
+            raise ValueError("job_id is required")
+        status = self._adapter.cancel_job(clean_job_id)
+        _validate_job_status(status, expected_job_id=clean_job_id)
+        return status
+
     def subscribe_scope_changes(
         self,
         scope: CloudScope,
@@ -653,6 +671,14 @@ class HttpxCloudRuntimeAdapter:
 
         return _job_from_payload(
             self._request("GET", f"/jobs/{quote(job_id, safe='')}"),
+            expected_job_id=job_id,
+        )
+
+    def cancel_job(self, job_id: str) -> JobStatus:
+        from urllib.parse import quote
+
+        return _job_from_payload(
+            self._request("POST", f"/jobs/{quote(job_id, safe='')}/cancel", json_body={}),
             expected_job_id=job_id,
         )
 
@@ -896,6 +922,24 @@ class MemoryCloudRuntime:
             return self._jobs[job_id]
         except KeyError as exc:
             raise CloudRuntimeError("memory job is unavailable") from exc
+
+    def cancel_job(self, job_id: str) -> JobStatus:
+        try:
+            existing = self._jobs[job_id]
+        except KeyError as exc:
+            raise CloudRuntimeError("memory job is unavailable") from exc
+        if existing.status not in {"queued", "failed", "leased", "running", "cancelled"}:
+            raise CloudRuntimeError("memory job is already terminal")
+        cancelled = JobStatus(
+            job_id=existing.job_id,
+            status="cancelled",
+            progress=existing.progress,
+            output_revision=existing.output_revision,
+            diagnostics_id=existing.diagnostics_id,
+            progress_stage="cancelled",
+        )
+        self._jobs[job_id] = cancelled
+        return cancelled
 
     def subscribe_scope_changes(
         self,
@@ -1243,14 +1287,21 @@ def _job_from_payload(
         raise SnapshotVerificationError("job response status is invalid")
     if isinstance(raw_progress, bool) or not isinstance(raw_progress, (int, float)):
         raise SnapshotVerificationError("job progress is invalid")
-    if not isinstance(raw_output_revision, str):
+    if (
+        isinstance(raw_output_revision, bool)
+        or raw_output_revision is not None
+        and not isinstance(raw_output_revision, (str, int))
+    ):
         raise SnapshotVerificationError("job output revision is invalid")
     status = JobStatus(
         job_id=raw_job_id,
         status=raw_status,
         progress=float(raw_progress),
-        output_revision=raw_output_revision,
+        output_revision=("" if raw_output_revision in (None, "") else str(raw_output_revision)),
         diagnostics_id=str(payload.get("diagnostics_id") or ""),
+        progress_stage=str(payload.get("progress_stage") or raw_status),
+        progress_updated_at=str(payload.get("progress_updated_at") or ""),
+        cancel_requested_at=str(payload.get("cancel_requested_at") or ""),
     )
     _validate_job_status(status, expected_job_id=expected_job_id)
     return status

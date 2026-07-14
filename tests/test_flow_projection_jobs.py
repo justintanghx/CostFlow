@@ -233,7 +233,6 @@ class _LockingCursor:
                 and self.state.job["status"] == "running"
                 and not self.state.locked_by
             ):
-                self.state.locked_by = self.owner
                 self.pending = dict(self.state.job)
             else:
                 self.pending = None
@@ -241,10 +240,9 @@ class _LockingCursor:
         if normalized.startswith("with candidate"):
             _job_type, worker_id, lease_token, lease_seconds = params
             expired = self.state.job["lease_expires_at"] < self.state.now
-            if self.state.locked_by or not expired:
+            if not expired:
                 self.pending = None
                 return
-            self.state.locked_by = self.owner
             self.state.job.update(
                 status="leased",
                 lease_owner=worker_id,
@@ -255,7 +253,20 @@ class _LockingCursor:
             self.pending = dict(self.state.job)
             return
         if normalized.startswith("update business_compute_jobs set heartbeat_at=now()"):
-            self.pending = None
+            lease_seconds, job_id, lease_token = params
+            if (
+                self.state.job["job_id"] == job_id
+                and self.state.job["lease_token"] == lease_token
+                and self.state.job["status"] == "running"
+            ):
+                self.state.job["lease_expires_at"] = self.state.now + lease_seconds
+                self.pending = {
+                    "status": "running",
+                    "cancel_requested_at": None,
+                    "lease_token": lease_token,
+                }
+            else:
+                self.pending = None
             return
         raise AssertionError(f"unexpected SQL in lock fake: {normalized}")
 
@@ -267,28 +278,65 @@ class _LockingCursor:
             self.state.locked_by = ""
 
 
+class _LockConnection:
+    def __init__(self, cursor: _LockingCursor) -> None:
+        self._cursor = cursor
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args) -> None:
+        return None
+
+    def cursor(self):
+        return _CursorContext(self._cursor)
+
+    async def commit(self) -> None:
+        return None
+
+
+class _LockPool:
+    def __init__(self, connection: _LockConnection) -> None:
+        self._connection = connection
+
+    async def acquire(self) -> _LockConnection:
+        return self._connection
+
+
 def test_active_projection_row_lock_blocks_expired_reclaim_until_crash_rollback() -> None:
+    from business_api.job_control import PostgresJobRuntimeControl
+
     state = _SharedJobLock()
+    state.now = 10
     active = _LockingCursor(state, "connection-a")
     contender = _LockingCursor(state, "connection-b")
+    control = PostgresJobRuntimeControl(_LockPool(_LockConnection(active)), lease_seconds=5)
 
-    locked = asyncio.run(lock_running_flow_job(active, state.job))
-    state.now = 10
-    while_active = asyncio.run(
+    observed = asyncio.run(control.observe_cancellation(state.job))
+    while_heartbeat_active = asyncio.run(
         claim_flow_job(contender, worker_id="worker-b", lease_seconds=5)
     )
+    state.now = 16
+    after_monitor_crash_and_expiry = asyncio.run(
+        claim_flow_job(contender, worker_id="worker-b", lease_seconds=5)
+    )
+
+    assert observed is False
+    assert while_heartbeat_active is None
+    assert after_monitor_crash_and_expiry is not None
+    assert after_monitor_crash_and_expiry["status"] == "leased"
+    assert after_monitor_crash_and_expiry["attempts"] == 2
+
+
+def test_active_projection_lease_check_does_not_hold_a_row_lock() -> None:
+    cursor = _Cursor([_job(status="running")])
+
+    locked = asyncio.run(lock_running_flow_job(cursor, _job(status="running")))
 
     assert locked["job_id"] == "job-1"
-    assert while_active is None
-
-    active.rollback()
-    after_crash = asyncio.run(
-        claim_flow_job(contender, worker_id="worker-b", lease_seconds=5)
-    )
-
-    assert after_crash is not None
-    assert after_crash["status"] == "leased"
-    assert after_crash["attempts"] == 2
+    sql = cursor.calls[0][0].lower()
+    assert "for update" not in sql
+    assert "cancel_requested_at is null" in sql
 
 
 def test_legacy_query_time_executor_cannot_report_fake_success() -> None:
@@ -299,9 +347,7 @@ def test_legacy_query_time_executor_cannot_report_fake_success() -> None:
 
 
 def test_migration_019_defines_durable_states_and_projection_outputs() -> None:
-    sql = Path("business_api/sql/019_flow_projection_jobs.sql").read_text(
-        encoding="utf-8"
-    ).lower()
+    sql = Path("business_api/sql/019_flow_projection_jobs.sql").read_text(encoding="utf-8").lower()
 
     for column in (
         "lease_owner",

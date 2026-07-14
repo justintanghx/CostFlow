@@ -38,7 +38,9 @@ def _run_async(coro):
 
 
 def _expected_target_database(target: str | None = None) -> str:
-    value = str(os.environ.get(_TARGET_ENV, "shadow") if target is None else target).strip().casefold()
+    value = (
+        str(os.environ.get(_TARGET_ENV, "shadow") if target is None else target).strip().casefold()
+    )
     try:
         return _TARGET_DATABASES[value]
     except KeyError as exc:
@@ -93,7 +95,10 @@ def shadow_admin_dsn() -> str:
     if dsn == str(os.environ.get(_RUNTIME_DSN_ENV) or "").strip():
         pytest.fail("runtime and admin PostgreSQL bindings must be distinct")
     parsed = urlsplit(dsn)
-    if parsed.scheme not in {"postgres", "postgresql"} or unquote(parsed.path) != f"/{expected_database}":
+    if (
+        parsed.scheme not in {"postgres", "postgresql"}
+        or unquote(parsed.path) != f"/{expected_database}"
+    ):
         pytest.fail(f"admin PostgreSQL binding must target {expected_database}")
     from psycopg import Connection
 
@@ -132,7 +137,7 @@ async def _async_connect(dsn: str):
     return connection
 
 
-def test_shadow_migrations_through_032_are_ready(shadow_admin_dsn: str) -> None:
+def test_shadow_migrations_through_033_are_ready(shadow_admin_dsn: str) -> None:
     with _connect(shadow_admin_dsn, autocommit=True) as connection:
         readiness = connection.execute(
             """
@@ -172,11 +177,22 @@ def test_shadow_migrations_through_032_are_ready(shadow_admin_dsn: str) -> None:
               and column_name in ('apply_claim_id','apply_lease_until','apply_attempt_count')
             """
         ).fetchone()[0]
+        job_control_columns = connection.execute(
+            """
+            select count(*)
+            from information_schema.columns
+            where table_schema = 'public' and table_name = 'business_compute_jobs'
+              and column_name in (
+                'cancel_requested_at','cancel_requested_by','cancelled_at',
+                'progress_stage','progress_current','progress_total','progress_updated_at'
+              )
+            """
+        ).fetchone()[0]
         ledger_versions = connection.execute(
             """
             select migration_version
             from public.phase9_shadow_migrations
-            where migration_version in ('019','021','024','025','026','027','028','030','031','032')
+            where migration_version in ('019','021','024','025','026','027','028','030','031','032','033')
             order by migration_version
             """
         ).fetchall()
@@ -200,6 +216,7 @@ def test_shadow_migrations_through_032_are_ready(shadow_admin_dsn: str) -> None:
         True,
     )
     assert lifecycle_columns == 3
+    assert job_control_columns == 7
     assert [row[0] for row in ledger_versions] == [
         "019",
         "021",
@@ -211,10 +228,13 @@ def test_shadow_migrations_through_032_are_ready(shadow_admin_dsn: str) -> None:
         "030",
         "031",
         "032",
+        "033",
     ]
 
 
-def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(shadow_admin_dsn: str) -> None:
+def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(
+    shadow_admin_dsn: str,
+) -> None:
     with _connect(shadow_admin_dsn, autocommit=True) as connection:
         privileges = connection.execute(
             """
@@ -247,7 +267,9 @@ def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(shad
     assert ledger == ("029",)
 
 
-def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str, shadow_admin_dsn: str) -> None:
+def test_flow_job_row_lock_and_persisted_output_smoke(
+    shadow_dsn: str, shadow_admin_dsn: str
+) -> None:
     token = uuid.uuid4().hex
     audit_id = f"shadow-gate-audit-{token}"
     job_id = f"shadow-gate-job-{token}"
@@ -334,7 +356,93 @@ def test_flow_job_row_lock_and_persisted_output_smoke(shadow_dsn: str, shadow_ad
             cleanup.execute("delete from business_mutations where audit_id=%s", (audit_id,))
 
 
-def test_import_lifecycle_active_lease_then_expired_reclaim(shadow_dsn: str, shadow_admin_dsn: str) -> None:
+def test_running_compute_job_cancel_is_durable_on_real_postgres(
+    shadow_admin_dsn: str,
+) -> None:
+    from business_api.job_control import PostgresJobRuntimeControl
+    from business_api.models import UserContext
+    from business_api.postgres_pool import AsyncPostgresPool
+    from business_api.postgres_repository import PostgresBusinessRepository
+
+    token = uuid.uuid4().hex
+    audit_id = f"shadow-cancel-audit-{token}"
+    job_id = f"shadow-cancel-job-{token}"
+    lease_token = f"lease-{token}"
+
+    async def exercise() -> None:
+        pool = AsyncPostgresPool(shadow_admin_dsn, min_size=1, max_size=3)
+        repository = PostgresBusinessRepository(shadow_admin_dsn, connection_pool=pool)
+        control = PostgresJobRuntimeControl(pool)
+        try:
+            response = await repository.cancel_compute_job(
+                job_id,
+                user=UserContext(user_id="shadow-cancel-owner", role="editor"),
+            )
+            assert response.status == "running"
+            assert response.cancel_requested_at
+            assert await control.observe_cancellation(
+                {"job_id": job_id, "lease_token": lease_token}
+            )
+            with _connect(shadow_admin_dsn, autocommit=True) as before_finalize:
+                pending = before_finalize.execute(
+                    "select status,cancel_requested_at,cancelled_at from business_compute_jobs "
+                    "where job_id=%s",
+                    (job_id,),
+                ).fetchone()
+            assert pending[0] == "running"
+            assert pending[1] is not None and pending[2] is None
+            await control.finalize_cancelled({"job_id": job_id, "lease_token": lease_token})
+        finally:
+            await pool.close()
+
+    try:
+        with _connect(shadow_admin_dsn, autocommit=True) as setup:
+            setup.execute(
+                """
+                insert into business_mutations(
+                  audit_id,operation_id,diagnostics_id,user_id,entity_key,
+                  operation,entity_type,entity_id,base_revision,revision
+                ) values (%s,%s,%s,'shadow-cancel-owner',%s,
+                          'shadow_cancel','flow',%s,0,1)
+                """,
+                (audit_id, token, token, job_id, job_id),
+            )
+            setup.execute(
+                """
+                insert into business_compute_jobs(
+                  job_id,audit_id,operation_id,diagnostics_id,job_type,status,
+                  attempts,max_attempts,not_before,lease_owner,lease_token,
+                  lease_expires_at,heartbeat_at,progress_stage
+                ) values (%s,%s,%s,%s,'rebuild_split_rows','running',1,3,now(),
+                          'shadow-worker',%s,now()+interval '1 minute',now(),'executing')
+                """,
+                (job_id, audit_id, token, token, lease_token),
+            )
+
+        _run_async(exercise())
+
+        with _connect(shadow_admin_dsn, autocommit=True) as verify:
+            row = verify.execute(
+                """
+                select status,cancel_requested_at,cancelled_at,progress_stage,
+                       lease_token,output_revision
+                from business_compute_jobs where job_id=%s
+                """,
+                (job_id,),
+            ).fetchone()
+        assert row[0] == "cancelled"
+        assert row[1] is not None and row[2] is not None
+        assert row[3] == "cancelled"
+        assert row[4] is None
+        assert row[5] is None
+    finally:
+        with _connect(shadow_admin_dsn, autocommit=True) as cleanup:
+            cleanup.execute("delete from business_mutations where audit_id=%s", (audit_id,))
+
+
+def test_import_lifecycle_active_lease_then_expired_reclaim(
+    shadow_dsn: str, shadow_admin_dsn: str
+) -> None:
     token = uuid.uuid4().hex
     org_id = f"shadow-gate-org-{token}"
     run_id = ""

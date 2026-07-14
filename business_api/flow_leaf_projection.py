@@ -11,6 +11,8 @@ from costflow.project_map import ID_CHILD_PATTERN, Project, ProjectIndex
 from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.split_engine import SplitEngine, SplitRow
 
+from .job_control import checkpoint_job
+
 ORG_ID = "local"
 LEAF_INSERT_BATCH_SIZE = 1_000
 
@@ -45,6 +47,7 @@ async def rebuild_flow_leaf_projection(
     *,
     source_key: str,
     output_revision: int,
+    job: dict[str, Any] | None = None,
 ) -> int:
     """Replace the scoped automatic SplitEngine tree in the caller's transaction."""
     sources = await _source_rows(cur, source_key=source_key)
@@ -62,7 +65,15 @@ async def rebuild_flow_leaf_projection(
     engine = SplitEngine(project_index, cost_code_index)
     persisted = 0
     pending_rows: list[FlowLeafProjectionRow] = []
-    for source in sources:
+    runtime_job = job or {}
+    total_sources = max(1, len(sources))
+    await checkpoint_job(
+        runtime_job,
+        stage="flow_leaf_projection",
+        current=0,
+        total=total_sources,
+    )
+    for index, source in enumerate(sources, start=1):
         record = _record_from_source(source)
         manual = manual_by_key.get(record.record_key) or manual_by_record_id.get(record.record_id)
         if manual:
@@ -88,6 +99,13 @@ async def rebuild_flow_leaf_projection(
             del pending_rows[:LEAF_INSERT_BATCH_SIZE]
             await _insert_leaf_rows(cur, batch)
             persisted += len(batch)
+        if index % 100 == 0 or index == len(sources):
+            await checkpoint_job(
+                runtime_job,
+                stage="flow_leaf_projection",
+                current=index,
+                total=total_sources,
+            )
     if pending_rows:
         await _insert_leaf_rows(cur, pending_rows)
         persisted += len(pending_rows)

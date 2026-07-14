@@ -2393,6 +2393,25 @@ def create_app(
                 detail={"code": "compute_job_not_found", "message": str(exc)},
             ) from exc
 
+    @app.post("/jobs/{job_id}/cancel", response_model=ComputeJobResponse)
+    async def cancel_compute_job(
+        job_id: str,
+        user: UserContext = Depends(_require_user),
+    ) -> ComputeJobResponse:
+        repository: BusinessRepository = app.state.repository
+        try:
+            return await repository.cancel_compute_job(job_id, user=user)
+        except ComputeJobNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "compute_job_not_found", "message": str(exc)},
+            ) from exc
+        except MutationRejected as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+
     @app.get("/source/revisions", response_model=SourceRevisionResponse)
     async def read_source_revision(
         source_kind: str,

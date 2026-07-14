@@ -175,6 +175,14 @@ class BusinessRepository(Protocol):
     ) -> ComputeJobResponse:
         """Idempotently queue one explicit server-owned compute job."""
 
+    async def cancel_compute_job(
+        self,
+        job_id: str,
+        *,
+        user: UserContext,
+    ) -> ComputeJobResponse:
+        """Cancel owned queued work or durably request cancellation of active work."""
+
     async def list_compute_jobs(
         self,
         *,
@@ -277,6 +285,13 @@ class StoredComputeJob:
     created_at: str = ""
     idempotency_key: str = ""
     request_payload: dict[str, object] = field(default_factory=dict)
+    owner_user_id: str = ""
+    progress_stage: str = "queued"
+    progress_current: int = 0
+    progress_total: int = 1
+    progress_updated_at: str = ""
+    cancel_requested_at: str = ""
+    cancelled_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -441,6 +456,12 @@ def _compute_job_summary(stored: StoredComputeJob) -> ComputeJobSummary:
         source_detail=stored.source_detail,
         rows_imported=stored.rows_imported,
         rows_skipped=stored.rows_skipped,
+        progress_stage=stored.progress_stage,
+        progress_current=stored.progress_current,
+        progress_total=stored.progress_total,
+        progress_updated_at=stored.progress_updated_at,
+        cancel_requested_at=stored.cancel_requested_at,
+        cancelled_at=stored.cancelled_at,
         created_at=stored.created_at,
     )
 
@@ -490,6 +511,43 @@ def _user_can_access_compute_job(project_ids: tuple[str, ...], user: UserContext
         str(project_id or "").strip() for project_id in user.project_ids if str(project_id).strip()
     }
     return set(clean_project_ids).issubset(allowed)
+
+
+def _user_can_observe_compute_job(
+    project_ids: tuple[str, ...],
+    user: UserContext,
+    *,
+    owner_user_id: str,
+) -> bool:
+    """Allow the creator to observe source-scoped jobs with no project ids."""
+    clean_project_ids = tuple(
+        str(project_id or "").strip() for project_id in project_ids if str(project_id).strip()
+    )
+    if not clean_project_ids and str(owner_user_id or "") == str(user.user_id or ""):
+        return True
+    return _user_can_access_compute_job(clean_project_ids, user)
+
+
+def _user_can_cancel_compute_job(
+    project_ids: tuple[str, ...],
+    user: UserContext,
+    *,
+    owner_user_id: str,
+) -> bool:
+    """Allow the owner, a super-admin, or a project-scoped admin to cancel."""
+    role = str(user.role or "").strip()
+    if role == "super_admin":
+        return True
+    clean_project_ids = {
+        str(project_id or "").strip() for project_id in project_ids if str(project_id).strip()
+    }
+    allowed = {
+        str(project_id or "").strip() for project_id in user.project_ids if str(project_id).strip()
+    }
+    owns_job = str(owner_user_id or "") == str(user.user_id or "")
+    if owns_job:
+        return not clean_project_ids or clean_project_ids.issubset(allowed)
+    return role == "admin" and bool(clean_project_ids) and clean_project_ids.issubset(allowed)
 
 
 def _trusted_compute_job_project_ids(
@@ -652,6 +710,8 @@ class InMemoryBusinessRepository:
                     rows_imported=0,
                     rows_skipped=0,
                     created_at=created_at,
+                    owner_user_id=user.user_id,
+                    progress_updated_at=created_at,
                 )
                 for job in queued_jobs
             )
@@ -841,6 +901,8 @@ class InMemoryBusinessRepository:
                     rows_imported=rows_imported,
                     rows_skipped=max(0, int(body.rows_skipped or 0)),
                     created_at=created_at,
+                    owner_user_id=user.user_id,
+                    progress_updated_at=created_at,
                 )
                 for job in queued_jobs
             )
@@ -951,9 +1013,55 @@ class InMemoryBusinessRepository:
                 created_at=datetime.now(UTC).isoformat(),
                 idempotency_key=str(body.idempotency_key),
                 request_payload=dict(body.payload),
+                owner_user_id=user.user_id,
+                progress_updated_at=datetime.now(UTC).isoformat(),
             )
             self.jobs.append(stored)
         return _compute_job_response(stored)
+
+    async def cancel_compute_job(
+        self,
+        job_id: str,
+        *,
+        user: UserContext,
+    ) -> ComputeJobResponse:
+        clean_job_id = str(job_id or "").strip()
+        now = datetime.now(UTC).isoformat()
+        async with self._lock:
+            index = next(
+                (idx for idx, item in enumerate(self.jobs) if item.job_id == clean_job_id),
+                None,
+            )
+            if index is None:
+                raise ComputeJobNotFound(clean_job_id)
+            stored = self.jobs[index]
+            if not _user_can_cancel_compute_job(
+                stored.project_ids,
+                user,
+                owner_user_id=stored.owner_user_id,
+            ):
+                raise ComputeJobNotFound(clean_job_id)
+            if stored.status == "cancelled":
+                return _compute_job_response(stored)
+            if stored.status not in {"queued", "failed", "leased", "running"}:
+                raise MutationRejected(
+                    409,
+                    "compute_job_not_cancellable",
+                    "compute job is already terminal",
+                )
+            if stored.status in {"queued", "failed"}:
+                stored = replace(
+                    stored,
+                    status="cancelled",
+                    cancel_requested_at=now,
+                    cancelled_at=now,
+                    progress_stage="cancelled",
+                    progress_updated_at=now,
+                )
+            else:
+                stored = replace(stored, cancel_requested_at=now, progress_updated_at=now)
+            self.jobs[index] = stored
+            return _compute_job_response(stored)
 
     async def get_compute_job(
         self,
@@ -963,7 +1071,11 @@ class InMemoryBusinessRepository:
     ) -> ComputeJobResponse:
         async with self._lock:
             stored = next((job for job in self.jobs if job.job_id == str(job_id)), None)
-        if stored is None or not _user_can_access_compute_job(stored.project_ids, user):
+        if stored is None or not _user_can_observe_compute_job(
+            stored.project_ids,
+            user,
+            owner_user_id=stored.owner_user_id,
+        ):
             raise ComputeJobNotFound(str(job_id))
         return _compute_job_response(stored)
 
@@ -999,7 +1111,15 @@ class InMemoryBusinessRepository:
             items = [item for item in items if item.source_key == clean_source_key]
         if clean_source_batch_id:
             items = [item for item in items if item.source_batch_id == clean_source_batch_id]
-        items = [item for item in items if _user_can_access_compute_job(item.project_ids, user)]
+        items = [
+            item
+            for item in items
+            if _user_can_observe_compute_job(
+                item.project_ids,
+                user,
+                owner_user_id=item.owner_user_id,
+            )
+        ]
         bounded_offset = max(0, int(offset or 0))
         bounded_limit = max(1, min(int(limit or 50), 200))
         window = items[bounded_offset : bounded_offset + bounded_limit + 1]

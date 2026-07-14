@@ -9,6 +9,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from .job_control import checkpoint_job
+
 ORG_ID = "local"
 SOURCE_FINGERPRINT_JOB_TYPE = "fingerprint_source_rows"
 CONTRACT_ROLLUP_JOB_TYPE = "recalculate_contract_rollups"
@@ -41,6 +43,7 @@ async def fingerprint_source_rows(
     job_id = _text(job.get("job_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
+    await checkpoint_job(job, stage="fingerprint_source_rows", current=0, total=1)
     await cur.execute(
         """select output_revision,row_count from business_source_fingerprint_outputs
         where job_id=%s""",
@@ -80,7 +83,8 @@ async def fingerprint_source_rows(
             "delete from business_source_fingerprint_rows where org_id=%s",
             (ORG_ID,),
         )
-    for row in rows:
+    total_rows = max(1, len(rows))
+    for index, row in enumerate(rows, start=1):
         await cur.execute(
             """insert into business_source_fingerprint_rows(
                 org_id,source_key,record_key,row_fingerprint,output_revision,updated_at
@@ -93,6 +97,13 @@ async def fingerprint_source_rows(
                 output_revision,
             ),
         )
+        if index % 100 == 0 or index == len(rows):
+            await checkpoint_job(
+                job,
+                stage="fingerprint_source_rows",
+                current=index,
+                total=total_rows,
+            )
     await _store_projection_revision(cur, projection_key, output_revision)
     await cur.execute(
         """insert into business_source_fingerprint_outputs(
@@ -116,6 +127,7 @@ async def recalculate_contract_rollups(
 ) -> ContractRollupResult:
     job_id = _text(job.get("job_id"))
     project_ids = _project_ids(job)
+    await checkpoint_job(job, stage="contract_rollups", current=0, total=1)
     await cur.execute(
         """select output_revision,row_count from business_contract_rollup_outputs
         where job_id=%s""",
@@ -156,7 +168,8 @@ async def recalculate_contract_rollups(
             "delete from business_contract_rollup_rows where org_id=%s",
             (ORG_ID,),
         )
-    for row in rows:
+    total_rows = max(1, len(rows))
+    for index, row in enumerate(rows, start=1):
         contract_amount = _decimal(row.get("contract_amount"))
         allocated_amount = _decimal(row.get("allocated_amount"))
         values = {
@@ -184,6 +197,13 @@ async def recalculate_contract_rollups(
                 output_revision,
             ),
         )
+        if index % 100 == 0 or index == len(rows):
+            await checkpoint_job(
+                job,
+                stage="contract_rollups",
+                current=index,
+                total=total_rows,
+            )
     await _store_projection_revision(cur, CONTRACT_ROLLUP_KEY, output_revision)
     await cur.execute(
         """insert into business_contract_rollup_outputs(
@@ -206,6 +226,7 @@ async def capture_cost_report_snapshot(
 ) -> ReportSnapshotResult:
     """Persist immutable report inputs computed only from current cloud authority."""
     job_id = _text(job.get("job_id"))
+    await checkpoint_job(job, stage="capture_report_snapshots", current=0, total=1)
     await cur.execute(
         """select output_revision,row_count from business_report_capture_outputs
         where job_id=%s""",
@@ -231,11 +252,18 @@ async def capture_cost_report_snapshot(
     report_type = _text(request_payload.get("report_type")) or "dynamic"
     output_revision = await _next_projection_revision(cur, "cost_report_snapshot")
     row_count = 0
-    for project_id in project_ids:
+    total_projects = max(1, len(project_ids))
+    for index, project_id in enumerate(project_ids, start=1):
         await cur.execute(
             """select values,output_revision from business_project_rollup_rows
             where org_id=%s and project_id=%s order by output_revision desc limit 1""",
             (ORG_ID, project_id),
+        )
+        await checkpoint_job(
+            job,
+            stage="capture_report_snapshots",
+            current=index,
+            total=total_projects,
         )
         rollup = await cur.fetchone()
         if rollup is None:

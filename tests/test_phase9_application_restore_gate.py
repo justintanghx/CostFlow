@@ -62,8 +62,8 @@ def _migration_payload(*, equal_pairs: bool = True) -> dict:
             "database_exact_match": True,
         },
         "migration_catalog": {
-            "versions": {"first": "013", "last": "032"},
-            "count": 20,
+            "versions": {"first": "013", "last": "033"},
+            "count": 21,
             "sha256": "9" * 64,
         },
         "contract_sha256": {
@@ -114,9 +114,7 @@ def test_same_instance_gate_sha_binds_both_terminal_child_evidences(
     def business_runner(*, environ, stdout) -> int:
         calls.append("business")
         assert environ["COSTFLOW_RESTORE_DSN"] == DSN
-        assert environ["COSTFLOW_RESTORE_EXPECTED_MANIFEST"] == str(
-            expected_manifest.resolve()
-        )
+        assert environ["COSTFLOW_RESTORE_EXPECTED_MANIFEST"] == str(expected_manifest.resolve())
         stdout.write(json.dumps(_business_payload()) + "\n")
         return 0
 

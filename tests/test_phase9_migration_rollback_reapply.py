@@ -107,7 +107,7 @@ def _migrations() -> tuple[Migration, ...]:
             sha256=f"{version:064x}",
             sql=f"select {version}",
         )
-        for version in range(13, 33)
+        for version in range(13, 34)
     )
 
 
@@ -120,8 +120,8 @@ def test_ledger_match_accepts_only_declared_legacy_line_ending_hashes() -> None:
         compatible_sha256=("2" * 64,),
     )
     current = Migration(
-        version="032",
-        filename="032_current.sql",
+        version="033",
+        filename="033_current.sql",
         sha256="3" * 64,
         sql="select 32",
     )
@@ -182,9 +182,7 @@ def _install_catalog_and_apply(
             )
             raise RuntimeError(f"cannot apply with {SECRET}")
         connection.schema_state = "migrated"
-        connection.ledger = {
-            item.version: (item.filename, item.sha256) for item in selected
-        }
+        connection.ledger = {item.version: (item.filename, item.sha256) for item in selected}
         if connection.ledger_mismatch:
             filename, _checksum = connection.ledger["031"]
             connection.ledger["031"] = (filename, "f" * 64)
@@ -237,14 +235,14 @@ def test_real_rollback_then_reapply_emits_only_bound_sanitized_hashes(
         "database": DATABASE,
         "database_exact_match": True,
     }
-    assert evidence["migration_catalog"]["versions"] == {"first": "013", "last": "032"}
-    assert evidence["migration_catalog"]["count"] == 20
+    assert evidence["migration_catalog"]["versions"] == {"first": "013", "last": "033"}
+    assert evidence["migration_catalog"]["count"] == 21
     assert evidence["rollback_succeeded"] is True
     assert evidence["reapply_succeeded"] is True
     assert evidence["ledger_verified"] is True
     assert connection.apply_calls == 2
     assert connection.schema_state == "migrated"
-    assert len(connection.ledger) == 20
+    assert len(connection.ledger) == 21
     assert connection.closed is True
     hashes = evidence["contract_sha256"]
     assert set(hashes) == {
@@ -301,7 +299,10 @@ def test_nonloopback_or_wrong_dsn_database_fails_before_connect(
     assert SECRET not in output.getvalue()
 
 
-@pytest.mark.parametrize("database", ["postgres", "template0", "template1", "costflow_prod", "costflow_staging", "costflow_shadow"])
+@pytest.mark.parametrize(
+    "database",
+    ["postgres", "template0", "template1", "costflow_prod", "costflow_staging", "costflow_shadow"],
+)
 def test_protected_database_names_are_rejected_before_connect(
     monkeypatch: pytest.MonkeyPatch,
     database: str,
@@ -312,9 +313,7 @@ def test_protected_database_names_are_rejected_before_connect(
     exit_code = mod.main(
         _args(database=database),
         root=ROOT,
-        environ={
-            "TEST_MIGRATION_DSN": f"postgresql://admin:{SECRET}@127.0.0.1:55432/{database}"
-        },
+        environ={"TEST_MIGRATION_DSN": f"postgresql://admin:{SECRET}@127.0.0.1:55432/{database}"},
         connector=lambda _dsn: pytest.fail("protected DB must fail before connect"),
         stdout=output,
     )

@@ -74,8 +74,9 @@ from .repository import (
     _report_snapshot_version,
     _report_summary,
     _source_meta_record,
-    _user_can_access_compute_job,
     _user_can_access_report,
+    _user_can_cancel_compute_job,
+    _user_can_observe_compute_job,
 )
 
 SOURCE_TRANSACTION_COLUMNS = (
@@ -469,6 +470,8 @@ class SQLiteBusinessRepository:
                 counts.failed = count
             elif status == "done":
                 counts.done = count
+            elif status == "cancelled":
+                counts.cancelled = count
         return counts
 
     async def get_compute_job(
@@ -479,18 +482,79 @@ class SQLiteBusinessRepository:
     ) -> ComputeJobResponse:
         row = self.db.fetchone(
             """
-            SELECT *
-            FROM business_compute_jobs
-            WHERE job_id=?
+            SELECT job.*, (SELECT mutation.user_id FROM business_mutations mutation
+                            WHERE mutation.audit_id=job.audit_id) AS owner_user_id
+            FROM business_compute_jobs job
+            WHERE job.job_id=?
             """,
             (str(job_id or "").strip(),),
         )
         if row is None:
             raise ComputeJobNotFound(str(job_id))
         summary = _compute_job_summary(row)
-        if not _user_can_access_compute_job(tuple(summary.project_ids), user):
+        if not _user_can_observe_compute_job(
+            tuple(summary.project_ids),
+            user,
+            owner_user_id=str(row["owner_user_id"] or ""),
+        ):
             raise ComputeJobNotFound(str(job_id))
         return _compute_job_response(row)
+
+    async def cancel_compute_job(
+        self,
+        job_id: str,
+        *,
+        user: UserContext,
+    ) -> ComputeJobResponse:
+        clean_job_id = str(job_id or "").strip()
+        row = self.db.fetchone(
+            """
+            SELECT job.*, mutation.user_id AS owner_user_id
+            FROM business_compute_jobs job
+            JOIN business_mutations mutation ON mutation.audit_id=job.audit_id
+            WHERE job.job_id=?
+            """,
+            (clean_job_id,),
+        )
+        if row is None:
+            raise ComputeJobNotFound(clean_job_id)
+        summary = _compute_job_summary(row)
+        if not _user_can_cancel_compute_job(
+            tuple(summary.project_ids),
+            user,
+            owner_user_id=str(row["owner_user_id"] or ""),
+        ):
+            raise ComputeJobNotFound(clean_job_id)
+        if summary.status == "cancelled":
+            return _compute_job_response(row)
+        if summary.status not in {"queued", "failed", "leased", "running"}:
+            raise MutationRejected(409, "compute_job_not_cancellable", "compute job is terminal")
+        now = _utc_now()
+        with self.db.transaction(suppress_outbox=True):
+            if summary.status in {"queued", "failed"}:
+                self.db.execute(
+                    """
+                    UPDATE business_compute_jobs
+                    SET status='cancelled',cancel_requested_at=?,cancel_requested_by=?,
+                        cancelled_at=?,progress_stage='cancelled',progress_updated_at=?
+                    WHERE job_id=? AND status IN ('queued','failed')
+                    """,
+                    (now, user.user_id, now, now, clean_job_id),
+                )
+            else:
+                self.db.execute(
+                    """
+                    UPDATE business_compute_jobs
+                    SET cancel_requested_at=COALESCE(cancel_requested_at,?),
+                        cancel_requested_by=?,progress_updated_at=?
+                    WHERE job_id=? AND status IN ('leased','running')
+                    """,
+                    (now, user.user_id, now, clean_job_id),
+                )
+        updated = self.db.fetchone("SELECT * FROM business_compute_jobs WHERE job_id=?", (clean_job_id,))
+        if updated is None:
+            raise ComputeJobNotFound(clean_job_id)
+        return _compute_job_response(updated)
 
     async def list_compute_jobs(
         self,
@@ -506,12 +570,22 @@ class SQLiteBusinessRepository:
     ) -> ComputeJobListResponse:
         rows = self.db.fetchall(
             """
-            SELECT *
-            FROM business_compute_jobs
-            ORDER BY created_at DESC, job_id DESC
+            SELECT job.*, (SELECT mutation.user_id FROM business_mutations mutation
+                            WHERE mutation.audit_id=job.audit_id) AS owner_user_id
+            FROM business_compute_jobs job
+            ORDER BY job.created_at DESC, job.job_id DESC
             """
         )
-        items = [_compute_job_summary(row) for row in rows]
+        visible_rows = [
+            row
+            for row in rows
+            if _user_can_observe_compute_job(
+                tuple(_compute_job_summary(row).project_ids),
+                user,
+                owner_user_id=str(row["owner_user_id"] or ""),
+            )
+        ]
+        items = [_compute_job_summary(row) for row in visible_rows]
         clean_status = str(status or "").strip()
         clean_job_type = str(job_type or "").strip()
         clean_project_ids = tuple(
@@ -530,9 +604,6 @@ class SQLiteBusinessRepository:
             items = [item for item in items if item.source_key == clean_source_key]
         if clean_source_batch_id:
             items = [item for item in items if item.source_batch_id == clean_source_batch_id]
-        items = [
-            item for item in items if _user_can_access_compute_job(tuple(item.project_ids), user)
-        ]
         bounded_offset = max(0, int(offset or 0))
         bounded_limit = max(1, min(int(limit or 50), 200))
         window = items[bounded_offset : bounded_offset + bounded_limit + 1]
@@ -2975,6 +3046,13 @@ class SQLiteBusinessRepository:
                 rows_imported INTEGER NOT NULL DEFAULT 0,
                 rows_skipped INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'queued',
+                progress_stage TEXT NOT NULL DEFAULT 'queued',
+                progress_current INTEGER NOT NULL DEFAULT 0,
+                progress_total INTEGER NOT NULL DEFAULT 1,
+                progress_updated_at TEXT NOT NULL DEFAULT '',
+                cancel_requested_at TEXT,
+                cancel_requested_by TEXT NOT NULL DEFAULT '',
+                cancelled_at TEXT,
                 created_at TEXT NOT NULL
             )
             """,
@@ -3123,6 +3201,19 @@ class SQLiteBusinessRepository:
                 ADD COLUMN rows_skipped INTEGER NOT NULL DEFAULT 0
                 """
             )
+        for name, declaration in (
+            ("progress_stage", "TEXT NOT NULL DEFAULT 'queued'"),
+            ("progress_current", "INTEGER NOT NULL DEFAULT 0"),
+            ("progress_total", "INTEGER NOT NULL DEFAULT 1"),
+            ("progress_updated_at", "TEXT NOT NULL DEFAULT ''"),
+            ("cancel_requested_at", "TEXT"),
+            ("cancel_requested_by", "TEXT NOT NULL DEFAULT ''"),
+            ("cancelled_at", "TEXT"),
+        ):
+            if name not in columns:
+                self.db.execute(
+                    f"ALTER TABLE business_compute_jobs ADD COLUMN {name} {declaration}"
+                )
 
 
 def _json(value: Any) -> str:
@@ -3196,6 +3287,12 @@ def _compute_job_summary(row) -> ComputeJobSummary:
         source_detail=str(row["source_detail"] or ""),
         rows_imported=int(row["rows_imported"] or 0),
         rows_skipped=int(row["rows_skipped"] or 0),
+        progress_stage=str(row["progress_stage"] or "queued"),
+        progress_current=max(0, int(row["progress_current"] or 0)),
+        progress_total=max(1, int(row["progress_total"] or 1)),
+        progress_updated_at=str(row["progress_updated_at"] or ""),
+        cancel_requested_at=str(row["cancel_requested_at"] or ""),
+        cancelled_at=str(row["cancelled_at"] or ""),
         created_at=str(row["created_at"] or ""),
     )
 

@@ -380,6 +380,10 @@ class BusinessApiClient:
         encoded = urllib.parse.quote(str(job_id or "").strip(), safe="")
         return self._request("GET", f"/jobs/{encoded}")
 
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        encoded = urllib.parse.quote(str(job_id or "").strip(), safe="")
+        return self._request("POST", f"/jobs/{encoded}/cancel", payload={})
+
     def generate_report_snapshot(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/reports/generate-snapshot", payload=payload)
 

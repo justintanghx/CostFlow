@@ -360,7 +360,11 @@ def test_business_api_client_supports_cursor_and_conditional_gzip_read_models() 
         seen.append((method, url, dict(headers)))
         if headers.get("If-None-Match"):
             return 304, "", {"ETag": "etag-current"}
-        return 200, json.dumps({"snapshot_version": "projects:1", "payload": []}), {"ETag": "etag-1"}
+        return (
+            200,
+            json.dumps({"snapshot_version": "projects:1", "payload": []}),
+            {"ETag": "etag-1"},
+        )
 
     client = BusinessApiClient(
         base_url="https://example.test/business-api",
@@ -593,7 +597,7 @@ def test_business_api_client_reads_source_revision() -> None:
     assert seen["url"].endswith("/source/revisions?source_kind=source_rows&source_key=speed_lark")
 
 
-def test_business_api_client_lists_and_reads_jobs() -> None:
+def test_business_api_client_lists_reads_and_cancels_jobs() -> None:
     seen: list[tuple[str, str, bytes | None]] = []
 
     def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
@@ -669,6 +673,7 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
         offset=5,
     )
     fetched = client.read_job("job-1")
+    cancelled = client.cancel_job("job-1")
 
     assert listed["items"][0]["job_id"] == "job-1"
     assert listed["items"][0]["project_ids"] == ["project-1"]
@@ -677,12 +682,15 @@ def test_business_api_client_lists_and_reads_jobs() -> None:
     assert fetched["audit_id"] == "audit-1"
     assert fetched["source_key"] == "speed_lark"
     assert fetched["source_detail"] == "speed.xlsx"
+    assert cancelled["job_id"] == "job-1"
     assert seen[0][0] == "GET"
     assert seen[0][1].endswith(
         "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=speed_lark&source_batch_id=batch-1&limit=10&offset=5"
     )
     assert seen[1][0] == "GET"
     assert seen[1][1].endswith("/jobs/job-1")
+    assert seen[2][0] == "POST"
+    assert seen[2][1].endswith("/jobs/job-1/cancel")
 
 
 def test_business_api_client_posts_and_reads_report_snapshots() -> None:

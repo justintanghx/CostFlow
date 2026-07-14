@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+import asyncio
+import time
+from itertools import pairwise
+from typing import Any
+
+import pytest
+
+from business_api.compute_projection_jobs import (
+    ComputeJobCancelled,
+    complete_compute_job,
+    run_compute_projection_jobs,
+)
+from business_api.models import ComputeJobResponse
+
+
+class _Cursor:
+    def __init__(self, fetches: list[dict[str, Any] | None] | None = None) -> None:
+        self.fetches = list(fetches or [])
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.rowcount = 1
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        self.calls.append((" ".join(sql.split()), tuple(params)))
+
+    async def fetchone(self) -> dict[str, Any] | None:
+        return self.fetches.pop(0) if self.fetches else None
+
+
+class _CursorContext:
+    def __init__(self, cursor: _Cursor) -> None:
+        self.cursor = cursor
+
+    async def __aenter__(self) -> _Cursor:
+        return self.cursor
+
+    async def __aexit__(self, *_args) -> None:
+        return None
+
+
+class _Connection:
+    def __init__(self, cursor: _Cursor) -> None:
+        self.cursor_value = cursor
+        self.commits = 0
+        self.rollbacks = 0
+
+    def cursor(self) -> _CursorContext:
+        return _CursorContext(self.cursor_value)
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+class _CancellingControl:
+    def __init__(self) -> None:
+        self.checkpoints: list[tuple[str, int, int]] = []
+        self.finalized: list[str] = []
+
+    async def checkpoint(
+        self,
+        job: dict[str, Any],
+        *,
+        stage: str,
+        current: int,
+        total: int,
+    ) -> bool:
+        del job
+        self.checkpoints.append((stage, current, total))
+        return stage == "executing"
+
+    async def finalize_cancelled(self, job: dict[str, Any]) -> None:
+        self.finalized.append(str(job["job_id"]))
+
+
+class _PollingControl(_CancellingControl):
+    def __init__(self) -> None:
+        super().__init__()
+        self.polls = 0
+        self.observed_at = 0.0
+        self.tick_times: list[float] = []
+
+    async def checkpoint(
+        self,
+        job: dict[str, Any],
+        *,
+        stage: str,
+        current: int,
+        total: int,
+    ) -> bool:
+        del job
+        self.checkpoints.append((stage, current, total))
+        return False
+
+    async def observe_cancellation(self, job: dict[str, Any]) -> bool:
+        self.polls += 1
+        self.tick_times.append(time.monotonic())
+        if self.polls < 3:
+            return False
+        self.observed_at = time.monotonic()
+        del job
+        return True
+
+    async def finalize_cancelled(self, job: dict[str, Any]) -> None:
+        if str(job["job_id"]) not in self.finalized:
+            self.finalized.append(str(job["job_id"]))
+
+
+def _job(**overrides: Any) -> dict[str, Any]:
+    return {
+        "job_id": "job-1",
+        "job_type": "fingerprint_source_rows",
+        "lease_token": "lease-1",
+        "attempts": 1,
+        "max_attempts": 3,
+        **overrides,
+    }
+
+
+def test_job_response_exposes_persisted_stage_progress_and_cancel_times() -> None:
+    response = ComputeJobResponse(
+        job_id="job-1",
+        audit_id="audit-1",
+        operation_id="op-1",
+        diagnostics_id="diag-1",
+        job_type="fingerprint_source_rows",
+        status="running",
+        progress_stage="fingerprinting",
+        progress_current=25,
+        progress_total=100,
+        progress_updated_at="2026-07-15T00:00:00+00:00",
+        cancel_requested_at="2026-07-15T00:00:01+00:00",
+        started_at="2026-07-15T00:00:00+00:00",
+        heartbeat_at="2026-07-15T00:00:01+00:00",
+    )
+
+    assert response.progress == 0.25
+    assert response.progress_stage == "fingerprinting"
+    assert response.cancel_requested_at.endswith("+00:00")
+    assert response.started_at and response.heartbeat_at
+
+
+def test_worker_rolls_back_and_finalizes_cancel_without_calling_handler() -> None:
+    cursor = _Cursor([_job(), {"job_id": "job-1"}])
+    connection = _Connection(cursor)
+    control = _CancellingControl()
+    called = False
+
+    async def handler(_cursor, _job_row):
+        nonlocal called
+        called = True
+        raise AssertionError("handler must not run after the executing checkpoint cancels")
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="worker-1",
+            handlers={"fingerprint_source_rows": handler},
+            control=control,
+        )
+    )
+
+    assert called is False
+    assert result.items[0].status == "cancelled"
+    assert connection.rollbacks == 1
+    assert control.finalized == ["job-1"]
+    assert ("executing", 1, 4) in control.checkpoints
+
+
+def test_completion_cannot_publish_after_cancel_request() -> None:
+    from business_api.authority_jobs import SourceFingerprintResult
+
+    cursor = _Cursor([{"output_revision": 7, "row_count": 2}])
+    asyncio.run(
+        complete_compute_job(
+            cursor,
+            _job(),
+            SourceFingerprintResult(output_revision=7, row_count=2),
+        )
+    )
+
+    completion_sql = cursor.calls[-1][0].lower()
+    assert "cancel_requested_at is null" in completion_sql
+
+
+def test_old_lease_cannot_publish_after_expired_job_is_reclaimed() -> None:
+    from business_api.authority_jobs import SourceFingerprintResult
+
+    class _StaleLeaseCursor(_Cursor):
+        async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+            await super().execute(sql, params)
+            if "status='succeeded'" in sql.lower():
+                self.rowcount = 0
+
+    cursor = _StaleLeaseCursor([{"output_revision": 7, "row_count": 2}])
+
+    with pytest.raises(RuntimeError, match="lease was lost before completion"):
+        asyncio.run(
+            complete_compute_job(
+                cursor,
+                _job(lease_token="expired-lease"),
+                SourceFingerprintResult(output_revision=7, row_count=2),
+            )
+        )
+
+
+def test_running_handler_observes_cancel_within_one_second_and_never_completes() -> None:
+    from business_api.authority_jobs import SourceFingerprintResult
+
+    cursor = _Cursor([_job(), {"job_id": "job-1"}, _job(status="running")])
+    connection = _Connection(cursor)
+    control = _PollingControl()
+    started = time.monotonic()
+
+    async def handler(_cursor, _job_row):
+        assert "_runtime_control" not in _job_row
+        await asyncio.sleep(0.8)
+        return SourceFingerprintResult(output_revision=7, row_count=2)
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id="worker-1",
+            handlers={"fingerprint_source_rows": handler},
+            control=control,
+        )
+    )
+
+    assert 0 < control.observed_at - started < 1.0
+    assert len(control.tick_times) >= 3
+    assert max(later - earlier for earlier, later in pairwise(control.tick_times)) <= 0.5
+    assert result.items[0].status == "cancelled"
+    assert connection.rollbacks == 1
+    assert control.finalized == ["job-1"]
+    assert not any("status='succeeded'" in sql.lower() for sql, _params in cursor.calls)
+
+
+def test_cancelled_exception_is_not_a_retryable_failure() -> None:
+    assert not issubclass(ComputeJobCancelled, RuntimeError)

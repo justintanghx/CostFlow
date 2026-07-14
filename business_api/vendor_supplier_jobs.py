@@ -10,6 +10,8 @@ from typing import Any
 from costflow.project_map import VendorIndex, VendorResolver, make_vendor
 from costflow.schema import record_id_for_key
 
+from .job_control import checkpoint_job
+
 ORG_ID = "local"
 VENDOR_RESOLUTION_JOB_TYPE = "rebuild_vendor_resolution"
 VENDOR_RESOLUTION_KEY = "vendor_resolution"
@@ -73,6 +75,7 @@ async def rebuild_vendor_resolution(
     job_id = _text(job.get("job_id"))
     source_key = _text(job.get("source_key"))
     source_batch_id = _text(job.get("source_batch_id"))
+    await checkpoint_job(job, stage="vendor_resolution", current=0, total=1)
     await cur.execute(
         """
         select output_revision,row_count,flow_output_revision
@@ -159,7 +162,8 @@ async def rebuild_vendor_resolution(
         )
 
     resolved_rows: list[_ResolvedVendor] = []
-    for row in source_rows:
+    source_total = max(1, len(source_rows))
+    for index, row in enumerate(source_rows, start=1):
         resolved_rows.append(
             _resolve_row(
                 row,
@@ -169,12 +173,27 @@ async def rebuild_vendor_resolution(
                 overrides=overrides,
             )
         )
-    for row in resolved_rows:
+        if index % 100 == 0 or index == len(source_rows):
+            await checkpoint_job(
+                job,
+                stage="resolve_vendors",
+                current=index,
+                total=source_total,
+            )
+    total_rows = max(1, len(resolved_rows))
+    for index, row in enumerate(resolved_rows, start=1):
         await _insert_vendor_resolution_row(
             cur,
             row,
             output_revision=output_revision,
         )
+        if index % 100 == 0 or index == len(resolved_rows):
+            await checkpoint_job(
+                job,
+                stage="vendor_resolution",
+                current=index,
+                total=total_rows,
+            )
 
     flow_output_revision = max(
         [required_flow_revision, *(row.flow_output_revision for row in resolved_rows)],
@@ -220,6 +239,7 @@ async def recalculate_supplier_rollups(
     job_id = _text(job.get("job_id"))
     operation_id = _text(job.get("operation_id"))
     project_ids = _project_ids(job)
+    await checkpoint_job(job, stage="supplier_rollups", current=0, total=1)
     await cur.execute(
         """
         select output_revision,row_count,vendor_resolution_revision,leaf_output_revision
@@ -295,13 +315,21 @@ async def recalculate_supplier_rollups(
         (int(row.get("leaf_output_revision") or 0) for row in leaf_rows),
         default=0,
     )
-    for row in grouped:
+    total_grouped = max(1, len(grouped))
+    for index, row in enumerate(grouped, start=1):
         await _insert_supplier_rollup_row(
             cur,
             row,
             output_revision=output_revision,
             vendor_resolution_revision=vendor_resolution_revision,
         )
+        if index % 100 == 0 or index == len(grouped):
+            await checkpoint_job(
+                job,
+                stage="supplier_rollups",
+                current=index,
+                total=total_grouped,
+            )
 
     await cur.execute(
         """

@@ -256,8 +256,8 @@ def _restore_artifact(
                 "database_exact_match": True,
             },
             "migration_catalog": {
-                "versions": {"first": "013", "last": "032"},
-                "count": 20,
+                "versions": {"first": "013", "last": "033"},
+                "count": 21,
                 "sha256": "9" * 64,
             },
             "contract_sha256": {
@@ -1711,9 +1711,7 @@ def test_query_plan_sampler_executes_exact_14_read_paths_and_sql_categories() ->
 
     assert set(provider.calls) == mod.EXPECTED_STAGING_VIEW_KEYS
     assert len(provider.calls) == 14
-    assert set(row["view_key"] for row in payload["views"]) == (
-        mod.EXPECTED_STAGING_VIEW_KEYS
-    )
+    assert set(row["view_key"] for row in payload["views"]) == (mod.EXPECTED_STAGING_VIEW_KEYS)
     for category in ("mutation", "sse", "job"):
         assert payload[category]["statement_count"] == 1
         assert payload[category]["explain_analyze_buffers"] is True
@@ -1722,15 +1720,18 @@ def test_query_plan_sampler_executes_exact_14_read_paths_and_sql_categories() ->
 
 
 def test_query_plan_contract_rejects_unbound_statement_evidence() -> None:
-    assert mod._query_plan_is_acceptable(
-        {
-            "explain_analyze_buffers": True,
-            "n_plus_one_free": True,
-            "unreasonable_full_scan_free": True,
-            "predicate_index_verified": True,
-            "plan_sha256": "a" * 64,
-        }
-    ) is False
+    assert (
+        mod._query_plan_is_acceptable(
+            {
+                "explain_analyze_buffers": True,
+                "n_plus_one_free": True,
+                "unreasonable_full_scan_free": True,
+                "predicate_index_verified": True,
+                "plan_sha256": "a" * 64,
+            }
+        )
+        is False
+    )
 
 
 def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -> None:

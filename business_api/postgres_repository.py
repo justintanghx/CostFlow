@@ -21,6 +21,7 @@ from .ai_analysis_jobs import (
     validate_apply_ai_request_payload,
 )
 from .compute_projection_jobs import run_compute_projection_jobs
+from .job_control import PostgresJobRuntimeControl
 from .jobs import KNOWN_JOB_TYPES
 from .models import (
     ClientDiagnosticItem,
@@ -68,6 +69,8 @@ from .repository import (
     _trusted_compute_job_project_ids,
     _user_can_access_compute_job,
     _user_can_access_report,
+    _user_can_cancel_compute_job,
+    _user_can_observe_compute_job,
 )
 
 FLOW_TRANSACTION_COLUMNS = (
@@ -1329,6 +1332,8 @@ class PostgresBusinessRepository:
                 counts.dead = count
             elif status == "done":
                 counts.done = count
+            elif status == "cancelled":
+                counts.cancelled = count
         return counts
 
     async def queue_compute_job(
@@ -1469,10 +1474,21 @@ class PostgresBusinessRepository:
                         rows_skipped,
                         attempts,
                         output_revision,
+                        progress_stage,
+                        progress_current,
+                        progress_total,
+                        progress_updated_at,
+                        cancel_requested_at,
+                        cancelled_at,
+                        started_at,
+                        heartbeat_at,
+                        finished_at,
                         status,
-                        created_at
-                    from business_compute_jobs
-                    where job_id = %s
+                        job.created_at,
+                        (select mutation.user_id from business_mutations mutation
+                         where mutation.audit_id=job.audit_id) as owner_user_id
+                    from business_compute_jobs job
+                    where job.job_id = %s
                     """,
                     (str(job_id or "").strip(),),
                 )
@@ -1480,9 +1496,91 @@ class PostgresBusinessRepository:
         if row is None:
             raise ComputeJobNotFound(str(job_id))
         summary = _compute_job_summary(row)
-        if not _user_can_access_compute_job(tuple(summary.project_ids), user):
+        if not _user_can_observe_compute_job(
+            tuple(summary.project_ids),
+            user,
+            owner_user_id=str(row.get("owner_user_id") or ""),
+        ):
             raise ComputeJobNotFound(str(job_id))
         return ComputeJobResponse(**summary.model_dump())
+
+    async def cancel_compute_job(
+        self,
+        job_id: str,
+        *,
+        user: UserContext,
+    ) -> ComputeJobResponse:
+        clean_job_id = str(job_id or "").strip()
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """
+                    select job.*, mutation.user_id as owner_user_id
+                    from business_compute_jobs job
+                    join business_mutations mutation on mutation.audit_id=job.audit_id
+                    where job.job_id=%s
+                    for update of job
+                    """,
+                    (clean_job_id,),
+                )
+                row = await cur.fetchone()
+                if row is None:
+                    raise ComputeJobNotFound(clean_job_id)
+                current = dict(row)
+                project_ids = current.get("project_ids") or []
+                if isinstance(project_ids, str):
+                    project_ids = json.loads(project_ids or "[]")
+                clean_projects = tuple(str(item) for item in project_ids if str(item).strip())
+                if not _user_can_cancel_compute_job(
+                    clean_projects,
+                    user,
+                    owner_user_id=str(current.get("owner_user_id") or ""),
+                ):
+                    raise ComputeJobNotFound(clean_job_id)
+                status = str(current.get("status") or "")
+                if status == "cancelled":
+                    return ComputeJobResponse(**_compute_job_summary(current).model_dump())
+                if status not in {"queued", "failed", "leased", "running"}:
+                    raise MutationRejected(
+                        409,
+                        "compute_job_not_cancellable",
+                        "compute job is already terminal",
+                    )
+                if status in {"queued", "failed"}:
+                    await cur.execute(
+                        """
+                        update business_compute_jobs
+                        set status='cancelled',cancel_requested_at=coalesce(cancel_requested_at,now()),
+                            cancel_requested_by=%s,cancelled_at=now(),finished_at=now(),
+                            progress_stage='cancelled',progress_updated_at=now(),
+                            lease_owner=null,lease_token=null,lease_expires_at=null,
+                            heartbeat_at=now(),last_error=null
+                        where job_id=%s and status in ('queued','failed')
+                        returning *
+                        """,
+                        (user.user_id, clean_job_id),
+                    )
+                else:
+                    await cur.execute(
+                        """
+                        update business_compute_jobs
+                        set cancel_requested_at=coalesce(cancel_requested_at,now()),
+                            cancel_requested_by=%s,progress_updated_at=now()
+                        where job_id=%s and status in ('leased','running')
+                        returning *
+                        """,
+                        (user.user_id, clean_job_id),
+                    )
+                updated = await cur.fetchone()
+            await conn.commit()
+        if updated is None:
+            raise MutationRejected(
+                409,
+                "compute_job_state_changed",
+                "compute job state changed before cancellation",
+            )
+        return ComputeJobResponse(**_compute_job_summary(updated).model_dump())
 
     async def list_compute_jobs(
         self,
@@ -1517,14 +1615,33 @@ class PostgresBusinessRepository:
                         rows_skipped,
                         attempts,
                         output_revision,
+                        progress_stage,
+                        progress_current,
+                        progress_total,
+                        progress_updated_at,
+                        cancel_requested_at,
+                        cancelled_at,
+                        started_at,
+                        heartbeat_at,
+                        finished_at,
                         status,
-                        created_at
-                    from business_compute_jobs
-                    order by created_at desc, job_id desc
+                        job.created_at,
+                        (select mutation.user_id from business_mutations mutation
+                         where mutation.audit_id=job.audit_id) as owner_user_id
+                    from business_compute_jobs job
+                    order by job.created_at desc, job.job_id desc
                     """
                 )
                 rows = await cur.fetchall()
-        items = [_compute_job_summary(row) for row in rows]
+        items = [
+            _compute_job_summary(row)
+            for row in rows
+            if _user_can_observe_compute_job(
+                tuple(_compute_job_summary(row).project_ids),
+                user,
+                owner_user_id=str(row.get("owner_user_id") or ""),
+            )
+        ]
         clean_status = str(status or "").strip()
         clean_job_type = str(job_type or "").strip()
         clean_project_ids = tuple(
@@ -1543,9 +1660,6 @@ class PostgresBusinessRepository:
             items = [item for item in items if item.source_key == clean_source_key]
         if clean_source_batch_id:
             items = [item for item in items if item.source_batch_id == clean_source_batch_id]
-        items = [
-            item for item in items if _user_can_access_compute_job(tuple(item.project_ids), user)
-        ]
         bounded_offset = max(0, int(offset or 0))
         bounded_limit = max(1, min(int(limit or 50), 200))
         window = items[bounded_offset : bounded_offset + bounded_limit + 1]
@@ -1565,6 +1679,7 @@ class PostgresBusinessRepository:
                 conn,
                 max_jobs=bounded_limit,
                 worker_id=f"api-worker-{uuid.uuid4().hex}",
+                control=PostgresJobRuntimeControl(self._pool),
             )
 
     async def _report_by_idempotency_key(self, cur, idempotency_key: str):
@@ -1889,5 +2004,14 @@ def _compute_job_summary(row) -> ComputeJobSummary:
         output_revision=(
             int(row["output_revision"]) if row.get("output_revision") is not None else None
         ),
+        progress_stage=str(row.get("progress_stage") or "queued"),
+        progress_current=max(0, int(row.get("progress_current") or 0)),
+        progress_total=max(1, int(row.get("progress_total") or 1)),
+        progress_updated_at=str(row.get("progress_updated_at") or ""),
+        cancel_requested_at=str(row.get("cancel_requested_at") or ""),
+        cancelled_at=str(row.get("cancelled_at") or ""),
+        started_at=str(row.get("started_at") or ""),
+        heartbeat_at=str(row.get("heartbeat_at") or ""),
+        finished_at=str(row.get("finished_at") or ""),
         created_at=str(row["created_at"] or ""),
     )

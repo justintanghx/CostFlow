@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from .job_control import checkpoint_job
 from .postgres_read_models import (
     YES_VALUE,
     _effective_show_in_cost_summary,
@@ -29,6 +30,7 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
     """Persist the exact current cost-summary values for the job's project scope."""
     job_id = str(job.get("job_id") or "").strip()
     project_ids = _project_ids(job)
+    await checkpoint_job(job, stage="project_rollups", current=0, total=1)
     await cur.execute(
         """
         select output_revision, row_count
@@ -166,7 +168,15 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         )
 
     persisted = 0
-    for row in source_rows:
+    total_rows = max(1, len(source_rows))
+    for index, row in enumerate(source_rows, start=1):
+        if index % 100 == 0 or index == len(source_rows):
+            await checkpoint_job(
+                job,
+                stage="project_rollups",
+                current=index,
+                total=total_rows,
+            )
         if _project_is_sub_row(row) or _effective_show_in_cost_summary(row) != YES_VALUE:
             continue
         project_id = str(row.get("project_id") or "").strip()
