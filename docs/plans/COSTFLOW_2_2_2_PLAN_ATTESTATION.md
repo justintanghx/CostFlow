@@ -3,9 +3,11 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `7F80BBA06A3EFB0C883A151DCC9742C8F842010AAD190C4F58C736855862ECEF`
+- Plan SHA-256: `F8BB3A3796BADFC00E5DFB6C22F05757DC5CCA005FCCDD01993B2F4783CB7888`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Scope revision approval: explicit pre-release Supabase reconstruction hard gate
+  approval on 2026-07-14.
+- Public-ingress revision approval: explicit pre-release public 8443 closure
   approval on 2026-07-14.
 - Exact development base: `f353dc1c0ccbcafdee6474a3076eca16656ee497`
 - Base tree: `9da186cc3aee70bcd99009c443979b4a3949f202`
@@ -45,6 +47,13 @@ change only when it preserves every binding outcome and does not widen scope.
     `costflow_business NOLOGIN`, 43 business tables, account UUID/MFA,
     permissions, counts and hashes before cleanup. Any unproved provenance,
     restore, permission or parity boundary stops release.
+11. 2.2.2 has no public 8443 transition period. After every
+    `api.costflowx.com` entry passes smoke and a bounded recent access-log audit
+    proves no external 8443 dependency, release must close only the public 8443
+    ingress while leaving internal container communication unchanged. A
+    verifiable reopen procedure must exist, and the gate must prove the old
+    public entry unreachable and the new domain entries healthy. Missing
+    dependency, rollback or reachability evidence stops release.
 
 ## Release binding rule
 

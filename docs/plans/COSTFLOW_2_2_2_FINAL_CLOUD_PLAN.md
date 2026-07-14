@@ -182,6 +182,17 @@ Docker/WSL 创建的一次性隔离环境执行。验证不得连接、覆盖或
 
 精确镜像来源、初始化链、角色权限、数据一致性或恢复过程任一无法证明时，发布必须停止。
 
+### 公网 8443 关闭硬门
+
+2.2.2 不保留 2.2.1 的公网 8443 过渡期。在 `api.costflowx.com` 的 Auth、Business API、
+Admin API 和 AI Gateway 全入口 smoke 通过后，必须审计有界的近期 8443 访问日志并证明无
+外部系统依赖，随后在发版前只关闭公网 8443 入口。容器内部端口、Kong 与服务间通信不得
+因该操作改变。
+
+关闭前必须保存可验证、可执行且不含秘密的重新开放回滚步骤；关闭后必须同时证明旧公网
+入口不可达、`api.costflowx.com` 全入口仍正常。日志依赖结论、入口变更、回滚材料或双向
+可达性验证任一无法证明时，发布必须停止。
+
 ### 发布顺序
 
 1. 提交版本号2.2.2、tracked plan/attestation、文档。
@@ -189,12 +200,13 @@ Docker/WSL 创建的一次性隔离环境执行。验证不得连接、覆盖或
 3. 保存完整回滚材料。
 4. 先部署向后兼容的增量迁移、API、worker、SSE。
 5. 通过 `api.costflowx.com` 生产 smoke。
-6. 从精确提交无缓存构建并签名 EXE/Setup；独立 GUI 验收。
-7. 上传版本化资产并逐项回读 size/hash；最后上传 `releases.win.json`。
-8. feed 可下载后才提升 `MIN_CLIENT_VERSION=2.2.2`。
-9. 宿主机/Sandbox 更新后 post-promote smoke。
-10. 快进 `main` 并创建 annotated `v2.2.2` tag。
-11. 审计 8443；无外部依赖后关闭。
+6. 审计近期 8443 访问日志；确认无外部依赖后仅关闭公网入口，保存重新开放步骤，并验证
+   旧入口不可达、`api.costflowx.com` 全入口仍正常。
+7. 从精确提交无缓存构建并签名 EXE/Setup；独立 GUI 验收。
+8. 上传版本化资产并逐项回读 size/hash；最后上传 `releases.win.json`。
+9. feed 可下载后才提升 `MIN_CLIENT_VERSION=2.2.2`。
+10. 宿主机/Sandbox 更新后 post-promote smoke。
+11. 快进 `main` 并创建 annotated `v2.2.2` tag。
 
 发版入口不得修改源码版本；必须只接受已提交版本、生成 immutable promotion manifest、
 强制 feed 最后上传并回读验证。
