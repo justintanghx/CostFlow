@@ -767,6 +767,35 @@ def test_postgres_source_transactions_use_revision_bound_keyset_pages() -> None:
     assert all(" offset " not in query for query, _params in observed)
 
 
+def test_postgres_contract_ledger_reads_editable_award_status() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    def runner(query: str, _params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        if "coalesce(max(revision)" in lowered:
+            return [{"revision": 3, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "select id as row_key" in lowered and "from cloud_contract_ledger" in lowered:
+            row = {
+                "row_key": "contract-1",
+                "id": "contract-1",
+                "project_id": "project-1",
+                "contract_name": "Main scope",
+                "revision": 3,
+            }
+            if "award_status" in lowered:
+                row["award_status"] = "Awarded"
+            return [row]
+        if "from cloud_contract_ledger_lines" in lowered:
+            return []
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example", query_runner=runner
+    ).contract_ledger(project_ids=("project-1",))
+
+    assert payload["contracts"][0]["award_status"] == "Awarded"
+
+
 def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 

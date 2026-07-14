@@ -247,7 +247,8 @@ Provider keyset pages are aggregated under one unchanged projection revision,
 hashed only after completion, and published with entity identity, editable
 fields, typed mutation descriptors, row actions and cloud preferences.
 Contract-ledger contract and detail rows publish their editable `led_*` display
-keys from the same canonical PostgreSQL values used by their typed mutations,
+keys, including award status, from the same canonical PostgreSQL values used by
+their typed mutations,
 so desktop authority validation never has to infer or locally rebuild them.
 Payment, metrics, project-budget and cost-report views additionally receive explicit
 server-built widget payloads; metrics benchmark choices and contract remarks
