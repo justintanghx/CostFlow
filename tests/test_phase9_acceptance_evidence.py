@@ -1495,15 +1495,88 @@ def test_staging_performance_reports_amber_exact_ratio_without_rounding(
     assert payload["ready"] is True
     assert payload["performance_summary"] == {
         "status": "amber",
+        "release_allowed": True,
         "production_median_ms": 15_000,
         "synthetic_2x_median_ms": 34_501,
         "median_ratio": 34_501 / 15_000,
         "median_ratio_exact": "34501/15000",
+        "production_measured_runs_ms": [14_000, 15_000, 16_000],
+        "synthetic_2x_measured_runs_ms": [34_000, 34_501, 35_000],
+        "release_blocking_failures": [],
         "warnings": [
             "synthetic_2x median ratio exceeds target 2.2 but remains within "
             "release hard maximum 2.5"
         ],
     }
+    terminal = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+    terminal_summary = terminal["section_status"]["performance"][
+        "performance_summary"
+    ]
+    assert terminal["ready"] is True
+    assert terminal_summary["status"] == "amber"
+    assert terminal_summary["release_allowed"] is True
+    assert terminal_summary["median_ratio_exact"] == "34501/15000"
+
+
+def test_staging_performance_amber_is_not_releasable_when_parity_is_red(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    synthetic = raw["sections"]["performance"]["scale_runs"]["synthetic_2x"]
+    synthetic.update(
+        {
+            "measured_runs_ms": [34_000, 34_501, 35_000],
+            "elapsed_ms": 34_501,
+            "median_ms": 34_501,
+            "median_ratio": 34_501 / 15_000,
+            "median_ratio_exact": "34501/15000",
+            "target_ratio_met": False,
+            "near_linear": True,
+        }
+    )
+    synthetic["parity"]["content_hash"]["match"] = False
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_performance_evidence(
+        _performance_machine_evidence(tmp_path, manifest, binding),
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    summary = payload["performance_summary"]
+    assert payload["ready"] is False
+    assert summary["status"] == "amber"
+    assert summary["release_allowed"] is False
+    assert summary["median_ratio_exact"] == "34501/15000"
+    assert summary["warnings"] == [
+        "synthetic_2x median ratio exceeds target 2.2 but remains within "
+        "release hard maximum 2.5"
+    ]
+    assert "synthetic_2x parity content_hash does not match" in (
+        summary["release_blocking_failures"]
+    )
+    terminal = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+    terminal_summary = terminal["section_status"]["performance"][
+        "performance_summary"
+    ]
+    assert terminal["ready"] is False
+    assert terminal_summary["status"] == "amber"
+    assert terminal_summary["release_allowed"] is False
+    assert "synthetic_2x parity content_hash does not match" in (
+        terminal_summary["release_blocking_failures"]
+    )
 
 
 def test_staging_performance_ratio_boundaries_are_exact_and_releasable(

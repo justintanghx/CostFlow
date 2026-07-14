@@ -36,6 +36,9 @@ def test_ratio_gate_uses_unrounded_medians_and_preserves_amber_band() -> None:
     assert gates["ratio_status"] == "amber"
     assert gates["status"] == "amber"
     assert gates["passed"] is True
+    assert gates["release_allowed"] is True
+    assert gates["production_median_nanoseconds"] == 10_000_000_000
+    assert gates["synthetic_2x_median_nanoseconds"] == 23_000_000_000
     assert gates["warnings"] == ["synthetic_2x/production median ratio is above 2.2 target"]
     assert failures == []
 
@@ -94,6 +97,7 @@ def test_absolute_or_ratio_hard_limit_is_red(
 
     assert gates["status"] == "red"
     assert gates["passed"] is False
+    assert gates["release_allowed"] is False
     assert any(failure in item for item in failures)
 
 

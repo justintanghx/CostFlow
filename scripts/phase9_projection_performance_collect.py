@@ -646,6 +646,7 @@ def _gate_payload(
         {
             "status": status,
             "passed": not failures,
+            "release_allowed": not failures,
             "target_met": target_met,
             "production_target_seconds": PRODUCTION_TARGET_SECONDS,
             "production_hard_seconds": PRODUCTION_HARD_SECONDS,
@@ -654,6 +655,8 @@ def _gate_payload(
             "ratio_target": RATIO_TARGET,
             "ratio_hard": RATIO_HARD,
             "ratio_status": ratio_status,
+            "production_median_nanoseconds": ratio_denominator,
+            "synthetic_2x_median_nanoseconds": ratio_numerator,
             "median_ratio": ratio,
             "median_ratio_exact": f"{ratio_numerator}/{ratio_denominator}",
             "warnings": warnings,

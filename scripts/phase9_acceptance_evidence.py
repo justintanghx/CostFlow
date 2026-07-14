@@ -328,7 +328,11 @@ def _validate_measured_runs(
     return clean_runs, failures
 
 
-def _performance_ratio_summary(section: dict[str, Any]) -> dict[str, Any]:
+def _performance_ratio_summary(
+    section: dict[str, Any],
+    *,
+    blocking_failures: list[str] | tuple[str, ...] = (),
+) -> dict[str, Any]:
     scale_runs = _object(section.get("scale_runs"))
     production = _object(scale_runs.get("production"))
     synthetic = _object(scale_runs.get("synthetic_2x"))
@@ -346,10 +350,14 @@ def _performance_ratio_summary(section: dict[str, Any]) -> dict[str, Any]:
     ):
         return {
             "status": "red",
+            "release_allowed": False,
             "production_median_ms": None,
             "synthetic_2x_median_ms": None,
             "median_ratio": None,
             "median_ratio_exact": "",
+            "production_measured_runs_ms": [],
+            "synthetic_2x_measured_runs_ms": [],
+            "release_blocking_failures": list(blocking_failures),
             "warnings": [],
         }
     production_median = sorted(production_runs)[1]
@@ -366,10 +374,14 @@ def _performance_ratio_summary(section: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "status": status,
+        "release_allowed": status != "red" and not blocking_failures,
         "production_median_ms": production_median,
         "synthetic_2x_median_ms": synthetic_median,
         "median_ratio": ratio,
         "median_ratio_exact": f"{synthetic_median}/{production_median}",
+        "production_measured_runs_ms": list(production_runs),
+        "synthetic_2x_measured_runs_ms": list(synthetic_runs),
+        "release_blocking_failures": list(blocking_failures),
         "warnings": warnings,
     }
 
@@ -2291,7 +2303,8 @@ def collect_staging_terminal_evidence(
         }
         if name == "performance":
             section_status[name]["performance_summary"] = _performance_ratio_summary(
-                section
+                section,
+                blocking_failures=failures,
             )
         blocking_failures.extend(f"{name}: {item}" for item in failures)
 
@@ -2384,7 +2397,10 @@ def collect_staging_performance_evidence(
         },
         "evidence_manifest_path": str(manifest_path),
         "evidence_manifest_sha256": _sha256_file(manifest_path),
-        "performance_summary": _performance_ratio_summary(performance),
+        "performance_summary": _performance_ratio_summary(
+            performance,
+            blocking_failures=failures,
+        ),
         "operator": operator,
         "blocking_failures": failures,
     }
