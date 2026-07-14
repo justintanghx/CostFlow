@@ -191,12 +191,15 @@ def _run_golden_scenario(
         "recalculate_project_rollups",
     ):
         client_job_id = f"golden-222-{job_type}"
+        job_payload = {"project_id": config.project_id}
+        if job_type == "rebuild_split_rows":
+            job_payload["source_key"] = "ramp"
         started = adapter.start_job(
             primary,
             JobCommand(
                 job_type=job_type,
                 scope=scope,
-                payload={"project_id": config.project_id},
+                payload=job_payload,
                 idempotency_key=client_job_id,
                 client_job_id=client_job_id,
             ),
