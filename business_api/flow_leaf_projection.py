@@ -57,7 +57,7 @@ async def rebuild_flow_leaf_projection(
         return 0
     manual_by_key, manual_by_record_id = await _manual_rows(cur, sources=sources)
     mappings = await _project_mappings(cur)
-    project_index = await _project_index(cur)
+    project_index, exact_projects = await _project_authority(cur)
     cost_code_index = await _cost_code_index(cur)
     engine = SplitEngine(project_index, cost_code_index)
     persisted = 0
@@ -77,7 +77,10 @@ async def rebuild_flow_leaf_projection(
                 source,
                 engine.auto_split(record),
                 output_revision=output_revision,
-                mapping=_matching_mapping(source, mappings),
+                mapping=(
+                    _matching_mapping(source, mappings)
+                    or _matching_exact_project(source, exact_projects)
+                ),
             )
         pending_rows.extend(projection_rows)
         while len(pending_rows) >= LEAF_INSERT_BATCH_SIZE:
@@ -131,7 +134,9 @@ async def _manual_rows(
     return by_key, by_record_id
 
 
-async def _project_index(cur: Any) -> ProjectIndex:
+async def _project_authority(
+    cur: Any,
+) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
     await cur.execute(
         """select project_id,project_number,project_name,raw_json
         from cloud_project_master
@@ -139,8 +144,27 @@ async def _project_index(cur: Any) -> ProjectIndex:
         order by coalesce(nullif(project_number,''),project_id),project_name""",
         (ORG_ID,),
     )
-    projects = [_project_from_row(dict(row)) for row in await cur.fetchall()]
-    return ProjectIndex(projects)
+    rows = [dict(row) for row in await cur.fetchall()]
+    projects = [_project_from_row(row) for row in rows]
+    exact_projects: dict[str, dict[str, Any]] = {}
+    for row in sorted(rows, key=lambda item: _text(item.get("project_id"))):
+        project_id = _text(row.get("project_id"))
+        project_name = _text(row.get("project_name"))
+        mapping = {
+            "project_id": project_id,
+            "project_name": project_name,
+            "mapping_state": "confirmed",
+        }
+        for value in (row.get("project_name"), row.get("project_number")):
+            token = _text(value).casefold()
+            if token:
+                exact_projects.setdefault(token, mapping)
+    return ProjectIndex(projects), exact_projects
+
+
+async def _project_index(cur: Any) -> ProjectIndex:
+    project_index, _exact_projects = await _project_authority(cur)
+    return project_index
 
 
 async def _project_mappings(cur: Any) -> dict[str, dict[str, Any]]:
@@ -277,6 +301,28 @@ def _matching_mapping(
             mapping = mappings.get(_text(token))
             if mapping is not None:
                 return mapping
+    return None
+
+
+def _matching_exact_project(
+    source: dict[str, Any], exact_projects: dict[str, dict[str, Any]]
+) -> dict[str, Any] | None:
+    raw = _json_dict(source.get("raw_json"))
+    values = [
+        source.get("desc_project"),
+        source.get("desc_project_addr"),
+        source.get("sw_project_addr"),
+        raw.get("source_project_token"),
+        raw.get("source_project_text"),
+    ]
+    matches: dict[str, dict[str, Any]] = {}
+    for value in values:
+        for token in split_multi_token(str(value or "")):
+            mapping = exact_projects.get(_text(token).casefold())
+            if mapping is not None:
+                matches.setdefault(_text(mapping.get("project_id")), mapping)
+    if len(matches) == 1:
+        return next(iter(matches.values()))
     return None
 
 

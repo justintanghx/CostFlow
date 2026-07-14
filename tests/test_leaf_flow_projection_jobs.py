@@ -281,6 +281,57 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
     assert output[0]["leaf_rows"] == len(oracle)
 
 
+def test_exact_project_master_name_overrides_ambiguous_split_token() -> None:
+    source = {
+        **_source_row(),
+        "source_key": "ramp",
+        "record_key": "ramp:request:20260714",
+        "desc_project": "Golden Cloud 2.2.2",
+        "desc_project_addr": "",
+        "sw_project_addr": "",
+        "desc_details": "Golden Material",
+        "amount": "300",
+        "flow_split_amount": "",
+        "sw_split_amount": "",
+        "sw_cost_code": "01-00-0010",
+    }
+    projects = [
+        {
+            "project_id": "golden-222-project",
+            "project_number": "G-222",
+            "project_name": "Golden Cloud 2.2.2",
+            "raw_json": {},
+        }
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=projects,
+        cost_codes=_cost_code_rows(),
+    )
+
+    asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-exact-project-name",
+                "job_type": "rebuild_split_rows",
+                "source_key": "ramp",
+                "source_batch_id": "batch-golden",
+            },
+        )
+    )
+
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert persisted
+    assert {row["recognized_project_id"] for row in persisted} == {
+        "golden-222-project"
+    }
+    assert {row["recognized_project_state"] for row in persisted} == {"confirmed"}
+    assert {row["recognized_project_name"] for row in persisted} == {
+        "Golden Cloud 2.2.2"
+    }
+
+
 def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])

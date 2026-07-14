@@ -258,6 +258,9 @@ off-process cost views apply the same rule to their editable `ccd_*`,
 boundary projects each display key from the exact canonical PostgreSQL value
 used by its typed mutation; worker recognized names are read from their durable
 worker JSON rather than reconstructed on the desktop.
+Server flow-leaf projection also gives an exact active project master name or
+number match precedence over an ambiguous token-only split result, keeping the
+leaf scope aligned with the authoritative flow detail projection.
 Payment, metrics, project-budget and cost-report views additionally receive explicit
 server-built widget payloads; metrics benchmark choices and contract remarks
 are shared typed PostgreSQL writes, while cost-report capture is a persisted
