@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `581D615ECF896364584B34170E0EEA0169B427F505C096A0928B31668DBEE1DB`
+- Plan SHA-256: `115E4AE0A18B506AFCC975404A5C9A2373D9076EF655219D2D9022BAFA1E54F3`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -14,6 +14,10 @@
   since 2.2.0, no legacy compatibility need and no known external dependency;
   therefore no 24-hour log-audit gate applies. Real public-runner and Tencent
   provider/tool/readback/reopen evidence remains mandatory.
+- Performance-authority revision approval: on 2026-07-14 the user made
+  immutable fingerprint-bound projections, dependency-scoped incremental
+  recompute, production/2x full-scale parity, strict edit/view latency,
+  query-plan evidence and set-based bulk writes release hard gates.
 - Exact development base: `f353dc1c0ccbcafdee6474a3076eca16656ee497`
 - Base tree: `9da186cc3aee70bcd99009c443979b4a3949f202`
 - Status: `ACTIVE_IMPLEMENTATION`
@@ -63,6 +67,13 @@ change only when it preserves every binding outcome and does not widen scope.
     entries healthy. Any post-close failure triggers the verified provider reopen
     command and readback; missing tool, runner, rollback or reachability evidence
     stops release.
+12. Authoritative compute projections are immutable and bind input revision/hash,
+    master-data revision and rules version. Startup, login, view navigation,
+    sorting/filtering and unrelated edits never trigger full recomputation.
+    Production-scale (30,141 source rows and 43,315 existing split rows) and 2x
+    rebuilds, exact result/revision/hash parity, strict edit/view/propagation
+    latency, production/2x `EXPLAIN ANALYZE BUFFERS`, and COPY/set-based writes
+    are release hard gates; scoped Golden evidence cannot substitute for them.
 
 ## Release binding rule
 
