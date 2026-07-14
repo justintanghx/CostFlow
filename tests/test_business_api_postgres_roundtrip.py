@@ -34,6 +34,10 @@ _TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 _TARGET_DATABASES = {"shadow": "costflow_shadow", "staging": "costflow_staging"}
 
 
+def _schema_scoped_sql(path: str, schema: str) -> str:
+    return Path(path).read_text(encoding="utf-8").replace("public.", f'"{schema}".')
+
+
 def _run_async(coro):
     """Use psycopg's Windows-compatible loop only for real-PG test calls."""
     if sys.platform != "win32":
@@ -230,25 +234,28 @@ def postgres_dsn():
                 insert into cloud_sessions(session_id, user_id) values ('session-1', 'user-1');
                 """
             )
+            conn.execute(_schema_scoped_sql("business_api/sql/009_phase9_business_role_rls.sql", schema))
             conn.execute(
-                Path("business_api/sql/013_project_profile_typed_write.sql").read_text(
-                    encoding="utf-8"
+                _schema_scoped_sql(
+                    "business_api/sql/013_project_profile_typed_write.sql", schema
                 )
             )
             conn.execute(
-                Path("business_api/sql/015_auth_security_state.sql").read_text(encoding="utf-8")
+                _schema_scoped_sql("business_api/sql/015_auth_security_state.sql", schema)
             )
             conn.execute(
-                Path("business_api/sql/016_master_typed_write.sql").read_text(encoding="utf-8")
+                _schema_scoped_sql("business_api/sql/016_master_typed_write.sql", schema)
             )
             conn.execute(
-                Path("business_api/sql/017_budget_custom_typed_write.sql").read_text(
-                    encoding="utf-8"
+                _schema_scoped_sql(
+                    "business_api/sql/017_budget_custom_typed_write.sql", schema
                 )
             )
             for migration in discover_migrations():
                 if migration.version >= "031":
-                    conn.execute(migration.sql.replace("public.", f'"{schema}".'))
+                    conn.execute(
+                        migration.sql.replace("public.", f'"{schema}".')
+                    )
         admin.execute(f'grant usage on schema "{schema}" to costflow_business')
         admin.execute(
             f'grant select, insert, update on all tables in schema "{schema}" to costflow_business'
