@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Dict, List, Optional, Sequence, Tuple
 
 # Basis labels (Chinese, displayed verbatim in the 拆分金额依据 column). 用户视角
@@ -153,7 +154,8 @@ def _parse_total(text: str) -> float:
     return 0.0
 
 
-def _project_aliases(project: str) -> List[str]:
+@lru_cache(maxsize=8_192)
+def _project_alias_tuple(project: str) -> tuple[str, ...]:
     """Return stable aliases for matching a project token inside free text.
 
     Project cells usually contain full names ("1049 Woodland"), while flow
@@ -167,7 +169,30 @@ def _project_aliases(project: str) -> List[str]:
     m = re.search(r"\d{2,}", token)
     if m:
         aliases.append(m.group(0))
-    return list(dict.fromkeys(a for a in aliases if a))
+    return tuple(dict.fromkeys(a for a in aliases if a))
+
+
+def _project_aliases(project: str) -> List[str]:
+    return list(_project_alias_tuple(project))
+
+
+@lru_cache(maxsize=8_192)
+def _project_amount_pattern(aliases: tuple[str, ...]) -> re.Pattern[str]:
+    alias_pattern = "|".join(re.escape(alias) for alias in sorted(aliases, key=len, reverse=True))
+    return re.compile(
+        rf"(?<![A-Za-z0-9])(?:{alias_pattern})(?![A-Za-z0-9])"
+        rf"(?P<gap>[^\r\n|$]{{0,{_PROJECT_AMOUNT_LOOKAHEAD}}}?)"
+        rf"\$\s*(?P<amount>{_NUM})",
+        re.IGNORECASE,
+    )
+
+
+@lru_cache(maxsize=8_192)
+def _project_alias_boundary_pattern(alias: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?<![A-Za-z0-9]){re.escape(alias)}(?![A-Za-z0-9])",
+        re.IGNORECASE,
+    )
 
 
 def _explicit_project_amounts(details: str, project_tokens: Sequence[str]) -> Optional[List[AmountSplit]]:
@@ -189,13 +214,7 @@ def _explicit_project_amounts(details: str, project_tokens: Sequence[str]) -> Op
         if not aliases:
             continue
 
-        alias_pattern = "|".join(re.escape(a) for a in sorted(aliases, key=len, reverse=True))
-        pattern = re.compile(
-            rf"(?<![A-Za-z0-9])(?:{alias_pattern})(?![A-Za-z0-9])"
-            rf"(?P<gap>[^\r\n|$]{{0,{_PROJECT_AMOUNT_LOOKAHEAD}}}?)"
-            rf"\$\s*(?P<amount>{_NUM})",
-            re.IGNORECASE,
-        )
+        pattern = _project_amount_pattern(tuple(aliases))
         for match in pattern.finditer(text):
             gap = match.group("gap") or ""
             # If another known project id appears before the amount, this match
@@ -221,7 +240,7 @@ def _contains_other_project_alias(text: str, project_tokens: Sequence[str], curr
         if j == current_index:
             continue
         for alias in _project_aliases(project):
-            if re.search(rf"(?<![A-Za-z0-9]){re.escape(alias)}(?![A-Za-z0-9])", text, re.IGNORECASE):
+            if _project_alias_boundary_pattern(alias).search(text):
                 return True
     return False
 

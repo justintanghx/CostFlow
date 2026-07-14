@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from scripts import phase9_projection_performance_collect as mod
+
+
+def _result(seconds: tuple[float, float, float]) -> mod.DatasetResult:
+    nanoseconds = tuple(round(value * 1_000_000_000) for value in seconds)
+    return mod.DatasetResult(
+        source_rows=30_141,
+        projection_rows=43_315,
+        warmup_seconds=1.0,
+        measured_seconds=seconds,
+        median_seconds=sorted(seconds)[1],
+        measured_nanoseconds=nanoseconds,
+        median_nanoseconds=sorted(nanoseconds)[1],
+        projection_sha256="a" * 64,
+        measured_projection_sha256=("a" * 64, "a" * 64, "a" * 64),
+    )
+
+
+def test_ratio_gate_uses_unrounded_medians_and_preserves_amber_band() -> None:
+    production = _result((9.9, 10.0, 10.1))
+    doubled = _result((22.9, 23.0, 23.1))
+
+    gates, failures = mod._gate_payload(production, doubled, parity=True)
+
+    assert gates["median_ratio"] == 2.3
+    assert gates["median_ratio_exact"] == "23000000000/10000000000"
+    assert gates["ratio_status"] == "amber"
+    assert gates["status"] == "amber"
+    assert gates["passed"] is True
+    assert gates["warnings"] == ["synthetic_2x/production median ratio is above 2.2 target"]
+    assert failures == []
+
+
+def test_ratio_status_stays_green_when_only_absolute_targets_are_missed() -> None:
+    gates, failures = mod._gate_payload(
+        _result((19.9, 20.0, 20.1)),
+        _result((39.9, 40.0, 40.1)),
+        parity=True,
+    )
+
+    assert gates["ratio_status"] == "green"
+    assert gates["status"] == "green"
+    assert gates["passed"] is True
+    assert gates["target_met"] is False
+    assert gates["warnings"] == [
+        "production median is above 15 second target",
+        "synthetic_2x median is above 30 second target",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("ratio", "status"),
+    [(2.2, "green"), (2.200000001, "amber"), (2.5, "amber"), (2.500000001, "red")],
+)
+def test_exact_ratio_boundaries_use_unrounded_nanoseconds(
+    ratio: float,
+    status: str,
+) -> None:
+    production = _result((1.0, 1.0, 1.0))
+    doubled = _result((ratio, ratio, ratio))
+
+    gates, _failures = mod._gate_payload(production, doubled, parity=True)
+
+    assert gates["ratio_status"] == status
+
+
+@pytest.mark.parametrize(
+    ("production_seconds", "doubled_seconds", "failure"),
+    [
+        (30.01, 40.0, "production median exceeds"),
+        (20.0, 60.01, "synthetic_2x median exceeds"),
+        (10.0, 25.01, "ratio exceeds 2.5"),
+    ],
+)
+def test_absolute_or_ratio_hard_limit_is_red(
+    production_seconds: float,
+    doubled_seconds: float,
+    failure: str,
+) -> None:
+    gates, failures = mod._gate_payload(
+        _result((production_seconds,) * 3),
+        _result((doubled_seconds,) * 3),
+        parity=True,
+    )
+
+    assert gates["status"] == "red"
+    assert gates["passed"] is False
+    assert any(failure in item for item in failures)
+
+
+def test_environment_must_prove_exact_four_cores_and_eight_gib(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cpu = tmp_path / "cpu.max"
+    memory = tmp_path / "memory.max"
+    cpuset = tmp_path / "cpuset.cpus.effective"
+    cpu.write_text("400000 100000\n", encoding="ascii")
+    memory.write_text(f"{8 * 1024**3}\n", encoding="ascii")
+    cpuset.write_text("0-3\n", encoding="ascii")
+    container_marker = tmp_path / ".dockerenv"
+    container_marker.touch()
+    monkeypatch.setattr(mod.os, "cpu_count", lambda: 4)
+
+    environment = mod._effective_environment(
+        cpu,
+        memory,
+        cpuset_path=cpuset,
+        container_marker=container_marker,
+    )
+
+    assert environment["effective_cpu_count"] == 4
+    assert environment["memory_limit_bytes"] == 8 * 1024**3
+    assert environment["cpuset_cpu_count"] == 4
+    assert mod._environment_failures(environment) == []
+
+
+def test_duplicate_projection_normalization_restores_original_identity() -> None:
+    duplicate_key = "perf2x::speed::9"
+    duplicate_id = mod.record_id_for_key(duplicate_key)
+    original_id = mod.record_id_for_key("speed::9")
+    row = {
+        "record_key": duplicate_key,
+        "record_id": duplicate_id,
+        "row_id": f"{duplicate_id}-L1",
+        "parent_row_id": "perf2x::manual-parent",
+        "source_batch_id": "batch-1::perf2x",
+    }
+
+    normalized = mod._normalize_duplicate_projection(
+        row,
+        {duplicate_id: (original_id, "speed::9")},
+    )
+
+    assert normalized == {
+        "record_key": "speed::9",
+        "record_id": original_id,
+        "row_id": f"{original_id}-L1",
+        "parent_row_id": "manual-parent",
+        "source_batch_id": "batch-1",
+    }
+
+
+def test_binding_and_disposable_database_acknowledgement_fail_closed() -> None:
+    args = argparse.Namespace(
+        commit="c" * 40,
+        tree="d" * 40,
+        source_archive_sha256="e" * 64,
+        i_understand_disposable_database=False,
+    )
+
+    with pytest.raises(ValueError, match="disposable"):
+        mod._validate_binding(args)
+
+
+def test_database_connection_evidence_hashes_but_never_emits_dsn() -> None:
+    dsn = "postgresql://measurement-user:ephemeral-value@db:5432/staging"
+
+    identity = mod._database_connection_identity("PHASE9_STAGING_DATABASE_URL", dsn)
+
+    assert identity["dsn_env"] == "PHASE9_STAGING_DATABASE_URL"
+    assert len(identity["dsn_sha256"]) == 64
+    assert dsn not in str(identity)
+    assert "ephemeral-value" not in str(identity)
+
+
+def test_planner_statistics_refresh_uses_only_fixed_projection_tables() -> None:
+    class Cursor:
+        def __init__(self) -> None:
+            self.statements: list[str] = []
+
+        async def execute(self, statement: str) -> None:
+            self.statements.append(statement)
+
+    cursor = Cursor()
+
+    refreshed = asyncio.run(mod._refresh_planner_statistics(cursor))
+
+    assert refreshed == mod._PLANNER_STATISTICS_TABLES
+    assert cursor.statements == [f"analyze {table}" for table in mod._PLANNER_STATISTICS_TABLES]
+
+
+def test_existing_split_inventory_is_reconciled_but_not_used_as_oracle() -> None:
+    existing = [
+        mod._canonical_line(
+            {"source_key": "speed_lark", "record_key": "r1", "row_id": "l1", "code": "old"}
+        )
+    ]
+    oracle = [
+        mod._canonical_line(
+            {"source_key": "speed_lark", "record_key": "r1", "row_id": "l1", "code": "new"}
+        )
+    ]
+
+    reconciliation = mod._reconcile_lines(existing, oracle)
+
+    assert reconciliation == {
+        "existing_only_rows": 0,
+        "oracle_only_rows": 0,
+        "field_mismatch_counts": {"code": 1},
+        "same_current_rule_semantics": False,
+    }
+
+
+def test_unoptimized_oracle_disables_prefilter_and_parallel_workers_temporarily(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed: dict[str, object] = {}
+
+    async def fake_run_once(*_args: object, **_kwargs: object) -> tuple[float, int, list[str]]:
+        observed["workers"] = mod.os.environ.get("COSTFLOW_PROJECTION_WORKERS")
+        observed["process"] = mod.budget_recognition._rf_process
+        observed["fuzz"] = mod.budget_recognition._rf_fuzz
+        return 1.0, 2, ["oracle"]
+
+    process = object()
+    fuzz = object()
+    monkeypatch.setenv("COSTFLOW_PROJECTION_WORKERS", "4")
+    monkeypatch.setattr(mod.budget_recognition, "_rf_process", process)
+    monkeypatch.setattr(mod.budget_recognition, "_rf_fuzz", fuzz)
+    monkeypatch.setattr(mod, "_run_once", fake_run_once)
+
+    result = asyncio.run(mod._oracle_projection(object()))
+
+    assert result == (1.0, 2, ["oracle"])
+    assert observed == {"workers": "1", "process": None, "fuzz": None}
+    assert mod.os.environ["COSTFLOW_PROJECTION_WORKERS"] == "4"
+    assert mod.budget_recognition._rf_process is process
+    assert mod.budget_recognition._rf_fuzz is fuzz

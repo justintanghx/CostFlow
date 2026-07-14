@@ -390,9 +390,11 @@ class ProjectIndex:
         self._fuzzy_choices: List[Tuple[str, Project]] = [
             (p.name.lower(), p) for p in self.all if p.is_parent
         ]
+        self._fuzzy_choice_labels = [choice for choice, _project in self._fuzzy_choices]
         self._norm_core_choices: List[Tuple[str, Project]] = [
             (core, p) for p in self.all if p.is_parent for core in expanded_address_cores(p.name)
         ]
+        self._norm_core_choice_labels = [choice for choice, _project in self._norm_core_choices]
         self._prefix_core_choices: List[Tuple[str, Project]] = [
             (address_prefix_core(core), p)
             for core, p in self._norm_core_choices
@@ -549,14 +551,21 @@ class ProjectIndex:
         threshold: float = 75.0,
         choices: Optional[Sequence[Tuple[str, Project]]] = None,
     ) -> Optional[Tuple[Project, float]]:
-        pool = list(choices or self._fuzzy_choices)
+        pool = choices or self._fuzzy_choices
         if not pool:
             return None
         query = token.lower()
         if _HAS_RAPIDFUZZ:
+            labels = (
+                self._norm_core_choice_labels
+                if pool is self._norm_core_choices
+                else self._fuzzy_choice_labels
+                if pool is self._fuzzy_choices
+                else [choice for choice, _project in pool]
+            )
             best = _rf_process.extractOne(
                 query,
-                [c[0] for c in pool],
+                labels,
                 scorer=fuzz.WRatio,
                 score_cutoff=threshold,
             )

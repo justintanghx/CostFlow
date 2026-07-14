@@ -7,7 +7,24 @@ from typing import Any
 
 import pytest
 
-from business_api.compute_projection_jobs import complete_compute_job, run_compute_projection_jobs
+import business_api.flow_leaf_projection as leaf_projection
+from business_api.compute_projection_jobs import (
+    complete_compute_job,
+    run_compute_projection_jobs,
+)
+from business_api.flow_leaf_projection import (
+    ProjectionCopyBatch,
+    _automatic_projection_rows,
+    _copy_text_value,
+    _cost_code_index_from_rows,
+    _persist_leaf_rows,
+    _project_authority_from_rows,
+    _project_automatic_chunk,
+    _project_automatic_copy_chunk,
+    _projection_worker_count,
+    _record_from_source,
+    _source_rows,
+)
 from business_api.flow_projection_jobs import (
     FlowProjectionResult,
     complete_flow_job,
@@ -70,6 +87,31 @@ class _Cursor:
         if "from split_rows" in normalized:
             return self.manual_rows
         raise AssertionError(f"unexpected fetchall query: {self.current_sql}")
+
+
+class _CopyWriter:
+    def __init__(self) -> None:
+        self.chunks: list[bytes] = []
+
+    async def __aenter__(self) -> _CopyWriter:
+        return self
+
+    async def __aexit__(self, *_args) -> None:
+        return None
+
+    async def write(self, chunk: bytes) -> None:
+        self.chunks.append(chunk)
+
+
+class _CopyCursor(_Cursor):
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.copy_sql = ""
+        self.copy_writer = _CopyWriter()
+
+    def copy(self, sql: str) -> _CopyWriter:
+        self.copy_sql = " ".join(sql.split())
+        return self.copy_writer
 
 
 class _CompletionCursor:
@@ -323,13 +365,9 @@ def test_exact_project_master_name_overrides_ambiguous_split_token() -> None:
 
     persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
     assert persisted
-    assert {row["recognized_project_id"] for row in persisted} == {
-        "golden-222-project"
-    }
+    assert {row["recognized_project_id"] for row in persisted} == {"golden-222-project"}
     assert {row["recognized_project_state"] for row in persisted} == {"confirmed"}
-    assert {row["recognized_project_name"] for row in persisted} == {
-        "Golden Cloud 2.2.2"
-    }
+    assert {row["recognized_project_name"] for row in persisted} == {"Golden Cloud 2.2.2"}
 
 
 def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
@@ -402,9 +440,70 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
     assert persisted[1]["recognized_project_id"] == "P2"
     assert persisted[1]["recognized_cost_code_state"] == "user"
     assert all(not row["row_id"].startswith(f"{record_id}-") for row in persisted)
-    manual_sql = next(sql.lower() for sql, _params in cursor.calls if "from split_rows" in sql.lower())
-    assert "coalesce(is_deleted,0)=0" in manual_sql.replace(" ", "")
-    assert "coalesce(is_user_modified,0)=1" in manual_sql.replace(" ", "")
+    manual_sql = [
+        sql.lower().replace(" ", "")
+        for sql, _params in cursor.calls
+        if "from split_rows" in sql.lower()
+    ]
+    assert any("coalesce(is_user_modified,0)=1" in sql for sql in manual_sql)
+    assert any("coalesce(selected.is_deleted,0)=0" in sql for sql in manual_sql)
+
+
+def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    manual_rows = [
+        {
+            "row_id": "retained-unmodified",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 3,
+            "sort_order": 0,
+            "project_name": "Project One",
+            "cost_code": "01-00-0010",
+            "split_amount": 60,
+            "is_user_modified": 0,
+        },
+        {
+            "row_id": "edited-leaf",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 3,
+            "sort_order": 1,
+            "project_name": "Project Two",
+            "cost_code": "01-00-0020",
+            "split_amount": 40,
+            "is_user_modified": 1,
+        },
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        manual_rows=manual_rows,
+    )
+
+    result = asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-partial-manual-tree",
+                "job_type": "rebuild_split_rows",
+                "source_key": "speed_lark",
+                "source_batch_id": "batch-7",
+            },
+        )
+    )
+
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert result.leaf_rows == 2
+    assert [row["row_id"] for row in persisted] == [
+        "retained-unmodified",
+        "edited-leaf",
+    ]
+    assert [row["is_user_modified"] for row in persisted] == [False, True]
 
 
 def test_flow_projection_bounds_leaf_insert_batches() -> None:
@@ -446,6 +545,170 @@ def test_flow_projection_bounds_leaf_insert_batches() -> None:
 
     assert result.leaf_rows == 1_001
     assert cursor.executemany_batch_sizes == [1_000, 1]
+
+
+def test_real_cursor_uses_one_copy_for_the_complete_deterministic_leaf_set() -> None:
+    source = _source_row()
+    cursor = _CopyCursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+    )
+    project_index, _exact = _project_authority_from_rows(_project_rows())
+    engine = SplitEngine(project_index, _cost_code_index_from_rows(_cost_code_rows()))
+    rows = _automatic_projection_rows(
+        source,
+        engine.auto_split(_record_from_source(source)),
+        output_revision=7,
+        mapping=None,
+    )
+
+    persisted = asyncio.run(_persist_leaf_rows(cursor, rows))
+
+    assert persisted == len(rows)
+    assert cursor.executemany_calls == 0
+    copied = b"".join(cursor.copy_writer.chunks).decode("utf-8").splitlines()
+    assert len(copied) == len(rows)
+    assert "copy business_flow_projection_leaf_rows" in cursor.copy_sql.lower()
+    assert [line.split("\t")[4] for line in copied] == [row.row_id for row in rows]
+
+
+def test_worker_source_payload_excludes_unused_authority_metadata() -> None:
+    cursor = _Cursor(
+        sources=[_source_row()],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+    )
+
+    rows = asyncio.run(_source_rows(cursor, source_key=""))
+
+    assert rows == [_source_row()]
+    sql = cursor.calls[-1][0].lower()
+    assert "select *" not in sql
+    for field in (
+        "record_key",
+        "desc_project",
+        "sw_project_addr",
+        "desc_details",
+        "desc_reason",
+        "sw_cost_code",
+        "amount",
+        "flow_split_amount",
+    ):
+        assert field in sql
+    assert "source_project_token" in sql
+    assert "source_project_text" in sql
+    assert "source_artifact_path" not in sql
+    assert "imported_at" not in sql
+
+
+def test_copy_text_encoding_preserves_null_boolean_and_control_characters() -> None:
+    assert _copy_text_value(None) == r"\N"
+    assert _copy_text_value(True) == "t"
+    assert _copy_text_value(False) == "f"
+    assert _copy_text_value("a\tb\nc\rd\\e") == r"a\tb\nc\rd\\e"
+
+
+def test_parallel_worker_returns_compact_copy_bytes_without_row_object_ipc() -> None:
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in (2, 3, 4)]
+
+    batch = _project_automatic_copy_chunk(
+        (
+            sources,
+            _project_rows(),
+            _cost_code_rows(),
+            {},
+            {},
+            9,
+            None,
+        )
+    )
+
+    assert isinstance(batch, ProjectionCopyBatch)
+    copied = b"".join(batch.chunks).decode("utf-8").splitlines()
+    assert batch.row_count == len(copied)
+    assert batch.row_count > 0
+    assert {line.split("\t")[-1] for line in copied} == {"9"}
+
+
+def test_preformatted_worker_batches_share_the_one_transactional_copy() -> None:
+    cursor = _CopyCursor(
+        sources=[_source_row()],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+    )
+    batch = ProjectionCopyBatch(row_count=1, chunks=(b"worker-row\n",))
+
+    persisted = asyncio.run(_persist_leaf_rows(cursor, [], copy_batches=(batch,)))
+
+    assert persisted == 1
+    assert cursor.copy_writer.chunks == [b"worker-row\n"]
+    assert cursor.executemany_calls == 0
+
+
+def test_parallel_chunk_rebuild_preserves_source_and_leaf_order() -> None:
+    sources = [(index, {**_source_row(), "record_key": f"speed::{index}"}) for index in (2, 3, 4)]
+
+    projected = _project_automatic_chunk(
+        (
+            sources,
+            _project_rows(),
+            _cost_code_rows(),
+            {},
+            {},
+            9,
+            None,
+        )
+    )
+
+    assert [index for index, _rows in projected] == [2, 3, 4]
+    assert all(rows for _index, rows in projected)
+    assert all({row.output_revision for row in rows} == {9} for _index, rows in projected)
+
+
+def test_projection_workers_are_bounded_and_small_scopes_stay_inline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COSTFLOW_PROJECTION_WORKERS", "99")
+    monkeypatch.setattr("business_api.flow_leaf_projection._effective_cpu_count", lambda: 12)
+
+    assert _projection_worker_count(1) == 1
+    assert _projection_worker_count(2_000) == 4
+
+
+def test_projection_pool_is_reused_but_replaced_when_worker_limit_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[Any] = []
+
+    class FakePool:
+        def __init__(self, *, max_workers: int, mp_context: Any) -> None:
+            self.max_workers = max_workers
+            self.mp_context = mp_context
+            self.shutdown_calls: list[tuple[bool, bool]] = []
+            created.append(self)
+
+        def shutdown(self, *, wait: bool, cancel_futures: bool) -> None:
+            self.shutdown_calls.append((wait, cancel_futures))
+
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL", None)
+    monkeypatch.setattr(leaf_projection, "_PROJECTION_POOL_WORKERS", 0)
+    monkeypatch.setattr(leaf_projection, "ProcessPoolExecutor", FakePool)
+    monkeypatch.setattr(
+        leaf_projection.multiprocessing,
+        "get_context",
+        lambda method: f"context:{method}",
+    )
+
+    first = leaf_projection._get_projection_pool(4)
+    assert leaf_projection._get_projection_pool(4) is first
+    second = leaf_projection._get_projection_pool(2)
+
+    assert second is not first
+    assert len(created) == 2
+    assert first.shutdown_calls == [(False, True)]
+    leaf_projection._discard_projection_pool(second)
+    assert second.shutdown_calls == [(False, True)]
 
 
 def test_flow_completion_rejects_a_half_output_leaf_manifest() -> None:
@@ -517,9 +780,11 @@ def test_half_leaf_output_rolls_back_and_enters_durable_retry() -> None:
 
 
 def test_migration_027_is_narrow_leaf_output_and_manifest_count() -> None:
-    sql = Path("business_api/sql/027_flow_projection_leaf_rows.sql").read_text(
-        encoding="utf-8"
-    ).lower()
+    sql = (
+        Path("business_api/sql/027_flow_projection_leaf_rows.sql")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
 
     assert "business_flow_projection_leaf_rows" in sql
     for column in (
@@ -540,6 +805,21 @@ def test_migration_027_is_narrow_leaf_output_and_manifest_count() -> None:
     assert "vendor" not in sql
     assert "contract" not in sql
     assert "payment" not in sql
+
+
+def test_business_api_image_pins_the_projection_accelerator() -> None:
+    requirements = Path("business_api/requirements.txt").read_text(encoding="utf-8")
+
+    assert "rapidfuzz==3.14.5" in requirements.splitlines()
+
+
+def test_business_api_image_contains_the_exact_projection_collector() -> None:
+    dockerfile = Path("business_api/Dockerfile").read_text(encoding="utf-8")
+
+    assert (
+        "COPY scripts/phase9_projection_performance_collect.py "
+        "/app/scripts/phase9_projection_performance_collect.py"
+    ) in dockerfile
 
 
 def test_leaf_projection_rerun_is_deterministic_and_replaces_scope_first() -> None:

@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import atexit
 import json
+import multiprocessing
+import os
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from costflow.cost_code import CostCodeEntry, CostCodeIndex, classify_level
@@ -15,6 +21,11 @@ from .job_control import checkpoint_job
 
 ORG_ID = "local"
 LEAF_INSERT_BATCH_SIZE = 1_000
+COPY_BUFFER_BYTES = 1024 * 1024
+PROJECTION_PARALLEL_THRESHOLD = 2_000
+PROJECTION_WORKER_LIMIT = 4
+_PROJECTION_POOL: ProcessPoolExecutor | None = None
+_PROJECTION_POOL_WORKERS = 0
 
 
 @dataclass(frozen=True)
@@ -42,6 +53,14 @@ class FlowLeafProjectionRow:
     output_revision: int
 
 
+@dataclass(frozen=True)
+class ProjectionCopyBatch:
+    """Compact worker result ready for one transactional PostgreSQL COPY."""
+
+    row_count: int
+    chunks: tuple[bytes, ...]
+
+
 async def rebuild_flow_leaf_projection(
     cur: Any,
     *,
@@ -60,11 +79,6 @@ async def rebuild_flow_leaf_projection(
         return 0
     manual_by_key, manual_by_record_id = await _manual_rows(cur, sources=sources)
     mappings = await _project_mappings(cur)
-    project_index, exact_projects = await _project_authority(cur)
-    cost_code_index = await _cost_code_index(cur)
-    engine = SplitEngine(project_index, cost_code_index)
-    persisted = 0
-    pending_rows: list[FlowLeafProjectionRow] = []
     runtime_job = job or {}
     total_sources = max(1, len(sources))
     await checkpoint_job(
@@ -73,48 +87,329 @@ async def rebuild_flow_leaf_projection(
         current=0,
         total=total_sources,
     )
-    for index, source in enumerate(sources, start=1):
+    project_rows = await _project_authority_rows(cur)
+    project_index, exact_projects = _project_authority_from_rows(project_rows)
+    cost_code_rows = await _cost_code_rows(cur)
+    cost_code_index = _cost_code_index_from_rows(cost_code_rows)
+    manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
+    automatic_sources: list[tuple[int, dict[str, Any]]] = []
+    for index, source in enumerate(sources):
         record = _record_from_source(source)
         manual = manual_by_key.get(record.record_key) or manual_by_record_id.get(record.record_id)
         if manual:
-            projection_rows = _manual_projection_rows(
+            manual_projection_by_index[index] = _manual_projection_rows(
                 source,
                 record_id=record.record_id,
                 manual_rows=manual,
                 output_revision=output_revision,
             )
         else:
-            projection_rows = _automatic_projection_rows(
-                source,
-                engine.auto_split(record),
-                output_revision=output_revision,
-                mapping=(
-                    _matching_mapping(source, mappings)
-                    or _matching_exact_project(source, exact_projects)
+            automatic_sources.append((index, source))
+
+    automatic_projection_by_index, automatic_copy_batches = await _automatic_projection_batches(
+        automatic_sources,
+        project_rows=project_rows,
+        cost_code_rows=cost_code_rows,
+        mappings=mappings,
+        exact_projects=exact_projects,
+        output_revision=output_revision,
+        sequential_engine=SplitEngine(project_index, cost_code_index),
+    )
+    projection_rows_by_index = {
+        **automatic_projection_by_index,
+        **manual_projection_by_index,
+    }
+    pending_rows = [
+        row for index in range(len(sources)) for row in projection_rows_by_index.get(index, ())
+    ]
+    persisted = await _persist_leaf_rows(
+        cur,
+        pending_rows,
+        copy_batches=automatic_copy_batches,
+    )
+    await checkpoint_job(
+        runtime_job,
+        stage="flow_leaf_projection",
+        current=total_sources,
+        total=total_sources,
+    )
+    return persisted
+
+
+async def _automatic_projection_batches(
+    sources: list[tuple[int, dict[str, Any]]],
+    *,
+    project_rows: list[dict[str, Any]],
+    cost_code_rows: list[dict[str, Any]],
+    mappings: dict[str, dict[str, Any]],
+    exact_projects: dict[str, dict[str, Any]],
+    output_revision: int,
+    sequential_engine: SplitEngine,
+) -> tuple[dict[int, list[FlowLeafProjectionRow]], tuple[ProjectionCopyBatch, ...]]:
+    worker_count = _projection_worker_count(len(sources))
+    if worker_count == 1:
+        return (
+            dict(
+                _project_automatic_chunk(
+                    (
+                        sources,
+                        project_rows,
+                        cost_code_rows,
+                        mappings,
+                        exact_projects,
+                        output_revision,
+                        sequential_engine,
+                    )
+                )
+            ),
+            (),
+        )
+    chunks = _balanced_chunks(sources, worker_count)
+    loop = asyncio.get_running_loop()
+    pool = _get_projection_pool(worker_count)
+    futures: list[asyncio.Future[Any]] = []
+    try:
+        futures = [
+            loop.run_in_executor(
+                pool,
+                _project_automatic_copy_chunk,
+                (
+                    chunk,
+                    project_rows,
+                    cost_code_rows,
+                    mappings,
+                    exact_projects,
+                    output_revision,
+                    None,
                 ),
             )
-        pending_rows.extend(projection_rows)
-        while len(pending_rows) >= LEAF_INSERT_BATCH_SIZE:
-            batch = pending_rows[:LEAF_INSERT_BATCH_SIZE]
-            del pending_rows[:LEAF_INSERT_BATCH_SIZE]
-            await _insert_leaf_rows(cur, batch)
-            persisted += len(batch)
-        if index % 100 == 0 or index == len(sources):
-            await checkpoint_job(
-                runtime_job,
-                stage="flow_leaf_projection",
-                current=index,
-                total=total_sources,
+            for chunk in chunks
+        ]
+        batches = await asyncio.gather(*futures)
+    except BaseException:
+        for future in futures:
+            future.cancel()
+        _discard_projection_pool(pool)
+        raise
+    return {}, tuple(batches)
+
+
+def _get_projection_pool(worker_count: int) -> ProcessPoolExecutor:
+    global _PROJECTION_POOL, _PROJECTION_POOL_WORKERS
+    if _PROJECTION_POOL is not None and _PROJECTION_POOL_WORKERS == worker_count:
+        return _PROJECTION_POOL
+    if _PROJECTION_POOL is not None:
+        _PROJECTION_POOL.shutdown(wait=False, cancel_futures=True)
+    context = multiprocessing.get_context("spawn")
+    _PROJECTION_POOL = ProcessPoolExecutor(
+        max_workers=worker_count,
+        mp_context=context,
+    )
+    _PROJECTION_POOL_WORKERS = worker_count
+    return _PROJECTION_POOL
+
+
+def _discard_projection_pool(pool: ProcessPoolExecutor | None = None) -> None:
+    global _PROJECTION_POOL, _PROJECTION_POOL_WORKERS
+    target = pool or _PROJECTION_POOL
+    if target is None:
+        return
+    terminate = getattr(target, "terminate_workers", None)
+    if callable(terminate):
+        terminate()
+    else:
+        target.shutdown(wait=False, cancel_futures=True)
+    if target is _PROJECTION_POOL:
+        _PROJECTION_POOL = None
+        _PROJECTION_POOL_WORKERS = 0
+
+
+atexit.register(_discard_projection_pool)
+
+
+def _project_automatic_chunk(
+    payload: tuple[
+        list[tuple[int, dict[str, Any]]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        dict[str, dict[str, Any]],
+        dict[str, dict[str, Any]],
+        int,
+        SplitEngine | None,
+    ],
+) -> list[tuple[int, list[FlowLeafProjectionRow]]]:
+    (
+        sources,
+        project_rows,
+        cost_code_rows,
+        mappings,
+        exact_projects,
+        output_revision,
+        engine,
+    ) = payload
+    if engine is None:
+        project_index, _worker_exact_projects = _project_authority_from_rows(project_rows)
+        engine = SplitEngine(project_index, _cost_code_index_from_rows(cost_code_rows))
+    projected: list[tuple[int, list[FlowLeafProjectionRow]]] = []
+    for source_index, source in sources:
+        record = _record_from_source(source)
+        projected.append(
+            (
+                source_index,
+                _automatic_projection_rows(
+                    source,
+                    engine.auto_split(record),
+                    output_revision=output_revision,
+                    mapping=(
+                        _matching_mapping(source, mappings)
+                        or _matching_exact_project(source, exact_projects)
+                    ),
+                ),
             )
-    if pending_rows:
-        await _insert_leaf_rows(cur, pending_rows)
-        persisted += len(pending_rows)
+        )
+    return projected
+
+
+def _project_automatic_copy_chunk(
+    payload: tuple[
+        list[tuple[int, dict[str, Any]]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        dict[str, dict[str, Any]],
+        dict[str, dict[str, Any]],
+        int,
+        SplitEngine | None,
+    ],
+) -> ProjectionCopyBatch:
+    """Compute one shard and return compact COPY bytes instead of row objects.
+
+    Returning tens of thousands of dataclasses through multiprocessing pipes
+    dominated the real 4-core rebuild.  Each worker now serializes its own
+    completed shard to PostgreSQL text-COPY bytes.  The parent waits for every
+    shard before opening COPY, so a failed/cancelled shard still publishes
+    nothing and the caller transaction remains the authority boundary.
+    """
+    (
+        sources,
+        project_rows,
+        cost_code_rows,
+        mappings,
+        exact_projects,
+        output_revision,
+        engine,
+    ) = payload
+    if engine is None:
+        project_index, _worker_exact_projects = _project_authority_from_rows(project_rows)
+        engine = SplitEngine(project_index, _cost_code_index_from_rows(cost_code_rows))
+    row_count = 0
+    chunks: list[bytes] = []
+    buffer = bytearray()
+    for _source_index, source in sources:
+        record = _record_from_source(source)
+        rows = _automatic_projection_rows(
+            source,
+            engine.auto_split(record),
+            output_revision=output_revision,
+            mapping=(
+                _matching_mapping(source, mappings)
+                or _matching_exact_project(source, exact_projects)
+            ),
+        )
+        for row in rows:
+            encoded = _copy_line(row)
+            if buffer and len(buffer) + len(encoded) > COPY_BUFFER_BYTES:
+                chunks.append(bytes(buffer))
+                buffer.clear()
+            buffer.extend(encoded)
+            row_count += 1
+    if buffer:
+        chunks.append(bytes(buffer))
+    return ProjectionCopyBatch(row_count=row_count, chunks=tuple(chunks))
+
+
+def _projection_worker_count(source_count: int) -> int:
+    if source_count < PROJECTION_PARALLEL_THRESHOLD:
+        return 1
+    if multiprocessing.current_process().daemon:
+        return 1
+    configured = _int(
+        os.environ.get("COSTFLOW_PROJECTION_WORKERS"),
+        default=PROJECTION_WORKER_LIMIT,
+    )
+    return max(1, min(configured, PROJECTION_WORKER_LIMIT, _effective_cpu_count()))
+
+
+def _effective_cpu_count() -> int:
+    limits = [max(1, int(os.cpu_count() or 1))]
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="ascii").split()[:2]
+        if quota != "max":
+            limits.append(max(1, int(quota) // max(1, int(period))))
+    except (OSError, ValueError):
+        pass
+    try:
+        limits.append(
+            _cpuset_count(Path("/sys/fs/cgroup/cpuset.cpus.effective").read_text(encoding="ascii"))
+        )
+    except OSError:
+        pass
+    return max(1, min(limits))
+
+
+def _cpuset_count(value: str) -> int:
+    total = 0
+    for part in value.strip().split(","):
+        if not part:
+            continue
+        if "-" in part:
+            start, end = part.split("-", 1)
+            total += int(end) - int(start) + 1
+        else:
+            total += 1
+    return max(1, total)
+
+
+def _balanced_chunks(
+    rows: list[tuple[int, dict[str, Any]]],
+    count: int,
+) -> list[list[tuple[int, dict[str, Any]]]]:
+    return [rows[offset::count] for offset in range(count) if rows[offset::count]]
+
+
+async def _persist_leaf_rows(
+    cur: Any,
+    rows: list[FlowLeafProjectionRow],
+    *,
+    copy_batches: tuple[ProjectionCopyBatch, ...] = (),
+) -> int:
+    copy_row_count = sum(batch.row_count for batch in copy_batches)
+    if not rows and not copy_row_count:
+        return 0
+    if callable(getattr(cur, "copy", None)):
+        await _copy_leaf_rows(cur, rows, copy_batches=copy_batches)
+        return len(rows) + copy_row_count
+    if copy_batches:
+        raise RuntimeError("preformatted projection shards require PostgreSQL COPY")
+    persisted = 0
+    pending_rows = list(rows)
+    while pending_rows:
+        batch = pending_rows[:LEAF_INSERT_BATCH_SIZE]
+        del pending_rows[:LEAF_INSERT_BATCH_SIZE]
+        await _insert_leaf_rows(cur, batch)
+        persisted += len(batch)
     return persisted
 
 
 async def _source_rows(cur: Any, *, source_key: str) -> list[dict[str, Any]]:
     await cur.execute(
-        """select * from source_transactions
+        """select source_key,record_key,source_batch_id,source_row,
+          desc_project,desc_project_addr,sw_project_addr,desc_details,desc_reason,
+          desc_cost_code,sw_cost_code,payee,amount,flow_split_amount,sw_split_amount,
+          jsonb_strip_nulls(jsonb_build_object(
+            'source_project_token',raw_json->'source_project_token',
+            'source_project_text',raw_json->'source_project_text'
+          )) as raw_json
+        from source_transactions
         where coalesce(is_deleted,0)=0 and (%s='' or source_key=%s)
         order by source_key,record_key""",
         (source_key, source_key),
@@ -130,15 +425,33 @@ async def _manual_rows(
     record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
     record_ids = [record_id_for_key(key) for key in record_keys]
     await cur.execute(
+        """select distinct record_key,record_id
+        from split_rows
+        where org_id=%s and coalesce(is_deleted,0)=0
+          and coalesce(is_user_modified,0)=1
+          and (record_key=any(%s) or record_id=any(%s))""",
+        (ORG_ID, record_keys, record_ids),
+    )
+    changed_rows = [dict(row) for row in await cur.fetchall()]
+    manual_record_keys = [
+        _text(row.get("record_key")) for row in changed_rows if _text(row.get("record_key"))
+    ]
+    manual_record_ids = [
+        _int(row.get("record_id")) for row in changed_rows if not _text(row.get("record_key"))
+    ]
+    if not manual_record_keys and not manual_record_ids:
+        return {}, {}
+    await cur.execute(
         """select row_id,record_id,record_key,parent_row_id,level,sort_order,
           project_name,cost_code,split_amount,recognized_project_id,
           recognized_project_state,recognized_project_name,recognized_cost_code,
           recognized_cost_code_state,recognized_cost_code_desc,is_user_modified
-        from split_rows
-        where org_id=%s and coalesce(is_deleted,0)=0 and coalesce(is_user_modified,0)=1
-          and (record_key=any(%s) or record_id=any(%s))
+        from split_rows selected
+        where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
+          and (record_key=any(%s)
+            or (coalesce(record_key,'')='' and record_id=any(%s)))
         order by record_id,sort_order,row_id""",
-        (ORG_ID, record_keys, record_ids),
+        (ORG_ID, manual_record_keys, manual_record_ids),
     )
     by_key: dict[str, list[dict[str, Any]]] = {}
     by_record_id: dict[int, list[dict[str, Any]]] = {}
@@ -155,6 +468,10 @@ async def _manual_rows(
 async def _project_authority(
     cur: Any,
 ) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
+    return _project_authority_from_rows(await _project_authority_rows(cur))
+
+
+async def _project_authority_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
         """select project_id,project_number,project_name,raw_json
         from cloud_project_master
@@ -162,7 +479,12 @@ async def _project_authority(
         order by coalesce(nullif(project_number,''),project_id),project_name""",
         (ORG_ID,),
     )
-    rows = [dict(row) for row in await cur.fetchall()]
+    return [dict(row) for row in await cur.fetchall()]
+
+
+def _project_authority_from_rows(
+    rows: list[dict[str, Any]],
+) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
     projects = [_project_from_row(row) for row in rows]
     exact_projects: dict[str, dict[str, Any]] = {}
     for row in sorted(rows, key=lambda item: _text(item.get("project_id"))):
@@ -203,6 +525,10 @@ async def _project_mappings(cur: Any) -> dict[str, dict[str, Any]]:
 
 
 async def _cost_code_index(cur: Any) -> CostCodeIndex:
+    return _cost_code_index_from_rows(await _cost_code_rows(cur))
+
+
+async def _cost_code_rows(cur: Any) -> list[dict[str, Any]]:
     await cur.execute(
         """select code,description,desc_zh,scope_en,scope_zh,level,sort_index
         from cloud_cost_code_dict
@@ -210,9 +536,12 @@ async def _cost_code_index(cur: Any) -> CostCodeIndex:
         order by sort_index,code""",
         (ORG_ID,),
     )
+    return [dict(row) for row in await cur.fetchall()]
+
+
+def _cost_code_index_from_rows(rows: list[dict[str, Any]]) -> CostCodeIndex:
     entries = []
-    for raw in await cur.fetchall():
-        row = dict(raw)
+    for row in rows:
         code = _text(row.get("code"))
         entries.append(
             CostCodeEntry(
@@ -288,9 +617,15 @@ def _automatic_projection_rows(
             is_leaf=row.row_id not in parent_ids,
             project_name=row.project_name,
             cost_code=row.cost_code,
-            recognized_project_id=_text(mapping.get("project_id")) if mapping else row.recognized_project_id,
-            recognized_project_state=_text(mapping.get("mapping_state")) if mapping else row.recognized_project_state,
-            recognized_project_name=_text(mapping.get("project_name")) if mapping else row.recognized_project_name,
+            recognized_project_id=_text(mapping.get("project_id"))
+            if mapping
+            else row.recognized_project_id,
+            recognized_project_state=_text(mapping.get("mapping_state"))
+            if mapping
+            else row.recognized_project_state,
+            recognized_project_name=_text(mapping.get("project_name"))
+            if mapping
+            else row.recognized_project_name,
             recognized_cost_code=row.recognized_cost_code,
             recognized_cost_code_state=row.recognized_cost_code_state,
             recognized_cost_code_desc=row.recognized_cost_code_desc,
@@ -352,9 +687,7 @@ def _manual_projection_rows(
     output_revision: int,
 ) -> list[FlowLeafProjectionRow]:
     parent_ids = {
-        _text(row.get("parent_row_id"))
-        for row in manual_rows
-        if _text(row.get("parent_row_id"))
+        _text(row.get("parent_row_id")) for row in manual_rows if _text(row.get("parent_row_id"))
     }
     return [
         FlowLeafProjectionRow(
@@ -376,7 +709,7 @@ def _manual_projection_rows(
             recognized_cost_code_state=_text(row.get("recognized_cost_code_state")),
             recognized_cost_code_desc=_text(row.get("recognized_cost_code_desc")),
             split_amount=_float(row.get("split_amount")),
-            is_user_modified=True,
+            is_user_modified=bool(_int(row.get("is_user_modified"))),
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
         )
@@ -396,32 +729,85 @@ async def _insert_leaf_rows(cur: Any, rows: list[FlowLeafProjectionRow]) -> None
           recognized_cost_code_desc,split_amount,is_user_modified,source_batch_id,
           output_revision
         ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        [
-            (
-                row.org_id,
-                row.source_key,
-                row.record_key,
-                row.record_id,
-                row.row_id,
-                row.parent_row_id,
-                row.level,
-                row.sort_order,
-                row.is_leaf,
-                row.project_name,
-                row.cost_code,
-                row.recognized_project_id,
-                row.recognized_project_state,
-                row.recognized_project_name,
-                row.recognized_cost_code,
-                row.recognized_cost_code_state,
-                row.recognized_cost_code_desc,
-                row.split_amount,
-                row.is_user_modified,
-                row.source_batch_id,
-                row.output_revision,
-            )
-            for row in rows
-        ],
+        [_leaf_values(row) for row in rows],
+    )
+
+
+async def _copy_leaf_rows(
+    cur: Any,
+    rows: list[FlowLeafProjectionRow],
+    *,
+    copy_batches: tuple[ProjectionCopyBatch, ...] = (),
+) -> None:
+    async with cur.copy(
+        """copy business_flow_projection_leaf_rows(
+          org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
+          project_name,cost_code,recognized_project_id,recognized_project_state,
+          recognized_project_name,recognized_cost_code,recognized_cost_code_state,
+          recognized_cost_code_desc,split_amount,is_user_modified,source_batch_id,
+          output_revision
+        ) from stdin"""
+    ) as copy:
+        for batch in copy_batches:
+            for chunk in batch.chunks:
+                await copy.write(chunk)
+        chunks: list[str] = []
+        buffered_bytes = 0
+        for row in rows:
+            line = _copy_line(row).decode("utf-8")
+            chunks.append(line)
+            buffered_bytes += len(line.encode("utf-8"))
+            if buffered_bytes >= COPY_BUFFER_BYTES:
+                await copy.write("".join(chunks).encode("utf-8"))
+                chunks.clear()
+                buffered_bytes = 0
+        if chunks:
+            await copy.write("".join(chunks).encode("utf-8"))
+
+
+def _copy_line(row: FlowLeafProjectionRow) -> bytes:
+    return ("\t".join(_copy_text_value(value) for value in _leaf_values(row)) + "\n").encode(
+        "utf-8"
+    )
+
+
+def _copy_text_value(value: Any) -> str:
+    if value is None:
+        return r"\N"
+    if isinstance(value, bool):
+        return "t" if value else "f"
+    return (
+        str(value)
+        .replace("\\", r"\\")
+        .replace("\t", r"\t")
+        .replace("\n", r"\n")
+        .replace("\r", r"\r")
+    )
+
+
+def _leaf_values(row: FlowLeafProjectionRow) -> tuple[Any, ...]:
+    return (
+        row.org_id,
+        row.source_key,
+        row.record_key,
+        row.record_id,
+        row.row_id,
+        row.parent_row_id,
+        row.level,
+        row.sort_order,
+        row.is_leaf,
+        row.project_name,
+        row.cost_code,
+        row.recognized_project_id,
+        row.recognized_project_state,
+        row.recognized_project_name,
+        row.recognized_cost_code,
+        row.recognized_cost_code_state,
+        row.recognized_cost_code_desc,
+        row.split_amount,
+        row.is_user_modified,
+        row.source_batch_id,
+        row.output_revision,
     )
 
 

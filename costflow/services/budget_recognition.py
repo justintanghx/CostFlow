@@ -17,8 +17,17 @@ from __future__ import annotations
 
 import math
 import re
+from collections import deque
 from difflib import SequenceMatcher
+from functools import lru_cache
 from typing import List, Tuple
+
+try:
+    from rapidfuzz import fuzz as _rf_fuzz
+    from rapidfuzz import process as _rf_process
+except ImportError:  # pragma: no cover - runtime dependency, conservative fallback
+    _rf_fuzz = None
+    _rf_process = None
 
 from ..cost_code import CostCodeIndex
 from .cost_code_utils import looks_like_cost_code, normalise_cost_code
@@ -212,6 +221,151 @@ def _fuzzy_candidates(index: CostCodeIndex):
     return cache
 
 
+def _indel_superset_candidate(
+    text: str,
+    candidate: str,
+    *,
+    substring: bool | None = None,
+) -> bool:
+    """Reject only candidates that cannot reach the exact difflib threshold.
+
+    RapidFuzz ``ratio`` is normalized Indel similarity: twice the longest
+    common-subsequence length divided by the combined input length.  The sum of
+    ``SequenceMatcher`` matching blocks is itself a common subsequence, so this
+    is an upper bound on the established recognition score.  Literal
+    substrings always remain eligible because the rule promotes them to 0.9.
+
+    If RapidFuzz is unavailable, the conservative ``True`` fallback retains the
+    original full scan instead of changing recognition.
+    """
+    is_substring = candidate in text or text in candidate if substring is None else bool(substring)
+    if is_substring or _rf_fuzz is None:
+        return True
+    return bool(
+        _rf_fuzz.ratio(
+            text,
+            candidate,
+            score_cutoff=FUZZY_THRESHOLD * 100.0,
+        )
+    )
+
+
+def _fuzzy_candidate_metadata(
+    index: CostCodeIndex,
+    candidates: list[tuple],
+) -> tuple[tuple[str, ...], dict[int, tuple[int, ...]]]:
+    texts = getattr(index, "_fuzzy_candidate_texts", None)
+    by_length = getattr(index, "_fuzzy_candidate_indices_by_length", None)
+    if texts is None or by_length is None:
+        texts = tuple(item[1] for item in candidates)
+        mutable: dict[int, list[int]] = {}
+        for candidate_index, candidate in enumerate(texts):
+            mutable.setdefault(len(candidate), []).append(candidate_index)
+        by_length = {length: tuple(indices) for length, indices in mutable.items()}
+        try:
+            index._fuzzy_candidate_texts = texts  # type: ignore[attr-defined]
+            index._fuzzy_candidate_indices_by_length = by_length  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    return texts, by_length
+
+
+def _indel_superset_indices(
+    text: str,
+    candidates: tuple[str, ...] | list[str],
+    *,
+    indices_by_length: dict[int, tuple[int, ...]] | None = None,
+) -> set[int] | None:
+    """Return the safe candidate superset in one C-level RapidFuzz batch.
+
+    ``None`` requests the original full scan when RapidFuzz is unavailable.
+    Literal substring indices are added because their established score floor
+    (0.9) intentionally overrides the ordinary fuzzy threshold.
+    """
+    if _rf_process is None or _rf_fuzz is None:
+        return None
+    text_length = len(text)
+    if indices_by_length is None:
+        length_eligible = [
+            index
+            for index, candidate in enumerate(candidates)
+            if 2.0 * min(text_length, len(candidate)) / (text_length + len(candidate))
+            >= FUZZY_THRESHOLD
+        ]
+    else:
+        minimum_length = (31 * text_length + 68) // 69
+        maximum_length = (69 * text_length) // 31
+        length_eligible = [
+            candidate_index
+            for candidate_length in range(minimum_length, maximum_length + 1)
+            for candidate_index in indices_by_length.get(candidate_length, ())
+        ]
+    narrowed = [candidates[index] for index in length_eligible]
+    eligible = {
+        length_eligible[int(index)]
+        for _choice, _score, index in _rf_process.extract(
+            text,
+            narrowed,
+            scorer=_rf_fuzz.ratio,
+            score_cutoff=FUZZY_THRESHOLD * 100.0,
+            limit=None,
+        )
+    }
+    eligible.update(_contained_candidate_indices(text, tuple(candidates)))
+    if len(text) <= max(map(len, candidates), default=0):
+        eligible.update(
+            index
+            for index, candidate in enumerate(candidates)
+            if len(text) <= len(candidate) and text in candidate
+        )
+    return eligible
+
+
+@lru_cache(maxsize=16)
+def _substring_automaton(
+    candidates: tuple[str, ...],
+) -> tuple[list[dict[str, int]], list[int], list[list[int]]]:
+    transitions: list[dict[str, int]] = [{}]
+    failure = [0]
+    outputs: list[list[int]] = [[]]
+    for candidate_index, candidate in enumerate(candidates):
+        state = 0
+        for character in candidate:
+            next_state = transitions[state].get(character)
+            if next_state is None:
+                next_state = len(transitions)
+                transitions[state][character] = next_state
+                transitions.append({})
+                failure.append(0)
+                outputs.append([])
+            state = next_state
+        outputs[state].append(candidate_index)
+
+    queue = deque(transitions[0].values())
+    while queue:
+        state = queue.popleft()
+        for character, next_state in transitions[state].items():
+            queue.append(next_state)
+            fallback = failure[state]
+            while fallback and character not in transitions[fallback]:
+                fallback = failure[fallback]
+            failure[next_state] = transitions[fallback].get(character, 0)
+            outputs[next_state].extend(outputs[failure[next_state]])
+    return transitions, failure, outputs
+
+
+def _contained_candidate_indices(text: str, candidates: tuple[str, ...]) -> set[int]:
+    transitions, failure, outputs = _substring_automaton(candidates)
+    state = 0
+    matches: set[int] = set()
+    for character in text:
+        while state and character not in transitions[state]:
+            state = failure[state]
+        state = transitions[state].get(character, 0)
+        matches.update(outputs[state])
+    return matches
+
+
 def recognize_split_cost_code(
     cost_code_cell, detail_text, index: CostCodeIndex
 ) -> tuple[str, str, str]:
@@ -272,8 +426,17 @@ def _recognize_split_impl(
         # 接受阈值(0.62)的候选直接跳过昂贵的 ratio()(O(n²) find_longest_match)。**结果零变化**:
         # 被跳过的候选其 ratio ≤ quick_ratio < 0.62, 本就不可能被接受/成为最优。子串命中(score 取
         # max(ratio,0.9))仍照算 ratio 以保持原排序。候选/SM 由 _fuzzy_candidates 预计算复用。
-        for entry, cand, sm in _fuzzy_candidates(index):
+        candidates = _fuzzy_candidates(index)
+        candidate_texts, indices_by_length = _fuzzy_candidate_metadata(index, candidates)
+        eligible = _indel_superset_indices(
+            text,
+            candidate_texts,
+            indices_by_length=indices_by_length,
+        )
+        for candidate_index, (entry, cand, sm) in enumerate(candidates):
             is_sub = cand in text or text in cand
+            if eligible is not None and candidate_index not in eligible:
+                continue
             try:
                 sm.set_seq1(text)
                 if not is_sub and (

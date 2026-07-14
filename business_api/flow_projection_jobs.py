@@ -84,6 +84,20 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
     )
     await cur.execute(
         """
+        with project_tokens as not materialized (
+            select token, min(project_id) as project_id
+            from (
+                select lower(trim(project_name)) as token, project_id
+                from cloud_project_master
+                where org_id='local' and coalesce(is_deleted,0)=0
+                union all
+                select lower(trim(coalesce(nullif(project_number,''),project_id))) as token,
+                       project_id
+                from cloud_project_master
+                where org_id='local' and coalesce(is_deleted,0)=0
+            ) candidates
+            group by token
+        )
         insert into business_flow_projection_rows(
             org_id, source_key, record_key, recognized_project_id,
             recognized_cost_code, split_amount, source_batch_id,
@@ -109,17 +123,8 @@ async def rebuild_flow_projection(cur: Any, job: dict[str, Any]) -> FlowProjecti
             ),
             now(), now()
         from source_transactions source
-        left join lateral (
-            select master.project_id
-            from cloud_project_master master
-            where master.org_id='local' and coalesce(master.is_deleted,0)=0
-              and lower(trim(source.desc_project)) in (
-                  lower(trim(master.project_name)),
-                  lower(trim(coalesce(nullif(master.project_number,''), master.project_id)))
-              )
-            order by master.project_id
-            limit 1
-        ) project on true
+        left join project_tokens project
+          on project.token=lower(trim(source.desc_project))
         where coalesce(source.is_deleted,0)=0 and (%s='' or source.source_key=%s)
         """,
         (output_revision, source_key, source_key),

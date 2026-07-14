@@ -6,13 +6,20 @@ Recognition is stamped on 取数叶子 (L0 / L3) during ``auto_split`` against t
 original code).
 """
 
+import random
+import string
 import unittest
+from difflib import SequenceMatcher
 
 from costflow import ui_colors
 from costflow.cost_code import CostCodeEntry, CostCodeIndex
 from costflow.project_map import Project, ProjectIndex, ProjectResolver
 from costflow.schema import Record
-from costflow.services.budget_recognition import recognize_split_cost_code
+from costflow.services.budget_recognition import (
+    FUZZY_THRESHOLD,
+    _indel_superset_candidate,
+    recognize_split_cost_code,
+)
 from costflow.split_engine import SplitEngine
 from costflow.views.grid_columns import ViewMode
 from costflow.views.presenter import build_rows
@@ -72,6 +79,35 @@ class RecognizeSplitCostCodeFnTest(unittest.TestCase):
         self.assertEqual(code, "")
         self.assertEqual(desc_zh, "")
         self.assertEqual(state, "unmatched")
+
+    def test_indel_prefilter_is_a_safe_superset_of_difflib_candidates(self):
+        rng = random.Random(222)
+        alphabet = string.ascii_lowercase + string.digits + " -_"
+        adversarial = [
+            ("framing labor", "framing labor"),
+            ("prefix framing labor suffix", "framing labor"),
+            ("abcdefghij", "acegij"),
+            ("aaaaabbbbbccccc", "abcabcabc"),
+            ("short", "a very long unrelated cost description"),
+        ]
+        random_pairs = [
+            (
+                "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 80))),
+                "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 80))),
+            )
+            for _ in range(2_000)
+        ]
+
+        for text, candidate in [*adversarial, *random_pairs]:
+            difflib_ratio = SequenceMatcher(None, text, candidate).ratio()
+            if difflib_ratio >= FUZZY_THRESHOLD:
+                self.assertTrue(_indel_superset_candidate(text, candidate))
+
+    def test_indel_prefilter_never_drops_substring_override(self):
+        text = f"{'x' * 200} framing labor {'y' * 200}"
+
+        self.assertLess(SequenceMatcher(None, text, "framing labor").ratio(), FUZZY_THRESHOLD)
+        self.assertTrue(_indel_superset_candidate(text, "framing labor"))
 
 
 class RecognizeCostCodeStampTest(unittest.TestCase):

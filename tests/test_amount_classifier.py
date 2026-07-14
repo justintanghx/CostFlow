@@ -2,6 +2,7 @@ import unittest
 
 import pytest
 
+from costflow import amount_classifier as amount_classifier_module
 from costflow.amount_classifier import (
     BASIS_AVERAGE,
     BASIS_CALC,
@@ -14,6 +15,21 @@ pytestmark = pytest.mark.unit
 
 
 class AmountClassifierTest(unittest.TestCase):
+    def test_dynamic_project_patterns_are_reused_without_changing_matches(self):
+        aliases = ("1049", "1049 woodland")
+        amount_classifier_module._project_amount_pattern.cache_clear()
+        amount_classifier_module._project_alias_boundary_pattern.cache_clear()
+
+        first_amount = amount_classifier_module._project_amount_pattern(aliases)
+        second_amount = amount_classifier_module._project_amount_pattern(aliases)
+        first_boundary = amount_classifier_module._project_alias_boundary_pattern("1049")
+        second_boundary = amount_classifier_module._project_alias_boundary_pattern("1049")
+
+        self.assertIs(first_amount, second_amount)
+        self.assertIs(first_boundary, second_boundary)
+        self.assertIsNotNone(first_amount.search("1049 Woodland $125"))
+        self.assertIsNotNone(first_boundary.search("1049 Woodland"))
+
     def test_chinese_days_with_daily_rate_calculates_amounts(self):
         out = classify_and_split(
             "南加高师傅2月工资",
