@@ -322,7 +322,7 @@ def _create_container(
             "--env-file",
             str(env_file),
             "--mount",
-            f"source={dump_path},target=/restore/input.dump,readonly",
+            f"type=bind,source={dump_path},target=/restore/input.dump,readonly",
             image,
         ]
         completed = _run(runner, command, timeout=timeout)

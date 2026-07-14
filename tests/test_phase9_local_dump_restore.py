@@ -185,7 +185,10 @@ def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
     assert ["--publish", "127.0.0.1::5432"] == docker_run[
         docker_run.index("--publish") : docker_run.index("--publish") + 2
     ]
-    assert f"source={dump_path.resolve()},target=/restore/input.dump,readonly" in docker_run
+    assert (
+        f"type=bind,source={dump_path.resolve()},target=/restore/input.dump,readonly"
+        in docker_run
+    )
     assert "costflow-222-server-pg" not in json.dumps(commands)
     restore = next(command for command in commands if "pg_restore" in command)
     assert "--no-owner" not in restore
