@@ -253,7 +253,9 @@ server job. Durable change events use SSE replay plus `LISTEN/NOTIFY`; an
 organization subscription combines `__org__` events with only the caller's
 authorized project events. Sessions have a server-side seven-day absolute age,
 and every async database component shares one bounded PostgreSQL pool with
-pool-wait metrics. Source-transaction manifests and rows come from one
+pool-wait metrics. Flow-leaf projection jobs persist bounded batches instead of
+issuing one PostgreSQL round trip per generated leaf. Source-transaction
+manifests and rows come from one
 repeatable-read snapshot, reject the retired nonzero offset, and publish only
 revision-bound keyset cursors. The `apply_ai_cost_analysis` job accepts only an
 analysis id and expected revision, derives authorization from the authenticated
@@ -341,8 +343,10 @@ prevention rather than stale-overwrite prevention. `BusinessApiClient` sends
 `X-CostFlow-Actor-Session-Id` and `Idempotency-Key` for `/mutations`,
 Postgres repositories return the original audit/revision, source-batch or report
 snapshot response for duplicate idempotency keys instead of incrementing
-revisions, enqueuing compute jobs again or creating duplicate reports. Existing
-Postgres databases are upgraded by
+revisions, enqueuing compute jobs again or creating duplicate reports. Mutation
+and import responses preserve each persisted compute job's live queue,
+lease, running or terminal status when an idempotent replay races the worker.
+Existing Postgres databases are upgraded by
 `business_api/sql/010_business_mutation_write_contract.sql` and
 `business_api/sql/011_report_snapshot_write_contract.sql`.
 ## 3. High-level architecture

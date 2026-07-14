@@ -105,7 +105,9 @@ class MutationDryRunResponse(BaseModel):
 class QueuedJob(BaseModel):
     job_id: str
     job_type: str
-    status: Literal["queued"] = "queued"
+    status: Literal["queued", "leased", "running", "succeeded", "failed", "dead", "done"] = (
+        "queued"
+    )
     cache_scopes: list[str]
     project_ids: list[str] = Field(default_factory=list)
     source_key: str = ""

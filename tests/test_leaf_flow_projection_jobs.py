@@ -35,10 +35,19 @@ class _Cursor:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.current_sql = ""
         self.rowcount = 1
+        self.executemany_calls = 0
+        self.executemany_batch_sizes: list[int] = []
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         self.current_sql = " ".join(sql.split())
         self.calls.append((self.current_sql, tuple(params)))
+
+    async def executemany(self, sql: str, params_seq) -> None:
+        params_batch = list(params_seq)
+        self.executemany_calls += 1
+        self.executemany_batch_sizes.append(len(params_batch))
+        for params in params_batch:
+            await self.execute(sql, tuple(params))
 
     async def fetchone(self) -> dict[str, Any] | None:
         normalized = self.current_sql.lower()
@@ -240,6 +249,7 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
     child_ids = {row.parent_row_id for row in oracle if row.parent_row_id}
 
     assert result.leaf_rows == len(oracle)
+    assert cursor.executemany_calls == 1
     assert len(persisted) == len(oracle)
     assert {row["record_id"] for row in persisted} == {record_id_for_key("speed::1")}
     for expected, actual in zip(oracle, persisted, strict=True):
@@ -344,6 +354,47 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
     manual_sql = next(sql.lower() for sql, _params in cursor.calls if "from split_rows" in sql.lower())
     assert "coalesce(is_deleted,0)=0" in manual_sql.replace(" ", "")
     assert "coalesce(is_user_modified,0)=1" in manual_sql.replace(" ", "")
+
+
+def test_flow_projection_bounds_leaf_insert_batches() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    manual_rows = [
+        {
+            "row_id": f"manual-{index}",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 3,
+            "sort_order": index,
+            "project_name": "Project One",
+            "cost_code": "01-00-0010",
+            "split_amount": 1,
+            "is_user_modified": 1,
+        }
+        for index in range(1_001)
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        manual_rows=manual_rows,
+    )
+
+    result = asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-bounded-batch",
+                "job_type": "rebuild_split_rows",
+                "source_key": "speed_lark",
+                "source_batch_id": "batch-7",
+            },
+        )
+    )
+
+    assert result.leaf_rows == 1_001
+    assert cursor.executemany_batch_sizes == [1_000, 1]
 
 
 def test_flow_completion_rejects_a_half_output_leaf_manifest() -> None:

@@ -12,6 +12,7 @@ from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.split_engine import SplitEngine, SplitRow
 
 ORG_ID = "local"
+LEAF_INSERT_BATCH_SIZE = 1_000
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ async def rebuild_flow_leaf_projection(
     cost_code_index = await _cost_code_index(cur)
     engine = SplitEngine(project_index, cost_code_index)
     persisted = 0
+    pending_rows: list[FlowLeafProjectionRow] = []
     for source in sources:
         record = _record_from_source(source)
         manual = manual_by_key.get(record.record_key) or manual_by_record_id.get(record.record_id)
@@ -77,9 +79,15 @@ async def rebuild_flow_leaf_projection(
                 output_revision=output_revision,
                 mapping=_matching_mapping(source, mappings),
             )
-        for row in projection_rows:
-            await _insert_leaf_row(cur, row)
-            persisted += 1
+        pending_rows.extend(projection_rows)
+        while len(pending_rows) >= LEAF_INSERT_BATCH_SIZE:
+            batch = pending_rows[:LEAF_INSERT_BATCH_SIZE]
+            del pending_rows[:LEAF_INSERT_BATCH_SIZE]
+            await _insert_leaf_rows(cur, batch)
+            persisted += len(batch)
+    if pending_rows:
+        await _insert_leaf_rows(cur, pending_rows)
+        persisted += len(pending_rows)
     return persisted
 
 
@@ -315,8 +323,8 @@ def _manual_projection_rows(
     ]
 
 
-async def _insert_leaf_row(cur: Any, row: FlowLeafProjectionRow) -> None:
-    await cur.execute(
+async def _insert_leaf_rows(cur: Any, rows: list[FlowLeafProjectionRow]) -> None:
+    await cur.executemany(
         """insert into business_flow_projection_leaf_rows(
           org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
           project_name,cost_code,recognized_project_id,recognized_project_state,
@@ -324,29 +332,32 @@ async def _insert_leaf_row(cur: Any, row: FlowLeafProjectionRow) -> None:
           recognized_cost_code_desc,split_amount,is_user_modified,source_batch_id,
           output_revision
         ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (
-            row.org_id,
-            row.source_key,
-            row.record_key,
-            row.record_id,
-            row.row_id,
-            row.parent_row_id,
-            row.level,
-            row.sort_order,
-            row.is_leaf,
-            row.project_name,
-            row.cost_code,
-            row.recognized_project_id,
-            row.recognized_project_state,
-            row.recognized_project_name,
-            row.recognized_cost_code,
-            row.recognized_cost_code_state,
-            row.recognized_cost_code_desc,
-            row.split_amount,
-            row.is_user_modified,
-            row.source_batch_id,
-            row.output_revision,
-        ),
+        [
+            (
+                row.org_id,
+                row.source_key,
+                row.record_key,
+                row.record_id,
+                row.row_id,
+                row.parent_row_id,
+                row.level,
+                row.sort_order,
+                row.is_leaf,
+                row.project_name,
+                row.cost_code,
+                row.recognized_project_id,
+                row.recognized_project_state,
+                row.recognized_project_name,
+                row.recognized_cost_code,
+                row.recognized_cost_code_state,
+                row.recognized_cost_code_desc,
+                row.split_amount,
+                row.is_user_modified,
+                row.source_batch_id,
+                row.output_revision,
+            )
+            for row in rows
+        ],
     )
 
 

@@ -390,7 +390,7 @@ def _mutation_commands(config: GoldenScenarioConfig) -> list[MutationCommand]:
         ),
         (
             "project_budget_version",
-            config.budget_version_id,
+            config.project_id,
             "",
             {
                 "project_id": config.project_id,

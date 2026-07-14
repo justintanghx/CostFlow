@@ -564,12 +564,21 @@ def inspect_archive(payload: bytes, *, limits: dict[str, int] | None = None) -> 
         raise ImportArchiveRejected("invalid ZIP/XLSX archive") from exc
     with archive:
         infos = archive.infolist()
+        member_names = {info.filename for info in infos}
         expanded = sum(info.file_size for info in infos)
         compressed = sum(info.compress_size for info in infos)
         if expanded > limits["expanded_bytes"] or (compressed and expanded / compressed > limits["ratio"]):
             raise ImportArchiveRejected("archive expanded size or compression ratio exceeds limit")
         if any(b"TargetMode=\"External\"" in archive.read(info) for info in infos if info.filename.endswith(".rels")):
             raise ImportArchiveRejected("external links are not allowed")
+    if "[Content_Types].xml" not in member_names or "xl/workbook.xml" not in member_names:
+        return {
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "expanded_bytes": expanded,
+            "sheets": 0,
+            "rows": 0,
+            "columns": 0,
+        }
     from openpyxl import load_workbook
 
     workbook = load_workbook(BytesIO(payload), read_only=True, data_only=True)

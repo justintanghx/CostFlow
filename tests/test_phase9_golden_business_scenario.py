@@ -120,6 +120,7 @@ class FakeAdapter:
         )
         return SnapshotEnvelope(SnapshotManifest(scope, "revision-42", content_hash, 42), payload)
 
+
 def _contexts():
     return (
         ScenarioContext("host", "account-a", "token-a", "session-a"),
@@ -156,6 +157,11 @@ def test_golden_scenario_proves_all_views_jobs_and_zero_local_authority():
         "project_budget_version",
         "off_process_cost",
     }
+    budget = next(
+        command for command in adapter.mutations if command.entity_type == "project_budget_version"
+    )
+    assert budget.entity_id == config.project_id
+    assert budget.payload["version"]["version_id"] == config.budget_version_id
 
 
 def test_golden_scenario_fails_closed_on_cross_client_hash_mismatch():

@@ -10,7 +10,7 @@ from openpyxl import Workbook
 
 from business_api import create_app
 from business_api.config import Settings
-from business_api.models import TokenResponse, UserContext
+from business_api.models import QueuedJob, TokenResponse, UserContext
 from business_api.permissions import PermissionRule, check_business_permission
 from business_api.repository import InMemoryBusinessRepository
 from business_api.security import LoginLockoutStore
@@ -67,6 +67,20 @@ class FakeSessionChecker:
         self.calls.append((user.user_id, session_id))
         if self.revoked:
             raise SessionCheckError("session_revoked", "session was revoked")
+
+
+def test_mutation_queued_job_contract_preserves_live_worker_status() -> None:
+    statuses = ("queued", "leased", "running", "succeeded", "failed", "dead", "done")
+
+    assert [
+        QueuedJob(
+            job_id=f"job-{status}",
+            job_type="recalculate_project_rollups",
+            status=status,
+            cache_scopes=["project_cost_summary"],
+        ).status
+        for status in statuses
+    ] == list(statuses)
 
 
 def _client() -> TestClient:

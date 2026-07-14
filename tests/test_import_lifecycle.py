@@ -60,6 +60,18 @@ def test_preview_rejects_zip_ratio_and_external_link() -> None:
         ImportLifecycleStore().preview(payload=linked.getvalue(), base_revision=0)
 
 
+def test_preview_accepts_bounded_non_xlsx_source_archive() -> None:
+    payload = BytesIO()
+    with ZipFile(payload, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("ramp.csv", "Project,Amount\nGolden,300\n")
+
+    run = ImportLifecycleStore().preview(payload=payload.getvalue(), base_revision=0)
+
+    assert run.report["sheets"] == 0
+    assert run.report["rows"] == 0
+    assert run.report["columns"] == 0
+
+
 def test_apply_failure_is_not_success() -> None:
     store = ImportLifecycleStore()
     run = store.preview(payload=_xlsx(), base_revision=0)
