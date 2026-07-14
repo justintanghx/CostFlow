@@ -25,6 +25,22 @@ def _result(seconds: tuple[float, float, float]) -> mod.DatasetResult:
     )
 
 
+def _result_with_median_nanoseconds(nanoseconds: int) -> mod.DatasetResult:
+    seconds = nanoseconds / 1_000_000_000
+    return mod.DatasetResult(
+        source_rows=30_141,
+        projection_rows=43_315,
+        warmup_seconds=1.0,
+        measured_seconds=(seconds, seconds, seconds),
+        median_seconds=seconds,
+        measured_nanoseconds=(nanoseconds, nanoseconds, nanoseconds),
+        median_nanoseconds=nanoseconds,
+        projection_sha256="a" * 64,
+        measured_projection_sha256=("a" * 64, "a" * 64, "a" * 64),
+        measured_projection_rows=(43_315, 43_315, 43_315),
+    )
+
+
 def test_ratio_gate_uses_unrounded_medians_and_preserves_amber_band() -> None:
     production = _result((9.9, 10.0, 10.1))
     doubled = _result((22.9, 23.0, 23.1))
@@ -74,6 +90,32 @@ def test_exact_ratio_boundaries_use_unrounded_nanoseconds(
     gates, _failures = mod._gate_payload(production, doubled, parity=True)
 
     assert gates["ratio_status"] == status
+
+
+@pytest.mark.parametrize(
+    ("numerator", "expected_status"),
+    [
+        (2_200_000_000_000_000_000, "green"),
+        (2_200_000_000_000_000_001, "amber"),
+        (2_500_000_000_000_000_000, "amber"),
+        (2_500_000_000_000_000_001, "red"),
+    ],
+)
+def test_ratio_gate_does_not_let_float_rounding_cross_exact_boundaries(
+    numerator: int,
+    expected_status: str,
+) -> None:
+    denominator = 1_000_000_000_000_000_000
+
+    gates, _failures = mod._gate_payload(
+        _result_with_median_nanoseconds(denominator),
+        _result_with_median_nanoseconds(numerator),
+        parity=True,
+    )
+
+    assert gates["median_ratio"] == numerator / denominator
+    assert gates["median_ratio_exact"] == f"{numerator}/{denominator}"
+    assert gates["ratio_status"] == expected_status
 
 
 @pytest.mark.parametrize(

@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -1607,6 +1609,72 @@ def test_staging_performance_ratio_boundaries_are_exact_and_releasable(
         assert payload["ready"] is True
         assert payload["performance_summary"]["status"] == expected_status
         assert payload["performance_summary"]["median_ratio_exact"] == (f"{median}/15000")
+
+
+@pytest.mark.parametrize(
+    ("synthetic_median", "expected_status", "expected_release_allowed"),
+    [
+        (2_200_000_000_000_000_000, "green", True),
+        (2_200_000_000_000_000_001, "amber", True),
+        (2_500_000_000_000_000_000, "amber", True),
+        (2_500_000_000_000_000_001, "red", False),
+    ],
+)
+def test_performance_summary_uses_exact_ratio_at_float_precision_boundaries(
+    synthetic_median: int,
+    expected_status: str,
+    expected_release_allowed: bool,
+) -> None:
+    production_median = 1_000_000_000_000_000_000
+    section = {
+        "scale_runs": {
+            "production": {
+                "measured_runs_ms": [
+                    production_median - 1,
+                    production_median,
+                    production_median + 1,
+                ]
+            },
+            "synthetic_2x": {
+                "measured_runs_ms": [
+                    synthetic_median - 1,
+                    synthetic_median,
+                    synthetic_median + 1,
+                ]
+            },
+        }
+    }
+
+    summary = mod._performance_ratio_summary(section)
+
+    assert summary["median_ratio"] == synthetic_median / production_median
+    assert summary["median_ratio_exact"] == f"{synthetic_median}/{production_median}"
+    assert summary["status"] == expected_status
+    assert summary["release_allowed"] is expected_release_allowed
+
+
+def test_amber_performance_summary_is_not_releasable_with_blocking_failures() -> None:
+    production_median = 1_000_000_000_000_000_000
+    synthetic_median = 2_200_000_000_000_000_001
+    section = {
+        "scale_runs": {
+            "production": {
+                "measured_runs_ms": [production_median] * 3,
+            },
+            "synthetic_2x": {
+                "measured_runs_ms": [synthetic_median] * 3,
+            },
+        }
+    }
+
+    summary = mod._performance_ratio_summary(
+        section,
+        blocking_failures=["parity failed"],
+    )
+
+    assert summary["status"] == "amber"
+    assert summary["release_allowed"] is False
+    assert summary["release_blocking_failures"] == ["parity failed"]
 
 
 def test_staging_performance_rejects_declared_ratio_and_elapsed_gaming(

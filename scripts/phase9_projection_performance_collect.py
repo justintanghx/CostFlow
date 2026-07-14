@@ -25,6 +25,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -617,25 +618,30 @@ def _gate_payload(
 ) -> tuple[dict[str, Any], list[str]]:
     ratio_numerator = doubled.median_nanoseconds
     ratio_denominator = production.median_nanoseconds
-    ratio = ratio_numerator / ratio_denominator
+    exact_ratio = Fraction(ratio_numerator, ratio_denominator)
+    ratio = float(exact_ratio)
+    ratio_target = Fraction(str(RATIO_TARGET))
+    ratio_hard = Fraction(str(RATIO_HARD))
     failures: list[str] = []
     if production.median_seconds > PRODUCTION_HARD_SECONDS:
         failures.append("production median exceeds 30 second hard limit")
     if doubled.median_seconds > DOUBLE_HARD_SECONDS:
         failures.append("synthetic_2x median exceeds 60 second hard limit")
-    if ratio > RATIO_HARD:
+    if exact_ratio > ratio_hard:
         failures.append("synthetic_2x/production median ratio exceeds 2.5")
     if not parity:
         failures.append("projection count/full-field hash parity failed")
     target_met = (
         production.median_seconds <= PRODUCTION_TARGET_SECONDS
         and doubled.median_seconds <= DOUBLE_TARGET_SECONDS
-        and ratio <= RATIO_TARGET
+        and exact_ratio <= ratio_target
     )
-    ratio_status = "green" if ratio <= RATIO_TARGET else "amber" if ratio <= RATIO_HARD else "red"
+    ratio_status = (
+        "green" if exact_ratio <= ratio_target else "amber" if exact_ratio <= ratio_hard else "red"
+    )
     warnings: list[str] = []
     if not failures and not target_met:
-        if ratio > RATIO_TARGET:
+        if exact_ratio > ratio_target:
             warnings.append("synthetic_2x/production median ratio is above 2.2 target")
         if production.median_seconds > PRODUCTION_TARGET_SECONDS:
             warnings.append("production median is above 15 second target")

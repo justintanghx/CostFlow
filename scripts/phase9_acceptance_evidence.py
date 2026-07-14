@@ -16,6 +16,7 @@ import math
 import os
 import re
 from datetime import UTC, datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -296,16 +297,14 @@ def _validate_measured_runs(
     run: dict[str, Any],
     *,
     absolute_max_ms: float,
-) -> tuple[list[float], list[str]]:
+) -> tuple[list[int], list[str]]:
     failures: list[str] = []
     if run.get("warmup_runs") != 1:
         failures.append(f"{dataset} warmup_runs must equal 1")
     raw_runs = run.get("measured_runs_ms")
     raw_runs = raw_runs if isinstance(raw_runs, list) else []
     measured = [
-        float(value)
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0
-        else None
+        value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
         for value in raw_runs
     ]
     if len(measured) != 3 or any(value is None for value in measured):
@@ -352,8 +351,15 @@ def _performance_ratio_summary(
         }
     production_median = sorted(production_runs)[1]
     synthetic_median = sorted(synthetic_runs)[1]
-    ratio = synthetic_median / production_median
-    status = "green" if ratio <= 2.2 else "amber" if ratio <= 2.5 else "red"
+    exact_ratio = Fraction(synthetic_median, production_median)
+    ratio = float(exact_ratio)
+    status = (
+        "green"
+        if exact_ratio <= Fraction(22, 10)
+        else "amber"
+        if exact_ratio <= Fraction(25, 10)
+        else "red"
+    )
     warnings = (
         ["synthetic_2x median ratio exceeds target 2.2 but remains within release hard maximum 2.5"]
         if status == "amber"
@@ -1911,21 +1917,23 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
     if production_measured and synthetic_measured:
         production_median = sorted(production_measured)[1]
         synthetic_median = sorted(synthetic_measured)[1]
-        ratio = synthetic_median / production_median
+        exact_ratio_value = Fraction(synthetic_median, production_median)
+        ratio = float(exact_ratio_value)
         exact_ratio = f"{int(synthetic_median)}/{int(production_median)}"
         if synthetic.get("median_ratio_exact") != exact_ratio:
             failures.append("synthetic_2x median_ratio_exact does not match measured runs")
         declared_ratio = _as_finite_number(synthetic.get("median_ratio"))
         if declared_ratio is None or not math.isclose(declared_ratio, ratio, rel_tol=1e-9):
             failures.append("synthetic_2x median_ratio does not match measured runs")
-        target_met = ratio <= 2.2
+        target_met = exact_ratio_value <= Fraction(22, 10)
         if synthetic.get("target_ratio_met") is not target_met:
             failures.append("synthetic_2x target_ratio_met does not match the 2.2 target")
-        if ratio > 2.5:
+        if exact_ratio_value > Fraction(25, 10):
             failures.append(
-                f"synthetic_2x median ratio exceeds release hard maximum 2.5: {ratio:g}"
+                "synthetic_2x median ratio exceeds release hard maximum 2.5: "
+                f"{ratio:g} ({exact_ratio})"
             )
-        if synthetic.get("near_linear") is not (ratio <= 2.5):
+        if synthetic.get("near_linear") is not (exact_ratio_value <= Fraction(25, 10)):
             failures.append("synthetic_2x near_linear does not match the 2.5 hard maximum")
     failures.extend(_validate_scale_parity("synthetic_2x", synthetic.get("parity")))
 
