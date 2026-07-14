@@ -4,6 +4,8 @@ import hashlib
 import importlib.util
 import json
 import re
+import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -56,6 +58,42 @@ def _load_promotion_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _load_sandbox_module():
+    path = ROOT / "scripts" / "phase9_windows_sandbox_config.py"
+    spec = importlib.util.spec_from_file_location("phase9_windows_sandbox_config", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_signed_build_assets(release_dir: Path) -> bytes:
+    release_dir.mkdir()
+    portable_exe = b"signed portable executable"
+    (release_dir / "CostFlow-win-Setup.exe").write_bytes(b"signed setup")
+    (release_dir / "CostFlow-2.2.2-full.nupkg").write_bytes(b"full package")
+    (release_dir / "releases.win.json").write_text(
+        json.dumps(
+            {
+                "Assets": [
+                    {
+                        "PackageId": "CostFlow",
+                        "Version": "2.2.2",
+                        "Type": "Full",
+                        "FileName": "CostFlow-2.2.2-full.nupkg",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with zipfile.ZipFile(release_dir / "CostFlow-win-Portable.zip", "w") as archive:
+        archive.writestr(".portable", b"")
+        archive.writestr("current/CostFlow.exe", portable_exe)
+    return portable_exe
 
 
 def _write_release_assets(release_dir: Path) -> None:
@@ -310,6 +348,92 @@ def test_optional_full_setup_has_a_distinct_promotion_role() -> None:
     )
 
 
+def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
+    tmp_path: Path,
+) -> None:
+    promotion = _load_promotion_module()
+    sandbox = _load_sandbox_module()
+    release_dir = tmp_path / "release"
+    portable_exe = _write_signed_build_assets(release_dir)
+    common = [
+        "signed-build",
+        "--release-dir",
+        str(release_dir),
+        "--version",
+        "2.2.2",
+        "--source-commit",
+        "f" * 40,
+        "--source-tree",
+        "e" * 40,
+        "--source-archive-sha256",
+        "a" * 64,
+        "--signer-thumbprint",
+        "B" * 40,
+    ]
+    first = release_dir / "signed-build-2.2.2.json"
+    second = release_dir / "signed-build-2.2.2-copy.json"
+
+    assert promotion.main([*common, "--json-out", str(first)]) == 0
+    assert promotion.main([*common, "--json-out", str(second)]) == 0
+    assert first.read_bytes() == second.read_bytes()
+
+    payload = json.loads(first.read_text(encoding="utf-8"))
+    assert payload == {
+        "schema": "costflow.signed_build.v1",
+        "release_version": "2.2.2",
+        "binding": {
+            "commit": "f" * 40,
+            "tree": "e" * 40,
+            "source_archive_sha256": "a" * 64,
+        },
+        "signer_thumbprint": "B" * 40,
+        "production_feed_url": (
+            "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/"
+            "costflow/velopack/releases.win.json"
+        ),
+        "artifacts": [
+            {
+                "label": "setup",
+                "path": "CostFlow-win-Setup.exe",
+                "sha256": hashlib.sha256(b"signed setup").hexdigest(),
+            },
+            {
+                "label": "portable_zip",
+                "path": "CostFlow-win-Portable.zip",
+                "sha256": hashlib.sha256(
+                    (release_dir / "CostFlow-win-Portable.zip").read_bytes()
+                ).hexdigest(),
+            },
+            {
+                "label": "portable_exe",
+                "path": "CostFlow-win-Portable.zip::current/CostFlow.exe",
+                "sha256": hashlib.sha256(portable_exe).hexdigest(),
+            },
+            {
+                "label": "full_nupkg",
+                "path": "CostFlow-2.2.2-full.nupkg",
+                "sha256": hashlib.sha256(b"full package").hexdigest(),
+            },
+            {
+                "label": "feed",
+                "path": "releases.win.json",
+                "sha256": hashlib.sha256(
+                    (release_dir / "releases.win.json").read_bytes()
+                ).hexdigest(),
+            },
+        ],
+    }
+
+    output = sandbox.write_wsb_config(
+        output_path=tmp_path / "CostFlow-2.2.2.wsb",
+        repo_root=ROOT,
+        release_dir=release_dir,
+        evidence_dir=tmp_path / "evidence",
+        signed_build_manifest=first,
+    )
+    assert output.is_file()
+
+
 def test_release_script_never_mutates_committed_version() -> None:
     text = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
 
@@ -329,6 +453,8 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "--production-smoke-evidence" in text
     assert "--public-ingress-cutover-evidence" in text
     assert "release_promotion_manifest.py terminal" in text
+    assert "release_promotion_manifest.py signed-build" in text
+    assert '"signed-build-$Version.json"' in text
     assert "--post-promote-evidence" in text
     assert 'throw "releases.win.json' in text
 

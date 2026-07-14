@@ -1740,6 +1740,11 @@ Additional cloud-ready sync coverage added in this cycle:
   every public-domain entry healthy. Any failure after closure requires actual
   provider reopen/readback evidence. Container-internal communication remains
   untouched.
+- The single final 2.2.2 `Build` phase emits an immutable
+  `costflow.signed_build.v1` manifest inside `release_out`. It binds the exact
+  commit/tree/source archive, signer, Setup, Portable ZIP and inner executable,
+  full package and feed hashes; Windows Sandbox revalidates this manifest before
+  launching the independently accepted signed bytes.
 - Phase 9S now also forces `admin` / `super_admin` desktop sessions to finish a
   verified TOTP enrollment before the main window opens when no verified factor
   exists yet; the client clears any stale unverified TOTP factor, renders the

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
+import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,6 +36,11 @@ PREPARED_EVIDENCE_TYPES = (
 POST_PROMOTE_EVIDENCE_TYPE = "post_promote_smoke"
 PLAN_COMPLIANCE_SCHEMA = "costflow.plan_compliance.v1"
 PRE_FREEZE_COMPLETION_SCHEMA = "costflow.pre_freeze_completion_matrix.v1"
+SIGNED_BUILD_SCHEMA = "costflow.signed_build.v1"
+PRODUCTION_FEED_URL = (
+    "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/"
+    "costflow/velopack/releases.win.json"
+)
 COMPLETION_DEFINITION_CHECKS = (
     "postgres_single_authority",
     "zero_runtime_local_shared_business",
@@ -131,6 +137,90 @@ def _asset_role(path: Path, *, version: str) -> str:
     if lower.endswith("-portable.zip"):
         return "portable"
     return ""
+
+
+def build_signed_build_manifest(
+    release_dir: Path,
+    *,
+    version: str,
+    source_commit: str,
+    source_tree: str,
+    source_archive_sha256: str,
+    signer_thumbprint: str,
+) -> dict[str, Any]:
+    """Bind the exact signed 2.2.2 bytes consumed by Sandbox acceptance."""
+
+    root = release_dir.resolve()
+    if not root.is_dir():
+        raise ValueError(f"release directory does not exist: {root}")
+    clean_version = str(version or "").strip()
+    if clean_version != "2.2.2":
+        raise ValueError("signed build version must equal 2.2.2")
+    source = {
+        "commit": _require_hex(source_commit, 40, field="source_commit"),
+        "tree": _require_hex(source_tree, 40, field="source_tree"),
+        "source_archive_sha256": _require_hex(
+            source_archive_sha256,
+            64,
+            field="source_archive_sha256",
+        ),
+    }
+    signer = _require_hex(signer_thumbprint, 40, field="signer_thumbprint").upper()
+    setup = root / "CostFlow-win-Setup.exe"
+    portable = root / "CostFlow-win-Portable.zip"
+    package = root / f"CostFlow-{clean_version}-full.nupkg"
+    feed = root / FEED_NAME
+    for label, path in {
+        "setup": setup,
+        "portable_zip": portable,
+        "full_nupkg": package,
+        "feed": feed,
+    }.items():
+        if not path.is_file():
+            raise ValueError(f"signed build {label} artifact is missing: {path}")
+
+    try:
+        with zipfile.ZipFile(portable) as archive:
+            portable_exe = archive.read("current/CostFlow.exe")
+    except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"signed build portable executable is unreadable: {exc}") from exc
+    try:
+        feed_payload = json.loads(feed.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"signed build feed is unreadable: {exc}") from exc
+    feed_assets = feed_payload.get("Assets") if isinstance(feed_payload, dict) else None
+    if not isinstance(feed_assets, list) or not feed_assets or any(
+        not isinstance(item, dict) or str(item.get("Version") or "") != clean_version
+        for item in feed_assets
+    ):
+        raise ValueError("signed build feed assets must all equal version 2.2.2")
+
+    return {
+        "schema": SIGNED_BUILD_SCHEMA,
+        "release_version": clean_version,
+        "binding": source,
+        "signer_thumbprint": signer,
+        "production_feed_url": PRODUCTION_FEED_URL,
+        "artifacts": [
+            {"label": "setup", "path": setup.name, "sha256": _sha256(setup)},
+            {
+                "label": "portable_zip",
+                "path": portable.name,
+                "sha256": _sha256(portable),
+            },
+            {
+                "label": "portable_exe",
+                "path": f"{portable.name}::current/CostFlow.exe",
+                "sha256": hashlib.sha256(portable_exe).hexdigest(),
+            },
+            {
+                "label": "full_nupkg",
+                "path": package.name,
+                "sha256": _sha256(package),
+            },
+            {"label": "feed", "path": feed.name, "sha256": _sha256(feed)},
+        ],
+    }
 
 
 def _metadata_issues(root: Path, *, version: str, asset_names: set[str]) -> list[str]:
@@ -908,6 +998,15 @@ def main(argv: list[str] | None = None) -> int:
     pre_freeze.add_argument("--source-tree", required=True)
     pre_freeze.add_argument("--json-out", type=Path, required=True)
 
+    signed_build = subparsers.add_parser("signed-build")
+    signed_build.add_argument("--release-dir", type=Path, required=True)
+    signed_build.add_argument("--version", required=True)
+    signed_build.add_argument("--source-commit", required=True)
+    signed_build.add_argument("--source-tree", required=True)
+    signed_build.add_argument("--source-archive-sha256", required=True)
+    signed_build.add_argument("--signer-thumbprint", required=True)
+    signed_build.add_argument("--json-out", type=Path, required=True)
+
     build = subparsers.add_parser("prepared", aliases=["build"])
     build.add_argument("--release-dir", type=Path, required=True)
     build.add_argument("--version", required=True)
@@ -943,6 +1042,19 @@ def main(argv: list[str] | None = None) -> int:
             source_archive_path=args.source_archive,
             source_commit=args.source_commit,
             source_tree=args.source_tree,
+        )
+        _write_manifest(args.json_out, payload)
+        print(args.json_out)
+        return 0
+
+    if args.command == "signed-build":
+        payload = build_signed_build_manifest(
+            args.release_dir,
+            version=args.version,
+            source_commit=args.source_commit,
+            source_tree=args.source_tree,
+            source_archive_sha256=args.source_archive_sha256,
+            signer_thumbprint=args.signer_thumbprint,
         )
         _write_manifest(args.json_out, payload)
         print(args.json_out)

@@ -341,6 +341,24 @@ if ($FullSetup) {
 }
 
 if ($ReleasePhase -eq "Build") {
+    $signedBuildManifest = Join-Path "release_out" "signed-build-$Version.json"
+    python scripts\release_promotion_manifest.py signed-build `
+        --release-dir release_out `
+        --version $Version `
+        --source-commit $sourceCommit `
+        --source-tree $sourceTree `
+        --source-archive-sha256 $sourceArchiveSha256 `
+        --signer-thumbprint $mainThumbprint `
+        --json-out $signedBuildManifest
+    if ($LASTEXITCODE -ne 0) { throw "signed build manifest generation failed" }
+    $signedBuildPayload = Get-Content -LiteralPath $signedBuildManifest -Raw | ConvertFrom-Json
+    if (
+        $signedBuildPayload.schema -ne "costflow.signed_build.v1" -or
+        $signedBuildPayload.release_version -ne $Version
+    ) {
+        throw "signed build manifest identity mismatch"
+    }
+    Write-Host "Signed build manifest READY: $signedBuildManifest" -ForegroundColor Green
     Write-Host "Signed build READY; run independent GUI acceptance before PrepareAndPromote" -ForegroundColor Green
     return
 }
