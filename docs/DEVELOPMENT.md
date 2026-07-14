@@ -560,6 +560,11 @@ projections in PostgreSQL and serves supplier, cost-code, fee-category and
 metrics analysis through scoped, revisioned API pages. Desktop analysis modes
 consume those pages through the encrypted read cache; the legacy local
 presenters remain recovery/test references rather than production authority.
+The same manifest/revision/content-hash gate also admits the internal
+`ai_cost_analysis` authority snapshot used by AI result orchestration. It is
+deliberately not a fifteenth visible `ViewMode`: callers must request it through
+the shared runtime, and arbitrary internal snapshot keys remain rejected before
+cache activation or network-dependent UI publication.
 Contract planning rows use linked contract data where available and otherwise
 show leaf split amount as uncontracted payment. Supplier rows prefer
 `cloud_vendor_mapping` and then `flow_transactions.recognized_vendor_*`.

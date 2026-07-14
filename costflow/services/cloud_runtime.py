@@ -44,12 +44,10 @@ CLOUD_UI_VIEW_KEYS = frozenset(
         "off_process_cost",
     }
 )
-COMPOSITE_WIDGET_VIEW_KEYS = frozenset(
-    {"payment", "project_budget", "metrics", "cost_report"}
-)
-CLOUD_JOB_STATUSES = frozenset(
-    {"queued", "leased", "running", "failed", "succeeded", "dead"}
-)
+CLOUD_INTERNAL_SNAPSHOT_KEYS = frozenset({"ai_cost_analysis"})
+CLOUD_AUTHORITY_SNAPSHOT_KEYS = CLOUD_UI_VIEW_KEYS | CLOUD_INTERNAL_SNAPSHOT_KEYS
+COMPOSITE_WIDGET_VIEW_KEYS = frozenset({"payment", "project_budget", "metrics", "cost_report"})
+CLOUD_JOB_STATUSES = frozenset({"queued", "leased", "running", "failed", "succeeded", "dead"})
 
 
 class CloudRuntimeError(RuntimeError):
@@ -288,9 +286,7 @@ class VerifiedSnapshotStore:
         manifest = envelope.manifest
         cache_key = _cache_key(manifest)
         scope_key = _scope_key(manifest.scope)
-        protected = self._protector.protect(
-            _canonical_json(envelope.payload).encode("utf-8")
-        )
+        protected = self._protector.protect(_canonical_json(envelope.payload).encode("utf-8"))
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
@@ -578,8 +574,7 @@ class HttpxCloudRuntimeAdapter:
                 (
                     item
                     for item in projections
-                    if isinstance(item, dict)
-                    and str(item.get("view_key") or "") == scope.view_key
+                    if isinstance(item, dict) and str(item.get("view_key") or "") == scope.view_key
                 ),
                 None,
             )
@@ -818,12 +813,8 @@ class HttpxCloudRuntimeAdapter:
                 current_revision=str(
                     payload.get("current_revision") or current.get("revision") or ""
                 ),
-                modified_by=str(
-                    payload.get("modified_by") or current.get("modified_by") or ""
-                ),
-                modified_at=str(
-                    payload.get("modified_at") or current.get("modified_at") or ""
-                ),
+                modified_by=str(payload.get("modified_by") or current.get("modified_by") or ""),
+                modified_at=str(payload.get("modified_at") or current.get("modified_at") or ""),
                 diagnostics_id=diagnostics_id,
             )
         suffix = f" [diagnostics_id={diagnostics_id}]" if diagnostics_id else ""
@@ -1014,8 +1005,8 @@ def _validate_manifest(manifest: SnapshotManifest) -> None:
         raise SnapshotVerificationError("snapshot manifest is incomplete")
     if manifest.event_sequence < 0:
         raise SnapshotVerificationError("snapshot event sequence is invalid")
-    if str(manifest.scope.view_key or "").strip() not in CLOUD_UI_VIEW_KEYS:
-        raise SnapshotVerificationError("snapshot view key is not a supported ViewMode")
+    if str(manifest.scope.view_key or "").strip() not in CLOUD_AUTHORITY_SNAPSHOT_KEYS:
+        raise SnapshotVerificationError("snapshot view key is not a supported cloud authority key")
 
 
 def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) -> None:
@@ -1039,8 +1030,8 @@ def _validate_requested_scope(
     view_key = str(scope.view_key or "").strip()
     if not account_id or not org_id or not project_id or not view_key:
         raise SnapshotVerificationError("snapshot scope identity is incomplete")
-    if view_key not in CLOUD_UI_VIEW_KEYS:
-        raise SnapshotVerificationError("snapshot view key is not a supported ViewMode")
+    if view_key not in CLOUD_AUTHORITY_SNAPSHOT_KEYS:
+        raise SnapshotVerificationError("snapshot view key is not a supported cloud authority key")
     if not str(ready_user_id or "").strip() or account_id != str(ready_user_id).strip():
         raise SnapshotVerificationError("snapshot account identity is not the active session")
     if authorized_project_ids is None:
@@ -1064,8 +1055,8 @@ def _validate_authoritative_snapshot_payload(
     if envelope.manifest.scope != expected_scope:
         raise SnapshotVerificationError("snapshot authority scope mismatch")
     view_key = str(expected_scope.view_key or "").strip()
-    if view_key not in CLOUD_UI_VIEW_KEYS:
-        raise SnapshotVerificationError("snapshot view key is not a supported ViewMode")
+    if view_key not in CLOUD_AUTHORITY_SNAPSHOT_KEYS:
+        raise SnapshotVerificationError("snapshot view key is not a supported cloud authority key")
     payload = envelope.payload
     if not isinstance(payload, dict):
         raise SnapshotVerificationError("cloud UI snapshot payload is malformed")
@@ -1088,9 +1079,7 @@ def _validate_authoritative_snapshot_payload(
     if str(presentation.get("kind") or "") != view_key:
         raise SnapshotVerificationError("cloud UI snapshot presentation kind mismatch")
     if not str(presentation.get("source_schema_version") or "").strip():
-        raise SnapshotVerificationError(
-            "cloud UI snapshot presentation source schema is missing"
-        )
+        raise SnapshotVerificationError("cloud UI snapshot presentation source schema is missing")
     metadata = presentation.get("metadata")
     if not isinstance(metadata, dict):
         raise SnapshotVerificationError("cloud UI snapshot authority metadata is malformed")
@@ -1179,9 +1168,7 @@ def _validate_presentation_project_identity(
     raw_project_ids = metadata.get("project_ids")
     if not isinstance(raw_project_ids, list):
         raise SnapshotVerificationError("cloud UI snapshot project identity is malformed")
-    project_ids = {
-        str(item or "").strip() for item in raw_project_ids if str(item or "").strip()
-    }
+    project_ids = {str(item or "").strip() for item in raw_project_ids if str(item or "").strip()}
     if not project_ids:
         raise SnapshotVerificationError("cloud UI snapshot project identity is empty")
     if authorized_project_ids is not None and project_ids != set(authorized_project_ids):
@@ -1308,9 +1295,7 @@ def _response_payload(response) -> dict[str, Any]:
     result = dict(payload) if isinstance(payload, dict) else {"payload": payload}
     headers = getattr(response, "headers", {}) or {}
     diagnostics_id = str(
-        headers.get("X-CostFlow-Diagnostics-Id")
-        or headers.get("x-costflow-diagnostics-id")
-        or ""
+        headers.get("X-CostFlow-Diagnostics-Id") or headers.get("x-costflow-diagnostics-id") or ""
     )
     if diagnostics_id and not result.get("diagnostics_id"):
         result["diagnostics_id"] = diagnostics_id
@@ -1339,9 +1324,7 @@ def _iter_sse_events(
                 if not isinstance(payload, dict):
                     raise SnapshotVerificationError("SSE event payload is not an object")
                 if "payload" not in payload:
-                    raise SnapshotVerificationError(
-                        "SSE event omitted authoritative payload"
-                    )
+                    raise SnapshotVerificationError("SSE event omitted authoritative payload")
                 try:
                     sequence = int(payload.get("sequence") or event_id or 0)
                 except (TypeError, ValueError) as exc:

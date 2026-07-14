@@ -26,12 +26,15 @@ def test_production_defaults_use_filed_domain_without_ip_fallback():
     assert DEFAULT_BUSINESS_API_URL == "https://api.costflowx.com/business-api"
     assert DEFAULT_ADMIN_API_URL == "https://api.costflowx.com/admin-api"
     assert DEFAULT_GATEWAY_URL == "https://api.costflowx.com/ai"
-    assert all("124.223.205.189" not in value for value in (
-        DEFAULT_SUPABASE_URL,
-        DEFAULT_BUSINESS_API_URL,
-        DEFAULT_ADMIN_API_URL,
-        DEFAULT_GATEWAY_URL,
-    ))
+    assert all(
+        "124.223.205.189" not in value
+        for value in (
+            DEFAULT_SUPABASE_URL,
+            DEFAULT_BUSINESS_API_URL,
+            DEFAULT_ADMIN_API_URL,
+            DEFAULT_GATEWAY_URL,
+        )
+    )
 
 
 class _Adapter:
@@ -644,8 +647,9 @@ def test_session_unknown_reregisters_and_retries_exactly_once():
         base_url="https://api.costflowx.com/business-api",
         token_provider=lambda: "token",
         session_id_provider=lambda: "s1",
-        session_registrar=lambda: registrations.append(True)
-        or SessionReady(user_id="u1", session_id="s1", active=True),
+        session_registrar=lambda: (
+            registrations.append(True) or SessionReady(user_id="u1", session_id="s1", active=True)
+        ),
         client=client,
     )
 
@@ -759,8 +763,9 @@ def test_repeated_session_unknown_is_not_retried_a_second_time():
         base_url="https://api.costflowx.com/business-api",
         token_provider=lambda: "token",
         session_id_provider=lambda: "s1",
-        session_registrar=lambda: registrations.append(True)
-        or SessionReady(user_id="u1", session_id="s1", active=True),
+        session_registrar=lambda: (
+            registrations.append(True) or SessionReady(user_id="u1", session_id="s1", active=True)
+        ),
         client=client,
     )
 
@@ -973,8 +978,9 @@ def test_http_sse_session_unknown_reregisters_and_retries_exactly_once():
         base_url="https://api.costflowx.com/business-api",
         token_provider=lambda: "token",
         session_id_provider=lambda: "s1",
-        session_registrar=lambda: registrations.append(True)
-        or SessionReady(user_id="u1", session_id="s1", active=True),
+        session_registrar=lambda: (
+            registrations.append(True) or SessionReady(user_id="u1", session_id="s1", active=True)
+        ),
         client=client,
     )
 
@@ -1081,9 +1087,9 @@ def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
 
     calls = [*client.calls, *client.stream_calls]
     assert len(calls) == 6
-    assert {
-        call[2]["headers"]["X-CostFlow-Client-Version"] for call in calls
-    } == {costflow.__version__}
+    assert {call[2]["headers"]["X-CostFlow-Client-Version"] for call in calls} == {
+        costflow.__version__
+    }
 
 
 @pytest.mark.parametrize(
@@ -1134,9 +1140,7 @@ def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
         ),
     ],
 )
-def test_http_jobs_fail_closed_on_invalid_authority(
-    method, response, expected_job_id, message
-):
+def test_http_jobs_fail_closed_on_invalid_authority(method, response, expected_job_id, message):
     from costflow.services.cloud_runtime import (
         HttpxCloudRuntimeAdapter,
         JobCommand,
@@ -1164,6 +1168,8 @@ def test_http_jobs_fail_closed_on_invalid_authority(
                     client_job_id="client-job-1",
                 )
             )
+
+
 def test_http_sse_repeated_session_unknown_does_not_reregister_twice():
     from costflow.services.cloud_runtime import (
         CloudRuntimeAuthError,
@@ -1182,8 +1188,9 @@ def test_http_sse_repeated_session_unknown_does_not_reregister_twice():
         base_url="https://api.costflowx.com/business-api",
         token_provider=lambda: "token",
         session_id_provider=lambda: "s1",
-        session_registrar=lambda: registrations.append(True)
-        or SessionReady(user_id="u1", session_id="s1", active=True),
+        session_registrar=lambda: (
+            registrations.append(True) or SessionReady(user_id="u1", session_id="s1", active=True)
+        ),
         client=client,
     )
 
@@ -1307,6 +1314,53 @@ def test_job_and_sse_reject_unknown_view_before_adapter_io():
         next(runtime.subscribe_scope_changes(invalid_scope))
 
     assert adapter.subscribe_after == []
+
+
+def test_internal_ai_snapshot_uses_the_same_manifest_payload_and_hash_gate(tmp_path):
+    from costflow.services.cloud_runtime import (
+        CLOUD_AUTHORITY_SNAPSHOT_KEYS,
+        CLOUD_INTERNAL_SNAPSHOT_KEYS,
+        CLOUD_UI_VIEW_KEYS,
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    assert "ai_cost_analysis" in CLOUD_INTERNAL_SNAPSHOT_KEYS
+    assert "ai_cost_analysis" in CLOUD_AUTHORITY_SNAPSHOT_KEYS
+    assert "ai_cost_analysis" not in CLOUD_UI_VIEW_KEYS
+
+    scope = _scope(view_key="ai_cost_analysis")
+    payload = _ui_payload(
+        [{"id": "analysis-1", "status": "pending", "rows_json": []}],
+        view_key="ai_cost_analysis",
+    )
+    manifest = _manifest("ai-r1", payload, 7, scope=scope)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, payload)]),
+        cache=VerifiedSnapshotStore(
+            tmp_path / "ai-cache.sqlite",
+            protector=_Protector(),
+        ),
+    )
+
+    assert runtime.load_authoritative_snapshot(scope).payload == payload
+
+    tampered_payload = json.loads(json.dumps(payload))
+    tampered_payload["rows"][0]["values"]["status"] = "applied"
+    newer_manifest = _manifest("ai-r2", payload, 8, scope=scope)
+    tampered = HttpCloudRuntime(
+        _Adapter(
+            [newer_manifest],
+            [_envelope(newer_manifest, tampered_payload)],
+        ),
+        cache=VerifiedSnapshotStore(
+            tmp_path / "ai-tampered-cache.sqlite",
+            protector=_Protector(),
+        ),
+    )
+    with pytest.raises(SnapshotVerificationError, match="content hash"):
+        tampered.load_authoritative_snapshot(scope)
 
 
 def test_runtime_factory_uses_public_endpoint_unless_dev_override_is_explicit(tmp_path):
