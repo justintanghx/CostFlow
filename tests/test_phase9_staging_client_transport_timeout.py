@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import importlib.util
 import select
 import socket
@@ -67,6 +68,67 @@ d2J7MR1AG12lJjDUiqYeWo3VQGOp6l2qfSlZs1Oo42fnSBrq3C7vrgopyoCy9INH
 4hUNMVXqd6f/zA4U6JVrqUca+89XgQ0M6SKm1gV5pKbbbw7dJXc=
 -----END RSA PRIVATE KEY-----
 """
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    (
+        "costflow/services/request_deadline.py",
+        "scripts/phase9_staging_client_performance.py",
+    ),
+)
+def test_deadline_transport_modules_parse_as_python311(relative_path):
+    path = ROOT / relative_path
+    ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 11))
+
+
+def test_live_http_request_uses_stably_bound_deadline_exception():
+    path = ROOT / "scripts" / "phase9_staging_client_performance.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    module_imports = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module == "costflow.services.request_deadline"
+    ]
+    live_http = next(
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "_LiveHttp"
+    )
+    request = next(
+        node
+        for node in live_http.body
+        if isinstance(node, ast.FunctionDef) and node.name == "request"
+    )
+
+    assert len(module_imports) == 1
+    assert {alias.name for alias in module_imports[0].names} == {
+        "RequestDeadlineExceeded",
+        "run_with_deadline",
+    }
+    assert not any(
+        isinstance(node, ast.ImportFrom) and node.module == "costflow.services.request_deadline"
+        for node in ast.walk(request)
+    )
+
+
+def test_live_measure_uses_the_no_recompute_call_contract():
+    path = ROOT / "scripts" / "phase9_staging_client_performance.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    live_measure = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_live_measure"
+    )
+    calls = [
+        node
+        for node in ast.walk(live_measure)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_assert_no_full_recompute"
+    ]
+
+    assert calls
+    assert all("full_job_types" in {keyword.arg for keyword in call.keywords} for call in calls)
+    assert all("full_types" not in {keyword.arg for keyword in call.keywords} for call in calls)
 
 
 def _module():

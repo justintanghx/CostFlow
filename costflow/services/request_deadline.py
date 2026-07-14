@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from typing import TypeVar
+
+_T = TypeVar("_T")
 
 
 class RequestDeadlineExceeded(TimeoutError):
     """Raised when a synchronous operation exceeds its wall-clock budget."""
 
 
-def run_with_deadline[T](
-    operation: Callable[[], T],
+def run_with_deadline(  # noqa: UP047 - production runtime remains Python 3.11
+    operation: Callable[[], _T],
     *,
     timeout_seconds: float,
     label: str,
     cancel: Callable[[], None] | None = None,
-) -> T:
+) -> _T:
     """Run ``operation`` without allowing socket progress to renew its deadline.
 
     Standard urllib/httpx timeouts apply to individual socket operations.  A
@@ -29,7 +32,7 @@ def run_with_deadline[T](
 
     timeout = max(0.01, float(timeout_seconds))
     completed = threading.Event()
-    result: list[T] = []
+    result: list[_T] = []
     errors: list[BaseException] = []
 
     def invoke() -> None:

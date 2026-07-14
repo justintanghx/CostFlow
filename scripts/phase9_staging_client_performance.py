@@ -47,6 +47,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from costflow.services.request_deadline import (  # noqa: E402 - script path bootstrap
+    RequestDeadlineExceeded,
+    run_with_deadline,
+)
+
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _SENSITIVE_KEY = re.compile(r"(?:token|secret|password|dsn|authorization|cookie)", re.I)
@@ -591,11 +596,6 @@ class _LiveHttp:
             headers["Idempotency-Key"] = str(body["idempotency_key"])
         started = time.perf_counter()
         try:
-            from costflow.services.request_deadline import (
-                RequestDeadlineExceeded,
-                run_with_deadline,
-            )
-
             response = run_with_deadline(
                 lambda: self.client.request(
                     str(expanded.get("method") or "GET").upper(),
@@ -1287,7 +1287,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
                 event_name="startup",
                 before=before_startup,
                 after=_measure_nonblocking(executor, app, normal_a.jobs)[0],
-                full_types=full_types,
+                full_job_types=full_types,
             )
 
             login_jobs_before, _, _ = _measure_nonblocking(executor, app, normal_a.jobs)

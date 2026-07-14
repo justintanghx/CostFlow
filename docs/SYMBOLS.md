@@ -4524,9 +4524,9 @@ _Hard wall-clock deadlines for synchronous network operations.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `RequestDeadlineExceeded` | 9 | Raised when a synchronous operation exceeds its wall-clock budget. |
-| function | `run_with_deadline` | 13 | Run ``operation`` without allowing socket progress to renew its deadline. |
-| function | `_best_effort_cancel `(private)`` | 63 |  |
+| class | `RequestDeadlineExceeded` | 12 | Raised when a synchronous operation exceeds its wall-clock budget. |
+| function | `run_with_deadline` | 16 | Run ``operation`` without allowing socket progress to renew its deadline. |
+| function | `_best_effort_cancel `(private)`` | 66 |  |
 
 ### `costflow/services/right_click_actions.py`
 
