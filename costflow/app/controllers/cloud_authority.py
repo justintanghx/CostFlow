@@ -50,6 +50,7 @@ class CloudAuthorityMixin:
             raise ValueError("initial cloud project scope is not authorized")
         self._v2_cancel_cloud_change_listener()
         self._v2_cloud_runtime = runtime
+        self._v2_cloud_fail_closed_reason = ""
         self._v2_cloud_account_id = clean_account_id
         self._v2_cloud_org_id = clean_org_id
         self._v2_cloud_project_id = clean_project_id
@@ -119,10 +120,77 @@ class CloudAuthorityMixin:
         # Runtime attachment is deliberately explicit.  Merely constructing an
         # HTTP adapter is not enough: account/org scope must come from the active
         # server session, never from a legacy ``local`` default.
+        if str(self.__dict__.get("_v2_cloud_fail_closed_reason") or ""):
+            return None
         return self.__dict__.get("_v2_cloud_runtime")
 
     def _v2_cloud_authority_active(self) -> bool:
-        return self._v2_cloud_runtime_instance() is not None
+        # A lost session remains cloud-authoritative so deferred startup can
+        # never fall through to legacy SQLite business loading.  Runtime calls
+        # themselves are disabled by ``_v2_cloud_runtime_instance`` above.
+        return self.__dict__.get("_v2_cloud_runtime") is not None
+
+    def _v2_on_cloud_session_lost(self, reason: str) -> None:
+        """Cancel every cloud generation and clear published business state."""
+        clean_reason = str(reason or "Cloud session unavailable").strip()
+        self._v2_cloud_fail_closed_reason = clean_reason
+
+        workers = list(self.__dict__.get("_v2_cloud_workers") or ())
+        workers.extend(
+            worker
+            for worker in (
+                self.__dict__.get("_v2_cloud_snapshot_worker"),
+                self.__dict__.get("_v2_cloud_mutation_worker"),
+                self.__dict__.get("_v2_cloud_job_worker"),
+                self.__dict__.get("_v2_cloud_change_worker"),
+                *(self.__dict__.get("_v2_cloud_job_workers_by_scope") or {}).values(),
+            )
+            if worker is not None
+        )
+        seen_workers: set[int] = set()
+        for worker in workers:
+            identity = id(worker)
+            if identity in seen_workers:
+                continue
+            seen_workers.add(identity)
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                try:
+                    cancel()
+                except Exception:
+                    pass
+
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is not None:
+            state.cancel()
+        self._v2_cloud_mutation_generation = int(
+            self.__dict__.get("_v2_cloud_mutation_generation") or 0
+        ) + 1
+        self._v2_cloud_job_generation = int(
+            self.__dict__.get("_v2_cloud_job_generation") or 0
+        ) + 1
+        self._v2_cancel_cloud_change_listener()
+
+        self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_mutation_worker = None
+        self._v2_cloud_job_worker = None
+        self._v2_cloud_mutation_queue = []
+        self._v2_cloud_active_mutation = None
+        self._v2_cloud_job_workers_by_scope = {}
+        self._v2_cloud_job_scope_by_generation = {}
+        self._v2_cloud_snapshot = None
+        self._v2_cloud_row_metadata = {}
+        self._v2_base_grid_rows = []
+
+        for mode in ViewMode:
+            self._v2_clear_cloud_publication_state(mode)
+        current_mode = getattr(self, "_v2_view_mode", None)
+        if isinstance(current_mode, ViewMode):
+            self._v2_publish_cloud_empty_state(
+                current_mode,
+                "Cloud session closed; local business fallback remains disabled: "
+                f"{clean_reason}",
+            )
 
     def _v2_cloud_scope_for_mode(self, mode: ViewMode | str):
         factory = self.__dict__.get("_v2_cloud_scope_factory")

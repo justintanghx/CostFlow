@@ -985,6 +985,11 @@ class MainWindow(
         self._v2_log_update_apply_shutdown(f"update_shutdown done ({phase})")
 
     def _v2_stop_running_qthreads_for_close(self) -> None:
+        cloud_workers = list(getattr(self, "_v2_cloud_workers", ()) or ())
+        try:
+            self._v2_on_cloud_session_lost("Window closed")
+        except Exception:
+            pass
         for attr_name in (
             "worker",
             "excel_worker",
@@ -1000,11 +1005,21 @@ class MainWindow(
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
-            "_v2_cloud_change_worker",
         ):
             self._v2_stop_worker_for_update_apply(
                 getattr(self, attr_name, None),
                 f"close.{attr_name}",
+                wait_ms=3000,
+            )
+        seen_cloud_workers: set[int] = set()
+        for index, cloud_worker in enumerate(cloud_workers):
+            identity = id(cloud_worker)
+            if identity in seen_cloud_workers:
+                continue
+            seen_cloud_workers.add(identity)
+            self._v2_stop_worker_for_update_apply(
+                cloud_worker,
+                f"close._v2_cloud_workers[{index}]",
                 wait_ms=3000,
             )
         current_analysis_worker = getattr(
@@ -7062,7 +7077,7 @@ def _run_startup_login_gate(
     login_gate=None,
     error_reporter=None,
 ) -> bool:
-    """Admit startup only after DB setup and the active cloud-session gate."""
+    """Arm the complete cloud startup path before the main window is shown."""
     if login_gate is None:
         from costflow.views.cloud_login_dialog import run_login_gate
 
@@ -7070,8 +7085,26 @@ def _run_startup_login_gate(
     if error_reporter is None:
         error_reporter = QMessageBox.critical
     try:
-        window.ensure_db_only()
-        return bool(login_gate(window, login_parent=None))
+        database = window.ensure_db_only()
+        if database is None:
+            raise RuntimeError("CostFlow database is unavailable")
+        if not bool(login_gate(window, login_parent=None)):
+            return False
+        authority_active = getattr(window, "_v2_cloud_authority_active", None)
+        if not callable(authority_active) or not authority_active():
+            raise RuntimeError("CloudRuntime was not attached by the active login gate")
+        enable_write_guard = getattr(
+            database,
+            "enable_cloud_authority_write_guard",
+            None,
+        )
+        if not callable(enable_write_guard):
+            raise RuntimeError("SQLite cloud-authority write guard is unavailable")
+        enable_write_guard()
+        request_first_read = getattr(window, "_v2_request_authoritative_view", None)
+        if not callable(request_first_read) or not request_first_read():
+            raise RuntimeError("authoritative cloud first read could not start")
+        return True
     except Exception as exc:
         print(f"login gate failed closed: {exc}")
         try:

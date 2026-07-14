@@ -1527,6 +1527,194 @@ def test_startup_login_exception_fails_closed_before_main_window_show(monkeypatc
     assert reports == [("Cloud login failed", "database unavailable")]
 
 
+def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed():
+    from costflow.app.controllers.cloud_authority import CloudAuthorityMixin
+    from costflow.app.main_window import MainWindow, _run_startup_login_gate
+    from costflow.views.grid_columns import ViewMode
+
+    startup_events = []
+
+    class _Database:
+        def __init__(self, *, fail_guard=False):
+            self.fail_guard = fail_guard
+
+        def enable_cloud_authority_write_guard(self):
+            startup_events.append("write_guard")
+            if self.fail_guard:
+                raise RuntimeError("write guard unavailable")
+
+    class _StartupWindow:
+        def __init__(self, *, fail_guard=False, first_read=True):
+            self._costflow_db = _Database(fail_guard=fail_guard)
+            self._v2_cloud_runtime = None
+            self.first_read = first_read
+
+        def ensure_db_only(self):
+            startup_events.append("ensure_db_only")
+            return self._costflow_db
+
+        def _v2_configure_cloud_runtime(self, runtime):
+            startup_events.append("attach_runtime")
+            self._v2_cloud_runtime = runtime
+
+        def _v2_cloud_authority_active(self):
+            return self._v2_cloud_runtime is not None
+
+        def _v2_request_authoritative_view(self):
+            startup_events.append("first_authoritative_read")
+            return self.first_read
+
+        def show(self):
+            startup_events.append("show")
+
+    def active_login_gate(window, *, login_parent):
+        assert login_parent is None
+        startup_events.append("active_heartbeat_login_gate")
+        window._v2_configure_cloud_runtime(object())
+        return True
+
+    window = _StartupWindow()
+    admitted = _run_startup_login_gate(
+        window,
+        login_gate=active_login_gate,
+        error_reporter=lambda *_args: None,
+    )
+    if admitted:
+        window.show()
+    assert startup_events == [
+        "ensure_db_only",
+        "active_heartbeat_login_gate",
+        "attach_runtime",
+        "write_guard",
+        "first_authoritative_read",
+        "show",
+    ]
+
+    startup_events.clear()
+    failed_window = _StartupWindow(fail_guard=True)
+    admitted = _run_startup_login_gate(
+        failed_window,
+        login_gate=active_login_gate,
+        error_reporter=lambda *_args: None,
+    )
+    if admitted:
+        failed_window.show()
+    assert admitted is False
+    assert startup_events == [
+        "ensure_db_only",
+        "active_heartbeat_login_gate",
+        "attach_runtime",
+        "write_guard",
+    ]
+
+    startup_events.clear()
+    failed_window = _StartupWindow(first_read=False)
+    admitted = _run_startup_login_gate(
+        failed_window,
+        login_gate=active_login_gate,
+        error_reporter=lambda *_args: None,
+    )
+    if admitted:
+        failed_window.show()
+    assert admitted is False
+    assert startup_events == [
+        "ensure_db_only",
+        "active_heartbeat_login_gate",
+        "attach_runtime",
+        "write_guard",
+        "first_authoritative_read",
+    ]
+
+    class _Worker:
+        def __init__(self, name):
+            self.name = name
+            self.cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+        def isRunning(self):
+            return True
+
+    class _AuthorityState:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+            return 1
+
+    class _ClosingWindow(CloudAuthorityMixin):
+        def __init__(self):
+            self.snapshot = _Worker("snapshot")
+            self.mutation = _Worker("mutation")
+            self.job = _Worker("job")
+            self.listener = _Worker("sse")
+            self._v2_cloud_runtime = object()
+            self._v2_cloud_authority_state = _AuthorityState()
+            self._v2_cloud_snapshot_worker = self.snapshot
+            self._v2_cloud_mutation_worker = self.mutation
+            self._v2_cloud_job_worker = self.job
+            self._v2_cloud_change_worker = self.listener
+            self._v2_cloud_change_scope = object()
+            self._v2_cloud_workers = [
+                self.snapshot,
+                self.mutation,
+                self.job,
+                self.listener,
+            ]
+            self._v2_cloud_job_workers_by_scope = {("scope",): self.job}
+            self._v2_cloud_job_scope_by_generation = {7: ("scope",)}
+            self._v2_cloud_mutation_queue = [object()]
+            self._v2_cloud_active_mutation = object()
+            self._v2_cloud_mutation_generation = 5
+            self._v2_cloud_job_generation = 6
+            self._v2_cloud_change_generation = 7
+            self._v2_view_mode = ViewMode.FLOW
+            self.source_refresh_workers = {}
+            self.cleared_modes = []
+            self.empty_message = ""
+            self.waited_workers = []
+
+        def _v2_clear_cloud_publication_state(self, mode):
+            self.cleared_modes.append(mode)
+
+        def _v2_publish_cloud_empty_state(self, mode, message):
+            self._v2_clear_cloud_publication_state(mode)
+            self.empty_message = str(message)
+
+        def _v2_stop_worker_for_update_apply(self, worker, label, *, wait_ms=1500):
+            del label, wait_ms
+            if worker is not None:
+                worker.cancel()
+                self.waited_workers.append(worker)
+
+    closing = _ClosingWindow()
+    MainWindow._v2_stop_running_qthreads_for_close(closing)
+
+    assert all(
+        worker.cancelled
+        for worker in (closing.snapshot, closing.mutation, closing.job, closing.listener)
+    )
+    assert set(closing.waited_workers) == {
+        closing.snapshot,
+        closing.mutation,
+        closing.job,
+        closing.listener,
+    }
+    assert closing._v2_cloud_authority_state.cancelled is True
+    assert closing._v2_cloud_mutation_generation > 5
+    assert closing._v2_cloud_job_generation > 6
+    assert closing._v2_cloud_change_generation > 7
+    assert closing._v2_cloud_mutation_queue == []
+    assert closing._v2_cloud_active_mutation is None
+    assert closing._v2_cloud_job_workers_by_scope == {}
+    assert closing._v2_cloud_job_scope_by_generation == {}
+    assert set(closing.cleared_modes) == set(ViewMode)
+    assert "closed" in closing.empty_message.casefold()
+    assert closing._v2_cloud_authority_active() is True
+    assert closing._v2_cloud_runtime_instance() is None
+
+
 def test_presence_heartbeat_fails_closed_on_inactive_session(monkeypatch):
     import threading
 
