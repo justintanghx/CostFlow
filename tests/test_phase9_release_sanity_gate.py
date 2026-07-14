@@ -9,10 +9,34 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_release_sanity_gate as mod  # noqa: E402
 
+from costflow import __version__  # noqa: E402
+
 
 def _write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_release_login_uses_committed_client_version(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_request(method: str, url: str, **kwargs):
+        seen.update(method=method, url=url, **kwargs)
+        return mod.HttpResult(200, '{"access_token":"token"}')
+
+    monkeypatch.setattr(mod, "_request", fake_request)
+
+    check, token = mod._login(
+        "https://api.costflowx.com/business-api",
+        username="editor",
+        password="secret",
+        ssl_context=None,
+    )
+
+    assert __version__ == "2.2.2"
+    assert check is None
+    assert token == "token"
+    assert seen["headers"] == {"X-CostFlow-Client-Version": __version__}
 
 
 def test_release_sanity_gate_accepts_waiver_but_does_not_mark_packet_pass(

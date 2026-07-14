@@ -29,6 +29,7 @@ import phase9_encoding_guard  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 from phase9_release_reproducibility import collect_reproducibility_evidence  # noqa: E402
 
+from costflow import __version__  # noqa: E402
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
@@ -195,7 +196,7 @@ def _login(
     result = _request(
         "POST",
         f"{base_url}/auth/login",
-        headers={"X-CostFlow-Client-Version": "2.2.1"},
+        headers={"X-CostFlow-Client-Version": __version__},
         json_body={"username": username, "password": password},
         ssl_context=ssl_context,
     )

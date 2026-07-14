@@ -30,11 +30,13 @@ if str(ROOT) not in sys.path:
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+from costflow import __version__  # noqa: E402
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
+DEFAULT_CLIENT_VERSION = __version__
 
 
 @dataclass(frozen=True)
@@ -632,7 +634,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--client-version",
-        default="2.2.1",
+        default=DEFAULT_CLIENT_VERSION,
         help="Client version header used for smoke requests.",
     )
     parser.add_argument(

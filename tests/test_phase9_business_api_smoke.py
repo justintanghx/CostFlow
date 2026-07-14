@@ -9,6 +9,13 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_business_api_smoke as mod  # noqa: E402
 
+from costflow import __version__  # noqa: E402
+
+
+def test_default_smoke_client_version_matches_committed_release() -> None:
+    assert __version__ == "2.2.2"
+    assert mod.DEFAULT_CLIENT_VERSION == __version__
+
 
 def test_base_url_defaults_to_supabase_business_api_suffix() -> None:
     assert (
