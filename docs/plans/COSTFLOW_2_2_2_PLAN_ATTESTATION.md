@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `115E4AE0A18B506AFCC975404A5C9A2373D9076EF655219D2D9022BAFA1E54F3`
+- Plan SHA-256: `271F04ACF7925CD5E83F77C2F4B0A647AA5D9D51CC848A27C264CF6B7CF5F42A`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -74,6 +74,11 @@ change only when it preserves every binding outcome and does not widen scope.
     rebuilds, exact result/revision/hash parity, strict edit/view/propagation
     latency, production/2x `EXPLAIN ANALYZE BUFFERS`, and COPY/set-based writes
     are release hard gates; scoped Golden evidence cannot substitute for them.
+    Production and distribution-preserving 2x datasets run on the same 4-core/
+    8-GB environment, exact H and database configuration after one warm-up each;
+    three measured runs use their medians. The 2x/production median ratio targets
+    at most 2.2 and fails release above 2.5, in addition to the 30-second and
+    60-second absolute release limits.
 
 ## Release binding rule
 
