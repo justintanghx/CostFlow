@@ -418,7 +418,9 @@ def test_budget_set_current_only_touches_other_current_and_target() -> None:
     )
 
     updates = [
-        call for call in cur.calls if call[0].lower().startswith("update cloud_project_budget_versions")
+        call
+        for call in cur.calls
+        if call[0].lower().startswith("update cloud_project_budget_versions")
     ]
     assert len(updates) == 2
     assert "version_id<>%s" in updates[0][0].lower()
@@ -450,8 +452,7 @@ def test_budget_delete_restore_only_mutates_tab_and_rejects_missing_state(
     assert deleted_at_sql in mutation_sql.lower()
     assert mutation_params == ("local", "project-1")
     assert all(
-        not call[0].lower().startswith("update cloud_project_budget_versions")
-        for call in cur.calls
+        not call[0].lower().startswith("update cloud_project_budget_versions") for call in cur.calls
     )
 
     missing = _RecordingCursor({"exists": 1}, None)
@@ -512,15 +513,13 @@ def test_budget_registry_and_migration_017_cover_typed_operations_and_write_rls(
 
 
 def test_runtime_acl_closure_grants_exact_session_and_master_write_rls() -> None:
-    migration = Path(
-        "business_api/sql/032_runtime_role_acl_closure.sql"
-    ).read_text(encoding="utf-8")
+    migration = Path("business_api/sql/032_runtime_role_acl_closure.sql").read_text(
+        encoding="utf-8"
+    )
     lowered = migration.lower()
 
     assert "revoke all privileges on table public.cloud_sessions" in lowered
-    assert (
-        "select (session_id, user_id, revoked_at, login_at)" in lowered
-    )
+    assert "select (session_id, user_id, revoked_at, login_at)" in lowered
     assert "update (revoked_at)" in lowered
     assert "costflow_business_session_select" in lowered
     assert "costflow_business_session_update" in lowered
@@ -541,15 +540,11 @@ def test_runtime_acl_closure_grants_exact_session_and_master_write_rls() -> None
         "cloud_worker_master",
     ):
         assert f"'{table}'" in lowered
-    assert (
-        "grant select, insert, update on table public.%i to costflow_business"
-        in lowered
-    )
+    assert "grant select, insert, update on table public.%i to costflow_business" in lowered
     assert "costflow_business_runtime_write" in lowered
     assert (
         "create policy costflow_business_runtime_write on public.%i for all "
-        "to costflow_business using (true) with check (true)"
-        in lowered
+        "to costflow_business using (true) with check (true)" in lowered
     )
     for table in (
         "cloud_budget_rows",

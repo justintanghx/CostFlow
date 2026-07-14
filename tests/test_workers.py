@@ -252,6 +252,7 @@ def test_maybe_start_split_precompute_skips_worker_when_cache_fresh(
     from costflow.db import SettingsDAO
     from costflow.services.split_cache import SplitCacheService
     from costflow.split_engine import SplitEngine
+
     window = main_window
     SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     bundle = sample_source_bundle

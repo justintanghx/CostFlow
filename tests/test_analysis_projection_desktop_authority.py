@@ -219,7 +219,9 @@ def test_analysis_projection_live_pages_aggregate_exact_nested_rows_without_loca
     assert client.calls[1]["etag"] == ""
 
 
-def test_analysis_projection_304_revalidates_complete_encrypted_cache(tmp_path, monkeypatch) -> None:
+def test_analysis_projection_304_revalidates_complete_encrypted_cache(
+    tmp_path, monkeypatch
+) -> None:
     db = _db(tmp_path)
     cache = _cache(tmp_path, ttl_seconds=0)
     key = read_models.analysis_projection_cache_key_for_desktop(

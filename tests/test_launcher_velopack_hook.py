@@ -61,9 +61,7 @@ def test_contended_launcher_activates_before_heavy_main_window_import(
     singleton.preacquire_single_instance = lambda _app_id: (
         events.append("preacquire") or (False, 4321)
     )
-    singleton.activate_existing_window = (
-        lambda _pid: events.append("activate") or activation_result
-    )
+    singleton.activate_existing_window = lambda _pid: events.append("activate") or activation_result
     singleton.show_existing_instance_message = lambda: events.append("fallback_message")
     heavy = types.ModuleType("costflow.app.main_window")
 

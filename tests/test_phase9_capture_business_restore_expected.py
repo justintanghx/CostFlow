@@ -132,9 +132,7 @@ def _environ(
     identity_sha256: str | None = None,
 ) -> dict[str, str]:
     return {
-        "COSTFLOW_AUTHORITY_DSN": (
-            f"postgresql://capture:{SECRET}@127.0.0.1:65432/postgres"
-        ),
+        "COSTFLOW_AUTHORITY_DSN": (f"postgresql://capture:{SECRET}@127.0.0.1:65432/postgres"),
         "COSTFLOW_AUTHORITY_DUMP": str(dump_path),
         "COSTFLOW_AUTHORITY_DUMP_SHA256": dump_sha256,
         "COSTFLOW_EXPECTED_PRODUCTION_DB_IDENTITY_SHA256": (
@@ -144,9 +142,7 @@ def _environ(
         "COSTFLOW_SOURCE_TREE": SOURCE_TREE,
         "COSTFLOW_SOURCE_ARCHIVE_SHA256": SOURCE_ARCHIVE_SHA256,
         "COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT": str(tmp_path / "expected.json"),
-        "COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT": str(
-            tmp_path / "capture-evidence.json"
-        ),
+        "COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT": str(tmp_path / "capture-evidence.json"),
     }
 
 
@@ -212,9 +208,7 @@ class _Connection:
             else inventory_table_count
         )
         self.business_tables = spec.business_tables[:actual_table_count]
-        self.public_tables = tuple(
-            sorted({*self.business_tables, *extra_public_tables})
-        )
+        self.public_tables = tuple(sorted({*self.business_tables, *extra_public_tables}))
         self.identity = identity
         self.transaction_read_only = transaction_read_only
         self.transaction_isolation = transaction_isolation
@@ -238,9 +232,7 @@ class _Connection:
                 raise self.begin_error
             return _Result([])
         if "costflow:capture_transaction" in sql:
-            return _Result(
-                [(self.transaction_read_only, self.transaction_isolation)]
-            )
+            return _Result([(self.transaction_read_only, self.transaction_isolation)])
         if self.query_error is not None:
             raise self.query_error
         if "costflow:capture_database_identity" in sql:
@@ -248,20 +240,10 @@ class _Connection:
         if "costflow:capture_table_inventory" in sql:
             assert params is not None
             requested_tables = tuple(params[0])
-            return _Result(
-                [
-                    (name,)
-                    for name in self.public_tables
-                    if name in requested_tables
-                ]
-            )
+            return _Result([(name,) for name in self.public_tables if name in requested_tables])
         if "costflow:capture_table_rows" in sql:
-            name = next(
-                table for table in self.business_tables if f'"{table}"' in sql
-            )
-            return _Result(
-                [(json.dumps({"id": name}, separators=(",", ":")),)]
-            )
+            name = next(table for table in self.business_tables if f'"{table}"' in sql)
+            return _Result([(json.dumps({"id": name}, separators=(",", ":")),)])
         if "costflow:capture_role_memberships" in sql:
             return _Result([])
         if "costflow:capture_roles" in sql:
@@ -280,9 +262,7 @@ class _Connection:
                 ]
             )
         if "costflow:capture_row_security" in sql:
-            return _Result(
-                [(name, True, False) for name in self.business_tables]
-            )
+            return _Result([(name, True, False) for name in self.business_tables])
         if "costflow:capture_policies" in sql:
             return _Result(
                 [
@@ -303,9 +283,7 @@ class _Connection:
         if "costflow:capture_account_uuids" in sql:
             return _Result([(ACCOUNT_UUID,)])
         if "costflow:capture_mfa_identities" in sql:
-            return _Result(
-                [(ACCOUNT_UUID, MFA_UUID, "totp", "verified")]
-            )
+            return _Result([(ACCOUNT_UUID, MFA_UUID, "totp", "verified")])
         raise AssertionError(f"unexpected query: {sql}")
 
     def rollback(self) -> None:
@@ -398,9 +376,7 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
             "bypasses_rls": False,
         }
     ]
-    assert evidence["evidence_type"] == (
-        "costflow.business_restore_expected_capture.v1"
-    )
+    assert evidence["evidence_type"] == ("costflow.business_restore_expected_capture.v1")
     assert evidence["status"] == "passed"
     assert evidence["dump"] == {"sha256": dump_sha256, "verified": True}
     assert evidence["production_database_identity"] == {
@@ -571,9 +547,7 @@ def test_authority_inventory_must_contain_all_43_frozen_d043_business_tables(
     )
 
     assert result == 5
-    assert json.loads(output.getvalue())["error_code"] == (
-        "business_table_inventory_mismatch"
-    )
+    assert json.loads(output.getvalue())["error_code"] == ("business_table_inventory_mismatch")
     assert connection.rollback_count == 1
     assert not (tmp_path / "expected.json").exists()
     assert not (tmp_path / "capture-evidence.json").exists()
@@ -598,9 +572,7 @@ def test_inventory_query_uses_frozen_d043_names_and_excludes_unrelated_public_ta
 
     assert result == 0
     manifest = json.loads((tmp_path / "expected.json").read_text(encoding="utf-8"))
-    assert tuple(item["name"] for item in manifest["business_tables"]) == (
-        D043_BUSINESS_TABLES
-    )
+    assert tuple(item["name"] for item in manifest["business_tables"]) == (D043_BUSINESS_TABLES)
     inventory_call = next(
         (sql, params)
         for sql, params in connection.calls
@@ -651,9 +623,7 @@ def test_capture_requires_login_capability_on_costflow_business_role(
     )
 
     assert result == 5
-    assert json.loads(output.getvalue())["error_code"] == (
-        "costflow_business_login_required"
-    )
+    assert json.loads(output.getvalue())["error_code"] == ("costflow_business_login_required")
     assert connection.rollback_count == 1
     assert not (tmp_path / "expected.json").exists()
 
@@ -912,9 +882,7 @@ def test_ssh_admin_capture_uses_one_read_only_session_for_tables_roles_and_auth(
     assert "costflow:capture_roles" in markers
     assert "costflow:capture_account_uuids" in markers
     assert "costflow:capture_mfa_identities" in markers
-    evidence = json.loads(
-        (tmp_path / "capture-evidence.json").read_text(encoding="utf-8")
-    )
+    evidence = json.loads((tmp_path / "capture-evidence.json").read_text(encoding="utf-8"))
     assert evidence["authority_transport"] == {"mode": "ssh_admin"}
 
 
@@ -974,9 +942,7 @@ def test_ssh_admin_csv_frames_return_rows_in_process_without_raw_output(
     monkeypatch.setenv("POSTGRES_PASSWORD", SECRET)
     monkeypatch.setenv("COSTFLOW_AUTHORITY_DSN", f"postgresql://user:{SECRET}@db/x")
     dump_path, dump_sha256 = _dump(tmp_path)
-    config = mod._load_ssh_admin_config(
-        _ssh_environ(tmp_path, dump_path, dump_sha256)
-    )
+    config = mod._load_ssh_admin_config(_ssh_environ(tmp_path, dump_path, dump_sha256))
     process = _ScriptedProcess(
         "\n".join(
             (
@@ -1002,13 +968,11 @@ def test_ssh_admin_csv_frames_return_rows_in_process_without_raw_output(
         nonce_factory=iter(("begin", "accounts", "rollback")).__next__,
     )
     connection.execute(
-        "begin isolation level repeatable read read only "
-        "/* costflow:capture_begin */"
+        "begin isolation level repeatable read read only /* costflow:capture_begin */"
     )
     rows = list(
         connection.execute(
-            "select id::text from auth.users order by id::text "
-            "/* costflow:capture_account_uuids */"
+            "select id::text from auth.users order by id::text /* costflow:capture_account_uuids */"
         )
     )
     connection.rollback()
@@ -1033,9 +997,7 @@ def test_ssh_admin_csv_frame_accepts_large_authority_row_and_restores_limit(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
-    config = mod._load_ssh_admin_config(
-        _ssh_environ(tmp_path, dump_path, dump_sha256)
-    )
+    config = mod._load_ssh_admin_config(_ssh_environ(tmp_path, dump_path, dump_sha256))
     original_limit = csv.field_size_limit()
     large_row = "x" * (original_limit + 1)
     process = _ScriptedProcess(
@@ -1133,9 +1095,7 @@ def test_ssh_admin_process_stderr_retains_only_sanitized_sqlstate(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
-    config = mod._load_ssh_admin_config(
-        _ssh_environ(tmp_path, dump_path, dump_sha256)
-    )
+    config = mod._load_ssh_admin_config(_ssh_environ(tmp_path, dump_path, dump_sha256))
     process = _ScriptedProcess("", f"ERROR: 42501 {SECRET}\n")
     process.returncode = 1
     connection = mod.SshAdminPsqlConnection(
@@ -1155,9 +1115,7 @@ def test_ssh_admin_transport_rejects_write_and_role_change_before_remote_io(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
-    config = mod._load_ssh_admin_config(
-        _ssh_environ(tmp_path, dump_path, dump_sha256)
-    )
+    config = mod._load_ssh_admin_config(_ssh_environ(tmp_path, dump_path, dump_sha256))
     process = _ScriptedProcess("")
     connection = mod.SshAdminPsqlConnection(
         config,

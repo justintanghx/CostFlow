@@ -22,9 +22,7 @@ def _runtime(**updates):
 def _good_service():
     return {
         "ports": ["443:443/tcp"],
-        "deploy": {
-            "resources": {"limits": {"memory": "1G", "cpus": "1.0", "pids": 256}}
-        },
+        "deploy": {"resources": {"limits": {"memory": "1G", "cpus": "1.0", "pids": 256}}},
         "restart": "unless-stopped",
         "healthcheck": {
             "test": [
@@ -85,7 +83,9 @@ def test_port_scan_handles_target_only_remapped_and_loopback_compose_forms(
     service = _good_service()
     service["ports"] = [port]
 
-    public_codes = {code for code in _codes({"services": {"api": service}}) if code.startswith("public_")}
+    public_codes = {
+        code for code in _codes({"services": {"api": service}}) if code.startswith("public_")
+    }
 
     assert public_codes == ({expected_code} if expected_code else set())
 
@@ -133,15 +133,65 @@ def test_swap_reports_low_and_invalid_values_without_raising():
     "healthcheck",
     [
         {"test": ["NONE"], "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "10s"},
-        {"disable": True, "test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "10s"},
-        {"disable": "true", "test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "10s"},
+        {
+            "disable": True,
+            "test": ["CMD", "true"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
+        {
+            "disable": "true",
+            "test": ["CMD", "true"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
         {"test": True, "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "10s"},
-        {"test": ["CMD", "true"], "interval": "later", "timeout": "5s", "retries": 3, "start_period": "10s"},
-        {"test": ["CMD", "true"], "interval": "30s", "timeout": "0s", "retries": 3, "start_period": "10s"},
-        {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 0, "start_period": "10s"},
-        {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": "many", "start_period": "10s"},
-        {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "invalid"},
-        {"test": ["CMD", "true"], "interval": "30s", "timeout": "5s", "retries": 3, "start_period": "10s"},
+        {
+            "test": ["CMD", "true"],
+            "interval": "later",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
+        {
+            "test": ["CMD", "true"],
+            "interval": "30s",
+            "timeout": "0s",
+            "retries": 3,
+            "start_period": "10s",
+        },
+        {
+            "test": ["CMD", "true"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 0,
+            "start_period": "10s",
+        },
+        {
+            "test": ["CMD", "true"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": "many",
+            "start_period": "10s",
+        },
+        {
+            "test": ["CMD", "true"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "invalid",
+        },
+        {
+            "test": ["CMD", "true"],
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "start_period": "10s",
+        },
         {
             "test": ["CMD", "python", "-c", "import urllib.request"],
             "interval": "30s",
@@ -217,7 +267,9 @@ def test_secret_scan_detects_split_flag_value_literals_without_emitting_values(c
     secret_findings = [item for item in findings if item.code == "compose_secret"]
 
     assert len(secret_findings) == 2
-    assert all("literal-" not in item.path and "literal-" not in item.fix for item in secret_findings)
+    assert all(
+        "literal-" not in item.path and "literal-" not in item.fix for item in secret_findings
+    )
 
 
 @pytest.mark.parametrize(
@@ -239,7 +291,9 @@ def test_secret_scan_detects_normalized_split_flag_aliases_without_emitting_valu
     ]
 
     assert len(secret_findings) == 1
-    assert all("literal-" not in item.path and "literal-" not in item.fix for item in secret_findings)
+    assert all(
+        "literal-" not in item.path and "literal-" not in item.fix for item in secret_findings
+    )
 
 
 @pytest.mark.parametrize(
@@ -265,9 +319,7 @@ def test_bad_fixtures_report_every_control_and_safe_paths_only():
                 "environment": {"DB_PASSWORD": "literal-value"},
                 "labels": {"url": "postgresql://literal-host"},
                 "command": ["--token", "literal-value"],
-                "deploy": {
-                    "resources": {"limits": {"memory": "0", "cpus": "0", "pids": "bad"}}
-                },
+                "deploy": {"resources": {"limits": {"memory": "0", "cpus": "0", "pids": "bad"}}},
                 "restart": "no",
                 "healthcheck": {"test": []},
             }

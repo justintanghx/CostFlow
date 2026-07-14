@@ -247,8 +247,7 @@ def test_login_form_ignores_repeat_submit_while_worker_is_in_flight(qapp):
         release.set()
         assert _wait(
             qapp,
-            lambda: submitted == [True]
-            and all(not worker.isRunning() for worker in workers),
+            lambda: submitted == [True] and all(not worker.isRunning() for worker in workers),
         )
         assert len(calls) == 1
         assert submitted == [True]

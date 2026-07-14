@@ -308,7 +308,9 @@ def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() ->
 def test_a8_child_revision_changes_budget_etag() -> None:
     runner = _Runner()
     app = create_app(
-        Settings(api_version="0.1.0", min_client_version="2.2.0", supabase_url="x", supabase_anon_key="x"),
+        Settings(
+            api_version="0.1.0", min_client_version="2.2.0", supabase_url="x", supabase_anon_key="x"
+        ),
         auth_backend=_Auth(),
         read_model_provider=PostgresReadModelProvider("postgresql://offline", query_runner=runner),
     )

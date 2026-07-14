@@ -1549,10 +1549,21 @@ def test_off_process_delete_does_not_fallback_to_local_write_when_api_is_unavail
         read_models,
         "load_off_process_costs_for_desktop",
         lambda _db, _cloud: read_models.OffProcessCostReadResult(
-            rows=[{"id": "opc-1", "project_id": "project-uid", "project_name": "Alpha",
-                   "cost_code": "03-32", "amount": "100", "cost_item": "Permit",
-                   "cost_desc": "", "vendor_id": "", "payee": "Acme Co",
-                   "pay_date": "20260701", "include_in_dynamic": "是"}],
+            rows=[
+                {
+                    "id": "opc-1",
+                    "project_id": "project-uid",
+                    "project_name": "Alpha",
+                    "cost_code": "03-32",
+                    "amount": "100",
+                    "cost_item": "Permit",
+                    "cost_desc": "",
+                    "vendor_id": "",
+                    "payee": "Acme Co",
+                    "pay_date": "20260701",
+                    "include_in_dynamic": "是",
+                }
+            ],
             source="api_live",
             snapshot_version="off_process_costs:offline-delete",
         ),
@@ -1885,7 +1896,7 @@ def test_off_process_import_uses_business_api_authority_when_flag_enabled(
     monkeypatch.setattr(
         window,
         "_v2_run_business_import_file_lifecycle",
-        lambda **kwargs: (lifecycle_calls.append(kwargs) or ("confirmed", {"rows_imported": 1})),
+        lambda **kwargs: lifecycle_calls.append(kwargs) or ("confirmed", {"rows_imported": 1}),
     )
     monkeypatch.setattr(
         window,

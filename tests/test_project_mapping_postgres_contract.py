@@ -44,7 +44,11 @@ def _body(operation: str, token: str = "Project Two", **payload: Any) -> Mutatio
 
 
 def test_mapping_registry_impact_and_bind_scope_contract() -> None:
-    assert {("bind", "project_mapping"), ("unbind", "project_mapping"), ("restore_automatic", "project_mapping")} <= set(MUTATION_HANDLERS)
+    assert {
+        ("bind", "project_mapping"),
+        ("unbind", "project_mapping"),
+        ("restore_automatic", "project_mapping"),
+    } <= set(MUTATION_HANDLERS)
     impact = ImpactGraph().resolve("bind", "project_mapping")
     assert impact.compute_jobs == ["rebuild_project_resolution", "recalculate_project_rollups"]
 
@@ -83,8 +87,22 @@ def test_mapping_unbind_restore_and_authoritative_affected_sources() -> None:
     reread = _Cursor(
         {"project_id": "P2", "mapping_state": "manual_override"},
         fetched=[
-            {"source_key": "speed", "record_key": "1", "sw_project_addr": "Project Two", "desc_project": "", "desc_project_addr": "", "raw_json": {}},
-            {"source_key": "speed", "record_key": "2", "sw_project_addr": "Other", "desc_project": "", "desc_project_addr": "", "raw_json": {}},
+            {
+                "source_key": "speed",
+                "record_key": "1",
+                "sw_project_addr": "Project Two",
+                "desc_project": "",
+                "desc_project_addr": "",
+                "raw_json": {},
+            },
+            {
+                "source_key": "speed",
+                "record_key": "2",
+                "sw_project_addr": "Other",
+                "desc_project": "",
+                "desc_project_addr": "",
+                "raw_json": {},
+            },
         ],
     )
     authoritative = asyncio.run(read_authoritative_mutation(reread, _body("bind", project_id="P2")))
@@ -110,9 +128,11 @@ def test_mapping_identity_and_automatic_projection_matching_are_fail_closed() ->
 
 
 def test_mapping_typed_write_migration_restricts_role_and_operation_set() -> None:
-    migration = open(
-        "business_api/sql/029_project_mapping_typed_write.sql", encoding="utf-8"
-    ).read().lower()
+    migration = (
+        open("business_api/sql/029_project_mapping_typed_write.sql", encoding="utf-8")
+        .read()
+        .lower()
+    )
 
     assert "to_regclass('public.cloud_project_mapping')" in migration
     assert "grant select, insert, update on cloud_project_mapping to costflow_business" in migration

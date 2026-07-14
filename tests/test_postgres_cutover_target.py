@@ -143,9 +143,7 @@ class _HarnessAdapter(PostgresCutoverTargetAdapter):
         super().__init__(object(), authoritative_org_id="org-prod")
         self._active_run_id = "run-1"
         self.actions: list[str] = []
-        self.persisted = [
-            {"org_id": "org-prod", "project_id": "p1", "project_name": "Alpha"}
-        ]
+        self.persisted = [{"org_id": "org-prod", "project_id": "p1", "project_name": "Alpha"}]
 
     def _create_temporary_table(self, temporary_table: str, target_table: str) -> None:
         self.actions.append(f"create:{temporary_table}:{target_table}")
@@ -319,7 +317,7 @@ def test_committed_cutover_rollback_verifies_applied_then_before_hash() -> None:
     assert restored == 1
     assert connection.commits == 1
     assert connection.rollbacks == 0
-    assert any("insert into public.\"cloud_project_master\"" in sql for sql, _ in connection.calls)
+    assert any('insert into public."cloud_project_master"' in sql for sql, _ in connection.calls)
     assert any("status = 'rolled_back'" in sql for sql, _ in connection.calls)
 
 

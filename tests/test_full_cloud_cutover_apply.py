@@ -532,9 +532,7 @@ def test_cutover_parity_hash_normalizes_postgres_numeric_and_timestamp_types() -
 
     assert canonical_target_rows_hash(
         [source], primary_key=("id",), columns=tuple(source)
-    ) == canonical_target_rows_hash(
-        [persisted], primary_key=("id",), columns=tuple(source)
-    )
+    ) == canonical_target_rows_hash([persisted], primary_key=("id",), columns=tuple(source))
 
     with pytest.raises(ValueError, match="non-finite"):
         canonical_target_rows_hash(

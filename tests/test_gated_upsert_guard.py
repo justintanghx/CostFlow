@@ -824,7 +824,11 @@ def test_project_mapping_noop_skips_sync(tmp_path):
 
         def read_project_mapping(self, token):
             return ConditionalReadResult(
-                {"payload": {"mapping": {"source_project_token": token, "revision": self.revision}}},
+                {
+                    "payload": {
+                        "mapping": {"source_project_token": token, "revision": self.revision}
+                    }
+                },
                 200,
                 f"mapping-v{self.revision}",
                 False,

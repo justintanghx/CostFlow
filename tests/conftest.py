@@ -47,7 +47,7 @@ def _replace_source_test_seed(
             conn.executemany(sql, all_values)
 
 
-setattr(FlowTransactionDAO, "replace_source", _replace_source_test_seed)
+FlowTransactionDAO.replace_source = _replace_source_test_seed
 
 # Synthetic rows keyed by costflow column key. Each dict only needs to set the
 # columns that matter for the tests; unset columns default to "". The data
@@ -155,7 +155,9 @@ def build_sample_source_bundle(path: str = "cloud://test/source_rows"):
             for idx, name in enumerate(SAMPLE_PROJECTS, start=1)
         ]
     )
-    vendor_names = sorted({str(row.get("payee") or "").strip() for row in _SAMPLE_ROWS if row.get("payee")})
+    vendor_names = sorted(
+        {str(row.get("payee") or "").strip() for row in _SAMPLE_ROWS if row.get("payee")}
+    )
     vendors = VendorIndex(
         [
             Vendor(

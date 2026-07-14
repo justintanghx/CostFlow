@@ -41,11 +41,36 @@ def _ramp_zip() -> bytes:
     writer = csv.writer(csv_output)
     writer.writerow(
         [
-            "Transaction Date", "Intacct Project", "Has Receipt", "Receipts Link", "Memo",
-            "Intacct Category", "Cost Code ID", "Cost Code", "User", "Card Last 4", "Merchant Name", "Amount",
+            "Transaction Date",
+            "Intacct Project",
+            "Has Receipt",
+            "Receipts Link",
+            "Memo",
+            "Intacct Category",
+            "Cost Code ID",
+            "Cost Code",
+            "User",
+            "Card Last 4",
+            "Merchant Name",
+            "Amount",
         ]
     )
-    writer.writerow(["2026-05-31", "789 Pine Ave", "Yes", "http://receipt", "Material", "Supplies", "04-02-0010", "Concrete", "Alice", "1234", "Store", "300"])
+    writer.writerow(
+        [
+            "2026-05-31",
+            "789 Pine Ave",
+            "Yes",
+            "http://receipt",
+            "Material",
+            "Supplies",
+            "04-02-0010",
+            "Concrete",
+            "Alice",
+            "1234",
+            "Store",
+            "300",
+        ]
+    )
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         archive.writestr("ramp.csv", csv_output.getvalue())
     return output.getvalue()
@@ -63,10 +88,35 @@ def _speed_lark_workbook() -> bytes:
 
 GOLDENS = {
     "source_speed_lark": ("speed.xlsx", _speed_lark_workbook),
-    "source_payment_lark": ("payment.xlsx", lambda: _workbook_bytes({"Payment Request 2026": [["Request No.", "Level"], ["202602130135", "Entity Expense"]]})),
+    "source_payment_lark": (
+        "payment.xlsx",
+        lambda: _workbook_bytes(
+            {"Payment Request 2026": [["Request No.", "Level"], ["202602130135", "Entity Expense"]]}
+        ),
+    ),
     "source_ramp": ("ramp.zip", _ramp_zip),
-    "project_master": ("projects.xlsx", lambda: _workbook_bytes({"Projects": [["Project ID", "Project Number", "Project Name"], ["p1", "P-1", "Project One"]]})),
-    "vendor_master": ("vendors.xlsx", lambda: _workbook_bytes({"Vendors": [["Vendor ID", "Vendor Number", "Vendor Name", "Scope of Work"], ["v1", "V-1", "Vendor One", "Concrete"]]})),
+    "project_master": (
+        "projects.xlsx",
+        lambda: _workbook_bytes(
+            {
+                "Projects": [
+                    ["Project ID", "Project Number", "Project Name"],
+                    ["p1", "P-1", "Project One"],
+                ]
+            }
+        ),
+    ),
+    "vendor_master": (
+        "vendors.xlsx",
+        lambda: _workbook_bytes(
+            {
+                "Vendors": [
+                    ["Vendor ID", "Vendor Number", "Vendor Name", "Scope of Work"],
+                    ["v1", "V-1", "Vendor One", "Concrete"],
+                ]
+            }
+        ),
+    ),
     "off_process_cost": (
         "costs.xlsx",
         lambda: _workbook_bytes(
@@ -78,11 +128,49 @@ GOLDENS = {
             }
         ),
     ),
-    "worker_roster": ("workers.xlsx", lambda: _workbook_bytes({"Workers": [["Name", "Trade", "Hour Rate", "Cost Code"], ["John", "Framing", 45, "06-11-0010"]]})),
-    "project_area": ("area.xlsx", lambda: _workbook_bytes({"Area": [["Name", "Notes", "Remarks", "Parent items", "Scope of Work", "Project"], ["Lot Size", "9615 SF", "", "Unit", "", "Project One"]]})),
-    "contract_ledger": ("contracts.xlsx", lambda: _workbook_bytes({"Contracts": [["Project", "Scope of Work", "Vendor", "Awarded", "Awarded Bidder", "Amount"], ["Project One", "Concrete", "Vendor One", 1, "Vendor One", 1000]]})),
-    "project_budget": ("budget.xlsx", lambda: _workbook_bytes({"P-1": [["Cost Code", "Budget Amount"], ["04-02-0010", 100]]})),
-    "cost_code_dict": ("codes.xlsx", lambda: _workbook_bytes({"Codes": [["Scope"], ["Cost Code", "Description"], ["04-02-0010", "Concrete"]]})),
+    "worker_roster": (
+        "workers.xlsx",
+        lambda: _workbook_bytes(
+            {
+                "Workers": [
+                    ["Name", "Trade", "Hour Rate", "Cost Code"],
+                    ["John", "Framing", 45, "06-11-0010"],
+                ]
+            }
+        ),
+    ),
+    "project_area": (
+        "area.xlsx",
+        lambda: _workbook_bytes(
+            {
+                "Area": [
+                    ["Name", "Notes", "Remarks", "Parent items", "Scope of Work", "Project"],
+                    ["Lot Size", "9615 SF", "", "Unit", "", "Project One"],
+                ]
+            }
+        ),
+    ),
+    "contract_ledger": (
+        "contracts.xlsx",
+        lambda: _workbook_bytes(
+            {
+                "Contracts": [
+                    ["Project", "Scope of Work", "Vendor", "Awarded", "Awarded Bidder", "Amount"],
+                    ["Project One", "Concrete", "Vendor One", 1, "Vendor One", 1000],
+                ]
+            }
+        ),
+    ),
+    "project_budget": (
+        "budget.xlsx",
+        lambda: _workbook_bytes({"P-1": [["Cost Code", "Budget Amount"], ["04-02-0010", 100]]}),
+    ),
+    "cost_code_dict": (
+        "codes.xlsx",
+        lambda: _workbook_bytes(
+            {"Codes": [["Scope"], ["Cost Code", "Description"], ["04-02-0010", "Concrete"]]}
+        ),
+    ),
 }
 
 
@@ -222,13 +310,33 @@ def test_file_import_parser_rejects_invalid_format(import_type: str) -> None:
 
 
 def _impact(entity_type: str) -> ImpactRule:
-    return ImpactRule(operation="import", entity_type=entity_type, direct_tables=[entity_type], read_models=[], compute_jobs=[], cache_scopes=[])
+    return ImpactRule(
+        operation="import",
+        entity_type=entity_type,
+        direct_tables=[entity_type],
+        read_models=[],
+        compute_jobs=[],
+        cache_scopes=[],
+    )
 
 
 async def _apply_source(repository: InMemoryBusinessRepository, parsed, key: str):
     return await repository.import_source(
-        SourceImportRequest(source_kind=parsed.source_kind, source_key=parsed.source_key, base_revision=0, client_import_id=key, actor_session_id="s", idempotency_key=key, source_detail=parsed.source_detail, rows=parsed.rows, rows_skipped=parsed.rows_skipped),
-        user=UserContext(user_id="u1"), impact=_impact("source_rows"), operation_id="op", diagnostics_id="diag",
+        SourceImportRequest(
+            source_kind=parsed.source_kind,
+            source_key=parsed.source_key,
+            base_revision=0,
+            client_import_id=key,
+            actor_session_id="s",
+            idempotency_key=key,
+            source_detail=parsed.source_detail,
+            rows=parsed.rows,
+            rows_skipped=parsed.rows_skipped,
+        ),
+        user=UserContext(user_id="u1"),
+        impact=_impact("source_rows"),
+        operation_id="op",
+        diagnostics_id="diag",
     )
 
 
@@ -254,8 +362,22 @@ async def _file_import_golden_parse_and_apply(import_type: str) -> None:
         assert first.rows_imported == len(parsed.rows)
         assert repository.source_imports
         return
-    first = await apply_business_file_import(repository, parsed, user=UserContext(user_id="u1"), impact=_impact(parsed.entity_type), operation_id="op", diagnostics_id="diag")
-    duplicate = await apply_business_file_import(repository, parsed, user=UserContext(user_id="u1"), impact=_impact(parsed.entity_type), operation_id="op2", diagnostics_id="diag2")
+    first = await apply_business_file_import(
+        repository,
+        parsed,
+        user=UserContext(user_id="u1"),
+        impact=_impact(parsed.entity_type),
+        operation_id="op",
+        diagnostics_id="diag",
+    )
+    duplicate = await apply_business_file_import(
+        repository,
+        parsed,
+        user=UserContext(user_id="u1"),
+        impact=_impact(parsed.entity_type),
+        operation_id="op2",
+        diagnostics_id="diag2",
+    )
     assert first["rows_imported"] == len(parsed.rows)
     assert duplicate["revision"] == 2
     assert repository.file_import_audits

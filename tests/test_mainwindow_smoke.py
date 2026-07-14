@@ -648,8 +648,10 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window, 
     monkeypatch.setattr(
         read_models,
         "load_cost_summary_view_for_desktop",
-        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: read_models.ReadModelViewResult(
-            view=api_view, source="api_live", snapshot_version="cost_summary:permission-denied"
+        lambda db, cloud, filters=None, user_id="local", include_unconfirmed=True, cached_only=False, fallback_view=None: (
+            read_models.ReadModelViewResult(
+                view=api_view, source="api_live", snapshot_version="cost_summary:permission-denied"
+            )
         ),
     )
     monkeypatch.setattr(
@@ -1138,7 +1140,10 @@ def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch
             PresentedRow(
                 row_key="PMAP-1",
                 section="confirmed",
-                values={"summary_project_id": "PMAP-1", "summary_project_name": "Project Mapping Smoke"},
+                values={
+                    "summary_project_id": "PMAP-1",
+                    "summary_project_name": "Project Mapping Smoke",
+                },
             ),
         ),
     )

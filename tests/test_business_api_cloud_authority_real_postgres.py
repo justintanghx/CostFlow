@@ -205,12 +205,11 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 grants = [dict(row) for row in await cur.fetchall()]
                 assert [row["table_name"] for row in grants] == sorted(runtime_write_tables)
                 assert all(
-                    row["can_select"] and row["can_insert"] and row["can_update"]
-                    for row in grants
+                    row["can_select"] and row["can_insert"] and row["can_update"] for row in grants
                 )
-                assert {
-                    row["table_name"] for row in grants if row["can_delete"]
-                } == {"cloud_budget_rows"}
+                assert {row["table_name"] for row in grants if row["can_delete"]} == {
+                    "cloud_budget_rows"
+                }
                 await cur.execute(
                     """select tablename,cmd,roles,qual,with_check
                     from pg_policies
@@ -221,9 +220,7 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                     (runtime_write_tables,),
                 )
                 write_policies = [dict(row) for row in await cur.fetchall()]
-                assert [row["tablename"] for row in write_policies] == sorted(
-                    runtime_write_tables
-                )
+                assert [row["tablename"] for row in write_policies] == sorted(runtime_write_tables)
                 assert all(row["cmd"] == "ALL" for row in write_policies)
                 assert all(row["roles"] == ["costflow_business"] for row in write_policies)
                 assert all(row["qual"] == "true" for row in write_policies)
@@ -333,8 +330,7 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
 
 def test_cutover_policy_targets_have_complete_real_postgres_schema_matrix() -> None:
     assert CUTOVER_POLICY_PATH.is_file(), (
-        f"full-cloud cutover policy is required for the real PostgreSQL gate: "
-        f"{CUTOVER_POLICY_PATH}"
+        f"full-cloud cutover policy is required for the real PostgreSQL gate: {CUTOVER_POLICY_PATH}"
     )
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())

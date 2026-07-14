@@ -52,9 +52,7 @@ class FixtureTarget:
     def fetch_records(self, spec, source_keys):
         wanted = set(source_keys)
         return tuple(
-            record
-            for key, record in self.tables.get(spec.target_name, {}).items()
-            if key in wanted
+            record for key, record in self.tables.get(spec.target_name, {}).items() if key in wanted
         )
 
     def insert_missing(self, spec, records):
@@ -138,9 +136,7 @@ def _existing_record(source_rows) -> HistoryRecord:
 def test_durable_delta_applies_missing_only_verifies_manifest_and_reruns_with_zero_writes():
     source_rows = _source_rows()
     approved = _existing_record(source_rows)
-    target = FixtureTarget(
-        {"business_audit_history": {approved.source_key: approved}}
-    )
+    target = FixtureTarget({"business_audit_history": {approved.source_key: approved}})
     source = FixtureSource(
         source_rows,
         {
@@ -156,7 +152,10 @@ def test_durable_delta_applies_missing_only_verifies_manifest_and_reruns_with_ze
     assert first.applied_rows == 3
     assert first.manifest_writes == 4
     assert first.total_writes == 7
-    assert target.tables["business_audit_history"][approved.source_key].payload["new_value"] == "approved"
+    assert (
+        target.tables["business_audit_history"][approved.source_key].payload["new_value"]
+        == "approved"
+    )
     assert approved.source_key not in target.inserted_keys
     audit = next(item for item in first.tables if item.source_name == "audit_log")
     adjustment = next(item for item in first.tables if item.source_name == "adjustment_log")
@@ -187,9 +186,7 @@ def test_durable_delta_never_overwrites_existing_non_parity_row_and_rolls_back()
         reference_key=approved.reference_key,
         key_amount=approved.key_amount,
     )
-    target = FixtureTarget(
-        {"business_audit_history": {changed.source_key: changed}}
-    )
+    target = FixtureTarget({"business_audit_history": {changed.source_key: changed}})
     source = FixtureSource(source_rows, {"conflict_log": []})
 
     with pytest.raises(RuntimeError, match="parity-approved"):
@@ -302,7 +299,9 @@ def test_postgres_apply_is_parameterized_missing_only_and_manifest_upsert_is_cha
     )
     assert adapter.upsert_manifest(manifest) == 1
 
-    insert_call = next(call for call in connection.cursor_instance.calls if call[0] == "executemany")
+    insert_call = next(
+        call for call in connection.cursor_instance.calls if call[0] == "executemany"
+    )
     assert "on conflict (source_key) do nothing" in insert_call[1].lower()
     assert "%s" in insert_call[1]
     assert "sensitive-value-never-in-sql" not in insert_call[1]
@@ -381,9 +380,7 @@ def test_nonproduction_baseline_normalizes_conflict_line_endings_but_rejects_con
     copied_fixture.parent.mkdir(parents=True)
     shutil.copytree(fixture_dir, copied_fixture)
     conflicts = copied_fixture / "necessary_conflicts.json"
-    canonical_conflicts = (
-        conflicts.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-    )
+    canonical_conflicts = conflicts.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     conflicts.write_bytes(canonical_conflicts.replace(b"\n", b"\r\n"))
     monkeypatch.setattr("scripts.phase9_durable_delta.ROOT", copied_root)
 
@@ -404,9 +401,11 @@ def test_nonproduction_baseline_normalizes_conflict_line_endings_but_rejects_con
 
 
 def test_migration_025_creates_durable_targets_and_change_only_manifest_columns():
-    sql = Path("business_api/sql/025_durable_missing_only_delta.sql").read_text(
-        encoding="utf-8"
-    ).lower()
+    sql = (
+        Path("business_api/sql/025_durable_missing_only_delta.sql")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
 
     assert "create table if not exists public.business_audit_history" in sql
     assert "create table if not exists public.business_adjustment_history" in sql

@@ -37,10 +37,7 @@ class _VendorCursor:
             self._rows = []
         elif "from business_flow_projection_outputs" in normalized:
             self._rows = [{"output_revision": 11}]
-        elif (
-            "from business_projection_revisions" in normalized
-            and "for update" in normalized
-        ):
+        elif "from business_projection_revisions" in normalized and "for update" in normalized:
             self._rows = [{"revision": 4}]
         elif "from cloud_vendor_master" in normalized:
             self._rows = [
@@ -146,14 +143,10 @@ class _SupplierCursor:
         if "from business_supplier_rollup_outputs" in normalized:
             self._rows = []
         elif (
-            "from business_compute_jobs" in normalized
-            and "rebuild_vendor_resolution" in normalized
+            "from business_compute_jobs" in normalized and "rebuild_vendor_resolution" in normalized
         ):
             self._rows = [{"output_revision": 5}]
-        elif (
-            "from business_projection_revisions" in normalized
-            and "for update" in normalized
-        ):
+        elif "from business_projection_revisions" in normalized and "for update" in normalized:
             self._rows = [{"revision": 2}]
         elif "from cloud_vendor_master" in normalized:
             self._rows = [
@@ -443,9 +436,7 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
 
 
 def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() -> None:
-    vendor_cursor = _ReplayCursor(
-        {"output_revision": 8, "row_count": 3, "flow_output_revision": 7}
-    )
+    vendor_cursor = _ReplayCursor({"output_revision": 8, "row_count": 3, "flow_output_revision": 7})
     supplier_cursor = _ReplayCursor(
         {
             "output_revision": 9,
@@ -455,9 +446,7 @@ def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() 
         }
     )
 
-    vendor = asyncio.run(
-        rebuild_vendor_resolution(vendor_cursor, {"job_id": "vendor-replay"})
-    )
+    vendor = asyncio.run(rebuild_vendor_resolution(vendor_cursor, {"job_id": "vendor-replay"}))
     supplier = asyncio.run(
         recalculate_supplier_rollups(supplier_cursor, {"job_id": "supplier-replay"})
     )
@@ -573,9 +562,11 @@ def test_typed_completion_rejects_partial_output_manifest(
 
 
 def test_migration_028_defines_private_typed_vendor_and_supplier_outputs() -> None:
-    sql = Path("business_api/sql/028_vendor_supplier_projection.sql").read_text(
-        encoding="utf-8"
-    ).lower()
+    sql = (
+        Path("business_api/sql/028_vendor_supplier_projection.sql")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
 
     for table in (
         "business_vendor_resolution_rows",

@@ -145,7 +145,9 @@ def _arm_sync_window(window, monkeypatch):
     monkeypatch.setattr(window, "set_source_refresh_progress", lambda *a, **k: None)
     monkeypatch.setattr(window, "_start_next_lark_source_refresh", lambda *a, **k: None)
     monkeypatch.setattr(window, "finish_combined_refresh_if_ready", lambda *a, **k: None)
-    monkeypatch.setattr(window, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(
+        window, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
+    )
     monkeypatch.setattr(window, "schedule_refresh_reload", lambda: calls.append("reload"))
     monkeypatch.setattr(
         type(window), "load_default_excel", lambda self, **k: calls.append(1), raising=False

@@ -115,7 +115,9 @@ async def _golden_parse_apply_and_idempotency() -> None:
     payload = _speed_upload()
     apply = _source_apply(repository, user)
     first = await service.process_bytes(user=user, request=_request(), data=payload, apply=apply)
-    duplicate = await service.process_bytes(user=user, request=_request(), data=payload, apply=apply)
+    duplicate = await service.process_bytes(
+        user=user, request=_request(), data=payload, apply=apply
+    )
 
     assert first["rows_imported"] == 1
     assert duplicate == first
@@ -135,7 +137,9 @@ async def _denies_before_reading_bytes() -> None:
     user = UserContext(user_id="u1", role="guest")
 
     with pytest.raises(ImportAuthorizationError):
-        await service.process(user=user, request=_request(), stream=_UnreadableStream(), apply=_apply)
+        await service.process(
+            user=user, request=_request(), stream=_UnreadableStream(), apply=_apply
+        )
 
 
 def test_secure_import_rejects_oversize_and_parser_failure_without_success() -> None:
@@ -143,15 +147,21 @@ def test_secure_import_rejects_oversize_and_parser_failure_without_success() -> 
 
 
 async def _rejects_oversize_and_parser_failure_without_success() -> None:
-    service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1", max_bytes=4)
+    service = SecureImportService(
+        repository=InMemoryBusinessRepository(), org_id="org-1", max_bytes=4
+    )
     user = UserContext(user_id="u1", role="editor")
     with pytest.raises(ValueError, match="exceeds 50 MB"):
-        await service.process_bytes(user=user, request=_request(key="large"), data=b"12345", apply=_apply)
+        await service.process_bytes(
+            user=user, request=_request(key="large"), data=b"12345", apply=_apply
+        )
     assert not service._runs.runs
 
     service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
     with pytest.raises(RuntimeError):
-        await service.process_bytes(user=user, request=_request(key="bad"), data=b"not-an-xlsx", apply=_apply)
+        await service.process_bytes(
+            user=user, request=_request(key="bad"), data=b"not-an-xlsx", apply=_apply
+        )
     run = next(iter(service._runs.runs.values()))
     assert run.status == "failed"
     assert run.result is None
@@ -166,7 +176,9 @@ async def _all_import_types_normal_and_duplicate(monkeypatch, import_type: str) 
     spec = IMPORT_MANIFEST[import_type]
     monkeypatch.setattr(
         "business_api.secure_file_imports.parse_import_path",
-        lambda **_: ParsedImportFile(import_type=import_type, entity_type=spec.entity_type, rows=[{"id": "1"}]),
+        lambda **_: ParsedImportFile(
+            import_type=import_type, entity_type=spec.entity_type, rows=[{"id": "1"}]
+        ),
     )
     service = SecureImportService(repository=InMemoryBusinessRepository(), org_id="org-1")
     user = UserContext(user_id="u1", role="editor")
@@ -216,11 +228,19 @@ async def _all_import_types_deny_and_stale_before_read(monkeypatch, import_type:
 
 @pytest.mark.parametrize("import_type", sorted(IMPORT_MANIFEST))
 @pytest.mark.parametrize("failure", [ValueError("corrupt file"), RuntimeError("parser failed")])
-def test_all_import_types_corrupt_or_parser_failure_leave_no_success(monkeypatch, import_type: str, failure: Exception) -> None:
-    asyncio.run(_all_import_types_corrupt_or_parser_failure_leave_no_success(monkeypatch, import_type, failure))
+def test_all_import_types_corrupt_or_parser_failure_leave_no_success(
+    monkeypatch, import_type: str, failure: Exception
+) -> None:
+    asyncio.run(
+        _all_import_types_corrupt_or_parser_failure_leave_no_success(
+            monkeypatch, import_type, failure
+        )
+    )
 
 
-async def _all_import_types_corrupt_or_parser_failure_leave_no_success(monkeypatch, import_type: str, failure: Exception) -> None:
+async def _all_import_types_corrupt_or_parser_failure_leave_no_success(
+    monkeypatch, import_type: str, failure: Exception
+) -> None:
     def fail(**_kwargs):
         raise failure
 
@@ -250,11 +270,15 @@ def test_import_manifest_covers_current_11_type_registry_without_policy_holes() 
 
 
 @pytest.mark.parametrize("import_type,entity_type", sorted(BUSINESS_IMPORT_ENTITY_TYPES.items()))
-def test_business_import_apply_records_domain_write_intent(import_type: str, entity_type: str) -> None:
+def test_business_import_apply_records_domain_write_intent(
+    import_type: str, entity_type: str
+) -> None:
     asyncio.run(_business_import_apply_records_domain_write_intent(import_type, entity_type))
 
 
-async def _business_import_apply_records_domain_write_intent(import_type: str, entity_type: str) -> None:
+async def _business_import_apply_records_domain_write_intent(
+    import_type: str, entity_type: str
+) -> None:
     repository = InMemoryBusinessRepository()
     parsed = ParsedImportFile(
         import_type=import_type,

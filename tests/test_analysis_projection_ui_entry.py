@@ -154,8 +154,7 @@ def test_normal_cloud_analysis_actions_load_off_thread_and_repaint_without_local
 
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_analysis_projection_state", "")
-        == "api_live",
+        lambda: getattr(window, "_business_api_analysis_projection_state", "") == "api_live",
     )
     worker = window._business_api_analysis_projection_worker
     assert _wait_until(qapp, lambda: worker is None or worker.isFinished())

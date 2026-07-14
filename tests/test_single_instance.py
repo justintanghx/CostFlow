@@ -90,8 +90,7 @@ def test_launcher_preacquires_before_importing_heavy_main_window() -> None:
     main_window_import_line = next(
         node.lineno
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        and node.module == "costflow.app.main_window"
+        if isinstance(node, ast.ImportFrom) and node.module == "costflow.app.main_window"
     )
 
     assert guarded_call.lineno < main_window_import_line
@@ -157,9 +156,7 @@ def test_ownerless_visible_qt_window_is_eligible_and_activation_verifies_foregro
     assert single_instance._is_eligible_window(user32, hwnd, 777)
 
     activation_user32 = _ActivationUser32(target=hwnd, foreground=0x1234)
-    assert single_instance._activate_window_handle(
-        activation_user32, _ActivationKernel32(), hwnd
-    )
+    assert single_instance._activate_window_handle(activation_user32, _ActivationKernel32(), hwnd)
     assert activation_user32.GetForegroundWindow() == hwnd
     assert (51, 31, True) in activation_user32.attached
     assert (51, 41, True) in activation_user32.attached

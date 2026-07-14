@@ -51,7 +51,9 @@ def _run_async(coro):
 
 
 def _expected_target_database(target: str | None = None) -> str:
-    value = str(os.environ.get(_TARGET_ENV, "shadow") if target is None else target).strip().casefold()
+    value = (
+        str(os.environ.get(_TARGET_ENV, "shadow") if target is None else target).strip().casefold()
+    )
     try:
         return _TARGET_DATABASES[value]
     except KeyError as exc:
@@ -100,7 +102,9 @@ def test_postgres_target_allowlist_accepts_expected_database_and_rejects_mismatc
             "postgresql://user:pass@localhost/costflow_production", expected_database=database
         )
     with pytest.raises(ValueError, match="approved lane A schema"):
-        _postgres_test_target(f"postgresql://user:pass@localhost/{database}", "public", expected_database=database)
+        _postgres_test_target(
+            f"postgresql://user:pass@localhost/{database}", "public", expected_database=database
+        )
     assert _postgres_test_target(
         f"postgresql://user:pass@localhost/{database}",
         "costflow_lane_a_abcdef",
@@ -118,7 +122,10 @@ def test_authoritative_json_dump_normalizes_postgres_scalars() -> None:
         {"amount": Decimal("1.25"), "at": datetime(2026, 7, 12, tzinfo=UTC), "id": uuid.UUID(int=1)}
     )
 
-    assert encoded == '{"amount":"1.25","at":"2026-07-12T00:00:00+00:00","id":"00000000-0000-0000-0000-000000000001"}'
+    assert (
+        encoded
+        == '{"amount":"1.25","at":"2026-07-12T00:00:00+00:00","id":"00000000-0000-0000-0000-000000000001"}'
+    )
     assert _normalize_authoritative_snapshot(
         {"amount": Decimal("1.25"), "at": datetime(2026, 7, 12, tzinfo=UTC), "id": uuid.UUID(int=1)}
     ) == {
@@ -164,8 +171,12 @@ def postgres_dsn():
             conn.execute("set statement_timeout = '15s'")
             conn.execute("set application_name = 'costflow-lane-a-tests'")
             conn.execute(Path("business_api/sql/001_phase1_schema.sql").read_text(encoding="utf-8"))
-            conn.execute(Path("business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8"))
-            conn.execute(Path("business_api/sql/007_source_row_imports.sql").read_text(encoding="utf-8"))
+            conn.execute(
+                Path("business_api/sql/003_data_source_meta.sql").read_text(encoding="utf-8")
+            )
+            conn.execute(
+                Path("business_api/sql/007_source_row_imports.sql").read_text(encoding="utf-8")
+            )
             conn.execute(
                 Path("business_api/sql/010_business_mutation_write_contract.sql").read_text(
                     encoding="utf-8"
@@ -236,28 +247,20 @@ def postgres_dsn():
                   ('session-other', 'user-1');
                 """
             )
-            conn.execute(_schema_scoped_sql("business_api/sql/009_phase9_business_role_rls.sql", schema))
             conn.execute(
-                _schema_scoped_sql(
-                    "business_api/sql/013_project_profile_typed_write.sql", schema
-                )
+                _schema_scoped_sql("business_api/sql/009_phase9_business_role_rls.sql", schema)
             )
             conn.execute(
-                _schema_scoped_sql("business_api/sql/015_auth_security_state.sql", schema)
+                _schema_scoped_sql("business_api/sql/013_project_profile_typed_write.sql", schema)
             )
+            conn.execute(_schema_scoped_sql("business_api/sql/015_auth_security_state.sql", schema))
+            conn.execute(_schema_scoped_sql("business_api/sql/016_master_typed_write.sql", schema))
             conn.execute(
-                _schema_scoped_sql("business_api/sql/016_master_typed_write.sql", schema)
-            )
-            conn.execute(
-                _schema_scoped_sql(
-                    "business_api/sql/017_budget_custom_typed_write.sql", schema
-                )
+                _schema_scoped_sql("business_api/sql/017_budget_custom_typed_write.sql", schema)
             )
             for migration in discover_migrations():
                 if migration.version >= "031":
-                    conn.execute(
-                        migration.sql.replace("public.", f'"{schema}".')
-                    )
+                    conn.execute(migration.sql.replace("public.", f'"{schema}".'))
         admin.execute(f'grant usage on schema "{schema}" to costflow_business')
         admin.execute(
             f'grant select, insert, update on all tables in schema "{schema}" to costflow_business'
@@ -265,9 +268,7 @@ def postgres_dsn():
         admin.execute(
             f'grant usage, select on all sequences in schema "{schema}" to costflow_business'
         )
-        admin.execute(
-            f'grant execute on all functions in schema "{schema}" to costflow_business'
-        )
+        admin.execute(f'grant execute on all functions in schema "{schema}" to costflow_business')
         dsn = conninfo.make_conninfo(base_dsn, options=f"-c search_path={schema}")
         with Connection.connect(dsn) as runtime:
             if runtime.execute("select current_user").fetchone()[0] != "costflow_business":

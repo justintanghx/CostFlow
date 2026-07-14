@@ -52,9 +52,7 @@ def _forbid_local_authority(monkeypatch) -> None:
     def explode(*_args, **_kwargs):
         raise AssertionError("manual raw import must not invoke local authority writes")
 
-    monkeypatch.setattr(
-        "costflow.integrations.source_ingestion.ingest_source_artifact", explode
-    )
+    monkeypatch.setattr("costflow.integrations.source_ingestion.ingest_source_artifact", explode)
     monkeypatch.setattr("costflow.db.FlowTransactionDAO", explode)
     monkeypatch.setattr("costflow.services.sync_engine.SyncEngine", explode)
 
@@ -128,9 +126,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     button_box = dialog.findChild(QDialogButtonBox)
     dialog_buttons = set(button_box.buttons()) if button_box is not None else set()
     import_buttons = [
-        button
-        for button in dialog.findChildren(QPushButton)
-        if button not in dialog_buttons
+        button for button in dialog.findChildren(QPushButton) if button not in dialog_buttons
     ]
     assert len(import_buttons) == 3
     import_buttons[0].click()
@@ -157,9 +153,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     monkeypatch.setattr(
         window,
         "load_default_excel",
-        lambda **_kwargs: (_ for _ in ()).throw(
-            AssertionError("cancel must not refresh")
-        ),
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("cancel must not refresh")),
     )
     window._manual_import_done = False
     window._manual_import_refreshed = False
@@ -217,9 +211,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
         assert window._manual_import_refreshed is False
 
 
-def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(
-    tmp_path, monkeypatch
-) -> None:
+def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, monkeypatch) -> None:
     from costflow.services.business_api_source_imports import (
         BusinessApiFlowSourceImportAdapter,
     )

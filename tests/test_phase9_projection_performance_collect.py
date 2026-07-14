@@ -178,9 +178,7 @@ def test_image_source_binding_must_match_embedded_exact_h(
     embedded, failures = mod._image_source_binding(args)
 
     assert embedded["commit"] == args.commit
-    assert failures == [
-        "embedded image source_archive_sha256 does not match requested binding"
-    ]
+    assert failures == ["embedded image source_archive_sha256 does not match requested binding"]
 
 
 def test_source_mount_evidence_rejects_mount_over_image_source(tmp_path: Path) -> None:

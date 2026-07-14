@@ -498,11 +498,7 @@ class ProjectViewsTest(unittest.TestCase):
 
             def read_project_mapping(self, token):
                 return ConditionalReadResult(
-                    {
-                        "payload": {
-                            "mapping": {"source_project_token": token, "revision": 4}
-                        }
-                    },
+                    {"payload": {"mapping": {"source_project_token": token, "revision": 4}}},
                     200,
                     "mapping-v4",
                     False,

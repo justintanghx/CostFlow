@@ -22,7 +22,9 @@ def test_retained_file_import_contract_is_exactly_eleven_cloud_lifecycles() -> N
         "vendor_master",
         "worker_roster",
     }
-    assert len(set(module.SOURCE_FILE_IMPORT_TYPES.values()) | module.BUSINESS_FILE_IMPORT_TYPES) == 11
+    assert (
+        len(set(module.SOURCE_FILE_IMPORT_TYPES.values()) | module.BUSINESS_FILE_IMPORT_TYPES) == 11
+    )
 
 
 class _Client:
@@ -77,9 +79,7 @@ def test_legacy_import_preview_requires_explicit_confirmation_without_invalidati
     monkeypatch.setattr(
         adapter,
         "_invalidate_caches",
-        lambda: (_ for _ in ()).throw(
-            AssertionError("preview must not invalidate any cache")
-        ),
+        lambda: (_ for _ in ()).throw(AssertionError("preview must not invalidate any cache")),
     )
 
     with pytest.raises(
@@ -107,9 +107,7 @@ def test_legacy_source_preview_never_becomes_successful_ingestion_report(monkeyp
     monkeypatch.setattr(
         adapter,
         "_invalidate_caches",
-        lambda: (_ for _ in ()).throw(
-            AssertionError("preview must not invalidate adapter caches")
-        ),
+        lambda: (_ for _ in ()).throw(AssertionError("preview must not invalidate adapter caches")),
     )
     monkeypatch.setattr(
         "costflow.services.split_cache.invalidate_source_split_cache",

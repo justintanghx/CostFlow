@@ -815,9 +815,7 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
             return [row]
         raise AssertionError(lowered)
 
-    payload = PostgresReadModelProvider(
-        "postgresql://example", query_runner=runner
-    ).worker_roster()
+    payload = PostgresReadModelProvider("postgresql://example", query_runner=runner).worker_roster()
 
     assert payload["rows"][0]["recognized_name"] == "W. A."
 
@@ -836,9 +834,7 @@ def test_postgres_worker_roster_matches_text_raw_json_schema() -> None:
             return []
         raise AssertionError(lowered)
 
-    PostgresReadModelProvider(
-        "postgresql://example", query_runner=runner
-    ).worker_roster()
+    PostgresReadModelProvider("postgresql://example", query_runner=runner).worker_roster()
 
     worker_query = next(query for query in queries if "recognized_name" in query)
     assert "coalesce(nullif(raw_json, ''), '{}')::jsonb" in worker_query

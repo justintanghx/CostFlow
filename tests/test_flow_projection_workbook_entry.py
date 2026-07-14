@@ -93,13 +93,9 @@ class _LiveClient:
         self.source_calls += 1
         return ConditionalReadResult(_source_envelope(), 200, '"source-etag"', False)
 
-    def read_flow_projection_page(
-        self, *, project_ids=(), limit=200, cursor="", etag=""
-    ):
+    def read_flow_projection_page(self, *, project_ids=(), limit=200, cursor="", etag=""):
         self.projection_calls += 1
-        return ConditionalReadResult(
-            _projection_envelope(), 200, '"projection-etag"', False
-        )
+        return ConditionalReadResult(_projection_envelope(), 200, '"projection-etag"', False)
 
 
 class _OfflineClient:
@@ -148,8 +144,7 @@ def test_workbook_cloud_entry_loads_projection_off_thread_and_repaints_authorita
     assert _wait_until(qapp, lambda: bool(heartbeat))
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_flow_projection_state", "")
-        == "api_live",
+        lambda: getattr(window, "_business_api_flow_projection_state", "") == "api_live",
     )
     rows = window._v2_dyn_grid.grid_model().rows()
     assert [row.raw_cells["record_key"] for row in rows] == ["source-r-1"]
@@ -194,8 +189,7 @@ def test_workbook_projection_stale_cache_is_visible_read_only_and_never_local(
 
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_flow_projection_state", "")
-        == "api_cache_stale",
+        lambda: getattr(window, "_business_api_flow_projection_state", "") == "api_cache_stale",
     )
     rows = window._v2_dyn_grid.grid_model().rows()
     assert [row.raw_cells["record_key"] for row in rows] == ["stale-r-1"]
@@ -222,8 +216,10 @@ def test_workbook_projection_unavailable_is_visible_and_grid_is_empty(
 
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_flow_projection_state", "")
-        == read_models.API_UNAVAILABLE_SOURCE,
+        lambda: (
+            getattr(window, "_business_api_flow_projection_state", "")
+            == read_models.API_UNAVAILABLE_SOURCE
+        ),
     )
     assert window._v2_dyn_grid.grid_model().rows() == []
     assert "unavailable" in window.lbl_excel_status.text().casefold()

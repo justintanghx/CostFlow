@@ -331,9 +331,10 @@ def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
     assert evidence["verification"]["returncode"] == 0
     assert verification_out.read_text(encoding="utf-8") == APPLICATION_RESTORE_OUTPUT
     assert evidence["verification"]["artifact_bytes"] == verification_out.stat().st_size
-    assert evidence["verification"]["artifact_sha256"] == hashlib.sha256(
-        verification_out.read_bytes()
-    ).hexdigest()
+    assert (
+        evidence["verification"]["artifact_sha256"]
+        == hashlib.sha256(verification_out.read_bytes()).hexdigest()
+    )
     assert evidence["cleanup"]["status"] == "passed"
     assert evidence["metadata"]["table_count"] == 43
     assert evidence["container"]["readiness"]["final_server_ready"] is True
@@ -344,15 +345,12 @@ def test_apply_preserves_owner_acl_uses_loopback_and_cleans_verified_container(
         docker_run.index("--publish") : docker_run.index("--publish") + 2
     ]
     assert (
-        f"type=bind,source={dump_path.resolve()},target=/restore/input.dump,readonly"
-        in docker_run
+        f"type=bind,source={dump_path.resolve()},target=/restore/input.dump,readonly" in docker_run
     )
     assert "costflow-222-server-pg" not in json.dumps(commands)
     restore = next(command for command in commands if "pg_restore" in command)
     init_log = next(
-        command
-        for command in commands
-        if command[:4] == ["docker", "logs", "--tail", "200"]
+        command for command in commands if command[:4] == ["docker", "logs", "--tail", "200"]
     )
     assert commands.index(init_log) < commands.index(restore)
     assert restore[restore.index("-U") : restore.index("-U") + 2] == [
@@ -380,9 +378,7 @@ def test_apply_fails_if_application_gate_does_not_publish_exact_stdout_artifact(
     verification_out = tmp_path / "application-restore.json"
     runner = SuccessfulDocker(
         dump_sha256=dump_sha256,
-        verification_artifact=APPLICATION_RESTORE_OUTPUT.replace(
-            '"ready":true', '"ready":false'
-        ),
+        verification_artifact=APPLICATION_RESTORE_OUTPUT.replace('"ready":true', '"ready":false'),
     )
 
     result = mod.main(
@@ -439,9 +435,7 @@ def test_explicit_no_owner_and_no_acl_flags_are_forwarded(tmp_path: Path) -> Non
     assert "--no-owner" in restore
     assert "--no-acl" in restore
     schema_args = [
-        restore[index + 1]
-        for index, argument in enumerate(restore)
-        if argument == "--schema"
+        restore[index + 1] for index, argument in enumerate(restore) if argument == "--schema"
     ]
     assert schema_args == ["public", "auth"]
     evidence = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
@@ -463,9 +457,7 @@ def test_apply_creates_nologin_owner_placeholders_before_preserve_owner_restore(
         "supabase_storage_admin",
     ]
     role_args = [
-        argument
-        for role in owner_roles
-        for argument in ("--ensure-nologin-owner-role", role)
+        argument for role in owner_roles for argument in ("--ensure-nologin-owner-role", role)
     ]
 
     result = mod.main(
@@ -483,9 +475,7 @@ def test_apply_creates_nologin_owner_placeholders_before_preserve_owner_restore(
 
     assert result == 0
     commands = [command for command, _kwargs in runner.calls]
-    restore_index = next(
-        index for index, command in enumerate(commands) if "pg_restore" in command
-    )
+    restore_index = next(index for index, command in enumerate(commands) if "pg_restore" in command)
     role_commands = [
         command
         for command in commands[:restore_index]
@@ -531,17 +521,13 @@ def test_apply_creates_and_verifies_required_schema_before_filtered_restore(
 
     assert result == 0
     commands = [command for command, _kwargs in runner.calls]
-    createdb_index = next(
-        index for index, command in enumerate(commands) if "createdb" in command
-    )
+    createdb_index = next(index for index, command in enumerate(commands) if "createdb" in command)
     schema_index = next(
         index
         for index, command in enumerate(commands)
         if "create schema if not exists auth" in command[-1].lower()
     )
-    restore_index = next(
-        index for index, command in enumerate(commands) if "pg_restore" in command
-    )
+    restore_index = next(index for index, command in enumerate(commands) if "pg_restore" in command)
     assert createdb_index < schema_index < restore_index
     schema_command = commands[schema_index]
     assert schema_command[schema_command.index("-d") + 1] == "costflow_restore"
@@ -616,10 +602,7 @@ def test_container_identity_mismatch_is_not_removed(tmp_path: Path) -> None:
             base.calls.append((command, kwargs))
             return _completed(
                 command,
-                "|".join(
-                    (CONTAINER_ID, "/wrong-name", IMAGE_ID, RUN_ID, dump_sha256)
-                )
-                + "\n",
+                "|".join((CONTAINER_ID, "/wrong-name", IMAGE_ID, RUN_ID, dump_sha256)) + "\n",
             )
         return base(command, **kwargs)
 
@@ -667,9 +650,7 @@ def test_restore_failure_still_cleans_verified_container(tmp_path: Path) -> None
     assert evidence["restore"]["diagnostic_code"] == "unclassified"
     assert evidence["container"]["server_diagnostic_code"] == "segmentation_fault"
     assert "private_db" not in json.dumps(evidence)
-    assert 'database "<redacted>" failed' in evidence["container"][
-        "server_diagnostic_summary"
-    ]
+    assert 'database "<redacted>" failed' in evidence["container"]["server_diagnostic_summary"]
     assert evidence["cleanup"]["status"] == "passed"
     assert "restore failed" not in json.dumps(evidence)
 
@@ -717,7 +698,7 @@ def test_structured_restore_error_keeps_only_a_redacted_headline(tmp_path: Path)
                 command,
                 returncode=1,
                 stderr=(
-                    'pg_restore: error: could not execute query: ERROR: '
+                    "pg_restore: error: could not execute query: ERROR: "
                     'relation "private_table" does not exist\n'
                     'Command was: SELECT * FROM "private_table";'
                 ),
@@ -737,8 +718,7 @@ def test_structured_restore_error_keeps_only_a_redacted_headline(tmp_path: Path)
     evidence = json.loads(json_out.read_text(encoding="utf-8"))
     summary = evidence["restore"]["diagnostic_summary"]
     assert summary == (
-        'pg_restore: error: could not execute query: ERROR: relation "<redacted>" '
-        "does not exist"
+        'pg_restore: error: could not execute query: ERROR: relation "<redacted>" does not exist'
     )
     assert "private_table" not in json.dumps(evidence)
     assert "Command was" not in summary

@@ -226,17 +226,13 @@ class _FakeCursor:
         row = self.connection.database.rows.get(str(run_id)) if run_id else None
         return dict(row) if row is not None else None
 
-    def _owned_row(
-        self, run_id: str, *, org_id: str, user_id: str
-    ) -> dict[str, Any] | None:
+    def _owned_row(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any] | None:
         row = self.connection.database.rows.get(run_id)
         if row is None or row["org_id"] != org_id or row["user_id"] != user_id:
             return None
         return row
 
-    def _copy_owned(
-        self, run_id: str, *, org_id: str, user_id: str
-    ) -> dict[str, Any] | None:
+    def _copy_owned(self, run_id: str, *, org_id: str, user_id: str) -> dict[str, Any] | None:
         row = self._owned_row(run_id, org_id=org_id, user_id=user_id)
         return dict(row) if row is not None else None
 
@@ -256,9 +252,7 @@ class _FakeCursor:
         return dict(row)
 
 
-def _store(
-    database: _FakeDatabase, *, lease_seconds: int = 30
-) -> PostgresImportLifecycleStore:
+def _store(database: _FakeDatabase, *, lease_seconds: int = 30) -> PostgresImportLifecycleStore:
     return PostgresImportLifecycleStore(
         "postgresql://fake",
         connect=database.connect,
@@ -495,12 +489,12 @@ def test_postgres_store_persists_cancel_and_failure_terminal_states() -> None:
         cancelled = await _persist(store, key="cancel-1")
         failed = await _persist(store, key="failure-1", token="failure-token")
 
-        assert (
-            await store.cancel(cancelled["run_id"], org_id="local", user_id="user-1")
-        )["status"] == "cancelled"
-        assert (
-            await store.cancel(cancelled["run_id"], org_id="local", user_id="user-1")
-        )["status"] == "cancelled"
+        assert (await store.cancel(cancelled["run_id"], org_id="local", user_id="user-1"))[
+            "status"
+        ] == "cancelled"
+        assert (await store.cancel(cancelled["run_id"], org_id="local", user_id="user-1"))[
+            "status"
+        ] == "cancelled"
         with pytest.raises(RuntimeError, match="cancelled"):
             await store.claim_confirmation(
                 run_id=cancelled["run_id"],
@@ -533,11 +527,9 @@ def test_postgres_store_persists_cancel_and_failure_terminal_states() -> None:
         )
         assert first_failure["status"] == "failed"
         assert replay["error"] == "apply failed before commit"
-        assert (
-            await store.load(failed["run_id"], org_id="local", user_id="user-1")
-        )["parsed_state"]["entity_type"] == (
-            "project_master"
-        )
+        assert (await store.load(failed["run_id"], org_id="local", user_id="user-1"))[
+            "parsed_state"
+        ]["entity_type"] == ("project_master")
 
     asyncio.run(scenario())
 
@@ -758,13 +750,15 @@ def test_expired_claim_resumes_after_crash_with_same_business_idempotency_key(
         return dict(authoritative_results[idempotency_key])
 
     crash_store = _CrashOnSuccessStore(database)
-    preview = TestClient(
-        _production_app(database, idempotent_apply, lifecycle_store=crash_store)
-    ).post(
-        "/imports/files",
-        headers=_entry_headers(key="crash-window"),
-        content=b"crash-window-xlsx",
-    ).json()
+    preview = (
+        TestClient(_production_app(database, idempotent_apply, lifecycle_store=crash_store))
+        .post(
+            "/imports/files",
+            headers=_entry_headers(key="crash-window"),
+            content=b"crash-window-xlsx",
+        )
+        .json()
+    )
     path = f"/imports/files/{preview['run_id']}/confirm"
     body = {"preview_token": preview["preview_token"], "base_revision": 0}
 
@@ -814,13 +808,15 @@ def test_failed_apply_is_reclaimable_when_failure_recording_crashes(
         return {"ok": True, "idempotency_key": idempotency_key, "revision": 1}
 
     crash_store = _CrashOnFailureStore(database)
-    preview = TestClient(
-        _production_app(database, recoverable_apply, lifecycle_store=crash_store)
-    ).post(
-        "/imports/files",
-        headers=_entry_headers(key="failure-record-crash"),
-        content=b"failure-record-crash-xlsx",
-    ).json()
+    preview = (
+        TestClient(_production_app(database, recoverable_apply, lifecycle_store=crash_store))
+        .post(
+            "/imports/files",
+            headers=_entry_headers(key="failure-record-crash"),
+            content=b"failure-record-crash-xlsx",
+        )
+        .json()
+    )
     path = f"/imports/files/{preview['run_id']}/confirm"
     body = {"preview_token": preview["preview_token"], "base_revision": 0}
 
@@ -856,11 +852,15 @@ def test_production_app_restart_cancel_is_owned_and_idempotent(
     async def apply(_parsed, _run, _idempotency_key: str):
         raise AssertionError("cancelled import must not apply")
 
-    preview = TestClient(_production_app(database, apply)).post(
-        "/imports/files",
-        headers=_entry_headers(key="cancel-restart"),
-        content=b"cancel-xlsx",
-    ).json()
+    preview = (
+        TestClient(_production_app(database, apply))
+        .post(
+            "/imports/files",
+            headers=_entry_headers(key="cancel-restart"),
+            content=b"cancel-xlsx",
+        )
+        .json()
+    )
     restarted = TestClient(_production_app(database, apply))
     path = f"/imports/files/{preview['run_id']}/cancel"
 
@@ -890,11 +890,15 @@ def test_production_app_restart_persists_apply_failure_once(
         attempts.append(idempotency_key)
         raise RuntimeError("apply failed after restart")
 
-    preview = TestClient(_production_app(database, fail)).post(
-        "/imports/files",
-        headers=_entry_headers(key="failure-restart"),
-        content=b"failure-xlsx",
-    ).json()
+    preview = (
+        TestClient(_production_app(database, fail))
+        .post(
+            "/imports/files",
+            headers=_entry_headers(key="failure-restart"),
+            content=b"failure-xlsx",
+        )
+        .json()
+    )
     restarted = TestClient(_production_app(database, fail))
     path = f"/imports/files/{preview['run_id']}/confirm"
     body = {"preview_token": preview["preview_token"], "base_revision": 0}

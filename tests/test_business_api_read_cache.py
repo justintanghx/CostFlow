@@ -165,8 +165,7 @@ def test_read_worker_304_revalidates_a_stale_cached_snapshot(qapp, tmp_path) -> 
         generation=guard.begin(),
         guard=guard,
         fetch=lambda etag: (
-            requested_etags.append(etag)
-            or ConditionalReadResult(None, 304, "etag-cached", True)
+            requested_etags.append(etag) or ConditionalReadResult(None, 304, "etag-cached", True)
         ),
     )
     worker.loaded.connect(lambda generation, entry: loaded.append((generation, entry)))

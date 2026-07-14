@@ -298,9 +298,7 @@ def _write_rollback_plan(tmp_path: Path) -> Path:
             "public_rule_identities": ["legacy-public-https"],
             "protocol": "tcp",
             "port": 8443,
-            "command_set_sha256": hashlib.sha256(
-                canonical_operations.encode("utf-8")
-            ).hexdigest(),
+            "command_set_sha256": hashlib.sha256(canonical_operations.encode("utf-8")).hexdigest(),
             "original_public_rules_sha256": hashlib.sha256(
                 canonical_rules.encode("utf-8")
             ).hexdigest(),
@@ -519,7 +517,9 @@ def test_cutover_evidence_fails_when_internal_container_topology_changes(
     payload = _collect(tmp_path, changed_internal=True)
 
     assert payload["ready"] is False
-    assert any("internal container network changed" in item for item in payload["blocking_failures"])
+    assert any(
+        "internal container network changed" in item for item in payload["blocking_failures"]
+    )
 
 
 def test_cutover_evidence_fails_without_exact_reopen_operations(tmp_path: Path) -> None:
@@ -739,8 +739,7 @@ def test_cutover_evidence_rejects_non_provider_reopen_commands(tmp_path: Path) -
 
     assert payload["ready"] is False
     assert any(
-        "expected tccli Lighthouse provider action" in item
-        for item in payload["blocking_failures"]
+        "expected tccli Lighthouse provider action" in item for item in payload["blocking_failures"]
     )
 
 

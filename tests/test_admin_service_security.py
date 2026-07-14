@@ -146,7 +146,9 @@ class _RevokedSessionRestClient:
 
     async def get(self, url, **kwargs):
         self.calls.append(("get", url, kwargs))
-        return _RestResponse(200, [{"session_id": "sid-1", "revoked_at": "2026-07-08T00:00:00+00:00"}])
+        return _RestResponse(
+            200, [{"session_id": "sid-1", "revoked_at": "2026-07-08T00:00:00+00:00"}]
+        )
 
     async def post(self, url, **kwargs):
         self.calls.append(("post", url, kwargs))
@@ -325,16 +327,14 @@ def test_session_revocation_sql_is_deployable() -> None:
     assert "idx_cloud_sessions_revoked" in sql
     for contract_sql in (schema_sql, sql):
         assert (
-            "revoke all privileges on table public.cloud_sessions "
-            "from costflow_business"
+            "revoke all privileges on table public.cloud_sessions from costflow_business"
         ) in contract_sql
         assert (
             "grant select (session_id, user_id, revoked_at, login_at) "
             "on table public.cloud_sessions to costflow_business"
         ) in contract_sql
         assert (
-            "grant update (revoked_at) on table public.cloud_sessions "
-            "to costflow_business"
+            "grant update (revoked_at) on table public.cloud_sessions to costflow_business"
         ) in contract_sql
         assert "costflow_business_session_select" in contract_sql
         assert "for select to costflow_business" in contract_sql

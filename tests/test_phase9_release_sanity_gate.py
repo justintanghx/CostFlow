@@ -756,6 +756,7 @@ def test_release_sanity_gate_accepts_admin_workflow_with_existing_evidence_refs(
 
     assert check.status == "pass"
 
+
 def test_release_sanity_gate_fails_when_encoding_guard_reports_issue(
     tmp_path: Path,
     monkeypatch,

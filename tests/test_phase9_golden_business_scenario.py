@@ -156,13 +156,8 @@ def test_golden_scenario_proves_all_views_jobs_and_zero_local_authority():
     assert all(item["converged"] for item in evidence["views"].values())
     assert all(item["status"] == "succeeded" for item in evidence["jobs"])
     assert all(command.scope.project_id == config.project_id for command in adapter.jobs)
-    assert all(
-        command.client_job_id.startswith("golden-222-fixture-")
-        for command in adapter.jobs
-    )
-    rebuild = next(
-        command for command in adapter.jobs if command.job_type == "rebuild_split_rows"
-    )
+    assert all(command.client_job_id.startswith("golden-222-fixture-") for command in adapter.jobs)
+    rebuild = next(command for command in adapter.jobs if command.job_type == "rebuild_split_rows")
     assert rebuild.payload == {
         "project_id": config.project_id,
         "source_key": config.ramp_source_key,
@@ -212,10 +207,7 @@ def test_golden_file_import_types_resolve_to_fixture_sources_only_when_staging_e
     monkeypatch.setenv("COSTFLOW_PHASE9_FIXTURE_IMPORTS", "1")
     configured = configured_source_import_types()
     assert configured["phase9_fixture_source_ramp"] == config.ramp_source_key
-    assert (
-        configured["phase9_fixture_source_payment_lark"]
-        == config.payment_source_key
-    )
+    assert configured["phase9_fixture_source_payment_lark"] == config.payment_source_key
     assert configured["source_ramp"] == "ramp"
     assert configured["source_payment_lark"] == "payment_lark"
 

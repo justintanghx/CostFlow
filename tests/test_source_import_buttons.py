@@ -136,6 +136,7 @@ def test_flow_api_adapter_builder_when_enabled(loaded_window, monkeypatch):
         def __init__(self, db, cloud):
             captured["db"] = db
             captured["cloud"] = cloud
+
     monkeypatch.setattr(
         "costflow.services.business_api_read_models.business_api_read_models_enabled",
         lambda _db: True,

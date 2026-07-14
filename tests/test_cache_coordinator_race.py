@@ -235,7 +235,9 @@ def test_coordinators_for_one_database_share_same_key_lock(db, monkeypatch):
         return {"v": 1}
 
     def worker(coordinator):
-        coordinator.get(CacheKey("ns", "shared"), builder, serializer=json.dumps, deserializer=json.loads)
+        coordinator.get(
+            CacheKey("ns", "shared"), builder, serializer=json.dumps, deserializer=json.loads
+        )
 
     first_thread = threading.Thread(target=worker, args=(first,))
     second_thread = threading.Thread(target=worker, args=(second,))

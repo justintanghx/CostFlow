@@ -191,9 +191,7 @@ def test_write_wsb_config_rejects_legacy_ip_health_endpoint(tmp_path: Path) -> N
             release_dir=release_dir,
             evidence_dir=tmp_path / "evidence",
             signed_build_manifest=manifest,
-            business_api_health_url=(
-                "https://124.223.205.189:8443/business-api/health"
-            ),
+            business_api_health_url=("https://124.223.205.189:8443/business-api/health"),
         )
 
 

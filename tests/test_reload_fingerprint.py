@@ -57,7 +57,9 @@ def test_c0_skips_redundant_reload_when_unchanged(main_window):
 def test_aux_refresh_on_cost_code_override_pull(main_window, monkeypatch):
     win = main_window
     calls: list[str] = []
-    monkeypatch.setattr(win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(
+        win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
+    )
     monkeypatch.setattr(win, "schedule_refresh_reload", lambda: calls.append("reload"))
     monkeypatch.setattr(win, "finish_combined_refresh_if_ready", lambda: calls.append("finish"))
 
@@ -69,7 +71,9 @@ def test_aux_refresh_on_cost_code_override_pull(main_window, monkeypatch):
 def test_aux_refresh_on_off_process_pull(main_window, monkeypatch):
     win = main_window
     calls: list[str] = []
-    monkeypatch.setattr(win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(
+        win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
+    )
     monkeypatch.setattr(win, "schedule_refresh_reload", lambda: calls.append("reload"))
     monkeypatch.setattr(win, "finish_combined_refresh_if_ready", lambda: calls.append("finish"))
 
@@ -83,7 +87,9 @@ def test_no_aux_refresh_for_irrelevant_entity(main_window, monkeypatch):
 
     win = main_window
     cache_calls: list[str] = []
-    monkeypatch.setattr(read_models, "invalidate_read_model_cache", lambda _db, key: cache_calls.append(key))
+    monkeypatch.setattr(
+        read_models, "invalidate_read_model_cache", lambda _db, key: cache_calls.append(key)
+    )
 
     read_models.invalidate_read_model_caches_for_refresh_hint(
         win._costflow_db, "status_only", changed=True
@@ -95,7 +101,9 @@ def test_no_aux_refresh_for_irrelevant_entity(main_window, monkeypatch):
 def test_no_double_refresh_when_source_also_reloads(main_window, monkeypatch):
     win = main_window
     calls: list[str] = []
-    monkeypatch.setattr(win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(
+        win, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
+    )
     monkeypatch.setattr(win, "schedule_refresh_reload", lambda: calls.append("reload"))
     monkeypatch.setattr(win, "finish_combined_refresh_if_ready", lambda: calls.append("finish"))
 

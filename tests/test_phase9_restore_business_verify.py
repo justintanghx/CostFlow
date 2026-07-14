@@ -217,9 +217,7 @@ class _Connection:
                 return _Result([("costflow_business", "postgres", False)])
             return _Result([])
         if "costflow:row_security" in sql:
-            return _Result(
-                [(f"business_{index:02d}", True, False) for index in range(43)]
-            )
+            return _Result([(f"business_{index:02d}", True, False) for index in range(43)])
         if "costflow:policies" in sql:
             return _Result(
                 [
@@ -333,10 +331,7 @@ def test_costflow_business_login_is_required(tmp_path: Path) -> None:
     assert result == 5
     evidence = json.loads(output.getvalue())
     assert evidence["roles"]["costflow_business_login_least_privilege"] is False
-    assert (
-        "costflow_business_login_least_privilege_required"
-        in evidence["failure_codes"]
-    )
+    assert "costflow_business_login_least_privilege_required" in evidence["failure_codes"]
 
 
 @pytest.mark.parametrize(
@@ -365,10 +360,7 @@ def test_costflow_business_forbidden_capability_fails_closed(
     assert result == 5
     evidence = json.loads(output.getvalue())
     assert evidence["roles"]["costflow_business_login_least_privilege"] is False
-    assert (
-        "costflow_business_login_least_privilege_required"
-        in evidence["failure_codes"]
-    )
+    assert "costflow_business_login_least_privilege_required" in evidence["failure_codes"]
 
 
 def test_permission_contract_mismatch_fails_closed(tmp_path: Path) -> None:
@@ -502,9 +494,7 @@ def test_missing_expected_manifest_fails_before_connecting() -> None:
     output = StringIO()
 
     result = mod.main(
-        environ={
-            "COSTFLOW_RESTORE_DSN": "postgresql://restore@127.0.0.1:54321/costflow_restore"
-        },
+        environ={"COSTFLOW_RESTORE_DSN": "postgresql://restore@127.0.0.1:54321/costflow_restore"},
         connector=lambda _dsn: (_ for _ in ()).throw(AssertionError("must not connect")),
         stdout=output,
     )

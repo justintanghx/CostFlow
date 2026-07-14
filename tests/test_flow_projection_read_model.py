@@ -90,9 +90,7 @@ class _ProjectionRunner:
         project_ids = set(params[1])
         assert project_ids
         if "from business_flow_projection_rows" in normalized:
-            rows = [
-                row for row in self.details if row["recognized_project_id"] in project_ids
-            ]
+            rows = [row for row in self.details if row["recognized_project_id"] in project_ids]
             rows.sort(
                 key=lambda row: (
                     row["recognized_project_id"],
@@ -123,9 +121,7 @@ class _ProjectionRunner:
                         if row["recognized_project_id"] == project_id
                     ),
                     "row_count": sum(
-                        1
-                        for row in self.details
-                        if row["recognized_project_id"] == project_id
+                        1 for row in self.details if row["recognized_project_id"] == project_id
                     ),
                     "output_revision": 7,
                 }

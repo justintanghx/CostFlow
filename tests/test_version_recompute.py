@@ -79,6 +79,7 @@ def test_pending_triggers_force_resplit_on_load(main_window, sample_source_bundl
 def test_not_pending_uses_normal_precompute(qapp, tmp_path, monkeypatch, sample_source_bundle):
     """版本一致(非挂起)时, 加载走常规增量预计算, 不调 force_resplit。"""
     import CostFlow
+
     monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: str(tmp_path))
     window = CostFlow.MainWindow()
     window.ensure_db_only()

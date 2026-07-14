@@ -8,9 +8,17 @@ def _arm_cloud_completion(window, monkeypatch):
     window.refresh_pending = {"speed"}
     window.refresh_successes = []
     window.refresh_results = {}
-    for name in ("_set_source_meta", "update_lark_refresh_stage", "set_source_refresh_progress", "_start_next_lark_source_refresh", "finish_combined_refresh_if_ready"):
+    for name in (
+        "_set_source_meta",
+        "update_lark_refresh_stage",
+        "set_source_refresh_progress",
+        "_start_next_lark_source_refresh",
+        "finish_combined_refresh_if_ready",
+    ):
         monkeypatch.setattr(window, name, lambda *a, **k: None)
-    monkeypatch.setattr(window, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection"))
+    monkeypatch.setattr(
+        window, "_start_business_api_flow_projection_refresh", lambda: calls.append("projection")
+    )
     monkeypatch.setattr(window, "schedule_refresh_reload", lambda: calls.append("reload"))
     return calls
 

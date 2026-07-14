@@ -12,17 +12,38 @@ from business_api.postgres_diagnostics_store import (
 
 
 class Cursor:
-    def __init__(self): self.calls=[]
-    async def __aenter__(self): return self
-    async def __aexit__(self,*_): pass
-    async def execute(self, sql, params): self.calls.append((sql,params))
-    async def fetchone(self): return {"deleted": 2}
-    async def fetchall(self): return [{"diagnostics_id":"d1","audit_id":"a1","job_id":"j1","run_id":"r1"}]
+    def __init__(self):
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        pass
+
+    async def execute(self, sql, params):
+        self.calls.append((sql, params))
+
+    async def fetchone(self):
+        return {"deleted": 2}
+
+    async def fetchall(self):
+        return [{"diagnostics_id": "d1", "audit_id": "a1", "job_id": "j1", "run_id": "r1"}]
+
+
 class Conn:
-    def __init__(self,c): self.c=c
-    async def __aenter__(self): return self
-    async def __aexit__(self,*_): pass
-    def cursor(self): return self.c
+    def __init__(self, c):
+        self.c = c
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        pass
+
+    def cursor(self):
+        return self.c
+
 
 def test_store_redacts_and_queries_parameterized():
     asyncio.run(_store_redacts_and_queries_parameterized())
@@ -31,7 +52,15 @@ def test_store_redacts_and_queries_parameterized():
 async def _store_redacts_and_queries_parameterized():
     c = Cursor()
     store = PostgresDiagnosticsEventStore(lambda: _conn(c))
-    event = await store.record(sanitize_event(diagnostics_id="d1", event_type="error", severity="error", message="x", context={"token": "secret"}))
+    event = await store.record(
+        sanitize_event(
+            diagnostics_id="d1",
+            event_type="error",
+            severity="error",
+            message="x",
+            context={"token": "secret"},
+        )
+    )
     assert event.context["token"] == "[redacted]" and "%s" in c.calls[0][0]
     assert (await store.related("d1", user_id="u1"))[0]["audit_id"] == "a1"
 
@@ -116,9 +145,7 @@ async def _locked_retention_apply():
     )
     assert prune_call[1] == (now,)
     change_prune_call = next(
-        call
-        for call in cursor.calls
-        if "select public.prune_business_change_events" in call[0]
+        call for call in cursor.calls if "select public.prune_business_change_events" in call[0]
     )
     assert change_prune_call[1] == (now - timedelta(days=180),)
 
@@ -141,8 +168,7 @@ async def _locked_retention_concurrent_skip():
 
     assert result.status == "concurrent_skip"
     assert not any(
-        "select public.prune_business_diagnostics_events" in call[0]
-        for call in cursor.calls
+        "select public.prune_business_diagnostics_events" in call[0] for call in cursor.calls
     )
 
 
@@ -166,10 +192,7 @@ async def _locked_retention_dry_run_boundary():
     count_sql = next(call[0].lower() for call in cursor.calls if "count(*)" in call[0].lower())
     assert "created_at < %s - interval '180 days'" in count_sql
     assert "prune_business_diagnostics_events" not in count_sql
-    assert not any(
-        "select public.prune_business_change_events" in call[0]
-        for call in cursor.calls
-    )
+    assert not any("select public.prune_business_change_events" in call[0] for call in cursor.calls)
 
 
 def test_locked_retention_fails_closed_when_migration_021_is_not_ready():

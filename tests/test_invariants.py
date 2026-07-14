@@ -120,9 +120,10 @@ def test_external_cost_import_bridge_stays_retired():
     assert offenders == []
     drop_sql = pathlib.Path("business_api/sql/012_drop_external_cost_snapshots.sql")
     assert drop_sql.exists()
-    assert "drop table if exists external_cost_snapshots" in drop_sql.read_text(
-        encoding="utf-8"
-    ).casefold()
+    assert (
+        "drop table if exists external_cost_snapshots"
+        in drop_sql.read_text(encoding="utf-8").casefold()
+    )
 
 
 def test_cloud_read_model_mode_ignores_local_flow_transaction_cache(tmp_path):

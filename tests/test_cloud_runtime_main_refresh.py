@@ -117,9 +117,7 @@ def test_scoped_workbench_entry_selects_cloud_projection_without_local_authority
 
     assert dialog is not None and dialog.shown is True
     assert attempts == []
-    assert window._v2_scoped_workbench_record_ids == {
-        record_id_for_key(record_key)
-    }
+    assert window._v2_scoped_workbench_record_ids == {record_id_for_key(record_key)}
     assert window._business_api_flow_projection_read_only is True
     assert "stale" in window.lbl_excel_status.text().casefold()
 
@@ -200,7 +198,8 @@ def test_b5b3_removes_main_refresh_normal_authority_findings() -> None:
     targeted = {
         finding.path
         for finding in report.local_raw_source_findings
-        if finding.path in {
+        if finding.path
+        in {
             "costflow/app/main_window.py",
             "costflow/app/controllers/refresh.py",
         }

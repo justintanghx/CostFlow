@@ -525,9 +525,7 @@ def test_legacy_reversible_password_blob_is_rejected_and_removed(tmp_path):
     db.close()
 
 
-def test_dpapi_failure_rejects_login_without_partial_credential_persistence(
-    tmp_path, monkeypatch
-):
+def test_dpapi_failure_rejects_login_without_partial_credential_persistence(tmp_path, monkeypatch):
     import pytest
 
     from costflow.db import open_db
@@ -946,9 +944,7 @@ def test_login_gate_online_clears_session_readonly(qapp, monkeypatch):
     }
 
 
-def test_login_gate_fails_closed_when_cloud_authority_controller_is_missing(
-    qapp, monkeypatch
-):
+def test_login_gate_fails_closed_when_cloud_authority_controller_is_missing(qapp, monkeypatch):
     from PyQt6.QtWidgets import QDialog
 
     import costflow.views.cloud_login_dialog as gate_mod

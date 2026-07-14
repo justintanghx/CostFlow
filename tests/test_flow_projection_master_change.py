@@ -12,9 +12,7 @@ def _forbid_local_runtime(monkeypatch) -> None:
 
     monkeypatch.setattr("costflow.db.FlowTransactionDAO.__init__", forbidden)
     monkeypatch.setattr("costflow.split_engine.SplitEngine.rerecognize_unmatched", forbidden)
-    monkeypatch.setattr(
-        "costflow.master_data_sync.rerecognize_unmatched_vendors", forbidden
-    )
+    monkeypatch.setattr("costflow.master_data_sync.rerecognize_unmatched_vendors", forbidden)
     monkeypatch.setattr("costflow.services.sync_engine.SyncEngine.__init__", forbidden)
 
 

@@ -232,9 +232,7 @@ def _write_bound_evidence(
         payload["blocking_failures"] = []
         payload["public_ingress_cutover"] = {
             "schema": "costflow.public_ingress_cutover.v1",
-            "production_smoke_sha256": hashlib.sha256(
-                production_smoke.read_bytes()
-            ).hexdigest(),
+            "production_smoke_sha256": hashlib.sha256(production_smoke.read_bytes()).hexdigest(),
             "public_rule_identities": ["legacy-public-https"],
             "original_public_rules_sha256": "c" * 64,
             "legacy_public_endpoint": {"host": "124.223.205.189", "port": 8443},
@@ -493,9 +491,7 @@ def _write_pre_freeze_matrix(
                     "tree": "e" * 40,
                     "source_archive_sha256": archive_sha,
                 },
-                "completion_definition": {
-                    name: True for name in COMPLETION_DEFINITION_CHECKS
-                },
+                "completion_definition": {name: True for name in COMPLETION_DEFINITION_CHECKS},
                 "future_gate_schedule": future_gate_schedule
                 or [
                     {
@@ -679,9 +675,7 @@ def test_prepared_manifest_rejects_placeholder_or_cross_commit_evidence(
             evidence_paths=evidence,
         )
 
-    evidence["full_gate"] = _write_bound_evidence(
-        tmp_path, "full_gate", source_commit="c" * 40
-    )
+    evidence["full_gate"] = _write_bound_evidence(tmp_path, "full_gate", source_commit="c" * 40)
     with pytest.raises(ValueError, match="full_gate evidence commit"):
         module.build_promotion_manifest(
             release_dir,
@@ -716,9 +710,7 @@ def test_prepared_manifest_rejects_unlinked_or_incomplete_public_8443_cutover(
             evidence_paths=evidence,
         )
 
-    evidence["public_ingress_cutover"] = _write_bound_evidence(
-        tmp_path, "public_ingress_cutover"
-    )
+    evidence["public_ingress_cutover"] = _write_bound_evidence(tmp_path, "public_ingress_cutover")
     payload = json.loads(evidence["public_ingress_cutover"].read_text(encoding="utf-8"))
     payload["artifacts"] = [
         item for item in payload["artifacts"] if item["label"] != "rollback_plan"
@@ -755,10 +747,7 @@ def test_prepared_manifest_does_not_reintroduce_retired_access_audit_gate(
 
     gate = manifest["evidence"]["public_ingress_cutover"]["public_ingress_cutover"]
     assert not any("audit" in field for field in gate)
-    labels = {
-        item["label"]
-        for item in manifest["evidence"]["public_ingress_cutover"]["artifacts"]
-    }
+    labels = {item["label"] for item in manifest["evidence"]["public_ingress_cutover"]["artifacts"]}
     assert "access_audit" not in labels
     assert "access_records" not in labels
 
@@ -875,9 +864,7 @@ def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke
     assert terminal["ready"] is True
     assert terminal["manifest_type"] == "terminal"
     assert terminal["feed_published_last"] is True
-    assert terminal["prepared_manifest"]["sha256"] == hashlib.sha256(
-        prepared_before
-    ).hexdigest()
+    assert terminal["prepared_manifest"]["sha256"] == hashlib.sha256(prepared_before).hexdigest()
     assert terminal["source"] == prepared_payload["source"]
     assert terminal["annotated_tag"]["target_commit"] == "f" * 40
 

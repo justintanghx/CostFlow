@@ -744,8 +744,6 @@ def test_feed_verify_uses_https_readback_and_writes_immutable_hash_proof(
     assert payload["schema"] == "costflow.production_feed_rollback_readback.v1"
     assert payload["mode"] == "read_only"
     assert payload["restore_command_sha256"] == restore_hash
-    assert payload["verification_command_sha256"] == _canonical_sha256(
-        ["feed-verify", *args]
-    )
+    assert payload["verification_command_sha256"] == _canonical_sha256(["feed-verify", *args])
     with pytest.raises(ValueError, match="refusing to overwrite immutable output"):
         mod.main(["feed-verify", *args])

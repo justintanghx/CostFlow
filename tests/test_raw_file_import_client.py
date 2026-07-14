@@ -29,9 +29,7 @@ def _request(path: str, key: str = "idem-1") -> RawImportRequest:
     )
 
 
-def _preview_body(
-    *, run_id: str = "run-1", token: str = "preview-token"
-) -> bytes:
+def _preview_body(*, run_id: str = "run-1", token: str = "preview-token") -> bytes:
     return json.dumps(
         {
             "run_id": run_id,
@@ -48,12 +46,21 @@ def test_raw_import_sends_chunked_body_and_required_headers(tmp_path) -> None:
     seen = {}
 
     def transport(method, url, headers, body_chunks, timeout):
-        seen.update(method=method, url=url, headers=headers, chunks=list(body_chunks), timeout=timeout)
+        seen.update(
+            method=method, url=url, headers=headers, chunks=list(body_chunks), timeout=timeout
+        )
         return 200, _preview_body()
 
-    client = RawFileImportClient(base_url="https://api.test", token_provider=lambda: "token", transport=transport, chunk_bytes=3)
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        transport=transport,
+        chunk_bytes=3,
+    )
     progress = []
-    response = client.upload(_request(str(path)), progress=lambda sent, total: progress.append((sent, total)))
+    response = client.upload(
+        _request(str(path)), progress=lambda sent, total: progress.append((sent, total))
+    )
 
     assert response == {
         "run_id": "run-1",
@@ -96,7 +103,9 @@ def test_raw_import_retries_with_same_idempotency_key(tmp_path) -> None:
         seen.append((headers["Idempotency-Key"], b"".join(body_chunks)))
         return (503, b"unavailable") if len(seen) == 1 else (200, _preview_body())
 
-    client = RawFileImportClient(base_url="https://api.test", token_provider=lambda: "token", transport=transport, retries=1)
+    client = RawFileImportClient(
+        base_url="https://api.test", token_provider=lambda: "token", transport=transport, retries=1
+    )
     assert client.upload(_request(str(path), "stable-key"))["run_id"] == "run-1"
     assert seen == [("stable-key", b"abcdef"), ("stable-key", b"abcdef")]
 
@@ -178,16 +187,16 @@ def test_confirm_retries_stably_and_is_idempotent(tmp_path) -> None:
     assert first_headers["X-CostFlow-Actor-Session-Id"] == "session-1"
     assert first_headers["X-CostFlow-Org-Id"] == "org-1"
     assert first_headers["X-CostFlow-Base-Revision"] == "7"
-    assert first_headers["X-CostFlow-Operation-Id"] == retry_headers[
-        "X-CostFlow-Operation-Id"
-    ]
-    assert first_headers["X-CostFlow-Diagnostics-Id"] == retry_headers[
-        "X-CostFlow-Diagnostics-Id"
-    ]
-    assert seen[0][3] == seen[1][3] == json.dumps(
-        {"preview_token": "preview-token", "base_revision": 7},
-        separators=(",", ":"),
-    ).encode()
+    assert first_headers["X-CostFlow-Operation-Id"] == retry_headers["X-CostFlow-Operation-Id"]
+    assert first_headers["X-CostFlow-Diagnostics-Id"] == retry_headers["X-CostFlow-Diagnostics-Id"]
+    assert (
+        seen[0][3]
+        == seen[1][3]
+        == json.dumps(
+            {"preview_token": "preview-token", "base_revision": 7},
+            separators=(",", ":"),
+        ).encode()
+    )
 
 
 def test_cancel_preview_is_authenticated_and_idempotent(tmp_path) -> None:
@@ -288,9 +297,7 @@ def test_network_failure_surfaces_stable_local_diagnostics(tmp_path) -> None:
     assert caught.value.retryable is True
     assert caught.value.operation_id
     assert caught.value.diagnostics_id
-    assert {item["X-CostFlow-Operation-Id"] for item in seen_headers} == {
-        caught.value.operation_id
-    }
+    assert {item["X-CostFlow-Operation-Id"] for item in seen_headers} == {caught.value.operation_id}
     assert {item["X-CostFlow-Diagnostics-Id"] for item in seen_headers} == {
         caught.value.diagnostics_id
     }

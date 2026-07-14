@@ -416,9 +416,7 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
     )
     assert "business_api" in rollback["commands"]["restore_remote_shell"]
     assert "docker compose" in rollback["commands"]["restart_remote_shell"]
-    assert "phase9_business_api_smoke.py" in " ".join(
-        rollback["commands"]["smoke_local"]
-    )
+    assert "phase9_business_api_smoke.py" in " ".join(rollback["commands"]["smoke_local"])
     assert events.index("sync:business_api") > next(
         index for index, item in enumerate(events) if "sha256sum" in item
     )
@@ -467,9 +465,7 @@ def test_apply_rejects_existing_rollback_evidence_before_remote_mutation(
 
 
 def test_cloud_cutover_runbook_documents_hash_bound_application_rollback() -> None:
-    runbook = (ROOT / "docs" / "CLOUD_CUTOVER_RUNBOOK.md").read_text(
-        encoding="utf-8"
-    )
+    runbook = (ROOT / "docs" / "CLOUD_CUTOVER_RUNBOOK.md").read_text(encoding="utf-8")
 
     assert "costflow.business_api_deploy_rollback.v1" in runbook
     assert "cutover_run_id" in runbook
