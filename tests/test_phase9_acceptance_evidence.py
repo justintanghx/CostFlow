@@ -1514,9 +1514,7 @@ def test_staging_performance_reports_amber_exact_ratio_without_rounding(
         expected_tree=binding["tree"],
         expected_source_archive_sha256=binding["source_archive_sha256"],
     )
-    terminal_summary = terminal["section_status"]["performance"][
-        "performance_summary"
-    ]
+    terminal_summary = terminal["section_status"]["performance"]["performance_summary"]
     assert terminal["ready"] is True
     assert terminal_summary["status"] == "amber"
     assert terminal_summary["release_allowed"] is True
@@ -1556,11 +1554,10 @@ def test_staging_performance_amber_is_not_releasable_when_parity_is_red(
     assert summary["release_allowed"] is False
     assert summary["median_ratio_exact"] == "34501/15000"
     assert summary["warnings"] == [
-        "synthetic_2x median ratio exceeds target 2.2 but remains within "
-        "release hard maximum 2.5"
+        "synthetic_2x median ratio exceeds target 2.2 but remains within release hard maximum 2.5"
     ]
-    assert "synthetic_2x parity content_hash does not match" in (
-        summary["release_blocking_failures"]
+    assert (
+        "synthetic_2x parity content_hash does not match" in (summary["release_blocking_failures"])
     )
     terminal = mod.collect_staging_terminal_evidence(
         manifest,
@@ -1568,14 +1565,13 @@ def test_staging_performance_amber_is_not_releasable_when_parity_is_red(
         expected_tree=binding["tree"],
         expected_source_archive_sha256=binding["source_archive_sha256"],
     )
-    terminal_summary = terminal["section_status"]["performance"][
-        "performance_summary"
-    ]
+    terminal_summary = terminal["section_status"]["performance"]["performance_summary"]
     assert terminal["ready"] is False
     assert terminal_summary["status"] == "amber"
     assert terminal_summary["release_allowed"] is False
-    assert "synthetic_2x parity content_hash does not match" in (
-        terminal_summary["release_blocking_failures"]
+    assert (
+        "synthetic_2x parity content_hash does not match"
+        in (terminal_summary["release_blocking_failures"])
     )
 
 

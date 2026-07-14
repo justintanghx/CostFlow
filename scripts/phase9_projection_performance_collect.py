@@ -710,8 +710,8 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
                 failures.append(
                     f"split reference count is {split_rows}, expected {EXPECTED_SPLIT_REFERENCE_ROWS}"
                 )
-            production_distribution, production_distribution_sha256 = (
-                await _source_distribution(cur)
+            production_distribution, production_distribution_sha256 = await _source_distribution(
+                cur
             )
             existing_split_lines = await _authoritative_split_lines(cur)
             existing_split_sha256 = _lines_sha256(existing_split_lines)
@@ -726,10 +726,7 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
             )
             production_parity = (
                 production_lines == oracle_lines
-                and all(
-                    value == oracle_sha256
-                    for value in production.measured_projection_sha256
-                )
+                and all(value == oracle_sha256 for value in production.measured_projection_sha256)
                 and all(value == oracle_rows for value in production.measured_projection_rows)
             )
             duplicate_record_ids = await _duplicate_distribution(cur)
@@ -765,8 +762,7 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
             doubled_parity = (
                 doubled_lines == doubled_oracle_lines
                 and all(
-                    value == doubled_oracle_sha256
-                    for value in doubled.measured_projection_sha256
+                    value == doubled_oracle_sha256 for value in doubled.measured_projection_sha256
                 )
                 and all(value == oracle_rows * 2 for value in doubled.measured_projection_rows)
             )

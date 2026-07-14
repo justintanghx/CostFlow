@@ -64,9 +64,7 @@ STAGING_QUERY_PLAN_SCHEMA = "costflow.staging_query_plans.v1"
 DEFAULT_STAGING_PERFORMANCE_DSN_ENV = "COSTFLOW_STAGING_PERFORMANCE_DSN"
 APPLICATION_RESTORE_GATE_SCHEMA = "costflow.application_restore_gate.v1"
 BUSINESS_RESTORE_VERIFY_SCHEMA = "costflow.business_restore_verify.v2"
-BUSINESS_RESTORE_EXPECTED_CAPTURE_SCHEMA = (
-    "costflow.business_restore_expected_capture.v1"
-)
+BUSINESS_RESTORE_EXPECTED_CAPTURE_SCHEMA = "costflow.business_restore_expected_capture.v1"
 MIGRATION_ROLLBACK_REAPPLY_SCHEMA = "costflow.migration_rollback_reapply.v1"
 PRODUCTION_ROLLBACK_BINDING_SCHEMA = "costflow.production_rollback_binding.v1"
 STAGING_TERMINAL_SECTIONS = (
@@ -267,18 +265,14 @@ def _validate_golden_fixture_records(records: Any) -> list[str]:
             or item.get("excluded") is not True
             or item.get("cleanup_verified") is not True
         ):
-            failures.append(
-                f"production Golden fixture {identity} was not excluded and cleaned up"
-            )
+            failures.append(f"production Golden fixture {identity} was not excluded and cleaned up")
     return failures
 
 
 def _validate_current_run_fixture_cleanup(records: Any) -> list[str]:
     records = records if isinstance(records, list) else []
     source_keys = [
-        str(item.get("source_key") or "").strip()
-        for item in records
-        if isinstance(item, dict)
+        str(item.get("source_key") or "").strip() for item in records if isinstance(item, dict)
     ]
     if (
         not records
@@ -315,16 +309,12 @@ def _validate_measured_runs(
         for value in raw_runs
     ]
     if len(measured) != 3 or any(value is None for value in measured):
-        failures.append(
-            f"{dataset} measured_runs_ms must contain exactly three finite runs"
-        )
+        failures.append(f"{dataset} measured_runs_ms must contain exactly three finite runs")
         return [], failures
     clean_runs = [value for value in measured if value is not None]
     for value in clean_runs:
         if value > absolute_max_ms:
-            failures.append(
-                f"{dataset} measured run exceeds {absolute_max_ms:g} ms: {value:g}"
-            )
+            failures.append(f"{dataset} measured run exceeds {absolute_max_ms:g} ms: {value:g}")
     return clean_runs, failures
 
 
@@ -365,10 +355,7 @@ def _performance_ratio_summary(
     ratio = synthetic_median / production_median
     status = "green" if ratio <= 2.2 else "amber" if ratio <= 2.5 else "red"
     warnings = (
-        [
-            "synthetic_2x median ratio exceeds target 2.2 but remains within "
-            "release hard maximum 2.5"
-        ]
+        ["synthetic_2x median ratio exceeds target 2.2 but remains within release hard maximum 2.5"]
         if status == "amber"
         else []
     )
@@ -443,18 +430,10 @@ def _query_plan_is_acceptable(plan: Any) -> bool:
         and isinstance(plan.get("statement_count"), int)
         and not isinstance(plan.get("statement_count"), bool)
         and plan.get("statement_count", 0) > 0
-        and bool(
-            _HEX64.fullmatch(str(plan.get("statement_sha256") or "").strip().lower())
-        )
+        and bool(_HEX64.fullmatch(str(plan.get("statement_sha256") or "").strip().lower()))
         and bool(_HEX64.fullmatch(str(plan.get("params_sha256") or "").strip().lower()))
-        and bool(
-            _HEX64.fullmatch(str(plan.get("predicate_sha256") or "").strip().lower())
-        )
-        and bool(
-            _HEX64.fullmatch(
-                str(plan.get("index_evidence_sha256") or "").strip().lower()
-            )
-        )
+        and bool(_HEX64.fullmatch(str(plan.get("predicate_sha256") or "").strip().lower()))
+        and bool(_HEX64.fullmatch(str(plan.get("index_evidence_sha256") or "").strip().lower()))
         and isinstance(plan.get("executed_statements"), list)
         and len(plan.get("executed_statements")) == plan.get("statement_count")
     )
@@ -540,12 +519,8 @@ def _query_plan_evidence(records: list[dict[str, Any]]) -> dict[str, Any]:
         "statement_count": len(records),
         "statement_sha256": statement_sha256,
         "params_sha256": params_sha256,
-        "predicate_sha256": _canonical_object_sha256(
-            {"predicates": predicate_evidence}
-        ),
-        "index_evidence_sha256": _canonical_object_sha256(
-            {"indexes": index_evidence}
-        ),
+        "predicate_sha256": _canonical_object_sha256({"predicates": predicate_evidence}),
+        "index_evidence_sha256": _canonical_object_sha256({"indexes": index_evidence}),
         "plan_sha256": _canonical_object_sha256(
             {"plans": [item.get("plan_sha256") for item in records]}
         ),
@@ -564,11 +539,7 @@ class _PostgresExplainRunner:
             params,
         )
         row = cursor.fetchone()
-        plan = (
-            row[0]
-            if isinstance(row, (tuple, list))
-            else next(iter(dict(row).values()))
-        )
+        plan = row[0] if isinstance(row, (tuple, list)) else next(iter(dict(row).values()))
         self.records.append(_query_plan_record(sql, params, plan))
 
     def __call__(self, sql: str, params: tuple[Any, ...]) -> list[dict[str, Any]]:
@@ -845,9 +816,7 @@ def _validate_local_restore(
 
     restore = _object(payload.get("restore"))
     least_privilege_roles = restore.get("required_login_least_privilege_roles")
-    least_privilege_roles = (
-        least_privilege_roles if isinstance(least_privilege_roles, list) else []
-    )
+    least_privilege_roles = least_privilege_roles if isinstance(least_privilege_roles, list) else []
     least_privilege_verified = any(
         isinstance(item, dict)
         and item.get("role") == "costflow_business"
@@ -874,9 +843,7 @@ def _validate_local_restore(
         or verification.get("artifact_bytes") != application_gate_bytes
         or application_gate_bytes <= 0
     ):
-        failures.append(
-            "local restore does not bind the passed application restore gate output"
-        )
+        failures.append("local restore does not bind the passed application restore gate output")
 
     cleanup = _object(payload.get("cleanup"))
     if cleanup.get("status") != "passed" or cleanup.get("returncode") != 0:
@@ -894,8 +861,7 @@ def _validate_expected_capture(
     failures: list[str] = []
     if (
         payload.get("schema_version") != 1
-        or payload.get("evidence_type")
-        != BUSINESS_RESTORE_EXPECTED_CAPTURE_SCHEMA
+        or payload.get("evidence_type") != BUSINESS_RESTORE_EXPECTED_CAPTURE_SCHEMA
         or payload.get("status") != "passed"
     ):
         failures.append("expected capture is not a clean v1 pass")
@@ -936,11 +902,9 @@ def _validate_expected_capture(
 
     expected_manifest = _object(payload.get("expected_manifest"))
     manifest_sha256 = str(expected_manifest.get("sha256") or "")
-    if (
-        expected_manifest.get("evidence_type")
-        != "costflow.business_restore_expected.v1"
-        or not _HEX64.fullmatch(manifest_sha256)
-    ):
+    if expected_manifest.get(
+        "evidence_type"
+    ) != "costflow.business_restore_expected.v1" or not _HEX64.fullmatch(manifest_sha256):
         failures.append("expected capture manifest is not SHA-bound")
     if manifest_sha256 != expected_manifest_sha256:
         failures.append("expected capture manifest does not match the business verifier")
@@ -1003,9 +967,7 @@ def _validate_expected_manifest(payload: dict[str, Any]) -> list[str]:
     }
     tables = payload.get("business_tables")
     tables = tables if isinstance(tables, list) else []
-    table_names = [
-        str(item.get("name") or "") for item in tables if isinstance(item, dict)
-    ]
+    table_names = [str(item.get("name") or "") for item in tables if isinstance(item, dict)]
     table_contract_valid = (
         len(tables) == 43
         and len(table_names) == 43
@@ -1023,8 +985,7 @@ def _validate_expected_manifest(payload: dict[str, Any]) -> list[str]:
             }
             and type(item.get("row_count")) is int
             and item.get("row_count", -1) >= 0
-            and _HEX64.fullmatch(str(item.get("content_sha256") or ""))
-            is not None
+            and _HEX64.fullmatch(str(item.get("content_sha256") or "")) is not None
             and type(item.get("rls_enabled")) is bool
             and type(item.get("rls_forced")) is bool
             for item in tables
@@ -1059,15 +1020,11 @@ def _validate_business_restore(
     ):
         failures.append("business verifier status is not a clean v2 pass")
     target = _object(payload.get("target"))
-    if (
-        target.get("transport") != "loopback"
-        or target.get("loopback_target_verified") is not True
-    ):
+    if target.get("transport") != "loopback" or target.get("loopback_target_verified") is not True:
         failures.append("business verifier loopback target is not proven")
     expected_manifest = _object(payload.get("expected_manifest"))
     if (
-        expected_manifest.get("evidence_type")
-        != "costflow.business_restore_expected.v1"
+        expected_manifest.get("evidence_type") != "costflow.business_restore_expected.v1"
         or not _HEX64.fullmatch(str(expected_manifest.get("sha256") or ""))
         or expected_manifest.get("sha256") != expected_manifest_sha256
     ):
@@ -1080,12 +1037,8 @@ def _validate_business_restore(
         or tables.get("identity_match") is not True
         or tables.get("counts_match") is not True
         or tables.get("content_hashes_match") is not True
-        or not _matching_sha256_pair(
-            tables, "expected_identity_sha256", "actual_identity_sha256"
-        )
-        or not _matching_sha256_pair(
-            tables, "expected_aggregate_sha256", "actual_aggregate_sha256"
-        )
+        or not _matching_sha256_pair(tables, "expected_identity_sha256", "actual_identity_sha256")
+        or not _matching_sha256_pair(tables, "expected_aggregate_sha256", "actual_aggregate_sha256")
     ):
         failures.append("business table hash parity is not proven for exactly 43 tables")
 
@@ -1093,9 +1046,7 @@ def _validate_business_restore(
     if (
         roles.get("verified") is not True
         or roles.get("costflow_business_login_least_privilege") is not True
-        or not _matching_sha256_pair(
-            roles, "expected_contract_sha256", "actual_contract_sha256"
-        )
+        or not _matching_sha256_pair(roles, "expected_contract_sha256", "actual_contract_sha256")
     ):
         failures.append("CostFlow least-privilege LOGIN role contract is not proven")
 
@@ -1123,12 +1074,8 @@ def _validate_business_restore(
         or accounts.get("account_uuid_mfa_verified") is not True
         or accounts.get("expected_uuid_count") != accounts.get("actual_uuid_count")
         or accounts.get("expected_mfa_count") != accounts.get("actual_mfa_count")
-        or not _matching_sha256_pair(
-            accounts, "expected_uuid_sha256", "actual_uuid_sha256"
-        )
-        or not _matching_sha256_pair(
-            accounts, "expected_mfa_sha256", "actual_mfa_sha256"
-        )
+        or not _matching_sha256_pair(accounts, "expected_uuid_sha256", "actual_uuid_sha256")
+        or not _matching_sha256_pair(accounts, "expected_mfa_sha256", "actual_mfa_sha256")
     ):
         failures.append("CostFlow account UUID/MFA parity is not proven")
 
@@ -1217,19 +1164,15 @@ def _validate_application_restore_gate(
         failures.append("application restore gate is not a clean same-instance pass")
 
     artifacts = _object(payload.get("artifacts"))
-    business_payload, _business_sha256, business_failures = (
-        _load_application_gate_child(
-            artifacts.get("business_verify"),
-            artifact_dir=artifact_dir,
-            label="application restore business verifier",
-        )
+    business_payload, _business_sha256, business_failures = _load_application_gate_child(
+        artifacts.get("business_verify"),
+        artifact_dir=artifact_dir,
+        label="application restore business verifier",
     )
-    migration_payload, _migration_sha256, migration_failures = (
-        _load_application_gate_child(
-            artifacts.get("migration_rollback_reapply"),
-            artifact_dir=artifact_dir,
-            label="application restore migration rollback/reapply",
-        )
+    migration_payload, _migration_sha256, migration_failures = _load_application_gate_child(
+        artifacts.get("migration_rollback_reapply"),
+        artifact_dir=artifact_dir,
+        label="application restore migration rollback/reapply",
     )
     failures.extend(business_failures)
     failures.extend(migration_failures)
@@ -1270,8 +1213,7 @@ def _validate_migration_rollback_reapply(
         or not _HEX64.fullmatch(str(catalog.get("sha256") or ""))
         or not contract_hashes_valid
         or contract_sha256.get("pre_apply") != contract_sha256.get("post_rollback")
-        or contract_sha256.get("pre_rollback")
-        != contract_sha256.get("post_reapply")
+        or contract_sha256.get("pre_rollback") != contract_sha256.get("post_reapply")
     ):
         failures.append("migration rollback/reapply proof is incomplete")
     return failures
@@ -1300,16 +1242,13 @@ def _validate_production_rollback(
         "prior_feed",
         "public_8443_reopen",
     ]
-    components_valid = (
-        names == expected_names
-        and all(
-            isinstance(item, dict)
-            and set(item) == {"name", "bytes", "sha256"}
-            and type(item.get("bytes")) is int
-            and item.get("bytes", 0) > 0
-            and bool(_HEX64.fullmatch(str(item.get("sha256") or "")))
-            for item in components
-        )
+    components_valid = names == expected_names and all(
+        isinstance(item, dict)
+        and set(item) == {"name", "bytes", "sha256"}
+        and type(item.get("bytes")) is int
+        and item.get("bytes", 0) > 0
+        and bool(_HEX64.fullmatch(str(item.get("sha256") or "")))
+        for item in components
     )
     verification = _object(payload.get("verification"))
     generated_at = str(payload.get("generated_at") or "")
@@ -1322,13 +1261,9 @@ def _validate_production_rollback(
         and generated.tzinfo is not None
         and generated.utcoffset() == timedelta(0)
     )
-    production_identity_sha256 = str(
-        payload.get("production_identity_sha256") or ""
-    )
+    production_identity_sha256 = str(payload.get("production_identity_sha256") or "")
     if production_identity_sha256 != expected_production_identity_sha256:
-        failures.append(
-            "production rollback production identity does not match expected capture"
-        )
+        failures.append("production rollback production identity does not match expected capture")
     if (
         set(payload)
         != {
@@ -1530,9 +1465,7 @@ def _artifact_status(
                     "binding": {
                         "commit": machine_binding.get("commit"),
                         "tree": machine_binding.get("tree"),
-                        "source_archive_sha256": machine_binding.get(
-                            "source_archive_sha256"
-                        ),
+                        "source_archive_sha256": machine_binding.get("source_archive_sha256"),
                     },
                 }
                 if payload.get("schema") != STAGING_MACHINE_EVIDENCE_SCHEMA:
@@ -1553,9 +1486,7 @@ def _artifact_status(
                         f"{machine_evidence_type} machine evidence terminal_status must equal passed"
                     )
                 if payload.get("ready") is not True:
-                    failures.append(
-                        f"{machine_evidence_type} machine evidence ready is not true"
-                    )
+                    failures.append(f"{machine_evidence_type} machine evidence ready is not true")
                 for field in ("commit", "tree", "source_archive_sha256"):
                     expected = (expected_binding or {}).get(field)
                     if machine_binding.get(field) != expected:
@@ -1627,8 +1558,10 @@ def _validate_restore_parity(section: dict[str, Any]) -> list[str]:
     if section.get("business_table_count") != 43:
         failures.append("business_table_count must equal 43")
     migrations = section.get("ledger_migrations")
-    if not isinstance(migrations, list) or not migrations or any(
-        not str(item or "").strip() for item in migrations
+    if (
+        not isinstance(migrations, list)
+        or not migrations
+        or any(not str(item or "").strip() for item in migrations)
     ):
         failures.append("ledger_migrations must be a non-empty list")
     return failures
@@ -1774,9 +1707,7 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
         failures.append("non_blocking is not true")
 
     projection_contract = section.get("projection_contract")
-    projection_contract = (
-        projection_contract if isinstance(projection_contract, dict) else {}
-    )
+    projection_contract = projection_contract if isinstance(projection_contract, dict) else {}
     for field in (
         "immutable_output",
         "input_revision_hash_bound",
@@ -1799,9 +1730,7 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
         if no_recompute.get(trigger) is not True:
             failures.append(f"projection_contract no-recompute {trigger} is not true")
     no_recompute_events = projection_contract.get("no_recompute_events")
-    no_recompute_events = (
-        no_recompute_events if isinstance(no_recompute_events, dict) else {}
-    )
+    no_recompute_events = no_recompute_events if isinstance(no_recompute_events, dict) else {}
     for trigger in _PERFORMANCE_NO_RECOMPUTE_TRIGGERS:
         event = no_recompute_events.get(trigger)
         event = event if isinstance(event, dict) else {}
@@ -1811,34 +1740,24 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
             or isinstance(observed_events, bool)
             or observed_events < 1
         ):
-            failures.append(
-                f"projection_contract no-recompute {trigger} has no observed events"
-            )
+            failures.append(f"projection_contract no-recompute {trigger} has no observed events")
         if event.get("full_recompute_jobs") != 0:
-            failures.append(
-                f"projection_contract no-recompute {trigger} started a full recompute"
-            )
+            failures.append(f"projection_contract no-recompute {trigger} started a full recompute")
         if not _valid_sha256(event.get("evidence_sha256")):
             failures.append(
                 f"projection_contract no-recompute {trigger} evidence_sha256 is not a SHA-256"
             )
 
     benchmark_environment = section.get("benchmark_environment")
-    benchmark_environment = (
-        benchmark_environment if isinstance(benchmark_environment, dict) else {}
-    )
+    benchmark_environment = benchmark_environment if isinstance(benchmark_environment, dict) else {}
     if (
         _as_finite_number(benchmark_environment.get("cpu_quota_cores")) != 4
         or benchmark_environment.get("visible_cpu_cores") != 4
         or benchmark_environment.get("memory_limit_bytes") != 8 * 1024**3
     ):
-        failures.append(
-            "benchmark environment effective limits must be 4 cores and 8 GiB"
-        )
+        failures.append("benchmark environment effective limits must be 4 cores and 8 GiB")
     runtime_identity = str(benchmark_environment.get("runtime_identity") or "").strip()
-    if not runtime_identity or not _valid_sha256(
-        benchmark_environment.get("evidence_sha256")
-    ):
+    if not runtime_identity or not _valid_sha256(benchmark_environment.get("evidence_sha256")):
         failures.append("benchmark environment runtime identity is not SHA-bound")
     production_environment_sha = str(
         benchmark_environment.get("production_environment_sha256") or ""
@@ -1850,16 +1769,12 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
         not _valid_sha256(production_environment_sha)
         or synthetic_environment_sha != production_environment_sha
     ):
-        failures.append(
-            "benchmark production and synthetic_2x environments do not match"
-        )
+        failures.append("benchmark production and synthetic_2x environments do not match")
     if (
         benchmark_environment.get("same_commit") is not True
         or benchmark_environment.get("same_database_config") is not True
     ):
-        failures.append(
-            "benchmark environment must use the same H and database config"
-        )
+        failures.append("benchmark environment must use the same H and database config")
 
     scale_runs = section.get("scale_runs")
     scale_runs = scale_runs if isinstance(scale_runs, dict) else {}
@@ -1907,13 +1822,9 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
         or production.get("golden_fixture_cleanup_verified") is not True
     ):
         failures.append("production Golden fixture rows were not excluded and cleaned up")
+    failures.extend(_validate_golden_fixture_records(production.get("golden_fixture_records")))
     failures.extend(
-        _validate_golden_fixture_records(production.get("golden_fixture_records"))
-    )
-    failures.extend(
-        _validate_current_run_fixture_cleanup(
-            production.get("current_run_fixture_sources")
-        )
+        _validate_current_run_fixture_cleanup(production.get("current_run_fixture_sources"))
     )
     production_elapsed = _as_finite_number(production.get("elapsed_ms"))
     if production_elapsed is None:
@@ -1930,25 +1841,19 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
             failures.append("production elapsed_ms must equal the measured median")
         if production.get("median_ms") != production_median:
             failures.append("production median_ms does not match measured runs")
-    failures.extend(
-        _validate_scale_parity("production", production.get("parity"))
-    )
+    failures.extend(_validate_scale_parity("production", production.get("parity")))
 
     synthetic = scale_runs.get("synthetic_2x")
     synthetic = synthetic if isinstance(synthetic, dict) else {}
     if synthetic.get("source_input_rows") != _PERFORMANCE_PRODUCTION_SOURCE_ROWS * 2:
         failures.append(
-            "synthetic_2x source_input_rows must equal "
-            f"{_PERFORMANCE_PRODUCTION_SOURCE_ROWS * 2}"
+            f"synthetic_2x source_input_rows must equal {_PERFORMANCE_PRODUCTION_SOURCE_ROWS * 2}"
         )
     if synthetic.get("active_source_rows") != _PERFORMANCE_PRODUCTION_SOURCE_ROWS * 2:
         failures.append(
             f"synthetic_2x active_source_rows must equal {_PERFORMANCE_PRODUCTION_SOURCE_ROWS * 2}"
         )
-    if (
-        synthetic.get("existing_split_rows")
-        != _PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS * 2
-    ):
+    if synthetic.get("existing_split_rows") != _PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS * 2:
         failures.append(
             "synthetic_2x existing_split_rows must equal "
             f"{_PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS * 2}"
@@ -2016,9 +1921,7 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
             )
         if synthetic.get("near_linear") is not (ratio <= 2.5):
             failures.append("synthetic_2x near_linear does not match the 2.5 hard maximum")
-    failures.extend(
-        _validate_scale_parity("synthetic_2x", synthetic.get("parity"))
-    )
+    failures.extend(_validate_scale_parity("synthetic_2x", synthetic.get("parity")))
 
     query_plans = section.get("query_plans")
     query_plans = query_plans if isinstance(query_plans, dict) else {}
@@ -2181,9 +2084,7 @@ def collect_acceptance_evidence(
         if not entries:
             blocking_failures.append(f"{key} has no evidence reference")
         elif any(not entry["exists"] for entry in entries):
-            missing = [
-                str(entry["resolved_path"]) for entry in entries if not entry["exists"]
-            ]
+            missing = [str(entry["resolved_path"]) for entry in entries if not entry["exists"]]
             blocking_failures.append(f"{key} evidence file is missing: {', '.join(missing)}")
     for key in unknown_passes:
         blocking_failures.append(f"unknown passed check: {key}")
@@ -2345,9 +2246,7 @@ def collect_staging_performance_evidence(
     expected_binding = {
         "commit": str(expected_commit or "").strip().lower(),
         "tree": str(expected_tree or "").strip().lower(),
-        "source_archive_sha256": str(expected_source_archive_sha256 or "")
-        .strip()
-        .lower(),
+        "source_archive_sha256": str(expected_source_archive_sha256 or "").strip().lower(),
     }
     failures: list[str] = []
     if manifest.get("schema") != STAGING_MACHINE_EVIDENCE_SCHEMA:
@@ -2452,13 +2351,9 @@ def collect_staging_query_plan_evidence(
     connection = connection_factory(dsn)
     try:
         connection.execute("set local statement_timeout = '60s'")
-        database_row = connection.execute(
-            "select current_database() as database_name"
-        ).fetchone()
+        database_row = connection.execute("select current_database() as database_name").fetchone()
         database_name = (
-            database_row.get("database_name")
-            if isinstance(database_row, dict)
-            else database_row[0]
+            database_row.get("database_name") if isinstance(database_row, dict) else database_row[0]
         )
         if database_name != "costflow_staging":
             raise ValueError("connected database is not costflow_staging")
@@ -2469,9 +2364,7 @@ def collect_staging_query_plan_evidence(
             ("local",),
         ).fetchall()
         project_ids = tuple(
-            str(
-                row.get("project_id") if isinstance(row, dict) else row[0]
-            ).strip()
+            str(row.get("project_id") if isinstance(row, dict) else row[0]).strip()
             for row in project_rows
             if str(row.get("project_id") if isinstance(row, dict) else row[0]).strip()
         )
@@ -2575,12 +2468,8 @@ def main(argv: list[str] | None = None) -> int:
     performance.add_argument("--operator", default="")
 
     query_plans = subparsers.add_parser("staging-query-plans")
-    query_plans.add_argument(
-        "--dataset", choices=("production", "synthetic_2x"), required=True
-    )
-    query_plans.add_argument(
-        "--dsn-env", default=DEFAULT_STAGING_PERFORMANCE_DSN_ENV
-    )
+    query_plans.add_argument("--dataset", choices=("production", "synthetic_2x"), required=True)
+    query_plans.add_argument("--dsn-env", default=DEFAULT_STAGING_PERFORMANCE_DSN_ENV)
     query_plans.add_argument("--commit", required=True)
     query_plans.add_argument("--tree", required=True)
     query_plans.add_argument("--source-archive-sha256", required=True)
