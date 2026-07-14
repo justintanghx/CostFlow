@@ -189,29 +189,51 @@ class PostgresChangeEventStore:
     ) -> bool:
         """Use NOTIFY only as a wake-up; durable rows remain the source of truth."""
         del scope_keys
-        async with self._pool.connection() as conn:
-            async with conn.cursor() as cur:
-                await cur.execute("listen costflow_business_events")
-            await conn.commit()
 
-            async def first_notification() -> bool:
-                async for notification in conn.notifies():
-                    try:
-                        if int(notification.payload or 0) > int(after_event_id):
-                            return True
-                    except ValueError:
-                        return True
-                return False
+        stop_requested = asyncio.Event()
 
-            try:
-                return bool(
-                    await asyncio.wait_for(
-                        first_notification(),
-                        timeout=max(0.01, float(timeout)),
+        async def bounded_wait() -> bool:
+            async with self._pool.connection() as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute("listen costflow_business_events")
+                await conn.commit()
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + max(0.01, float(timeout))
+                while (
+                    not stop_requested.is_set()
+                    and (remaining := deadline - loop.time()) > 0
+                ):
+                    notifications = tuple(
+                        [
+                            notification
+                            async for notification in conn.notifies(
+                                timeout=min(0.5, remaining),
+                                stop_after=1,
+                            )
+                        ]
                     )
-                )
-            except TimeoutError:
+                    for notification in notifications:
+                        try:
+                            if int(notification.payload or 0) > int(after_event_id):
+                                return True
+                        except ValueError:
+                            return True
                 return False
+
+        wait_task = asyncio.create_task(bounded_wait())
+        try:
+            return bool(await asyncio.shield(wait_task))
+        except asyncio.CancelledError:
+            stop_requested.set()
+
+            def consume_result(task: asyncio.Task[bool]) -> None:
+                try:
+                    task.result()
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+            wait_task.add_done_callback(consume_result)
+            raise
 
 
 async def sse_event_stream(

@@ -431,6 +431,134 @@ def test_postgres_event_store_joins_durable_mutation_identity_once() -> None:
     assert "mutation.audit_id=events.audit_id" in cursor.query
 
 
+def test_postgres_event_wait_uses_native_bounded_notification_iteration() -> None:
+    calls: list[tuple[float, int]] = []
+
+    class Cursor:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, query):
+            assert "listen costflow_business_events" in str(query).lower()
+
+    class Connection:
+        @staticmethod
+        def cursor():
+            return Cursor()
+
+        @staticmethod
+        async def commit():
+            return None
+
+        @staticmethod
+        async def notifies(*, timeout: float, stop_after: int):
+            calls.append((timeout, stop_after))
+            if False:
+                yield None
+
+    class Pool:
+        @asynccontextmanager
+        async def connection(self):
+            yield Connection()
+
+    changed = asyncio.run(
+        PostgresChangeEventStore(
+            "postgresql://unused", connection_pool=Pool()
+        ).wait_for_change(after_event_id=9, timeout=0.01)
+    )
+
+    assert changed is False
+    assert calls
+    assert all(timeout > 0 and stop_after == 1 for timeout, stop_after in calls)
+
+
+def test_postgres_event_wait_returns_cancelled_lease_after_current_native_slice() -> None:
+    async def scenario() -> tuple[list[bool], bool, int, float]:
+        entered = asyncio.Event()
+        returned_active: list[bool] = []
+        notify_calls = 0
+
+        class Cursor:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return None
+
+            async def execute(self, _query):
+                return None
+
+        class Connection:
+            active = False
+
+            @staticmethod
+            def cursor():
+                return Cursor()
+
+            @staticmethod
+            async def commit():
+                return None
+
+            async def notifies(self, *, timeout: float, stop_after: int):
+                nonlocal notify_calls
+                assert timeout <= 0.5
+                assert stop_after == 1
+                notify_calls += 1
+                self.active = True
+                entered.set()
+                try:
+                    await asyncio.sleep(0.02)
+                except asyncio.CancelledError:
+                    # Psycopg can leave pgconn ACTIVE when its wait is cancelled.
+                    raise
+                self.active = False
+                if False:
+                    yield None
+
+        connection = Connection()
+
+        class Pool:
+            @asynccontextmanager
+            async def connection(self):
+                try:
+                    yield connection
+                finally:
+                    returned_active.append(connection.active)
+
+        task = asyncio.create_task(
+            PostgresChangeEventStore(
+                "postgresql://unused", connection_pool=Pool()
+            ).wait_for_change(after_event_id=9, timeout=30.0)
+        )
+        await entered.wait()
+        loop = asyncio.get_running_loop()
+        cancelled_at = loop.time()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        lease_stayed_owned_after_client_cancel = returned_active == []
+        for _attempt in range(500):
+            if returned_active:
+                break
+            await asyncio.sleep(0.001)
+        return (
+            returned_active,
+            lease_stayed_owned_after_client_cancel,
+            notify_calls,
+            loop.time() - cancelled_at,
+        )
+
+    returned_active, lease_stayed_owned, notify_calls, elapsed = asyncio.run(scenario())
+
+    assert lease_stayed_owned is True
+    assert returned_active == [False]
+    assert notify_calls == 1
+    assert elapsed < 1.0
+
+
 def test_org_sse_replays_org_and_authorized_project_events_without_cross_project_leak() -> None:
     async def scenario() -> tuple[str, str]:
         store = InMemoryChangeEventStore(
