@@ -898,6 +898,9 @@ rows.
   only on the legacy local-authority path. Confirmed rows now surface their
   mapping status, and the PyQt layer respects
   `ColumnPreferenceService` hidden-column preferences for cost summary columns.
+  In PostgreSQL authority mode, incurred and paid totals aggregate the durable
+  `business_flow_projection_leaf_rows` leaf projection; the legacy `split_rows`
+  table is not a runtime cost-summary authority.
   Confirmed project rows are shown only when `show_in_cost_summary` resolves to
   `是` (explicit yes, or the default for projects with a cost owner); the bottom
   unconfirmed section remains available for unmatched source tokens and selection

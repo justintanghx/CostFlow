@@ -912,7 +912,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
                 if key in requested:
                     rows.append({"entity_key": key, "revision": revision})
             return rows
-        if "from split_rows" in lowered:
+        if "from business_flow_projection_leaf_rows" in lowered:
             return [{"project_id": "project-1", "paid_amount": 120.0}]
         if "from cloud_project_budget_versions" in lowered:
             return [{"project_id": "project-1", "budget_amount": 1000.0}]
@@ -942,6 +942,8 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert cost_summary["rows"][0]["values"]["summary_project_name"] == "Alpha"
     assert cost_summary["rows"][0]["values"]["summary_paid_amount"] == 120.0
     assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 1000.0
+    assert any("from business_flow_projection_leaf_rows" in query for query in observed_queries)
+    assert not any("from split_rows" in query for query in observed_queries)
     assert any("sum(total_dynamic)" in query for query in observed_queries)
     assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
     assert cost_summary["entity_revisions"] == {
@@ -980,7 +982,7 @@ def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
             for table_name in (
                 "cloud_custom_columns",
                 "cloud_user_column_preferences",
-                "split_rows",
+                "business_flow_projection_leaf_rows",
                 "cloud_project_budget_versions",
                 "cloud_cost_snapshots",
                 "data_source_meta",

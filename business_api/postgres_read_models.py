@@ -1199,9 +1199,9 @@ class PostgresReadModelProvider:
         rows = self._fetchall_optional(
             """
             select recognized_project_id as project_id, sum(split_amount) as paid_amount
-            from split_rows
+            from business_flow_projection_leaf_rows
             where org_id = %s
-              and coalesce(is_deleted, 0) = 0
+              and is_leaf = true
               and coalesce(recognized_project_id, '') <> ''
             group by recognized_project_id
             """,
