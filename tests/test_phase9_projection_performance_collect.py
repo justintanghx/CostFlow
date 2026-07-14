@@ -21,6 +21,7 @@ def _result(seconds: tuple[float, float, float]) -> mod.DatasetResult:
         median_nanoseconds=sorted(nanoseconds)[1],
         projection_sha256="a" * 64,
         measured_projection_sha256=("a" * 64, "a" * 64, "a" * 64),
+        measured_projection_rows=(43_315, 43_315, 43_315),
     )
 
 
@@ -154,11 +155,92 @@ def test_binding_and_disposable_database_acknowledgement_fail_closed() -> None:
         commit="c" * 40,
         tree="d" * 40,
         source_archive_sha256="e" * 64,
+        image_digest="sha256:" + "f" * 64,
         i_understand_disposable_database=False,
     )
 
     with pytest.raises(ValueError, match="disposable"):
         mod._validate_binding(args)
+
+
+def test_image_source_binding_must_match_embedded_exact_h(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    args = argparse.Namespace(
+        commit="c" * 40,
+        tree="d" * 40,
+        source_archive_sha256="e" * 64,
+    )
+    monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_COMMIT", args.commit)
+    monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_TREE", args.tree)
+    monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256", "0" * 64)
+
+    embedded, failures = mod._image_source_binding(args)
+
+    assert embedded["commit"] == args.commit
+    assert failures == [
+        "embedded image source_archive_sha256 does not match requested binding"
+    ]
+
+
+def test_source_mount_evidence_rejects_mount_over_image_source(tmp_path: Path) -> None:
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text(
+        "1 0 0:1 / / rw - overlay overlay rw\n"
+        "2 1 0:2 /host /app rw - 9p host rw\n"
+        "3 1 0:3 /host/evidence /evidence rw - 9p host rw\n",
+        encoding="utf-8",
+    )
+
+    evidence = mod._source_mount_evidence(mountinfo, Path("/app"))
+
+    assert evidence == {
+        "source_root": "/app",
+        "source_root_mount_points": ["/app"],
+        "source_bind_mount": True,
+    }
+    environment = {
+        "in_container": True,
+        "effective_cpu_count": 4,
+        "cpuset_cpu_count": 4,
+        "visible_cpu_count": 4,
+        "memory_limit_bytes": 8 * 1024**3,
+        **evidence,
+    }
+    assert mod._environment_failures(environment) == [
+        "Business API source root is covered by a runtime mount"
+    ]
+
+
+def test_doubled_distribution_requires_exact_group_count_doubling() -> None:
+    production = [
+        mod._canonical_line(
+            {
+                "source_key": "speed_lark",
+                "desc_project": "P1",
+                "sw_project_addr": "P1",
+                "desc_cost_code": "C1",
+                "sw_cost_code": "C1",
+                "row_count": 7,
+            }
+        )
+    ]
+    doubled = [
+        mod._canonical_line(
+            {
+                "source_key": "speed_lark",
+                "desc_project": "P1",
+                "sw_project_addr": "P1",
+                "desc_cost_code": "C1",
+                "sw_cost_code": "C1",
+                "row_count": 14,
+            }
+        )
+    ]
+
+    assert mod._doubled_distribution_matches(production, doubled) is True
+    changed = [doubled[0].replace('"row_count":14', '"row_count":13')]
+    assert mod._doubled_distribution_matches(production, changed) is False
 
 
 def test_database_connection_evidence_hashes_but_never_emits_dsn() -> None:

@@ -33,24 +33,45 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from business_api.flow_projection_jobs import rebuild_flow_projection  # noqa: E402
+from costflow.constants import (  # noqa: E402
+    FLOW_PROJECTION_DOUBLE_HARD_SECONDS,
+    FLOW_PROJECTION_DOUBLE_TARGET_SECONDS,
+    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES,
+    FLOW_PROJECTION_EXPECTED_SPLIT_REFERENCE_ROWS,
+    FLOW_PROJECTION_MEASUREMENT_CPU_COUNT,
+    FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES,
+    FLOW_PROJECTION_PRODUCTION_HARD_SECONDS,
+    FLOW_PROJECTION_PRODUCTION_TARGET_SECONDS,
+    FLOW_PROJECTION_RATIO_HARD,
+    FLOW_PROJECTION_RATIO_TARGET,
+    FLOW_PROJECTION_RELEASE_VERSION,
+)
+from costflow.paths import (  # noqa: E402
+    linux_cgroup_cpu_max_path,
+    linux_cgroup_cpuset_effective_path,
+    linux_cgroup_memory_max_path,
+    linux_container_marker_path,
+    linux_mountinfo_path,
+)
 from costflow.schema import record_id_for_key  # noqa: E402
 from costflow.services import budget_recognition  # noqa: E402
 
 SCHEMA = "costflow.staging_machine_evidence.v1"
 EVIDENCE_TYPE = "performance"
-RELEASE_VERSION = "2.2.2"
-EXPECTED_PRODUCTION_SOURCES = 30_141
-EXPECTED_SPLIT_REFERENCE_ROWS = 43_315
-PRODUCTION_TARGET_SECONDS = 15.0
-PRODUCTION_HARD_SECONDS = 30.0
-DOUBLE_TARGET_SECONDS = 30.0
-DOUBLE_HARD_SECONDS = 60.0
-RATIO_TARGET = 2.2
-RATIO_HARD = 2.5
-EXPECTED_CPU_COUNT = 4
-EXPECTED_MEMORY_BYTES = 8 * 1024**3
+RELEASE_VERSION = FLOW_PROJECTION_RELEASE_VERSION
+EXPECTED_PRODUCTION_SOURCES = FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES
+EXPECTED_SPLIT_REFERENCE_ROWS = FLOW_PROJECTION_EXPECTED_SPLIT_REFERENCE_ROWS
+PRODUCTION_TARGET_SECONDS = FLOW_PROJECTION_PRODUCTION_TARGET_SECONDS
+PRODUCTION_HARD_SECONDS = FLOW_PROJECTION_PRODUCTION_HARD_SECONDS
+DOUBLE_TARGET_SECONDS = FLOW_PROJECTION_DOUBLE_TARGET_SECONDS
+DOUBLE_HARD_SECONDS = FLOW_PROJECTION_DOUBLE_HARD_SECONDS
+RATIO_TARGET = FLOW_PROJECTION_RATIO_TARGET
+RATIO_HARD = FLOW_PROJECTION_RATIO_HARD
+EXPECTED_CPU_COUNT = FLOW_PROJECTION_MEASUREMENT_CPU_COUNT
+EXPECTED_MEMORY_BYTES = FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_IMAGE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _DUPLICATE_PREFIX = "perf2x::"
 _DUPLICATE_BATCH_SUFFIX = "::perf2x"
 _PLANNER_STATISTICS_TABLES = (
@@ -76,6 +97,7 @@ class DatasetResult:
     median_nanoseconds: int
     projection_sha256: str
     measured_projection_sha256: tuple[str, str, str]
+    measured_projection_rows: tuple[int, int, int]
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -85,18 +107,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--commit", required=True)
     parser.add_argument("--tree", required=True)
     parser.add_argument("--source-archive-sha256", required=True)
+    parser.add_argument("--image-digest", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--cpu-max-path", type=Path, default=Path("/sys/fs/cgroup/cpu.max"))
+    parser.add_argument("--cpu-max-path", type=Path, default=linux_cgroup_cpu_max_path())
     parser.add_argument(
         "--memory-max-path",
         type=Path,
-        default=Path("/sys/fs/cgroup/memory.max"),
+        default=linux_cgroup_memory_max_path(),
     )
     parser.add_argument(
         "--cpuset-effective-path",
         type=Path,
-        default=Path("/sys/fs/cgroup/cpuset.cpus.effective"),
+        default=linux_cgroup_cpuset_effective_path(),
     )
+    parser.add_argument("--mountinfo-path", type=Path, default=linux_mountinfo_path())
     parser.add_argument(
         "--i-understand-disposable-database",
         action="store_true",
@@ -112,8 +136,29 @@ def _validate_binding(args: argparse.Namespace) -> None:
         raise ValueError("--tree must be a lowercase 40-character Git tree SHA")
     if not _HEX64.fullmatch(args.source_archive_sha256):
         raise ValueError("--source-archive-sha256 must be a lowercase SHA-256")
+    if not _IMAGE_DIGEST.fullmatch(args.image_digest):
+        raise ValueError("--image-digest must be sha256:<64 lowercase hex characters>")
     if not args.i_understand_disposable_database:
         raise ValueError("--i-understand-disposable-database is required")
+
+
+def _image_source_binding(args: argparse.Namespace) -> tuple[dict[str, str], list[str]]:
+    embedded = {
+        "commit": os.environ.get("COSTFLOW_IMAGE_SOURCE_COMMIT", ""),
+        "tree": os.environ.get("COSTFLOW_IMAGE_SOURCE_TREE", ""),
+        "source_archive_sha256": os.environ.get("COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256", ""),
+    }
+    requested = {
+        "commit": args.commit,
+        "tree": args.tree,
+        "source_archive_sha256": args.source_archive_sha256,
+    }
+    failures = [
+        f"embedded image {field} does not match requested binding"
+        for field in requested
+        if embedded[field] != requested[field]
+    ]
+    return embedded, failures
 
 
 def _effective_environment(
@@ -121,8 +166,9 @@ def _effective_environment(
     memory_path: Path,
     *,
     cpuset_path: Path | None = None,
-    container_marker: Path = Path("/.dockerenv"),
+    container_marker: Path | None = None,
 ) -> dict[str, Any]:
+    marker = container_marker or linux_container_marker_path()
     quota_text, period_text = cpu_path.read_text(encoding="ascii").strip().split()[:2]
     if quota_text == "max":
         raise RuntimeError("measurement CPU cgroup is unlimited")
@@ -140,13 +186,36 @@ def _effective_environment(
         else os.cpu_count()
     )
     return {
-        "in_container": container_marker.exists(),
+        "in_container": marker.exists(),
         "cpu_quota": quota,
         "cpu_period": period,
         "effective_cpu_count": cpu_count,
         "cpuset_cpu_count": cpuset_count,
         "visible_cpu_count": visible_cpu_count,
         "memory_limit_bytes": memory_bytes,
+    }
+
+
+def _source_mount_evidence(mountinfo_path: Path, source_root: Path) -> dict[str, Any]:
+    source = source_root.as_posix().rstrip("/") or "/"
+    mount_points = []
+    for line in mountinfo_path.read_text(encoding="utf-8").splitlines():
+        fields = line.split(" - ", 1)[0].split()
+        if len(fields) < 5:
+            continue
+        mount_point = (
+            fields[4]
+            .replace(r"\040", " ")
+            .replace(r"\011", "\t")
+            .replace(r"\012", "\n")
+            .replace(r"\134", "\\")
+        )
+        if mount_point == source or mount_point.startswith(f"{source}/"):
+            mount_points.append(mount_point)
+    return {
+        "source_root": source,
+        "source_root_mount_points": sorted(mount_points),
+        "source_bind_mount": bool(mount_points),
     }
 
 
@@ -175,6 +244,8 @@ def _environment_failures(environment: dict[str, Any]) -> list[str]:
         failures.append("container-visible CPU count is not exactly 4 cores")
     if environment.get("memory_limit_bytes") != EXPECTED_MEMORY_BYTES:
         failures.append("memory limit is not exactly 8 GiB")
+    if environment.get("source_bind_mount") is True:
+        failures.append("Business API source root is covered by a runtime mount")
     return failures
 
 
@@ -195,6 +266,30 @@ async def _count(cur: Any, sql: str) -> int:
     await cur.execute(sql)
     row = await cur.fetchone()
     return int((row or {}).get("row_count") or 0)
+
+
+async def _source_distribution(cur: Any) -> tuple[list[str], str]:
+    await cur.execute(
+        """select source_key,coalesce(desc_project,'') as desc_project,
+          coalesce(sw_project_addr,'') as sw_project_addr,
+          coalesce(desc_cost_code,'') as desc_cost_code,
+          coalesce(sw_cost_code,'') as sw_cost_code,count(*) as row_count
+        from source_transactions where coalesce(is_deleted,0)=0
+        group by source_key,coalesce(desc_project,''),coalesce(sw_project_addr,''),
+          coalesce(desc_cost_code,''),coalesce(sw_cost_code,'')
+        order by source_key,desc_project,sw_project_addr,desc_cost_code,sw_cost_code"""
+    )
+    lines = [_canonical_line(dict(row)) for row in await cur.fetchall()]
+    return lines, _lines_sha256(lines)
+
+
+def _doubled_distribution_matches(production: list[str], doubled: list[str]) -> bool:
+    expected = []
+    for line in production:
+        row = json.loads(line)
+        row["row_count"] = int(row["row_count"]) * 2
+        expected.append(_canonical_line(row))
+    return doubled == expected
 
 
 async def _refresh_planner_statistics(cur: Any) -> tuple[str, ...]:
@@ -363,6 +458,7 @@ async def _measure_dataset(
     )
     durations_ns: list[int] = []
     hashes: list[str] = []
+    measured_rows: list[int] = []
     canonical_lines: list[str] = []
     projection_rows = 0
     for index in range(3):
@@ -374,6 +470,7 @@ async def _measure_dataset(
         )
         durations_ns.append(elapsed)
         hashes.append(_lines_sha256(lines))
+        measured_rows.append(projection_rows)
         if not canonical_lines:
             canonical_lines = lines
     return (
@@ -387,6 +484,7 @@ async def _measure_dataset(
             median_nanoseconds=statistics.median(durations_ns),
             projection_sha256=hashes[0],
             measured_projection_sha256=(hashes[0], hashes[1], hashes[2]),
+            measured_projection_rows=(measured_rows[0], measured_rows[1], measured_rows[2]),
         ),
         canonical_lines,
     )
@@ -579,7 +677,10 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
         args.memory_max_path,
         cpuset_path=args.cpuset_effective_path,
     )
+    environment.update(_source_mount_evidence(args.mountinfo_path, ROOT))
     failures = _environment_failures(environment)
+    image_source_binding, image_binding_failures = _image_source_binding(args)
+    failures.extend(image_binding_failures)
     os.environ["COSTFLOW_PROJECTION_WORKERS"] = str(EXPECTED_CPU_COUNT)
     connection = await psycopg.AsyncConnection.connect(dsn, row_factory=dict_row)
     try:
@@ -606,6 +707,9 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
                 failures.append(
                     f"split reference count is {split_rows}, expected {EXPECTED_SPLIT_REFERENCE_ROWS}"
                 )
+            production_distribution, production_distribution_sha256 = (
+                await _source_distribution(cur)
+            )
             existing_split_lines = await _authoritative_split_lines(cur)
             existing_split_sha256 = _lines_sha256(existing_split_lines)
             oracle_nanoseconds, oracle_rows, oracle_lines = await _oracle_projection(cur)
@@ -617,20 +721,52 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
                 source_rows=source_rows,
                 duplicate_record_ids={},
             )
-            production_parity = production_lines == oracle_lines
+            production_parity = (
+                production_lines == oracle_lines
+                and all(
+                    value == oracle_sha256
+                    for value in production.measured_projection_sha256
+                )
+                and all(value == oracle_rows for value in production.measured_projection_rows)
+            )
             duplicate_record_ids = await _duplicate_distribution(cur)
             doubled_sources = await _count(
                 cur,
                 """select count(*) as row_count from source_transactions
                 where coalesce(is_deleted,0)=0""",
             )
+            if doubled_sources != source_rows * 2:
+                failures.append("synthetic_2x source count is not exactly double production")
+            independent_primary_keys = len(duplicate_record_ids) == source_rows and all(
+                duplicate_id != original_id
+                for duplicate_id, (original_id, _original_key) in duplicate_record_ids.items()
+            )
+            if not independent_primary_keys:
+                failures.append("synthetic_2x record identifiers are not collision-free")
+            planner_statistics_refreshed_after_double = await _refresh_planner_statistics(cur)
+            doubled_distribution, doubled_distribution_sha256 = await _source_distribution(cur)
+            distribution_preserved = _doubled_distribution_matches(
+                production_distribution,
+                doubled_distribution,
+            )
+            if not distribution_preserved:
+                failures.append("synthetic_2x source/project/cost-code distribution differs")
             doubled, doubled_lines = await _measure_dataset(
                 cur,
                 label="synthetic_2x",
                 source_rows=doubled_sources,
                 duplicate_record_ids=duplicate_record_ids,
             )
-            doubled_parity = doubled_lines == sorted(oracle_lines + oracle_lines)
+            doubled_oracle_lines = sorted(oracle_lines + oracle_lines)
+            doubled_oracle_sha256 = _lines_sha256(doubled_oracle_lines)
+            doubled_parity = (
+                doubled_lines == doubled_oracle_lines
+                and all(
+                    value == doubled_oracle_sha256
+                    for value in doubled.measured_projection_sha256
+                )
+                and all(value == oracle_rows * 2 for value in doubled.measured_projection_rows)
+            )
             parity = production_parity and doubled_parity
             gates, gate_failures = _gate_payload(production, doubled, parity=parity)
             failures.extend(gate_failures)
@@ -646,6 +782,8 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
             "commit": args.commit,
             "tree": args.tree,
             "source_archive_sha256": args.source_archive_sha256,
+            "image_digest": args.image_digest,
+            "embedded_image_source": image_source_binding,
         },
         "terminal_status": "passed" if ready else "failed",
         "ready": ready,
@@ -655,6 +793,9 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
             "database_connection": _database_connection_identity(args.dsn_env, dsn),
             "database_config": identity,
             "planner_statistics_refreshed": planner_statistics_refreshed,
+            "planner_statistics_refreshed_after_double": (
+                planner_statistics_refreshed_after_double
+            ),
             "datasets": {
                 "production": asdict(production),
                 "synthetic_2x": asdict(doubled),
@@ -662,8 +803,10 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
             "source_distribution": {
                 "production_source_rows": source_rows,
                 "synthetic_2x_source_rows": doubled_sources,
-                "independent_primary_keys": True,
-                "source_field_project_cost_code_distribution_preserved": True,
+                "independent_primary_keys": independent_primary_keys,
+                "source_field_project_cost_code_distribution_preserved": distribution_preserved,
+                "production_distribution_sha256": production_distribution_sha256,
+                "synthetic_2x_distribution_sha256": doubled_distribution_sha256,
             },
             "parity": {
                 "unoptimized_oracle_rows": oracle_rows,

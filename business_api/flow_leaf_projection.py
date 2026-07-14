@@ -9,10 +9,19 @@ import multiprocessing
 import os
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+from costflow.constants import (
+    FLOW_PROJECTION_COPY_BUFFER_BYTES,
+    FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE,
+    FLOW_PROJECTION_PARALLEL_THRESHOLD,
+    FLOW_PROJECTION_WORKER_LIMIT,
+)
 from costflow.cost_code import CostCodeEntry, CostCodeIndex, classify_level
+from costflow.paths import (
+    linux_cgroup_cpu_max_path,
+    linux_cgroup_cpuset_effective_path,
+)
 from costflow.project_map import ID_CHILD_PATTERN, Project, ProjectIndex
 from costflow.schema import Record, record_id_for_key, split_multi_token
 from costflow.split_engine import SplitEngine, SplitRow
@@ -20,10 +29,10 @@ from costflow.split_engine import SplitEngine, SplitRow
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
-LEAF_INSERT_BATCH_SIZE = 1_000
-COPY_BUFFER_BYTES = 1024 * 1024
-PROJECTION_PARALLEL_THRESHOLD = 2_000
-PROJECTION_WORKER_LIMIT = 4
+LEAF_INSERT_BATCH_SIZE = FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE
+COPY_BUFFER_BYTES = FLOW_PROJECTION_COPY_BUFFER_BYTES
+PROJECTION_PARALLEL_THRESHOLD = FLOW_PROJECTION_PARALLEL_THRESHOLD
+PROJECTION_WORKER_LIMIT = FLOW_PROJECTION_WORKER_LIMIT
 _PROJECTION_POOL: ProcessPoolExecutor | None = None
 _PROJECTION_POOL_WORKERS = 0
 
@@ -342,14 +351,14 @@ def _projection_worker_count(source_count: int) -> int:
 def _effective_cpu_count() -> int:
     limits = [max(1, int(os.cpu_count() or 1))]
     try:
-        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="ascii").split()[:2]
+        quota, period = linux_cgroup_cpu_max_path().read_text(encoding="ascii").split()[:2]
         if quota != "max":
             limits.append(max(1, int(quota) // max(1, int(period))))
     except (OSError, ValueError):
         pass
     try:
         limits.append(
-            _cpuset_count(Path("/sys/fs/cgroup/cpuset.cpus.effective").read_text(encoding="ascii"))
+            _cpuset_count(linux_cgroup_cpuset_effective_path().read_text(encoding="ascii"))
         )
     except OSError:
         pass

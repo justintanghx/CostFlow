@@ -816,6 +816,9 @@ def test_business_api_image_pins_the_projection_accelerator() -> None:
 def test_business_api_image_contains_the_exact_projection_collector() -> None:
     dockerfile = Path("business_api/Dockerfile").read_text(encoding="utf-8")
 
+    assert "ARG COSTFLOW_SOURCE_COMMIT" in dockerfile
+    assert "COSTFLOW_IMAGE_SOURCE_COMMIT=${COSTFLOW_SOURCE_COMMIT}" in dockerfile
+    assert "com.costflow.source.archive-sha256" in dockerfile
     assert (
         "COPY scripts/phase9_projection_performance_collect.py "
         "/app/scripts/phase9_projection_performance_collect.py"

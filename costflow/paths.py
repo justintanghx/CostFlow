@@ -16,6 +16,7 @@ root) via :func:`input_path`, so upgrading users are never stranded.
 
 import os
 import sys
+from pathlib import Path
 
 # Directory of the ``costflow`` package itself (holds ``assets/``).
 _PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -32,6 +33,26 @@ DATA_DIRNAME = "data"
 WORKBOOK_FILENAME = "Lark&Ramp_total.xlsx"
 MASTER_DATA_FILENAME = "Master Data in Speed Sage.xlsx"
 SCOPE_FILENAME = "Explanation of Scope 中英文.xlsx"
+
+
+def linux_cgroup_cpu_max_path() -> Path:
+    return Path("/sys/fs/cgroup/cpu.max")
+
+
+def linux_cgroup_memory_max_path() -> Path:
+    return Path("/sys/fs/cgroup/memory.max")
+
+
+def linux_cgroup_cpuset_effective_path() -> Path:
+    return Path("/sys/fs/cgroup/cpuset.cpus.effective")
+
+
+def linux_container_marker_path() -> Path:
+    return Path("/.dockerenv")
+
+
+def linux_mountinfo_path() -> Path:
+    return Path("/proc/self/mountinfo")
 
 
 def is_drive_root(path):
