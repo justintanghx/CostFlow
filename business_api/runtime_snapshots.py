@@ -53,6 +53,8 @@ OFF_PROCESS_COST_FIELDS = {
 
 SUPPLIER_VALUE_FIELDS = {"supplier_name": "vendor_name"}
 
+FLOW_VALUE_FIELDS = {"attributed_contract": "contract_ids"}
+
 WORKER_ROSTER_FIELDS = {
     "wk_name": "worker_name",
     "wk_trade": "labor_trade",
@@ -156,6 +158,8 @@ PROJECT_INFO_VALUE_FIELDS = {
 
 DISPLAY_VALUE_FIELDS_BY_VIEW = {
     "cost_code_dict": COST_CODE_DICT_FIELDS,
+    "flow": FLOW_VALUE_FIELDS,
+    "flow_projection": FLOW_VALUE_FIELDS,
     "off_process_cost": OFF_PROCESS_COST_FIELDS,
     "project_info": PROJECT_INFO_VALUE_FIELDS,
     "supplier": SUPPLIER_VALUE_FIELDS,

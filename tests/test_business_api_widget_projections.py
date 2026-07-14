@@ -276,6 +276,25 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
         "show_in_cost_summary": "yes",
     }
     cases = {
+        "flow": {
+            "native": {
+                "details": [
+                    {
+                        "row_id": "flow-row-1",
+                        "record_id": 1,
+                        "recognized_project_id": "project-1",
+                        "project_name": "Alpha",
+                        "cost_code": "01-100",
+                        "split_amount": 125.5,
+                        "split_basis": "amount",
+                        "include_in_dynamic": "yes",
+                        "contract_ids": ["contract-1"],
+                        "row_revision": 5,
+                    }
+                ]
+            },
+            "expected": {"attributed_contract": ["contract-1"]},
+        },
         "off_process_cost": {
             "native": {
                 "rows": [
