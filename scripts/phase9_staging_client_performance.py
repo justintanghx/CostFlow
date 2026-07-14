@@ -570,6 +570,8 @@ class _LiveHttp:
         self,
         credentials: _LoginCredentials,
     ) -> tuple[dict[str, Any], float]:
+        from costflow import __version__
+
         started = time.perf_counter()
         try:
             response = run_with_deadline(
@@ -579,7 +581,10 @@ class _LiveHttp:
                         "username": credentials.username,
                         "password": credentials.password,
                     },
-                    headers={"Accept": "application/json"},
+                    headers={
+                        "Accept": "application/json",
+                        "X-CostFlow-Client-Version": str(__version__),
+                    },
                 ),
                 timeout_seconds=self.timeout_seconds,
                 label="live authentication request",

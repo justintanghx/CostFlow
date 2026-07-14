@@ -165,6 +165,8 @@ def test_login_measurement_runs_authentication_then_active_heartbeat():
     assert elapsed >= 0
     assert session.token == "fresh-token"
     assert calls[0][0].endswith("/auth/login")
+    assert calls[0][2]["Accept"] == "application/json"
+    assert calls[0][2]["X-CostFlow-Client-Version"] == "2.2.2"
 
 
 def test_network_profile_evidence_is_hash_bound_and_fail_closed(tmp_path):

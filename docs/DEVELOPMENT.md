@@ -205,7 +205,9 @@ phase markers through client construction, jobs, desktop construction,
 authentication and cleanup; cleanup cancels queued executor work without joining
 a blocked network task. Its offscreen teardown accepts only the harness-owned
 close confirmation and records separate desktop, Qt, executor and HTTP-client
-close boundaries; the product's normal user close confirmation is unchanged. TLS
+close boundaries; the product's normal user close confirmation is unchanged.
+The measured login sends the same committed client-version header as the desktop,
+so the server's minimum-client gate remains part of the live acceptance path. TLS
 hostname verification, active-session enforcement and the measured CONNECT
 profile remain unchanged.
 AI cost analysis follows the same authority boundary. Single and batch results
