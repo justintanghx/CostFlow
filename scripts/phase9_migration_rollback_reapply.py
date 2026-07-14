@@ -327,7 +327,22 @@ def _expected_ledger(migrations: Sequence[Migration]) -> list[list[str]]:
 
 
 def _ledger_matches(connection: Any, migrations: Sequence[Migration]) -> bool:
-    return _ledger_rows(connection) == _expected_ledger(migrations)
+    rows = _ledger_rows(connection)
+    if len(rows) != len(migrations):
+        return False
+    by_version = {
+        str(row[0]): (str(row[1]), str(row[2]))
+        for row in rows
+        if len(row) == 3
+    }
+    if len(by_version) != len(migrations):
+        return False
+    return all(
+        (recorded := by_version.get(migration.version)) is not None
+        and recorded[0] == migration.filename
+        and migration.accepts_checksum(recorded[1])
+        for migration in migrations
+    )
 
 
 def _validate_binding(commit: str, tree: str, archive_sha256: str) -> dict[str, str]:

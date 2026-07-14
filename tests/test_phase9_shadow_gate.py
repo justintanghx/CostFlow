@@ -365,6 +365,33 @@ def test_apply_accepts_historical_crlf_checksum_without_rewriting_ledger(
     assert connection.ledger["032"][1] == expected[-1][2]
 
 
+def test_apply_rejects_noncanonical_checksum_for_new_032(tmp_path, capsys):
+    root, _expected = _migration_root(tmp_path)
+    migration = mod.discover_migrations(root)[-1]
+    crlf_sha256 = hashlib.sha256(
+        migration.sql.replace("\n", "\r\n").encode("utf-8")
+    ).hexdigest()
+    assert crlf_sha256 != migration.sha256
+    connection = _Connection(
+        ledger={migration.version: (migration.filename, crlf_sha256)}
+    )
+
+    exit_code = mod.main(
+        _apply_args(),
+        root=root,
+        environ=_shadow_env(
+            "postgresql://costflow_business:runtime-secret@db/costflow_shadow"
+        ),
+        connector=lambda _dsn: connection,
+        test_runner=lambda *_args, **_kwargs: pytest.fail("tests must not run"),
+    )
+
+    assert exit_code == mod.EXIT_MIGRATION
+    _raw, payload = _output(capsys)
+    assert payload["error_code"] == "migration_checksum_drift"
+    assert payload["error_context"] == {"version": "032"}
+
+
 def test_apply_rejects_missing_migration_binding_without_runtime_fallback(tmp_path, capsys):
     root, _expected = _migration_root(tmp_path)
 

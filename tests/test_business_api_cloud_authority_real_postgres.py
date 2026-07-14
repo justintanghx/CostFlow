@@ -187,16 +187,16 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 await cur.execute(
                     """select table_name,
                       has_table_privilege(
-                        'costflow_business',format('public.%I',table_name),'SELECT'
+                        'costflow_business',format('public.%%I',table_name),'SELECT'
                       ) as can_select,
                       has_table_privilege(
-                        'costflow_business',format('public.%I',table_name),'INSERT'
+                        'costflow_business',format('public.%%I',table_name),'INSERT'
                       ) as can_insert,
                       has_table_privilege(
-                        'costflow_business',format('public.%I',table_name),'UPDATE'
+                        'costflow_business',format('public.%%I',table_name),'UPDATE'
                       ) as can_update,
                       has_table_privilege(
-                        'costflow_business',format('public.%I',table_name),'DELETE'
+                        'costflow_business',format('public.%%I',table_name),'DELETE'
                       ) as can_delete
                     from unnest(%s::text[]) as target(table_name)
                     order by table_name""",
@@ -231,7 +231,7 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                 await cur.execute(
                     """select table_name,
                       has_table_privilege(
-                        'costflow_business',format('public.%I',table_name),'DELETE'
+                        'costflow_business',format('public.%%I',table_name),'DELETE'
                       ) as can_delete
                     from unnest(%s::text[]) as target(table_name)
                     order by table_name""",

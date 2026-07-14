@@ -111,6 +111,34 @@ def _migrations() -> tuple[Migration, ...]:
     )
 
 
+def test_ledger_match_accepts_only_declared_legacy_line_ending_hashes() -> None:
+    legacy = Migration(
+        version="013",
+        filename="013_legacy.sql",
+        sha256="1" * 64,
+        sql="select 13",
+        compatible_sha256=("2" * 64,),
+    )
+    current = Migration(
+        version="032",
+        filename="032_current.sql",
+        sha256="3" * 64,
+        sql="select 32",
+    )
+    connection = _Connection()
+    connection.ledger = {
+        legacy.version: (legacy.filename, "2" * 64),
+        current.version: (current.filename, current.sha256),
+    }
+
+    assert mod._ledger_matches(connection, (legacy, current)) is True
+    connection.ledger[current.version] = (current.filename, "4" * 64)
+    assert mod._ledger_matches(connection, (legacy, current)) is False
+    connection.ledger[current.version] = (current.filename, current.sha256)
+    connection.ledger["999"] = ("999_extra.sql", "9" * 64)
+    assert mod._ledger_matches(connection, (legacy, current)) is False
+
+
 def _args(*extra: str, database: str = DATABASE) -> list[str]:
     return [
         "--apply",
