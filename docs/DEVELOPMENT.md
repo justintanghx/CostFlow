@@ -224,7 +224,10 @@ neither path grants runtime DELETE. Migration 032 also closes the measured
 typed-mutation ACL gaps for budget rows, contracts and contract lines, contract
 row overrides, Cost Codes, off-process costs and workers. Direct DELETE remains
 revoked there except for the three budget tables used by the explicit
-project-budget permanent-delete operation.
+project-budget permanent-delete operation and the two authoritative job row
+tables whose refresh handlers replace only their scoped fingerprint or
+contract-rollup output before inserting the next revision. Their append-only
+output ledgers remain non-deletable by the runtime role.
 For the 2.2.2 cutover this existing runtime identity remains `LOGIN`; the
 application-restore gate proves it is simultaneously `NOSUPERUSER`,
 `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION` and `NOBYPASSRLS`, together with

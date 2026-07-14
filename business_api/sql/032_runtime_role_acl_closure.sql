@@ -111,7 +111,9 @@ begin
     foreach target in array array[
       'cloud_budget_rows',
       'cloud_project_budget_versions',
-      'cloud_project_budget_tabs'
+      'cloud_project_budget_tabs',
+      'business_source_fingerprint_rows',
+      'business_contract_rollup_rows'
     ] loop
       if to_regclass('public.' || target) is not null then
         execute format(

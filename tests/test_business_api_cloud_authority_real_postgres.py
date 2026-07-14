@@ -240,6 +240,8 @@ def test_business_role_session_acl_protects_real_postgres_mutations() -> None:
                             "cloud_budget_rows",
                             "cloud_project_budget_tabs",
                             "cloud_project_budget_versions",
+                            "business_contract_rollup_rows",
+                            "business_source_fingerprint_rows",
                         ],
                     ),
                 )

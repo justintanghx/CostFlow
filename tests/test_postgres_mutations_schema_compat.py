@@ -555,6 +555,8 @@ def test_runtime_acl_closure_grants_exact_session_and_master_write_rls() -> None
         "cloud_budget_rows",
         "cloud_project_budget_versions",
         "cloud_project_budget_tabs",
+        "business_source_fingerprint_rows",
+        "business_contract_rollup_rows",
     ):
         assert f"'{table}'" in lowered
     assert "grant delete on table public.%i to costflow_business" in lowered
