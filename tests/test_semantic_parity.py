@@ -299,6 +299,21 @@ def test_split_duplicate_persistence_and_amount_nonconservation_are_red() -> Non
     assert result["difference_counts"]["amount_nonconservation"] >= 1
 
 
+def test_split_duplicate_composite_persistence_key_is_red_even_with_new_leaf_id() -> None:
+    fixture = golden_split_fixture()
+    reference = fixture["expected_leaf_rows"]
+    duplicate = deepcopy(reference[0])
+    duplicate["leaf_identity"] = "different-leaf-id"
+
+    result = compare_leaf_multiset(
+        reference,
+        deepcopy(reference) + [duplicate],
+        parent_amounts=fixture["parent_amounts"],
+    )
+
+    assert result["difference_counts"]["duplicate_persistence"] == 1
+
+
 def test_business_semantic_parity_gate_closes_matrix_operations_views_and_clients() -> None:
     matrix = load_migration_matrix()
     scenario = _gate_scenario()
@@ -345,6 +360,51 @@ def test_gate_evidence_is_deterministic_json_with_sha256(tmp_path) -> None:
     assert first["ready"] is True
     assert first["sha256"] == second["sha256"]
     assert (tmp_path / "first.json").read_text(encoding="utf-8").endswith("\n")
+    with pytest.raises(SemanticParityError, match="different bytes"):
+        write_semantic_parity_evidence(
+            tmp_path / "first.json", {**evidence, "ready": False}
+        )
+
+
+def test_gate_fails_closed_for_identity_malformed_operation_and_unauthorized_change() -> None:
+    matrix = load_migration_matrix()
+    scenario = _gate_scenario()
+    legacy = _gate_evidence(matrix, execution_path="legacy_canonical_pure")
+    cloud = _gate_evidence(matrix, execution_path="cloud_api_job_postgres")
+
+    missing_identity = deepcopy(scenario)
+    missing_identity.pop("release_identity")
+    red = run_business_semantic_parity_gate(
+        matrix=matrix,
+        scenario=missing_identity,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(cloud),
+    )
+    assert red["ready"] is False
+    assert "scenario.release_identity" in red["uncovered"]
+
+    malformed = deepcopy(cloud)
+    malformed["operations"]["create"] = []
+    red = run_business_semantic_parity_gate(
+        matrix=matrix,
+        scenario=scenario,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(malformed),
+    )
+    assert red["ready"] is False
+    assert "operation.create" in red["uncovered"]
+
+    unauthorized_matrix = deepcopy(matrix)
+    unauthorized_matrix["rules"][0]["classification"] = "INTENTIONALLY_CHANGED"
+    unauthorized_matrix["rules"][0].pop("user_approval_id", None)
+    red = run_business_semantic_parity_gate(
+        matrix=unauthorized_matrix,
+        scenario=scenario,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(cloud),
+    )
+    assert red["ready"] is False
+    assert red["unauthorized_changes"] == 1
 
 
 def _changed_leaf_value(field: str, value: object) -> object:
@@ -368,13 +428,23 @@ class _StaticRunner:
 
 def _gate_scenario() -> dict[str, object]:
     fixture = golden_split_fixture()
-    source_records = [{"record_key": "flow-a"}]
+    source_records = [
+        {"source_key": "speed_lark", "record_key": "flow-a"},
+        {"source_key": "payment_lark", "record_key": "flow-b"},
+        {"source_key": "ramp", "record_key": "flow-c"},
+    ]
     return {
         "all_active_source": True,
         "normalized_source_records": source_records,
         "active_source_manifest": {
             "record_count": len(source_records),
             "content_hash": canonical_evidence_hash(source_records),
+            "source_counts": {"speed_lark": 1, "payment_lark": 1, "ramp": 1},
+        },
+        "release_identity": {
+            "commit": "a" * 40,
+            "tree": "b" * 40,
+            "source_archive_sha256": "c" * 64,
         },
         "project_mapping_revision": 4,
         "cost_code_dict_revision": 6,
@@ -397,12 +467,15 @@ def _gate_evidence(matrix: dict[str, object], *, execution_path: str) -> dict[st
         "content_hash": "content-hash-7",
     }
     views = {view: deepcopy(view_payload) for view in REQUIRED_VIEW_KEYS}
-    return {
+    scenario = _gate_scenario()
+    release_identity = scenario["release_identity"]
+    evidence = {
         "execution_path": execution_path,
         "input_binding": {
-            "source_content_hash": canonical_evidence_hash([{"record_key": "flow-a"}]),
+            "source_content_hash": scenario["active_source_manifest"]["content_hash"],
             "project_mapping_revision": 4,
             "cost_code_dict_revision": 6,
+            **release_identity,
         },
         "differential_fixtures": {fixture_id: [deepcopy(record)] for fixture_id in fixture_ids},
         "leaf_rows": golden_split_fixture()["expected_leaf_rows"],
@@ -413,6 +486,14 @@ def _gate_evidence(matrix: dict[str, object], *, execution_path: str) -> dict[st
             "account_b": {"views": deepcopy(views)},
         },
     }
+    if execution_path == "cloud_api_job_postgres":
+        evidence["postgres_binding"] = {
+            "engine": "postgresql",
+            "mode": "shadow",
+            "database_fingerprint": "pg-shadow-fixture",
+            "source_record_count": 3,
+        }
+    return evidence
 
 
 def _semantic_record(identity: str) -> dict[str, object]:

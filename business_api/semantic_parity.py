@@ -513,7 +513,14 @@ def evaluate_migration_matrix(
             else:
                 reference = fixture.get("reference")
                 candidate = fixture.get("candidate")
-                if not isinstance(reference, list) or not isinstance(candidate, list):
+                if (
+                    not isinstance(reference, list)
+                    or not reference
+                    or not all(isinstance(record, Mapping) for record in reference)
+                    or not isinstance(candidate, list)
+                    or not candidate
+                    or not all(isinstance(record, Mapping) for record in candidate)
+                ):
                     result.update(
                         status="RED",
                         reason="differential_fixture_malformed",
@@ -575,10 +582,18 @@ def write_semantic_parity_evidence(
         sort_keys=True,
         indent=2,
     ) + "\n"
-    target.write_text(payload, encoding="utf-8", newline="\n")
+    encoded = payload.encode("utf-8")
+    if target.exists():
+        if target.read_bytes() != encoded:
+            raise SemanticParityError(
+                "semantic parity evidence path already contains different bytes",
+                evidence={"path": str(target)},
+            )
+    else:
+        target.write_bytes(encoded)
     return {
         "path": str(target),
-        "sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        "sha256": hashlib.sha256(encoded).hexdigest(),
         "ready": evidence.get("ready") is True,
     }
 
@@ -591,12 +606,28 @@ def run_business_semantic_parity_gate(
     cloud_runner: SemanticParityRunner,
 ) -> dict[str, Any]:
     """Run the executable source-to-PG semantic parity evidence contract."""
+    unauthorized_changes = _unauthorized_change_count(matrix)
     uncovered = _scenario_uncovered(scenario)
     if uncovered:
-        return _red_gate(uncovered=uncovered)
+        return _red_gate(
+            uncovered=uncovered, unauthorized_changes=unauthorized_changes
+        )
     scenario_payload = deepcopy(dict(scenario))
-    legacy = dict(legacy_runner.run(scenario_payload))
-    cloud = dict(cloud_runner.run(deepcopy(scenario_payload)))
+    try:
+        legacy_result = legacy_runner.run(scenario_payload)
+        cloud_result = cloud_runner.run(deepcopy(scenario_payload))
+    except Exception as exc:  # noqa: BLE001 - runner failures are terminal gate evidence
+        return _red_gate(
+            uncovered=[f"runner.execution.{type(exc).__name__}"],
+            unauthorized_changes=unauthorized_changes,
+        )
+    if not isinstance(legacy_result, Mapping) or not isinstance(cloud_result, Mapping):
+        return _red_gate(
+            uncovered=["runner.evidence.root"],
+            unauthorized_changes=unauthorized_changes,
+        )
+    legacy = dict(legacy_result)
+    cloud = dict(cloud_result)
     uncovered.extend(
         _runner_binding_uncovered(
             legacy,
@@ -624,18 +655,31 @@ def run_business_semantic_parity_gate(
         )
     except SemanticParityError as exc:
         uncovered.append(f"matrix:{exc}")
-        return _red_gate(uncovered=uncovered)
+        return _red_gate(
+            uncovered=uncovered, unauthorized_changes=unauthorized_changes
+        )
 
-    leaf_result = compare_leaf_multiset(
-        _list_of_mappings(legacy.get("leaf_rows")),
-        _list_of_mappings(cloud.get("leaf_rows")),
-        parent_amounts=dict(scenario_payload["parent_amounts"]),
+    try:
+        leaf_result = compare_leaf_multiset(
+            _list_of_mappings(legacy.get("leaf_rows")),
+            _list_of_mappings(cloud.get("leaf_rows")),
+            parent_amounts=dict(scenario_payload["parent_amounts"]),
+        )
+        operation_differences = _operation_differences(
+            legacy=legacy, cloud=cloud, uncovered=uncovered
+        )
+        view_differences = _view_differences(
+            legacy=legacy, cloud=cloud, uncovered=uncovered
+        )
+    except SemanticParityError:
+        uncovered.append("evidence.semantic_shape")
+        return _red_gate(
+            uncovered=uncovered, unauthorized_changes=unauthorized_changes
+        )
+    unauthorized_changes = max(
+        unauthorized_changes,
+        int(matrix_evaluation["unapproved_intentionally_changed"]),
     )
-    operation_differences = _operation_differences(
-        legacy=legacy, cloud=cloud, uncovered=uncovered
-    )
-    view_differences = _view_differences(legacy=legacy, cloud=cloud, uncovered=uncovered)
-    unauthorized_changes = int(matrix_evaluation["unapproved_intentionally_changed"])
     ready = (
         bool(matrix_evaluation["ready"])
         and bool(leaf_result["ready"])
@@ -681,6 +725,7 @@ def _index_leaves(
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     indexed: dict[str, dict[str, Any]] = {}
     duplicates: list[dict[str, Any]] = []
+    persistence_identities: set[tuple[str, str, int]] = set()
     for position, raw_leaf in enumerate(leaves):
         leaf = dict(raw_leaf)
         missing = [field for field in LEAF_COMPARISON_FIELDS if field not in leaf]
@@ -690,21 +735,23 @@ def _index_leaves(
                 f"{side} leaf is missing required semantic fields",
                 evidence={"position": position, "missing_fields": missing},
             )
-        if identity in indexed:
+        persistence_identity = (
+            str(leaf["parent_stable_identity"]),
+            str(leaf["record_key"]),
+            int(leaf["occurrence"]),
+        )
+        if identity in indexed or persistence_identity in persistence_identities:
             duplicates.append(
                 {
                     "side": side,
                     "leaf_identity": identity,
                     "position": position,
-                    "persistence_key": [
-                        str(leaf["parent_stable_identity"]),
-                        str(leaf["record_key"]),
-                        int(leaf["occurrence"]),
-                    ],
+                    "persistence_key": list(persistence_identity),
                 }
             )
             continue
         indexed[identity] = leaf
+        persistence_identities.add(persistence_identity)
     return indexed, duplicates
 
 
@@ -772,6 +819,9 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
     source_records = scenario.get("normalized_source_records")
     if not isinstance(source_records, list) or not source_records:
         uncovered.append("scenario.normalized_source_records")
+        source_records = []
+    elif not all(isinstance(record, Mapping) for record in source_records):
+        uncovered.append("scenario.normalized_source_records.shape")
     source_manifest = scenario.get("active_source_manifest")
     if not isinstance(source_manifest, Mapping):
         uncovered.append("scenario.active_source_manifest")
@@ -780,6 +830,40 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
             uncovered.append("scenario.active_source_manifest.record_count")
         if source_manifest.get("content_hash") != canonical_evidence_hash(source_records):
             uncovered.append("scenario.active_source_manifest.content_hash")
+        source_counts = source_manifest.get("source_counts")
+        observed_counts: dict[str, int] = {}
+        identities: set[tuple[str, str]] = set()
+        for record in source_records:
+            if not isinstance(record, Mapping):
+                continue
+            source_key = str(record.get("source_key") or "").strip()
+            record_key = str(record.get("record_key") or "").strip()
+            if not source_key or not record_key:
+                uncovered.append("scenario.normalized_source_records.identity")
+                continue
+            identity = (source_key, record_key)
+            if identity in identities:
+                uncovered.append("scenario.normalized_source_records.duplicate_identity")
+            identities.add(identity)
+            observed_counts[source_key] = observed_counts.get(source_key, 0) + 1
+        required_sources = {"speed_lark", "payment_lark", "ramp"}
+        if not isinstance(source_counts, Mapping) or dict(source_counts) != observed_counts:
+            uncovered.append("scenario.active_source_manifest.source_counts")
+        elif not required_sources.issubset(source_counts) or any(
+            isinstance(source_counts[source], bool)
+            or not isinstance(source_counts[source], int)
+            or source_counts[source] < 1
+            for source in required_sources
+        ):
+            uncovered.append("scenario.active_source_manifest.required_sources")
+    release_identity = scenario.get("release_identity")
+    if not isinstance(release_identity, Mapping):
+        uncovered.append("scenario.release_identity")
+    else:
+        for field, length in (("commit", 40), ("tree", 40), ("source_archive_sha256", 64)):
+            value = str(release_identity.get(field) or "").strip().lower()
+            if len(value) != length or any(character not in "0123456789abcdef" for character in value):
+                uncovered.append(f"scenario.release_identity.{field}")
     for revision_key in ("project_mapping_revision", "cost_code_dict_revision"):
         value = scenario.get(revision_key)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -792,6 +876,19 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
         if required not in operations:
             uncovered.append(f"scenario.operation_sequence.{required}")
     return uncovered
+
+
+def _unauthorized_change_count(matrix: Mapping[str, Any]) -> int:
+    rules = matrix.get("rules")
+    if not isinstance(rules, list):
+        return 0
+    return sum(
+        1
+        for rule in rules
+        if isinstance(rule, Mapping)
+        and rule.get("classification") == "INTENTIONALLY_CHANGED"
+        and not str(rule.get("user_approval_id") or "").strip()
+    )
 
 
 def _runner_binding_uncovered(
@@ -810,10 +907,23 @@ def _runner_binding_uncovered(
         "source_content_hash": manifest.get("content_hash"),
         "project_mapping_revision": scenario.get("project_mapping_revision"),
         "cost_code_dict_revision": scenario.get("cost_code_dict_revision"),
+        **_mapping_or_empty(scenario.get("release_identity")),
     }
     for field, value in expected.items():
         if binding.get(field) != value:
             uncovered.append(f"runner.{runner_name}.input_binding.{field}")
+    if runner_name == "cloud":
+        postgres_binding = _mapping_or_empty(evidence.get("postgres_binding"))
+        postgres_expected = {
+            "engine": "postgresql",
+            "mode": "shadow",
+            "source_record_count": manifest.get("record_count"),
+        }
+        for field, value in postgres_expected.items():
+            if postgres_binding.get(field) != value:
+                uncovered.append(f"runner.cloud.postgres_binding.{field}")
+        if not str(postgres_binding.get("database_fingerprint") or "").strip():
+            uncovered.append("runner.cloud.postgres_binding.database_fingerprint")
     return uncovered
 
 
@@ -860,6 +970,11 @@ def _operation_differences(
         if operation not in legacy_mapping or operation not in cloud_mapping:
             uncovered.append(f"operation.{operation}")
             continue
+        if not _valid_record_list(legacy_mapping[operation], require_nonempty=True) or not (
+            _valid_record_list(cloud_mapping[operation], require_nonempty=True)
+        ):
+            uncovered.append(f"operation.{operation}")
+            continue
         for difference in compare_semantic_records(
             _list_of_mappings(legacy_mapping[operation]),
             _list_of_mappings(cloud_mapping[operation]),
@@ -884,11 +999,16 @@ def _view_differences(
         if view not in legacy_views or view not in cloud_views:
             uncovered.append(f"view.{view}")
             continue
+        legacy_payload = _mapping_or_empty(legacy_views[view])
+        cloud_payload = _mapping_or_empty(cloud_views[view])
+        if not _valid_view_payload(legacy_payload) or not _valid_view_payload(cloud_payload):
+            uncovered.append(f"view.{view}.payload")
+            continue
         differences.extend(
             _compare_view_payloads(
                 view=view,
-                reference=_mapping_or_empty(legacy_views[view]),
-                candidate=_mapping_or_empty(cloud_views[view]),
+                reference=legacy_payload,
+                candidate=cloud_payload,
                 comparison="legacy_to_cloud",
             )
         )
@@ -899,11 +1019,15 @@ def _view_differences(
             if view not in account_views:
                 uncovered.append(f"client.{account}.view.{view}")
                 continue
+            account_payload = _mapping_or_empty(account_views[view])
+            if not _valid_view_payload(account_payload):
+                uncovered.append(f"client.{account}.view.{view}.payload")
+                continue
             differences.extend(
                 _compare_view_payloads(
                     view=view,
                     reference=_mapping_or_empty(cloud_views[view]),
-                    candidate=_mapping_or_empty(account_views[view]),
+                    candidate=account_payload,
                     comparison=f"cloud_to_{account}",
                 )
             )
@@ -942,7 +1066,9 @@ def _compare_view_payloads(
     return differences
 
 
-def _red_gate(*, uncovered: list[str]) -> dict[str, Any]:
+def _red_gate(
+    *, uncovered: list[str], unauthorized_changes: int = 0
+) -> dict[str, Any]:
     return {
         "gate": "BUSINESS_SEMANTIC_PARITY_GATE",
         "ready": False,
@@ -955,14 +1081,31 @@ def _red_gate(*, uncovered: list[str]) -> dict[str, Any]:
         "operation_differences": [],
         "view_differences": [],
         "uncovered": list(uncovered),
-        "unauthorized_changes": 0,
+        "unauthorized_changes": unauthorized_changes,
     }
 
 
 def _list_of_mappings(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [dict(item) for item in value if isinstance(item, Mapping)]
+    if not _valid_record_list(value, require_nonempty=False):
+        raise SemanticParityError("semantic record evidence must be a list of objects")
+    return [dict(item) for item in value]
+
+
+def _valid_record_list(value: Any, *, require_nonempty: bool) -> bool:
+    return (
+        isinstance(value, list)
+        and (bool(value) or not require_nonempty)
+        and all(isinstance(item, Mapping) for item in value)
+    )
+
+
+def _valid_view_payload(value: Mapping[str, Any]) -> bool:
+    return (
+        _valid_record_list(value.get("details"), require_nonempty=False)
+        and isinstance(value.get("summary"), Mapping)
+        and bool(str(value.get("revision") or "").strip())
+        and bool(str(value.get("content_hash") or "").strip())
+    )
 
 
 def _mapping_or_empty(value: Any) -> dict[str, Any]:
