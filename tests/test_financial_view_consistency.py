@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 import business_api.postgres_read_models as postgres_read_models
+from business_api.change_events import canonical_content_hash
 from business_api.financial_consistency import (
     FinancialConsistencyError,
     build_financial_contract,
@@ -187,21 +188,28 @@ def test_cross_view_contract_difference_reports_revision_drift() -> None:
 
 def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -> None:
     calls: list[tuple[str, tuple[object, ...]]] = []
+    rollup = _rollup(
+        "P-1",
+        revision=17,
+        budget=1000,
+        dynamic=900,
+        incurred=600,
+        pending=400,
+        overrun=0,
+        surplus=400,
+        unpaid=300,
+    )
+    snapshot_rows = [{"project_id": "P-1", "values": rollup["values"]}]
 
     def runner(sql: str, params: tuple[object, ...]):
         calls.append((sql, params))
         return [
-            _rollup(
-                "P-1",
-                revision=17,
-                budget=1000,
-                dynamic=900,
-                incurred=600,
-                pending=400,
-                overrun=0,
-                surplus=400,
-                unpaid=300,
-            )
+            {
+                **rollup,
+                "row_count": 1,
+                "content_hash": canonical_content_hash(snapshot_rows),
+                "generated_at": "2026-07-15T00:00:00Z",
+            }
         ]
 
     contract = PostgresReadModelProvider(
@@ -214,10 +222,9 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -
     assert contract["project_revisions"] == {"P-1": 17}
     assert len(calls) == 1
     sql, params = calls[0]
-    assert "business_project_rollup_rows" in sql
-    assert "cloud_project_master" in sql
-    assert "coalesce(project.is_deleted,0)=0" in sql.replace(" ", "")
-    assert params == ("org-1", ["P-1"], ["P-1"])
+    assert "business_project_rollup_snapshot_rows" in sql
+    assert "business_project_rollup_outputs" in sql
+    assert params == ("org-1",)
 
 
 @pytest.mark.parametrize(
@@ -308,6 +315,33 @@ def test_runtime_rejects_tampered_financial_contract_content() -> None:
             tampered,
             scope_key="__org__",
             project_ids=(),
+        )
+
+
+def test_cost_summary_rejects_projection_and_financial_contract_revision_drift() -> None:
+    contract = build_financial_contract(
+        [
+            _rollup(
+                "P-1",
+                revision=17,
+                budget=1000,
+                dynamic=900,
+                incurred=600,
+                pending=400,
+                overrun=0,
+                surplus=400,
+                unpaid=300,
+            )
+        ],
+        scope_key="P-1",
+    )
+
+    with pytest.raises(ValueError, match="revision mismatch"):
+        attach_financial_contract(
+            {"rows": [], "projection_revision": "cost_summary:16"},
+            contract,
+            scope_key="P-1",
+            project_ids=("P-1",),
         )
 
 

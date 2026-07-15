@@ -100,6 +100,11 @@ cloud-only desktop runtime:
   flow, metrics, payment and cost-summary reads. It preserves the existing
   immutable projection rows while making selective project predicates the
   indexed production path.
+- migration 036 persists each complete project-rollup output as an immutable
+  revision-bound row set plus row count and canonical content hash. Scoped
+  source/project/split/cost mutations recompute only affected projects and copy
+  unchanged projects forward before atomically advancing the current pointer;
+  stale workers cannot publish over a newer revision.
 - every complete runtime snapshot binds `financial_contract.v1` from the
   persisted project-rollup rows for the exact authorized project scope. The
   seven shared financial metrics therefore retain one revision and hash across

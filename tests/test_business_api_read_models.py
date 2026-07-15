@@ -3,12 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from business_api.app import create_app
+from business_api.change_events import canonical_content_hash
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
-from business_api.read_models import UnavailableReadModelProvider
+from business_api.read_models import ReadModelUnavailable, UnavailableReadModelProvider
 from business_api.sqlite_read_models import SQLiteReadModelProvider
 from costflow.db import MasterDataMirrorDAO, open_db
 
@@ -845,11 +847,34 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
 
     observed_queries: list[str] = []
     observed_calls: list[tuple[str, tuple]] = []
+    persisted_summary = {
+        "summary_project_id": "project-1",
+        "summary_project_name": "Alpha",
+        "summary_project_type": "Spec",
+        "summary_cost_owner": "Owner A",
+        "summary_paid_amount": 120.0,
+        "summary_budget_amount": 1000.0,
+        "summary_dynamic_cost": 250.0,
+    }
+    persisted_hash = canonical_content_hash(
+        [{"project_id": "project-1", "values": persisted_summary}]
+    )
 
     def runner(query: str, params: tuple) -> list[dict]:
         observed_queries.append(query.casefold())
         observed_calls.append((" ".join(query.casefold().split()), params))
         lowered = " ".join(query.casefold().split())
+        if "business_project_rollup_snapshot_rows" in lowered:
+            return [
+                {
+                    "output_revision": 17,
+                    "row_count": 1,
+                    "content_hash": persisted_hash,
+                    "generated_at": "2026-07-15T00:00:00Z",
+                    "project_id": "project-1",
+                    "values": persisted_summary,
+                }
+            ]
         if (
             "from cloud_project_master p" in lowered
             and "left join cloud_project_profile" in lowered
@@ -906,6 +931,8 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
             for key, revision in {
                 "custom_cell_value:project_info:project-1:custom_note": 2,
                 "custom_cell_value:cost_summary:project-1:custom_note": 7,
+                "project_cost_override:project-1:override_pending_cost": 5,
+                "project_cost_override:project-1:override_pending_cost_note": 6,
             }.items():
                 if key in requested:
                     rows.append({"entity_key": key, "revision": revision})
@@ -940,23 +967,91 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert cost_summary["rows"][0]["values"]["summary_project_name"] == "Alpha"
     assert cost_summary["rows"][0]["values"]["summary_paid_amount"] == 120.0
     assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 1000.0
-    assert any("from business_flow_projection_leaf_rows" in query for query in observed_queries)
+    assert not any("from business_flow_projection_leaf_rows" in query for query in observed_queries)
     assert not any("from split_rows" in query for query in observed_queries)
-    assert any("summary_dynamic_cost" in query for query in observed_queries)
+    assert any("business_project_rollup_snapshot_rows" in query for query in observed_queries)
     assert not any("from cloud_cost_snapshots" in query for query in observed_queries)
-    scoped_queries = [
-        query for query, params in observed_calls if params == ("local", ["project-1"])
+    snapshot_queries = [
+        query for query, params in observed_calls if params == ("local",)
     ]
-    assert any("p.project_id = any(%s)" in query for query in scoped_queries)
-    assert any("recognized_project_id = any(%s)" in query for query in scoped_queries)
-    assert any("from cloud_project_budget_versions" in query for query in scoped_queries)
-    assert any("from business_project_rollup_rows" in query for query in scoped_queries)
+    assert any("business_project_rollup_snapshot_rows" in query for query in snapshot_queries)
     assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
     assert cost_summary["entity_revisions"] == {
         "project-1:override_pending_cost": 5,
         "project-1:override_pending_cost_note": 6,
         "cost_summary:project-1:custom_note": 7,
     }
+
+
+def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None:
+    from business_api.change_events import canonical_content_hash
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    values = {
+        "summary_project_id": "project-1",
+        "summary_project_name": "Persisted Alpha",
+        "summary_project_type": "Spec",
+        "summary_cost_owner": "Owner A",
+        "summary_budget_amount": 2000.0,
+        "summary_dynamic_cost": 800.0,
+        "summary_incurred_cost": 500.0,
+        "summary_pending_cost": 1500.0,
+        "summary_budget_overrun": 0.0,
+        "summary_budget_surplus": 1500.0,
+        "summary_remaining_payment": 300.0,
+    }
+    content_hash = canonical_content_hash(
+        [{"project_id": "project-1", "values": values}]
+    )
+    observed: list[str] = []
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        observed.append(lowered)
+        if "business_project_rollup_snapshot_rows" in lowered:
+            return [
+                {
+                    "output_revision": 19,
+                    "row_count": 1,
+                    "content_hash": content_hash,
+                    "generated_at": "2026-07-15T00:00:00Z",
+                    "project_id": "project-1",
+                    "values": values,
+                }
+            ]
+        if "from cloud_custom_columns" in lowered:
+            return []
+        if "from cloud_user_column_preferences" in lowered:
+            return []
+        if "from business_revisions" in lowered:
+            return []
+        if any(
+            marker in lowered
+            for marker in (
+                "from cloud_project_master p",
+                "from business_flow_projection_leaf_rows",
+                "from cloud_project_budget_versions",
+            )
+        ):
+            raise AssertionError("cost summary must not run live aggregation queries")
+        return []
+
+    user = UserContext(
+        user_id="user-1",
+        role="editor",
+        display_name="Tester",
+        project_ids=["project-1"],
+    )
+    view = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=runner,
+    ).cost_summary(user=user, project_ids=("project-1",))
+
+    assert view["projection_revision"] == "cost_summary:19"
+    assert view["content_hash"] == content_hash
+    assert view["rows"][0]["values"] == values
+    assert view["rows"][0]["project_revision"] == 19
+    assert any("business_project_rollup_snapshot_rows" in query for query in observed)
 
 
 def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
@@ -1009,10 +1104,9 @@ def test_postgres_read_model_provider_treats_optional_tables_as_empty() -> None:
     )
 
     project_info = provider.project_info()
-    cost_summary = provider.cost_summary(user=user)
+    with pytest.raises(ReadModelUnavailable, match="snapshot is unavailable"):
+        provider.cost_summary(user=user)
     off_process = provider.off_process_costs()
 
     assert project_info["custom_columns"] == []
-    assert cost_summary["rows"][0]["values"]["summary_budget_amount"] == 0.0
-    assert cost_summary["rows"][0]["values"]["summary_dynamic_cost"] == 0.0
     assert off_process["rows"] == []

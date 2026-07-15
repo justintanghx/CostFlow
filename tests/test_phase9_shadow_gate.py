@@ -21,7 +21,7 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     sql_dir = tmp_path / "business_api" / "sql"
     sql_dir.mkdir(parents=True)
     expected: list[tuple[str, str, str]] = []
-    for number in range(13, 36):
+    for number in range(13, 37):
         version = f"{number:03d}"
         name = f"{version}_gate_test.sql"
         payload = f"select '{version}' as migration_marker;\n"
@@ -250,6 +250,8 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "idx_business_flow_projection_leaf_project_scope" in by_version["034"].sql
     assert by_version["035"].filename == "035_cost_code_projection_scan.sql"
     assert "business_cost_code_projection_scan_outputs" in by_version["035"].sql
+    assert by_version["036"].filename == "036_project_rollup_snapshots.sql"
+    assert "business_project_rollup_snapshot_rows" in by_version["036"].sql
     for migration in migrations:
         sql = (mod.ROOT / "business_api" / "sql" / migration.filename).read_text(encoding="utf-8")
         assert (
@@ -359,10 +361,10 @@ def test_apply_accepts_historical_crlf_checksum_without_rewriting_ledger(tmp_pat
     _raw, payload = _output(capsys)
     assert payload["migration_result"]["already_applied"] == [migration.version]
     assert connection.ledger[migration.version] == (migration.filename, crlf_sha256)
-    assert connection.ledger["035"][1] == expected[-1][2]
+    assert connection.ledger["036"][1] == expected[-1][2]
 
 
-def test_apply_rejects_noncanonical_checksum_for_new_035(tmp_path, capsys):
+def test_apply_rejects_noncanonical_checksum_for_new_036(tmp_path, capsys):
     root, _expected = _migration_root(tmp_path)
     migration = mod.discover_migrations(root)[-1]
     crlf_sha256 = hashlib.sha256(migration.sql.replace("\n", "\r\n").encode("utf-8")).hexdigest()
@@ -380,7 +382,7 @@ def test_apply_rejects_noncanonical_checksum_for_new_035(tmp_path, capsys):
     assert exit_code == mod.EXIT_MIGRATION
     _raw, payload = _output(capsys)
     assert payload["error_code"] == "migration_checksum_drift"
-    assert payload["error_context"] == {"version": "035"}
+    assert payload["error_context"] == {"version": "036"}
 
 
 def test_apply_rejects_missing_migration_binding_without_runtime_fallback(tmp_path, capsys):

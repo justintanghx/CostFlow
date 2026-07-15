@@ -5,6 +5,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from costflow.services.cloud_financial_display import (
+    CloudFinancialDisplayError,
+    build_cloud_financial_display,
+    validate_cloud_composite_financial_metrics,
+)
 from costflow.services.cloud_view_authority import CloudAuthorityState
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.grid import GridRow
@@ -122,6 +127,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_last_mutation_error = ""
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_snapshot = None
+        self._v2_cloud_financial_display = None
         self._v2_install_ui_responsiveness_probe()
 
     def _v2_set_cloud_project_scope(self, project_id: str) -> None:
@@ -225,6 +231,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_job_scope_by_generation = {}
         self._v2_cloud_snapshot = None
         self._v2_cloud_row_metadata = {}
+        self._v2_cloud_financial_display = None
         self._v2_base_grid_rows = []
 
         for mode in ViewMode:
@@ -470,8 +477,22 @@ class CloudAuthorityMixin:
             ViewMode.METRICS,
             ViewMode.COST_REPORT,
         }:
+            try:
+                display, _footer = self._v2_cloud_financial_binding(snapshot, mode, ())
+                widget_payload = (getattr(snapshot, "presentation", {}) or {}).get(
+                    "widget_payload"
+                )
+                validate_cloud_composite_financial_metrics(display, widget_payload)
+            except CloudFinancialDisplayError as exc:
+                state.discard(scope, generation)
+                self._v2_publish_cloud_empty_state(
+                    mode,
+                    f"Cloud financial contract is invalid; local fallback disabled: {exc}",
+                )
+                return
             if self._v2_publish_authoritative_composite(snapshot, mode):
                 self._v2_cloud_snapshot = snapshot
+                self._v2_cloud_financial_display = display
                 self._v2_ensure_cloud_change_listener(scope, snapshot)
                 self._v2_restore_cloud_mutation_failure_hint()
             else:
@@ -479,6 +500,15 @@ class CloudAuthorityMixin:
             return
         self._v2_cloud_snapshot = snapshot
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
+        try:
+            display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
+        except CloudFinancialDisplayError as exc:
+            state.discard(scope, generation)
+            self._v2_publish_cloud_empty_state(
+                mode,
+                f"Cloud financial contract is invalid; local fallback disabled: {exc}",
+            )
+            return
         stack = getattr(self, "_v2_center_stack", None)
         if stack is not None:
             stack.setCurrentWidget(self._v2_dyn_grid)
@@ -487,8 +517,11 @@ class CloudAuthorityMixin:
             mode=mode,
             hidden_keys=getattr(self, "_v2_hidden_keys", set()),
             flat_layout=flat_layout,
+            footer=footer,
         )
         self._v2_base_grid_rows = list(rows)
+        self._v2_cloud_financial_display = display
+        self._v2_publish_cloud_financial_surfaces(display)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText(
@@ -498,6 +531,99 @@ class CloudAuthorityMixin:
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
+
+    def _v2_cloud_financial_binding(self, snapshot, mode: ViewMode, rows):
+        """Bind one verified snapshot to footer/status/cards/export surfaces."""
+        presentation = getattr(snapshot, "presentation", {}) or {}
+        metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
+        contract = metadata.get("financial_contract") if isinstance(metadata, dict) else None
+        scope = getattr(snapshot, "scope", None)
+        display = build_cloud_financial_display(
+            rows=list(rows),
+            columns=visible_columns(mode, getattr(self, "_v2_hidden_keys", set())),
+            view_key=mode.value,
+            scope_key=str(getattr(scope, "project_id", "") or ""),
+            snapshot_revision=str(getattr(snapshot, "revision", "") or ""),
+            financial_contract=contract,
+        )
+        columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
+        footer = None
+        if display.footer_cells and columns:
+            footer = GridRow(
+                row_id="__totals__",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={
+                    columns[0].key: "Total (all filtered results)",
+                    **display.footer_cells,
+                },
+                raw_cells=dict(display.footer_raw_cells),
+                cell_bold={columns[0].key, *display.footer_cells},
+            )
+        return display, footer
+
+    def _v2_publish_cloud_financial_surfaces(self, display) -> None:
+        """Publish only values already present in ``display``; never recalculate."""
+        summary = getattr(self, "_v2_grid_summary_bar", None)
+        if summary is not None:
+            summary.setText(display.summary_text)
+        strip = getattr(self, "_v2_metric_strip", None)
+        if strip is None:
+            return
+        if display.view_key != ViewMode.COST_SUMMARY.value:
+            strip.setVisible(False)
+            return
+        from costflow.views.shell import theme
+
+        metrics = display.project_metrics
+        cards = [
+            ("Projects", f"{display.project_count:,}", theme.ACCENT),
+            ("Budget", f"${metrics.get('budget_amount', 0.0):,.0f}", "#2F6FED"),
+            ("Dynamic Cost", f"${metrics.get('dynamic_cost', 0.0):,.0f}", "#16A34A"),
+            ("Incurred", f"${metrics.get('incurred_cost', 0.0):,.0f}", "#0E9F8E"),
+            ("Pending", f"${metrics.get('pending_cost', 0.0):,.0f}", "#D9941F"),
+            ("Remaining Unpaid", f"${metrics.get('remaining_unpaid', 0.0):,.0f}", "#6366F1"),
+        ]
+        strip.set_cards(cards)
+        strip.setVisible(True)
+
+    def _v2_apply_header_filters(self) -> None:
+        """Filter verified cloud rows without re-entering legacy presenters/DAO."""
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        if not self._v2_cloud_authority_active():
+            super()._v2_apply_header_filters()
+            return
+        if snapshot is None:
+            return
+        mode = getattr(self, "_v2_view_mode", None)
+        grid = getattr(self, "_v2_dyn_grid", None)
+        if not isinstance(mode, ViewMode) or grid is None:
+            return
+        rows = self._v2_apply_header_filters_to_rows(
+            list(self.__dict__.get("_v2_base_grid_rows") or ())
+        )
+        try:
+            display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
+        except CloudFinancialDisplayError as exc:
+            self._v2_publish_cloud_empty_state(
+                mode,
+                f"Cloud financial contract is invalid; local fallback disabled: {exc}",
+            )
+            return
+        grid.apply_authoritative_rows(
+            rows=rows,
+            mode=mode,
+            hidden_keys=getattr(self, "_v2_hidden_keys", set()),
+            flat_layout=not any(
+                int(getattr(row, "cost_code_level", 0) or 0) for row in rows
+            ),
+            footer=footer,
+        )
+        self._v2_cloud_financial_display = display
+        self._v2_publish_cloud_financial_surfaces(display)
+        self._v2_update_header_markers()
+        self._v2_update_filter_status_label()
 
     def _v2_ensure_cloud_change_listener(self, scope, snapshot) -> None:
         runtime = self._v2_cloud_runtime_instance()
@@ -1026,6 +1152,7 @@ class CloudAuthorityMixin:
         """Remove every UI-side reference to the rejected or stale revision."""
         self._v2_cloud_snapshot = None
         self._v2_cloud_row_metadata = {}
+        self._v2_cloud_financial_display = None
         self._v2_base_grid_rows = []
         if mode == ViewMode.COST_REPORT:
             self._v2_cloud_cost_report_actions = {}

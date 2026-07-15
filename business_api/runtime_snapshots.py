@@ -232,6 +232,15 @@ def attach_financial_contract(
         or actual_projects != expected_projects
     ):
         raise ValueError("financial contract scope mismatch")
+    projection_revision = str(payload.get("projection_revision") or "").strip()
+    if projection_revision.startswith("cost_summary:"):
+        try:
+            expected_revision = int(projection_revision.rsplit(":", 1)[1])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("cost summary projection revision is invalid") from exc
+        project_revisions = _json_object(bound.get("project_revisions"))
+        if any(int(value or 0) != expected_revision for value in project_revisions.values()):
+            raise ValueError("cost summary financial contract revision mismatch")
     attached = dict(payload)
     attached["financial_contract"] = bound
     return attached

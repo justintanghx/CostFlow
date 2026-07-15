@@ -2551,13 +2551,13 @@ class Grid(QTableView):
         mode: ViewMode,
         hidden_keys: set[str] | None = None,
         flat_layout: bool = False,
+        footer: GridRow | None = None,
     ) -> None:
         """Atomically publish a cloud snapshot without legacy layout storms.
 
-        Authoritative snapshots never carry the legacy pinned footer, matrix,
-        frozen-overlay, or locally-computed outline state.  Avoid rebuilding
-        those hidden views on every server confirmation; a single model reset
-        plus one header/schema update is enough for an ownerless cloud table.
+        ``footer`` is already derived from the verified authoritative rows by
+        the cloud controller.  The grid only pins and exports that exact row;
+        it never computes a second financial total.
         """
         target_columns = visible_columns(mode, set(hidden_keys or ()))
         target_keys = [column.key for column in target_columns]
@@ -2572,7 +2572,6 @@ class Grid(QTableView):
             same_schema
             and flat_layout
             and bool(getattr(self, "_authoritative_flat_layout", False))
-            and not self._footer_active
             and self._frozen_count == 0
             and len(current_rows) == len(rows)
         )
@@ -2620,6 +2619,7 @@ class Grid(QTableView):
                 )
             self.viewport().update()
             self._outline_was_active = False
+            self.set_footer_row(footer)
             return
         self.setUpdatesEnabled(False)
         try:
@@ -2647,8 +2647,7 @@ class Grid(QTableView):
                     )
                     if self.columnWidth(index) != width:
                         self.setColumnWidth(index, width)
-            if self._footer_active:
-                self.set_footer_row(None)
+            self.set_footer_row(footer)
             self.clearSpans()
             if any(
                 row.merge_group or row.shared_columns or row.span_overrides

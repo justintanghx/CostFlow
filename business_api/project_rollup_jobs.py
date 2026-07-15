@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from .change_events import canonical_content_hash
 from .job_control import checkpoint_job
 from .postgres_read_models import (
     YES_VALUE,
@@ -27,7 +28,13 @@ class ProjectRollupResult:
 
 
 async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollupResult:
-    """Persist the exact current cost-summary values for the job's project scope."""
+    """Persist one complete immutable cost-summary revision.
+
+    Scoped jobs recompute only affected projects and copy forward every
+    unaffected row.  An empty project scope is the explicit low-frequency full
+    rebuild path.  The global projection-revision row serializes writers and
+    fences stale workers before the current pointer advances.
+    """
     job_id = str(job.get("job_id") or "").strip()
     project_ids = _project_ids(job)
     await checkpoint_job(job, stage="project_rollups", current=0, total=1)
@@ -157,14 +164,17 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
 
     if project_ids:
         await cur.execute(
-            """delete from business_project_rollup_rows
-            where org_id=%s and project_id=any(%s::text[])""",
-            (ORG_ID, list(project_ids)),
-        )
-    else:
-        await cur.execute(
-            "delete from business_project_rollup_rows where org_id=%s",
-            (ORG_ID,),
+            """
+            insert into business_project_rollup_snapshot_rows(
+              output_revision,org_id,project_id,values,created_at
+            )
+            select %s,current_rows.org_id,current_rows.project_id,current_rows.values,now()
+            from business_project_rollup_rows current_rows
+            where current_rows.org_id=%s
+              and current_rows.project_id<>all(%s::text[])
+            on conflict(output_revision,org_id,project_id) do nothing
+            """,
+            (output_revision, ORG_ID, list(project_ids)),
         )
 
     persisted = 0
@@ -190,45 +200,80 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         )
         await cur.execute(
             """
-            insert into business_project_rollup_rows(
-              org_id,project_id,values,output_revision,updated_at
-            ) values(%s,%s,%s::jsonb,%s,now())
-            on conflict(org_id,project_id) do update set
-              values=excluded.values,
-              output_revision=excluded.output_revision,
-              updated_at=excluded.updated_at
+            insert into business_project_rollup_snapshot_rows(
+              output_revision,org_id,project_id,values,created_at
+            ) values(%s,%s,%s,%s::jsonb,now())
             """,
             (
+                output_revision,
                 ORG_ID,
                 project_id,
                 json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-                output_revision,
             ),
         )
         persisted += 1
 
     await cur.execute(
         """
-        update business_projection_revisions set revision=%s,updated_at=now()
-        where projection_key=%s
+        select project_id,values
+        from business_project_rollup_snapshot_rows
+        where output_revision=%s and org_id=%s
+        order by project_id
         """,
-        (output_revision, PROJECT_ROLLUP_KEY),
+        (output_revision, ORG_ID),
+    )
+    snapshot_rows = [dict(row) for row in await cur.fetchall()]
+    snapshot_identity = [
+        {
+            "project_id": str(row.get("project_id") or ""),
+            "values": _json_object(row.get("values")),
+        }
+        for row in snapshot_rows
+    ]
+    content_hash = canonical_content_hash(snapshot_identity)
+    snapshot_project_ids = tuple(item["project_id"] for item in snapshot_identity)
+
+    await cur.execute(
+        "delete from business_project_rollup_rows where org_id=%s",
+        (ORG_ID,),
     )
     await cur.execute(
         """
+        insert into business_project_rollup_rows(
+          org_id,project_id,values,output_revision,updated_at
+        )
+        select org_id,project_id,values,output_revision,now()
+        from business_project_rollup_snapshot_rows
+        where output_revision=%s and org_id=%s
+        """,
+        (output_revision, ORG_ID),
+    )
+
+    await cur.execute(
+        """
+        update business_projection_revisions set revision=%s,updated_at=now()
+        where projection_key=%s and revision=%s
+        """,
+        (output_revision, PROJECT_ROLLUP_KEY, output_revision - 1),
+    )
+    if int(getattr(cur, "rowcount", 0) or 0) != 1:
+        raise RuntimeError("stale project rollup cannot advance the current pointer")
+    await cur.execute(
+        """
         insert into business_project_rollup_outputs(
-          output_revision,job_id,job_type,project_ids,row_count,created_at
-        ) values(%s,%s,%s,%s::jsonb,%s,now())
+          output_revision,job_id,job_type,project_ids,row_count,created_at,content_hash
+        ) values(%s,%s,%s,%s::jsonb,%s,now(),%s)
         """,
         (
             output_revision,
             job_id,
             PROJECT_ROLLUP_JOB_TYPE,
-            json.dumps(list(project_ids), separators=(",", ":")),
-            persisted,
+            json.dumps(list(snapshot_project_ids), separators=(",", ":")),
+            len(snapshot_rows),
+            content_hash,
         ),
     )
-    return ProjectRollupResult(output_revision=output_revision, row_count=persisted)
+    return ProjectRollupResult(output_revision=output_revision, row_count=len(snapshot_rows))
 
 
 def _project_ids(job: dict[str, Any]) -> tuple[str, ...]:
@@ -241,3 +286,15 @@ def _project_ids(job: dict[str, Any]) -> tuple[str, ...]:
     if not isinstance(raw, (list, tuple)):
         return ()
     return tuple(dict.fromkeys(str(item or "").strip() for item in raw if str(item or "").strip()))
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        return dict(parsed) if isinstance(parsed, dict) else {}
+    return {}

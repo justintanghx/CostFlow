@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .analysis_projections import read_analysis_projection
+from .change_events import canonical_content_hash
 from .financial_consistency import build_financial_contract
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
@@ -280,41 +281,21 @@ class PostgresReadModelProvider:
         requested_project_ids = tuple(
             sorted({_text(item) for item in project_ids if _text(item)})
         )
-        projects = self._project_rows(
-            include_sub_rows=False,
-            project_ids=requested_project_ids,
-        )
-        paid_by_project = self._paid_amounts_by_project(
-            project_ids=requested_project_ids,
-        )
-        budget_by_project = self._budget_amounts_by_project(
-            project_ids=requested_project_ids,
-        )
-        dynamic_by_project = self._dynamic_costs_by_project(
-            project_ids=requested_project_ids,
-        )
+        snapshot = self._project_rollup_snapshot()
+        output_revision = _int(snapshot.get("output_revision"))
         active_custom_columns = self._custom_columns("cost_summary")
         all_custom_columns = self._custom_columns("cost_summary", include_deleted=True)
         rows: list[dict[str, Any]] = []
-        entity_revisions: dict[str, int] = {}
         requested_project_types = {_text(item) for item in project_types if _text(item)}
         requested_cost_owners = {_text(item) for item in cost_owners if _text(item)}
         custom_column_keys = [
             _text(item.get("column_key")) for item in active_custom_columns if item.get("column_key")
         ]
-        custom_revision_keys: list[str] = []
-        for row in projects:
+        revision_keys: list[str] = []
+        included_project_ids: list[str] = []
+        for row in snapshot["rows"]:
             project_id = _text(row.get("project_id"))
-            info = _project_info_values(row)
-            if _effective_show_in_cost_summary(row) != YES_VALUE:
-                continue
-            values = _summary_values(
-                row,
-                info=info,
-                budget_amount=budget_by_project.get(project_id, 0.0),
-                paid_amount=paid_by_project.get(project_id, 0.0),
-                dynamic_cost=dynamic_by_project.get(project_id, 0.0),
-            )
+            values = _json_dict(row.get("values"))
             if requested_project_ids and project_id not in requested_project_ids:
                 continue
             if requested_project_types and values["summary_project_type"] not in requested_project_types:
@@ -327,20 +308,34 @@ class PostgresReadModelProvider:
                     "section": "confirmed",
                     "values": values,
                     "lineage": {},
-                    "project_revision": _int(row.get("project_revision")),
-                    "profile_revision": _int(row.get("profile_revision")),
+                    "project_revision": output_revision,
+                    "profile_revision": output_revision,
                 }
             )
-            entity_revisions[f"{project_id}:override_pending_cost"] = _int(
-                row.get("override_pending_cost_revision")
-            )
-            entity_revisions[f"{project_id}:override_pending_cost_note"] = _int(
-                row.get("override_pending_cost_note_revision")
+            included_project_ids.append(project_id)
+            revision_keys.extend(
+                (
+                    f"project_cost_override:{project_id}:override_pending_cost",
+                    f"project_cost_override:{project_id}:override_pending_cost_note",
+                )
             )
             for column_key in custom_column_keys:
-                custom_revision_keys.append(f"custom_cell_value:cost_summary:{project_id}:{column_key}")
-        for entity_key, revision in self._revision_map(custom_revision_keys).items():
-            entity_revisions[entity_key.removeprefix("custom_cell_value:")] = revision
+                revision_keys.append(
+                    f"custom_cell_value:cost_summary:{project_id}:{column_key}"
+                )
+        revision_map = self._revision_map(revision_keys)
+        entity_revisions: dict[str, int] = {}
+        for project_id in included_project_ids:
+            for field_key in (
+                "override_pending_cost",
+                "override_pending_cost_note",
+            ):
+                entity_revisions[f"{project_id}:{field_key}"] = _int(
+                    revision_map.get(f"project_cost_override:{project_id}:{field_key}")
+                )
+        for entity_key, revision in revision_map.items():
+            if entity_key.startswith("custom_cell_value:"):
+                entity_revisions[entity_key.removeprefix("custom_cell_value:")] = revision
         return {
             "view_key": "cost_summary",
             "rows": rows,
@@ -350,6 +345,9 @@ class PostgresReadModelProvider:
             "cached_only": cached_only,
             "cache_hit": True,
             "entity_revisions": entity_revisions,
+            "projection_revision": f"cost_summary:{output_revision}",
+            "content_hash": str(snapshot["content_hash"]),
+            "generated_at": str(snapshot["generated_at"]),
         }
 
     def financial_summary(
@@ -359,24 +357,79 @@ class PostgresReadModelProvider:
         scope_key: str,
     ) -> dict[str, Any]:
         """Return the one persisted financial definition shared by every view."""
-        clean_project_ids = tuple(
-            sorted({_text(item) for item in project_ids if _text(item)})
-        )
-        rows = self._fetchall(
-            """
-            select rollup.project_id, rollup.values, rollup.output_revision
-            from business_project_rollup_rows rollup
-            join cloud_project_master project
-              on project.org_id=rollup.org_id
-             and project.project_id=rollup.project_id
-             and coalesce(project.is_deleted,0)=0
-            where rollup.org_id=%s
-              and (cardinality(%s::text[])=0 or rollup.project_id=any(%s::text[]))
-            order by rollup.project_id
-            """,
-            (self._org_id, list(clean_project_ids), list(clean_project_ids)),
-        )
+        clean_project_ids = {
+            _text(item) for item in project_ids if _text(item)
+        }
+        snapshot = self._project_rollup_snapshot()
+        rows = [
+            {
+                "project_id": row["project_id"],
+                "values": row["values"],
+                "output_revision": snapshot["output_revision"],
+            }
+            for row in snapshot["rows"]
+            if not clean_project_ids or row["project_id"] in clean_project_ids
+        ]
         return build_financial_contract(rows, scope_key=scope_key)
+
+    def _project_rollup_snapshot(self) -> dict[str, Any]:
+        """Load and verify the latest complete immutable project-rollup manifest."""
+        try:
+            rows = self._fetchall(
+                """
+                with latest as (
+                  select output_revision,row_count,content_hash,created_at
+                  from business_project_rollup_outputs
+                  order by output_revision desc
+                  limit 1
+                )
+                select latest.output_revision,latest.row_count,latest.content_hash,
+                       latest.created_at as generated_at,
+                       snapshot.project_id,snapshot.values
+                from latest
+                left join business_project_rollup_snapshot_rows snapshot
+                  on snapshot.output_revision=latest.output_revision
+                 and snapshot.org_id=%s
+                order by snapshot.project_id
+                """,
+                (self._org_id,),
+            )
+        except Exception as exc:
+            if _is_projection_schema_unavailable(exc):
+                raise ReadModelUnavailable(
+                    "project rollup snapshot migration 036 is unavailable"
+                ) from exc
+            raise
+        if not rows:
+            raise ReadModelUnavailable("project rollup snapshot is unavailable")
+        manifest = rows[0]
+        output_revision = _int(manifest.get("output_revision"))
+        generated_at = _text(manifest.get("generated_at"))
+        expected_count = _int(manifest.get("row_count"))
+        expected_hash = _text(manifest.get("content_hash"))
+        snapshot_rows = [
+            {
+                "project_id": _text(row.get("project_id")),
+                "values": _json_dict(row.get("values")),
+            }
+            for row in rows
+            if _text(row.get("project_id"))
+        ]
+        actual_hash = canonical_content_hash(snapshot_rows)
+        if (
+            output_revision <= 0
+            or not generated_at
+            or len(snapshot_rows) != expected_count
+            or len(expected_hash) != 64
+            or actual_hash != expected_hash
+        ):
+            raise ReadModelUnavailable("project rollup snapshot manifest is incomplete")
+        return {
+            "output_revision": output_revision,
+            "generated_at": generated_at,
+            "content_hash": expected_hash,
+            "rows": snapshot_rows,
+        }
 
     def off_process_costs(self) -> dict[str, Any]:
         rows = self._fetchall_optional(

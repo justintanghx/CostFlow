@@ -292,7 +292,10 @@ def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
 def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
-        fetchalls=[[_project_source_row()]],
+        fetchalls=[
+            [_project_source_row()],
+            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+        ],
     )
 
     result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
@@ -301,9 +304,10 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     row_insert = next(
         call
         for call in cursor.calls
-        if "insert into business_project_rollup_rows" in call[0].lower()
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
     )
-    values = json.loads(row_insert[1][2])
+    values = json.loads(row_insert[1][3])
     assert values["summary_project_id"] == "project-1"
     assert values["summary_area"] == 120.0
     assert values["summary_budget_amount"] == 1000.0
@@ -322,6 +326,60 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert "from split_rows" not in sql
     assert "from cloud_cost_snapshots" not in sql
     assert "insert into business_project_rollup_outputs" in sql
+
+
+def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revision() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [_project_source_row()],
+            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+        ],
+    )
+
+    asyncio.run(
+        rebuild_project_rollup(
+            cursor,
+            _job("recalculate_project_rollups", project_ids=["project-1"]),
+        )
+    )
+
+    sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
+    assert "insert into business_project_rollup_snapshot_rows" in sql
+    assert "output_revision,org_id,project_id,values" in sql
+    assert "project_id<>all" in sql
+    assert "delete from business_project_rollup_rows where org_id=%s" in sql
+    assert "select org_id,project_id,values,output_revision" in sql
+    output_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_outputs" in call[0].lower()
+    )
+    assert len(str(output_insert[1][5])) == 64
+
+
+def test_stale_project_rollup_cannot_advance_current_pointer() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [_project_source_row()],
+            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+        ],
+    )
+    cursor.rowcount = 0
+
+    with pytest.raises(RuntimeError, match="stale project rollup"):
+        asyncio.run(
+            rebuild_project_rollup(
+                cursor,
+                _job("recalculate_project_rollups", project_ids=["project-1"]),
+            )
+        )
+
+    assert not any(
+        "insert into business_project_rollup_outputs" in statement.lower()
+        for statement, _params in cursor.calls
+    )
 
 
 def test_project_rollup_same_job_replays_persisted_manifest_without_writes() -> None:
@@ -597,6 +655,18 @@ def test_migration_026_defines_only_typed_project_rollup_outputs() -> None:
     assert "output_revision bigint not null" in sql
     assert "job_id text not null unique" in sql
     assert "values('project_rollup', 0)" in sql
+
+
+def test_migration_036_adds_immutable_project_rollup_snapshots_and_hash() -> None:
+    sql = Path("business_api/sql/036_project_rollup_snapshots.sql").read_text(
+        encoding="utf-8"
+    ).lower()
+
+    assert "business_project_rollup_snapshot_rows" in sql
+    assert "primary key(output_revision, org_id, project_id)" in sql
+    assert "add column if not exists content_hash" in sql
+    assert "enable row level security" in sql
+    assert "costflow_business" in sql
     assert "revoke all privileges" in sql
     assert "costflow_business" in sql
     assert "vendor" not in sql

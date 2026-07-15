@@ -13,6 +13,8 @@ import pytest
 from PyQt6.QtCore import QEvent, QObject
 from PyQt6.QtWidgets import QMessageBox
 
+from business_api.financial_consistency import build_financial_contract
+from costflow.services.cloud_financial_display import build_cloud_financial_display
 from costflow.services.cloud_view_authority import (
     CLOUD_UI_SNAPSHOT_SCHEMA,
     CLOUD_VIEW_KEYS,
@@ -20,6 +22,7 @@ from costflow.services.cloud_view_authority import (
     SnapshotValidationError,
 )
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
+from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.grid import Grid, GridRow
 from costflow.views.grid_columns import ViewMode
 
@@ -296,6 +299,7 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
         presentation["widget_payload"] = {
             "schema_version": "project_budget_widget.v1",
             "project_id": "project",
+            "project_ids": ["project"],
             "versions": [],
             "tabs": [],
             "current_version_id": "",
@@ -372,6 +376,9 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
             budget_total_by_project={"project": 20.0},
             incurred_total_by_project={"project": 12.5},
         )
+        payload["presentation"]["metadata"]["financial_contract"] = (
+            _financial_contract(scope, budget=20.0, dynamic=12.5, incurred=12.5)
+        )
     elif scope.view_key == "metrics":
         contract = {
             "columns": [
@@ -434,6 +441,7 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
             )
         ]
         widget_payload.update(
+            project_ids=["project"],
             versions=[version],
             tabs=[{"project_id": "project", "tab_alias": "Project"}],
             current_version_id="budget-v1",
@@ -445,6 +453,9 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
                 "imported_at": "2026-07-13T12:00:00Z",
                 "imported_by": "tester",
             },
+        )
+        payload["presentation"]["metadata"]["financial_contract"] = (
+            _financial_contract(scope, budget=20.0)
         )
     return _Envelope(
         _Manifest(scope, f"{scope.view_key}:populated-r1", _hash(payload), 7),
@@ -463,10 +474,19 @@ def _payload(
     presentation_payload = {
         "kind": scope.view_key,
         "source_schema_version": "test.v1",
-        "metadata": {},
+        "metadata": {
+            "financial_contract": build_financial_contract(
+                [],
+                scope_key=scope.project_id,
+            )
+        },
     }
     if presentation is not None:
-        presentation_payload.update(presentation)
+        presentation_update = dict(presentation)
+        metadata_update = presentation_update.pop("metadata", None)
+        presentation_payload.update(presentation_update)
+        if isinstance(metadata_update, dict):
+            presentation_payload["metadata"].update(metadata_update)
     return {
         "schema_version": CLOUD_UI_SNAPSHOT_SCHEMA,
         "view_key": scope.view_key,
@@ -480,6 +500,334 @@ def _payload(
             "revision": f"pref-{scope.view_key}-r1",
         },
     }
+
+
+def _financial_contract(
+    scope: _Scope,
+    *,
+    budget: float = 0.0,
+    dynamic: float = 0.0,
+    incurred: float = 0.0,
+    pending: float = 0.0,
+    overrun: float = 0.0,
+    surplus: float = 0.0,
+    remaining_unpaid: float = 0.0,
+) -> dict:
+    if scope.project_id == "__org__":
+        return build_financial_contract([], scope_key=scope.project_id)
+    return build_financial_contract(
+        [
+            {
+                "project_id": scope.project_id,
+                "output_revision": 1,
+                "values": {
+                    "summary_budget_amount": budget,
+                    "summary_dynamic_cost": dynamic,
+                    "summary_incurred_cost": incurred,
+                    "summary_pending_cost": pending,
+                    "summary_budget_overrun": overrun,
+                    "summary_budget_surplus": surplus,
+                    "summary_remaining_payment": remaining_unpaid,
+                },
+            }
+        ],
+        scope_key=scope.project_id,
+    )
+
+
+def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_summary() -> None:
+    contract = build_financial_contract(
+        [
+            {
+                "project_id": "project",
+                "output_revision": 7,
+                "values": {
+                    "summary_budget_amount": 1000,
+                    "summary_dynamic_cost": 300,
+                    "summary_incurred_cost": 200,
+                    "summary_pending_cost": 100,
+                    "summary_budget_overrun": 0,
+                    "summary_budget_surplus": 700,
+                    "summary_remaining_payment": 250,
+                },
+            }
+        ],
+        scope_key="project",
+    )
+    rows = [
+        GridRow(
+            row_id="project-a",
+            record_id=-1,
+            level=0,
+            cells={"summary_project_name": "A", "summary_dynamic_cost": "100.00"},
+            raw_cells={"summary_project_name": "A", "summary_dynamic_cost": 100.0},
+        ),
+        GridRow(
+            row_id="project-b",
+            record_id=-1,
+            level=0,
+            cells={"summary_project_name": "B", "summary_dynamic_cost": "200.00"},
+            raw_cells={"summary_project_name": "B", "summary_dynamic_cost": 200.0},
+        ),
+        GridRow(
+            row_id="project-deleted",
+            record_id=-1,
+            level=0,
+            cells={"summary_project_name": "Deleted", "summary_dynamic_cost": "999.00"},
+            raw_cells={
+                "summary_project_name": "Deleted",
+                "summary_dynamic_cost": 999.0,
+                "is_deleted": True,
+            },
+        ),
+    ]
+
+    display = build_cloud_financial_display(
+        rows=rows,
+        columns=[
+            SimpleNamespace(key="summary_project_name", is_amount=False),
+            SimpleNamespace(
+                key="summary_dynamic_cost",
+                is_amount=True,
+                is_percent=False,
+                no_footer_sum=False,
+            ),
+        ],
+        view_key="cost_summary",
+        scope_key="project",
+        snapshot_revision="cost-summary-r7",
+        financial_contract=contract,
+    )
+
+    assert display.visible_detail_count == 2
+    assert display.detail_amount_total == 300.0
+    assert display.footer_cells["summary_dynamic_cost"] == "300.00"
+    assert display.project_metrics["budget_amount"] == 1000.0
+    assert display.project_metrics["dynamic_cost"] == 300.0
+    assert "all filtered results" in display.summary_text.casefold()
+    assert "cost-summary-r7" in display.summary_text
+
+
+def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metrics(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "cost_summary")
+    payload = _payload(
+        scope,
+        rows=[
+            _row(
+                "project-a",
+                values={
+                    "summary_project_name": "A",
+                    "summary_dynamic_cost": 100.0,
+                },
+            ),
+            _row(
+                "project-b",
+                values={
+                    "summary_project_name": "B",
+                    "summary_dynamic_cost": 200.0,
+                },
+            ),
+        ],
+        presentation={
+            "metadata": {
+                "financial_contract": _financial_contract(
+                    scope,
+                    budget=1000.0,
+                    dynamic=300.0,
+                    incurred=200.0,
+                    pending=100.0,
+                    surplus=700.0,
+                    remaining_unpaid=250.0,
+                )
+            }
+        },
+    )
+    runtime = _Runtime(
+        {
+            "cost_summary": _Envelope(
+                _Manifest(scope, "cost_summary:projection-r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.COST_SUMMARY
+
+    assert window._v2_request_authoritative_view()
+    loaded = _wait_until(
+        qapp,
+        lambda: window._v2_dyn_grid.grid_model().rowCount() == 2,
+    )
+    assert loaded, window.lbl_table_hint.text()
+    first_contract = dict(window._v2_cloud_financial_display.project_metrics)
+    assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells[
+        "summary_dynamic_cost"
+    ] == 300.0
+    assert "all filtered results" in window._v2_grid_summary_bar.text().casefold()
+
+    window._v2_grid_header_filters = {
+        "summary_project_name": HeaderFilterSpec(
+            column_key="summary_project_name",
+            selected_values={"A"},
+        )
+    }
+    window._v2_apply_header_filters()
+
+    assert window._v2_dyn_grid.grid_model().rowCount() == 1
+    assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells[
+        "summary_dynamic_cost"
+    ] == 100.0
+    assert window._v2_cloud_financial_display.project_metrics == first_contract
+    assert window._v2_metric_strip._cards[1].val.text() == "$1,000"
+    assert window._v2_metric_strip._cards[2].val.text() == "$300"
+    exported = window._v2_dyn_grid.export_snapshot("Cost Summary", language="en")
+    dynamic_column = next(
+        index
+        for index, column in enumerate(exported.columns)
+        if column.key == "summary_dynamic_cost"
+    )
+    assert exported.rows[-1][dynamic_column].value == "100.00"
+
+    rebound, _footer = window._v2_cloud_financial_binding(
+        window._v2_cloud_snapshot,
+        ViewMode.COST_SUMMARY,
+        window._v2_dyn_grid.grid_model().rows(),
+    )
+    assert rebound.contract_revision == window._v2_cloud_financial_display.contract_revision
+    assert rebound.contract_hash == window._v2_cloud_financial_display.contract_hash
+
+
+def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
+    loaded_window,
+    qapp,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    payload = _payload(
+        scope,
+        rows=[_row("flow-1", values={"split_amount": 10.0})],
+    )
+    payload["presentation"]["metadata"] = {}
+    runtime = _Runtime(
+        {
+            "flow": _Envelope(
+                _Manifest(scope, "flow:projection-r1", _hash(payload), 7),
+                payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: "financial contract is invalid" in window.lbl_table_hint.text(),
+    )
+    assert window._v2_dyn_grid.grid_model().rowCount() == 0
+    assert window._v2_dyn_grid._footer_model.rowCount() == 0
+
+
+@pytest.mark.parametrize(
+    "view_key",
+    ["payment", "project_budget", "metrics", "cost_report"],
+)
+def test_composite_views_fail_closed_without_financial_contract(
+    loaded_window,
+    qapp,
+    view_key,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", view_key)
+    envelope = _envelope(scope)
+    envelope.payload["presentation"]["metadata"].pop("financial_contract")
+    runtime = _Runtime(
+        {
+            view_key: _Envelope(
+                _Manifest(scope, f"{view_key}:r1", _hash(envelope.payload), 7),
+                envelope.payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode(view_key)
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: "financial contract is invalid" in window.lbl_table_hint.text(),
+    )
+    assert window._v2_cloud_snapshot is None
+
+
+@pytest.mark.parametrize("view_key", ["payment", "project_budget"])
+def test_composite_same_name_totals_fail_closed_when_contract_diverges(
+    loaded_window,
+    qapp,
+    view_key,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", view_key)
+    envelope = _populated_composite_envelope(scope)
+    widget = envelope.payload["presentation"]["widget_payload"]
+    if view_key == "payment":
+        widget["incurred_total_by_project"]["project"] = 13.0
+    else:
+        widget["summary"]["budget_amount"] = 21.0
+    runtime = _Runtime(
+        {
+            view_key: _Envelope(
+                _Manifest(
+                    scope,
+                    f"{view_key}:divergent-r1",
+                    _hash(envelope.payload),
+                    7,
+                ),
+                envelope.payload,
+            )
+        }
+    )
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode(view_key)
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(
+        qapp,
+        lambda: "diverges from financial contract" in window.lbl_table_hint.text(),
+    )
+    assert window._v2_cloud_snapshot is None
 
 
 def _row(
@@ -934,7 +1282,7 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
                 window._v2_cloud_snapshot is not None
                 and window._v2_cloud_snapshot.scope.view_key == mode.value
             ),
-        )
+        ), mode.value
         assert _wait_until(
             qapp,
             lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
@@ -1346,6 +1694,7 @@ def test_project_budget_lifecycle_uses_server_descriptor_without_local_dao(
             "widget_payload": {
                 "schema_version": "project_budget_widget.v1",
                 "project_id": "project",
+                "project_ids": ["project"],
                 "versions": [version],
                 "tabs": [{"project_id": "project", "tab_alias": "Project"}],
                 "current_version_id": "budget-v1",
@@ -1359,6 +1708,10 @@ def test_project_budget_lifecycle_uses_server_descriptor_without_local_dao(
                 },
             },
         },
+    )
+    payload["presentation"]["metadata"]["financial_contract"] = _financial_contract(
+        scope,
+        budget=20.0,
     )
     runtime = _Runtime(
         {

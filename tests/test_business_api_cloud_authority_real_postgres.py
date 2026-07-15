@@ -32,6 +32,10 @@ from business_api.postgres_mutations import apply_typed_mutation
 from business_api.postgres_pool import AsyncPostgresPool
 from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import PostgresBusinessRepository
+from business_api.runtime_snapshots import (
+    attach_financial_contract,
+    normalize_runtime_snapshot,
+)
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from costflow.schema import record_id_for_key
 
@@ -71,6 +75,24 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
     try:
         with conn.cursor() as cur:
             cur.execute(
+                "select coalesce(max(output_revision),0)+1 as revision "
+                "from business_project_rollup_outputs"
+            )
+            output_revision = int(cur.fetchone()["revision"])
+            values = {
+                "summary_project_id": project_id,
+                "summary_project_name": "Financial fixture",
+                "summary_budget_amount": 1000,
+                "summary_dynamic_cost": 900,
+                "summary_incurred_cost": 600,
+                "summary_pending_cost": 400,
+                "summary_budget_overrun": 0,
+                "summary_budget_surplus": 400,
+                "summary_remaining_payment": 300,
+            }
+            snapshot_identity = [{"project_id": project_id, "values": values}]
+            snapshot_hash = canonical_content_hash(snapshot_identity)
+            cur.execute(
                 """insert into cloud_project_master(org_id,project_id,project_name,is_deleted)
                 values('local',%s,'Financial fixture',0)""",
                 (project_id,),
@@ -78,22 +100,28 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
             cur.execute(
                 """insert into business_project_rollup_rows(
                     org_id,project_id,values,output_revision,updated_at
-                ) values('local',%s,%s::jsonb,117,now())""",
+                ) values('local',%s,%s::jsonb,%s,now())""",
                 (
                     project_id,
-                    json.dumps(
-                        {
-                            "summary_project_id": project_id,
-                            "summary_budget_amount": 1000,
-                            "summary_dynamic_cost": 900,
-                            "summary_incurred_cost": 600,
-                            "summary_pending_cost": 400,
-                            "summary_budget_overrun": 0,
-                            "summary_budget_surplus": 400,
-                            "summary_remaining_payment": 300,
-                        },
-                        separators=(",", ":"),
-                    ),
+                    json.dumps(values, separators=(",", ":")),
+                    output_revision,
+                ),
+            )
+            cur.execute(
+                """insert into business_project_rollup_snapshot_rows(
+                    output_revision,org_id,project_id,values,created_at
+                ) values(%s,'local',%s,%s::jsonb,now())""",
+                (output_revision, project_id, json.dumps(values, separators=(",", ":"))),
+            )
+            cur.execute(
+                """insert into business_project_rollup_outputs(
+                    output_revision,job_id,job_type,project_ids,row_count,created_at,content_hash
+                ) values(%s,%s,'recalculate_project_rollups',%s::jsonb,1,now(),%s)""",
+                (
+                    output_revision,
+                    f"pg-financial-{uuid.uuid4().hex}",
+                    json.dumps([project_id], separators=(",", ":")),
+                    snapshot_hash,
                 ),
             )
 
@@ -102,16 +130,34 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
                 cur.execute(sql, params)
                 return [dict(row) for row in cur.fetchall()]
 
-        contract = PostgresReadModelProvider(
+        provider = PostgresReadModelProvider(
             POSTGRES_DSN,
             query_runner=query_runner,
-        ).financial_summary(project_ids=(project_id,), scope_key=project_id)
+        )
+        contract = provider.financial_summary(
+            project_ids=(project_id,),
+            scope_key=project_id,
+        )
+        user = UserContext(
+            user_id=str(uuid.uuid4()),
+            role="admin",
+            display_name="Financial fixture",
+            project_ids=[project_id],
+        )
+        cost_summary = provider.cost_summary(user=user, project_ids=(project_id,))
+        native = attach_financial_contract(
+            cost_summary,
+            contract,
+            scope_key=project_id,
+            project_ids=(project_id,),
+        )
+        client_snapshot = normalize_runtime_snapshot("cost_summary", native)
 
         assert contract["scope"] == {
             "scope_key": project_id,
             "project_ids": [project_id],
         }
-        assert contract["project_revisions"] == {project_id: 117}
+        assert contract["project_revisions"] == {project_id: output_revision}
         assert contract["metrics"] == {
             "budget_amount": 1000.0,
             "dynamic_cost": 900.0,
@@ -123,6 +169,13 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
         }
         assert contract["revision"].startswith("financial:")
         assert len(contract["content_hash"]) == 64
+        assert cost_summary["projection_revision"] == f"cost_summary:{output_revision}"
+        assert cost_summary["content_hash"] == snapshot_hash
+        assert len(cost_summary["rows"]) == 1
+        assert cost_summary["rows"][0]["values"] == values
+        assert client_snapshot["rows"][0]["values"] == values
+        assert client_snapshot["projection_revision"] == f"cost_summary:{output_revision}"
+        assert client_snapshot["presentation"]["metadata"]["financial_contract"] == contract
     finally:
         conn.rollback()
         conn.close()

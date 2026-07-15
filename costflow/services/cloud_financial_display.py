@@ -1,0 +1,327 @@
+"""Pure binding from one verified cloud snapshot to every financial surface."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+FINANCIAL_CONTRACT_SCHEMA = "financial_contract.v1"
+
+_PRIMARY_DETAIL_AMOUNT = {
+    "flow": "split_amount",
+    "cost_code": "split_amount",
+    "supplier": "split_amount",
+    "fee_category": "fee_dynamic_cost",
+    "cost_summary": "summary_dynamic_cost",
+    "contract_ledger": "led_contract_amount",
+    "off_process_cost": "op_amount",
+}
+
+
+class CloudFinancialDisplayError(ValueError):
+    """Raised when a cloud financial display cannot be bound safely."""
+
+
+@dataclass(frozen=True)
+class CloudFinancialDisplay:
+    """One immutable result reused by footer, status, cards and export."""
+
+    view_key: str
+    scope_key: str
+    snapshot_revision: str
+    contract_revision: str
+    contract_hash: str
+    project_count: int
+    project_metrics: dict[str, float]
+    footer_cells: dict[str, str]
+    footer_raw_cells: dict[str, float]
+    visible_detail_count: int
+    detail_amount_key: str
+    detail_amount_total: float
+    summary_text: str
+
+
+def build_cloud_financial_display(
+    *,
+    rows: Sequence[Any],
+    columns: Sequence[Any],
+    view_key: str,
+    scope_key: str,
+    snapshot_revision: str,
+    financial_contract: Mapping[str, Any],
+) -> CloudFinancialDisplay:
+    """Validate the server contract and aggregate only the supplied rows.
+
+    ``rows`` is the already verified, already filtered cloud row collection.
+    This function has no database, cache, presenter or Qt dependency.
+    """
+    contract = _validated_contract(financial_contract, scope_key=scope_key)
+    amount_keys = [
+        str(getattr(column, "key", "") or "")
+        for column in columns
+        if bool(getattr(column, "is_amount", False))
+        and not bool(getattr(column, "is_percent", False))
+        and not bool(getattr(column, "no_footer_sum", False))
+    ]
+    totals = {
+        key: _sum_authoritative_column(rows, key=key, view_key=view_key)
+        for key in amount_keys
+        if key
+    }
+    footer_cells = {key: _format_amount(value) for key, value in totals.items()}
+    footer_raw = {key: _float(value) for key, value in totals.items()}
+    primary_key = _PRIMARY_DETAIL_AMOUNT.get(str(view_key or ""), "")
+    if primary_key not in totals:
+        primary_key = next(iter(totals), "")
+    detail_total = _float(totals.get(primary_key, Decimal()))
+    detail_count = sum(
+        1
+        for row in rows
+        if str(getattr(row, "row_id", "") or "") != "__totals__"
+        and not bool(getattr(row, "is_group", False))
+        and not _row_is_deleted(row)
+    )
+    metrics = {
+        str(key): _float(_decimal(value))
+        for key, value in _mapping(contract.get("metrics")).items()
+    }
+    revision = str(snapshot_revision or "").strip()
+    summary = (
+        f"All filtered results: {detail_count:,} detail rows | "
+        f"detail amount {detail_total:,.2f} | revision {revision}"
+    )
+    return CloudFinancialDisplay(
+        view_key=str(view_key or ""),
+        scope_key=str(scope_key or ""),
+        snapshot_revision=revision,
+        contract_revision=str(contract["revision"]),
+        contract_hash=str(contract["content_hash"]),
+        project_count=int(contract.get("project_count") or 0),
+        project_metrics=metrics,
+        footer_cells=footer_cells,
+        footer_raw_cells=footer_raw,
+        visible_detail_count=detail_count,
+        detail_amount_key=primary_key,
+        detail_amount_total=detail_total,
+        summary_text=summary,
+    )
+
+
+def validate_cloud_composite_financial_metrics(
+    display: CloudFinancialDisplay,
+    widget_payload: Mapping[str, Any],
+) -> None:
+    """Reject composite same-name totals that diverge from the contract.
+
+    Metrics matrices and cost-report history do not expose one current project
+    total with an unambiguous mapping, so this check deliberately covers only
+    the exact Payment and Project Budget totals their widgets publish.
+    """
+    if not isinstance(widget_payload, Mapping):
+        raise CloudFinancialDisplayError("cloud composite widget payload is missing")
+    if display.project_count != 1:
+        return
+    metrics = display.project_metrics
+    if display.view_key == "payment":
+        checks = {
+            "budget_amount": _sum_mapping_values(widget_payload.get("budget_total_by_project")),
+            "incurred_cost": _sum_mapping_values(
+                widget_payload.get("incurred_total_by_project")
+            ),
+        }
+    elif display.view_key == "project_budget":
+        summary = _mapping(widget_payload.get("summary"))
+        checks = {"budget_amount": _decimal(summary.get("budget_amount"))}
+    else:
+        return
+    for metric, actual in checks.items():
+        expected = _decimal(metrics.get(metric))
+        if actual.quantize(Decimal("0.01")) != expected.quantize(Decimal("0.01")):
+            raise CloudFinancialDisplayError(
+                f"{display.view_key} {metric} diverges from financial contract"
+            )
+
+
+def _validated_contract(
+    contract: Mapping[str, Any],
+    *,
+    scope_key: str,
+) -> dict[str, Any]:
+    if not isinstance(contract, Mapping):
+        raise CloudFinancialDisplayError("financial contract is missing")
+    bound = dict(contract)
+    identity = {
+        "schema_version": bound.get("schema_version"),
+        "scope": bound.get("scope"),
+        "project_count": bound.get("project_count"),
+        "project_revisions": bound.get("project_revisions"),
+        "metrics": bound.get("metrics"),
+    }
+    expected_revision = f"financial:{_canonical_hash(identity['project_revisions'])[:24]}"
+    expected_hash = _canonical_hash(identity)
+    contract_scope = _mapping(identity["scope"])
+    if (
+        identity["schema_version"] != FINANCIAL_CONTRACT_SCHEMA
+        or str(contract_scope.get("scope_key") or "").strip()
+        != str(scope_key or "").strip()
+        or str(bound.get("revision") or "") != expected_revision
+        or str(bound.get("content_hash") or "") != expected_hash
+        or not isinstance(identity["metrics"], Mapping)
+    ):
+        raise CloudFinancialDisplayError("financial contract identity is invalid")
+    return bound
+
+
+def _sum_authoritative_column(
+    rows: Sequence[Any],
+    *,
+    key: str,
+    view_key: str,
+) -> Decimal:
+    candidates = [
+        row
+        for row in rows
+        if str(getattr(row, "row_id", "") or "") != "__totals__"
+        and not _row_is_deleted(row)
+        and _has_numeric_value(row, key)
+    ]
+    if not candidates:
+        return Decimal()
+
+    if key == "split_amount":
+        parent_ids = _split_parent_ids(candidates)
+        candidates = [
+            row
+            for row in candidates
+            if not bool(getattr(row, "is_group", False))
+            and str(getattr(row, "row_id", "") or "") not in parent_ids
+        ]
+    elif key == "flow_amount" and str(view_key or "") != "supplier":
+        candidates = _unique_rows(
+            candidates,
+            identity=lambda row: getattr(row, "record_id", -1)
+            if int(getattr(row, "record_id", -1) or -1) >= 0
+            else str(getattr(row, "row_id", "") or ""),
+        )
+    elif key.startswith(("subject_", "bg_", "fee_")):
+        group_rows = [row for row in candidates if bool(getattr(row, "is_group", False))]
+        candidates = group_rows or [
+            row for row in candidates if not bool(getattr(row, "is_group", False))
+        ]
+    else:
+        detail_rows = [row for row in candidates if not bool(getattr(row, "is_group", False))]
+        candidates = detail_rows or candidates
+
+    total = Decimal()
+    seen_visual_groups: set[tuple[str, str]] = set()
+    for row in candidates:
+        merge_identity = _merge_identity(row, key)
+        if merge_identity:
+            marker = (key, merge_identity)
+            if marker in seen_visual_groups:
+                continue
+            seen_visual_groups.add(marker)
+        total += _decimal(_raw_value(row, key))
+    return total.quantize(Decimal("0.01"))
+
+
+def _split_parent_ids(rows: Sequence[Any]) -> set[str]:
+    row_ids = {str(getattr(row, "row_id", "") or "") for row in rows}
+    parents: set[str] = set()
+    for row in rows:
+        row_id = str(getattr(row, "row_id", "") or "")
+        record_id = int(getattr(row, "record_id", -1) or -1)
+        if record_id >= 0 and int(getattr(row, "level", 0) or 0) > 1:
+            possible = f"{record_id}-L1"
+            if possible in row_ids:
+                parents.add(possible)
+        match = re.match(r"^(\d+)-L3-(\d+)-\d+$", row_id)
+        if match:
+            possible = f"{match.group(1)}-L2-{match.group(2)}"
+            if possible in row_ids:
+                parents.add(possible)
+    return parents
+
+
+def _unique_rows(rows: Sequence[Any], *, identity) -> list[Any]:
+    result = []
+    seen = set()
+    for row in rows:
+        marker = identity(row)
+        if marker in seen or marker in {-1, None, ""}:
+            continue
+        seen.add(marker)
+        result.append(row)
+    return result
+
+
+def _merge_identity(row: Any, key: str) -> str:
+    shared = set(getattr(row, "shared_columns", set()) or ())
+    if key in shared:
+        return str(getattr(row, "merge_group", "") or "")
+    return str((getattr(row, "span_overrides", {}) or {}).get(key) or "")
+
+
+def _has_numeric_value(row: Any, key: str) -> bool:
+    value = _raw_value(row, key)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return False
+    _decimal(value)
+    return True
+
+
+def _raw_value(row: Any, key: str) -> Any:
+    raw = getattr(row, "raw_cells", {}) or {}
+    if key in raw:
+        return raw[key]
+    return (getattr(row, "cells", {}) or {}).get(key)
+
+
+def _row_is_deleted(row: Any) -> bool:
+    value = (getattr(row, "raw_cells", {}) or {}).get("is_deleted", False)
+    if isinstance(value, str):
+        return value.strip().casefold() in {"1", "true", "yes"}
+    return bool(value)
+
+
+def _decimal(value: Any) -> Decimal:
+    if isinstance(value, str):
+        value = value.replace(",", "").replace("$", "").strip()
+    try:
+        return Decimal(str(value or "0"))
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise CloudFinancialDisplayError(f"invalid financial amount {value!r}") from exc
+
+
+def _float(value: Decimal) -> float:
+    return float(value.quantize(Decimal("0.01")))
+
+
+def _format_amount(value: Decimal) -> str:
+    return f"{_float(value):,.2f}"
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _sum_mapping_values(value: Any) -> Decimal:
+    return sum(
+        (_decimal(item) for item in _mapping(value).values()),
+        Decimal(),
+    )
+
+
+def _canonical_hash(value: Any) -> str:
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
