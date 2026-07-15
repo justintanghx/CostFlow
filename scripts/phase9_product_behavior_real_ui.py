@@ -1330,7 +1330,7 @@ class _TrackedCostFlowProbe:
                     text for text in en if any("\u4e00" <= char <= "\u9fff" for char in text)
                 ],
                 "replacement_character_count": sum(
-                    text.count("�") + text.count("????") for text in visible
+                    text.count("\ufffd") + text.count("????") for text in visible
                 ),
             }
         if scenario_id == "permissions.failures":
