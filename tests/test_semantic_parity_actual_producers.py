@@ -199,7 +199,7 @@ def test_operation_input_values_are_allowed_but_routes_are_not() -> None:
 def test_view_paths_are_tracked_and_only_scope_value_is_supplied() -> None:
     paths = resolve_view_paths({"project_id": "project-1"})
     assert paths["project_budget"].endswith("/project-1")
-    assert paths["cost_summary"] == "/read-models/cost-summary"
+    assert paths["cost_summary"] == "/read-models/cost-summary?project_ids=project-1"
 
     with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
         resolve_view_paths({"project_id": "p", "view_paths": {"flow": "/forged"}})
