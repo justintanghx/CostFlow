@@ -34,12 +34,25 @@ PREPARED_EVIDENCE_TYPES = (
     "public_ingress_cutover",
 )
 POST_PROMOTE_EVIDENCE_TYPE = "post_promote_smoke"
+GITHUB_RELEASE_EVIDENCE_TYPE = "github_release"
 PLAN_COMPLIANCE_SCHEMA = "costflow.plan_compliance.v1"
 PRE_FREEZE_COMPLETION_SCHEMA = "costflow.pre_freeze_completion_matrix.v1"
 SIGNED_BUILD_SCHEMA = "costflow.signed_build.v1"
 PRODUCTION_FEED_URL = (
     "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/"
     "costflow/velopack/releases.win.json"
+)
+GITHUB_REPOSITORY = "justintanghx/CostFlow"
+GITHUB_RELEASE_URL = (
+    "https://github.com/justintanghx/CostFlow/releases/tag/v2.2.2"
+)
+CHANGELOG_SECTIONS = (
+    "Features",
+    "Fixes",
+    "Business semantics",
+    "Schema / migration",
+    "Known issues",
+    "Compatibility / rollback",
 )
 COMPLETION_DEFINITION_CHECKS = (
     "postgres_single_authority",
@@ -137,6 +150,119 @@ def _asset_role(path: Path, *, version: str) -> str:
     if lower.endswith("-portable.zip"):
         return "portable"
     return ""
+
+
+def _database_migration_identity() -> dict[str, str]:
+    migrations = sorted((ROOT / "business_api" / "sql").glob("[0-9][0-9][0-9]_*.sql"))
+    if not migrations:
+        raise ValueError("no numbered Business API database migration exists")
+    latest = migrations[-1]
+    version, separator, _ = latest.name.partition("_")
+    if not separator or not re.fullmatch(r"[0-9]{3}", version):
+        raise ValueError(f"invalid Business API migration filename: {latest.name}")
+    return {"version": version, "filename": latest.name}
+
+
+def repository_version_identity(version: str) -> dict[str, Any]:
+    """Verify the tracked sources all derive the formal release version."""
+
+    clean_version = str(version or "").strip()
+    init_text = (ROOT / "costflow" / "__init__.py").read_text(encoding="utf-8-sig")
+    match = re.search(r'^__version__\s*=\s*"([^"]+)"\s*$', init_text, re.MULTILINE)
+    code_version = match.group(1) if match else ""
+    if code_version != clean_version:
+        raise ValueError(
+            f"tracked code version does not match release: {code_version!r} != {clean_version!r}"
+        )
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
+    heading = f"## {clean_version}"
+    if len(re.findall(rf"^{re.escape(heading)}\s*$", changelog, re.MULTILINE)) != 1:
+        raise ValueError("CHANGELOG must contain exactly one formal 2.2.2 entry")
+    release_entry = changelog.split(heading, 1)[1].split("\n## ", 1)[0]
+    missing_sections = [
+        section for section in CHANGELOG_SECTIONS if f"### {section}" not in release_entry
+    ]
+    if missing_sections:
+        raise ValueError(f"CHANGELOG release entry is incomplete: {missing_sections}")
+
+    main_window = (ROOT / "costflow" / "app" / "main_window.py").read_text(
+        encoding="utf-8-sig"
+    )
+    about_uses_code_version = (
+        "from costflow import __version__ as _semver" in main_window
+        and 'version_label = f"V{int(SCHEMA_VERSION)} · {_semver}"' in main_window
+    )
+    if not about_uses_code_version:
+        raise ValueError("About does not derive its software version from costflow.__version__")
+
+    release_script = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+    release_script_immutable = (
+        "WriteAllText" not in release_script
+        and "__version__ =" not in release_script
+        and "$bakedVersion -ne $Version" in release_script
+    )
+    if not release_script_immutable:
+        raise ValueError("release.ps1 may mutate or ignore the committed version")
+    return {
+        "version": clean_version,
+        "code_version": code_version,
+        "about_uses_code_version": True,
+        "release_script_immutable_version": True,
+        "changelog_sections": list(CHANGELOG_SECTIONS),
+    }
+
+
+def _portable_exe_sha256(path: Path) -> str:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            payload = archive.read("current/CostFlow.exe")
+    except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"portable executable is unreadable: {exc}") from exc
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _expected_github_release(*, version: str, source_commit: str) -> dict[str, Any]:
+    return {
+        "repository": GITHUB_REPOSITORY,
+        "release_version": version,
+        "tag_name": f"v{version}",
+        "target_commit": source_commit,
+        "draft": False,
+        "prerelease": False,
+        "expected_url": GITHUB_RELEASE_URL,
+    }
+
+
+def _build_version_identity(
+    *,
+    version: str,
+    source_commit: str,
+    signer_thumbprint: str,
+    assets: list[dict[str, Any]],
+) -> dict[str, Any]:
+    by_role = {str(item["role"]): item for item in assets}
+    required = ("portable", "setup", "package_full", "feed")
+    missing = [role for role in required if role not in by_role]
+    if missing:
+        raise ValueError(f"version identity assets are missing: {missing}")
+    portable = Path(str(by_role["portable"]["path"]))
+    return {
+        "version": version,
+        "repository": repository_version_identity(version),
+        "database_migration": _database_migration_identity(),
+        "artifact_sha256": {
+            "portable_exe": _portable_exe_sha256(portable),
+            "setup": str(by_role["setup"]["sha256"]),
+            "full_nupkg": str(by_role["package_full"]["sha256"]),
+            "feed": str(by_role["feed"]["sha256"]),
+        },
+        "signer_thumbprint": signer_thumbprint,
+        "github_release": _expected_github_release(
+            version=version,
+            source_commit=source_commit,
+        ),
+    }
 
 
 def build_signed_build_manifest(
@@ -431,6 +557,52 @@ def _validate_public_ingress_link(evidence: dict[str, Any]) -> None:
         )
 
 
+def _validated_signed_version_identity(payload: dict[str, Any]) -> dict[str, str]:
+    raw = payload.get("version_identity")
+    identity = raw if isinstance(raw, dict) else {}
+    expected = {
+        "about_version": "2.2.2",
+        "installer_version": "2.2.2",
+        "feed_version": "2.2.2",
+    }
+    if identity != expected:
+        raise ValueError("signed_gui version identity does not match release 2.2.2")
+    return expected
+
+
+def _validated_github_release(
+    payload: dict[str, Any], *, source_commit: str, artifact_labels: set[str]
+) -> dict[str, Any]:
+    if artifact_labels != {"github_release_api_result"}:
+        raise ValueError("GitHub Release evidence must bind one API result artifact")
+    raw = payload.get("github_release")
+    release = raw if isinstance(raw, dict) else {}
+    expected = {
+        "repository": GITHUB_REPOSITORY,
+        "release_version": "2.2.2",
+        "tag_name": "v2.2.2",
+        "target_commit": source_commit,
+        "draft": False,
+        "prerelease": False,
+        "published": True,
+        "url": GITHUB_RELEASE_URL,
+    }
+    field_messages = {
+        "repository": "GitHub Release repository",
+        "release_version": "GitHub Release version",
+        "tag_name": "GitHub Release tag",
+        "target_commit": "GitHub Release target commit",
+        "draft": "GitHub Release draft state",
+        "prerelease": "GitHub Release prerelease state",
+        "published": "GitHub Release published state",
+        "url": "GitHub Release URL",
+    }
+    for field, value in expected.items():
+        if release.get(field) != value:
+            raise ValueError(f"{field_messages[field]} does not match release identity")
+    return expected
+
+
 def _load_bound_evidence(
     path: Path,
     *,
@@ -512,6 +684,18 @@ def _load_bound_evidence(
     elif evidence_type == "public_ingress_cutover":
         extras["public_ingress_cutover"] = _validated_public_ingress_gate(
             payload,
+            artifact_labels={str(item["label"]) for item in artifacts},
+        )
+    elif evidence_type == "signed_gui":
+        extras["version_identity"] = _validated_signed_version_identity(payload)
+    elif evidence_type == "deployed_source":
+        if payload.get("production_version") != "2.2.2":
+            raise ValueError("production deployment version does not match release 2.2.2")
+        extras["production_version"] = "2.2.2"
+    elif evidence_type == GITHUB_RELEASE_EVIDENCE_TYPE:
+        extras["github_release"] = _validated_github_release(
+            payload,
+            source_commit=source["commit"],
             artifact_labels={str(item["label"]) for item in artifacts},
         )
     return {
@@ -609,6 +793,17 @@ def build_promotion_manifest(
                 asset_names={str(item["name"]) for item in assets},
             )
         )
+    version_identity: dict[str, Any] = {}
+    if not missing:
+        try:
+            version_identity = _build_version_identity(
+                version=clean_version,
+                source_commit=source["commit"],
+                signer_thumbprint=signer,
+                assets=assets,
+            )
+        except ValueError as exc:
+            issues.append(str(exc))
     upload_order = [item["name"] for item in assets if item["role"] != "feed"] + (
         [FEED_NAME] if "feed" in seen_roles else []
     )
@@ -622,6 +817,7 @@ def build_promotion_manifest(
         "release_dir": str(root),
         "source": source,
         "signer_thumbprint": signer,
+        "version_identity": version_identity,
         "evidence": evidence,
         "issues": issues,
         "assets": assets,
@@ -694,6 +890,14 @@ def load_promotion_manifest(path: Path) -> dict[str, Any]:
             raise ValueError(f"promotion asset size changed: {name}")
         if _sha256(asset_path) != str(item.get("sha256") or "").lower():
             raise ValueError(f"promotion asset hash changed: {name}")
+    expected_identity = _build_version_identity(
+        version="2.2.2",
+        source_commit=source["commit"],
+        signer_thumbprint=signer,
+        assets=list(by_name.values()),
+    )
+    if payload.get("version_identity") != expected_identity:
+        raise ValueError("prepared version identity changed or is incomplete")
     return payload
 
 
@@ -857,6 +1061,7 @@ def build_terminal_manifest(
     prepared_manifest_path: Path,
     *,
     post_promote_evidence_path: Path,
+    github_release_evidence_path: Path,
     tag: str = "v2.2.2",
     main_ref: str = "main",
     git_run: Callable[[list[str]], str] = _git_output,
@@ -867,6 +1072,11 @@ def build_terminal_manifest(
     post_promote = _load_bound_evidence(
         post_promote_evidence_path,
         evidence_type=POST_PROMOTE_EVIDENCE_TYPE,
+        source=source,
+    )
+    github_release = _load_bound_evidence(
+        github_release_evidence_path,
+        evidence_type=GITHUB_RELEASE_EVIDENCE_TYPE,
         source=source,
     )
     tag_name = str(tag or "").strip()
@@ -917,6 +1127,7 @@ def build_terminal_manifest(
         "version": prepared["version"],
         "source": source,
         "signer_thumbprint": prepared["signer_thumbprint"],
+        "version_identity": prepared["version_identity"],
         "prepared_manifest": {
             "path": str(prepared_path),
             "size": prepared_path.stat().st_size,
@@ -927,6 +1138,8 @@ def build_terminal_manifest(
         "upload_order": prepared["upload_order"],
         "feed_published_last": prepared["upload_order"][-1] == FEED_NAME,
         "post_promote_evidence": post_promote,
+        "github_release_evidence": github_release,
+        "github_release": github_release["github_release"],
         "main_ref": {"name": main_ref, "commit": main_target},
         "annotated_tag": {
             "name": tag_name,
@@ -1035,6 +1248,7 @@ def main(argv: list[str] | None = None) -> int:
     terminal = subparsers.add_parser("terminal")
     terminal.add_argument("--prepared-manifest", type=Path, required=True)
     terminal.add_argument("--post-promote-evidence", type=Path, required=True)
+    terminal.add_argument("--github-release-evidence", type=Path, required=True)
     terminal.add_argument("--tag", default="v2.2.2")
     terminal.add_argument("--main-ref", default="main")
     terminal.add_argument("--json-out", type=Path, required=True)
@@ -1085,6 +1299,7 @@ def main(argv: list[str] | None = None) -> int:
         payload = build_terminal_manifest(
             args.prepared_manifest,
             post_promote_evidence_path=args.post_promote_evidence,
+            github_release_evidence_path=args.github_release_evidence,
             tag=args.tag,
             main_ref=args.main_ref,
         )

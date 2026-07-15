@@ -1,8 +1,53 @@
 # CostFlow_X 版本演进
 
-> 创建人：汤怀鑫　|　当前版本：V26
+## 2.2.2
+
+This entry describes the frozen release scope. Release completion is determined
+only by the immutable terminal manifest, not by this tracked file.
+
+### Features
+
+- Move shared business reads, writes, projections, jobs, and collaboration to
+  the PostgreSQL-authoritative cloud runtime with verified-cache presentation.
+- Use `api.costflowx.com` with public hostname-verified TLS for production
+  desktop traffic.
+
+### Fixes
+
+- Close the login/session ordering gap, empty cost-summary projection, frozen
+  dependency packaging, taskbar discoverability, second-launch activation,
+  Unicode close-confirmation, import identity, export-link, and cross-view
+  consistency defects included in the 2.2.2 release plan.
+
+### Business semantics
+
+- Preserve the approved CostFlow financial, recognition, split, import,
+  deletion/recovery, revision, and idempotency rules through executable
+  semantic and product-behavior parity gates.
+
+### Schema / migration
+
+- Apply only committed, incremental Business API migrations; the prepared and
+  terminal release manifests record the exact highest migration filename and
+  version from the frozen source tree.
+
+### Known issues
+
+- Release status remains pending until the final exact-H staging, quality,
+  signed-GUI, production, promotion, and post-promote evidence is terminal
+  green. Any unresolved release blocker keeps the prepared manifest unready.
+
+### Compatibility / rollback
+
+- 2.2.2 fails closed instead of restoring local shared-business writes or stale
+  fallback data. Rollback restores the previously bound service/database/feed
+  state; data migrations remain incremental and source/artifact identities are
+  retained in immutable prepared and terminal manifests.
+
+> 创建人：汤怀鑫
 >
-> 版本号跟随数据库 schema 版本（`costflow/db.py` 的 `SCHEMA_VERSION`）。下列 V1–V26 与真实的数据库升级一一对应；软件内「软件信息」窗口展示同一份内容（中英双语，随界面语言切换）。
+> 下列 V0–V26 是早期本地数据库 schema 的历史，不是软件发布版本身份。
+> 从 2.2.2 起，正式软件版本以本文件的 SemVer 条目、annotated tag 和不可变发布清单为准。
 
 | 版本 | 主要内容 |
 |---|---|

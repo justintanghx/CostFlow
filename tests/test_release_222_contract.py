@@ -98,10 +98,12 @@ def _write_signed_build_assets(release_dir: Path) -> bytes:
 
 def _write_release_assets(release_dir: Path) -> None:
     release_dir.mkdir()
+    with zipfile.ZipFile(release_dir / "CostFlow-win-Portable.zip", "w") as archive:
+        archive.writestr(".portable", b"")
+        archive.writestr("current/CostFlow.exe", b"portable executable")
     for name, payload in {
         "CostFlow-2.2.2-full.nupkg": b"package",
         "CostFlow-win-Setup.exe": b"setup",
-        "CostFlow-win-Portable.zip": b"portable",
         "RELEASES": b"legacy-feed",
         "assets.win.json": json.dumps(
             [
@@ -159,6 +161,25 @@ def _write_bound_evidence(
     }
     if evidence_type == "signed_gui":
         payload["signer_thumbprint"] = signer_thumbprint
+        payload["version_identity"] = {
+            "about_version": "2.2.2",
+            "installer_version": "2.2.2",
+            "feed_version": "2.2.2",
+        }
+    if evidence_type == "deployed_source":
+        payload["production_version"] = "2.2.2"
+    if evidence_type == "github_release":
+        payload["artifacts"][0]["label"] = "github_release_api_result"
+        payload["github_release"] = {
+            "repository": "justintanghx/CostFlow",
+            "release_version": "2.2.2",
+            "tag_name": "v2.2.2",
+            "target_commit": source_commit,
+            "draft": False,
+            "prerelease": False,
+            "published": True,
+            "url": ("https://github.com/justintanghx/CostFlow/releases/tag/v2.2.2"),
+        }
     if evidence_type == "plan_compliance":
         labels = (
             "completion_matrix",
@@ -290,6 +311,30 @@ def test_promotion_manifest_requires_feed_last_and_hashes_every_asset(tmp_path: 
     assert manifest["source"]["commit"] == "f" * 40
     assert set(manifest["evidence"]) == set(PREPARED_EVIDENCE_TYPES)
     assert all(item["artifacts"] for item in manifest["evidence"].values())
+    identity = manifest["version_identity"]
+    assert identity["version"] == "2.2.2"
+    assert identity["signer_thumbprint"] == "B" * 40
+    assert identity["database_migration"]["version"] == max(
+        path.name.split("_", 1)[0]
+        for path in (ROOT / "business_api" / "sql").glob("[0-9][0-9][0-9]_*.sql")
+    )
+    assert identity["github_release"] == {
+        "repository": "justintanghx/CostFlow",
+        "release_version": "2.2.2",
+        "tag_name": "v2.2.2",
+        "target_commit": "f" * 40,
+        "draft": False,
+        "prerelease": False,
+        "expected_url": ("https://github.com/justintanghx/CostFlow/releases/tag/v2.2.2"),
+    }
+    hashes = identity["artifact_sha256"]
+    assert hashes["portable_exe"] == hashlib.sha256(b"portable executable").hexdigest()
+    assert hashes["setup"] == hashlib.sha256(b"setup").hexdigest()
+    assert hashes["full_nupkg"] == hashlib.sha256(b"package").hexdigest()
+    assert (
+        hashes["feed"]
+        == hashlib.sha256((release_dir / "releases.win.json").read_bytes()).hexdigest()
+    )
 
 
 def test_promotion_manifest_rejects_metadata_that_references_missing_asset(tmp_path: Path) -> None:
@@ -455,6 +500,84 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert '"signed-build-$Version.json"' in text
     assert "--post-promote-evidence" in text
     assert 'throw "releases.win.json' in text
+
+
+def test_repository_release_version_contract_is_single_source_and_complete() -> None:
+    module = _load_promotion_module()
+
+    identity = module.repository_version_identity("2.2.2")
+
+    assert identity == {
+        "version": "2.2.2",
+        "code_version": "2.2.2",
+        "about_uses_code_version": True,
+        "release_script_immutable_version": True,
+        "changelog_sections": [
+            "Features",
+            "Fixes",
+            "Business semantics",
+            "Schema / migration",
+            "Known issues",
+            "Compatibility / rollback",
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("evidence_type", "field", "expected_message"),
+    [
+        ("deployed_source", "production_version", "production deployment version"),
+        ("signed_gui", "version_identity", "signed_gui version identity"),
+    ],
+)
+def test_prepared_manifest_rejects_runtime_version_identity_drift(
+    tmp_path: Path,
+    evidence_type: str,
+    field: str,
+    expected_message: str,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    path = evidence[evidence_type]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload[field] = "2.2.1" if field == "production_version" else {}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=expected_message):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256="a" * 64,
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_rejects_database_migration_identity_tampering(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    manifest = module.build_promotion_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        source_archive_sha256="a" * 64,
+        signer_thumbprint="B" * 40,
+        evidence_paths=_prepared_evidence(tmp_path),
+    )
+    manifest["version_identity"]["database_migration"]["version"] = "000"
+    path = tmp_path / "prepared.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="version identity changed"):
+        module.load_promotion_manifest(path)
 
 
 def _write_pre_freeze_matrix(
@@ -826,6 +949,7 @@ def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke
     prepared_path.write_text(json.dumps(prepared_payload), encoding="utf-8")
     prepared_before = prepared_path.read_bytes()
     post_smoke = _write_bound_evidence(tmp_path, "post_promote_smoke")
+    github_release = _write_bound_evidence(tmp_path, "github_release")
     required_hashes = [
         prepared_payload["source"]["commit"],
         prepared_payload["source"]["tree"],
@@ -855,6 +979,7 @@ def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke
     terminal = module.build_terminal_manifest(
         prepared_path,
         post_promote_evidence_path=post_smoke,
+        github_release_evidence_path=github_release,
         tag="v2.2.2",
         main_ref="main",
         git_run=git_run,
@@ -867,6 +992,21 @@ def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke
     assert terminal["prepared_manifest"]["sha256"] == hashlib.sha256(prepared_before).hexdigest()
     assert terminal["source"] == prepared_payload["source"]
     assert terminal["annotated_tag"]["target_commit"] == "f" * 40
+    assert terminal["version_identity"] == prepared_payload["version_identity"]
+    assert (
+        terminal["github_release_evidence"]["sha256"]
+        == hashlib.sha256(github_release.read_bytes()).hexdigest()
+    )
+    assert terminal["github_release"] == {
+        "repository": "justintanghx/CostFlow",
+        "release_version": "2.2.2",
+        "tag_name": "v2.2.2",
+        "target_commit": "f" * 40,
+        "draft": False,
+        "prerelease": False,
+        "published": True,
+        "url": "https://github.com/justintanghx/CostFlow/releases/tag/v2.2.2",
+    }
 
 
 def test_terminal_manifest_rejects_lightweight_tag_or_unbound_tag_message(
@@ -887,6 +1027,7 @@ def test_terminal_manifest_rejects_lightweight_tag_or_unbound_tag_message(
     prepared_path = tmp_path / "prepared.json"
     prepared_path.write_text(json.dumps(prepared_payload), encoding="utf-8")
     post_smoke = _write_bound_evidence(tmp_path, "post_promote_smoke")
+    github_release = _write_bound_evidence(tmp_path, "github_release")
 
     def lightweight(args: list[str]) -> str:
         if args[:2] == ["cat-file", "-t"]:
@@ -897,6 +1038,7 @@ def test_terminal_manifest_rejects_lightweight_tag_or_unbound_tag_message(
         module.build_terminal_manifest(
             prepared_path,
             post_promote_evidence_path=post_smoke,
+            github_release_evidence_path=github_release,
             git_run=lightweight,
         )
 
@@ -913,7 +1055,40 @@ def test_terminal_manifest_rejects_lightweight_tag_or_unbound_tag_message(
         module.build_terminal_manifest(
             prepared_path,
             post_promote_evidence_path=post_smoke,
+            github_release_evidence_path=github_release,
             git_run=unbound,
+        )
+
+
+def test_terminal_manifest_rejects_github_release_version_or_commit_drift(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    prepared_payload = module.build_promotion_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        source_archive_sha256="a" * 64,
+        signer_thumbprint="B" * 40,
+        evidence_paths=_prepared_evidence(tmp_path),
+    )
+    prepared_path = tmp_path / "prepared.json"
+    prepared_path.write_text(json.dumps(prepared_payload), encoding="utf-8")
+    post_smoke = _write_bound_evidence(tmp_path, "post_promote_smoke")
+    github_release = _write_bound_evidence(tmp_path, "github_release")
+    payload = json.loads(github_release.read_text(encoding="utf-8"))
+    payload["github_release"]["release_version"] = "2.2.1"
+    github_release.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="GitHub Release version"):
+        module.build_terminal_manifest(
+            prepared_path,
+            post_promote_evidence_path=post_smoke,
+            github_release_evidence_path=github_release,
+            git_run=lambda args: pytest.fail(f"git must not run: {args}"),
         )
 
 
