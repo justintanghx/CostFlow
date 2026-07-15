@@ -1448,6 +1448,8 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
 def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
     loaded_window, qapp, monkeypatch
 ) -> None:
+    from costflow.services.cloud_runtime import canonical_preferences_hash
+
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
     envelope = _envelope(scope)
@@ -1455,6 +1457,9 @@ def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
         "hidden_columns": ["adjustment_log"],
         "frozen_columns_by_mode": {"flow": 1},
     }
+    envelope.payload["preferences"]["content_hash"] = canonical_preferences_hash(
+        envelope.payload["preferences"]
+    )
     envelope = _Envelope(
         _Manifest(scope, "flow:r1", _hash(envelope.payload), 7),
         envelope.payload,

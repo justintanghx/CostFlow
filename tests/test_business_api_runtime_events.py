@@ -280,7 +280,7 @@ def test_runtime_business_hash_is_stable_across_user_preferences() -> None:
 
 
 def test_runtime_snapshot_aggregates_every_keyset_page_before_hashing() -> None:
-    class PagedProvider:
+    class PagedProvider(_Provider):
         def cost_code_dict(self, *, limit: int, cursor: str = "") -> dict:
             start = int(cursor or 0)
             stop = min(start + limit, 620)
