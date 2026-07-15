@@ -19,7 +19,10 @@ from scripts.phase9_full_cloud_authority_terminal import (
     RECEIPT_SCHEMA,
     SCHEMA,
     RealUiDriver,
+    TerminalExecutionError,
     TerminalInputError,
+    _validate_authority_trace,
+    _view_receipts,
     load_scenario,
     source_contract,
     unresolved_contract,
@@ -200,3 +203,103 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
             str(tmp_path / "ui-import-66558a59a09fa1d5.json"),
         ]
     ]
+
+
+def _authority_trace() -> list[dict]:
+    content_hash = "c" * 64
+    return [
+        {"event": "authority_trace_started"},
+        {
+            "event": "authority_counter_snapshot",
+            "counters": {
+                "shared_business_reads": 0,
+                "shared_business_writes": 0,
+                "fallbacks": 0,
+                "outbox_rows": 0,
+                "shared_compute": 0,
+                "offline_old_data_displayed": 0,
+                "offline_edit_enabled": False,
+                "sqlite_write_guard": True,
+            },
+        },
+        {
+            "event": "client_snapshot",
+            "context": "host",
+            "account_id": "account-a",
+            "cache_id": "cache-a",
+            "scope": "project-1",
+            "revision": "revision-1",
+            "content_hash": content_hash,
+        },
+        {
+            "event": "client_snapshot",
+            "context": "windows_sandbox",
+            "account_id": "account-b",
+            "cache_id": "cache-b",
+            "scope": "project-1",
+            "revision": "revision-1",
+            "content_hash": content_hash,
+        },
+        {
+            "event": "sse_delivery",
+            "event_id": "event-1",
+            "source_revision": "revision-1",
+            "target_revision": "revision-1",
+            "source_hash": content_hash,
+            "target_hash": content_hash,
+        },
+        {
+            "event": "last_event_id_reconnect",
+            "requested_last_event_id": "event-1",
+            "first_replayed_event_id": "event-2",
+        },
+        {
+            "event": "missed_event_recovery",
+            "stale_hash": "d" * 64,
+            "authoritative_hash": content_hash,
+            "recovered_hash": content_hash,
+        },
+        {"event": "authority_trace_finished"},
+    ]
+
+
+def test_authority_trace_requires_explicit_zero_counter_schema() -> None:
+    trace = _authority_trace()
+    dual, local = _validate_authority_trace(trace)
+    assert dual["same_revision"] is True
+    assert local["shared_business_reads"] == 0
+
+    trace_without_counters = [
+        row for row in trace if row.get("event") != "authority_counter_snapshot"
+    ]
+    with pytest.raises(TerminalExecutionError, match="authority_trace_event_count"):
+        _validate_authority_trace(trace_without_counters)
+
+    forged = _authority_trace()
+    forged[1]["counters"]["shared_business_reads"] = 1
+    with pytest.raises(TerminalExecutionError, match="local_authority_counter_nonzero"):
+        _validate_authority_trace(forged)
+
+
+def test_view_matrix_rejects_api_revision_not_bound_to_postgres(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario_path, _ = _scenario(tmp_path, monkeypatch)
+    scenario = load_scenario(scenario_path)
+
+    class Http:
+        def request(self, *args: object, **kwargs: object) -> tuple[int, dict]:
+            return 200, {
+                "read_model": "cost_summary",
+                "snapshot_version": "api-revision",
+                "generated_at": "2026-01-01T00:00:00Z",
+                "scope": {},
+                "payload": {"rows": []},
+            }
+
+    class Postgres:
+        def verify_view(self, **kwargs: object) -> dict:
+            return {"snapshot_version": "pg-revision", "content_hash": "e" * 64}
+
+    with pytest.raises(TerminalExecutionError, match="view_revision_hash_missing"):
+        _view_receipts(Http(), Postgres(), scenario)  # type: ignore[arg-type]

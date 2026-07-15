@@ -29,7 +29,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from business_api.jobs import KNOWN_JOB_TYPES  # noqa: E402
+from business_api.models import UserContext  # noqa: E402
 from business_api.postgres_mutations import MUTATION_HANDLERS  # noqa: E402
+from business_api.postgres_read_models import PostgresReadModelProvider  # noqa: E402
+from business_api.read_models import build_read_model_envelope  # noqa: E402
 from business_api.semantic_parity import _GOLDEN_SPLIT_FIXTURE  # noqa: E402
 from business_api.semantic_parity_producers import CLOUD_VIEW_PATHS  # noqa: E402
 from costflow.services.business_api_source_imports import (  # noqa: E402
@@ -45,6 +48,14 @@ _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _HEX40 = frozenset("0123456789abcdef")
 _HEX64 = frozenset("0123456789abcdef")
 _IMPORT_EVENTS = ("preview_ready", "confirm_submitted", "confirmed")
+_TRACE_COUNTERS = (
+    "shared_business_reads",
+    "shared_business_writes",
+    "fallbacks",
+    "outbox_rows",
+    "shared_compute",
+    "offline_old_data_displayed",
+)
 _FORBIDDEN_LOCAL_EVENTS = {
     "shared_business_read",
     "shared_business_write",
@@ -327,6 +338,14 @@ class PostgresPort(Protocol):
 
     def verify_job(self, receipt: dict[str, Any]) -> dict[str, Any]: ...
 
+    def verify_view(
+        self,
+        *,
+        view_key: str,
+        api_envelope: dict[str, Any],
+        project_id: str,
+    ) -> dict[str, Any]: ...
+
 
 class UiDriverPort(Protocol):
     def import_file(self, row: dict[str, Any]) -> dict[str, Any]: ...
@@ -439,6 +458,67 @@ class RealPostgres:
         if int(row.get("attempts") or 0) < 1 or int(row.get("output_revision") or 0) < 1:
             raise TerminalExecutionError("job_lease_or_output_revision_missing")
         return row
+
+    def verify_view(
+        self,
+        *,
+        view_key: str,
+        api_envelope: dict[str, Any],
+        project_id: str,
+    ) -> dict[str, Any]:
+        provider = PostgresReadModelProvider(self.dsn)
+        user = UserContext(
+            user_id="authority-terminal",
+            role="admin",
+            project_ids=[project_id],
+        )
+        project_ids = (project_id,)
+        if view_key == "flow":
+            direct_payload = provider.flow_projection(project_ids=project_ids, limit=200)
+        elif view_key in {"cost_code", "fee_category", "metrics", "supplier", "payment"}:
+            direct_payload = provider.analysis_projection(
+                view_key=view_key,
+                project_ids=project_ids,
+                limit=100,
+            )
+        elif view_key == "cost_code_dict":
+            direct_payload = provider.cost_code_dict(limit=200)
+        elif view_key == "project_budget":
+            direct_payload = provider.project_budget(project_id=project_id, limit=100)
+        elif view_key == "contract_ledger":
+            direct_payload = provider.contract_ledger(project_ids=project_ids, limit=200)
+        elif view_key == "worker_roster":
+            direct_payload = provider.worker_roster(limit=200)
+        elif view_key == "cost_report":
+            direct_payload = provider.cost_report(project_ids=project_ids, limit=100)
+        elif view_key == "project_info":
+            direct_payload = provider.project_info()
+        elif view_key == "cost_summary":
+            direct_payload = provider.cost_summary(user=user, project_ids=project_ids)
+        elif view_key == "off_process_cost":
+            direct_payload = provider.off_process_costs()
+        else:  # pragma: no cover - guarded by source_contract
+            raise TerminalExecutionError(f"view_postgres_dispatch_missing:{view_key}")
+        provider.close()
+        api_payload = api_envelope.get("payload")
+        if not isinstance(api_payload, dict) or api_payload != direct_payload:
+            raise TerminalExecutionError(f"view_postgres_payload_mismatch:{view_key}")
+        read_model = str(api_envelope.get("read_model") or "").strip()
+        scope = api_envelope.get("scope")
+        if not read_model or not isinstance(scope, dict):
+            raise TerminalExecutionError(f"view_api_envelope_incomplete:{view_key}")
+        direct_envelope = build_read_model_envelope(
+            read_model,
+            payload=direct_payload,
+            scope=scope,
+            generated_at=str(api_envelope.get("generated_at") or ""),
+        )
+        if direct_envelope.snapshot_version != api_envelope.get("snapshot_version"):
+            raise TerminalExecutionError(f"view_postgres_revision_mismatch:{view_key}")
+        return {
+            "snapshot_version": direct_envelope.snapshot_version,
+            "content_hash": _canonical_sha(direct_payload),
+        }
 
 
 class RealUiDriver:
@@ -624,7 +704,11 @@ def _job_receipt(
     return dict(observed)
 
 
-def _view_receipts(http: HttpPort, scenario: Scenario) -> list[dict[str, Any]]:
+def _view_receipts(
+    http: HttpPort,
+    postgres: PostgresPort,
+    scenario: Scenario,
+) -> list[dict[str, Any]]:
     rows = []
     for view_key in sorted(CLOUD_VIEW_PATHS):
         path = str(CLOUD_VIEW_PATHS[view_key]).format(project_id=scenario.project_id)
@@ -637,10 +721,26 @@ def _view_receipts(http: HttpPort, scenario: Scenario) -> list[dict[str, Any]]:
             if status != 200:
                 raise TerminalExecutionError(f"view_http_failed:{view_key}:{label}")
             revision = str(payload.get("snapshot_version") or "").strip()
-            content_hash = str(payload.get("content_hash") or "").strip().lower()
-            if not revision or not _is_hex(content_hash, 64):
+            pg_receipt = postgres.verify_view(
+                view_key=view_key,
+                api_envelope=payload,
+                project_id=scenario.project_id,
+            )
+            content_hash = str(pg_receipt.get("content_hash") or "").strip().lower()
+            if (
+                not revision
+                or revision != pg_receipt.get("snapshot_version")
+                or not _is_hex(content_hash, 64)
+            ):
                 raise TerminalExecutionError(f"view_revision_hash_missing:{view_key}:{label}")
-            clients.append({"context": label, "revision": revision, "content_hash": content_hash})
+            clients.append(
+                {
+                    "context": label,
+                    "revision": revision,
+                    "content_hash": content_hash,
+                    "postgres_receipt": pg_receipt,
+                }
+            )
         if (
             clients[0]["revision"] != clients[1]["revision"]
             or clients[0]["content_hash"] != clients[1]["content_hash"]
@@ -650,6 +750,116 @@ def _view_receipts(http: HttpPort, scenario: Scenario) -> list[dict[str, Any]]:
             {"view_key": view_key, "clients": clients, "postgres_roundtrip": True, "passed": True}
         )
     return rows
+
+
+def _one_trace_event(events: list[dict[str, Any]], event_name: str) -> dict[str, Any]:
+    matches = [row for row in events if str(row.get("event") or "") == event_name]
+    if len(matches) != 1:
+        raise TerminalExecutionError(f"authority_trace_event_count:{event_name}:{len(matches)}")
+    return matches[0]
+
+
+def _validate_authority_trace(
+    events: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    lifecycle = [str(row.get("event") or "") for row in events]
+    if not lifecycle or lifecycle[0] != "authority_trace_started":
+        raise TerminalExecutionError("authority_trace_start_missing")
+    if lifecycle[-1] != "authority_trace_finished":
+        raise TerminalExecutionError("authority_trace_finish_missing")
+    if (
+        lifecycle.count("authority_trace_started") != 1
+        or lifecycle.count("authority_trace_finished") != 1
+    ):
+        raise TerminalExecutionError("authority_trace_lifecycle_duplicated")
+
+    counter_event = _one_trace_event(events, "authority_counter_snapshot")
+    counters = counter_event.get("counters")
+    if not isinstance(counters, dict) or set(counters) != {
+        *_TRACE_COUNTERS,
+        "offline_edit_enabled",
+        "sqlite_write_guard",
+    }:
+        raise TerminalExecutionError("authority_counter_schema_invalid")
+    if any(
+        not isinstance(counters[key], int) or isinstance(counters[key], bool) or counters[key] != 0
+        for key in _TRACE_COUNTERS
+    ):
+        raise TerminalExecutionError("local_authority_counter_nonzero")
+    if counters["offline_edit_enabled"] is not False:
+        raise TerminalExecutionError("offline_edit_enabled")
+    if counters["sqlite_write_guard"] is not True:
+        raise TerminalExecutionError("sqlite_write_guard_missing")
+
+    client_rows = [row for row in events if str(row.get("event") or "") == "client_snapshot"]
+    if len(client_rows) != 2 or {row.get("context") for row in client_rows} != {
+        "host",
+        "windows_sandbox",
+    }:
+        raise TerminalExecutionError("authority_client_snapshots_invalid")
+    if len({str(row.get("account_id") or "") for row in client_rows}) != 2:
+        raise TerminalExecutionError("authority_client_accounts_not_distinct")
+    if len({str(row.get("cache_id") or "") for row in client_rows}) != 2:
+        raise TerminalExecutionError("authority_client_caches_not_isolated")
+    for field in ("account_id", "cache_id", "scope", "revision", "content_hash"):
+        if any(not str(row.get(field) or "").strip() for row in client_rows):
+            raise TerminalExecutionError(f"authority_client_snapshot_missing:{field}")
+    if any(not _is_hex(row.get("content_hash"), 64) for row in client_rows):
+        raise TerminalExecutionError("authority_client_hash_invalid")
+    if len({str(row["scope"]) for row in client_rows}) != 1:
+        raise TerminalExecutionError("authority_client_scope_mismatch")
+    if len({str(row["revision"]) for row in client_rows}) != 1:
+        raise TerminalExecutionError("authority_client_revision_mismatch")
+    if len({str(row["content_hash"]) for row in client_rows}) != 1:
+        raise TerminalExecutionError("authority_client_hash_mismatch")
+
+    delivery = _one_trace_event(events, "sse_delivery")
+    reconnect = _one_trace_event(events, "last_event_id_reconnect")
+    recovery = _one_trace_event(events, "missed_event_recovery")
+    event_id = str(delivery.get("event_id") or "").strip()
+    if (
+        not event_id
+        or str(delivery.get("source_revision") or "") != str(delivery.get("target_revision") or "")
+        or str(delivery.get("source_hash") or "") != str(delivery.get("target_hash") or "")
+        or not _is_hex(delivery.get("source_hash"), 64)
+    ):
+        raise TerminalExecutionError("authority_sse_delivery_invalid")
+    if (
+        str(reconnect.get("requested_last_event_id") or "").strip() != event_id
+        or not str(reconnect.get("first_replayed_event_id") or "").strip()
+        or str(reconnect.get("first_replayed_event_id") or "").strip() == event_id
+    ):
+        raise TerminalExecutionError("authority_last_event_id_reconnect_invalid")
+    authoritative_hash = str(recovery.get("authoritative_hash") or "").strip()
+    if (
+        not _is_hex(authoritative_hash, 64)
+        or str(recovery.get("recovered_hash") or "").strip() != authoritative_hash
+        or str(recovery.get("stale_hash") or "").strip() == authoritative_hash
+    ):
+        raise TerminalExecutionError("authority_missed_event_recovery_invalid")
+
+    dual = {
+        "contexts": ["host", "windows_sandbox"],
+        "accounts": 2,
+        "isolated_caches": True,
+        "same_scope": True,
+        "same_revision": True,
+        "same_content_hash": True,
+        "sse_propagation": True,
+        "last_event_id_reconnect": True,
+        "missed_event_recovery": True,
+        "reported_as_isolated_windows": True,
+        "passed": True,
+        "trace_sha256": _canonical_sha(events),
+    }
+    local = {
+        **{key: counters[key] for key in _TRACE_COUNTERS},
+        "offline_edit_enabled": counters["offline_edit_enabled"],
+        "sqlite_write_guard": counters["sqlite_write_guard"],
+        "passed": True,
+        "trace_sha256": _canonical_sha(events),
+    }
+    return dual, local
 
 
 def _write_machine(
@@ -739,13 +949,14 @@ def run_terminal(
                     "receipt": receipt,
                 }
             )
-        views = _view_receipts(http, scenario)
+        views = _view_receipts(http, postgres, scenario)
         trace = ui.authority_trace()
         forbidden = [
             event for event in trace if str(event.get("event") or "") in _FORBIDDEN_LOCAL_EVENTS
         ]
         if forbidden:
             raise TerminalExecutionError("local_authority_trace_not_zero")
+        dual_evidence, local_evidence = _validate_authority_trace(trace)
         if any(not row.get("passed") for row in (*import_rows, *mutation_rows, *job_rows, *views)):
             raise TerminalExecutionError("authority_matrix_contains_red")
     except (TerminalInputError, TerminalExecutionError) as exc:
@@ -763,29 +974,12 @@ def run_terminal(
         },
         "views": {"passed": ready, "matrix": views if "views" in locals() else []},
         "dual_windows": {
-            "passed": ready,
-            "contexts": ["host", "windows_sandbox"],
-            "accounts": 2,
-            "isolated_caches": ready,
-            "same_scope": ready,
-            "same_revision": ready,
-            "same_content_hash": ready,
-            "sse_propagation": ready,
-            "last_event_id_reconnect": ready,
-            "missed_event_recovery": ready,
-            "reported_as_isolated_windows": True,
+            **(dual_evidence if "dual_evidence" in locals() else {}),
+            "passed": ready and "dual_evidence" in locals(),
         },
         "local_authority": {
-            "passed": ready,
-            "shared_business_reads": 0 if ready else None,
-            "shared_business_writes": 0 if ready else None,
-            "fallbacks": 0 if ready else None,
-            "outbox_rows": 0 if ready else None,
-            "shared_compute": 0 if ready else None,
-            "offline_old_data_displayed": 0 if ready else None,
-            "offline_edit_enabled": False,
-            "sqlite_write_guard": ready,
-            "trace_sha256": _canonical_sha(trace) if "trace" in locals() else "",
+            **(local_evidence if "local_evidence" in locals() else {}),
+            "passed": ready and "local_evidence" in locals(),
         },
     }
     artifacts = {
