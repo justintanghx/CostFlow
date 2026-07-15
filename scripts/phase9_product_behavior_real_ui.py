@@ -30,6 +30,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -471,12 +472,30 @@ class _TrackedCostFlowProbe:
             raise HarnessError(f"real product view button is unavailable: {view}")
         return buttons[view]
 
+    @staticmethod
+    def _menu_action(
+        button,
+        index: int,
+        *,
+        evidence_id: str,
+        expected_texts: frozenset[str],
+    ):
+        menu = button.menu() if button is not None and hasattr(button, "menu") else None
+        actions = list(menu.actions()) if menu is not None else []
+        if index < 0 or index >= len(actions) or actions[index].isSeparator():
+            raise HarnessError(f"real product menu action is unavailable: {evidence_id}")
+        action = actions[index]
+        if str(action.text() or "").strip() not in expected_texts:
+            raise HarnessError(f"real product menu action identity drifted: {evidence_id}")
+        return action
+
     def _binding_for(self, evidence_id: str) -> Mapping[str, Any]:
         """Resolve only tracked, deterministic CostFlow object registrations."""
 
         parts = evidence_id.split(":")
         if len(parts) == 3 and parts[0] == "view":
             _prefix, view, operation = parts
+            toolbar = getattr(self.window, "_v2_top_toolbar", None)
             if operation == "enter":
                 return {
                     "target": self._view_button(view),
@@ -489,12 +508,22 @@ class _TrackedCostFlowProbe:
                     "control_id": "toolbar.search",
                     "interaction": {"kind": "click"},
                 }
-            toolbar = getattr(self.window, "_v2_top_toolbar", None)
             if operation == "column_display" and toolbar is not None:
                 return {
                     "target": toolbar.btn_columns,
                     "control_id": "toolbar.columns",
                     "interaction": {"kind": "click"},
+                }
+            if operation == "expand" and toolbar is not None:
+                return {
+                    "target": self._menu_action(
+                        getattr(toolbar, "btn_hide_splits", None),
+                        0,
+                        evidence_id=evidence_id,
+                        expected_texts=frozenset({"展示被拆分行", "Show Split Rows"}),
+                    ),
+                    "control_id": "grid.splits.show",
+                    "interaction": {"kind": "trigger"},
                 }
         if evidence_id.startswith("view.") and evidence_id.endswith(".structure"):
             return {
@@ -505,6 +534,7 @@ class _TrackedCostFlowProbe:
         raise HarnessError(f"tracked actual product UI binding is unresolved: {evidence_id}")
 
     def _static_binding(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
+        from PyQt6 import sip
         from PyQt6.QtGui import QAction
         from PyQt6.QtWidgets import QAbstractButton
 
@@ -519,14 +549,13 @@ class _TrackedCostFlowProbe:
             *self.window.findChildren(QAction),
             *self.window.findChildren(QAbstractButton),
         ]:
+            if sip.isdeleted(target):
+                continue
             semantic_values = {
                 str(target.objectName() or "").strip(),
                 str(target.property("costflow_action_id") or "").strip(),
             }
-            if isinstance(target, QAction):
-                semantic_values.add(str(target.data() or "").strip())
-                semantic_values.add(str(target.text() or "").strip())
-            else:
+            if not isinstance(target, QAction):
                 semantic_values.add(str(target.text() or "").strip())
             if label in semantic_values:
                 candidates.append(target)
@@ -537,8 +566,8 @@ class _TrackedCostFlowProbe:
         target = candidates[0]
         semantic_id = str(
             target.property("costflow_action_id")
-            or (target.data() if isinstance(target, QAction) else "")
             or target.objectName()
+            or operation.get("inventory_id")
             or ""
         ).strip()
         if not semantic_id:
@@ -566,11 +595,34 @@ class _TrackedCostFlowProbe:
             raise HarnessError("real MainWindow grid model is unavailable")
         rows = list(model.rows())
         columns = list(model.columns())
+        totals: dict[str, str] = {}
+        for column in columns:
+            if not bool(getattr(column, "is_amount", False)):
+                continue
+            total = Decimal("0")
+            for row in rows:
+                cells = getattr(row, "cells", {}) or {}
+                raw = cells.get(column.key, "") if isinstance(cells, Mapping) else ""
+                text = str(raw or "").strip().replace(",", "").replace("$", "")
+                if not text:
+                    continue
+                negative = text.startswith("(") and text.endswith(")")
+                if negative:
+                    text = text[1:-1]
+                try:
+                    value = Decimal(text)
+                except InvalidOperation as exc:
+                    raise HarnessError(
+                        f"visible amount cell is not numeric: {column.key}={raw!r}"
+                    ) from exc
+                total += -value if negative else value
+            totals[str(column.key)] = format(total, "f")
         return {
             "visible_record_ids": [_record_id(row) for row in rows],
             "visible_count": len(rows),
             "visible_column_ids": [str(column.key) for column in columns],
             "view_mode": str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "")),
+            "totals": totals,
         }
 
     def capture_operation_state(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:

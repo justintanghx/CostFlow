@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -141,6 +142,147 @@ def test_tracked_probe_clicks_real_costflow_view_control(real_main_window, tmp_p
     assert control_id == "home.view.flow"
     assert snapshot["class_name"] == "QToolButton"
     assert real_main_window._v2_view_mode.value == "flow"
+
+
+def test_static_unique_control_uses_exact_inventory_identity_when_qt_id_is_absent(
+    real_main_window, tmp_path: Path
+) -> None:
+    button = real_main_window.btn_find
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+    operation = {
+        "source": "static_inventory",
+        "inventory_id": "static:button:costflow/app/main_window.py:search",
+        "operation_id": "inventory:static:button:costflow/app/main_window.py:search",
+        "static_attributes": {"label_or_key": button.text()},
+    }
+
+    binding = probe.operation_binding(operation)
+
+    assert binding["target"] is button
+    assert binding["semantic_control_id"] == "static:button:costflow/app/main_window.py:search"
+
+
+def test_view_operation_binding_uses_exact_real_controller_entry(
+    real_main_window, tmp_path: Path
+) -> None:
+    from costflow.services import i18n
+
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+
+    expected = {"expand": "grid.splits.show"}
+    for operation, control_id in expected.items():
+        binding = probe.operation_binding({"operation_id": f"view:project_info:{operation}"})
+        assert binding["control_id"] == control_id
+        assert harness._belongs_to_window(binding["target"], real_main_window)
+
+    original_language = i18n.current_language()
+    try:
+        i18n.set_language("en")
+        real_main_window._v2_top_toolbar.retranslate()
+        binding = probe.operation_binding({"operation_id": "view:project_info:expand"})
+        assert binding["target"].text() == "Show Split Rows"
+    finally:
+        i18n.set_language(original_language)
+        real_main_window._v2_top_toolbar.retranslate()
+
+
+def test_unsupported_view_crud_stays_unresolved(real_main_window, tmp_path: Path) -> None:
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+
+    with pytest.raises(harness.HarnessError, match="binding is unresolved"):
+        probe.operation_binding({"operation_id": "view:flow:create"})
+
+
+def test_grid_state_fails_closed_on_non_numeric_visible_amount(
+    real_main_window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+    model = SimpleNamespace(
+        rows=lambda: [
+            SimpleNamespace(row_id="row-1", cells={"amount": "$10.00"}),
+            SimpleNamespace(row_id="row-2", cells={"amount": "(1.50)"}),
+        ],
+        columns=lambda: [SimpleNamespace(key="amount", is_amount=True)],
+    )
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_dyn_grid",
+        SimpleNamespace(grid_model=lambda: model),
+    )
+
+    assert probe._grid_state()["totals"] == {"amount": "8.50"}
+    model.rows = lambda: [SimpleNamespace(row_id="row-1", cells={"amount": "invalid"})]
+
+    with pytest.raises(harness.HarnessError, match="visible amount cell is not numeric"):
+        probe._grid_state()
 
 
 def test_harness_has_no_arbitrary_adapter_cli() -> None:
