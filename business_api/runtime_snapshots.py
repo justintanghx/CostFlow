@@ -12,6 +12,8 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from costflow.services.cloud_runtime import canonical_preferences_hash
+
 from .financial_consistency import validate_financial_contract
 from .widget_projections import cost_report_widget_payload, project_budget_widget_payload
 
@@ -264,6 +266,12 @@ def normalize_runtime_snapshot(
     pref = dict(preferences or {})
     pref_payload = _json_object(pref.get("preferences") or pref.get("preferences_json"))
     presentation = _presentation(clean_view, native)
+    preference_envelope = {
+        "view_key": clean_view,
+        "preferences": pref_payload,
+        "revision": _int(pref.get("revision")),
+    }
+    preference_envelope["content_hash"] = canonical_preferences_hash(preference_envelope)
     return {
         "schema_version": SCHEMA_VERSION,
         "view_key": clean_view,
@@ -276,11 +284,7 @@ def normalize_runtime_snapshot(
         "generated_at": str(native.get("generated_at") or ""),
         "rows": rows,
         "presentation": presentation,
-        "preferences": {
-            "view_key": clean_view,
-            "preferences": pref_payload,
-            "revision": _int(pref.get("revision")),
-        },
+        "preferences": preference_envelope,
     }
 
 

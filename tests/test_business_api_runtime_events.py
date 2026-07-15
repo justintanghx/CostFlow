@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 from contextlib import asynccontextmanager
 
 import pytest
@@ -143,6 +141,23 @@ class _Provider:
         del user_id, view_key
         return {"preferences": {}, "revision": 0}
 
+    def financial_summary(
+        self, *, project_ids: tuple[str, ...], scope_key: str
+    ) -> dict:
+        from business_api.financial_consistency import build_financial_contract
+
+        return build_financial_contract(
+            [
+                {
+                    "project_id": project_id,
+                    "output_revision": 1,
+                    "values": {},
+                }
+                for project_id in project_ids
+            ],
+            scope_key=scope_key,
+        )
+
 
 def _event(sequence: int = 41, *, scope_key: str = "p1") -> ChangeEventItem:
     payload = {"project_id": scope_key, "value": "new"}
@@ -200,6 +215,11 @@ def _headers() -> dict[str, str]:
 
 
 def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
+    from costflow.services.cloud_runtime import (
+        canonical_preferences_hash,
+        canonical_snapshot_content_hash,
+    )
+
     store = InMemoryChangeEventStore([_event()])
     client = _client(store)
 
@@ -217,17 +237,13 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
     assert manifest.status_code == 200
     assert snapshot.status_code == 200
     body = snapshot.json()
-    expected = hashlib.sha256(
-        json.dumps(
-            body["payload"],
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()
+    expected = canonical_snapshot_content_hash(body["payload"])
     assert body["scope_key"] == "p1"
     assert body["event_sequence"] == 41
     assert body["content_hash"] == expected
+    assert body["payload"]["preferences"]["content_hash"] == canonical_preferences_hash(
+        body["payload"]["preferences"]
+    )
     assert manifest.json()["projections"] == [
         {
             "view_key": "project_master",
@@ -236,6 +252,31 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
             "event_sequence": 41,
         }
     ]
+
+
+def test_runtime_business_hash_is_stable_across_user_preferences() -> None:
+    from business_api.runtime_snapshots import normalize_runtime_snapshot
+    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+
+    native = {
+        "schema_version": "project_master.v1",
+        "projection_revision": "project-master:r1",
+        "generated_at": "2026-07-13T00:00:00Z",
+        "rows": [{"project_uid": "p1", "project_id": "p1", "revision": 1}],
+    }
+    first = normalize_runtime_snapshot(
+        "project_master",
+        native,
+        preferences={"preferences": {"hidden": ["status"]}, "revision": 2},
+    )
+    second = normalize_runtime_snapshot(
+        "project_master",
+        native,
+        preferences={"preferences": {}, "revision": 0},
+    )
+
+    assert canonical_snapshot_content_hash(first) == canonical_snapshot_content_hash(second)
+    assert first["preferences"]["content_hash"] != second["preferences"]["content_hash"]
 
 
 def test_runtime_snapshot_aggregates_every_keyset_page_before_hashing() -> None:

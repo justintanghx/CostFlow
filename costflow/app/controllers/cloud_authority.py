@@ -1140,7 +1140,10 @@ class CloudAuthorityMixin:
     def _v2_publish_cloud_candidate_error(self, mode, message: str) -> None:
         """Reject a new candidate without erasing the last verified publication."""
         self._v2_cloud_loading_scope = None
-        if self.__dict__.get("_v2_cloud_snapshot") is None:
+        snapshot = self.__dict__.get("_v2_cloud_snapshot")
+        snapshot_scope = getattr(snapshot, "scope", None)
+        snapshot_view_key = str(getattr(snapshot_scope, "view_key", "") or "")
+        if snapshot is None or snapshot_view_key != str(getattr(mode, "value", mode) or ""):
             self._v2_publish_cloud_empty_state(mode, message)
             return
         self._v2_cloud_publication_error = str(message)
@@ -1400,8 +1403,7 @@ class CloudAuthorityMixin:
             "kwargs": kwargs,
             "proposed_value": dict(preferences),
         }
-        self._v2_dispatch_authoritative_mutation(factory(**kwargs))
-        return True
+        return self._v2_dispatch_authoritative_mutation(factory(**kwargs))
 
     def _v2_submit_authoritative_action(
         self,
@@ -1423,7 +1425,7 @@ class CloudAuthorityMixin:
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
                 "Cloud snapshot is not validated; business action rejected.",
             )
-            return True
+            return False
         metadata = self.__dict__.get("_v2_cloud_row_metadata") or {}
         row_meta = metadata.get(str(metadata_row_id or entity_id))
         if not create and not row_meta:
@@ -1492,7 +1494,7 @@ class CloudAuthorityMixin:
                 getattr(self, "_v2_view_mode", ViewMode.FLOW),
                 "Cloud snapshot is not validated; business actions rejected.",
             )
-            return True
+            return False
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
         if factory is None:
             from costflow.services.cloud_runtime import MutationCommand
@@ -1527,13 +1529,12 @@ class CloudAuthorityMixin:
         if not commands:
             return True
         self._v2_cloud_mutation_context = {}
-        self._v2_dispatch_authoritative_mutation(tuple(commands))
-        return True
+        return self._v2_dispatch_authoritative_mutation(tuple(commands))
 
-    def _v2_dispatch_authoritative_mutation(self, command) -> None:
+    def _v2_dispatch_authoritative_mutation(self, command) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
-            return
+            return False
         if self.__dict__.get("_v2_cloud_loading_scope") is not None or str(
             self.__dict__.get("_v2_cloud_publication_error") or ""
         ):
@@ -1543,7 +1544,7 @@ class CloudAuthorityMixin:
                     "Cloud snapshot refresh is incomplete or invalid; edit rejected."
                 )
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
-            return
+            return False
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
         active = self.__dict__.get("_v2_cloud_active_mutation")
         if active is None and not queue:
@@ -1558,6 +1559,7 @@ class CloudAuthorityMixin:
             self._v2_start_next_authoritative_mutation()
         else:
             self._v2_update_cloud_mutation_pending_hint()
+        return True
 
     def _v2_start_next_authoritative_mutation(self) -> None:
         if self.__dict__.get("_v2_cloud_active_mutation") is not None:

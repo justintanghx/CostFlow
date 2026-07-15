@@ -12,6 +12,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+
 from .account_security import (
     AccountSecurityStore,
     InMemoryAccountSecurityStore,
@@ -89,11 +91,11 @@ from .runtime_snapshots import (
     merge_runtime_pages,
     normalize_runtime_snapshot,
 )
-from .source_data_read import PostgresSourceDataProvider, create_source_data_router
 from .secure_file_import_router import create_secure_file_import_router
 from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
 from .security import LoginLockoutStore
 from .sessions import NoopSessionChecker, PostgresSessionChecker, SessionChecker, SessionCheckError
+from .source_data_read import PostgresSourceDataProvider, create_source_data_router
 from .widget_projections import project_budget_widget_payload
 
 VERSION_EXEMPT_PATHS = {"/health", "/ready", "/meta/version", "/docs", "/redoc", "/openapi.json"}
@@ -1521,7 +1523,7 @@ def create_app(
             scope_key=scope,
             scope_keys=event_scope_keys,
         )
-        content_hash = canonical_content_hash(payload)
+        content_hash = canonical_snapshot_content_hash(payload)
         projection_revision = str(
             payload.get("projection_revision")
             if isinstance(payload, dict)
@@ -1581,7 +1583,7 @@ def create_app(
             scope_key=scope,
             scope_keys=event_scope_keys,
         )
-        content_hash = canonical_content_hash(payload)
+        content_hash = canonical_snapshot_content_hash(payload)
         revision = str(
             payload.get("projection_revision")
             if isinstance(payload, dict)

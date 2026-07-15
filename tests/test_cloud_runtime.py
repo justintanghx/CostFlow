@@ -133,6 +133,14 @@ def _ui_payload(
     }
     if widget_payload is not _WIDGET_UNSET:
         presentation["widget_payload"] = widget_payload
+    from costflow.services.cloud_runtime import canonical_preferences_hash
+
+    preferences = {
+        "view_key": view_key,
+        "preferences": {},
+        "revision": "preferences:r1",
+    }
+    preferences["content_hash"] = canonical_preferences_hash(preferences)
     return {
         "schema_version": "cloud_ui_snapshot.v1",
         "view_key": view_key,
@@ -141,21 +149,17 @@ def _ui_payload(
         "generated_at": "2026-07-14T00:00:00+00:00",
         "rows": rows,
         "presentation": presentation,
-        "preferences": {
-            "view_key": view_key,
-            "preferences": {},
-            "revision": "preferences:r1",
-        },
+        "preferences": preferences,
     }
 
 
 def _manifest(revision: str, payload, sequence: int, *, scope=None):
-    from costflow.services.cloud_runtime import SnapshotManifest, canonical_content_hash
+    from costflow.services.cloud_runtime import SnapshotManifest, canonical_snapshot_content_hash
 
     return SnapshotManifest(
         scope=scope or _scope(),
         revision=revision,
-        content_hash=canonical_content_hash(payload),
+        content_hash=canonical_snapshot_content_hash(payload),
         event_sequence=sequence,
     )
 
@@ -234,6 +238,7 @@ def test_matching_online_manifest_may_publish_verified_cache_without_redownload(
         "metadata",
         "project_identity",
         "preferences",
+        "preferences_hash",
     ],
 )
 def test_ui_snapshot_contract_fails_closed_before_cache_activation(tmp_path, case):
@@ -266,6 +271,8 @@ def test_ui_snapshot_contract_fails_closed_before_cache_activation(tmp_path, cas
         payload["presentation"]["metadata"]["project_id"] = "p2"
     elif case == "preferences":
         payload["preferences"] = {}
+    elif case == "preferences_hash":
+        payload["preferences"]["content_hash"] = "forged"
     manifest = _manifest("r-invalid", payload, 1)
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     runtime = HttpCloudRuntime(
@@ -280,10 +287,17 @@ def test_ui_snapshot_contract_fails_closed_before_cache_activation(tmp_path, cas
 
 
 def test_ui_snapshot_accepts_zero_revision_for_empty_cloud_preferences(tmp_path) -> None:
-    from costflow.services.cloud_runtime import HttpCloudRuntime, VerifiedSnapshotStore
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+        canonical_preferences_hash,
+    )
 
     payload = _ui_payload([{"id": "1", "amount": "10"}])
     payload["preferences"]["revision"] = 0
+    payload["preferences"]["content_hash"] = canonical_preferences_hash(
+        payload["preferences"]
+    )
     manifest = _manifest("r-no-preferences", payload, 1)
     store = VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector())
     runtime = HttpCloudRuntime(
@@ -294,11 +308,7 @@ def test_ui_snapshot_accepts_zero_revision_for_empty_cloud_preferences(tmp_path)
     loaded = runtime.load_authoritative_snapshot(_scope())
 
     assert loaded.manifest == manifest
-    assert loaded.payload["preferences"] == {
-        "view_key": "flow",
-        "preferences": {},
-        "revision": 0,
-    }
+    assert loaded.payload["preferences"] == payload["preferences"]
 
 
 @pytest.mark.parametrize("view_key", ["payment", "project_budget", "metrics", "cost_report"])

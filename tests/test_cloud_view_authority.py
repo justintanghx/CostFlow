@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 import queue
 import threading
 import time
@@ -28,14 +26,9 @@ from costflow.views.grid_columns import ViewMode
 
 
 def _hash(payload) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            payload,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-    ).hexdigest()
+    from costflow.services.cloud_runtime import canonical_snapshot_content_hash
+
+    return canonical_snapshot_content_hash(payload)
 
 
 @dataclass(frozen=True)
@@ -501,6 +494,14 @@ def _payload(
         presentation_payload.update(presentation_update)
         if isinstance(metadata_update, dict):
             presentation_payload["metadata"].update(metadata_update)
+    from costflow.services.cloud_runtime import canonical_preferences_hash
+
+    preference_envelope = {
+        "view_key": scope.view_key,
+        "preferences": dict(preferences or {}),
+        "revision": f"pref-{scope.view_key}-r1",
+    }
+    preference_envelope["content_hash"] = canonical_preferences_hash(preference_envelope)
     return {
         "schema_version": CLOUD_UI_SNAPSHOT_SCHEMA,
         "view_key": scope.view_key,
@@ -508,11 +509,7 @@ def _payload(
         "projection_revision": f"{scope.view_key}:projection-r1",
         "rows": rows,
         "presentation": presentation_payload,
-        "preferences": {
-            "view_key": scope.view_key,
-            "preferences": dict(preferences or {}),
-            "revision": f"pref-{scope.view_key}-r1",
-        },
+        "preferences": preference_envelope,
     }
 
 
@@ -1909,6 +1906,43 @@ def test_failed_cloud_view_entry_retains_prior_rows_and_disables_editing(
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
     )
+
+
+def test_failed_cross_view_load_clears_old_rows_and_rejects_create(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    flow_scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _editable_flow_envelope(flow_scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert window._v2_dyn_grid.grid_model().rows()
+
+    window._v2_view_mode = ViewMode.SUPPLIER
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: "local fallback disabled" in window.lbl_table_hint.text())
+
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    before = window.__dict__.get("_v2_cloud_mutation_worker")
+    assert not window._v2_submit_authoritative_action(
+        operation="upsert",
+        entity_type="ai_cost_analysis",
+        entity_id="offline-probe",
+        payload={"project_id": "project"},
+        create=True,
+    )
+    assert window.__dict__.get("_v2_cloud_mutation_worker") is before
+    assert runtime.mutations == []
 
 
 def test_invalid_composite_revision_retains_snapshot_and_prior_action_descriptors(

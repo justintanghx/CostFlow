@@ -9,13 +9,17 @@ currently displayed one.  A newer generation always wins.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 from dataclasses import dataclass
 from typing import Any
 
 from costflow.views.grid_columns import ViewMode
+
+from .cloud_runtime import (
+    canonical_content_hash,
+    canonical_preferences_hash,
+    canonical_snapshot_content_hash,
+)
 
 CLOUD_VIEW_KEYS = tuple(mode.value for mode in ViewMode)
 CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
@@ -195,7 +199,7 @@ def validate_view_snapshot(
         "cloud snapshot revision is missing",
     )
     content_hash = str(getattr(manifest, "content_hash", "") or "")
-    actual_hash = canonical_content_hash(payload)
+    actual_hash = canonical_snapshot_content_hash(payload)
     if not content_hash or content_hash != actual_hash:
         raise SnapshotValidationError("cloud snapshot content hash mismatch")
     try:
@@ -252,6 +256,9 @@ def validate_view_snapshot(
     preference_values = preferences.get("preferences")
     if not isinstance(preference_values, dict):
         raise SnapshotValidationError("cloud snapshot preference values are malformed")
+    preference_hash = str(preferences.get("content_hash") or "").strip()
+    if not preference_hash or preference_hash != canonical_preferences_hash(preferences):
+        raise SnapshotValidationError("cloud snapshot preference hash is invalid")
     preferences_revision = _required_revision(
         preferences.get("revision") if "revision" in preferences else None,
         "cloud snapshot preference revision is missing",
@@ -396,16 +403,6 @@ def _validate_presentation_scope(
             str(project_id or "") for project_id in project_ids
         } != {expected_project_id}:
             raise SnapshotValidationError("cloud snapshot presentation projects mismatch")
-
-
-def canonical_content_hash(value: Any) -> str:
-    canonical = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _scope_signature(scope: Any) -> tuple[str, str, str, str]:

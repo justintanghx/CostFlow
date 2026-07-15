@@ -1021,6 +1021,24 @@ def canonical_content_hash(payload: Any) -> str:
     return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
 
+def canonical_snapshot_content_hash(payload: Any) -> str:
+    """Hash only shared business snapshot content, never user preferences."""
+    if not isinstance(payload, dict):
+        return canonical_content_hash(payload)
+    business_payload = dict(payload)
+    business_payload.pop("preferences", None)
+    return canonical_content_hash(business_payload)
+
+
+def canonical_preferences_hash(payload: Any) -> str:
+    """Hash one account's preference envelope independently of business data."""
+    if not isinstance(payload, dict):
+        return canonical_content_hash(payload)
+    preference_payload = dict(payload)
+    preference_payload.pop("content_hash", None)
+    return canonical_content_hash(preference_payload)
+
+
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
@@ -1057,7 +1075,7 @@ def _verify_snapshot(envelope: SnapshotEnvelope, *, expected: SnapshotManifest) 
     _validate_manifest(envelope.manifest)
     if envelope.manifest != expected:
         raise SnapshotVerificationError("downloaded snapshot manifest mismatch")
-    actual_hash = canonical_content_hash(envelope.payload)
+    actual_hash = canonical_snapshot_content_hash(envelope.payload)
     if actual_hash != expected.content_hash:
         raise SnapshotVerificationError("downloaded snapshot content hash mismatch")
 
@@ -1149,6 +1167,9 @@ def _validate_authoritative_snapshot_payload(
         raise SnapshotVerificationError("cloud UI snapshot preference view key mismatch")
     if not isinstance(preferences.get("preferences"), dict):
         raise SnapshotVerificationError("cloud UI snapshot preference values are malformed")
+    preference_hash = str(preferences.get("content_hash") or "").strip()
+    if not preference_hash or preference_hash != canonical_preferences_hash(preferences):
+        raise SnapshotVerificationError("cloud UI snapshot preference hash is invalid")
     preference_revision = preferences.get("revision")
     revision_is_valid = (
         isinstance(preference_revision, int)
