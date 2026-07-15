@@ -399,6 +399,20 @@ class GridInteractionMixin:
         if summary_actions:
             sections.append(GridContextMenuSection(actions=summary_actions, separator_before=True))
 
+        if str(row_id or "").startswith("offproc-") and row_id != "offproc-":
+            sections.append(
+                GridContextMenuSection(
+                    actions=[
+                        (
+                            _lbl("查看支付明细"),
+                            lambda: self._v2_show_off_process_payment_details(grid, row_id),
+                            True,
+                        )
+                    ],
+                    separator_before=True,
+                )
+            )
+
         explain_actions: list[tuple[str, Callable[[], None], bool]] = []
         # 条 6: 成本汇总视角(summary- 行)右键去掉「显示科目详细解释」。
         if self._costflow_cost_codes is not None and not str(row_id or "").startswith("summary-"):
@@ -636,6 +650,47 @@ class GridInteractionMixin:
 
         # 条 6: 右键「批量替换…」已按 owner 要求移除(所有视角)。
         return sections
+
+    def _v2_show_off_process_payment_details(self, grid, row_id: str) -> None:
+        from costflow.services.business_api_master_mutations import (
+            BusinessApiOffProcessPaymentMutationAdapter,
+        )
+        from costflow.views.off_process_payment_dialog import OffProcessPaymentDialog
+
+        rows = grid.grid_model().rows() if grid is not None else ()
+        selected = next((row for row in rows if row.row_id == row_id), None)
+        payments = (
+            list((selected.raw_cells or {}).get("off_process_payments") or [])
+            if selected is not None
+            else []
+        )
+        off_process_cost_id = (
+            str((selected.raw_cells or {}).get("off_process_cost_id") or "")
+            if selected is not None
+            else ""
+        )
+        adapter = BusinessApiOffProcessPaymentMutationAdapter(
+            self._costflow_db,
+            getattr(self, "_costflow_cloud", None),
+        )
+
+        def save(payment) -> None:
+            adapter.save_payment(
+                off_process_cost_id=off_process_cost_id,
+                payment=payment,
+            )
+            self._v2_refresh_grid()
+
+        def delete(payment) -> None:
+            adapter.delete_payment(payment)
+            self._v2_refresh_grid()
+
+        OffProcessPaymentDialog(
+            payments,
+            on_save=save,
+            on_delete=delete,
+            parent=self,
+        ).exec()
 
     def _v2_open_contract_links(
         self,

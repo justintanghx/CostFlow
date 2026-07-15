@@ -937,13 +937,22 @@ class BusinessApiOffProcessCostMutationAdapter:
         }
 
     def _current_row(self, row_id: str) -> dict[str, Any] | None:
-        try:
-            from costflow.db import OffProcessCostDAO
+        envelope = self._client().read_off_process_costs()
+        payload = envelope.get("payload") if isinstance(envelope, dict) else None
+        rows = payload.get("rows") if isinstance(payload, dict) else None
+        clean_row_id = str(row_id or "").strip()
+        return next(
+            (
+                dict(row)
+                for row in (rows or ())
+                if isinstance(row, Mapping) and str(row.get("id") or "").strip() == clean_row_id
+            ),
+            None,
+        )
 
-            row = OffProcessCostDAO(self._db).get("local", str(row_id or "").strip())
-            return dict(row) if row is not None else None
-        except Exception:
-            return None
+    def current_row(self, row_id: str) -> dict[str, Any] | None:
+        """Return the current cloud row; never consult shared SQLite."""
+        return self._current_row(row_id)
 
     def _client(self):
         client = build_business_api_client_from_cloud(self._db, self._cloud)
@@ -954,17 +963,11 @@ class BusinessApiOffProcessCostMutationAdapter:
         return client
 
     def _row_revision(self, row_id: str) -> int:
-        try:
-            row = self._db.fetchone(
-                "SELECT revision FROM business_revisions WHERE entity_key=?",
-                (f"off_process_cost:{str(row_id or '').strip()}",),
-            )
-        except Exception:
-            return 0
+        row = self._current_row(row_id)
         if row is None:
             return 0
         try:
-            return int(row["revision"] or 0)
+            return int(row.get("revision") or 0)
         except Exception:
             return 0
 
@@ -975,6 +978,73 @@ class BusinessApiOffProcessCostMutationAdapter:
             invalidate_all_read_model_caches(self._db)
         except Exception as exc:
             print(f"business api off-process cache invalidate warning: {exc}")
+
+
+class BusinessApiOffProcessPaymentMutationAdapter:
+    """Cloud-only typed mutations for child payments of one off-process cost."""
+
+    def __init__(self, db, cloud) -> None:
+        self._db = db
+        self._cloud = cloud
+
+    def save_payment(self, *, off_process_cost_id: str, payment: Mapping[str, Any]) -> None:
+        from costflow.services.off_process_cost import payment_id_for
+
+        idempotency_key = str(
+            payment.get("idempotency_key") or payment.get("payment_id") or uuid.uuid4().hex
+        ).strip()
+        payment_id = str(payment.get("payment_id") or "").strip() or payment_id_for(
+            off_process_cost_id,
+            idempotency_key,
+        )
+        self._client().commit_mutation(
+            {
+                "operation": "upsert",
+                "entity_type": "off_process_payment",
+                "entity_id": payment_id,
+                "base_revision": int(payment.get("revision") or 0),
+                "payload": {
+                    "off_process_cost_id": str(off_process_cost_id or "").strip(),
+                    "amount": str(payment.get("amount") or "").strip(),
+                    "paid_at": str(payment.get("paid_at") or "").strip(),
+                    "payee": str(payment.get("payee") or "").strip(),
+                    "source_link": str(payment.get("source_link") or "").strip(),
+                    "idempotency_key": idempotency_key,
+                    "source_window": "off_process_payment_dialog",
+                },
+                "client_mutation_id": uuid.uuid4().hex,
+            }
+        )
+        self._invalidate_caches()
+
+    def delete_payment(self, payment: Mapping[str, Any]) -> None:
+        payment_id = str(payment.get("payment_id") or "").strip()
+        if not payment_id:
+            return
+        self._client().commit_mutation(
+            {
+                "operation": "delete",
+                "entity_type": "off_process_payment",
+                "entity_id": payment_id,
+                "base_revision": int(payment.get("revision") or 0),
+                "payload": {"source_window": "off_process_payment_dialog"},
+                "client_mutation_id": uuid.uuid4().hex,
+            }
+        )
+        self._invalidate_caches()
+
+    def _client(self):
+        client = build_business_api_client_from_cloud(self._db, self._cloud)
+        if not client.is_available():
+            raise BusinessApiUnavailable(
+                "business api is unavailable; payment edits require online cloud authority"
+            )
+        return client
+
+    def _invalidate_caches(self) -> None:
+        from .business_api_read_models import invalidate_all_read_model_caches
+
+        invalidate_all_read_model_caches(self._db)
 
 
 class BusinessApiCustomCellMutationAdapter:

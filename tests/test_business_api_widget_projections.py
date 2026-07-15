@@ -26,6 +26,8 @@ def _fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
         return [{"project_id": "p1", "cost_code": "01-100", "budget": 5000}]
     if "from business_flow_projection_leaf_rows" in normalized:
         return []
+    if "from cloud_off_process_payments" in normalized:
+        return []
     if "from cloud_off_process_cost" in normalized:
         return []
     if "from business_project_rollup_rows" in normalized:

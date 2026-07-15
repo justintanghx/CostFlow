@@ -258,8 +258,12 @@ def postgres_dsn():
             conn.execute(
                 _schema_scoped_sql("business_api/sql/017_budget_custom_typed_write.sql", schema)
             )
+            required_projection_migrations = {"019", "026", "027"}
             for migration in discover_migrations():
-                if migration.version >= "031":
+                if (
+                    migration.version in required_projection_migrations
+                    or migration.version >= "031"
+                ):
                     conn.execute(migration.sql.replace("public.", f'"{schema}".'))
         admin.execute(f'grant usage on schema "{schema}" to costflow_business')
         admin.execute(

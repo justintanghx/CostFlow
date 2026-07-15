@@ -143,8 +143,8 @@ def _project_source_row() -> dict[str, Any]:
         "override_pending_cost_revision": 0,
         "override_pending_cost_note_revision": 0,
         "budget_amount": 1000,
+        "incurred_amount": 250,
         "paid_amount": 250,
-        "dynamic_cost": 400,
     }
 
 
@@ -313,16 +313,18 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert values["summary_budget_amount"] == 1000.0
     assert values["summary_incurred_cost"] == 250.0
     assert values["summary_pending_cost"] == 750.0
-    assert values["summary_dynamic_cost"] == 400.0
-    assert values["summary_remaining_payment"] == 150.0
+    assert values["summary_dynamic_cost"] == 1000.0
+    assert values["summary_remaining_payment"] == 750.0
     assert values["summary_budget_unit_metric"] == pytest.approx(8.33)
-    assert values["summary_paid_dynamic_ratio"] == pytest.approx(0.625)
+    assert values["summary_paid_dynamic_ratio"] == pytest.approx(0.25)
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "business_projection_revisions" in sql
     assert "from business_flow_projection_leaf_rows" in sql
     assert "from cloud_off_process_cost" in sql
+    assert "from cloud_off_process_payments" in sql
+    assert "greatest(coalesce(c.contract_amount,0)" in sql
     assert "include_in_dynamic" in sql
-    assert "coalesce(nullif(amount,''),'0')::numeric" in sql
+    assert "coalesce(nullif(parent.amount,''),'0')::numeric" in sql
     assert "from split_rows" not in sql
     assert "from cloud_cost_snapshots" not in sql
     assert "insert into business_project_rollup_outputs" in sql
@@ -658,9 +660,11 @@ def test_migration_026_defines_only_typed_project_rollup_outputs() -> None:
 
 
 def test_migration_036_adds_immutable_project_rollup_snapshots_and_hash() -> None:
-    sql = Path("business_api/sql/036_project_rollup_snapshots.sql").read_text(
-        encoding="utf-8"
-    ).lower()
+    sql = (
+        Path("business_api/sql/036_project_rollup_snapshots.sql")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
 
     assert "business_project_rollup_snapshot_rows" in sql
     assert "primary key(output_revision, org_id, project_id)" in sql

@@ -166,6 +166,7 @@ COLUMN_LABELS: dict[str, str] = {
     "费用事项": "Cost Item",
     "费用描述": "Cost Description",
     "支付时间": "Payment Date",
+    "已付款": "Paid",
     "ADU面积求和": "ADU Area Sum",
     "ADU建筑面积求和": "ADU Building Area Sum",
     "中文描述": "Description (CN)",
@@ -318,6 +319,7 @@ COLUMN_LABELS: dict[str, str] = {
 # 右键 / 上下文菜单(E-M3, owner 特别强调)。菜单每次打开都重建 → 用 i18n.label() 按中文原文
 # 翻译, 自动随当前语言, 无需 retranslate。英译初稿待 owner 过目。
 MENU_LABELS: dict[str, str] = {
+    "查看支付明细": "View Payment Details",
     "查看修改详情 / 公式来源": "View Edit Details / Formula Source",
     "翻译所选单元格": "Translate Selected Cell",
     "下载所选行附件": "Download Selected Attachments",
@@ -870,6 +872,14 @@ SHELL: dict[str, dict[str, str]] = {
 
 
 EXTENDED_STRINGS: dict[str, dict[str, str]] = {
+    "dlg.off_process_payment.title": {"zh": "支付明细", "en": "Payment Details"},
+    "dlg.off_process_payment.date": {"zh": "支付日期", "en": "Payment Date"},
+    "dlg.off_process_payment.payee": {"zh": "收款单位", "en": "Payee"},
+    "dlg.off_process_payment.amount": {"zh": "支付金额", "en": "Payment Amount"},
+    "dlg.off_process_payment.link": {"zh": "链接", "en": "Link"},
+    "dlg.off_process_payment.add": {"zh": "新增付款", "en": "Add Payment"},
+    "dlg.off_process_payment.save": {"zh": "保存", "en": "Save"},
+    "dlg.off_process_payment.delete": {"zh": "删除付款", "en": "Delete Payment"},
     # Common
     "common.blank_value": {"zh": "(空白)", "en": "(Blank)"},
     "common.clear": {"zh": "清空", "en": "Clear"},

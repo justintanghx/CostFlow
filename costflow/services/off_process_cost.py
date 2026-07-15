@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -26,6 +27,15 @@ from ..split_engine import SplitRow
 
 #: 合成流程 record_key 前缀(绝不与 Lark/Ramp 的 ``request_no:``/``url:``/``fingerprint:`` 撞)。
 OFF_PROCESS_KEY_PREFIX = "OFFPROC:"
+
+
+def payment_id_for(off_process_cost_id: Any, idempotency_key: Any) -> str:
+    """Return the stable UUID shared by the request revision key and server row."""
+    parent = str(off_process_cost_id or "").strip()
+    identity = str(idempotency_key or "").strip()
+    if not parent or not identity:
+        return ""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"costflow:{parent}:{identity}"))
 
 
 def record_key_for(off_id: Any) -> str:

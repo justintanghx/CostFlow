@@ -292,9 +292,14 @@ def _dynamic_events(
                 (project_id, _text(row.get("cost_code")) or "(未识别)", paid_at, _float(row.get("split_amount")))
             )
     off_process = fetchall(
-        """select project_id,cost_code,amount,pay_date from cloud_off_process_cost
-        where org_id=%s and project_id=any(%s::text[]) and coalesce(is_deleted,0)=0
-          and lower(coalesce(include_in_dynamic,'')) in ('yes','true','1','是')""",
+        """select parent.project_id,parent.cost_code,payment.amount,
+                  payment.paid_at as pay_date
+           from cloud_off_process_payments payment
+           join cloud_off_process_cost parent
+             on parent.off_process_cost_id=payment.off_process_cost_id
+           where payment.org_id=%s and parent.project_id=any(%s::text[])
+             and coalesce(payment.is_deleted,0)=0 and coalesce(parent.is_deleted,0)=0
+             and lower(coalesce(parent.include_in_dynamic,'')) not in ('no','false','0','否')""",
         (org_id, list(project_ids)),
     )
     for row in off_process:

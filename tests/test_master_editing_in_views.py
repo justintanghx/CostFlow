@@ -1311,6 +1311,27 @@ def test_off_process_edit_uses_business_api_authority_when_flag_enabled(loaded_w
         def is_available(self) -> bool:
             return True
 
+        def read_off_process_costs(self):
+            return {
+                "payload": {
+                    "rows": [
+                        {
+                            "id": "opc-1",
+                            "project_id": "project-uid",
+                            "project_name": "Alpha",
+                            "cost_code": "03-32",
+                            "amount": "100",
+                            "cost_item": "Permit",
+                            "cost_desc": "City permit",
+                            "payee": "Acme Co",
+                            "pay_date": "20260701",
+                            "include_in_dynamic": "是",
+                            "revision": 4,
+                        }
+                    ]
+                }
+            }
+
         def commit_mutation(self, payload):
             commits.append(payload)
             return {
@@ -1352,7 +1373,7 @@ def test_off_process_edit_uses_business_api_authority_when_flag_enabled(loaded_w
             "operation": "upsert",
             "entity_type": "off_process_cost",
             "entity_id": "opc-1",
-            "base_revision": 0,
+            "base_revision": 4,
             "payload": {
                 "row_id": "opc-1",
                 "project_id": "project-uid",
@@ -1451,6 +1472,26 @@ def test_off_process_delete_uses_business_api_authority_when_flag_enabled(
         def is_available(self) -> bool:
             return True
 
+        def read_off_process_costs(self):
+            return {
+                "payload": {
+                    "rows": [
+                        {
+                            "id": "opc-1",
+                            "project_id": "project-uid",
+                            "project_name": "Alpha",
+                            "cost_code": "03-32",
+                            "amount": "100",
+                            "cost_item": "Permit",
+                            "payee": "Acme Co",
+                            "pay_date": "20260701",
+                            "include_in_dynamic": "是",
+                            "revision": 2,
+                        }
+                    ]
+                }
+            }
+
         def commit_mutation(self, payload):
             commits.append(payload)
             return {
@@ -1482,6 +1523,7 @@ def test_off_process_delete_uses_business_api_authority_when_flag_enabled(
     monkeypatch.setattr(
         QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
     )
+    monkeypatch.setattr(window, "_v2_cloud_authority_active", lambda: False)
 
     window._v2_on_view_mode_changed(ViewMode.OFF_PROCESS_COST)
     grid = window._v2_dyn_grid
@@ -1508,7 +1550,7 @@ def test_off_process_delete_uses_business_api_authority_when_flag_enabled(
             "operation": "upsert",
             "entity_type": "off_process_cost",
             "entity_id": "opc-1",
-            "base_revision": 0,
+            "base_revision": 2,
             "payload": {
                 "row_id": "opc-1",
                 "project_id": "project-uid",
@@ -1876,8 +1918,8 @@ def test_off_process_import_uses_business_api_authority_when_flag_enabled(
             }
 
     monkeypatch.setattr(
-        "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
-        lambda db, cloud: _Client(),
+        "costflow.services.business_api_source_imports.BusinessApiFileImportAdapter",
+        lambda *_args, **_kwargs: object(),
     )
     monkeypatch.setattr(
         window,
@@ -1941,13 +1983,14 @@ def test_off_process_import_does_not_fallback_to_local_write_when_api_is_unavail
         db.fetchone("SELECT COUNT(1) AS c FROM cloud_off_process_cost WHERE org_id='local'")["c"]
     )
 
-    class _OfflineClient:
-        def is_available(self) -> bool:
-            return False
+    from costflow.services.business_api_client import BusinessApiUnavailable
+
+    def unavailable_adapter(*_args, **_kwargs):
+        raise BusinessApiUnavailable("business API unavailable")
 
     monkeypatch.setattr(
-        "costflow.services.business_api_master_mutations.build_business_api_client_from_cloud",
-        lambda db, cloud: _OfflineClient(),
+        "costflow.services.business_api_source_imports.BusinessApiFileImportAdapter",
+        unavailable_adapter,
     )
     monkeypatch.setattr(
         QMessageBox,

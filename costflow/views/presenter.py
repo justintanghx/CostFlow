@@ -349,6 +349,12 @@ def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[Grid
         row.cells["op_project"] = str(r["project_name"] or "")
         row.cells["op_cost_code"] = str(r["cost_code"] or "")
         row.cells["op_amount"] = str(r["amount"] or "")
+        row.cells["op_paid_amount"] = str(
+            round(
+                sum(_to_float(payment.get("amount")) for payment in (r.get("payments") or [])),
+                2,
+            )
+        )
         row.cells["op_cost_item"] = str(r["cost_item"] or "")
         row.cells["op_cost_desc"] = str(r["cost_desc"] or "")
         row.cells["op_payee"] = str(r["payee"] or "")
@@ -357,7 +363,14 @@ def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[Grid
             "否" if str(r["include_in_dynamic"] or "").strip() == "否" else "是"
         )
         row.editable_override.update(_OFF_PROCESS_GRID_KEYS)
-        row.raw_cells.update({"off_process_id": oid, "view_key": "off_process_cost"})
+        row.raw_cells.update(
+            {
+                "off_process_id": oid,
+                "off_process_cost_id": str(r.get("off_process_cost_id") or ""),
+                "off_process_payments": list(r.get("payments") or []),
+                "view_key": "off_process_cost",
+            }
+        )
         rows.append(row)
     # 末尾空白「新增无流程成本」行(id="")——在此行直接录入即新建一条。
     blank = GridRow(
@@ -369,6 +382,7 @@ def build_off_process_rows_from_source(source_rows: Sequence[dict]) -> List[Grid
     )
     for k in _OFF_PROCESS_GRID_KEYS:
         blank.cells[k] = "是" if k == "op_include_dynamic" else ""
+    blank.cells["op_paid_amount"] = ""
     blank.editable_override.update(_OFF_PROCESS_GRID_KEYS)
     blank.raw_cells.update(
         {"off_process_id": "", "view_key": "off_process_cost", "is_blank_add": True}

@@ -1749,6 +1749,16 @@ COLUMNS: List[GridColumn] = [
         visible_modes={ViewMode.OFF_PROCESS_COST},
     ),
     GridColumn(
+        "op_paid_amount",
+        "已付款",
+        G_OFF_PROCESS,
+        editable=False,
+        align="right",
+        width=130,
+        is_amount=True,
+        visible_modes={ViewMode.OFF_PROCESS_COST},
+    ),
+    GridColumn(
         "op_cost_item",
         "费用事项",
         G_OFF_PROCESS,

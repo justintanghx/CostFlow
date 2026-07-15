@@ -436,6 +436,7 @@ class PostgresReadModelProvider:
             """
             select
                 id,
+                off_process_cost_id,
                 org_id,
                 project_name,
                 cost_code,
@@ -459,7 +460,26 @@ class PostgresReadModelProvider:
             """,
             (self._org_id,),
         )
-        return {"rows": [_row_dict(row) for row in rows]}
+        payments = self._fetchall_optional(
+            """select payment_id,off_process_cost_id,amount,paid_at,payee,source_link,
+                      idempotency_key,revision,created_at,updated_at
+               from cloud_off_process_payments
+               where org_id=%s and coalesce(is_deleted,0)=0
+               order by paid_at,payment_id""",
+            (self._org_id,),
+        )
+        by_parent: dict[str, list[dict[str, Any]]] = {}
+        for payment in payments:
+            normalized = _row_dict(payment)
+            by_parent.setdefault(_text(payment.get("off_process_cost_id")), []).append(normalized)
+        payload_rows = []
+        for row in rows:
+            normalized = _row_dict(row)
+            normalized["payments"] = by_parent.get(
+                _text(normalized.get("off_process_cost_id")), []
+            )
+            payload_rows.append(normalized)
+        return {"rows": payload_rows}
 
     def source_transactions(
         self,
@@ -1740,13 +1760,25 @@ def _summary_values(
     *,
     info: Mapping[str, Any],
     budget_amount: float,
+    incurred_amount: float,
     paid_amount: float,
-    dynamic_cost: float,
 ) -> dict[str, Any]:
+    from decimal import Decimal
+
+    from .financial_authority import calculate_financial_facts_from_totals
+
     area_type = _normalize_area_type(row.get("area_type") or "building_area")
     area = _to_float(info.get(area_type))
-    pending_cost = max(0.0, float(budget_amount) - float(paid_amount))
-    remaining_payment = max(0.0, float(dynamic_cost) - float(paid_amount))
+    facts = calculate_financial_facts_from_totals(
+        budget=Decimal(str(budget_amount)),
+        incurred=Decimal(str(incurred_amount)),
+        paid=Decimal(str(paid_amount)),
+    )
+    incurred_cost = float(facts.incurred)
+    pending_cost = float(facts.pending)
+    dynamic_cost = float(facts.dynamic)
+    paid_cost = float(facts.paid)
+    remaining_payment = float(facts.remaining)
     return {
         "summary_project_id": _text(row.get("project_id")),
         "summary_project_name": _text(row.get("project_name")),
@@ -1757,14 +1789,14 @@ def _summary_values(
         "summary_area": area,
         "summary_budget_amount": float(budget_amount),
         "summary_budget_unit_metric": _metric_or_none(float(budget_amount), area),
-        "summary_incurred_cost": float(paid_amount),
+        "summary_incurred_cost": incurred_cost,
         "summary_pending_cost": pending_cost,
         "summary_pending_cost_note": "",
         "summary_dynamic_cost": float(dynamic_cost),
         "summary_dynamic_unit_metric": _metric_or_none(float(dynamic_cost), area),
-        "summary_budget_overrun": max(0.0, float(paid_amount) - float(budget_amount)),
-        "summary_paid_amount": float(paid_amount),
-        "summary_paid_dynamic_ratio": None if dynamic_cost <= 0 else float(paid_amount) / float(dynamic_cost),
+        "summary_budget_overrun": max(0.0, dynamic_cost - float(budget_amount)),
+        "summary_paid_amount": paid_cost,
+        "summary_paid_dynamic_ratio": None if dynamic_cost <= 0 else paid_cost / dynamic_cost,
         "summary_remaining_payment": remaining_payment,
     }
 

@@ -12,6 +12,7 @@ from business_api.models import ImpactRule, MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import MUTATION_HANDLERS, apply_typed_mutation
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.runtime_snapshots import normalize_runtime_snapshot
+from costflow.services.off_process_cost import payment_id_for
 
 
 class _Cursor:
@@ -54,10 +55,42 @@ def test_postgres_registry_closes_every_desktop_emitted_mutation_gap() -> None:
     assert {
         ("upsert", "contract_row_override"),
         ("upsert", "off_process_cost"),
+        ("upsert", "off_process_payment"),
+        ("delete", "off_process_payment"),
         ("update_current", "project_budget_version"),
         ("hard_delete", "project_budget_version"),
         ("rename", "project_budget_version"),
     } <= set(MUTATION_HANDLERS)
+    for operation in ("upsert", "delete", "restore"):
+        impact = ImpactGraph().resolve(operation, "off_process_payment")
+        assert impact.operation == operation
+        assert impact.direct_tables == ["off_process_payments"]
+        assert impact.compute_jobs == ["recalculate_project_rollups"]
+
+
+def test_off_process_payment_mutation_uses_parent_authority_and_idempotency() -> None:
+    body = _body(
+        "upsert",
+        "off_process_payment",
+        "new",
+        {
+            "off_process_cost_id": "11111111-1111-1111-1111-111111111111",
+            "amount": "1200",
+            "paid_at": "2026-07-15",
+            "payee": "Vendor",
+            "idempotency_key": "payment-1",
+        },
+    )
+    cursor = _Cursor(fetchones=[{"project_id": "p1"}, {"exists": 1}])
+
+    asyncio.run(apply_typed_mutation(cursor, body, USER))
+
+    sql, params = cursor.calls[-1]
+    assert "insert into cloud_off_process_payments" in sql.lower()
+    assert "on conflict(org_id,off_process_cost_id,idempotency_key)" in sql.lower()
+    assert params[0] == payment_id_for("11111111-1111-1111-1111-111111111111", "payment-1")
+    assert params[2] == "11111111-1111-1111-1111-111111111111"
+    assert params[3] == "1200"
 
 
 def test_project_mapping_job_scope_uses_authoritative_records_and_old_project_ids() -> None:

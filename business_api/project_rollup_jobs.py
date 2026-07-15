@@ -89,9 +89,10 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
           coalesce(profile_rev.revision,pp.revision,0) as profile_revision,
           coalesce(pending_rev.revision,0) as override_pending_cost_revision,
           coalesce(pending_note_rev.revision,0) as override_pending_cost_note_revision,
-          coalesce(paid.paid_amount,0) as paid_amount,
+          coalesce(financial.incurred_amount,0) as incurred_amount,
+          coalesce(financial.paid_amount,0) as paid_amount,
           coalesce(budget.budget_amount,0) as budget_amount,
-          coalesce(dynamic.dynamic_cost,0) as dynamic_cost
+          coalesce(financial.incurred_amount,0) as financial_authority_amount
         from cloud_project_master p
         left join cloud_project_profile pp
           on pp.org_id=p.org_id and pp.project_id=p.project_id
@@ -107,58 +108,102 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
           on pending_note_rev.entity_key=
              'project_cost_override:' || p.project_id || ':override_pending_cost_note'
         left join (
-          select recognized_project_id as project_id, sum(split_amount) as paid_amount
-          from business_flow_projection_leaf_rows
-          where org_id=%s and is_leaf=true
-            and coalesce(recognized_project_id,'')<>''
-          group by recognized_project_id
-        ) paid on paid.project_id=p.project_id
-        left join (
           select project_id, max(budget_amount) as budget_amount
           from cloud_project_budget_versions
           where org_id=%s and coalesce(is_deleted,0)=0
           group by project_id
         ) budget on budget.project_id=p.project_id
         left join (
-          select project_id, sum(amount) as dynamic_cost
+          select project_id,sum(incurred_amount) as incurred_amount,
+                 sum(paid_amount) as paid_amount
           from (
+            select c.project_id,
+                   sum(greatest(coalesce(c.contract_amount,0),
+                                coalesce(attributed.amount,0))) as incurred_amount,
+                   0::numeric as paid_amount
+            from cloud_contract_ledger c
+            left join (
+              select contract_id,sum(leaf.split_amount) as amount
+              from business_flow_projection_leaf_rows leaf
+              join source_transactions source
+                on source.source_key=leaf.source_key
+               and source.record_key=leaf.record_key
+               and coalesce(source.is_deleted,0)=0
+              join cloud_contract_row_overrides override
+                on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+               and coalesce(override.is_deleted,0)=0
+              cross join lateral jsonb_array_elements_text(
+                coalesce(nullif(override.contract_ids_json,''),'[]')::jsonb
+              ) as contract_ids(contract_id)
+              left join cell_state cell
+                on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+               and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
+              where leaf.org_id=%s and leaf.is_leaf=true
+                and source.flow_type='Payment - Project Expense (Hard Cost)'
+                and lower(coalesce(cell.value,'')) not in ('no','false','0','否')
+              group by contract_ids.contract_id
+            ) attributed on attributed.contract_id=c.id
+            where c.org_id=%s and coalesce(c.is_deleted,0)=0
+            group by c.project_id
+            union all
             select leaf.recognized_project_id as project_id,
-                   leaf.split_amount as amount
+                   sum(leaf.split_amount) as incurred_amount,0::numeric as paid_amount
             from business_flow_projection_leaf_rows leaf
             join source_transactions source
-              on source.source_key=leaf.source_key
-             and source.record_key=leaf.record_key
+              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+             and coalesce(source.is_deleted,0)=0
+            left join cloud_contract_row_overrides override
+              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+             and coalesce(override.is_deleted,0)=0
+            left join cell_state cell
+              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+             and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
+            where leaf.org_id=%s and leaf.is_leaf=true
+              and source.flow_type='Payment - Project Expense (Hard Cost)'
+              and lower(coalesce(cell.value,'')) not in ('no','false','0','否')
+              and jsonb_array_length(
+                coalesce(nullif(override.contract_ids_json,''),'[]')::jsonb
+              )=0
+            group by leaf.recognized_project_id
+            union all
+            select leaf.recognized_project_id as project_id,0::numeric as incurred_amount,
+                   sum(leaf.split_amount) as paid_amount
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
              and coalesce(source.is_deleted,0)=0
             left join cell_state cell
-              on cell.org_id=leaf.org_id
-             and cell.record_id=leaf.record_id
-             and cell.column='include_in_dynamic'
-             and coalesce(cell.is_deleted,0)=0
+              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+             and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
             where leaf.org_id=%s and leaf.is_leaf=true
-              and coalesce(leaf.recognized_project_id,'')<>''
-              and (
-                lower(coalesce(cell.value,'')) in ('yes','true','1','是')
-                or (
-                  lower(coalesce(cell.value,'')) not in ('no','false','0','否')
-                  and source.flow_type in (
-                    'Speed Lark','Ramp','Payment - Project Expense (Hard Cost)'
-                  )
-                  and source.status in ('Approved','Under Review','Ramp')
-                )
-              )
+              and source.flow_type='Payment - Project Expense (Hard Cost)'
+              and lower(coalesce(cell.value,'')) not in ('no','false','0','否')
+            group by leaf.recognized_project_id
             union all
-            select project_id, coalesce(nullif(amount,''),'0')::numeric as amount
-            from cloud_off_process_cost
-            where org_id=%s and coalesce(is_deleted,0)=0
-              and lower(coalesce(include_in_dynamic,'')) in ('yes','true','1','是')
-          ) dynamic_inputs
+            select parent.project_id,
+                   sum(coalesce(nullif(parent.amount,''),'0')::numeric) as incurred_amount,
+                   sum(coalesce(payments.paid_amount,0)) as paid_amount
+            from cloud_off_process_cost parent
+            left join (
+              select off_process_cost_id,sum(amount) as paid_amount
+              from cloud_off_process_payments
+              where org_id=%s and coalesce(is_deleted,0)=0
+              group by off_process_cost_id
+            ) payments on payments.off_process_cost_id=parent.off_process_cost_id
+            where parent.org_id=%s and coalesce(parent.is_deleted,0)=0
+              and lower(coalesce(parent.include_in_dynamic,'')) not in ('no','false','0','否')
+            group by parent.project_id
+          ) authority_inputs
           group by project_id
-        ) dynamic on dynamic.project_id=p.project_id
+        ) financial on financial.project_id=p.project_id
         where p.org_id=%s and coalesce(p.is_deleted,0)=0
           and (cardinality(%s::text[])=0 or p.project_id=any(%s::text[]))
         order by coalesce(nullif(p.project_number,''),p.project_id),p.project_name
         """,
-        (ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, list(project_ids), list(project_ids)),
+        (
+            ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID,
+            list(project_ids), list(project_ids),
+        ),
     )
     source_rows = [dict(row) for row in await cur.fetchall()]
 
@@ -195,8 +240,8 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
             row,
             info=info,
             budget_amount=float(row.get("budget_amount") or 0),
+            incurred_amount=float(row.get("incurred_amount") or 0),
             paid_amount=float(row.get("paid_amount") or 0),
-            dynamic_cost=float(row.get("dynamic_cost") or 0),
         )
         await cur.execute(
             """

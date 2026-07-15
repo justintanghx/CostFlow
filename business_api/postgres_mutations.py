@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import json
+import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -163,6 +164,24 @@ async def read_authoritative_mutation(
             "select * from cloud_off_process_cost where org_id=%s and id=%s",
             (ORG_ID, row_id),
         )
+        return dict(await cur.fetchone() or {})
+    if body.entity_type == "off_process_payment":
+        payment_id = str(body.entity_id or "").strip()
+        if body.operation == "upsert":
+            await cur.execute(
+                """select * from cloud_off_process_payments
+                where org_id=%s and off_process_cost_id=%s and idempotency_key=%s""",
+                (
+                    ORG_ID,
+                    str(body.payload.get("off_process_cost_id") or "").strip(),
+                    str(body.payload.get("idempotency_key") or body.client_mutation_id).strip(),
+                ),
+            )
+        else:
+            await cur.execute(
+                "select * from cloud_off_process_payments where org_id=%s and payment_id=%s",
+                (ORG_ID, payment_id),
+            )
         return dict(await cur.fetchone() or {})
     if body.entity_type == "split_row":
         await cur.execute(
@@ -1062,6 +1081,96 @@ async def apply_off_process_cost_mutation(
             project_id,
             _json_payload(payload),
         ),
+    )
+
+
+async def apply_off_process_payment_mutation(
+    cur: Any,
+    body: MutationDryRunRequest,
+    user: UserContext,
+) -> None:
+    off_process_cost_id = str(body.payload.get("off_process_cost_id") or "").strip()
+    if body.operation == "upsert":
+        if not off_process_cost_id:
+            raise MutationRejected(
+                400, "off_process_cost_id_required", "off_process_cost_id is required"
+            )
+        await cur.execute(
+            """select project_id from cloud_off_process_cost
+            where org_id=%s and off_process_cost_id=%s and coalesce(is_deleted,0)=0
+            for update""",
+            (ORG_ID, off_process_cost_id),
+        )
+        parent = await cur.fetchone()
+        if parent is None:
+            raise MutationRejected(404, "entity_not_found", "off-process parent no longer exists")
+        await _require_project(cur, str(parent.get("project_id") or "").strip(), user)
+        idempotency_key = str(
+            body.payload.get("idempotency_key") or body.client_mutation_id or ""
+        ).strip()
+        if not idempotency_key:
+            raise MutationRejected(400, "idempotency_key_required", "idempotency key is required")
+        from costflow.services.off_process_cost import payment_id_for
+
+        payment_id = payment_id_for(off_process_cost_id, idempotency_key)
+        requested_payment_id = str(body.entity_id or "").strip()
+        if requested_payment_id not in {"", "new", payment_id}:
+            raise MutationRejected(
+                400,
+                "payment_identity_mismatch",
+                "entity_id does not match the canonical payment identity",
+            )
+        await cur.execute(
+            """insert into cloud_off_process_payments(
+                payment_id,org_id,off_process_cost_id,amount,paid_at,payee,source_link,
+                idempotency_key,created_at,updated_at,revision,is_deleted,deleted_at,raw_json
+            ) values(%s,%s,%s,%s,%s,%s,%s,%s,now(),now(),1,0,null,%s)
+            on conflict(org_id,off_process_cost_id,idempotency_key) do update set
+                amount=excluded.amount,paid_at=excluded.paid_at,payee=excluded.payee,
+                source_link=excluded.source_link,updated_at=now(),
+                revision=cloud_off_process_payments.revision+1,is_deleted=0,
+                deleted_at=null,raw_json=excluded.raw_json""",
+            (
+                payment_id,
+                ORG_ID,
+                off_process_cost_id,
+                body.payload.get("amount"),
+                str(body.payload.get("paid_at") or "").strip() or None,
+                _stringify(body.payload.get("payee")),
+                _stringify(body.payload.get("source_link")),
+                idempotency_key,
+                _json_payload(body.payload),
+            ),
+        )
+        return
+
+    payment_id = str(body.entity_id or "").strip()
+    try:
+        uuid.UUID(payment_id)
+    except ValueError as exc:
+        raise MutationRejected(400, "invalid_entity_id", "payment_id must be a UUID") from exc
+    await cur.execute(
+        """select payment.payment_id,parent.project_id,payment.is_deleted
+        from cloud_off_process_payments payment
+        join cloud_off_process_cost parent
+          on parent.off_process_cost_id=payment.off_process_cost_id
+        where payment.org_id=%s and payment.payment_id=%s for update""",
+        (ORG_ID, payment_id),
+    )
+    existing = await cur.fetchone()
+    if existing is None:
+        raise MutationRejected(404, "entity_not_found", "off-process payment no longer exists")
+    await _require_project(cur, str(existing.get("project_id") or "").strip(), user)
+    target_deleted = body.operation == "delete"
+    if bool(existing.get("is_deleted", 0)) == target_deleted:
+        raise MutationRejected(404, "entity_not_found", "payment is not in the required state")
+    deleted_sql = (
+        "is_deleted=1,deleted_at=now()" if target_deleted else "is_deleted=0,deleted_at=null"
+    )
+    await cur.execute(
+        f"""update cloud_off_process_payments set {deleted_sql},updated_at=now(),
+        revision=revision+1 where org_id=%s and payment_id=%s""",
+        (ORG_ID, payment_id),
     )
 
 
@@ -2172,6 +2281,9 @@ MUTATION_HANDLERS: dict[tuple[str, str], MutationHandler] = {
     ("upsert", "off_process_cost"): apply_off_process_cost_mutation,
     ("delete", "off_process_cost"): apply_off_process_cost_mutation,
     ("restore", "off_process_cost"): apply_off_process_cost_mutation,
+    ("upsert", "off_process_payment"): apply_off_process_payment_mutation,
+    ("delete", "off_process_payment"): apply_off_process_payment_mutation,
+    ("restore", "off_process_payment"): apply_off_process_payment_mutation,
     ("insert", "split_row"): apply_split_row_mutation,
     ("update", "split_row"): apply_split_row_mutation,
     ("delete", "split_row"): apply_split_row_mutation,

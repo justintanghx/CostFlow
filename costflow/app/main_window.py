@@ -3191,6 +3191,13 @@ class MainWindow(
     def _v2_on_row_double_clicked(self, row_id, col_key):
         """Placeholder double-click handler (Batch B will wire this up
         properly through the toolbar + context-menu dispatch)."""
+        if (
+            str(row_id or "").startswith("offproc-")
+            and row_id != "offproc-"
+            and col_key == "op_paid_amount"
+        ):
+            self._v2_show_off_process_payment_details(self._v2_dyn_grid, row_id)
+            return
         if str(row_id or "").startswith("summary-"):
             if col_key == "summary_project_name":
                 self._v2_open_scoped_project_window(row_id)

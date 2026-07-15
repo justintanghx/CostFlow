@@ -2438,7 +2438,6 @@ class EditingMixin:
         改动后重算刷新 → 科目/供应商/费用类别/付款/工人 即时跟随(删除/改否同理由刷新自愈)。"""
         from PyQt6.QtWidgets import QMessageBox
 
-        from costflow.db import OffProcessCostDAO
         from costflow.services.business_api_read_models import business_api_read_models_enabled
         from costflow.services.off_process_cost import normalised_in_dynamic
         from costflow.services.payment_timeline import parse_payment_date
@@ -2448,11 +2447,26 @@ class EditingMixin:
             return
         oid = str(row_id or "").removeprefix("offproc-").strip()
         val = "" if new is None else str(new).strip()
-        dao = OffProcessCostDAO(self._costflow_db)
-        cur = dao.get("local", oid) if oid else None
+        if not business_api_read_models_enabled(self._costflow_db):
+            QMessageBox.warning(
+                self,
+                "无流程成本",
+                "云端业务权威未就绪，编辑已拒绝；不会写入本地业务数据库。",
+            )
+            self._v2_refresh_grid()
+            return
+        from costflow.services.business_api_master_mutations import (
+            BusinessApiOffProcessCostMutationAdapter,
+        )
+
+        adapter = BusinessApiOffProcessCostMutationAdapter(
+            self._costflow_db,
+            getattr(self, "_costflow_cloud", None),
+        )
+        cur = adapter.current_row(oid) if oid else None
 
         def _f(key, default=""):
-            return str(cur[key] or "") if cur is not None else default
+            return str(cur.get(key) or "") if cur is not None else default
 
         fields = {
             "project_id": _f("project_id"),
@@ -2521,33 +2535,13 @@ class EditingMixin:
             ):
                 self._v2_refresh_grid()
                 return
-            if business_api_read_models_enabled(self._costflow_db):
-                from costflow.services.business_api_master_mutations import (
-                    BusinessApiOffProcessCostMutationAdapter,
-                )
-
-                BusinessApiOffProcessCostMutationAdapter(
-                    self._costflow_db,
-                    getattr(self, "_costflow_cloud", None),
-                ).save_row(
-                    row_id=oid,
-                    fields=fields,
-                    source_window="off_process_cost",
-                )
-                self._v2_recalc_and_refresh()
-                return
-            saved = dao.upsert("local", (oid or None), **fields)
-            self._v2_enqueue_sync("off_process_cost", saved, {"org_id": "local", "id": saved})
-            self._v2_log_master_change(
-                "modify" if oid else "insert",
-                "off_process_cost",
-                saved,
-                project_id=fields.get("project_id", ""),
-                field_key=col_key,
-                old_value=("" if old is None else str(old)),
-                new_value=val,
-                label=fields.get("cost_item") or fields.get("payee") or "无流程成本",
+            adapter.save_row(
+                row_id=oid,
+                fields=fields,
+                source_window="off_process_cost",
             )
+            self._v2_recalc_and_refresh()
+            return
         except Exception as e:  # noqa: BLE001
             QMessageBox.warning(self, "无流程成本", f"保存无流程成本失败：\n{e}")
             self._v2_refresh_grid()
