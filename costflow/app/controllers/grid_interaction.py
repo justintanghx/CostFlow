@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 
 from PyQt6.QtCore import QPoint
 
@@ -23,6 +24,21 @@ from costflow.views.grid_context_menu import (
 
 class GridInteractionMixin:
     """Standard right-click menu and multi-cell selection for all v2 grids."""
+
+    def _v2_source_data_context_actions(self, grid, row_id: str):
+        """Adapt the cloud source-data controller actions to grid-menu entries."""
+        if not hasattr(self, "_v2_source_data_menu_actions"):
+            return []
+        menu_actions = []
+        for action in self._v2_source_data_menu_actions(grid, row_id):
+            if action.action_id == "source_data.row":
+                callback = partial(self._v2_open_source_row_data, action.identity)
+            elif action.action_id == "source_data.project":
+                callback = partial(self._v2_open_project_source_data, action.project_id)
+            else:
+                continue
+            menu_actions.append((_lbl(action.label), callback, action.enabled))
+        return menu_actions
 
     def _v2_selection_context_from_grid(
         self,
@@ -468,6 +484,12 @@ class GridInteractionMixin:
             )
         if history_actions:
             sections.append(GridContextMenuSection(actions=history_actions, separator_before=True))
+
+        source_data_actions = self._v2_source_data_context_actions(grid, row_id)
+        if source_data_actions:
+            sections.append(
+                GridContextMenuSection(actions=source_data_actions, separator_before=True)
+            )
 
         split_actions: list[tuple[str, Callable[[], None], bool]] = []
         eng = getattr(self, "_costflow_split_engine", None)

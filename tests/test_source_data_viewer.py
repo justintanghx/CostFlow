@@ -3,6 +3,7 @@ from __future__ import annotations
 from PyQt6.QtCore import QEventLoop, QTimer
 from PyQt6.QtWidgets import QWidget
 
+from costflow.app.controllers.grid_interaction import GridInteractionMixin
 from costflow.app.controllers.source_data import SourceDataMixin
 from costflow.views.grid import GridRow
 from costflow.views.source_data_dialog import ProjectSourceDataDialog, SourceRowDataDialog
@@ -29,6 +30,17 @@ class _Window(SourceDataMixin):
     def __init__(self) -> None:
         self.all_records = []
         self._costflow_split_engine = None
+
+
+class _MenuWindow(GridInteractionMixin, SourceDataMixin):
+    def __init__(self) -> None:
+        self.opened = []
+
+    def _v2_open_source_row_data(self, identity):
+        self.opened.append(("row", identity.source_key, identity.record_key))
+
+    def _v2_open_project_source_data(self, project_id):
+        self.opened.append(("project", project_id))
 
 
 def test_controller_builds_read_only_actions_from_cloud_row_identity() -> None:
@@ -87,6 +99,50 @@ def test_controller_never_recovers_missing_cloud_identity_from_local_runtime() -
 
     assert actions[0].enabled is False
     assert actions[1].enabled is False
+
+
+def test_grid_context_menu_entries_open_the_exact_authoritative_row_and_project() -> None:
+    row = GridRow(
+        row_id="flow-projection-payment-rk",
+        record_id=8,
+        level=0,
+        cells={},
+        raw_cells={
+            "source_key": "payment_lark",
+            "record_key": "payment_lark:request:pay-8",
+            "recognized_project_id": "project-8",
+        },
+    )
+    window = _MenuWindow()
+
+    actions = window._v2_source_data_context_actions(_Grid([row]), row.row_id)
+
+    assert [label for label, _callback, _enabled in actions] == [
+        "查看该行源数据",
+        "查看该项目源数据",
+    ]
+    assert [enabled for _label, _callback, enabled in actions] == [True, True]
+    actions[0][1]()
+    actions[1][1]()
+    assert window.opened == [
+        ("row", "payment_lark", "payment_lark:request:pay-8"),
+        ("project", "project-8"),
+    ]
+
+
+def test_grid_context_menu_disables_project_entry_without_exact_project_id() -> None:
+    row = GridRow(
+        row_id="flow-projection-ramp-rk",
+        record_id=9,
+        level=0,
+        cells={},
+        raw_cells={"source_key": "ramp", "record_key": "ramp:line:rk:occ:1"},
+    )
+
+    actions = _MenuWindow()._v2_source_data_context_actions(_Grid([row]), row.row_id)
+
+    assert actions[0][2] is True
+    assert actions[1][2] is False
 
 
 def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
