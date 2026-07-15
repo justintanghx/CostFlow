@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from copy import deepcopy
 from pathlib import Path
 
@@ -156,6 +157,7 @@ def test_adapters_are_fixed_tracked_paths_not_caller_specs(monkeypatch) -> None:
         "_git_blob_bytes",
         lambda **_kwargs: ("a" * 40, script_bytes),
     )
+    monkeypatch.setattr(mod, "_git_worktree_blob_id", lambda **_kwargs: "a" * 40)
 
     loaded = mod._tracked_adapter_spec(repo_path, expected_commit="b" * 40)
 
@@ -163,6 +165,56 @@ def test_adapters_are_fixed_tracked_paths_not_caller_specs(monkeypatch) -> None:
     assert loaded["tracked_git_blob"] == "a" * 40
     assert loaded["argv"][1] == "{adapter}"
     assert not hasattr(mod.main, "legacy_adapter")
+
+
+def test_adapter_binding_accepts_crlf_checkout_and_rejects_real_mutation(tmp_path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "costflow-test@example.invalid"],
+        cwd=repo,
+        check=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "CostFlow Test"],
+        cwd=repo,
+        check=True,
+    )
+    (repo / ".gitattributes").write_text("*.py text\n", encoding="utf-8")
+    script = repo / "adapter.py"
+    script.write_bytes(b"value = 1\nprint(value)\n")
+    subprocess.run(["git", "add", ".gitattributes", "adapter.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "fixture"], cwd=repo, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    script.write_bytes(b"value = 1\r\nprint(value)\r\n")
+    spec = mod._tracked_adapter_spec(
+        "adapter.py",
+        expected_commit=commit,
+        root=repo,
+    )
+    assert spec["tracked_git_blob"] == subprocess.run(
+        ["git", "rev-parse", f"{commit}:adapter.py"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    script.write_bytes(b"value = 2\r\nprint(value)\r\n")
+    with pytest.raises(mod.EvidenceInputError, match="adapter_exact_h_binding_mismatch"):
+        mod._tracked_adapter_spec(
+            "adapter.py",
+            expected_commit=commit,
+            root=repo,
+        )
 
 
 def test_evidence_requires_every_rule_operation_view_and_real_cloud_trace() -> None:

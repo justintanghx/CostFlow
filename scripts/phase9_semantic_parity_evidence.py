@@ -253,10 +253,26 @@ def _load_input_object(path: Path, *, error_code: str) -> dict[str, Any]:
     return dict(payload)
 
 
-def _tracked_adapter_spec(repo_path: str, *, expected_commit: str) -> dict[str, Any]:
-    blob_id, committed_bytes = _git_blob_bytes(commit=expected_commit, repo_path=repo_path)
-    script = (ROOT / repo_path).resolve()
-    if not script.is_file() or script.read_bytes() != committed_bytes:
+def _tracked_adapter_spec(
+    repo_path: str,
+    *,
+    expected_commit: str,
+    root: Path = ROOT,
+) -> dict[str, Any]:
+    blob_id, committed_bytes = _git_blob_bytes(
+        commit=expected_commit,
+        repo_path=repo_path,
+        root=root,
+    )
+    script = (root / repo_path).resolve()
+    if not script.is_file():
+        raise EvidenceInputError("adapter_exact_h_binding_mismatch")
+    worktree_blob_id = _git_worktree_blob_id(
+        repo_path=repo_path,
+        script=script,
+        root=root,
+    )
+    if worktree_blob_id != blob_id:
         raise EvidenceInputError("adapter_exact_h_binding_mismatch")
     return {
         "argv": ["{python}", "{adapter}", "--scenario", "{scenario}", "--output", "{output}"],
@@ -272,6 +288,7 @@ def _git_blob_bytes(
     *,
     commit: str,
     repo_path: str,
+    root: Path = ROOT,
     runner: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
 ) -> tuple[str, bytes]:
     normalized = str(repo_path or "").replace("\\", "/").strip("/")
@@ -280,13 +297,13 @@ def _git_blob_bytes(
     try:
         blob_id = runner(
             ["git", "rev-parse", f"{commit}:{normalized}"],
-            cwd=ROOT,
+            cwd=root,
             check=True,
             capture_output=True,
         ).stdout.decode().strip().lower()
         blob = runner(
             ["git", "cat-file", "blob", blob_id],
-            cwd=ROOT,
+            cwd=root,
             check=True,
             capture_output=True,
         ).stdout
@@ -295,6 +312,36 @@ def _git_blob_bytes(
     if _HEX40.fullmatch(blob_id) is None:
         raise EvidenceInputError("adapter_git_blob_invalid")
     return blob_id, blob
+
+
+def _git_worktree_blob_id(
+    *,
+    repo_path: str,
+    script: Path,
+    root: Path = ROOT,
+    runner: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
+) -> str:
+    """Hash checked-out bytes through the exact path's Git clean filters."""
+    normalized = str(repo_path or "").replace("\\", "/").strip("/")
+    if not normalized or normalized.startswith("../") or "/../" in normalized:
+        raise EvidenceInputError("adapter_tracked_path_invalid")
+    try:
+        blob_id = (
+            runner(
+                ["git", "hash-object", f"--path={normalized}", str(script)],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+            .stdout.decode()
+            .strip()
+            .lower()
+        )
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as exc:
+        raise EvidenceInputError("adapter_worktree_binding_unreadable") from exc
+    if _HEX40.fullmatch(blob_id) is None:
+        raise EvidenceInputError("adapter_worktree_git_blob_invalid")
+    return blob_id
 
 
 def run_adapter(
