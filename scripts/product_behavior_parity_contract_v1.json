@@ -38,6 +38,23 @@
     "refresh",
     "export"
   ],
+  "not_applicable_view_operations": [
+    {
+      "views": [
+        "cost_code",
+        "cost_report",
+        "cost_summary",
+        "fee_category",
+        "flow",
+        "metrics",
+        "payment",
+        "project_budget"
+      ],
+      "operations": ["create", "delete", "restore"],
+      "reason": "These derived or read-only views do not expose generic row create/delete/restore operations; their real edit, import, version, filter, search, sort, refresh, export, link, and typed mutation entries remain required.",
+      "user_instruction_ref": "confirmed-read-only-derived-view-crud"
+    }
+  ],
   "performance_contract": {
     "datasets": ["production", "synthetic_2x"],
     "networks": ["normal", "3mbps"],

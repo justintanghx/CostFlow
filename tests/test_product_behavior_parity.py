@@ -1019,6 +1019,27 @@ def test_release_contract_expands_to_exactly_74_structured_scenarios() -> None:
     assert all(scenario["required_state_paths"] for scenario in expanded)
     cloud = next(item for item in expanded if item["id"] == "cloud.sse_state_preservation")
     assert "empty_race.first_empty_then_same_revision_nonempty" in cloud["required_state_paths"]
+    assert contract["not_applicable_view_operations"] == [
+        {
+            "views": [
+                "cost_code",
+                "cost_report",
+                "cost_summary",
+                "fee_category",
+                "flow",
+                "metrics",
+                "payment",
+                "project_budget",
+            ],
+            "operations": ["create", "delete", "restore"],
+            "reason": (
+                "These derived or read-only views do not expose generic row "
+                "create/delete/restore operations; their real edit, import, version, filter, "
+                "search, sort, refresh, export, link, and typed mutation entries remain required."
+            ),
+            "user_instruction_ref": "confirmed-read-only-derived-view-crud",
+        }
+    ]
 
 
 def test_entry_inventory_expands_every_view_operation_and_static_ui_entry(
@@ -1040,6 +1061,202 @@ def test_entry_inventory_expands_every_view_operation_and_static_ui_entry(
     assert all(row["static_category"] for row in static_rows)
     assert all(row["static_attributes"] for row in static_rows)
     assert all(len(row["static_fingerprint"]) == 64 for row in static_rows)
+
+
+def test_entry_inventory_marks_only_confirmed_read_only_crud_not_applicable(
+    history_repo: tuple[Path, str, str, str, str],
+) -> None:
+    repo, old_commit, _old_tree, _current_commit, _current_tree = history_repo
+    contract = _mini_contract()
+    contract["entry_operation_templates"] = [
+        "enter",
+        "create",
+        "edit",
+        "delete",
+        "restore",
+        "refresh",
+        "export",
+    ]
+    contract["not_applicable_view_operations"] = [
+        {
+            "views": ["flow"],
+            "operations": ["create", "delete", "restore"],
+            "reason": "The mature UI exposes flow as a read-only derived view.",
+            "user_instruction_ref": "confirmed-read-only-derived-view-crud",
+        }
+    ]
+
+    inventory = gate.build_entry_inventory(repo=repo, ref=old_commit, contract=contract)
+    operation_ids = {row["operation_id"] for row in inventory["operations"]}
+
+    assert "view:flow:create" not in operation_ids
+    assert "view:flow:delete" not in operation_ids
+    assert "view:flow:restore" not in operation_ids
+    assert {
+        "view:flow:enter",
+        "view:flow:edit",
+        "view:flow:refresh",
+        "view:flow:export",
+    }.issubset(operation_ids)
+    assert {row["operation_id"] for row in inventory["not_applicable_operations"]} == {
+        "view:flow:create",
+        "view:flow:delete",
+        "view:flow:restore",
+    }
+    assert all(
+        row["classification"] == "NOT_APPLICABLE"
+        for row in inventory["not_applicable_operations"]
+    )
+
+
+def test_oracle_inventory_carries_owner_binding_for_duplicate_jump_labels() -> None:
+    repo = Path(__file__).parents[1]
+    contract = json.loads(
+        (repo / "scripts" / "product_behavior_parity_contract_v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    inventory = gate.build_entry_inventory(
+        repo=repo,
+        ref="08a6e0c0662752ee8797a8a0af288ae02d3932a2",
+        contract=contract,
+    )
+    rows = [
+        row
+        for row in inventory["operations"]
+        if row.get("source") == "static_inventory"
+        and row.get("static_attributes", {}).get("path")
+        in {"costflow/views/payment_widget.py", "costflow/views/budget_workbook.py"}
+        and (
+            row.get("static_attributes", {}).get("translation_key") == "wd.budget.jump"
+            or row.get("static_attributes", {}).get("label_or_key") == "跳转项目 ▾"
+        )
+    ]
+
+    assert {row["static_attributes"]["path"] for row in rows} == {
+        "costflow/views/payment_widget.py",
+        "costflow/views/budget_workbook.py",
+    }
+    assert any(
+        row["static_attributes"].get("translation_key") == "wd.budget.jump" for row in rows
+    )
+    assert any(row["static_attributes"].get("label_or_key") == "跳转项目 ▾" for row in rows)
+    assert all(not row["static_attributes"].get("action_id") for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("groups", "expected_error"),
+    [
+        ([{"views": ["flow"], "operations": ["create"]}], "reason is required"),
+        (
+            [
+                {
+                    "views": ["unknown"],
+                    "operations": ["create"],
+                    "reason": "confirmed",
+                    "user_instruction_ref": "user-ref",
+                }
+            ],
+            "unknown views",
+        ),
+        (
+            [
+                {
+                    "views": ["flow"],
+                    "operations": ["create"],
+                    "reason": "confirmed",
+                    "user_instruction_ref": "user-ref",
+                },
+                {
+                    "views": ["flow"],
+                    "operations": ["create"],
+                    "reason": "duplicate",
+                    "user_instruction_ref": "user-ref",
+                },
+            ],
+            "duplicate exclusions",
+        ),
+    ],
+)
+def test_not_applicable_contract_fails_closed(groups, expected_error) -> None:
+    contract = _mini_contract()
+    contract["entry_operation_templates"] = ["enter", "create"]
+    contract["not_applicable_view_operations"] = groups
+
+    exclusions, errors = gate._not_applicable_view_operations(
+        contract, templates=contract["entry_operation_templates"]
+    )
+
+    assert exclusions == {}
+    assert any(expected_error in row["error"] for row in errors)
+
+
+def test_not_applicable_operations_remain_explicit_in_terminal_matrix(
+    history_repo: tuple[Path, str, str, str, str], tmp_path: Path
+) -> None:
+    repo, old_commit, old_tree, current_commit, current_tree = history_repo
+    contract = _mini_contract()
+    contract["entry_operation_templates"] = [
+        "enter",
+        "filter",
+        "create",
+        "delete",
+        "restore",
+    ]
+    contract["not_applicable_view_operations"] = [
+        {
+            "views": ["flow"],
+            "operations": ["create", "delete", "restore"],
+            "reason": "The generic CRUD operations are confirmed not applicable.",
+            "user_instruction_ref": "confirmed-read-only-derived-view-crud",
+        }
+    ]
+    old_asset = _write_old_asset(tmp_path / "CostFlow-2.1.27-full.nupkg")
+    current_asset = tmp_path / "CostFlow-2.2.2.exe"
+    current_asset.write_bytes(b"signed-current")
+    fixture = _write_fixture(tmp_path / "fixture.json")
+    old_evidence = _runner_evidence(
+        old_commit,
+        old_tree,
+        fixture=fixture,
+        runtime_asset=old_asset,
+        kind="old",
+        repo=repo,
+        contract=contract,
+    )
+    current_evidence = _runner_evidence(
+        current_commit,
+        current_tree,
+        fixture=fixture,
+        runtime_asset=current_asset,
+        kind="current",
+        repo=repo,
+        contract=contract,
+    )
+
+    report = gate.evaluate_product_behavior(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        oracle_identity=_confirmed_identity(repo, old_commit, old_tree, old_asset),
+        old_evidence=old_evidence,
+        current_evidence=current_evidence,
+        decisions={"approved_changes": [], "known_bug_fixes": []},
+        contract=contract,
+    )
+
+    not_applicable = [
+        row for row in report["entry_operation_matrix"] if row.get("applicability")
+    ]
+    assert {row["operation_id"] for row in not_applicable} == {
+        "view:flow:create",
+        "view:flow:delete",
+        "view:flow:restore",
+    }
+    assert all(row["status"] == "APPROVED_CHANGE" for row in not_applicable)
+    assert all(row["applicability"] == "NOT_APPLICABLE" for row in not_applicable)
+    assert report["counts"]["APPROVED_CHANGE"] >= 3
 
 
 def test_semantic_control_inventory_aligns_unique_real_runtime_controls() -> None:

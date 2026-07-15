@@ -171,6 +171,13 @@ def _literal(node: ast.AST | None) -> Any:
         return ast.dump(node, annotate_fields=True, include_attributes=False)
 
 
+def _translation_key(node: ast.AST | None) -> str:
+    if not isinstance(node, ast.Call) or _call_name(node.func) not in {"t", "_t"} or not node.args:
+        return ""
+    value = _literal(node.args[0])
+    return value if isinstance(value, str) else ""
+
+
 def _safe_id_part(value: Any) -> str:
     clean = re.sub(r"\s+", " ", str(value or "").strip()).casefold()
     return re.sub(r"[^0-9a-zA-Z_.:/\-\u4e00-\u9fff]+", "_", clean)[:180]
@@ -198,6 +205,8 @@ class _InventoryVisitor(ast.NodeVisitor):
         self.stack: list[str] = []
         self.entries: list[_InventoryEntry] = []
         self._occurrences: dict[tuple[str, str], int] = {}
+        self._stable_control_ids: list[dict[str, dict[str, str]]] = []
+        self._handled_control_calls: set[int] = set()
 
     @property
     def owner(self) -> str:
@@ -238,6 +247,21 @@ class _InventoryVisitor(ast.NodeVisitor):
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         self.stack.append(node.name)
+        stable_ids: dict[str, dict[str, str]] = {}
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Call) or not isinstance(child.func, ast.Attribute):
+                continue
+            owner = ast.unparse(child.func.value)
+            if child.func.attr == "setObjectName" and child.args:
+                value = _literal(child.args[0])
+                if isinstance(value, str):
+                    stable_ids.setdefault(owner, {})["object_name"] = value
+            elif child.func.attr == "setProperty" and len(child.args) >= 2:
+                key = _literal(child.args[0])
+                value = _literal(child.args[1])
+                if key == "costflow_action_id" and isinstance(value, str):
+                    stable_ids.setdefault(owner, {})["action_id"] = value
+        self._stable_control_ids.append(stable_ids)
         if self.path.startswith("tests/") and node.name.startswith("test_"):
             self._add(
                 "ui_test",
@@ -257,10 +281,33 @@ class _InventoryVisitor(ast.NodeVisitor):
                 },
             )
         self.generic_visit(node)
+        self._stable_control_ids.pop()
         self.stack.pop()
 
     def visit_Assign(self, node: ast.Assign) -> None:  # noqa: N802
         for target in node.targets:
+            call_name = _call_name(node.value.func) if isinstance(node.value, ast.Call) else ""
+            target_name = ast.unparse(target)
+            stable_ids = self._stable_control_ids[-1] if self._stable_control_ids else {}
+            if call_name in {"QPushButton", "QToolButton"} and target_name in stable_ids:
+                first = _literal(node.value.args[0]) if node.value.args else "<none>"
+                attributes = {
+                    "path": self.path,
+                    "owner": self.owner,
+                    "label_or_key": first,
+                    "definition": ast.dump(
+                        node.value, annotate_fields=True, include_attributes=False
+                    ),
+                    **stable_ids[target_name],
+                }
+                translation_key = _translation_key(node.value.args[0] if node.value.args else None)
+                if translation_key:
+                    attributes["translation_key"] = translation_key
+                identity_key = (
+                    attributes.get("action_id") or attributes.get("object_name") or first
+                )
+                self._add("button", identity_key, attributes)
+                self._handled_control_calls.add(id(node.value))
             if not isinstance(target, ast.Name):
                 continue
             name = target.id
@@ -310,7 +357,8 @@ class _InventoryVisitor(ast.NodeVisitor):
                     "definition": call_shape,
                 },
             )
-        elif call_name in {"QPushButton", "QToolButton"}:
+        elif call_name in {"QPushButton", "QToolButton"} and id(node) not in self._handled_control_calls:
+            translation_key = _translation_key(node.args[0] if node.args else None)
             self._add(
                 "button",
                 first,
@@ -318,6 +366,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                     "path": self.path,
                     "owner": self.owner,
                     "label_or_key": first,
+                    **({"translation_key": translation_key} if translation_key else {}),
                     "definition": call_shape,
                 },
             )
@@ -384,11 +433,80 @@ def collect_static_inventory(
     return {"entries": [entries[key] for key in sorted(entries)], "errors": errors}
 
 
+def _not_applicable_view_operations(
+    contract: Mapping[str, Any], *, templates: Sequence[str]
+) -> tuple[dict[tuple[str, str], dict[str, str]], list[dict[str, str]]]:
+    required_views = {str(item) for item in contract.get("required_views", [])}
+    required_operations = set(templates)
+    raw_groups = contract.get("not_applicable_view_operations", [])
+    if not isinstance(raw_groups, list):
+        return {}, [
+            {
+                "path": "<contract.not_applicable_view_operations>",
+                "error": "must be a list",
+            }
+        ]
+    exclusions: dict[tuple[str, str], dict[str, str]] = {}
+    errors: list[dict[str, str]] = []
+    for index, group in enumerate(raw_groups):
+        path = f"<contract.not_applicable_view_operations[{index}]>"
+        if not isinstance(group, Mapping):
+            errors.append({"path": path, "error": "must be an object"})
+            continue
+        views = group.get("views")
+        operations = group.get("operations")
+        reason = str(group.get("reason") or "").strip()
+        instruction_ref = str(group.get("user_instruction_ref") or "").strip()
+        group_errors: list[str] = []
+        if not isinstance(views, list) or not views or any(
+            not isinstance(item, str) or not item.strip() for item in views
+        ):
+            group_errors.append("views must be a non-empty list of strings")
+        if not isinstance(operations, list) or not operations or any(
+            not isinstance(item, str) or not item.strip() for item in operations
+        ):
+            group_errors.append("operations must be a non-empty list of strings")
+        if not reason:
+            group_errors.append("reason is required")
+        if not instruction_ref:
+            group_errors.append("user_instruction_ref is required")
+        view_values = [str(item).strip() for item in views] if isinstance(views, list) else []
+        operation_values = (
+            [str(item).strip() for item in operations] if isinstance(operations, list) else []
+        )
+        unknown_views = sorted(set(view_values) - required_views)
+        unknown_operations = sorted(set(operation_values) - required_operations)
+        if unknown_views:
+            group_errors.append(f"unknown views: {unknown_views}")
+        if unknown_operations:
+            group_errors.append(f"unknown operations: {unknown_operations}")
+        duplicates = sorted(
+            f"{view}:{operation}"
+            for view in view_values
+            for operation in operation_values
+            if (view, operation) in exclusions
+        )
+        if duplicates:
+            group_errors.append(f"duplicate exclusions: {duplicates}")
+        if group_errors:
+            errors.extend({"path": path, "error": error} for error in group_errors)
+            continue
+        evidence = {"reason": reason, "user_instruction_ref": instruction_ref}
+        for view in view_values:
+            for operation in operation_values:
+                exclusions[(view, operation)] = evidence
+    return ({}, errors) if errors else (exclusions, [])
+
+
 def build_entry_inventory(*, repo: Path, ref: str, contract: Mapping[str, Any]) -> dict[str, Any]:
     commit, tree = _resolve_ref(repo, ref)
     static = collect_static_inventory(repo=repo, ref=commit, contract=contract)
     operations: dict[str, dict[str, Any]] = {}
     templates = [str(item) for item in contract.get("entry_operation_templates", [])]
+    not_applicable, contract_errors = _not_applicable_view_operations(
+        contract, templates=templates
+    )
+    not_applicable_rows: list[dict[str, str]] = []
     scenario_for_view_operation = {
         "enter": "structure",
         "filter": "filter_query_sort",
@@ -406,6 +524,16 @@ def build_entry_inventory(*, repo: Path, ref: str, contract: Mapping[str, Any]) 
     for view in contract.get("required_views", []):
         for operation in templates:
             operation_id = f"view:{view}:{operation}"
+            exclusion = not_applicable.get((str(view), operation))
+            if exclusion is not None:
+                not_applicable_rows.append(
+                    {
+                        "operation_id": operation_id,
+                        "classification": "NOT_APPLICABLE",
+                        **exclusion,
+                    }
+                )
+                continue
             operations[operation_id] = {
                 "operation_id": operation_id,
                 "scenario_id": f"view.{view}.{scenario_for_view_operation[operation]}",
@@ -436,8 +564,11 @@ def build_entry_inventory(*, repo: Path, ref: str, contract: Mapping[str, Any]) 
         "schema": ENTRY_INVENTORY_SCHEMA,
         "binding": {"commit": commit, "tree": tree},
         "operations": [operations[key] for key in sorted(operations)],
-        "scan_errors": static["errors"],
-        "ready": not static["errors"],
+        "not_applicable_operations": sorted(
+            not_applicable_rows, key=lambda item: item["operation_id"]
+        ),
+        "scan_errors": [*static["errors"], *contract_errors],
+        "ready": not static["errors"] and not contract_errors,
     }
 
 
@@ -1144,11 +1275,15 @@ def _validate_runner_evidence(
         errors.append({"scenario": "<entry_inventory>", "missing_path": "entry_inventory.schema"})
     elif entry_inventory.get("binding") != source:
         errors.append({"scenario": "<entry_inventory>", "missing_path": "entry_inventory.binding"})
-    elif not isinstance(expected_entry_inventory, Mapping) or entry_inventory.get(
-        "operations"
-    ) != expected_entry_inventory.get("operations"):
+    elif not isinstance(expected_entry_inventory, Mapping) or any(
+        entry_inventory.get(key) != expected_entry_inventory.get(key)
+        for key in ("operations", "not_applicable_operations")
+    ):
         errors.append(
-            {"scenario": "<entry_inventory>", "missing_path": "entry_inventory.expected_operations"}
+            {
+                "scenario": "<entry_inventory>",
+                "missing_path": "entry_inventory.expected_operations_and_applicability",
+            }
         )
     else:
         try:
@@ -1503,6 +1638,45 @@ def evaluate_product_behavior(
         if isinstance(row, Mapping)
     }
     operation_matrix: list[dict[str, Any]] = []
+    old_not_applicable = {
+        str(row.get("operation_id") or ""): row
+        for row in expected_old_entry_inventory.get("not_applicable_operations", [])
+        if isinstance(row, Mapping)
+    }
+    current_not_applicable = {
+        str(row.get("operation_id") or ""): row
+        for row in expected_current_entry_inventory.get("not_applicable_operations", [])
+        if isinstance(row, Mapping)
+    }
+    for operation_id in sorted(set(old_not_applicable) | set(current_not_applicable)):
+        old_exclusion = old_not_applicable.get(operation_id)
+        current_exclusion = current_not_applicable.get(operation_id)
+        matches = old_exclusion is not None and old_exclusion == current_exclusion
+        classification = {
+            "id": f"operation:{operation_id}",
+            "category": "entry_operation",
+            "status": STATUS_APPROVED if matches else STATUS_UNRESOLVED,
+            "old_fingerprint": _fingerprint(old_exclusion) if old_exclusion else None,
+            "current_fingerprint": _fingerprint(current_exclusion) if current_exclusion else None,
+            "decision": (
+                str(old_exclusion.get("user_instruction_ref") or "")
+                if matches and old_exclusion
+                else None
+            ),
+            "evidence": "confirmed_not_applicable" if matches else "applicability_mismatch",
+        }
+        classifications.append(classification)
+        operation_matrix.append(
+            {
+                "operation_id": operation_id,
+                "status": classification["status"],
+                "applicability": "NOT_APPLICABLE" if matches else "MISMATCH",
+                "reason": str((old_exclusion or {}).get("reason") or ""),
+                "user_instruction_ref": str(
+                    (old_exclusion or {}).get("user_instruction_ref") or ""
+                ),
+            }
+        )
     for operation_id in sorted(all_operation_ids):
         old_row = old_operation_rows.get(operation_id)
         current_row = current_operation_rows.get(operation_id)
@@ -1581,7 +1755,12 @@ def evaluate_product_behavior(
     counts = {status: 0 for status in STATUSES}
     for item in classifications:
         counts[item["status"]] += 1
-    scan_errors = old_inventory["errors"] + current_inventory["errors"]
+    scan_errors = [
+        *old_inventory["errors"],
+        *current_inventory["errors"],
+        *expected_old_entry_inventory.get("scan_errors", []),
+        *expected_current_entry_inventory.get("scan_errors", []),
+    ]
     behavior_ready = (
         oracle["valid"]
         and not scan_errors

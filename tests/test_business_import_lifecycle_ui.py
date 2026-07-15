@@ -65,10 +65,77 @@ def test_business_import_lifecycle_ignores_stale_worker_terminal_signal(loaded_w
     assert window._v2_business_import_result[1].args == ("pending",)
 
 
+def test_project_info_toolbar_import_preserves_project_and_area_choice(
+    loaded_window, qapp, monkeypatch
+) -> None:
+    from PyQt6.QtWidgets import QMessageBox, QPushButton
+
+    from costflow.services import i18n
+    from costflow.views.grid_columns import ViewMode
+
+    window = loaded_window
+    window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    button = window._v2_top_toolbar.btn_master_import
+    assert not button.isHidden()
+    assert button.isEnabled()
+    routed: list[str] = []
+    monkeypatch.setattr(window, "_v2_guard_import", lambda *_args: True)
+    monkeypatch.setattr(
+        window,
+        "_v2_upload_import_file_to_cloud",
+        lambda **kwargs: routed.append(str(kwargs["import_type"])),
+    )
+
+    original_language = i18n.current_language()
+    expectations = {
+        "zh": {
+            "project_info_import_project": "导入项目",
+            "project_info_import_area": "导入面积",
+        },
+        "en": {
+            "project_info_import_project": "Import Project",
+            "project_info_import_area": "Import Area",
+        },
+    }
+    try:
+        for language, expected_labels in expectations.items():
+            i18n.set_language(language)
+            for selected_id, expected_type in (
+                ("project_info_import_project", "project_master"),
+                ("project_info_import_area", "project_area"),
+            ):
+                observed: dict[str, object] = {}
+
+                def choose(
+                    box: QMessageBox,
+                    *,
+                    observed=observed,
+                    selected_id=selected_id,
+                ) -> int:
+                    observed["dialog_object_name"] = box.objectName()
+                    observed["labels"] = {
+                        item.objectName(): item.text() for item in box.buttons()
+                    }
+                    target = box.findChild(QPushButton, selected_id)
+                    assert target is not None
+                    target.click()
+                    return int(QMessageBox.DialogCode.Accepted)
+
+                monkeypatch.setattr(QMessageBox, "exec", choose)
+                button.click()
+                qapp.processEvents()
+
+                assert observed["dialog_object_name"] == "project_info_import_choice_dialog"
+                assert observed["labels"] == expected_labels | {"": i18n.t("common.cancel")}
+                assert routed.pop() == expected_type
+    finally:
+        i18n.set_language(original_language)
+
+
 def test_business_import_ui_entries_share_explicit_background_lifecycle(
     loaded_window, qapp, tmp_path, monkeypatch
 ) -> None:
-    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox, QPushButton
 
     from costflow.services import business_api_source_imports as imports
 
@@ -101,9 +168,10 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     begin_calls: list[tuple[str, str]] = []
 
     class _Adapter:
-        def __init__(self, db, cloud):
+        def __init__(self, db, cloud, *, org_id=""):
             assert db is window._costflow_db
             assert cloud is window._costflow_cloud
+            assert org_id == ""
 
         def import_file(self, **_kwargs):
             raise AssertionError("legacy immediate BusinessApiFileImportAdapter.import_file called")
@@ -227,6 +295,15 @@ def test_business_import_ui_entries_share_explicit_background_lifecycle(
     window._v2_import_scope_file()
     master_kind = {"value": "project"}
     monkeypatch.setattr(window, "_v2_master_view_kind", lambda: master_kind["value"])
+
+    def choose_project(box: QMessageBox) -> int:
+        assert box.objectName() == "project_info_import_choice_dialog"
+        target = box.findChild(QPushButton, "project_info_import_project")
+        assert target is not None
+        target.click()
+        return int(QMessageBox.DialogCode.Accepted)
+
+    monkeypatch.setattr(QMessageBox, "exec", choose_project)
     window._v2_master_import_excel()
     master_kind["value"] = "vendor"
     window._v2_master_import_excel()

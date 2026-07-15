@@ -35,6 +35,13 @@ COMMON: dict[str, dict[str, str]] = {
     "common.recognize_again": {"zh": "重新识别", "en": "Re-recognize"},
     "common.ok": {"zh": "确定", "en": "OK"},
     "common.cancel": {"zh": "取消", "en": "Cancel"},
+    "dlg.project_info.import.title": {"zh": "导入", "en": "Import"},
+    "dlg.project_info.import.prompt": {
+        "zh": "请选择要导入的数据类型。",
+        "en": "Choose the data type to import.",
+    },
+    "dlg.project_info.import.project": {"zh": "导入项目", "en": "Import Project"},
+    "dlg.project_info.import.area": {"zh": "导入面积", "en": "Import Area"},
     "common.yes": {"zh": "是", "en": "Yes"},
     "common.no": {"zh": "否", "en": "No"},
     "common.search": {"zh": "搜索", "en": "Search"},

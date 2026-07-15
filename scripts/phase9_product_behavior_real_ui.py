@@ -541,8 +541,18 @@ class _TrackedCostFlowProbe:
         attributes = operation.get("static_attributes")
         if not isinstance(attributes, Mapping):
             raise HarnessError("static operation lacks tracked inventory attributes")
-        label = str(attributes.get("label_or_key") or "").strip()
-        if not label:
+        lookup_values = {
+            str(attributes.get(key) or "").strip()
+            for key in ("action_id", "object_name", "label_or_key")
+            if str(attributes.get(key) or "").strip()
+        }
+        translation_key = str(attributes.get("translation_key") or "").strip()
+        if translation_key:
+            from costflow.services.i18n import t
+
+            lookup_values.add(str(t(translation_key) or "").strip())
+        lookup_values.discard("")
+        if not lookup_values:
             raise HarnessError("static operation lacks a resolvable label or key")
         candidates = []
         for target in [
@@ -557,11 +567,29 @@ class _TrackedCostFlowProbe:
             }
             if not isinstance(target, QAction):
                 semantic_values.add(str(target.text() or "").strip())
-            if label in semantic_values:
+            if lookup_values & semantic_values:
                 candidates.append(target)
+        if len(candidates) > 1:
+            expected_module = str(attributes.get("path") or "").strip()
+            expected_owner = str(attributes.get("owner") or "").split(".", 1)[0].strip()
+            if expected_module.endswith(".py"):
+                expected_module = expected_module[:-3].replace("/", ".").replace("\\", ".")
+
+            def belongs_to_declared_owner(target: Any) -> bool:
+                current = target
+                while current is not None:
+                    cls = type(current)
+                    if cls.__module__ == expected_module and cls.__name__ == expected_owner:
+                        return True
+                    current = current.parent() if hasattr(current, "parent") else None
+                return False
+
+            if expected_module and expected_owner:
+                candidates = [item for item in candidates if belongs_to_declared_owner(item)]
         if len(candidates) != 1:
             raise HarnessError(
-                f"static product control {label!r} resolved to {len(candidates)} real objects"
+                "static product control "
+                f"{sorted(lookup_values)!r} resolved to {len(candidates)} real objects"
             )
         target = candidates[0]
         semantic_id = str(
@@ -571,7 +599,9 @@ class _TrackedCostFlowProbe:
             or ""
         ).strip()
         if not semantic_id:
-            raise HarnessError(f"static product control {label!r} has no stable semantic ID")
+            raise HarnessError(
+                f"static product control {sorted(lookup_values)!r} has no stable semantic ID"
+            )
         return {
             "target": target,
             "control_id": f"product.{semantic_id}",

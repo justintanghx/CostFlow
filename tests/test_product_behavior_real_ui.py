@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox
 
+from scripts import phase9_product_behavior_parity as inventory_gate
 from scripts import phase9_product_behavior_real_ui as harness
 
 ROOT = Path(__file__).parents[1]
@@ -220,7 +221,9 @@ def test_view_operation_binding_uses_exact_real_controller_entry(
         real_main_window._v2_top_toolbar.retranslate()
 
 
-def test_unsupported_view_crud_stays_unresolved(real_main_window, tmp_path: Path) -> None:
+def test_static_duplicate_label_binds_to_declared_view_owner(
+    real_main_window, tmp_path: Path
+) -> None:
     context = harness.HarnessContext(
         kind="old",
         phase="behavior",
@@ -240,8 +243,47 @@ def test_unsupported_view_crud_stays_unresolved(real_main_window, tmp_path: Path
         backend="isolated_read_only_oracle",
     )
 
-    with pytest.raises(harness.HarnessError, match="binding is unresolved"):
-        probe.operation_binding({"operation_id": "view:flow:create"})
+    payment = real_main_window._v2_payment_widget._btn_jump
+    budget = real_main_window._v2_budget_workbook.btn_jump
+    assert payment.text() == budget.text()
+    assert payment.objectName() == "payment_jump_project"
+    assert payment.property("costflow_action_id") == "payment.jump_project"
+    assert budget.objectName() == "budget_jump_project"
+    assert budget.property("costflow_action_id") == "budget.jump_project"
+    contract = json.loads(
+        (ROOT / "scripts" / "product_behavior_parity_contract_v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    inventories = [
+        inventory_gate.build_entry_inventory(repo=ROOT, ref="HEAD", contract=contract)
+    ]
+    generated = [
+        row
+        for inventory in inventories
+        for row in inventory["operations"]
+        if row.get("source") == "static_inventory"
+        and row.get("static_attributes", {}).get("path")
+        in {"costflow/views/payment_widget.py", "costflow/views/budget_workbook.py"}
+        and row.get("static_attributes", {}).get("translation_key")
+        in {"wd.payment.jump", "wd.budget.jump"}
+    ]
+    assert {
+        row["static_attributes"].get("action_id")
+        for row in generated
+        if row["static_attributes"].get("action_id")
+    } == {"payment.jump_project", "budget.jump_project"}
+    targets = {
+        "wd.payment.jump": payment,
+        "wd.budget.jump": budget,
+    }
+    for operation in generated:
+        translation_key = operation["static_attributes"]["translation_key"]
+        binding = probe.operation_binding(operation)
+        assert binding["target"] is targets[translation_key]
+        assert binding["semantic_control_id"] == targets[translation_key].property(
+            "costflow_action_id"
+        )
 
 
 def test_grid_state_fails_closed_on_non_numeric_visible_amount(

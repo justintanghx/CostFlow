@@ -2976,9 +2976,31 @@ class AnalysisMixin:
             self._v2_import_off_process_cost()
             return
         if kind == "project":
+            from costflow.services.i18n import t
             from costflow.services.permissions import ACTION_IMPORT_PROJECT_MASTER
 
-            if self._v2_guard_import(ACTION_IMPORT_PROJECT_MASTER, "project master import"):
+            choice = QMessageBox(self)
+            choice.setObjectName("project_info_import_choice_dialog")
+            choice.setWindowTitle(t("dlg.project_info.import.title"))
+            choice.setText(t("dlg.project_info.import.prompt"))
+            project_button = choice.addButton(
+                t("dlg.project_info.import.project"), QMessageBox.ButtonRole.AcceptRole
+            )
+            project_button.setObjectName("project_info_import_project")
+            project_button.setProperty("costflow_action_id", "project_info.import.project")
+            area_button = choice.addButton(
+                t("dlg.project_info.import.area"), QMessageBox.ButtonRole.ActionRole
+            )
+            area_button.setObjectName("project_info_import_area")
+            area_button.setProperty("costflow_action_id", "project_info.import.area")
+            choice.addButton(t("common.cancel"), QMessageBox.ButtonRole.RejectRole)
+            choice.exec()
+            clicked = choice.clickedButton()
+            if clicked is area_button:
+                self._v2_import_project_areas()
+            elif clicked is project_button and self._v2_guard_import(
+                ACTION_IMPORT_PROJECT_MASTER, "project master import"
+            ):
                 self._v2_upload_import_file_to_cloud(
                     import_type="project_master",
                     title="Import project master",

@@ -70,6 +70,8 @@ class ProjectBudgetWorkbookWidget(QWidget):
         bar.addWidget(self.btn_summary)
         # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目预算。
         self.btn_jump = QPushButton(_t("wd.budget.jump"), self)
+        self.btn_jump.setObjectName("budget_jump_project")
+        self.btn_jump.setProperty("costflow_action_id", "budget.jump_project")
         self.btn_jump.setToolTip(_lbl("项目太多时, 快速搜索并跳转到某个项目预算标签"))
         self.btn_jump.clicked.connect(self._on_jump_clicked)
         bar.addWidget(self.btn_jump)

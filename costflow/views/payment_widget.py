@@ -75,6 +75,8 @@ class PaymentViewWidget(QWidget):
         bar.addWidget(self._granularity_combo)
         # 条 2: WPS 式快速跳转——项目标签太多时, 弹可搜索清单跳到目标项目。
         self._btn_jump = QPushButton(t("wd.payment.jump"), self)
+        self._btn_jump.setObjectName("payment_jump_project")
+        self._btn_jump.setProperty("costflow_action_id", "payment.jump_project")
         self._btn_jump.setToolTip(t("wd.payment.jump_tip"))
         self._btn_jump.clicked.connect(self._on_jump_clicked)
         bar.addWidget(self._btn_jump)
