@@ -126,6 +126,12 @@ def test_stale_dictionary_scan_writes_no_authoritative_projection(
     assert "delete from business_flow_projection_leaf_rows" not in sql
     assert "insert into business_flow_projection_leaf_rows" not in sql
     assert "update business_projection_revisions" not in sql
+    insert_sql, insert_params = next(
+        (statement, params)
+        for statement, params in cursor.calls
+        if "insert into business_cost_code_projection_scan_outputs" in statement.lower()
+    )
+    assert insert_sql.count("%s") == len(insert_params)
 
 
 def test_changed_publish_replaces_only_measured_records_and_queues_scoped_rollup() -> None:

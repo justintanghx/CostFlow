@@ -197,7 +197,9 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
             on conflict(id) do update set record_id=excluded.record_id,
               project_id=excluded.project_id,status='pending',
               reported_total=excluded.reported_total,rows_json=excluded.rows_json,
-              updated_at=excluded.updated_at,revision=1,is_deleted=0,deleted_at=null""",
+              updated_at=excluded.updated_at,revision=ai_cost_analysis.revision+1,
+              is_deleted=0,deleted_at=null
+            returning revision""",
             (
                 _AI_ANALYSIS_ID,
                 record_id,
@@ -208,13 +210,17 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
                 ),
             ),
         )
+        prepared_analysis = await cur.fetchone()
+        prepared_revision = int((prepared_analysis or {}).get("revision") or 0)
+        if prepared_revision <= 0:
+            raise JobTerminalError("job_ai_fixture_revision_missing")
     await connection.commit()
     prepared = dict(fixture)
     prepared["request"] = {
         **dict(fixture.get("request") or {}),
         "payload": {
             "analysis_id": _AI_ANALYSIS_ID,
-            "expected_analysis_revision": 1,
+            "expected_analysis_revision": prepared_revision,
         },
     }
     return prepared

@@ -482,7 +482,7 @@ async def _persist_scan_output(
           job_id,output_revision,scanned_records,changed_records,affected_project_ids,
           candidate_revision,candidate_hash,master_revision,master_hash,
           rules_version,superseded,created_at
-        ) values(%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,now())""",
+        ) values(%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,now())""",
         (
             job_id,
             result.output_revision,

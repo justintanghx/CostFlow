@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 from business_api.jobs import KNOWN_JOB_TYPES
@@ -170,3 +171,61 @@ def test_target_worker_defers_and_restores_other_ready_rows(monkeypatch) -> None
         ("run", "worker"),
         ("restore", [("older-job", "original-time")]),
     ]
+
+
+def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, tuple[object, ...]]] = []
+            self.fetches = [
+                {"source_key": "speed_lark", "record_key": "row-1", "amount": 10},
+                {"revision": 7},
+            ]
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, sql, params=()):
+            self.calls.append((" ".join(sql.split()), tuple(params)))
+
+        async def fetchone(self):
+            return self.fetches.pop(0)
+
+    class Connection:
+        def __init__(self) -> None:
+            self.cursor_value = Cursor()
+            self.commits = 0
+
+        def cursor(self):
+            return self.cursor_value
+
+        async def commit(self):
+            self.commits += 1
+
+    connection = Connection()
+    fixture = {
+        "job_type": "apply_ai_cost_analysis",
+        "request": {"job_type": "apply_ai_cost_analysis", "payload": {}},
+    }
+
+    prepared = asyncio.run(receipts._prepare_job_fixture(connection, fixture))
+
+    insert_sql = next(
+        sql for sql, _params in connection.cursor_value.calls if "insert into ai_cost_analysis" in sql
+    )
+    assert "revision=ai_cost_analysis.revision+1" in insert_sql
+    assert "returning revision" in insert_sql
+    assert prepared["request"]["payload"] == {
+        "analysis_id": receipts._AI_ANALYSIS_ID,
+        "expected_analysis_revision": 7,
+    }
+    rows_payload = next(
+        params[3]
+        for sql, params in connection.cursor_value.calls
+        if "insert into ai_cost_analysis" in sql
+    )
+    assert json.loads(str(rows_payload)) == [{"project": "", "code": "", "amount": 10.0}]
+    assert connection.commits == 1

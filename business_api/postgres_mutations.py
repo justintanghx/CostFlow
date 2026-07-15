@@ -148,7 +148,7 @@ async def read_authoritative_mutation(
         record_id, column = _cell_state_identity(body)
         await cur.execute(
             """select * from cell_state
-            where org_id=%s and record_id=%s and column=%s""",
+            where org_id=%s and record_id=%s and "column"=%s""",
             (ORG_ID, record_id, column),
         )
         return dict(await cur.fetchone() or {})
@@ -535,7 +535,7 @@ async def read_project_profile(cur, project_id: str) -> dict[str, Any]:
 
 async def _read_project_master(cur, project_id: str) -> dict[str, Any]:
     await cur.execute(
-        "select * from cloud_project_master where org_id = %s and project_id = %s and coalesce(is_deleted,0)=0",
+        "select * from cloud_project_master where org_id = %s and project_id = %s",
         (ORG_ID, project_id),
     )
     return dict(await cur.fetchone() or {})
@@ -543,7 +543,7 @@ async def _read_project_master(cur, project_id: str) -> dict[str, Any]:
 
 async def _read_vendor_master(cur, vendor_id: str) -> dict[str, Any]:
     await cur.execute(
-        "select * from cloud_vendor_master where org_id = %s and vendor_id = %s and coalesce(is_deleted,0)=0",
+        "select * from cloud_vendor_master where org_id = %s and vendor_id = %s",
         (ORG_ID, vendor_id),
     )
     return dict(await cur.fetchone() or {})
@@ -848,9 +848,8 @@ async def apply_cell_state_mutation(
         deleted = body.operation == "delete"
         await cur.execute(
             """update cell_state set updated_at=extract(epoch from now()),
-                server_updated_at=extract(epoch from now()),revision=revision+1,
-                is_deleted=%s,deleted_at=case when %s then now() else null end,
-                sync_dirty=0
+                revision=revision+1,is_deleted=%s,
+                deleted_at=case when %s then now() else null end
             where org_id=%s and record_id=%s and "column"=%s""",
             (1 if deleted else 0, deleted, ORG_ID, record_id, column),
         )
@@ -871,13 +870,12 @@ async def apply_cell_state_mutation(
     await cur.execute(
         """insert into cell_state(
             org_id,record_id,"column",value,source,updated_at,is_user_modified,
-            sync_dirty,server_updated_at,revision,is_deleted,deleted_at,raw_json,content_hash
-        ) values(%s,%s,%s,%s,'user',extract(epoch from now()),1,0,
-                 extract(epoch from now()),1,0,null,%s,%s)
+            revision,is_deleted,deleted_at,raw_json,content_hash
+        ) values(%s,%s,%s,%s,'user',extract(epoch from now()),1,1,0,null,%s,%s)
         on conflict(record_id,"column") do update set
             org_id=excluded.org_id,value=excluded.value,source='user',
-            updated_at=excluded.updated_at,is_user_modified=1,sync_dirty=0,
-            server_updated_at=excluded.server_updated_at,revision=cell_state.revision+1,
+            updated_at=excluded.updated_at,is_user_modified=1,
+            revision=cell_state.revision+1,
             is_deleted=0,deleted_at=null,raw_json=excluded.raw_json,
             content_hash=excluded.content_hash""",
         (ORG_ID, record_id, column, value, _json_payload(raw), content_hash),

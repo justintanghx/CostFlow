@@ -9,7 +9,11 @@ from business_api import postgres_repository
 from business_api.cost_code_projection_jobs import COST_CODE_SCAN_JOB_TYPE
 from business_api.impact import ImpactGraph
 from business_api.models import ImpactRule, MutationDryRunRequest, UserContext
-from business_api.postgres_mutations import MUTATION_HANDLERS, apply_typed_mutation
+from business_api.postgres_mutations import (
+    MUTATION_HANDLERS,
+    apply_typed_mutation,
+    read_authoritative_mutation,
+)
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.runtime_snapshots import normalize_runtime_snapshot
 from costflow.services.off_process_cost import payment_id_for
@@ -120,6 +124,13 @@ def test_cell_state_mutation_quotes_postgres_column_identifier() -> None:
     assert '"column"=%s' in cell_sql
     assert 'record_id,"column",value' in cell_sql
     assert 'on conflict(record_id,"column")' in cell_sql
+    assert "sync_dirty" not in cell_sql
+    assert "server_updated_at" not in cell_sql
+
+    reread = _Cursor(fetchones=[{"record_id": 920001, "column": "include_in_dynamic"}])
+    authoritative = asyncio.run(read_authoritative_mutation(reread, body, user=USER))
+    assert authoritative["record_id"] == 920001
+    assert 'and "column"=%s' in reread.calls[0][0]
 
 
 def test_split_row_restore_is_identity_only_and_clears_tombstone() -> None:

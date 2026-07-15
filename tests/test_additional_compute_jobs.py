@@ -563,6 +563,16 @@ def test_new_registered_types_complete_only_after_typed_output(
     assert result.items[0].output_revision == 5
     assert connection.rollbacks == 0
     assert connection.commits == 3
+    if isinstance(handler_result, CostCodeProjectionScanResult):
+        completion_sql = next(
+            sql
+            for sql, _params in cursor.calls
+            if "output_detail=jsonb_build_object" in sql.lower()
+        )
+        assert "'candidate_hash',%s::text" in completion_sql
+        assert "'master_hash',%s::text" in completion_sql
+        assert "'rules_version',%s::text" in completion_sql
+        assert "'superseded',%s::boolean" in completion_sql
 
 
 @pytest.mark.parametrize(

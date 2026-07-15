@@ -261,9 +261,10 @@ def test_postgres_typed_master_contract_create_subrow_delete_and_authoritative_r
     delete_cursor = _Cursor({"project_id": "project-new", "is_deleted": 0})
     asyncio.run(apply_typed_mutation(delete_cursor, delete_project, admin))
     assert "is_deleted=1" in delete_cursor.calls[-1][0].lower()
-    reread_cursor = _Cursor(None)
-    assert asyncio.run(read_authoritative_mutation(reread_cursor, delete_project)) == {}
-    assert "coalesce(is_deleted,0)=0" in reread_cursor.calls[0][0].lower()
+    tombstone = {"project_id": "project-new", "is_deleted": 1, "revision": 3}
+    reread_cursor = _Cursor(tombstone)
+    assert asyncio.run(read_authoritative_mutation(reread_cursor, delete_project)) == tombstone
+    assert "coalesce(is_deleted,0)=0" not in reread_cursor.calls[0][0].lower()
 
     vendor_cursor = _Cursor(None, None)
     asyncio.run(

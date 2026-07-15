@@ -198,10 +198,10 @@ async def complete_compute_job(
         ):
             raise RuntimeError("compute job cannot succeed with partial cost code scan output")
         output_detail_sql = (
-            "jsonb_build_object('scanned_records',%s,'changed_records',%s,"
-            "'affected_project_ids',%s::jsonb,'candidate_revision',%s,"
-            "'candidate_hash',%s,'master_revision',%s,'master_hash',%s,"
-            "'rules_version',%s,'superseded',%s)"
+            "jsonb_build_object('scanned_records',%s::bigint,'changed_records',%s::bigint,"
+            "'affected_project_ids',%s::jsonb,'candidate_revision',%s::bigint,"
+            "'candidate_hash',%s::text,'master_revision',%s::bigint,'master_hash',%s::text,"
+            "'rules_version',%s::text,'superseded',%s::boolean)"
         )
         output_params = (
             result.scanned_records,
