@@ -484,6 +484,197 @@ def test_unresolved_preflight_closes_real_probe_before_failing(
     assert closed is True
 
 
+def test_contract_view_and_scenario_preflight_bindings_are_complete(
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    contract = json.loads(
+        (ROOT / "scripts/product_behavior_parity_contract_v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract=contract,
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    not_applicable = {
+        (view, operation)
+        for row in contract["not_applicable_view_operations"]
+        for view in row["views"]
+        for operation in row["operations"]
+    }
+
+    for view in contract["required_views"]:
+        for operation in (
+            "enter",
+            "filter",
+            "search",
+            "sort",
+            "expand",
+            "column_display",
+            "create",
+            "edit",
+            "delete",
+            "restore",
+            "refresh",
+            "export",
+        ):
+            if (view, operation) in not_applicable:
+                continue
+            binding = probe.operation_binding(
+                {"operation_id": f"view:{view}:{operation}"}
+            )
+            assert binding["target"] is not None
+            assert binding["interaction"]["kind"] != "inspect"
+
+    for scenario in harness._expanded_scenarios(contract):
+        assert probe.scenario_binding(scenario)["target"] is not None
+        assert probe.can_capture_scenario(scenario) is True
+
+
+def test_static_inventory_without_runtime_label_uses_source_hierarchy(
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+    operation = {
+        "source": "static_inventory",
+        "inventory_id": "static:context_menu:main_window:copy",
+        "operation_id": "inventory:static:context_menu:main_window:copy",
+        "static_category": "context_menu",
+        "static_attributes": {
+            "path": "costflow/app/main_window.py",
+            "owner": "MainWindow.show_table_context_menu",
+            "definition": "Call(addAction)",
+        },
+    }
+
+    binding = probe.operation_binding(operation)
+
+    assert binding["target"] is real_main_window
+    assert binding["interaction"] == {
+        "kind": "source_hierarchy",
+        "source": str((ROOT / "costflow/app/main_window.py").resolve()),
+        "owner": "MainWindow.show_table_context_menu",
+        "definition": "Call(addAction)",
+    }
+    assert binding["inventory_hierarchy"] == {
+        "path": "costflow/app/main_window.py",
+        "owner": "MainWindow.show_table_context_menu",
+        "category": "context_menu",
+    }
+
+
+def test_structured_scenario_readback_uses_executed_view_operation_states(
+    real_main_window,
+    tmp_path: Path,
+) -> None:
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+    state = probe._grid_state()
+    for operation in ("filter", "search", "sort", "expand", "column_display"):
+        probe._operation_states[f"view:flow:{operation}"] = dict(state)
+
+    observed = probe.capture_scenario_state({"id": "view.flow.filter_query_sort"})
+
+    assert observed["operations"]["filter"] == state
+    assert observed["operations"]["query"] == state
+    assert observed["operations"]["sort"] == state
+    assert observed["operations"]["expand"] == state
+    assert observed["operations"]["column_display"] == state
+
+
+def test_import_fixture_requires_exact_declared_sha(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fixture = tmp_path / "fixture.xlsx"
+    fixture.write_bytes(b"not-the-declared-fixture")
+    scenario = tmp_path / "scenario.json"
+    _write_json(
+        scenario,
+        {
+            "imports": [
+                {
+                    "import_type": "source_speed_lark",
+                    "file": str(fixture),
+                    "sha256": "0" * 64,
+                }
+            ]
+        },
+    )
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_IMPORT_SCENARIO", str(scenario))
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": ["source_speed_lark"]},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+
+    with pytest.raises(harness.HarnessError, match="hash-bound import fixture mismatched"):
+        probe._fixture_for_import("source_speed_lark")
+
+
 def test_old_runtime_binding_is_fixed_to_confirmed_2_1_27() -> None:
     with pytest.raises(harness.HarnessError, match="old runtime binding mismatch"):
         harness._runtime_binding(kind="old", runtime_root=ROOT, inventory={})
