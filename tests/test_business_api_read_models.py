@@ -718,6 +718,7 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
     assert off_process["rows"][0]["id"] == "opc-1"
     source_rows = provider.source_transactions(source_keys=("speed_lark",), limit=1, offset=0)
     assert source_rows["rows"][0]["record_key"] == "speed-1"
+    assert source_rows["base_currency"] == "USD"
     assert source_rows["limit"] == 1
     assert source_rows["has_more"] is True
 

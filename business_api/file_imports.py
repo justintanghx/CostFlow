@@ -19,6 +19,7 @@ from typing import Any, BinaryIO
 
 from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
 
+from .currency import validate_explicit_currency_mapping
 from .models import ImpactRule, QueuedJob, UserContext
 
 MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
@@ -148,6 +149,8 @@ def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> 
         )
         for row in parsed_rows
     ]
+    for row in rows:
+        validate_explicit_currency_mapping(row)
     suspicious = find_suspicious_amounts(rows)
     if suspicious:
         warnings.append(f"suspicious_amounts={len(suspicious)}")
@@ -202,6 +205,8 @@ def _parse_business_import(import_type: str, safe_name: str, upload_path: str) -
 def _parsed(import_type: str, safe_name: str, rows: list[dict[str, Any]]) -> ParsedImportFile:
     if not rows:
         raise ValueError(f"{import_type} import parsed 0 rows")
+    for row in rows:
+        validate_explicit_currency_mapping(row)
     return ParsedImportFile(
         import_type=import_type,
         entity_type=BUSINESS_IMPORT_ENTITY_TYPES[import_type],

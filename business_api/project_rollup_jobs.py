@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .change_events import canonical_content_hash
+from .currency import BASE_CURRENCY
 from .job_control import checkpoint_job
 from .postgres_read_models import (
     YES_VALUE,
@@ -243,6 +244,7 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
             incurred_amount=float(row.get("incurred_amount") or 0),
             paid_amount=float(row.get("paid_amount") or 0),
         )
+        values["currency"] = BASE_CURRENCY
         await cur.execute(
             """
             insert into business_project_rollup_snapshot_rows(

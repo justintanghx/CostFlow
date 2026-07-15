@@ -245,6 +245,7 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
         if "insert into business_contract_rollup_rows" in call[0].lower()
     )
     values = json.loads(insert[1][3])
+    assert values["currency"] == "USD"
     assert values["allocated_amount"] == 75.0
     assert values["unallocated_amount"] == 25.0
 
@@ -280,6 +281,7 @@ def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
         call for call in cursor.calls if "insert into cloud_cost_snapshots" in call[0].lower()
     )
     snapshot = json.loads(snapshot_insert[1][4])
+    assert snapshot["currency"] == "USD"
     assert snapshot["project_id"] == "project-1"
     assert snapshot["project_rollup_revision"] == 5
     assert snapshot["dynamic_by_cost_code"][0]["dynamic_amount"] == 400
@@ -308,6 +310,7 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
         and "values(%s" in call[0].lower()
     )
     values = json.loads(row_insert[1][3])
+    assert values["currency"] == "USD"
     assert values["summary_project_id"] == "project-1"
     assert values["summary_area"] == 120.0
     assert values["summary_budget_amount"] == 1000.0

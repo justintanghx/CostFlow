@@ -2150,17 +2150,19 @@ def _flow_float(value: object, default: float) -> float:
 
 
 def _flow_raw_json_payload(raw_json: object, fallback_row: dict[str, object]) -> dict[str, object]:
+    from .currency import normalize_currency_mapping
+
     if isinstance(raw_json, dict):
-        return dict(raw_json)
+        return normalize_currency_mapping(raw_json)
     if isinstance(raw_json, str) and raw_json.strip():
         try:
             data = json.loads(raw_json)
         except json.JSONDecodeError:
-            return {"raw_text": raw_json}
+            return normalize_currency_mapping({"raw_text": raw_json})
         if isinstance(data, dict):
-            return data
-        return {"raw_value": data}
-    return dict(fallback_row)
+            return normalize_currency_mapping(data)
+        return normalize_currency_mapping({"raw_value": data})
+    return normalize_currency_mapping(fallback_row)
 
 
 def _compute_job_summary(row) -> ComputeJobSummary:

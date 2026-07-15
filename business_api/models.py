@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, NonNegativeInt, computed_field
+from pydantic import BaseModel, Field, NonNegativeInt, computed_field, model_validator
+
+from .currency import normalize_currency_mapping, validate_explicit_currency_mapping
 
 
 class ApiError(BaseModel):
@@ -91,6 +93,11 @@ class MutationDryRunRequest(BaseModel):
     actor_session_id: str = ""
     idempotency_key: str = ""
 
+    @model_validator(mode="after")
+    def validate_currency_authority(self) -> MutationDryRunRequest:
+        validate_explicit_currency_mapping(self.payload)
+        return self
+
 
 class MutationDryRunResponse(BaseModel):
     ok: Literal[True] = True
@@ -151,6 +158,11 @@ class SourceImportRequest(BaseModel):
     rows: list[dict[str, Any]] = Field(default_factory=list, min_length=1)
     rows_skipped: int = Field(default=0, ge=0)
     import_mode: Literal["incremental", "snapshot"] = "incremental"
+
+    @model_validator(mode="after")
+    def inherit_currency_authority(self) -> SourceImportRequest:
+        self.rows = [normalize_currency_mapping(row) for row in self.rows]
+        return self
 
 
 class SourceRevisionResponse(BaseModel):

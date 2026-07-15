@@ -17,7 +17,8 @@ import pytest
 from business_api.account_security import PostgresAccountSecurityStore
 from business_api.app import _scope_project_payload
 from business_api.impact import ImpactGraph
-from business_api.models import MutationDryRunRequest, UserContext
+from business_api.models import MutationDryRunRequest, SourceImportRequest, UserContext
+from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import (
     PostgresBusinessRepository,
     _authoritative_json_dump,
@@ -133,6 +134,49 @@ def test_authoritative_json_dump_normalizes_postgres_scalars() -> None:
         "at": "2026-07-12T00:00:00+00:00",
         "id": "00000000-0000-0000-0000-000000000001",
     }
+
+
+def test_postgres_source_import_and_readback_inherit_usd(postgres_dsn: str) -> None:
+    response = _run_async(_assert_postgres_usd_source_import(postgres_dsn))
+    assert response.rows_imported == 1
+
+    provider = PostgresReadModelProvider(postgres_dsn)
+    try:
+        payload = provider.source_transactions(source_keys=("ramp",))
+    finally:
+        provider.close()
+    assert payload["base_currency"] == "USD"
+    assert payload["rows"][0]["raw_json"]["currency"] == "USD"
+
+
+async def _assert_postgres_usd_source_import(postgres_dsn: str):
+    repository = PostgresBusinessRepository(postgres_dsn)
+    try:
+        response = await repository.import_source(
+            SourceImportRequest(
+                source_kind="source_rows",
+                source_key="ramp",
+                base_revision=0,
+                client_import_id="usd-authority-real-pg",
+                rows=[{"record_key": "ramp:usd-1", "amount": "12.50"}],
+            ),
+            user=UserContext(user_id="user-1", org_id="local"),
+            impact=ImpactGraph().resolve("import", "source_rows"),
+            operation_id="usd-authority-op",
+            diagnostics_id="usd-authority-diagnostic",
+        )
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "select raw_json from source_transactions where source_key='ramp' and record_key='ramp:usd-1'"
+                )
+                assert (await cur.fetchone())["raw_json"]["currency"] == "USD"
+        return response
+    finally:
+        await repository._pool.close()
 
 
 @pytest.fixture

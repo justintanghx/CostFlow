@@ -9,6 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from .currency import BASE_CURRENCY
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
@@ -173,6 +174,7 @@ async def recalculate_contract_rollups(
         contract_amount = _decimal(row.get("contract_amount"))
         allocated_amount = _decimal(row.get("allocated_amount"))
         values = {
+            "currency": BASE_CURRENCY,
             "contract_id": _text(row.get("contract_id")),
             "project_id": _text(row.get("project_id")),
             "contract_no": _text(row.get("contract_no")),
@@ -285,6 +287,7 @@ async def capture_cost_report_snapshot(
                 values = {}
         snapshot = {
             "schema_version": "cost_report_snapshot.v1",
+            "currency": BASE_CURRENCY,
             "report_type": report_type,
             "project_id": project_id,
             "project_rollup_revision": int(rollup.get("output_revision") or 0),

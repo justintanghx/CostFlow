@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
+from .currency import normalize_currency
 from .models import ReadModelEnvelope, UserContext
 from .read_models import build_read_model_envelope
 
@@ -39,6 +40,7 @@ CANONICAL_FIELDS = (
     "split_row_type",
     "split_basis",
     "remark",
+    "currency",
 )
 PROVENANCE_FIELDS = (
     "source_artifact_path",
@@ -289,8 +291,10 @@ def _require_row_access(payload: Mapping[str, Any], user: UserContext) -> None:
 
 def _source_data_row(row: Mapping[str, Any], *, projection_revision: int) -> dict[str, Any]:
     raw_fields = _json_object(row.get("raw_json"))
+    currency = normalize_currency(raw_fields.get("currency") or row.get("currency"))
     recognition = _json_list(row.get("recognition_rows"))
     canonical = {key: row.get(key) for key in CANONICAL_FIELDS}
+    canonical["currency"] = currency
     provenance = {key: row.get(key) for key in PROVENANCE_FIELDS}
     provenance["logical_row"] = row.get("source_row")
     content_hash = str(row.get("content_hash") or "").strip()
@@ -298,6 +302,7 @@ def _source_data_row(row: Mapping[str, Any], *, projection_revision: int) -> dic
         raise SourceDataUnavailable("authoritative source-row fingerprint is unavailable")
     return {
         "source_type": str(row.get("source_key") or ""),
+        "currency": currency,
         "record_key": str(row.get("record_key") or ""),
         "raw_fields": raw_fields,
         "canonical_fields": canonical,

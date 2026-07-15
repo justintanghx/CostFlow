@@ -15,6 +15,7 @@ from typing import Any
 
 from .analysis_projections import read_analysis_projection
 from .change_events import canonical_content_hash
+from .currency import BASE_CURRENCY
 from .financial_consistency import build_financial_contract
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
@@ -648,6 +649,7 @@ class PostgresReadModelProvider:
             )
         payload = {
             "schema_version": "source_transactions.v2",
+            "base_currency": BASE_CURRENCY,
             "rows": [_row_dict(row) for row in page_rows],
             "limit": clean_limit,
             "has_more": has_more,

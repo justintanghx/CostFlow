@@ -8,6 +8,8 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from .currency import BASE_CURRENCY, normalize_currency
+
 SCHEMA_VERSION = "financial_contract.v1"
 
 METRIC_FIELDS = {
@@ -88,6 +90,7 @@ def build_financial_contract(
     }
     identity = {
         "schema_version": SCHEMA_VERSION,
+        "currency": BASE_CURRENCY,
         "scope": {
             "scope_key": _text(scope_key),
             "project_ids": [project["project_id"] for project in projects],
@@ -111,6 +114,7 @@ def validate_financial_contract(contract: Mapping[str, Any]) -> dict[str, Any]:
     bound = dict(contract)
     identity = {
         "schema_version": bound.get("schema_version"),
+        "currency": normalize_currency(bound.get("currency")),
         "scope": bound.get("scope"),
         "project_count": bound.get("project_count"),
         "project_revisions": bound.get("project_revisions"),
