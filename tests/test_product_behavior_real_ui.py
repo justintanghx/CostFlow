@@ -251,13 +251,9 @@ def test_static_duplicate_label_binds_to_declared_view_owner(
     assert budget.objectName() == "budget_jump_project"
     assert budget.property("costflow_action_id") == "budget.jump_project"
     contract = json.loads(
-        (ROOT / "scripts" / "product_behavior_parity_contract_v1.json").read_text(
-            encoding="utf-8"
-        )
+        (ROOT / "scripts" / "product_behavior_parity_contract_v1.json").read_text(encoding="utf-8")
     )
-    inventories = [
-        inventory_gate.build_entry_inventory(repo=ROOT, ref="HEAD", contract=contract)
-    ]
+    inventories = [inventory_gate.build_entry_inventory(repo=ROOT, ref="HEAD", contract=contract)]
     generated = [
         row
         for inventory in inventories
@@ -361,6 +357,131 @@ def test_current_harness_fails_closed_without_staging_runtime(
             runtime_root=ROOT,
             output_path=tmp_path / "observations.json",
         )
+
+
+def test_current_probe_reuses_loopback_cloud_runtime_driver(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import phase9_full_cloud_authority_ui_driver as authority
+
+    values = {
+        "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN": "token-a",
+        "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID": "session-a",
+        "COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID": "account-a",
+        "COSTFLOW_PRODUCT_BEHAVIOR_ORG_ID": "org-a",
+        "COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID": "project-a",
+        "COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL": "http://127.0.0.1:51823",
+        "COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_URL": "http://127.0.0.1:51823",
+    }
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("COSTFLOW_PRODUCT_BEHAVIOR_HTTPS_PROXY", raising=False)
+
+    observed: dict[str, object] = {}
+
+    class FakeFactory:
+        def __init__(self, app) -> None:
+            observed["app"] = app
+
+        def build(self, **kwargs):
+            observed.update(kwargs)
+            return SimpleNamespace(window=real_main_window, close=lambda: None)
+
+        def close(self) -> None:
+            observed["closed"] = True
+
+    monkeypatch.setattr(authority, "DesktopFactory", FakeFactory)
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+
+    probe = harness._build_current_probe(context, QApplication.instance())
+    contract = observed["contract"]
+
+    assert contract.api_url == "http://127.0.0.1:51823"
+    assert contract.org_id == "org-a"
+    assert contract.project_id == "project-a"
+    assert observed["cache_path"] == tmp_path / "verified-cloud-snapshot.json"
+    assert probe.environment_evidence()["backend"] == "postgres_staging"
+    probe.close()
+    assert observed["closed"] is True
+
+
+def test_unresolved_preflight_closes_real_probe_before_failing(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = False
+
+    class FakeProbe:
+        window = real_main_window
+
+        @staticmethod
+        def environment_evidence():
+            return {
+                "backend": "postgres_staging",
+                "production": False,
+                "dangerous_actions_isolated": True,
+                "runtime_binding": _git_binding(),
+            }
+
+        @staticmethod
+        def available_views():
+            return ["flow"]
+
+        @staticmethod
+        def available_imports():
+            return []
+
+        @staticmethod
+        def operation_binding(_operation):
+            raise harness.HarnessError("unresolved")
+
+        @staticmethod
+        def can_capture_scenario(_scenario):
+            return False
+
+        @staticmethod
+        def scenario_binding(_scenario):
+            raise harness.HarnessError("unresolved")
+
+        def close(self):
+            nonlocal closed
+            closed = True
+
+    monkeypatch.setattr(harness, "_build_current_probe", lambda _context, _app: FakeProbe())
+    inventory = json.loads(_inventory(tmp_path / "inventory.json").read_text())
+    inventory["operations"] = [
+        {
+            "operation_id": "view:flow:enter",
+            "scenario_id": "view.flow.structure",
+            "source": "contract_view_operation",
+        }
+    ]
+    _write_json(tmp_path / "inventory.json", inventory)
+
+    with pytest.raises(harness.HarnessError, match="view:flow:enter"):
+        harness.run_harness(
+            kind="current",
+            contract_path=_contract(tmp_path / "contract.json"),
+            fixture_path=_fixture(tmp_path / "fixture.json"),
+            entry_inventory_path=tmp_path / "inventory.json",
+            runtime_root=ROOT,
+            output_path=tmp_path / "observations.json",
+        )
+
+    assert closed is True
 
 
 def test_old_runtime_binding_is_fixed_to_confirmed_2_1_27() -> None:

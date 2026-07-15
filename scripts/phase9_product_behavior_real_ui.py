@@ -750,47 +750,49 @@ def _environment_value(name: str) -> str:
 
 
 def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
-    from scripts.phase9_staging_client_performance import (
-        _DesktopHarness,
-        _LiveHttp,
-        _Session,
+    from scripts.phase9_full_cloud_authority_ui_driver import (
+        AccountSpec,
+        DesktopFactory,
+        DriverContract,
     )
 
-    session = _Session(
-        label="PRODUCT_BEHAVIOR",
+    os.environ.setdefault("PYTEST_CURRENT_TEST", "product-behavior-terminal")
+    account = AccountSpec(
+        context="PRODUCT_BEHAVIOR",
         token=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_TOKEN"),
         session_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID"),
         account_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID"),
+    )
+    timeout = float(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0)
+    business_url = _environment_value("COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL")
+    admin_url = _environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_URL")
+    if business_url.rstrip("/") != admin_url.rstrip("/"):
+        raise HarnessError("product terminal requires one loopback authority endpoint")
+    contract = DriverContract(
+        api_url=business_url,
         org_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ORG_ID"),
         project_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID"),
-    )
-    from costflow.app.main_window import MainWindow
-
-    original_script_dir = MainWindow.script_dir
-    timeout = float(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0)
-    client = _LiveHttp(
-        business_url=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL"),
-        admin_url=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_URL"),
-        session=session,
-        proxy=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_HTTPS_PROXY"),
+        authority_view_key="flow",
+        offline_probe_view_key="flow",
+        accounts=(account, account),
+        imports={},
+        sse_probe_mutations=(),
         timeout_seconds=timeout,
     )
-    MainWindow.script_dir = lambda _self: str(context.profile_root)
+    factory = DesktopFactory(app)
     try:
-        desktop = _DesktopHarness(app=app, client=client, timeout_seconds=timeout)
-        desktop.configure()
+        desktop = factory.build(
+            account=account,
+            contract=contract,
+            profile_root=context.profile_root,
+            cache_path=context.profile_root / "verified-cloud-snapshot.json",
+        )
     except Exception:
-        if "desktop" in locals():
-            desktop.close()
-            desktop.cleanup()
-        client.close()
-        MainWindow.script_dir = original_script_dir
+        factory.close()
         raise
 
     def cleanup() -> None:
-        client.close()
-        desktop.cleanup()
-        MainWindow.script_dir = original_script_dir
+        factory.close()
 
     return _TrackedCostFlowProbe(
         context=context,
@@ -999,10 +1001,15 @@ def run_harness(
                 except (HarnessError, TypeError, ValueError):
                     unresolved.append(scenario_id)
             if unresolved:
-                raise HarnessError(
+                unresolved_error = HarnessError(
                     "tracked runtime-only UI bindings/captures unresolved: "
                     + json.dumps(sorted(set(unresolved)), ensure_ascii=False)
                 )
+                try:
+                    probe.close()
+                finally:
+                    app.processEvents()
+                raise unresolved_error
             for operation in expected_operations:
                 if not isinstance(operation, Mapping):
                     raise HarnessError("entry inventory operation must be an object")
