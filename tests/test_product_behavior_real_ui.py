@@ -73,7 +73,8 @@ def real_main_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
     monkeypatch.setenv("HOME", str(tmp_path / "Home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "Home"))
-    QApplication.instance() or QApplication(["product-behavior-identity-test"])
+    app = QApplication.instance() or QApplication(["product-behavior-identity-test"])
+    assert app is not None
     from costflow.app.main_window import MainWindow
 
     window = MainWindow()
@@ -87,7 +88,8 @@ def real_main_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
 
 
 def test_real_window_identity_rejects_generic_qmainwindow() -> None:
-    QApplication.instance() or QApplication(["product-behavior-fake-window-test"])
+    app = QApplication.instance() or QApplication(["product-behavior-fake-window-test"])
+    assert app is not None
     fake = QMainWindow()
 
     with pytest.raises(harness.HarnessError, match="exact CostFlow MainWindow"):

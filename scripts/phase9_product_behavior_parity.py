@@ -31,8 +31,22 @@ from typing import Any
 
 try:
     from scripts.phase9_product_behavior_runner import EvidenceError, validate_entry_operations
+    from scripts.product_behavior_runtime_required import (
+        SCHEMA as RUNTIME_REQUIRED_SCHEMA,
+    )
+    from scripts.product_behavior_runtime_required import (
+        canonical_sha256,
+        file_descriptor,
+    )
 except ModuleNotFoundError:  # direct ``python scripts/...`` execution
     from phase9_product_behavior_runner import EvidenceError, validate_entry_operations
+    from product_behavior_runtime_required import (
+        SCHEMA as RUNTIME_REQUIRED_SCHEMA,
+    )
+    from product_behavior_runtime_required import (
+        canonical_sha256,
+        file_descriptor,
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONTRACT = Path(__file__).with_name("product_behavior_parity_contract_v1.json")
@@ -570,6 +584,258 @@ def _classify(
     }
 
 
+def _terminal_runtime_coverage(
+    payload: Mapping[str, Any],
+    *,
+    old_binding: Mapping[str, Any],
+    current_binding: Mapping[str, Any],
+) -> tuple[set[str], set[str], list[dict[str, Any]]]:
+    """Return only exact-bound, file-backed terminal evidence coverage."""
+
+    covered_operations: set[str] = set()
+    covered_scenarios: set[str] = set()
+    accepted: list[dict[str, Any]] = []
+    nodes = payload.get("evidence_nodes")
+    iterable = nodes.values() if isinstance(nodes, Mapping) else []
+    for raw in iterable:
+        node = raw if isinstance(raw, Mapping) else {}
+        if node.get("terminal_product_evidence") is not True:
+            continue
+        if node.get("old_binding") != dict(old_binding) or node.get("current_binding") != dict(
+            current_binding
+        ):
+            continue
+        descriptor = node.get("evidence")
+        if not isinstance(descriptor, Mapping):
+            continue
+        path = Path(str(descriptor.get("path") or ""))
+        if not path.is_file():
+            continue
+        actual = file_descriptor(path)
+        if any(
+            str(descriptor.get(field) or "").casefold()
+            != str(actual[field]).casefold()
+            for field in ("size", "sha256")
+        ):
+            continue
+        operation_ids = node.get("operation_ids")
+        scenario_ids = node.get("scenario_ids")
+        if not isinstance(operation_ids, list) or not isinstance(scenario_ids, list):
+            continue
+        classification = str(node.get("classification") or STATUS_UNCHANGED)
+        if classification not in {STATUS_UNCHANGED, STATUS_APPROVED, STATUS_BUG_FIXED}:
+            continue
+        operations = {str(item) for item in operation_ids if str(item)}
+        scenarios = {str(item) for item in scenario_ids if str(item)}
+        if len(operations) != len(operation_ids) or len(scenarios) != len(scenario_ids):
+            continue
+        covered_operations.update(operations)
+        covered_scenarios.update(scenarios)
+        accepted.append(
+            {
+                "node": str(node.get("node") or ""),
+                "operation_ids": sorted(operations),
+                "scenario_ids": sorted(scenarios),
+                "evidence": actual,
+                "status": classification,
+            }
+        )
+    return covered_operations, covered_scenarios, accepted
+
+
+def _decision_runtime_coverage(decisions: Mapping[str, Any]) -> Mapping[str, Any]:
+    nodes: dict[str, Any] = {}
+    for collection in ("approved_changes", "known_bug_fixes"):
+        rows = decisions.get(collection)
+        if not isinstance(rows, list):
+            continue
+        for index, raw in enumerate(rows):
+            decision = raw if isinstance(raw, Mapping) else {}
+            if not str(decision.get("reason") or "").strip() or not str(
+                decision.get("user_instruction_ref") or ""
+            ).strip():
+                continue
+            terminal = decision.get("terminal_evidence")
+            if not isinstance(terminal, Mapping):
+                continue
+            nodes[f"{collection}:{index}"] = {
+                **dict(terminal),
+                "node": str(terminal.get("node") or decision.get("user_instruction_ref") or ""),
+                "classification": (
+                    STATUS_APPROVED if collection == "approved_changes" else STATUS_BUG_FIXED
+                ),
+            }
+    return {"evidence_nodes": nodes}
+
+
+def build_runtime_required_manifest(
+    *,
+    repo: Path,
+    old_ref: str,
+    current_ref: str,
+    contract: Mapping[str, Any],
+    old_entry_inventory_path: Path,
+    current_entry_inventory_path: Path,
+    decisions_path: Path,
+    evidence_map_path: Path,
+) -> dict[str, Any]:
+    """Generate the only runtime subset accepted by harness/runner/evaluator."""
+
+    repo = repo.resolve()
+    old_commit, old_tree = _resolve_ref(repo, old_ref)
+    current_commit, current_tree = _resolve_ref(repo, current_ref)
+    old_binding = {"commit": old_commit, "tree": old_tree}
+    current_binding = {"commit": current_commit, "tree": current_tree}
+    old_inventory = _load_json(old_entry_inventory_path)
+    current_inventory = _load_json(current_entry_inventory_path)
+    decisions = _load_json(decisions_path)
+    evidence_map = _load_json(evidence_map_path)
+    expected_old = build_entry_inventory(repo=repo, ref=old_commit, contract=contract)
+    expected_current = build_entry_inventory(repo=repo, ref=current_commit, contract=contract)
+    errors: list[str] = []
+    if old_inventory != expected_old:
+        errors.append("old entry inventory does not match exact source inventory")
+    if current_inventory != expected_current:
+        errors.append("current entry inventory does not match exact source inventory")
+    if not isinstance(decisions, Mapping):
+        errors.append("decisions must be an object")
+        decisions = {}
+    if not isinstance(evidence_map, Mapping):
+        errors.append("existing evidence map must be an object")
+        evidence_map = {}
+    elif evidence_map.get("schema") != "costflow.existing_ui_evidence_map.v1":
+        errors.append("existing evidence map schema mismatch")
+
+    old_rows = {
+        str(row.get("operation_id") or ""): row
+        for row in expected_old.get("operations", [])
+        if isinstance(row, Mapping)
+    }
+    current_rows = {
+        str(row.get("operation_id") or ""): row
+        for row in expected_current.get("operations", [])
+        if isinstance(row, Mapping)
+    }
+    old_required = set(old_rows)
+    current_required = set(current_rows)
+    satisfied: list[dict[str, Any]] = []
+    for operation_id in sorted(set(old_rows) & set(current_rows)):
+        old_row = old_rows[operation_id]
+        current_row = current_rows[operation_id]
+        if (
+            old_row.get("source") == "static_inventory"
+            and current_row.get("source") == "static_inventory"
+            and old_row.get("inventory_id") == current_row.get("inventory_id")
+            and old_row.get("static_fingerprint") == current_row.get("static_fingerprint")
+        ):
+            old_required.discard(operation_id)
+            current_required.discard(operation_id)
+            satisfied.append(
+                {
+                    "identity": str(old_row.get("inventory_id") or ""),
+                    "operation_id": operation_id,
+                    "category": str(old_row.get("static_category") or ""),
+                    "status": STATUS_UNCHANGED,
+                    "reason": "exact_identity_and_fingerprint",
+                }
+            )
+
+    covered_operations: set[str] = set()
+    covered_scenarios: set[str] = set()
+    accepted_evidence: list[dict[str, Any]] = []
+    for source in (evidence_map, _decision_runtime_coverage(decisions)):
+        operations, scenarios, accepted = _terminal_runtime_coverage(
+            source,
+            old_binding=old_binding,
+            current_binding=current_binding,
+        )
+        covered_operations.update(operations)
+        covered_scenarios.update(scenarios)
+        accepted_evidence.extend(accepted)
+    unknown_covered_operations = covered_operations - (set(old_rows) | set(current_rows))
+    all_scenarios = {str(item.get("id") or "") for item in _expanded_scenarios(contract)}
+    unknown_covered_scenarios = covered_scenarios - all_scenarios
+    if unknown_covered_operations:
+        errors.append("terminal evidence references unknown operation IDs")
+    if unknown_covered_scenarios:
+        errors.append("terminal evidence references unknown scenario IDs")
+    old_required.difference_update(covered_operations)
+    current_required.difference_update(covered_operations)
+    scenario_required = all_scenarios - covered_scenarios
+    for accepted in accepted_evidence:
+        satisfied.append(
+            {
+                "identity": str(accepted.get("node") or ""),
+                "category": "terminal_test_evidence",
+                "status": str(accepted.get("status") or STATUS_UNCHANGED),
+                "reason": "exact_bound_real_test_node",
+                "evidence": accepted,
+                "operation_ids": list(accepted.get("operation_ids") or []),
+                "scenario_ids": list(accepted.get("scenario_ids") or []),
+            }
+        )
+
+    payload: dict[str, Any] = {
+        "schema": RUNTIME_REQUIRED_SCHEMA,
+        "ready": not errors,
+        "errors": errors,
+        "binding": {"old": old_binding, "current": current_binding},
+        "inputs": {
+            "old_entry_inventory": {**file_descriptor(old_entry_inventory_path), "binding": old_binding},
+            "current_entry_inventory": {
+                **file_descriptor(current_entry_inventory_path),
+                "binding": current_binding,
+            },
+            "decisions": file_descriptor(decisions_path),
+            "evidence_map": file_descriptor(evidence_map_path),
+        },
+        "runtime_required": {
+            "old": {
+                "operation_ids": sorted(old_required),
+                "scenario_ids": sorted(scenario_required),
+            },
+            "current": {
+                "operation_ids": sorted(current_required),
+                "scenario_ids": sorted(scenario_required),
+            },
+        },
+        "satisfied_without_runtime": sorted(
+            satisfied, key=lambda item: (str(item.get("category")), str(item.get("identity")))
+        ),
+    }
+    payload["content_fingerprint"] = canonical_sha256(payload)
+    return payload
+
+
+def validate_runtime_required_manifest(
+    *,
+    manifest: Mapping[str, Any],
+    repo: Path,
+    old_ref: str,
+    current_ref: str,
+    contract: Mapping[str, Any],
+    old_entry_inventory_path: Path,
+    current_entry_inventory_path: Path,
+    decisions_path: Path,
+    evidence_map_path: Path,
+) -> dict[str, Any]:
+    expected = build_runtime_required_manifest(
+        repo=repo,
+        old_ref=old_ref,
+        current_ref=current_ref,
+        contract=contract,
+        old_entry_inventory_path=old_entry_inventory_path,
+        current_entry_inventory_path=current_entry_inventory_path,
+        decisions_path=decisions_path,
+        evidence_map_path=evidence_map_path,
+    )
+    if dict(manifest) != expected:
+        raise ValueError("runtime-required manifest does not match generated runtime gaps")
+    if expected["ready"] is not True:
+        raise ValueError("runtime-required manifest inputs are not ready")
+    return expected
+
+
 def _semantic_control_inventory(
     evidence: Mapping[str, Any],
 ) -> dict[str, tuple[str, dict[str, Any]]]:
@@ -640,6 +906,10 @@ def _validate_runner_evidence(
     kind: str,
     oracle_identity: Mapping[str, Any] | None = None,
     expected_entry_inventory: Mapping[str, Any] | None = None,
+    expected_operation_ids: set[str] | None = None,
+    expected_scenario_ids: set[str] | None = None,
+    runtime_manifest_descriptor: Mapping[str, Any] | None = None,
+    expected_entry_inventory_descriptor: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, str]]]:
     errors: list[dict[str, str]] = []
     phase = str(evidence.get("runner_phase") or ("behavior" if kind == "old" else "terminal"))
@@ -843,6 +1113,17 @@ def _validate_runner_evidence(
             prefix="entry_inventory",
         )
     )
+    if expected_entry_inventory_descriptor is not None:
+        for field in ("path", "size", "sha256"):
+            if str(entry_descriptor.get(field) or "").casefold() != str(
+                expected_entry_inventory_descriptor.get(field) or ""
+            ).casefold():
+                errors.append(
+                    {
+                        "scenario": "<entry_inventory>",
+                        "missing_path": f"runtime_manifest.{field}",
+                    }
+                )
     try:
         entry_inventory = _load_json(Path(str(entry_descriptor.get("path") or "")))
     except (OSError, UnicodeError, json.JSONDecodeError):
@@ -867,6 +1148,7 @@ def _validate_runner_evidence(
                 contract=contract,
                 kind=kind,
                 phase=phase,
+                expected_operation_ids=expected_operation_ids,
             )
         except EvidenceError:
             errors.append(
@@ -900,7 +1182,30 @@ def _validate_runner_evidence(
         elif scenario_id:
             errors.append({"scenario": scenario_id, "missing_path": "unique_scenario_id"})
 
-    for required in _expanded_scenarios(contract):
+    required_scenarios = {
+        str(row.get("id") or ""): row for row in _expanded_scenarios(contract)
+    }
+    if expected_scenario_ids is not None:
+        if not expected_scenario_ids <= set(required_scenarios):
+            errors.append(
+                {"scenario": "<runtime_manifest>", "missing_path": "unknown_scenario_ids"}
+            )
+        required_scenarios = {
+            key: required_scenarios[key]
+            for key in sorted(expected_scenario_ids & set(required_scenarios))
+        }
+    if set(scenarios) != set(required_scenarios):
+        errors.append(
+            {"scenario": "<runtime_manifest>", "missing_path": "exact_required_scenarios"}
+        )
+    if runtime_manifest_descriptor is not None and evidence.get(
+        "runtime_required_manifest"
+    ) != dict(runtime_manifest_descriptor):
+        errors.append(
+            {"scenario": "<runtime_manifest>", "missing_path": "descriptor_binding"}
+        )
+
+    for required in required_scenarios.values():
         scenario_id = str(required.get("id") or "")
         scenario = scenarios.get(scenario_id)
         if scenario is None:
@@ -937,6 +1242,8 @@ def evaluate_product_behavior(
     current_evidence: Mapping[str, Any],
     decisions: Mapping[str, Any],
     contract: Mapping[str, Any],
+    runtime_required_manifest: Mapping[str, Any] | None = None,
+    runtime_required_manifest_path: Path | None = None,
 ) -> dict[str, Any]:
     repo = repo.resolve()
     old_commit, old_tree = _resolve_ref(repo, old_ref)
@@ -948,6 +1255,68 @@ def evaluate_product_behavior(
     current_inventory = collect_static_inventory(repo=repo, ref=current_commit, contract=contract)
     old_entries = {item["id"]: item for item in old_inventory["entries"]}
     current_entries = {item["id"]: item for item in current_inventory["entries"]}
+    expected_old_entry_inventory = build_entry_inventory(
+        repo=repo, ref=old_commit, contract=contract
+    )
+    expected_current_entry_inventory = build_entry_inventory(
+        repo=repo, ref=current_commit, contract=contract
+    )
+    manifest_descriptor: Mapping[str, Any] | None = None
+    if runtime_required_manifest is not None:
+        if runtime_required_manifest_path is None:
+            raise ValueError("runtime-required manifest path is required for evidence binding")
+        if _load_json(runtime_required_manifest_path) != dict(runtime_required_manifest):
+            raise ValueError("runtime-required manifest file content mismatch")
+        inputs = runtime_required_manifest.get("inputs")
+        if not isinstance(inputs, Mapping):
+            raise ValueError("runtime-required manifest inputs are missing")
+        old_inventory_path = Path(str(inputs.get("old_entry_inventory", {}).get("path") or ""))
+        current_inventory_path = Path(
+            str(inputs.get("current_entry_inventory", {}).get("path") or "")
+        )
+        decisions_path = Path(str(inputs.get("decisions", {}).get("path") or ""))
+        evidence_map_path = Path(str(inputs.get("evidence_map", {}).get("path") or ""))
+        validate_runtime_required_manifest(
+            manifest=runtime_required_manifest,
+            repo=repo,
+            old_ref=old_commit,
+            current_ref=current_commit,
+            contract=contract,
+            old_entry_inventory_path=old_inventory_path,
+            current_entry_inventory_path=current_inventory_path,
+            decisions_path=decisions_path,
+            evidence_map_path=evidence_map_path,
+        )
+        if _load_json(decisions_path) != dict(decisions):
+            raise ValueError("runtime-required decisions do not match evaluator decisions")
+        required = runtime_required_manifest["runtime_required"]
+        old_required_operations = set(required["old"]["operation_ids"])
+        old_required_scenarios = set(required["old"]["scenario_ids"])
+        current_required_operations = set(required["current"]["operation_ids"])
+        current_required_scenarios = set(required["current"]["scenario_ids"])
+        manifest_descriptor = file_descriptor(runtime_required_manifest_path)
+        old_inventory_descriptor = runtime_required_manifest["inputs"][
+            "old_entry_inventory"
+        ]
+        current_inventory_descriptor = runtime_required_manifest["inputs"][
+            "current_entry_inventory"
+        ]
+    else:
+        old_required_operations = {
+            str(row.get("operation_id") or "")
+            for row in expected_old_entry_inventory.get("operations", [])
+            if isinstance(row, Mapping)
+        }
+        current_required_operations = {
+            str(row.get("operation_id") or "")
+            for row in expected_current_entry_inventory.get("operations", [])
+            if isinstance(row, Mapping)
+        }
+        all_scenarios = {str(row.get("id") or "") for row in _expanded_scenarios(contract)}
+        old_required_scenarios = set(all_scenarios)
+        current_required_scenarios = set(all_scenarios)
+        old_inventory_descriptor = None
+        current_inventory_descriptor = None
 
     classifications: list[dict[str, Any]] = []
     old_semantic = _semantic_control_inventory(old_evidence)
@@ -997,9 +1366,11 @@ def evaluate_product_behavior(
         contract=contract,
         kind="old",
         oracle_identity=oracle_identity,
-        expected_entry_inventory=build_entry_inventory(
-            repo=repo, ref=old_commit, contract=contract
-        ),
+        expected_entry_inventory=expected_old_entry_inventory,
+        expected_operation_ids=old_required_operations,
+        expected_scenario_ids=old_required_scenarios,
+        runtime_manifest_descriptor=manifest_descriptor,
+        expected_entry_inventory_descriptor=old_inventory_descriptor,
     )
     current_scenarios, current_runtime_errors = _validate_runner_evidence(
         evidence=current_evidence,
@@ -1007,9 +1378,11 @@ def evaluate_product_behavior(
         expected_tree=current_tree,
         contract=contract,
         kind="current",
-        expected_entry_inventory=build_entry_inventory(
-            repo=repo, ref=current_commit, contract=contract
-        ),
+        expected_entry_inventory=expected_current_entry_inventory,
+        expected_operation_ids=current_required_operations,
+        expected_scenario_ids=current_required_scenarios,
+        runtime_manifest_descriptor=manifest_descriptor,
+        expected_entry_inventory_descriptor=current_inventory_descriptor,
     )
     runtime_errors = old_runtime_errors + current_runtime_errors
     current_phase = str(current_evidence.get("runner_phase") or "terminal")
@@ -1027,6 +1400,16 @@ def evaluate_product_behavior(
                 {"scenario": "<fixture>", "missing_path": f"same_fixture.{field}"}
             )
 
+    manifest_satisfied_scenarios = {
+        str(scenario_id): str(row.get("status") or STATUS_UNCHANGED)
+        for row in (
+            runtime_required_manifest.get("satisfied_without_runtime", [])
+            if isinstance(runtime_required_manifest, Mapping)
+            else []
+        )
+        if isinstance(row, Mapping)
+        for scenario_id in row.get("scenario_ids", [])
+    }
     for required in _expanded_scenarios(contract):
         scenario_id = str(required.get("id") or "")
         identity = f"runtime:{scenario_id}"
@@ -1056,14 +1439,121 @@ def evaluate_product_behavior(
             if current_scenario
             else None
         )
-        classifications.append(
-            _classify(
-                identity=identity,
-                category="runtime",
-                old=old_payload,
-                current=current_payload,
+        if scenario_id in manifest_satisfied_scenarios and not old_payload and not current_payload:
+            classifications.append(
+                {
+                    "id": identity,
+                    "category": "runtime",
+                    "status": manifest_satisfied_scenarios[scenario_id],
+                    "old_fingerprint": None,
+                    "current_fingerprint": None,
+                    "decision": None,
+                    "evidence": "exact_bound_real_test_node",
+                }
+            )
+        else:
+            classifications.append(
+                _classify(
+                    identity=identity,
+                    category="runtime",
+                    old=old_payload,
+                    current=current_payload,
+                    decisions=decisions,
+                )
+            )
+
+    old_operation_rows = {
+        str(row.get("operation_id") or ""): row
+        for row in old_evidence.get("entry_operations", [])
+        if isinstance(row, Mapping)
+    }
+    current_operation_rows = {
+        str(row.get("operation_id") or ""): row
+        for row in current_evidence.get("entry_operations", [])
+        if isinstance(row, Mapping)
+    }
+    satisfied_operations = {
+        str(operation_id): str(row.get("status") or STATUS_UNCHANGED)
+        for row in (
+            runtime_required_manifest.get("satisfied_without_runtime", [])
+            if isinstance(runtime_required_manifest, Mapping)
+            else []
+        )
+        if isinstance(row, Mapping)
+        for operation_id in (
+            [row.get("operation_id")]
+            if row.get("operation_id")
+            else row.get("operation_ids", [])
+        )
+    }
+    all_operation_ids = {
+        str(row.get("operation_id") or "")
+        for inventory in (expected_old_entry_inventory, expected_current_entry_inventory)
+        for row in inventory.get("operations", [])
+        if isinstance(row, Mapping)
+    }
+    operation_matrix: list[dict[str, Any]] = []
+    for operation_id in sorted(all_operation_ids):
+        old_row = old_operation_rows.get(operation_id)
+        current_row = current_operation_rows.get(operation_id)
+        if operation_id in satisfied_operations and old_row is None and current_row is None:
+            classification = {
+                "id": f"operation:{operation_id}",
+                "category": "entry_operation",
+                "status": satisfied_operations[operation_id],
+                "old_fingerprint": None,
+                "current_fingerprint": None,
+                "decision": None,
+                "evidence": "satisfied_without_runtime",
+            }
+        else:
+            classification_identity = (
+                operation_id.removeprefix("inventory:")
+                if operation_id.startswith("inventory:")
+                else f"operation:{operation_id}"
+            )
+            classification = _classify(
+                identity=classification_identity,
+                category="entry_operation",
+                old=(
+                    {"fingerprint": _fingerprint(_normalized_runtime(old_row.get("state", {})))}
+                    if old_row
+                    else None
+                ),
+                current=(
+                    {
+                        "fingerprint": _fingerprint(
+                            _normalized_runtime(current_row.get("state", {}))
+                        )
+                    }
+                    if current_row
+                    else None
+                ),
                 decisions=decisions,
             )
+        classifications.append(classification)
+        measurements = (
+            current_row.get("measurements", []) if isinstance(current_row, Mapping) else []
+        )
+        operation_matrix.append(
+            {
+                "operation_id": operation_id,
+                "status": classification["status"],
+                **(
+                    {
+                        "stable_ms": max(
+                            (
+                                float(row.get("stable_ms") or 0)
+                                for row in measurements
+                                if isinstance(row, Mapping)
+                            ),
+                            default=0.0,
+                        )
+                    }
+                    if current_phase == "terminal"
+                    else {}
+                ),
+            }
         )
 
     for error in runtime_errors:
@@ -1104,28 +1594,8 @@ def evaluate_product_behavior(
         "current_feature_total": len(current_entries) + len(_expanded_scenarios(contract)),
         "scan_errors": scan_errors,
         "runtime_evidence_errors": runtime_errors,
-        "entry_operation_matrix": [
-            {
-                "operation_id": operation.get("operation_id"),
-                "status": operation.get("status"),
-                **(
-                    {
-                        "stable_ms": max(
-                            (
-                                float(row.get("stable_ms") or 0)
-                                for row in operation.get("measurements", [])
-                                if isinstance(row, Mapping)
-                            ),
-                            default=0.0,
-                        )
-                    }
-                    if current_phase == "terminal"
-                    else {}
-                ),
-            }
-            for operation in current_evidence.get("entry_operations", [])
-            if isinstance(operation, Mapping)
-        ],
+        "runtime_required_manifest": manifest_descriptor,
+        "entry_operation_matrix": operation_matrix,
         "slowest_top_n": (
             current_evidence.get("entry_operation_summary", {}).get("slowest_top_n", [])
             if current_phase == "terminal"
@@ -1156,6 +1626,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--current-evidence", type=Path, required=True)
     evaluate.add_argument("--decisions", type=Path, required=True)
     evaluate.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
+    evaluate.add_argument("--runtime-required-manifest", type=Path)
     evaluate.add_argument("--output", type=Path, required=True)
     inventory = subparsers.add_parser(
         "entry-inventory", help="generate exact-ref UI entry inventory"
@@ -1164,6 +1635,18 @@ def build_parser() -> argparse.ArgumentParser:
     inventory.add_argument("--ref", required=True)
     inventory.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
     inventory.add_argument("--output", type=Path, required=True)
+    runtime_required = subparsers.add_parser(
+        "runtime-required", help="generate exact-bound runtime gap manifest"
+    )
+    runtime_required.add_argument("--repo", type=Path, default=ROOT)
+    runtime_required.add_argument("--old-ref", required=True)
+    runtime_required.add_argument("--current-ref", required=True)
+    runtime_required.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
+    runtime_required.add_argument("--old-entry-inventory", type=Path, required=True)
+    runtime_required.add_argument("--current-entry-inventory", type=Path, required=True)
+    runtime_required.add_argument("--decisions", type=Path, required=True)
+    runtime_required.add_argument("--evidence-map", type=Path, required=True)
+    runtime_required.add_argument("--output", type=Path, required=True)
     return parser
 
 
@@ -1177,8 +1660,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         _write_report(args.output, inventory)
         return 0 if inventory["ready"] else 1
+    if args.command == "runtime-required":
+        manifest = build_runtime_required_manifest(
+            repo=args.repo,
+            old_ref=args.old_ref,
+            current_ref=args.current_ref,
+            contract=_load_json(args.contract),
+            old_entry_inventory_path=args.old_entry_inventory,
+            current_entry_inventory_path=args.current_entry_inventory,
+            decisions_path=args.decisions,
+            evidence_map_path=args.evidence_map,
+        )
+        _write_report(args.output, manifest)
+        return 0 if manifest["ready"] else 1
     if args.command != "evaluate":
         raise AssertionError(f"unexpected command: {args.command}")
+    runtime_manifest = (
+        _load_json(args.runtime_required_manifest)
+        if args.runtime_required_manifest is not None
+        else None
+    )
     report = evaluate_product_behavior(
         repo=args.repo,
         old_ref=args.old_ref,
@@ -1188,6 +1689,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         current_evidence=_load_json(args.current_evidence),
         decisions=_load_json(args.decisions),
         contract=_load_json(args.contract),
+        runtime_required_manifest=runtime_manifest,
+        runtime_required_manifest_path=args.runtime_required_manifest,
     )
     _write_report(args.output, report)
     digest = hashlib.sha256(args.output.read_bytes()).hexdigest()

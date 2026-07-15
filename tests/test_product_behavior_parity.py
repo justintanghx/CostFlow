@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from scripts import phase9_product_behavior_parity as gate
+from scripts.product_behavior_runtime_required import canonical_sha256
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -44,6 +45,12 @@ def history_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
     (repo / "costflow" / "views").mkdir(parents=True)
     (repo / "tests").mkdir()
     (repo / "costflow" / "__init__.py").write_text('__version__ = "2.1.27"\n', encoding="utf-8")
+    (repo / "costflow" / "views" / "unchanged.py").write_text(
+        "def build_unchanged():\n"
+        "    stable_button = QPushButton('Stable')\n"
+        "    return stable_button\n",
+        encoding="utf-8",
+    )
     (repo / "costflow" / "views" / "surface.py").write_text(
         "from enum import Enum\n"
         "class ViewMode(str, Enum):\n"
@@ -224,6 +231,237 @@ def _write_fixture(path: Path, *, value: int = 1) -> Path:
     )
     return path
 
+
+def _write_runtime_manifest_inputs(
+    tmp_path: Path,
+    *,
+    repo: Path,
+    old_commit: str,
+    current_commit: str,
+    contract: dict,
+) -> tuple[Path, Path, Path, Path]:
+    old_inventory = gate.build_entry_inventory(repo=repo, ref=old_commit, contract=contract)
+    current_inventory = gate.build_entry_inventory(
+        repo=repo, ref=current_commit, contract=contract
+    )
+    old_path = tmp_path / "old-entry-inventory.json"
+    current_path = tmp_path / "current-entry-inventory.json"
+    decisions_path = tmp_path / "decisions.json"
+    evidence_map_path = tmp_path / "evidence-map.json"
+    old_path.write_text(json.dumps(old_inventory), encoding="utf-8")
+    current_path.write_text(json.dumps(current_inventory), encoding="utf-8")
+    decisions_path.write_text(
+        json.dumps({"approved_changes": [], "known_bug_fixes": []}), encoding="utf-8"
+    )
+    evidence_map_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.existing_ui_evidence_map.v1",
+                "binding": current_inventory["binding"],
+                "evidence_nodes": {
+                    "E01": {
+                        "terminal_product_evidence": False,
+                        "node": "tests/test_surface.py::test_flow_filter_changes_visible_record_ids",
+                    }
+                },
+                "summary": {"expanded_scenarios_with_terminal_product_evidence": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return old_path, current_path, decisions_path, evidence_map_path
+
+
+def _load_entry_inventory(evidence: dict) -> dict:
+    return json.loads(Path(evidence["entry_inventory"]["path"]).read_text(encoding="utf-8"))
+
+
+def test_runtime_required_manifest_skips_only_exact_static_equivalence(
+    history_repo: tuple[Path, str, str, str, str], tmp_path: Path
+) -> None:
+    repo, old_commit, _old_tree, current_commit, _current_tree = history_repo
+    contract = _mini_contract()
+    old_path, current_path, decisions_path, evidence_map_path = (
+        _write_runtime_manifest_inputs(
+            tmp_path,
+            repo=repo,
+            old_commit=old_commit,
+            current_commit=current_commit,
+            contract=contract,
+        )
+    )
+
+    manifest = gate.build_runtime_required_manifest(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        contract=contract,
+        old_entry_inventory_path=old_path,
+        current_entry_inventory_path=current_path,
+        decisions_path=decisions_path,
+        evidence_map_path=evidence_map_path,
+    )
+
+    assert manifest["ready"] is True
+    assert "view:flow:enter" in manifest["runtime_required"]["old"]["operation_ids"]
+    assert "view.flow.structure" in manifest["runtime_required"]["old"]["scenario_ids"]
+    skipped = {row["identity"] for row in manifest["satisfied_without_runtime"]}
+    assert any(":stable:" in identity for identity in skipped)
+    old_required = set(manifest["runtime_required"]["old"]["operation_ids"])
+    assert all(f"inventory:{identity}" not in old_required for identity in skipped)
+
+
+def test_runtime_required_manifest_rejects_shrinking_and_forged_evidence_hash(
+    history_repo: tuple[Path, str, str, str, str], tmp_path: Path
+) -> None:
+    repo, old_commit, _old_tree, current_commit, _current_tree = history_repo
+    contract = _mini_contract()
+    old_path, current_path, decisions_path, evidence_map_path = (
+        _write_runtime_manifest_inputs(
+            tmp_path,
+            repo=repo,
+            old_commit=old_commit,
+            current_commit=current_commit,
+            contract=contract,
+        )
+    )
+    manifest = gate.build_runtime_required_manifest(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        contract=contract,
+        old_entry_inventory_path=old_path,
+        current_entry_inventory_path=current_path,
+        decisions_path=decisions_path,
+        evidence_map_path=evidence_map_path,
+    )
+    shrunk = json.loads(json.dumps(manifest))
+    shrunk["runtime_required"]["old"]["operation_ids"].pop()
+    unsigned = dict(shrunk)
+    unsigned.pop("content_fingerprint")
+    shrunk["content_fingerprint"] = canonical_sha256(unsigned)
+
+    with pytest.raises(ValueError, match="does not match generated runtime gaps"):
+        gate.validate_runtime_required_manifest(
+            manifest=shrunk,
+            repo=repo,
+            old_ref=old_commit,
+            current_ref=current_commit,
+            contract=contract,
+            old_entry_inventory_path=old_path,
+            current_entry_inventory_path=current_path,
+            decisions_path=decisions_path,
+            evidence_map_path=evidence_map_path,
+        )
+    forged = json.loads(json.dumps(manifest))
+    forged["inputs"]["evidence_map"]["sha256"] = "0" * 64
+    unsigned = dict(forged)
+    unsigned.pop("content_fingerprint")
+    forged["content_fingerprint"] = canonical_sha256(unsigned)
+    with pytest.raises(ValueError, match="does not match generated runtime gaps"):
+        gate.validate_runtime_required_manifest(
+            manifest=forged,
+            repo=repo,
+            old_ref=old_commit,
+            current_ref=current_commit,
+            contract=contract,
+            old_entry_inventory_path=old_path,
+            current_entry_inventory_path=current_path,
+            decisions_path=decisions_path,
+            evidence_map_path=evidence_map_path,
+        )
+
+
+def test_runtime_required_gap_missing_from_runner_stays_missing_or_drifted(
+    history_repo: tuple[Path, str, str, str, str], tmp_path: Path
+) -> None:
+    repo, old_commit, old_tree, current_commit, current_tree = history_repo
+    contract = _mini_contract()
+    old_asset = _write_old_asset(tmp_path / "CostFlow-2.1.27-full.nupkg")
+    current_asset = tmp_path / "CostFlow-2.2.2.exe"
+    current_asset.write_bytes(b"signed-current")
+    fixture = _write_fixture(tmp_path / "fixture.json")
+    old_evidence = _runner_evidence(
+        old_commit,
+        old_tree,
+        fixture=fixture,
+        runtime_asset=old_asset,
+        kind="old",
+        repo=repo,
+        contract=contract,
+    )
+    current_evidence = _runner_evidence(
+        current_commit,
+        current_tree,
+        fixture=fixture,
+        runtime_asset=current_asset,
+        kind="current",
+        repo=repo,
+        contract=contract,
+    )
+    decisions_path = tmp_path / "decisions.json"
+    decisions = {"approved_changes": [], "known_bug_fixes": []}
+    decisions_path.write_text(json.dumps(decisions), encoding="utf-8")
+    evidence_map_path = tmp_path / "evidence-map.json"
+    evidence_map_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.existing_ui_evidence_map.v1",
+                "binding": {"commit": current_commit, "tree": current_tree},
+                "evidence_nodes": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest = gate.build_runtime_required_manifest(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        contract=contract,
+        old_entry_inventory_path=Path(old_evidence["entry_inventory"]["path"]),
+        current_entry_inventory_path=Path(current_evidence["entry_inventory"]["path"]),
+        decisions_path=decisions_path,
+        evidence_map_path=evidence_map_path,
+    )
+    manifest_path = tmp_path / "runtime-required.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    manifest_descriptor = {
+        "path": str(manifest_path.resolve()),
+        "size": manifest_path.stat().st_size,
+        "sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+    }
+    for kind, evidence in (("old", old_evidence), ("current", current_evidence)):
+        required = set(manifest["runtime_required"][kind]["operation_ids"])
+        evidence["entry_operations"] = [
+            row for row in evidence["entry_operations"] if row["operation_id"] in required
+        ]
+        _validated, summary = gate.validate_entry_operations(
+            evidence["entry_operations"],
+            entry_inventory=_load_entry_inventory(evidence),
+            contract=contract,
+            kind=kind,
+            phase="behavior" if kind == "old" else "terminal",
+            expected_operation_ids=required,
+        )
+        evidence["entry_operation_summary"] = summary
+        evidence["runtime_required_manifest"] = manifest_descriptor
+    current_evidence["entry_operations"].pop()
+
+    report = gate.evaluate_product_behavior(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        oracle_identity=_confirmed_identity(repo, old_commit, old_tree, old_asset),
+        old_evidence=old_evidence,
+        current_evidence=current_evidence,
+        decisions=decisions,
+        contract=contract,
+        runtime_required_manifest=manifest,
+        runtime_required_manifest_path=manifest_path,
+    )
+
+    assert report["behavior_ready"] is False
+    assert report["counts"]["MISSING_OR_DRIFTED"] > 0
 
 def _runner_evidence(
     commit: str,

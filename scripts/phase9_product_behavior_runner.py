@@ -21,6 +21,25 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+try:
+    from scripts.product_behavior_runtime_required import (
+        RuntimeManifestError,
+        load_manifest,
+        required_ids,
+    )
+    from scripts.product_behavior_runtime_required import (
+        file_descriptor as runtime_file_descriptor,
+    )
+except ModuleNotFoundError:  # direct ``python scripts/...`` execution
+    from product_behavior_runtime_required import (
+        RuntimeManifestError,
+        load_manifest,
+        required_ids,
+    )
+    from product_behavior_runtime_required import (
+        file_descriptor as runtime_file_descriptor,
+    )
+
 RUNNER_SCHEMA = "costflow.product_behavior_runner.v1"
 OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
@@ -150,6 +169,9 @@ def _validated_observations(
     contract: Mapping[str, Any],
     entry_inventory: Mapping[str, Any],
     phase: str,
+    required_operation_ids: set[str] | None = None,
+    required_scenario_ids: set[str] | None = None,
+    runtime_manifest_descriptor: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if payload.get("schema") != OBSERVATIONS_SCHEMA:
         raise EvidenceError(f"harness schema must equal {OBSERVATIONS_SCHEMA}")
@@ -190,6 +212,10 @@ def _validated_observations(
         scenarios[scenario_id] = raw
 
     expected = {str(item.get("id") or ""): item for item in _expanded_scenarios(contract)}
+    if required_scenario_ids is not None:
+        if not required_scenario_ids <= set(expected):
+            raise EvidenceError("runtime manifest references unknown scenario IDs")
+        expected = {key: expected[key] for key in sorted(required_scenario_ids)}
     if set(scenarios) != set(expected):
         raise EvidenceError("harness scenarios do not exactly cover the contract")
     for scenario_id, required in expected.items():
@@ -221,7 +247,12 @@ def _validated_observations(
         contract=contract,
         kind=kind,
         phase=phase,
+        expected_operation_ids=required_operation_ids,
     )
+    if runtime_manifest_descriptor is not None:
+        observed_descriptor = payload.get("runtime_required_manifest")
+        if observed_descriptor != dict(runtime_manifest_descriptor):
+            raise EvidenceError("harness runtime-required manifest descriptor mismatch")
     return {
         "isolation": isolation,
         "views": sorted(actual_views),
@@ -229,6 +260,9 @@ def _validated_observations(
         "scenarios": [scenarios[key] for key in sorted(scenarios)],
         "entry_operations": entry_operations,
         "entry_operation_summary": entry_summary,
+        "runtime_required_manifest": (
+            dict(runtime_manifest_descriptor) if runtime_manifest_descriptor is not None else None
+        ),
     }
 
 
@@ -239,6 +273,7 @@ def validate_entry_operations(
     contract: Mapping[str, Any],
     kind: str,
     phase: str = "terminal",
+    expected_operation_ids: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if not isinstance(raw_operations, list):
         raise EvidenceError("entry_operations must be a list")
@@ -248,6 +283,10 @@ def validate_entry_operations(
     expected = {
         str(row.get("operation_id") or ""): row for row in expected_rows if isinstance(row, Mapping)
     }
+    if expected_operation_ids is not None:
+        if not expected_operation_ids <= set(expected):
+            raise EvidenceError("runtime manifest references unknown entry operation IDs")
+        expected = {key: expected[key] for key in sorted(expected_operation_ids)}
     observed: dict[str, dict[str, Any]] = {}
     for raw in raw_operations:
         if not isinstance(raw, dict):
@@ -600,6 +639,22 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     )
     if inventory_binding != source:
         raise EvidenceError("entry inventory source binding mismatch")
+    runtime_manifest_descriptor: Mapping[str, Any] | None = None
+    if args.runtime_required_manifest is not None:
+        try:
+            runtime_manifest = load_manifest(args.runtime_required_manifest)
+            required_operation_ids, required_scenario_ids = required_ids(
+                runtime_manifest,
+                kind=args.kind,
+                binding=source,
+                entry_inventory_path=args.entry_inventory,
+            )
+        except RuntimeManifestError as exc:
+            raise EvidenceError(str(exc)) from exc
+        runtime_manifest_descriptor = runtime_file_descriptor(args.runtime_required_manifest)
+    else:
+        required_operation_ids = None
+        required_scenario_ids = None
 
     try:
         command = json.loads(args.harness_command_json)
@@ -621,6 +676,15 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
                 "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE": str(args.fixture.resolve()),
                 "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256": str(fixture["sha256"]),
                 "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
+                **(
+                    {
+                        "COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_REQUIRED_MANIFEST": str(
+                            args.runtime_required_manifest.resolve()
+                        )
+                    }
+                    if args.runtime_required_manifest is not None
+                    else {}
+                ),
             }
         )
         completed = subprocess.run(
@@ -640,6 +704,9 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             contract=contract,
             entry_inventory=entry_inventory,
             phase=phase,
+            required_operation_ids=required_operation_ids,
+            required_scenario_ids=required_scenario_ids,
+            runtime_manifest_descriptor=runtime_manifest_descriptor,
         )
 
     command_sha256 = hashlib.sha256(
@@ -653,6 +720,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         "runtime_asset": runtime_asset,
         "fixture": fixture,
         "entry_inventory": {**_descriptor(args.entry_inventory), "binding": source},
+        "runtime_required_manifest": runtime_manifest_descriptor,
         "harness": {
             "command_sha256": command_sha256,
             "exit_code": 0,
@@ -671,6 +739,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument("--contract", type=Path, required=True)
     collect_parser.add_argument("--fixture", type=Path, required=True)
     collect_parser.add_argument("--entry-inventory", type=Path, required=True)
+    collect_parser.add_argument("--runtime-required-manifest", type=Path)
     collect_parser.add_argument("--runtime-asset", type=Path, required=True)
     collect_parser.add_argument("--oracle-identity", type=Path)
     collect_parser.add_argument("--source-commit", default="")

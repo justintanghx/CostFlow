@@ -33,6 +33,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+try:
+    from scripts.product_behavior_runtime_required import (
+        RuntimeManifestError,
+        file_descriptor,
+        load_manifest,
+        required_ids,
+    )
+except ModuleNotFoundError:  # direct ``python scripts/...`` execution
+    from product_behavior_runtime_required import (
+        RuntimeManifestError,
+        file_descriptor,
+        load_manifest,
+        required_ids,
+    )
+
 OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
 FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
@@ -773,6 +788,7 @@ def run_harness(
     contract_path: Path,
     fixture_path: Path,
     entry_inventory_path: Path,
+    runtime_required_manifest_path: Path | None = None,
     runtime_root: Path,
     output_path: Path,
 ) -> dict[str, Any]:
@@ -787,7 +803,28 @@ def run_harness(
         raise HarnessError(f"fixture schema must equal {FIXTURE_SCHEMA}")
     if inventory.get("schema") != ENTRY_INVENTORY_SCHEMA or inventory.get("ready") is not True:
         raise HarnessError("entry inventory must be ready")
-    binding = _runtime_binding(kind=kind, runtime_root=runtime_root, inventory=inventory)
+    source_binding = _runtime_binding(kind=kind, runtime_root=runtime_root, inventory=inventory)
+    runtime_manifest: Mapping[str, Any] | None = None
+    if runtime_required_manifest_path is not None:
+        try:
+            runtime_manifest = load_manifest(runtime_required_manifest_path)
+            required_operation_ids, required_scenario_ids = required_ids(
+                runtime_manifest,
+                kind=kind,
+                binding=source_binding,
+                entry_inventory_path=entry_inventory_path,
+            )
+        except RuntimeManifestError as exc:
+            raise HarnessError(str(exc)) from exc
+    else:
+        required_operation_ids = {
+            str(row.get("operation_id") or "")
+            for row in inventory.get("operations", [])
+            if isinstance(row, Mapping)
+        }
+        required_scenario_ids = {
+            str(row.get("id") or "") for row in _expanded_scenarios(contract)
+        }
     fixture_sha256 = _sha256(fixture_path)
     expected_sha256 = os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256", "")
     if expected_sha256 and expected_sha256.casefold() != fixture_sha256.casefold():
@@ -809,7 +846,7 @@ def run_harness(
                 contract=contract,
                 entry_inventory=inventory,
                 runtime_root=runtime_root.resolve(),
-                runtime_binding=binding,
+                runtime_binding=source_binding,
             )
             try:
                 probe = (
@@ -836,9 +873,23 @@ def run_harness(
 
             operations: list[dict[str, Any]] = []
             operation_ids: set[str] = set()
-            expected_operations = inventory.get("operations")
+            all_operations = inventory.get("operations")
+            expected_operations = (
+                [
+                    row
+                    for row in all_operations
+                    if isinstance(row, Mapping)
+                    and str(row.get("operation_id") or "") in required_operation_ids
+                ]
+                if isinstance(all_operations, list)
+                else None
+            )
             if not isinstance(expected_operations, list):
                 raise HarnessError("entry inventory operations must be a list")
+            if {
+                str(row.get("operation_id") or "") for row in expected_operations
+            } != required_operation_ids:
+                raise HarnessError("runtime manifest references unknown entry operation IDs")
             unresolved: list[str] = []
             for operation in expected_operations:
                 operation_id = (
@@ -850,7 +901,13 @@ def run_harness(
                     probe.operation_binding(dict(operation))
                 except (HarnessError, TypeError, ValueError):
                     unresolved.append(operation_id)
-            expanded_scenarios = _expanded_scenarios(contract)
+            expanded_scenarios = [
+                row
+                for row in _expanded_scenarios(contract)
+                if str(row.get("id") or "") in required_scenario_ids
+            ]
+            if {str(row.get("id") or "") for row in expanded_scenarios} != required_scenario_ids:
+                raise HarnessError("runtime manifest references unknown scenario IDs")
             for scenario in expanded_scenarios:
                 scenario_id = str(scenario.get("id") or "")
                 try:
@@ -872,10 +929,10 @@ def run_harness(
                 if not operation_id or operation_id in operation_ids or not scenario_id:
                     raise HarnessError("entry inventory operation identity is invalid")
                 operation_ids.add(operation_id)
-                binding = probe.operation_binding(dict(operation))
-                if not isinstance(binding, Mapping):
+                control_binding = probe.operation_binding(dict(operation))
+                if not isinstance(control_binding, Mapping):
                     raise HarnessError(f"operation {operation_id} lacks a Qt binding")
-                control_id, snapshot = _perform(binding, window)
+                control_id, snapshot = _perform(control_binding, window)
                 state = probe.capture_operation_state(dict(operation))
                 if not isinstance(state, Mapping):
                     raise HarnessError(f"operation {operation_id} lacks structured state")
@@ -886,7 +943,7 @@ def run_harness(
                         "status": "GREEN",
                         "ui_entrypoint": control_id,
                         "semantic_control_id": str(
-                            binding.get("semantic_control_id") or operation_id
+                            control_binding.get("semantic_control_id") or operation_id
                         ),
                         "state": {**dict(state), "qt_observation": snapshot},
                     }
@@ -897,10 +954,10 @@ def run_harness(
             driver_sha256 = _sha256(driver_path)
             for scenario in expanded_scenarios:
                 scenario_id = str(scenario["id"])
-                binding = probe.scenario_binding(dict(scenario))
-                if not isinstance(binding, Mapping):
+                control_binding = probe.scenario_binding(dict(scenario))
+                if not isinstance(control_binding, Mapping):
                     raise HarnessError(f"scenario {scenario_id} lacks a Qt binding")
-                control_id, _snapshot = _perform(binding, window)
+                control_id, _snapshot = _perform(control_binding, window)
                 state = probe.capture_scenario_state(dict(scenario))
                 if not isinstance(state, Mapping):
                     raise HarnessError(f"scenario {scenario_id} lacks structured state")
@@ -914,10 +971,12 @@ def run_harness(
                         "execution": {
                             "driver": "real_ui",
                             "entrypoint": control_id,
-                            "actions": [str(binding.get("interaction", {}).get("kind") or "")],
+                            "actions": [
+                                str(control_binding.get("interaction", {}).get("kind") or "")
+                            ],
                             "observed_control_ids": [control_id],
                             "semantic_control_id": str(
-                                binding.get("semantic_control_id") or scenario_id
+                                control_binding.get("semantic_control_id") or scenario_id
                             ),
                             "driver_sha256": driver_sha256,
                         },
@@ -942,12 +1001,17 @@ def run_harness(
             "fixture_reset": True,
             "adapter_environment": environment,
         },
-        "runtime_binding": binding,
+        "runtime_binding": source_binding,
         "driver": {
             "kind": "tracked_costflow_source_runtime",
             "path": str(Path(__file__).resolve()),
             "sha256": _sha256(Path(__file__).resolve()),
         },
+        "runtime_required_manifest": (
+            file_descriptor(runtime_required_manifest_path)
+            if runtime_required_manifest_path is not None
+            else None
+        ),
         "views": views,
         "imports": imports,
         "entry_operations": operations,
@@ -965,6 +1029,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kind", choices=("old", "current"), required=True)
     parser.add_argument("--contract", type=Path, required=True)
     parser.add_argument("--entry-inventory", type=Path, required=True)
+    parser.add_argument("--runtime-required-manifest", type=Path)
     parser.add_argument("--runtime-root", type=Path, required=True)
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--output", type=Path)
@@ -975,6 +1040,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     fixture = args.fixture or Path(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE", ""))
     output = args.output or Path(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT", ""))
+    runtime_required_manifest = args.runtime_required_manifest
+    if runtime_required_manifest is None:
+        value = str(
+            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_RUNTIME_REQUIRED_MANIFEST") or ""
+        ).strip()
+        runtime_required_manifest = Path(value) if value else None
     if not str(fixture) or not str(output):
         return 1
     try:
@@ -983,6 +1054,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             contract_path=args.contract,
             fixture_path=fixture,
             entry_inventory_path=args.entry_inventory,
+            runtime_required_manifest_path=runtime_required_manifest,
             runtime_root=args.runtime_root,
             output_path=output,
         )

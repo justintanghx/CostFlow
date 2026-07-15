@@ -6,6 +6,8 @@ import sys
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from scripts import phase9_product_behavior_runner as runner
 
 
@@ -540,3 +542,49 @@ def test_collector_fails_closed_when_cold_p95_exceeds_three_seconds(
     )
 
     assert result == 1
+
+
+def test_entry_operation_validation_uses_only_generated_required_ids() -> None:
+    inventory = {
+        "operations": [
+            {
+                "operation_id": "view:flow:enter",
+                "scenario_id": "view.flow.structure",
+            },
+            {
+                "operation_id": "inventory:static:button:stable",
+                "scenario_id": "shell.actions",
+            },
+        ]
+    }
+    observed = [
+        {
+            "operation_id": "view:flow:enter",
+            "scenario_id": "view.flow.structure",
+            "status": "GREEN",
+            "ui_entrypoint": "home.view.flow",
+            "semantic_control_id": "view:flow:enter",
+            "state": {"visible_record_ids": ["row-1"]},
+        }
+    ]
+
+    validated, summary = runner.validate_entry_operations(
+        observed,
+        entry_inventory=inventory,
+        contract={},
+        kind="old",
+        phase="behavior",
+        expected_operation_ids={"view:flow:enter"},
+    )
+
+    assert [row["operation_id"] for row in validated] == ["view:flow:enter"]
+    assert summary["expected_count"] == 1
+    with pytest.raises(runner.EvidenceError, match="exactly match"):
+        runner.validate_entry_operations(
+            [],
+            entry_inventory=inventory,
+            contract={},
+            kind="old",
+            phase="behavior",
+            expected_operation_ids={"view:flow:enter"},
+        )
