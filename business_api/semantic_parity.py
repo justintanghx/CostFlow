@@ -1,0 +1,1037 @@
+"""Executable guardrails for preserving business semantics during cloud migration."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import json
+from collections.abc import Iterable, Mapping, Sequence
+from copy import deepcopy
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Protocol
+
+MATRIX_SCHEMA_VERSION = "semantic_parity_matrix.v1"
+ALLOWED_CLASSIFICATIONS = frozenset(
+    {
+        "REUSED_CANONICAL",
+        "ADAPTER_ONLY",
+        "REIMPLEMENTED",
+        "INTENTIONALLY_CHANGED",
+    }
+)
+SEMANTIC_COMPARISON_FIELDS = (
+    "record_identity",
+    "project",
+    "cost_code",
+    "amount",
+    "contract_attribution",
+    "split_result",
+    "incurred_cost",
+    "paid_amount",
+    "pending_cost",
+    "dynamic_cost",
+    "remaining_unpaid",
+    "budget_overrun",
+    "deleted",
+    "revision",
+)
+LEAF_COMPARISON_FIELDS = (
+    "leaf_identity",
+    "parent_stable_identity",
+    "record_key",
+    "occurrence",
+    "project_id",
+    "project_name",
+    "cost_code",
+    "cost_code_description",
+    "amount",
+    "currency",
+    "recognition_source",
+    "recognition_rule",
+    "manual_override_state",
+    "contract_attribution",
+    "vendor_attribution",
+    "other_attribution",
+    "deleted",
+    "effective",
+    "is_leaf",
+    "rounding_delta",
+)
+LEAF_DIFFERENCE_CATEGORIES = (
+    "missing_leaf",
+    "extra_leaf",
+    "field_mismatch",
+    "amount_nonconservation",
+    "duplicate_persistence",
+    "unrecognized_state_changed",
+)
+REQUIRED_OPERATION_SEQUENCE = (
+    "create",
+    "edit",
+    "delete",
+    "restore",
+    "reimport",
+    "dict_revision",
+    "contract_attribution",
+    "offprocess_payments",
+    "job_retry",
+    "concurrent_edit",
+)
+REQUIRED_VIEW_KEYS = (
+    "cost_summary",
+    "project_info",
+    "cost_code",
+    "flow",
+    "supplier",
+    "metrics",
+    "fee_category",
+    "cost_code_dict",
+    "project_budget",
+    "contract_ledger",
+    "worker_roster",
+    "payment",
+    "cost_report",
+    "off_process_cost",
+)
+REQUIRED_RULE_IDS = frozenset(
+    {
+        "import.source_speed_lark",
+        "import.source_payment_lark",
+        "import.source_ramp",
+        "import.contract_ledger",
+        "import.cost_code_dict",
+        "import.off_process_cost",
+        "import.project_area",
+        "import.project_budget",
+        "import.project_master",
+        "import.vendor_master",
+        "import.worker_roster",
+        "recognition.project",
+        "recognition.cost_code",
+        "recognition.vendor",
+        "split.rebuild",
+        "contract.attribution",
+        "finance.six_metrics",
+        "finance.off_process",
+        "finance.summary_views",
+        "lifecycle.delete_restore",
+        "mutation.revision_idempotency",
+        "ai.result_writeback",
+    }
+)
+_NUMERIC_FIELDS = frozenset(
+    {
+        "amount",
+        "incurred_cost",
+        "paid_amount",
+        "pending_cost",
+        "dynamic_cost",
+        "remaining_unpaid",
+        "budget_overrun",
+    }
+)
+
+_COMPLEX_FINANCIAL_GOLDEN = {
+    "fixture_id": "finance.complex_contract_off_process.v1",
+    "input": {
+        "budget_amount": 20000,
+        "contracts": [
+            {"contract_id": "contract-a", "contract_amount": 8000, "payments": [6000]},
+            {"contract_id": "contract-b", "contract_amount": 4000, "payments": [5000]},
+        ],
+        "non_contract_payments": [1500],
+        "off_process_costs": [
+            {
+                "off_process_cost_id": "off-process-1",
+                "amount": 3000,
+                "payments": [1000, 500],
+            }
+        ],
+    },
+    "expected": {
+        "incurred_cost": 17500,
+        "paid_amount": 14000,
+        "pending_cost": 2500,
+        "dynamic_cost": 20000,
+        "remaining_unpaid": 6000,
+        "budget_overrun": 0,
+    },
+    "lower_budget_expected": {
+        "budget_amount": 15000,
+        "incurred_cost": 17500,
+        "paid_amount": 14000,
+        "pending_cost": 0,
+        "dynamic_cost": 17500,
+        "remaining_unpaid": 3500,
+        "budget_overrun": 2500,
+    },
+}
+
+_GOLDEN_SPLIT_FIXTURE = {
+    "fixture_id": "split.parent_a.seven_leaves.v1",
+    "normalized_source": {
+        "parent_stable_identity": "flow-a",
+        "amount": 2800,
+        "currency": "USD",
+        "project_mapping_revision": 5,
+        "cost_code_dict_revision": 7,
+    },
+    "parent_amounts": {"flow-a": 2800},
+    "expected_leaf_rows": [
+        {
+            "leaf_identity": f"flow-a:leaf:{index}",
+            "parent_stable_identity": "flow-a",
+            "record_key": "flow-a",
+            "occurrence": index,
+            "project_id": f"project-{((index - 1) % 5) + 1}",
+            "project_name": f"Project {((index - 1) % 5) + 1}",
+            "cost_code": f"03-10-00{index:02d}",
+            "cost_code_description": f"Golden Cost {index}",
+            "amount": index * 100,
+            "currency": "USD",
+            "recognition_source": "canonical",
+            "recognition_rule": "exact_mapping",
+            "manual_override_state": "none",
+            "contract_attribution": "",
+            "vendor_attribution": "",
+            "other_attribution": {},
+            "deleted": False,
+            "effective": True,
+            "is_leaf": True,
+            "rounding_delta": 0,
+        }
+        for index in range(1, 8)
+    ],
+}
+
+
+class SemanticParityError(ValueError):
+    """Fail-closed semantic migration contract violation."""
+
+    def __init__(self, message: str, *, evidence: Mapping[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.evidence = dict(evidence or {})
+
+
+class SemanticParityRunner(Protocol):
+    """Injectable legacy or cloud runner used by offline and PostgreSQL gates."""
+
+    def run(self, scenario: dict[str, Any]) -> Mapping[str, Any]: ...
+
+
+def load_migration_matrix(path: str | Path | None = None) -> dict[str, Any]:
+    """Load the versioned machine-readable migration matrix."""
+    matrix_path = Path(path) if path is not None else Path(__file__).with_name(
+        "semantic_parity_matrix_v1.json"
+    )
+    try:
+        payload = json.loads(matrix_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise SemanticParityError(
+            "semantic parity matrix is unreadable",
+            evidence={"path": str(matrix_path), "error": str(exc)},
+        ) from exc
+    if not isinstance(payload, Mapping):
+        raise SemanticParityError("semantic parity matrix root must be an object")
+    return dict(payload)
+
+
+def validate_migration_matrix(matrix: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate classification, evidence obligations and critical-rule coverage."""
+    payload = deepcopy(dict(matrix))
+    if payload.get("schema_version") != MATRIX_SCHEMA_VERSION:
+        raise SemanticParityError(
+            "semantic parity matrix schema_version is invalid",
+            evidence={"schema_version": payload.get("schema_version")},
+        )
+    rules = payload.get("rules")
+    if not isinstance(rules, list):
+        raise SemanticParityError("semantic parity matrix rules must be a list")
+
+    seen: set[str] = set()
+    for index, raw_rule in enumerate(rules):
+        if not isinstance(raw_rule, Mapping):
+            raise SemanticParityError(
+                "semantic parity rule must be an object", evidence={"index": index}
+            )
+        rule = dict(raw_rule)
+        rule_id = str(rule.get("rule_id") or "").strip()
+        if not rule_id or rule_id in seen:
+            raise SemanticParityError(
+                "semantic parity rule_id is missing or duplicated",
+                evidence={"index": index, "rule_id": rule_id},
+            )
+        seen.add(rule_id)
+        classification = str(rule.get("classification") or "").strip()
+        if classification not in ALLOWED_CLASSIFICATIONS:
+            raise SemanticParityError(
+                f"semantic parity classification is invalid for {rule_id}",
+                evidence={"rule_id": rule_id, "classification": classification},
+            )
+        canonical_reference = str(rule.get("canonical_reference") or "").strip()
+        differential_fixture = str(rule.get("differential_fixture") or "").strip()
+        if classification in {"REUSED_CANONICAL", "ADAPTER_ONLY"} and not canonical_reference:
+            raise SemanticParityError(
+                f"canonical_reference is required for {rule_id}",
+                evidence={"rule_id": rule_id, "classification": classification},
+            )
+        if classification == "REIMPLEMENTED":
+            if not (canonical_reference or differential_fixture):
+                raise SemanticParityError(
+                    f"canonical_reference or differential_fixture is required for {rule_id}",
+                    evidence={"rule_id": rule_id},
+                )
+            if differential_fixture:
+                comparison_fields = tuple(rule.get("comparison_fields") or ())
+                missing_fields = sorted(set(SEMANTIC_COMPARISON_FIELDS) - set(comparison_fields))
+                if missing_fields:
+                    raise SemanticParityError(
+                        f"differential_fixture comparison fields are incomplete for {rule_id}",
+                        evidence={"rule_id": rule_id, "missing_fields": missing_fields},
+                    )
+        if classification == "INTENTIONALLY_CHANGED" and not str(
+            rule.get("user_approval_id") or ""
+        ).strip():
+            raise SemanticParityError(
+                f"user_approval_id is required for intentionally changed rule {rule_id}",
+                evidence={"rule_id": rule_id},
+            )
+
+    missing_rules = sorted(REQUIRED_RULE_IDS - seen)
+    if missing_rules:
+        raise SemanticParityError(
+            "semantic parity matrix omits required business rules",
+            evidence={"missing_rule_ids": missing_rules},
+        )
+    payload["rules"] = [dict(rule) for rule in rules]
+    return payload
+
+
+def compare_semantic_records(
+    reference_records: Iterable[Mapping[str, Any]],
+    candidate_records: Iterable[Mapping[str, Any]],
+    *,
+    fields: Sequence[str] = SEMANTIC_COMPARISON_FIELDS,
+) -> list[dict[str, Any]]:
+    """Return deterministic record-and-field differences, never aggregate-only evidence."""
+    comparison_fields = tuple(str(field) for field in fields)
+    if comparison_fields != SEMANTIC_COMPARISON_FIELDS:
+        missing = sorted(set(SEMANTIC_COMPARISON_FIELDS) - set(comparison_fields))
+        if missing:
+            raise SemanticParityError(
+                "semantic comparator fields are incomplete", evidence={"missing_fields": missing}
+            )
+    reference = _index_records(reference_records, side="reference")
+    candidate = _index_records(candidate_records, side="candidate")
+    differences: list[dict[str, Any]] = []
+    for identity in sorted(reference.keys() - candidate.keys()):
+        differences.append(
+            _difference(
+                identity,
+                field="record_identity",
+                reference=identity,
+                candidate=None,
+                kind="missing_candidate_record",
+            )
+        )
+    for identity in sorted(candidate.keys() - reference.keys()):
+        differences.append(
+            _difference(
+                identity,
+                field="record_identity",
+                reference=None,
+                candidate=identity,
+                kind="extra_candidate_record",
+            )
+        )
+    for identity in sorted(reference.keys() & candidate.keys()):
+        reference_row = reference[identity]
+        candidate_row = candidate[identity]
+        for field in comparison_fields[1:]:
+            in_reference = field in reference_row
+            in_candidate = field in candidate_row
+            if not in_reference or not in_candidate:
+                if not in_reference and not in_candidate:
+                    kind = "missing_both_fields"
+                elif not in_reference:
+                    kind = "missing_reference_field"
+                else:
+                    kind = "missing_candidate_field"
+                differences.append(
+                    _difference(
+                        identity,
+                        field=field,
+                        reference=reference_row.get(field),
+                        candidate=candidate_row.get(field),
+                        kind=kind,
+                    )
+                )
+                continue
+            reference_value = _semantic_value(field, reference_row.get(field))
+            candidate_value = _semantic_value(field, candidate_row.get(field))
+            if reference_value == candidate_value:
+                continue
+            differences.append(
+                _difference(
+                    identity,
+                    field=field,
+                    reference=reference_row.get(field),
+                    candidate=candidate_row.get(field),
+                    kind="field_mismatch",
+                )
+            )
+    return differences
+
+
+def compare_leaf_multiset(
+    reference_leaves: Iterable[Mapping[str, Any]],
+    candidate_leaves: Iterable[Mapping[str, Any]],
+    *,
+    parent_amounts: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compare persisted split leaves by stable identity and every semantic field."""
+    differences: list[dict[str, Any]] = []
+    reference_input = [dict(leaf) for leaf in reference_leaves]
+    candidate_input = [dict(leaf) for leaf in candidate_leaves]
+    reference, reference_duplicates = _index_leaves(reference_input, side="reference")
+    candidate, candidate_duplicates = _index_leaves(candidate_input, side="candidate")
+    for duplicate in (*reference_duplicates, *candidate_duplicates):
+        differences.append(
+            {
+                "category": "duplicate_persistence",
+                **duplicate,
+            }
+        )
+    for identity in sorted(reference.keys() - candidate.keys()):
+        differences.append(
+            {
+                "category": "missing_leaf",
+                "leaf_identity": identity,
+                "reference": reference[identity],
+                "candidate": None,
+            }
+        )
+    for identity in sorted(candidate.keys() - reference.keys()):
+        differences.append(
+            {
+                "category": "extra_leaf",
+                "leaf_identity": identity,
+                "reference": None,
+                "candidate": candidate[identity],
+            }
+        )
+    recognition_fields = {
+        "project_id",
+        "project_name",
+        "cost_code",
+        "cost_code_description",
+        "recognition_source",
+        "recognition_rule",
+        "manual_override_state",
+    }
+    for identity in sorted(reference.keys() & candidate.keys()):
+        reference_leaf = reference[identity]
+        candidate_leaf = candidate[identity]
+        for field in LEAF_COMPARISON_FIELDS[1:]:
+            if field not in reference_leaf or field not in candidate_leaf:
+                differences.append(
+                    {
+                        "category": "field_mismatch",
+                        "leaf_identity": identity,
+                        "field": field,
+                        "reference": reference_leaf.get(field),
+                        "candidate": candidate_leaf.get(field),
+                        "reason": "required_field_missing",
+                    }
+                )
+                continue
+            reference_value = _leaf_value(field, reference_leaf[field])
+            candidate_value = _leaf_value(field, candidate_leaf[field])
+            if reference_value == candidate_value:
+                continue
+            category = (
+                "unrecognized_state_changed" if field in recognition_fields else "field_mismatch"
+            )
+            differences.append(
+                {
+                    "category": category,
+                    "leaf_identity": identity,
+                    "field": field,
+                    "reference": reference_leaf[field],
+                    "candidate": candidate_leaf[field],
+                }
+            )
+    _append_amount_conservation_differences(
+        differences,
+        reference_rows=reference_input,
+        candidate_rows=candidate_input,
+        parent_amounts=parent_amounts,
+    )
+    counts = {category: 0 for category in LEAF_DIFFERENCE_CATEGORIES}
+    for difference in differences:
+        counts[str(difference["category"])] += 1
+    return {
+        "ready": not differences,
+        "difference_counts": counts,
+        "differences": differences,
+    }
+
+
+def evaluate_migration_matrix(
+    matrix: Mapping[str, Any],
+    *,
+    differential_fixtures: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Evaluate canonical references and every declared differential fixture."""
+    validated = validate_migration_matrix(matrix)
+    results: list[dict[str, Any]] = []
+    unapproved_intentionally_changed = 0
+    for rule in validated["rules"]:
+        rule_id = str(rule["rule_id"])
+        classification = str(rule["classification"])
+        result: dict[str, Any] = {
+            "rule_id": rule_id,
+            "classification": classification,
+            "status": "PASS",
+        }
+        canonical_reference = str(rule.get("canonical_reference") or "").strip()
+        if canonical_reference:
+            try:
+                _resolve_reference(canonical_reference)
+            except (ImportError, AttributeError) as exc:
+                result.update(status="RED", reason="canonical_reference_unavailable", error=str(exc))
+        differential_fixture = str(rule.get("differential_fixture") or "").strip()
+        if differential_fixture:
+            fixture = differential_fixtures.get(differential_fixture)
+            if not isinstance(fixture, Mapping):
+                result.update(
+                    status="RED",
+                    reason="differential_fixture_missing",
+                    differential_fixture=differential_fixture,
+                )
+            else:
+                reference = fixture.get("reference")
+                candidate = fixture.get("candidate")
+                if not isinstance(reference, list) or not isinstance(candidate, list):
+                    result.update(
+                        status="RED",
+                        reason="differential_fixture_malformed",
+                        differential_fixture=differential_fixture,
+                    )
+                else:
+                    differences = compare_semantic_records(reference, candidate)
+                    if differences:
+                        result.update(
+                            status="RED",
+                            reason="semantic_differences",
+                            differential_fixture=differential_fixture,
+                            differences=differences,
+                        )
+        if classification == "INTENTIONALLY_CHANGED" and not str(
+            rule.get("user_approval_id") or ""
+        ).strip():
+            unapproved_intentionally_changed += 1
+            result.update(status="RED", reason="user_approval_missing")
+        results.append(result)
+    return {
+        "schema_version": MATRIX_SCHEMA_VERSION,
+        "ready": all(result["status"] == "PASS" for result in results)
+        and unapproved_intentionally_changed == 0,
+        "unapproved_intentionally_changed": unapproved_intentionally_changed,
+        "results": results,
+    }
+
+
+def complex_financial_golden_fixture() -> dict[str, Any]:
+    """Return the user-approved fixed-input oracle without invoking production formulas."""
+    return deepcopy(_COMPLEX_FINANCIAL_GOLDEN)
+
+
+def golden_split_fixture() -> dict[str, Any]:
+    """Return a fixed five-project, seven-cost-code, seven-leaf oracle."""
+    return deepcopy(_GOLDEN_SPLIT_FIXTURE)
+
+
+def canonical_evidence_hash(value: Any) -> str:
+    """Hash normalized JSON evidence using the gate's deterministic encoding."""
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def write_semantic_parity_evidence(
+    path: str | Path, evidence: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Persist immutable machine-readable gate evidence and return its SHA-256."""
+    target = Path(path)
+    payload = json.dumps(
+        dict(evidence),
+        ensure_ascii=False,
+        sort_keys=True,
+        indent=2,
+    ) + "\n"
+    target.write_text(payload, encoding="utf-8", newline="\n")
+    return {
+        "path": str(target),
+        "sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        "ready": evidence.get("ready") is True,
+    }
+
+
+def run_business_semantic_parity_gate(
+    *,
+    matrix: Mapping[str, Any],
+    scenario: Mapping[str, Any],
+    legacy_runner: SemanticParityRunner,
+    cloud_runner: SemanticParityRunner,
+) -> dict[str, Any]:
+    """Run the executable source-to-PG semantic parity evidence contract."""
+    uncovered = _scenario_uncovered(scenario)
+    if uncovered:
+        return _red_gate(uncovered=uncovered)
+    scenario_payload = deepcopy(dict(scenario))
+    legacy = dict(legacy_runner.run(scenario_payload))
+    cloud = dict(cloud_runner.run(deepcopy(scenario_payload)))
+    uncovered.extend(
+        _runner_binding_uncovered(
+            legacy,
+            scenario=scenario_payload,
+            runner_name="legacy",
+            expected_execution_path="legacy_canonical_pure",
+        )
+    )
+    uncovered.extend(
+        _runner_binding_uncovered(
+            cloud,
+            scenario=scenario_payload,
+            runner_name="cloud",
+            expected_execution_path="cloud_api_job_postgres",
+        )
+    )
+
+    fixture_inputs, fixture_uncovered = _differential_fixture_inputs(
+        matrix, legacy=legacy, cloud=cloud
+    )
+    uncovered.extend(fixture_uncovered)
+    try:
+        matrix_evaluation = evaluate_migration_matrix(
+            matrix, differential_fixtures=fixture_inputs
+        )
+    except SemanticParityError as exc:
+        uncovered.append(f"matrix:{exc}")
+        return _red_gate(uncovered=uncovered)
+
+    leaf_result = compare_leaf_multiset(
+        _list_of_mappings(legacy.get("leaf_rows")),
+        _list_of_mappings(cloud.get("leaf_rows")),
+        parent_amounts=dict(scenario_payload["parent_amounts"]),
+    )
+    operation_differences = _operation_differences(
+        legacy=legacy, cloud=cloud, uncovered=uncovered
+    )
+    view_differences = _view_differences(legacy=legacy, cloud=cloud, uncovered=uncovered)
+    unauthorized_changes = int(matrix_evaluation["unapproved_intentionally_changed"])
+    ready = (
+        bool(matrix_evaluation["ready"])
+        and bool(leaf_result["ready"])
+        and not operation_differences
+        and not view_differences
+        and not uncovered
+        and unauthorized_changes == 0
+    )
+    return {
+        "gate": "BUSINESS_SEMANTIC_PARITY_GATE",
+        "ready": ready,
+        "matrix": matrix_evaluation,
+        "leaf_multiset": leaf_result,
+        "operation_differences": operation_differences,
+        "view_differences": view_differences,
+        "uncovered": uncovered,
+        "unauthorized_changes": unauthorized_changes,
+    }
+
+
+def _index_records(
+    records: Iterable[Mapping[str, Any]], *, side: str
+) -> dict[str, dict[str, Any]]:
+    indexed: dict[str, dict[str, Any]] = {}
+    for position, raw_record in enumerate(records):
+        record = dict(raw_record)
+        identity = str(record.get("record_identity") or "").strip()
+        if not identity:
+            raise SemanticParityError(
+                f"{side} record identity is required", evidence={"position": position}
+            )
+        if identity in indexed:
+            raise SemanticParityError(
+                f"duplicate record identity in {side}",
+                evidence={"record_identity": identity, "position": position},
+            )
+        indexed[identity] = record
+    return indexed
+
+
+def _index_leaves(
+    leaves: Iterable[Mapping[str, Any]], *, side: str
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    indexed: dict[str, dict[str, Any]] = {}
+    duplicates: list[dict[str, Any]] = []
+    for position, raw_leaf in enumerate(leaves):
+        leaf = dict(raw_leaf)
+        missing = [field for field in LEAF_COMPARISON_FIELDS if field not in leaf]
+        identity = str(leaf.get("leaf_identity") or "").strip()
+        if missing or not identity:
+            raise SemanticParityError(
+                f"{side} leaf is missing required semantic fields",
+                evidence={"position": position, "missing_fields": missing},
+            )
+        if identity in indexed:
+            duplicates.append(
+                {
+                    "side": side,
+                    "leaf_identity": identity,
+                    "position": position,
+                    "persistence_key": [
+                        str(leaf["parent_stable_identity"]),
+                        str(leaf["record_key"]),
+                        int(leaf["occurrence"]),
+                    ],
+                }
+            )
+            continue
+        indexed[identity] = leaf
+    return indexed, duplicates
+
+
+def _append_amount_conservation_differences(
+    differences: list[dict[str, Any]],
+    *,
+    reference_rows: list[dict[str, Any]],
+    candidate_rows: list[dict[str, Any]],
+    parent_amounts: Mapping[str, Any],
+) -> None:
+    expected_parent_ids = {str(key) for key in parent_amounts}
+    observed_parent_ids = {
+        str(row.get("parent_stable_identity") or "")
+        for row in (*reference_rows, *candidate_rows)
+    }
+    for unbound_parent in sorted(observed_parent_ids - expected_parent_ids - {""}):
+        differences.append(
+            {
+                "category": "amount_nonconservation",
+                "parent_stable_identity": unbound_parent,
+                "expected": None,
+                "reference": "parent is absent from amount manifest",
+                "candidate": "parent is absent from amount manifest",
+            }
+        )
+    for parent_identity in sorted(expected_parent_ids):
+        expected = _decimal(parent_amounts[parent_identity], field="parent_amount")
+        reference_total = sum(
+            (
+                _decimal(row["amount"], field="amount")
+                for row in reference_rows
+                if str(row["parent_stable_identity"]) == parent_identity
+                and bool(row["effective"])
+                and not bool(row["deleted"])
+            ),
+            Decimal(),
+        )
+        candidate_total = sum(
+            (
+                _decimal(row["amount"], field="amount")
+                for row in candidate_rows
+                if str(row["parent_stable_identity"]) == parent_identity
+                and bool(row["effective"])
+                and not bool(row["deleted"])
+            ),
+            Decimal(),
+        )
+        if reference_total == expected and candidate_total == expected:
+            continue
+        differences.append(
+            {
+                "category": "amount_nonconservation",
+                "parent_stable_identity": parent_identity,
+                "expected": str(expected),
+                "reference": str(reference_total),
+                "candidate": str(candidate_total),
+            }
+        )
+
+
+def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
+    uncovered: list[str] = []
+    if scenario.get("all_active_source") is not True:
+        uncovered.append("scenario.all_active_source")
+    source_records = scenario.get("normalized_source_records")
+    if not isinstance(source_records, list) or not source_records:
+        uncovered.append("scenario.normalized_source_records")
+    source_manifest = scenario.get("active_source_manifest")
+    if not isinstance(source_manifest, Mapping):
+        uncovered.append("scenario.active_source_manifest")
+    elif isinstance(source_records, list):
+        if source_manifest.get("record_count") != len(source_records):
+            uncovered.append("scenario.active_source_manifest.record_count")
+        if source_manifest.get("content_hash") != canonical_evidence_hash(source_records):
+            uncovered.append("scenario.active_source_manifest.content_hash")
+    for revision_key in ("project_mapping_revision", "cost_code_dict_revision"):
+        value = scenario.get(revision_key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            uncovered.append(f"scenario.{revision_key}")
+    parent_amounts = scenario.get("parent_amounts")
+    if not isinstance(parent_amounts, Mapping) or not parent_amounts:
+        uncovered.append("scenario.parent_amounts")
+    operations = tuple(str(item) for item in scenario.get("operation_sequence") or ())
+    for required in REQUIRED_OPERATION_SEQUENCE:
+        if required not in operations:
+            uncovered.append(f"scenario.operation_sequence.{required}")
+    return uncovered
+
+
+def _runner_binding_uncovered(
+    evidence: Mapping[str, Any],
+    *,
+    scenario: Mapping[str, Any],
+    runner_name: str,
+    expected_execution_path: str,
+) -> list[str]:
+    uncovered: list[str] = []
+    if evidence.get("execution_path") != expected_execution_path:
+        uncovered.append(f"runner.{runner_name}.execution_path")
+    binding = _mapping_or_empty(evidence.get("input_binding"))
+    manifest = _mapping_or_empty(scenario.get("active_source_manifest"))
+    expected = {
+        "source_content_hash": manifest.get("content_hash"),
+        "project_mapping_revision": scenario.get("project_mapping_revision"),
+        "cost_code_dict_revision": scenario.get("cost_code_dict_revision"),
+    }
+    for field, value in expected.items():
+        if binding.get(field) != value:
+            uncovered.append(f"runner.{runner_name}.input_binding.{field}")
+    return uncovered
+
+
+def _differential_fixture_inputs(
+    matrix: Mapping[str, Any],
+    *,
+    legacy: Mapping[str, Any],
+    cloud: Mapping[str, Any],
+) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    legacy_fixtures = legacy.get("differential_fixtures")
+    cloud_fixtures = cloud.get("differential_fixtures")
+    legacy_mapping = dict(legacy_fixtures) if isinstance(legacy_fixtures, Mapping) else {}
+    cloud_mapping = dict(cloud_fixtures) if isinstance(cloud_fixtures, Mapping) else {}
+    fixture_inputs: dict[str, dict[str, Any]] = {}
+    uncovered: list[str] = []
+    for raw_rule in matrix.get("rules") or ():
+        if not isinstance(raw_rule, Mapping):
+            continue
+        fixture_id = str(raw_rule.get("differential_fixture") or "").strip()
+        if not fixture_id:
+            continue
+        if fixture_id not in legacy_mapping or fixture_id not in cloud_mapping:
+            uncovered.append(f"differential_fixture.{fixture_id}")
+            continue
+        fixture_inputs[fixture_id] = {
+            "reference": legacy_mapping[fixture_id],
+            "candidate": cloud_mapping[fixture_id],
+        }
+    return fixture_inputs, uncovered
+
+
+def _operation_differences(
+    *,
+    legacy: Mapping[str, Any],
+    cloud: Mapping[str, Any],
+    uncovered: list[str],
+) -> list[dict[str, Any]]:
+    legacy_operations = legacy.get("operations")
+    cloud_operations = cloud.get("operations")
+    legacy_mapping = dict(legacy_operations) if isinstance(legacy_operations, Mapping) else {}
+    cloud_mapping = dict(cloud_operations) if isinstance(cloud_operations, Mapping) else {}
+    differences: list[dict[str, Any]] = []
+    for operation in REQUIRED_OPERATION_SEQUENCE:
+        if operation not in legacy_mapping or operation not in cloud_mapping:
+            uncovered.append(f"operation.{operation}")
+            continue
+        for difference in compare_semantic_records(
+            _list_of_mappings(legacy_mapping[operation]),
+            _list_of_mappings(cloud_mapping[operation]),
+        ):
+            differences.append({"operation": operation, **difference})
+    return differences
+
+
+def _view_differences(
+    *,
+    legacy: Mapping[str, Any],
+    cloud: Mapping[str, Any],
+    uncovered: list[str],
+) -> list[dict[str, Any]]:
+    legacy_views = _mapping_or_empty(legacy.get("views"))
+    cloud_views = _mapping_or_empty(cloud.get("views"))
+    clients = _mapping_or_empty(cloud.get("clients"))
+    account_a_views = _mapping_or_empty(_mapping_or_empty(clients.get("account_a")).get("views"))
+    account_b_views = _mapping_or_empty(_mapping_or_empty(clients.get("account_b")).get("views"))
+    differences: list[dict[str, Any]] = []
+    for view in REQUIRED_VIEW_KEYS:
+        if view not in legacy_views or view not in cloud_views:
+            uncovered.append(f"view.{view}")
+            continue
+        differences.extend(
+            _compare_view_payloads(
+                view=view,
+                reference=_mapping_or_empty(legacy_views[view]),
+                candidate=_mapping_or_empty(cloud_views[view]),
+                comparison="legacy_to_cloud",
+            )
+        )
+        for account, account_views in (
+            ("account_a", account_a_views),
+            ("account_b", account_b_views),
+        ):
+            if view not in account_views:
+                uncovered.append(f"client.{account}.view.{view}")
+                continue
+            differences.extend(
+                _compare_view_payloads(
+                    view=view,
+                    reference=_mapping_or_empty(cloud_views[view]),
+                    candidate=_mapping_or_empty(account_views[view]),
+                    comparison=f"cloud_to_{account}",
+                )
+            )
+    return differences
+
+
+def _compare_view_payloads(
+    *,
+    view: str,
+    reference: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    comparison: str,
+) -> list[dict[str, Any]]:
+    differences = [
+        {"view": view, "comparison": comparison, **difference}
+        for difference in compare_semantic_records(
+            _list_of_mappings(reference.get("details")),
+            _list_of_mappings(candidate.get("details")),
+        )
+    ]
+    for field in ("summary", "revision", "content_hash"):
+        reference_value = _canonical_nested(reference.get(field))
+        candidate_value = _canonical_nested(candidate.get(field))
+        if reference_value == candidate_value and field in reference and field in candidate:
+            continue
+        differences.append(
+            {
+                "view": view,
+                "comparison": comparison,
+                "field": field,
+                "reference": reference.get(field),
+                "candidate": candidate.get(field),
+                "kind": "view_field_mismatch",
+            }
+        )
+    return differences
+
+
+def _red_gate(*, uncovered: list[str]) -> dict[str, Any]:
+    return {
+        "gate": "BUSINESS_SEMANTIC_PARITY_GATE",
+        "ready": False,
+        "matrix": {"ready": False, "results": []},
+        "leaf_multiset": {
+            "ready": False,
+            "difference_counts": {category: 0 for category in LEAF_DIFFERENCE_CATEGORIES},
+            "differences": [],
+        },
+        "operation_differences": [],
+        "view_differences": [],
+        "uncovered": list(uncovered),
+        "unauthorized_changes": 0,
+    }
+
+
+def _list_of_mappings(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, Mapping)]
+
+
+def _mapping_or_empty(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _leaf_value(field: str, value: Any) -> Any:
+    if field in {"amount", "rounding_delta"}:
+        return _decimal(value, field=field)
+    return _canonical_nested(value)
+
+
+def _decimal(value: Any, *, field: str) -> Decimal:
+    try:
+        return Decimal(str(value)).normalize()
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise SemanticParityError(
+            f"semantic numeric field {field} is invalid", evidence={"value": value}
+        ) from exc
+
+
+def _semantic_value(field: str, value: Any) -> Any:
+    if field in _NUMERIC_FIELDS:
+        try:
+            return Decimal(str(value)).normalize()
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise SemanticParityError(
+                f"semantic numeric field {field} is invalid", evidence={"value": value}
+            ) from exc
+    return _canonical_nested(value)
+
+
+def _canonical_nested(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return tuple(
+            (str(key), _canonical_nested(item))
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        )
+    if isinstance(value, (list, tuple)):
+        return tuple(_canonical_nested(item) for item in value)
+    return value
+
+
+def _resolve_reference(reference: str) -> Any:
+    parts = reference.split(".")
+    for index in range(len(parts), 0, -1):
+        module_name = ".".join(parts[:index])
+        try:
+            resolved: Any = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        for attribute in parts[index:]:
+            resolved = getattr(resolved, attribute)
+        return resolved
+    raise ImportError(f"cannot import canonical reference {reference}")
+
+
+def _difference(
+    identity: str,
+    *,
+    field: str,
+    reference: Any,
+    candidate: Any,
+    kind: str,
+) -> dict[str, Any]:
+    return {
+        "record_identity": identity,
+        "field": field,
+        "reference": reference,
+        "candidate": candidate,
+        "kind": kind,
+    }

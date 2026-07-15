@@ -1,0 +1,127 @@
+{
+  "schema_version": "semantic_parity_matrix.v1",
+  "rules": [
+    {
+      "rule_id": "import.source_speed_lark",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "costflow.integrations.source_ingestion.transform_artifact_to_flow_rows"
+    },
+    {
+      "rule_id": "import.source_payment_lark",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "costflow.integrations.source_ingestion.transform_artifact_to_flow_rows"
+    },
+    {
+      "rule_id": "import.source_ramp",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "costflow.integrations.source_ingestion.transform_ramp_artifact_to_flow_rows"
+    },
+    {
+      "rule_id": "import.contract_ledger",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.contract_ledger.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "import.cost_code_dict",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.cost_code_dict.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "import.off_process_cost",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.off_process_cost.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "import.project_area",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.project_area.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "import.project_budget",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.project_budget.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "import.project_master",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.project_master.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "import.vendor_master",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.vendor_master.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "import.worker_roster",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "import.worker_roster.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "recognition.project",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "costflow.project_map.ProjectIndex"
+    },
+    {
+      "rule_id": "recognition.cost_code",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "costflow.cost_code.CostCodeIndex"
+    },
+    {
+      "rule_id": "recognition.vendor",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "recognition.vendor.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "split.rebuild",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "costflow.split_engine.SplitEngine"
+    },
+    {
+      "rule_id": "contract.attribution",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "contract.attribution.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "finance.six_metrics",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "finance.complex_contract_off_process.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "finance.off_process",
+      "classification": "REIMPLEMENTED",
+      "differential_fixture": "finance.off_process_parent_child.v1",
+      "comparison_fields": ["record_identity", "project", "cost_code", "amount", "contract_attribution", "split_result", "incurred_cost", "paid_amount", "pending_cost", "dynamic_cost", "remaining_unpaid", "budget_overrun", "deleted", "revision"]
+    },
+    {
+      "rule_id": "finance.summary_views",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "business_api.financial_consistency.build_financial_contract"
+    },
+    {
+      "rule_id": "lifecycle.delete_restore",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "business_api.postgres_mutations.apply_typed_mutation"
+    },
+    {
+      "rule_id": "mutation.revision_idempotency",
+      "classification": "ADAPTER_ONLY",
+      "canonical_reference": "business_api.postgres_repository.PostgresBusinessRepository.commit_mutation"
+    },
+    {
+      "rule_id": "ai.result_writeback",
+      "classification": "REUSED_CANONICAL",
+      "canonical_reference": "costflow.services.ai_cost_analysis.apply_ai_cost_split"
+    }
+  ]
+}
