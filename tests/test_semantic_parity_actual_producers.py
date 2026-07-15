@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -83,6 +85,32 @@ def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tm
         "output": output,
         "legacy_root": legacy_root,
     }
+
+
+def test_legacy_oracle_loader_evicts_current_costflow_modules(tmp_path) -> None:
+    legacy_root = tmp_path / "legacy"
+    services = legacy_root / "costflow" / "services"
+    services.mkdir(parents=True)
+    (legacy_root / "costflow" / "__init__.py").write_text("", encoding="utf-8")
+    (services / "__init__.py").write_text("", encoding="utf-8")
+    oracle_path = services / "correctness_oracle.py"
+    oracle_path.write_text("ORACLE_SENTINEL = 'legacy'\n", encoding="utf-8")
+    saved = {
+        name: module
+        for name, module in sys.modules.items()
+        if name == "costflow" or name.startswith("costflow.")
+    }
+    sys.modules["costflow"] = types.ModuleType("costflow")
+    sys.modules["costflow"].__file__ = str(tmp_path / "current" / "costflow" / "__init__.py")
+    try:
+        module = legacy._load_legacy_correctness_oracle(legacy_root)
+        assert module.ORACLE_SENTINEL == "legacy"
+        assert Path(module.__file__).resolve() == oracle_path.resolve()
+    finally:
+        for name in tuple(sys.modules):
+            if name == "costflow" or name.startswith("costflow."):
+                sys.modules.pop(name, None)
+        sys.modules.update(saved)
 
 
 def test_tracked_contract_owns_all_rules_operations_and_views() -> None:

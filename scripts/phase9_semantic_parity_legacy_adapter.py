@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import shutil
 import subprocess
@@ -171,17 +172,31 @@ def load_canonical_input(path: Path, expected_sha256: str) -> dict[str, Any]:
     return payload
 
 
+def _load_legacy_correctness_oracle(legacy_root: Path) -> Any:
+    """Load the approved oracle without reusing current-H ``costflow`` modules."""
+    resolved_root = legacy_root.resolve()
+    for name in tuple(sys.modules):
+        if name == "costflow" or name.startswith("costflow."):
+            sys.modules.pop(name, None)
+    sys.path.insert(0, str(resolved_root))
+    importlib.invalidate_caches()
+    module = importlib.import_module("costflow.services.correctness_oracle")
+    module_path = Path(str(module.__file__ or "")).resolve()
+    if not module_path.is_relative_to(resolved_root):
+        raise ProducerInputError("legacy_oracle_module_path_mismatch")
+    return module
+
+
 def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Path) -> int:
-    sys.path.insert(0, str(legacy_root))
-    from costflow.services.correctness_oracle import load_headless, view_snapshot
+    oracle = _load_legacy_correctness_oracle(legacy_root)
 
     artifact = _load_json(artifact_path)
-    context = load_headless(str(db_path), copy_first=True)
+    context = oracle.load_headless(str(db_path), copy_first=True)
     if context is None:
         raise ProducerInputError("legacy_oracle_database_unreadable")
     try:
         leaves, source_records = _legacy_actual_rows(context, artifact)
-        snapshot = view_snapshot(context)
+        snapshot = oracle.view_snapshot(context)
         view_amount_cells = {
             view: [
                 {"row_id": row_id, "metric": metric, "value": value}
