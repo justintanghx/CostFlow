@@ -114,6 +114,14 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def canonical_text_sha256(path: Path) -> str:
+    """Hash UTF-8 tracked text after BOM removal and newline normalization only."""
+
+    text = Path(path).read_text(encoding="utf-8-sig")
+    canonical = text.replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _artifact_descriptor(path: Path) -> dict[str, Any]:
     resolved = Path(path).resolve()
     return {
@@ -950,7 +958,7 @@ def build_pre_freeze_plan_compliance(
     if git_run(["status", "--porcelain"]).strip():
         raise ValueError("pre-freeze worktree must be clean")
 
-    plan_sha256 = _sha256(tracked_plan).upper()
+    plan_sha256 = canonical_text_sha256(tracked_plan).upper()
     attestation_text = tracked_attestation.read_text(encoding="utf-8")
     attested = re.search(
         r"^- Plan SHA-256: `([0-9A-F]{64})`$", attestation_text, re.MULTILINE

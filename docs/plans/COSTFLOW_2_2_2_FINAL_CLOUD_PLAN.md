@@ -9,6 +9,11 @@
 与 annotated `v2.2.2` tag 必须绑定同一提交。不得从基线以前的本地 `main` 开发，
 不得把“代码存在”“接口已建立”或局部单元测试替代完整用户路径验收。
 
+Plan text identity contract: `Plan SHA-256` is computed from UTF-8 logical
+text after removing an optional UTF-8 BOM and normalizing only CRLF/CR line
+endings to LF. No other character, whitespace, ordering, or content is
+normalized; any such drift changes the binding hash and is release RED.
+
 ## 1. 完成定义
 
 2.2.2 只有同时满足以下条件才可称为最终全量上云：

@@ -590,7 +590,7 @@ def _write_pre_freeze_matrix(
     archive_sha = hashlib.sha256(archive.read_bytes()).hexdigest()
     plan = tmp_path / "plan.md"
     plan.write_text("# locked completion definition\n", encoding="utf-8")
-    plan_sha = hashlib.sha256(plan.read_bytes()).hexdigest().upper()
+    plan_sha = _load_promotion_module().canonical_text_sha256(plan).upper()
     attestation = tmp_path / "attestation.md"
     attestation.write_text(f"- Plan SHA-256: `{plan_sha}`\n", encoding="utf-8")
     application_restore = _write_bound_evidence(
@@ -748,18 +748,32 @@ def test_pre_freeze_plan_compliance_rejects_intermediate_full_gui_acceptance(
 
 
 def test_tracked_attestation_uses_external_terminal_identity_binding() -> None:
+    module = _load_promotion_module()
     attestation_path = ROOT / "docs" / "plans" / "COSTFLOW_2_2_2_PLAN_ATTESTATION.md"
     plan_path = ROOT / "docs" / "plans" / "COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md"
     text = attestation_path.read_text(encoding="utf-8")
     match = re.search(r"^- Plan SHA-256: `([0-9A-F]{64})`$", text, re.MULTILINE)
 
     assert match is not None
-    assert match.group(1) == hashlib.sha256(plan_path.read_bytes()).hexdigest().upper()
+    assert match.group(1) == module.canonical_text_sha256(plan_path).upper()
     assert "Final commit: `unbound`" not in text
     assert "annotated `v2.2.2` tag" in text
     assert "immutable promotion manifest" in text
     assert "does not attempt to contain the SHA-1" in text
     assert "all resolve to the same final commit" in text
+
+
+def test_tracked_plan_logical_hash_normalizes_only_line_endings(tmp_path: Path) -> None:
+    module = _load_promotion_module()
+    lf = tmp_path / "plan-lf.md"
+    crlf = tmp_path / "plan-crlf.md"
+    changed = tmp_path / "plan-changed.md"
+    lf.write_bytes(b"# Plan\n\nBinding outcome.\n")
+    crlf.write_bytes(b"# Plan\r\n\r\nBinding outcome.\r\n")
+    changed.write_bytes(b"# Plan\n\nBinding outcome changed.\n")
+
+    assert module.canonical_text_sha256(lf) == module.canonical_text_sha256(crlf)
+    assert module.canonical_text_sha256(changed) != module.canonical_text_sha256(lf)
 
 
 def test_prepared_manifest_rejects_placeholder_or_cross_commit_evidence(

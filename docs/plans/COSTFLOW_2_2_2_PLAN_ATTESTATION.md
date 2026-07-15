@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `D5514D3AA58DFFCF648BFF57201D0122E480A5F5F4EF9F3A8B9542DB7BBA0ADC`
+- Plan SHA-256: `D49718F404647D707B5B4AAA5947A79795DF7ED5BC575119BC33A602A70E4DA3`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -22,7 +22,10 @@
 - Base tree: `9da186cc3aee70bcd99009c443979b4a3949f202`
 - Status: `ACTIVE_IMPLEMENTATION`
 
-The plan hash is binding. Any change to completion definition, local-authority
+The plan hash is the canonical UTF-8 logical-text SHA-256 defined by the plan:
+an optional BOM is removed and only CRLF/CR line endings normalize to LF. All
+other characters, whitespace, ordering and content remain binding. Any change
+to completion definition, local-authority
 boundary, conflict semantics, public endpoints, performance hard gates,
 validation scope, release ordering, rollback, or explicit exclusions invalidates
 this attestation and requires renewed user approval. Implementation detail may
