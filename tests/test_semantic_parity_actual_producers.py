@@ -291,6 +291,100 @@ def test_source_partition_hash_does_not_require_postgres_digest_extension() -> N
     }
 
 
+class _RunJobCursor:
+    def __init__(self, snapshots: list[list[dict[str, object]]]) -> None:
+        self.snapshots = snapshots
+        self.calls: list[tuple[str, tuple[str]]] = []
+        self.index = 0
+
+    def execute(self, sql: str, params: tuple[str]) -> None:
+        self.calls.append((sql, params))
+
+    def fetchall(self) -> list[dict[str, object]]:
+        snapshot = self.snapshots[min(self.index, len(self.snapshots) - 1)]
+        self.index += 1
+        return snapshot
+
+
+def _job(status: str, *, output_revision: int | None) -> dict[str, object]:
+    return {
+        "job_id": "job-current",
+        "operation_id": "semantic-run:mutation",
+        "job_type": "scan_cost_code_projection_changes",
+        "status": status,
+        "output_revision": output_revision,
+    }
+
+
+def test_cloud_readback_waits_only_for_current_run_jobs(monkeypatch) -> None:
+    cursor = _RunJobCursor(
+        [
+            [_job("running", output_revision=None)],
+            [_job("succeeded", output_revision=7)],
+        ]
+    )
+    clock = {"now": 10.0, "sleeps": []}
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: clock["now"])
+
+    def sleep(seconds: float) -> None:
+        clock["sleeps"].append(seconds)
+        clock["now"] += seconds
+
+    monkeypatch.setattr(cloud.time, "sleep", sleep)
+
+    jobs = cloud._wait_for_run_jobs(
+        cursor,
+        run_id="semantic-run",
+        timeout_seconds=1.0,
+        poll_seconds=0.25,
+    )
+
+    assert jobs == [_job("succeeded", output_revision=7)]
+    assert clock["sleeps"] == [0.25]
+    assert len(cursor.calls) == 2
+    assert all("where operation_id like %s" in sql.lower() for sql, _params in cursor.calls)
+    assert all(params == ("semantic-run:%",) for _sql, params in cursor.calls)
+
+
+@pytest.mark.parametrize(
+    ("status", "output_revision"),
+    [("dead", None), ("failed", None), ("cancelled", None), ("succeeded", 0)],
+)
+def test_cloud_readback_rejects_non_succeeded_or_revisionless_current_jobs(
+    monkeypatch, status: str, output_revision: int | None
+) -> None:
+    cursor = _RunJobCursor([[_job(status, output_revision=output_revision)]])
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: 10.0)
+
+    with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
+        cloud._wait_for_run_jobs(cursor, run_id="semantic-run")
+
+    assert len(cursor.calls) == 1
+
+
+def test_cloud_readback_job_wait_is_bounded(monkeypatch) -> None:
+    cursor = _RunJobCursor([[_job("running", output_revision=None)]])
+    clock = {"now": 0.0, "sleeps": []}
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: clock["now"])
+
+    def sleep(seconds: float) -> None:
+        clock["sleeps"].append(seconds)
+        clock["now"] += seconds
+
+    monkeypatch.setattr(cloud.time, "sleep", sleep)
+
+    with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
+        cloud._wait_for_run_jobs(
+            cursor,
+            run_id="semantic-run",
+            timeout_seconds=0.5,
+            poll_seconds=0.25,
+        )
+
+    assert clock["sleeps"] == [0.25, 0.25]
+    assert len(cursor.calls) == 3
+
+
 def test_off_process_payment_uses_its_canonical_run_scoped_uuid() -> None:
     requests = build_cloud_operation_requests(
         "offprocess_payments",

@@ -46,6 +46,9 @@ from costflow import __version__  # noqa: E402
 
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+_RUN_JOB_WAIT_TIMEOUT_SECONDS = 120.0
+_RUN_JOB_POLL_SECONDS = 0.25
+_RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
 
 
 def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
@@ -270,6 +273,44 @@ def _source_partition_evidence(rows: list[Mapping[str, Any]]) -> dict[str, dict[
     return evidence
 
 
+def _read_run_jobs(cur: Any, *, run_id: str) -> list[dict[str, Any]]:
+    cur.execute(
+        """select job_id,operation_id,job_type,status,output_revision
+        from business_compute_jobs where operation_id like %s order by created_at,job_id""",
+        (f"{run_id}:%",),
+    )
+    return [dict(row) for row in cur.fetchall()]
+
+
+def _wait_for_run_jobs(
+    cur: Any,
+    *,
+    run_id: str,
+    timeout_seconds: float = _RUN_JOB_WAIT_TIMEOUT_SECONDS,
+    poll_seconds: float = _RUN_JOB_POLL_SECONDS,
+) -> list[dict[str, Any]]:
+    """Wait only for this semantic run's jobs and preserve strict terminal checks."""
+    jobs = _read_run_jobs(cur, run_id=run_id)
+    if not jobs:
+        return []
+    deadline = time.monotonic() + max(0.0, timeout_seconds)
+    while True:
+        states = {str(row.get("status") or "") for row in jobs}
+        if any(state not in {*_RUN_JOB_ACTIVE_STATES, "succeeded"} for state in states):
+            raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+        if states == {"succeeded"}:
+            if any(int(row.get("output_revision") or 0) < 1 for row in jobs):
+                raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+            return jobs
+        remaining_seconds = deadline - time.monotonic()
+        if remaining_seconds <= 0:
+            raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+        time.sleep(min(max(0.0, poll_seconds), remaining_seconds))
+        jobs = _read_run_jobs(cur, run_id=run_id)
+        if not jobs:
+            raise ProducerInputError("cloud_postgres_execution_incomplete")
+
+
 def _pg_readback(dsn: str, *, run_id: str, contract_row_id: str) -> dict[str, Any]:
     try:
         import psycopg
@@ -283,12 +324,7 @@ def _pg_readback(dsn: str, *, run_id: str, contract_row_id: str) -> dict[str, An
             (f"{run_id}:%",),
         )
         mutations = [dict(row) for row in cur.fetchall()]
-        cur.execute(
-            """select job_id,operation_id,job_type,status,output_revision
-            from business_compute_jobs where operation_id like %s order by created_at,job_id""",
-            (f"{run_id}:%",),
-        )
-        jobs = [dict(row) for row in cur.fetchall()]
+        jobs = _wait_for_run_jobs(cur, run_id=run_id)
         cur.execute(
             """select count(*) as count from source_transactions
             where org_id='local' and coalesce(is_deleted,0)=0"""
