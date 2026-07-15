@@ -30,16 +30,24 @@ ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 _PERFORMANCE_NUMERIC_FIELDS = (
     "feedback_ms",
     "stable_ms",
+    "stable_p95_ms",
+    "stable_max_ms",
     "event_loop_p95_gap_ms",
     "event_loop_max_gap_ms",
     "http_request_count",
     "http_bytes",
     "server_query_job_ms",
+    "server_query_job_p95_ms",
+    "server_query_job_max_ms",
     "affected_records",
     "affected_projections",
     "repaint_count",
     "local_business_writes",
     "second_client_visible_ms",
+    "second_client_visible_p95_ms",
+    "second_client_visible_max_ms",
+    "incremental_projection_p95_ms",
+    "incremental_projection_max_ms",
     "progress_interval_ms",
 )
 _PERFORMANCE_FALSE_FIELDS = (
@@ -286,7 +294,7 @@ def validate_entry_operations(
                 raise EvidenceError(f"entry operation {operation_id} repeats a performance dimension")
             measured_dimensions.add(dimension)
             _validate_measurement(operation_id, measurement, performance)
-            max_stable = max(max_stable, float(measurement["stable_ms"]))
+            max_stable = max(max_stable, float(measurement["stable_max_ms"]))
         if measured_dimensions != dimensions:
             raise EvidenceError(
                 f"entry operation {operation_id} lacks production/2x normal/3Mbps dimensions"
@@ -301,7 +309,10 @@ def validate_entry_operations(
         "green_count": len(observed),
         "red_count": 0,
         "slowest_top_n": slowest[:top_n],
-        "performance_target": kind == "current",
+        "performance_target": (
+            "2.2.2_exact_h" if kind == "current" else "REFERENCE_ONLY_NOT_MEASURED"
+        ),
+        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
     }
 
 
@@ -357,19 +368,64 @@ def _validate_measurement(
         contract["event_loop_max_gap_max_ms"]
     ):
         raise EvidenceError(f"entry operation {operation_id} blocked the Qt event loop")
+    for p95_field, max_field in (
+        ("stable_p95_ms", "stable_max_ms"),
+        ("server_query_job_p95_ms", "server_query_job_max_ms"),
+        ("second_client_visible_p95_ms", "second_client_visible_max_ms"),
+        ("incremental_projection_p95_ms", "incremental_projection_max_ms"),
+    ):
+        if float(measurement[p95_field]) > float(measurement[max_field]):
+            raise EvidenceError(
+                f"entry operation {operation_id} has {p95_field} above {max_field}"
+            )
+    if float(measurement["stable_ms"]) > float(measurement["stable_max_ms"]):
+        raise EvidenceError(f"entry operation {operation_id} stable sample exceeds measured max")
+    if float(measurement["server_query_job_ms"]) > float(
+        measurement["server_query_job_max_ms"]
+    ):
+        raise EvidenceError(f"entry operation {operation_id} server sample exceeds measured max")
+    if float(measurement["second_client_visible_ms"]) > float(
+        measurement["second_client_visible_max_ms"]
+    ):
+        raise EvidenceError(f"entry operation {operation_id} propagation sample exceeds measured max")
     load_kind = str(measurement.get("load_kind") or "")
-    stable_limit = {
-        "hot": contract["hot_stable_max_ms"],
-        "cold": contract["cold_stable_max_ms"],
-        "mutation": contract["mutation_stable_max_ms"],
-        "long_task": contract["cold_stable_max_ms"],
+    stable_limits = {
+        "hot": (contract["hot_stable_p95_max_ms"], None),
+        "cold": (contract["cold_stable_p95_max_ms"], contract["cold_stable_max_ms"]),
+        "mutation": (
+            contract["mutation_stable_p95_max_ms"],
+            contract["mutation_stable_max_ms"],
+        ),
+        "long_task": (
+            contract["cold_stable_p95_max_ms"],
+            contract["cold_stable_max_ms"],
+        ),
     }.get(load_kind)
-    if stable_limit is None or float(measurement["stable_ms"]) > float(stable_limit):
-        raise EvidenceError(f"entry operation {operation_id} stable_ms exceeded threshold")
+    if stable_limits is None:
+        raise EvidenceError(f"entry operation {operation_id} has unknown load_kind")
+    stable_p95_limit, stable_max_limit = stable_limits
+    if float(measurement["stable_p95_ms"]) > float(stable_p95_limit):
+        raise EvidenceError(f"entry operation {operation_id} stable P95 exceeded threshold")
+    if stable_max_limit is not None and float(measurement["stable_max_ms"]) > float(
+        stable_max_limit
+    ):
+        raise EvidenceError(f"entry operation {operation_id} stable max exceeded threshold")
     if load_kind == "mutation":
-        if float(measurement["server_query_job_ms"]) > float(contract["mutation_server_max_ms"]):
-            raise EvidenceError(f"entry operation {operation_id} mutation server time exceeded")
-        if float(measurement["second_client_visible_ms"]) > float(
+        if float(measurement["server_query_job_p95_ms"]) > float(
+            contract["mutation_server_p95_max_ms"]
+        ) or float(measurement["server_query_job_max_ms"]) > float(
+            contract["mutation_server_max_ms"]
+        ):
+            raise EvidenceError(f"entry operation {operation_id} mutation server latency exceeded")
+        if float(measurement["incremental_projection_p95_ms"]) > float(
+            contract["incremental_projection_p95_max_ms"]
+        ) or float(measurement["incremental_projection_max_ms"]) > float(
+            contract["incremental_projection_max_ms"]
+        ):
+            raise EvidenceError(f"entry operation {operation_id} incremental projection exceeded")
+        if float(measurement["second_client_visible_p95_ms"]) > float(
+            contract["second_client_visible_p95_max_ms"]
+        ) or float(measurement["second_client_visible_max_ms"]) > float(
             contract["second_client_visible_max_ms"]
         ):
             raise EvidenceError(f"entry operation {operation_id} propagation exceeded")

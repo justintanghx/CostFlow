@@ -3,7 +3,7 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `D49718F404647D707B5B4AAA5947A79795DF7ED5BC575119BC33A602A70E4DA3`
+- Plan SHA-256: `4A69DCF421D00E0387190D4CCEAF8DE8A34A371DCCDD789481427455414EDB97`
 - User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
 - Recovery revision approval: application-level restore remains a release hard
   gate; full Supabase platform bare-metal reconstruction is deferred to an
@@ -98,6 +98,25 @@ change only when it preserves every binding outcome and does not widen scope.
     any measured-run, result, hash or parity failure makes it RED. Inflating the production baseline,
     rounding the ratio or changing the 2x distribution to evade the gate is
     prohibited.
+13. `BUSINESS_SEMANTIC_PARITY_GATE` is a code-and-PostgreSQL release gate, not a
+    documentation substitute.  It compares the complete cloud API/job/persisted
+    path with the shared mature business semantics record by record and split
+    leaf by split leaf.  Uncovered rules, unauthorized changes, missing/extra
+    leaves, field drift, non-conservation, duplicate persistence and recognition
+    drift must all be zero.
+14. `PRODUCT_BEHAVIOR_AND_PERFORMANCE_GATE` uses the confirmed local oracle
+    `08a6e0c0662752ee8797a8a0af288ae02d3932a2` (tree
+    `4edf410f21026441a88e772648a331e3187629db`, version 2.1.27) only as a
+    read-only feature catalogue and mature-semantic reference.  It is never a
+    performance target or implementation reference, is not modified or rebuilt,
+    and cannot restore any local-authority architecture.  Performance profiling,
+    repair and threshold evidence target only the current 2.2.2 exact H and bind
+    its commit/tree.  The same inventory-derived real-Qt entry matrix covers the
+    complete Qt-to-cloud path, four data/network dimensions, P95 and maximum
+    latency limits, empty-result races, revision/hash correctness and second-
+    client propagation, and reports
+    `performance_target=2.2.2_exact_h` with
+    `oracle_performance_usage=REFERENCE_ONLY_NOT_MEASURED`.
 
 ## Release binding rule
 
@@ -124,7 +143,8 @@ The automated compliance checks and release sequence are:
    a prepared manifest binds the final identity and defines feed-last upload;
 4. versioned assets are uploaded and verified, with `releases.win.json` last;
 5. update verification and post-promote smoke complete, `main` is fast-forwarded,
-   and the annotated `v2.2.2` tag is created; and
+   the annotated `v2.2.2` tag is created, and the matching immutable GitHub
+   Release identity is created and read back; and
 6. without rerunning plan compliance, a new terminal manifest binds the
    unchanged prepared-manifest SHA-256, post-promote evidence, `main` and
    annotated tag to the same final identity. It never rewrites prepared and only

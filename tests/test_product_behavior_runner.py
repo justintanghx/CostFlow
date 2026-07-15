@@ -20,10 +20,16 @@ def _contract(path: Path) -> Path:
             "feedback_or_progress_max_ms": 100,
             "event_loop_p95_gap_max_ms": 50,
             "event_loop_max_gap_max_ms": 150,
-            "hot_stable_max_ms": 1000,
+            "hot_stable_p95_max_ms": 1000,
+            "cold_stable_p95_max_ms": 3000,
             "cold_stable_max_ms": 5000,
+            "mutation_stable_p95_max_ms": 500,
             "mutation_stable_max_ms": 1000,
+            "mutation_server_p95_max_ms": 400,
             "mutation_server_max_ms": 800,
+            "incremental_projection_p95_max_ms": 500,
+            "incremental_projection_max_ms": 1000,
+            "second_client_visible_p95_max_ms": 800,
             "second_client_visible_max_ms": 1500,
             "long_task_progress_interval_max_ms": 500,
             "top_n": 20,
@@ -74,11 +80,15 @@ def _measurements() -> list[dict[str, object]]:
                     "feedback_ms": 20,
                     "progress_shown": False,
                     "stable_ms": 100,
+                    "stable_p95_ms": 100,
+                    "stable_max_ms": 100,
                     "event_loop_p95_gap_ms": 10,
                     "event_loop_max_gap_ms": 20,
                     "http_request_count": 1,
                     "http_bytes": 100,
                     "server_query_job_ms": 20,
+                    "server_query_job_p95_ms": 20,
+                    "server_query_job_max_ms": 20,
                     "affected_records": 1,
                     "affected_projections": 1,
                     "repaint_count": 1,
@@ -97,6 +107,10 @@ def _measurements() -> list[dict[str, object]]:
                     "content_hash_before": "a" * 64,
                     "content_hash_after": "a" * 64,
                     "second_client_visible_ms": 0,
+                    "second_client_visible_p95_ms": 0,
+                    "second_client_visible_max_ms": 0,
+                    "incremental_projection_p95_ms": 0,
+                    "incremental_projection_max_ms": 0,
                     "progress_interval_ms": 0,
                     "cloud_path": {
                         "qt_entry": True,
@@ -236,7 +250,12 @@ def test_collector_executes_harness_and_binds_fixture_and_unbound_old_asset(tmp_
     assert payload["runtime_asset"]["usage"] == "AUXILIARY_ISOLATED_UI_ONLY"
     assert payload["fixture"]["sha256"] == hashlib.sha256(fixture.read_bytes()).hexdigest()
     assert payload["scenarios"][0]["execution"]["driver"] == "real_ui"
-    assert payload["entry_operation_summary"]["performance_target"] is False
+    assert payload["entry_operation_summary"]["performance_target"] == (
+        "REFERENCE_ONLY_NOT_MEASURED"
+    )
+    assert payload["entry_operation_summary"]["oracle_performance_usage"] == (
+        "REFERENCE_ONLY_NOT_MEASURED"
+    )
     assert payload["entry_operation_summary"]["slowest_top_n"] == []
 
 
@@ -339,7 +358,8 @@ def test_collector_binds_final_signed_current_executable(tmp_path: Path, monkeyp
         "green_count": 1,
         "red_count": 0,
         "slowest_top_n": [{"operation_id": "view:flow:enter", "stable_ms": 100.0}],
-        "performance_target": True,
+        "performance_target": "2.2.2_exact_h",
+        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
     }
 
 
@@ -351,6 +371,56 @@ def test_collector_fails_closed_when_one_performance_dimension_is_missing(
     asset = tmp_path / "CostFlow-2.2.2.exe"
     asset.write_bytes(b"signed-current")
     harness = _harness(tmp_path / "harness.py", omit_dimension=True)
+    inventory = _entry_inventory(tmp_path / "inventory.json", commit="c" * 40, tree="d" * 40)
+    monkeypatch.setattr(
+        runner,
+        "_authenticode",
+        lambda _path: {"status": "Valid", "thumbprint": "E" * 40},
+    )
+
+    result = runner.main(
+        [
+            "collect",
+            "--kind",
+            "current",
+            "--contract",
+            str(contract),
+            "--fixture",
+            str(fixture),
+            "--entry-inventory",
+            str(inventory),
+            "--runtime-asset",
+            str(asset),
+            "--source-commit",
+            "c" * 40,
+            "--source-tree",
+            "d" * 40,
+            "--signer-thumbprint",
+            "E" * 40,
+            "--harness-command-json",
+            json.dumps([sys.executable, str(harness)]),
+            "--output",
+            str(tmp_path / "runner.json"),
+        ]
+    )
+
+    assert result == 1
+
+
+def test_collector_fails_closed_when_cold_p95_exceeds_three_seconds(
+    tmp_path: Path, monkeypatch
+) -> None:
+    contract = _contract(tmp_path / "contract.json")
+    fixture = _fixture(tmp_path / "fixture.json")
+    asset = tmp_path / "CostFlow-2.2.2.exe"
+    asset.write_bytes(b"signed-current")
+    harness = _harness(tmp_path / "harness.py")
+    harness.write_text(
+        harness.read_text(encoding="utf-8")
+        .replace("'load_kind': 'hot'", "'load_kind': 'cold'")
+        .replace("'stable_p95_ms': 100", "'stable_p95_ms': 3001"),
+        encoding="utf-8",
+    )
     inventory = _entry_inventory(tmp_path / "inventory.json", commit="c" * 40, tree="d" * 40)
     monkeypatch.setattr(
         runner,

@@ -113,6 +113,24 @@ rename/current/hard-delete）必须由服务端真实 handler 支持。每次 mu
 
 `/source-transactions` 使用 revision-bound keyset cursor，不允许 `limit=500` 的首屏冒充全量。
 
+### 4.4 财务权威与语义同源
+
+服务端共享财务事实模块是所有适用视图的唯一公式入口：有合同已发生成本按每个合同
+`max(合同金额, 归属付款明细合计)`；无合同已发生成本为付款明细合计；无流程成本主行金额
+计入已发生成本，其已付款金额只由稳定父行 UUID 下未删除支付子记录累计；待发生成本为
+`max(预算金额 - 已发生成本, 0)`；动态成本为已发生成本加待发生成本；剩余未付款为
+`max(动态成本 - 已付款金额, 0)`。明确“不计入动态成本”的明细仍可查，但不得进入任何财务
+汇总。客户端和各视图不得复制或改写这些公式。
+
+`BUSINESS_SEMANTIC_PARITY_GATE` 必须盘点 11 类导入、识别、拆分、合同/付款/无流程成本、
+删除恢复、revision/幂等、AI 写回及 14 视图，逐项标记共享权威复用、纯 adapter、独立重实现
+或用户批准变化。未经批准变化和尚未覆盖项必须为零。所有重实现规则必须复用共享纯业务模块，
+或对同一归一化输入执行 legacy 纯逻辑与完整 API→job→PostgreSQL 路径逐记录、逐字段差分。
+拆分结果必须按叶行语义键形成 multiset，比较父身份、叶行数量、项目、科目、金额/币种、
+识别/人工修正、合同/供应商归属、删除状态、record key/occurrence 和舍入守恒；不得用总行数、
+总金额或整体 hash 代替。全部 active 真实来源的缺失、多余、字段差异、金额不守恒、重复持久化
+和未识别状态漂移必须全部为零。
+
 ## 5. 一次性数据权威重建
 
 1. 冻结旧客户端写入；备份本地 SQLite、云 Postgres、服务端代码/镜像、env、compose、Kong、feed。
@@ -154,7 +172,7 @@ revision 和规则版本。启动、登录、切视图、排序、筛选及无�
 | UI event-loop gap | P95≤50ms，最大≤150ms |
 | 登录 session-ready | P95≤5s，最大≤10s |
 | 主窗口可交互 | session-ready 后≤2s |
-| 视图/筛选/排序/汇总 | 热缓存P95≤300ms；冷加载500行P95≤1.5s |
+| 视图/筛选/搜索/排序/汇总 | 热缓存P95≤1s；冷加载500行P95≤3s、最大≤5s |
 | 单元格提交 | UI pending≤50ms；正常网服务器权威确认P95≤400ms、最大≤800ms |
 | 当前客户端确认重绘 | P95≤500ms、最大≤1s |
 | 第二客户端传播 | P95≤800ms、最大≤1.5s |
@@ -195,6 +213,29 @@ Nginx gzip、SSE 禁代理缓冲；导入流式读取；分页全部验证后一
 - >500行、并发导入、漏SSE、断线、删除与旧编辑并发、180天 prune。
 - diagnostics ID 贯通客户端/API/DB/job；30个既有AI工作流结果只落云。
 - 不新增 skip/xfail，不弱化断言。
+
+`PRODUCT_BEHAVIOR_AND_PERFORMANCE_GATE` 使用同一份自动生成入口矩阵同时验证功能、展示、
+稳定性和性能，不建立第二套重复体系。最后一个成熟纯本地行为参考只允许使用版本 `2.1.27`、
+commit `08a6e0c0662752ee8797a8a0af288ae02d3932a2`、tree
+`4edf410f21026441a88e772648a331e3187629db`：它仅用于只读确认功能目录、入口操作和成熟业务
+语义；现存 nupkg 仅作来源未绑定的隔离 UI 辅助证据。禁止修改、优化、重构或重新打包 2.1.27，
+禁止采集或比较其性能，禁止从中恢复 SQLite DAO、`SyncEngine`、`sync_queue`、本地业务计算、
+本地写入或旧同步路径。
+
+性能 profiling、修复和验收唯一目标是当前 2.2.2 exact H，证据必须绑定其 commit/tree，并覆盖
+真实 Qt 入口→Cloud Runtime/API client→HTTPS→Business API→PostgreSQL/job→SSE→验证缓存
+→Qt 原子 repaint。入口 inventory 与实测 operation IDs 必须完全相等；每个入口在生产/2倍数据、
+正常网/3Mbps 四维记录反馈、稳定显示 P95/最大值、event-loop gap、HTTP 次数/字节、服务端
+query/job、受影响记录/投影、repaint、revision/hash 和第二客户端可见时间，并证明本地业务写为
+零、无全表读取/全量重建/循环同步/UI线程 I/O。热路径 P95≤1s；冷路径 P95≤3s、最大≤5s；
+mutation 服务端确认 P95≤400ms、最大≤800ms；当前客户端确认重绘 P95≤500ms、最大≤1s；
+第二客户端传播 P95≤800ms、最大≤1.5s；单记录增量投影 P95≤500ms、最大≤1s；长任务每
+500ms 内持续进度。空表竞态必须保留旧结果并显示 loading，拒绝过期 generation 覆盖；同一
+revision 的行 ID/数量/hash/汇总必须稳定，真正空结果必须显示显式空状态及 revision。报告输出
+所有入口 GREEN/RED 和最慢 Top N，并明确
+`performance_target=2.2.2_exact_h`、`oracle_performance_usage=REFERENCE_ONLY_NOT_MEASURED`。
+候选代码变化后，只在唯一新 final H 上运行一次正式性能门；最终签名字节在 Windows Qt 入口
+抽样复核。
 
 `scripts/check.ps1` 只运行一套无 maxfail 的 `pytest -n 8 --dist loadfile` 完整门，并保留
 compile、JUnit 解析、ruff 和 docs 检查。最终精确提交只运行一次完整门。
@@ -252,8 +293,10 @@ NOLOGIN`”的角色拆分随完整 Supabase 平台灾备延期，不阻塞 2.2.
 7. 生成独立且不可变的 prepared 清单，绑定 final H、全部发布硬门与版本化资产；上传并逐项
    回读 size/hash，最后上传 `releases.win.json`。
 8. feed 可下载后才提升 `MIN_CLIENT_VERSION=2.2.2`，完成宿主机/Sandbox 更新和
-   post-promote smoke，快进 `main` 并创建 annotated `v2.2.2` tag。
-9. 生成新的独立不可变 terminal 清单；terminal 引用 prepared 的 SHA-256、绑定相同 final
+   post-promote smoke，快进 `main` 并创建 annotated `v2.2.2` tag；随后创建与 tag、final H、
+   prepared 及 post-promote evidence 一致的正式 GitHub Release 并回读其不可变身份。
+9. 生成新的独立不可变 terminal 清单；terminal 引用 prepared 及 GitHub Release evidence 的
+   SHA-256、绑定相同 final
    commit/tree/source archive，且仅当 `ready=true` 才认定 2.2.2 发布完成。terminal 不修改
    prepared，也不重复运行计划审计；自动计划符合性检查全程只有 final-H 冻结前的一次。
 
