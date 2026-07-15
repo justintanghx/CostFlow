@@ -336,6 +336,7 @@ class SQLiteBusinessRepository:
                     imported_at=updated_at,
                     operation_id=operation_id,
                     diagnostics_id=diagnostics_id,
+                    import_mode=body.import_mode,
                 )
                 next_revision = current_revision + 1
                 audit_id = uuid.uuid4().hex
@@ -407,6 +408,43 @@ class SQLiteBusinessRepository:
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
         entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
         return self._revision(entity_key)
+
+    async def preview_source_import(
+        self,
+        *,
+        source_key: str,
+        incoming_record_keys: tuple[str, ...],
+        import_mode: str,
+    ) -> dict[str, object]:
+        incoming = {str(key) for key in incoming_record_keys if str(key)}
+        rows = self.db.fetchall(
+            """SELECT record_key FROM source_transactions
+            WHERE source_key=?""",
+            (str(source_key),),
+        )
+        existing = {str(row["record_key"]) for row in rows}
+        missing = existing - incoming if import_mode == "snapshot" else set()
+        unsafe: set[str] = set()
+        if missing:
+            placeholders = ",".join("?" for _ in missing)
+            manual_rows = self.db.fetchall(
+                f"""SELECT DISTINCT source.record_key
+                FROM source_transactions source
+                JOIN split_rows manual
+                  ON manual.record_id=CAST(source.source_record_id AS INTEGER)
+                WHERE source.source_key=? AND source.record_key IN ({placeholders})
+                  AND COALESCE(manual.is_user_modified,0)=1""",
+                (str(source_key), *tuple(sorted(missing))),
+            )
+            unsafe.update(str(row["record_key"]) for row in manual_rows)
+        return {
+            "existing_rows": len(existing),
+            "reliable_matches": len(existing & incoming),
+            "new_rows": len(incoming - existing),
+            "missing_rows": len(missing),
+            "missing_record_keys": sorted(missing)[:100],
+            "unsafe_manual_state_migrations": sorted(unsafe)[:100],
+        }
 
     async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
         rows = self.db.fetchall(
@@ -1894,11 +1932,12 @@ class SQLiteBusinessRepository:
         imported_at: float,
         operation_id: str,
         diagnostics_id: str,
+        import_mode: str,
     ) -> int:
         clean_source_key = str(source_key or "").strip()
         placeholders = ",".join("?" for _ in SOURCE_TRANSACTION_COLUMNS)
         columns_sql = ",".join(SOURCE_TRANSACTION_COLUMNS)
-        sql = f"INSERT INTO source_transactions({columns_sql}) VALUES({placeholders})"
+        sql = f"INSERT OR REPLACE INTO source_transactions({columns_sql}) VALUES({placeholders})"
         all_values = []
         for row in rows:
             record_key = str(row.get("record_key") or "").strip()
@@ -1922,7 +1961,8 @@ class SQLiteBusinessRepository:
             all_values.append(
                 [_flow_value(name, normalized.get(name)) for name in SOURCE_TRANSACTION_COLUMNS]
             )
-        conn.execute("DELETE FROM source_transactions WHERE source_key=?", (clean_source_key,))
+        if import_mode == "snapshot":
+            conn.execute("DELETE FROM source_transactions WHERE source_key=?", (clean_source_key,))
         if all_values:
             conn.executemany(sql, all_values)
         conn.execute(

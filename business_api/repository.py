@@ -145,6 +145,15 @@ class BusinessRepository(Protocol):
     async def source_revision(self, *, source_kind: str, source_key: str) -> int:
         """Return the current authoritative revision for one source scope."""
 
+    async def preview_source_import(
+        self,
+        *,
+        source_key: str,
+        incoming_record_keys: tuple[str, ...],
+        import_mode: str,
+    ) -> dict[str, object]:
+        """Compare an import candidate with cloud authority without mutating it."""
+
     async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
         """Return active user permission rules for one business action."""
 
@@ -906,6 +915,10 @@ class InMemoryBusinessRepository:
                 )
                 for job in queued_jobs
             )
+            if body.import_mode == "incremental" and source_key in self.source_imports:
+                existing_rows = dict(self.source_imports[source_key].rows_by_record_key)
+                existing_rows.update(rows_by_record_key)
+                rows_by_record_key = existing_rows
             self.source_imports[source_key] = StoredSourceImport(
                 source_kind=body.source_kind,
                 source_key=source_key,
@@ -934,6 +947,27 @@ class InMemoryBusinessRepository:
         entity_key = f"{str(source_kind or '').strip()}:{str(source_key or '').strip()}"
         async with self._lock:
             return int(self.revisions.get(entity_key, 0))
+
+    async def preview_source_import(
+        self,
+        *,
+        source_key: str,
+        incoming_record_keys: tuple[str, ...],
+        import_mode: str,
+    ) -> dict[str, object]:
+        incoming = {str(key) for key in incoming_record_keys if str(key)}
+        async with self._lock:
+            stored = self.source_imports.get(str(source_key))
+            existing = set(stored.rows_by_record_key) if stored is not None else set()
+        missing = sorted(existing - incoming) if import_mode == "snapshot" else []
+        return {
+            "existing_rows": len(existing),
+            "reliable_matches": len(existing & incoming),
+            "new_rows": len(incoming - existing),
+            "missing_rows": len(missing),
+            "missing_record_keys": missing[:100],
+            "unsafe_manual_state_migrations": [],
+        }
 
     async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
         return list(self.user_permission_rules.get((str(user_id), str(action)), ()))

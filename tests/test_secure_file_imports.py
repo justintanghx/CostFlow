@@ -85,6 +85,7 @@ def _source_apply(repository: InMemoryBusinessRepository, user: UserContext):
                 matched_columns=parsed.matched_columns,
                 rows=parsed.rows,
                 rows_skipped=parsed.rows_skipped,
+                import_mode=run.request.import_mode,
             ),
             user=user,
             impact=ImpactRule(
@@ -103,8 +104,85 @@ def _source_apply(repository: InMemoryBusinessRepository, user: UserContext):
     return apply
 
 
+async def _chunks(payload: bytes):
+    yield payload
+
+
 def test_secure_import_golden_parse_apply_and_idempotency() -> None:
     asyncio.run(_golden_parse_apply_and_idempotency())
+
+
+def test_csv_snapshot_preview_reports_identity_reconciliation(monkeypatch) -> None:
+    asyncio.run(_csv_snapshot_preview_reports_identity_reconciliation(monkeypatch))
+
+
+async def _csv_snapshot_preview_reports_identity_reconciliation(monkeypatch) -> None:
+    repository = InMemoryBusinessRepository()
+    user = UserContext(user_id="u1", role="editor")
+    impact = ImpactRule(
+        operation="import",
+        entity_type="source_rows",
+        direct_tables=["source_transactions"],
+        read_models=[],
+        compute_jobs=[],
+        cache_scopes=[],
+    )
+    await repository.import_source(
+        SourceImportRequest(
+            source_kind="source_rows",
+            source_key=SOURCE_SPEED_LARK,
+            base_revision=0,
+            actor_session_id="session-1",
+            idempotency_key="seed",
+            client_import_id="seed",
+            rows=[{"record_key": "keep"}, {"record_key": "missing"}],
+        ),
+        user=user,
+        impact=impact,
+        operation_id="seed-op",
+        diagnostics_id="seed-diag",
+    )
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.parse_import_path",
+        lambda **_: ParsedImportFile(
+            import_type="source_speed_lark",
+            entity_type="source_rows",
+            source_kind="source_rows",
+            source_key=SOURCE_SPEED_LARK,
+            source_columns=["Request No."],
+            matched_columns={"request_no": "Request No."},
+            rows=[{"record_key": "keep"}, {"record_key": "new"}],
+        ),
+    )
+    service = SecureImportService(repository=repository, org_id="org-1")
+    request = ImportRequest(
+        import_type="source_speed_lark",
+        filename="speed.csv",
+        org_id="org-1",
+        actor_session_id="session-1",
+        idempotency_key="preview-snapshot",
+        base_revision=1,
+        import_mode="snapshot",
+    )
+    preview = await service.preview_async_stream(
+        user=user,
+        request=request,
+        stream=_chunks(b"Request No.\nREQ-1\n"),
+        apply=_source_apply(repository, user),
+    )
+
+    report = preview["report"]
+    assert report["rows"] == 2
+    assert report["import_mode"] == "snapshot"
+    assert report["matched_columns"] == {"request_no": "Request No."}
+    assert report["identity_reconciliation"] == {
+        "existing_rows": 2,
+        "reliable_matches": 1,
+        "new_rows": 1,
+        "missing_rows": 1,
+        "missing_record_keys": ["missing"],
+        "unsafe_manual_state_migrations": [],
+    }
 
 
 async def _golden_parse_apply_and_idempotency() -> None:

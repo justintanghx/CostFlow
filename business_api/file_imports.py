@@ -124,18 +124,30 @@ def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> 
     from costflow.integrations.source_ingestion import (
         find_suspicious_amounts,
         transform_artifact_to_flow_rows,
+        transform_ramp_artifact_to_flow_rows,
     )
 
     parser_source_key = _PHASE9_FIXTURE_PARSER_SOURCE_KEYS.get(import_type, source_key)
+    source_columns: list[str] = []
+    matched_columns: dict[str, str] = {}
+    warnings: list[str] = []
+    if parser_source_key == SOURCE_RAMP:
+        parsed_rows, ramp_report = transform_ramp_artifact_to_flow_rows(upload_path)
+        source_columns = list(ramp_report.source_columns)
+        matched_columns = dict(ramp_report.matched_columns)
+        if ramp_report.unknown_columns:
+            warnings.append("unknown_columns=" + ",".join(ramp_report.unknown_columns))
+        warnings.append("input_tables=" + ",".join(ramp_report.input_tables))
+    else:
+        parsed_rows = transform_artifact_to_flow_rows(parser_source_key, upload_path)
     rows = [
         _with_source_identity(
             dict(row),
             source_key=source_key,
             parser_source_key=parser_source_key,
         )
-        for row in transform_artifact_to_flow_rows(parser_source_key, upload_path)
+        for row in parsed_rows
     ]
-    warnings = []
     suspicious = find_suspicious_amounts(rows)
     if suspicious:
         warnings.append(f"suspicious_amounts={len(suspicious)}")
@@ -145,6 +157,8 @@ def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> 
         source_kind="source_rows",
         source_key=source_key,
         source_detail=safe_name,
+        source_columns=source_columns,
+        matched_columns=matched_columns,
         rows=rows,
         warnings=warnings,
     )

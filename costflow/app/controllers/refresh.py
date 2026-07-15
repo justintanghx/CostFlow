@@ -63,14 +63,34 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     report = report if isinstance(report, dict) else {}
     rows = report.get("rows", report.get("rows_imported", report.get("rows_parsed", 0)))
     rows_skipped = report.get("rows_skipped", report.get("skipped", 0))
+    import_mode = str(report.get("import_mode") or "incremental")
+    reconciliation = report.get("identity_reconciliation")
+    reconciliation = reconciliation if isinstance(reconciliation, dict) else {}
+    unsafe = list(reconciliation.get("unsafe_manual_state_migrations") or [])
+    matched_columns = report.get("matched_columns")
+    matched_columns = matched_columns if isinstance(matched_columns, dict) else {}
     run_id = str(preview.get("run_id") or "") if isinstance(preview, dict) else ""
-    return (
+    lines = [
         f"{label} was uploaded and parsed as a durable server preview.\n\n"
         f"Rows in preview: {int(rows or 0)}\n"
         f"Rows skipped: {int(rows_skipped or 0)}\n"
-        f"Preview ID: {run_id}\n\n"
-        "Confirm this import? Cancel will discard the server preview without refreshing CostFlow."
+        f"Import mode: {import_mode}\n"
+        f"Reliable cloud identity matches: {int(reconciliation.get('reliable_matches') or 0)}\n"
+        f"New identities: {int(reconciliation.get('new_rows') or 0)}\n"
+        f"Missing identities in snapshot scope: {int(reconciliation.get('missing_rows') or 0)}\n"
+        f"Mapped headers: {len(matched_columns)}\n"
+        f"Preview ID: {run_id}\n"
+    ]
+    if unsafe:
+        lines.append(
+            "\nManual state cannot be migrated safely for these omitted identities:\n"
+            + "\n".join(str(key) for key in unsafe[:20])
+            + "\n"
+        )
+    lines.append(
+        "\nConfirm this import? Cancel will discard the server preview without refreshing CostFlow."
     )
+    return "".join(lines)
 
 
 def format_source_import_failure(error: Exception) -> str:
@@ -296,6 +316,11 @@ class RefreshMixin:
         )
         if not path:
             return False
+        import_mode = "incremental"
+        if source_key == SOURCE_RAMP:
+            import_mode = self._choose_ramp_import_mode()
+            if not import_mode:
+                return False
         _business_api_mode, import_adapter, import_adapter_error = (
             self._build_flow_source_import_adapter()
         )
@@ -310,6 +335,7 @@ class RefreshMixin:
                 source_key=source_key,
                 file_path=path,
                 source_detail=os.path.basename(path),
+                import_mode=import_mode,
             )
         except Exception as exc:  # noqa: BLE001 - show safe setup diagnostics
             QMessageBox.warning(self, "Import Data Source", format_source_import_failure(exc))
@@ -361,6 +387,26 @@ class RefreshMixin:
             self._manual_source_import_loop = None
             self._manual_source_import_worker = None
             worker.deleteLater()
+
+    def _choose_ramp_import_mode(self) -> str:
+        """Require an explicit Ramp mode while keeping incremental as the safe default."""
+        from PyQt6.QtWidgets import QInputDialog
+
+        options = (
+            "Incremental import (add/update only; missing rows are preserved)",
+            "Complete snapshot replacement (missing Ramp rows become tombstones)",
+        )
+        choice, accepted = QInputDialog.getItem(
+            self,
+            "Ramp Import Mode",
+            "Choose how this confirmed import changes the cloud Ramp dataset:",
+            options,
+            0,
+            False,
+        )
+        if not accepted:
+            return ""
+        return "snapshot" if choice == options[1] else "incremental"
 
     def _on_manual_source_import_preview(self, worker, preview: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox

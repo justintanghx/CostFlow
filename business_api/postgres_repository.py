@@ -973,12 +973,13 @@ class PostgresBusinessRepository:
                         "",
                     ),
                 )
-                await cur.execute(
-                    """update source_transactions
-                    set revision=%s,is_deleted=1,deleted_at=now()
-                    where source_key=%s and coalesce(is_deleted,0)=0""",
-                    (next_revision, source_key),
-                )
+                if body.import_mode == "snapshot":
+                    await cur.execute(
+                        """update source_transactions
+                        set revision=%s,is_deleted=1,deleted_at=now()
+                        where source_key=%s and coalesce(is_deleted,0)=0""",
+                        (next_revision, source_key),
+                    )
                 rows_imported = 0
                 affected_record_keys: list[str] = []
                 for import_row in body.rows:
@@ -1367,7 +1368,51 @@ class PostgresBusinessRepository:
                     (entity_key,),
                 )
                 row = await cur.fetchone()
-        return int(row["revision"]) if row else 0
+                return int(row["revision"]) if row else 0
+
+    async def preview_source_import(
+        self,
+        *,
+        source_key: str,
+        incoming_record_keys: tuple[str, ...],
+        import_mode: str,
+    ) -> dict[str, object]:
+        """Report identity preservation and unsafe snapshot omissions, read-only."""
+        incoming = {str(key) for key in incoming_record_keys if str(key)}
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """select record_key from source_transactions
+                    where source_key=%s and coalesce(is_deleted,0)=0""",
+                    (str(source_key),),
+                )
+                existing = {str(row["record_key"]) for row in await cur.fetchall()}
+                missing = existing - incoming if import_mode == "snapshot" else set()
+                unsafe: set[str] = set()
+                if missing:
+                    ordered_missing = sorted(missing)
+                    await cur.execute(
+                        """select distinct record_key from split_rows
+                        where org_id='local' and record_key=any(%s::text[])
+                          and coalesce(is_deleted,0)=0 and coalesce(is_user_modified,0)=1""",
+                        (ordered_missing,),
+                    )
+                    unsafe.update(str(row["record_key"]) for row in await cur.fetchall())
+                    await cur.execute(
+                        """select distinct reference_key from business_adjustment_history
+                        where reference_key=any(%s::text[])""",
+                        (ordered_missing,),
+                    )
+                    unsafe.update(str(row["reference_key"]) for row in await cur.fetchall())
+        return {
+            "existing_rows": len(existing),
+            "reliable_matches": len(existing & incoming),
+            "new_rows": len(incoming - existing),
+            "missing_rows": len(missing),
+            "missing_record_keys": sorted(missing)[:100],
+            "unsafe_manual_state_migrations": sorted(unsafe)[:100],
+        }
 
     async def permission_rules(self, *, user_id: str, action: str) -> list[PermissionRule]:
 

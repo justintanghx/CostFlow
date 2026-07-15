@@ -75,8 +75,29 @@ def test_raw_import_sends_chunked_body_and_required_headers(tmp_path) -> None:
     assert seen["headers"]["Authorization"] == "Bearer token"
     assert seen["headers"]["Idempotency-Key"] == "idem-1"
     assert seen["headers"]["X-CostFlow-Project-Ids"] == "p1,p2"
+    assert seen["headers"]["X-CostFlow-Import-Mode"] == "incremental"
     assert seen["timeout"] == 30.0
     assert progress[-1] == (10, 10)
+
+
+def test_raw_import_sends_explicit_snapshot_mode(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"x")
+    seen = {}
+
+    def transport(_method, _url, headers, body_chunks, _timeout):
+        list(body_chunks)
+        seen.update(headers)
+        return 200, _preview_body()
+
+    client = RawFileImportClient(
+        base_url="https://api.test", token_provider=lambda: "token", transport=transport
+    )
+    request = _request(str(path))
+    request = RawImportRequest(**{**request.__dict__, "import_mode": "snapshot"})
+    client.upload(request)
+
+    assert seen["X-CostFlow-Import-Mode"] == "snapshot"
 
 
 def test_raw_import_cancellation_stops_before_next_chunk(tmp_path) -> None:

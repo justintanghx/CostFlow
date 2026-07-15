@@ -2837,6 +2837,7 @@ def _post_raw_file_import(
     idempotency_key: str,
     upload: tuple[str, bytes, str],
     base_revision: int = 0,
+    import_mode: str = "incremental",
 ):
     filename, payload, _content_type = upload
     raw_headers = dict(headers)
@@ -2848,6 +2849,7 @@ def _post_raw_file_import(
             "X-CostFlow-Project-Ids": "",
             "X-CostFlow-Base-Revision": str(base_revision),
             "Idempotency-Key": idempotency_key,
+            "X-CostFlow-Import-Mode": import_mode,
         }
     )
     return client.post("/imports/files", headers=raw_headers, content=payload)
@@ -3070,7 +3072,7 @@ def test_business_api_rejects_unknown_source_kind() -> None:
     assert response.json()["code"] == "invalid_import_file"
 
 
-def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
+def test_business_api_sqlite_bridge_source_import_defaults_incremental_and_snapshot_is_explicit(
     tmp_path,
 ) -> None:
     db_path = str(tmp_path / "business-api-source-rows-bridge.db")
@@ -3189,8 +3191,31 @@ def test_business_api_sqlite_bridge_file_import_replaces_source_transactions(
         "SELECT record_key, request_no FROM source_transactions WHERE source_key=? ORDER BY record_key",
         ("speed_lark",),
     )
-    assert [item["request_no"] for item in rows] == ["REQ-2"]
+    assert [item["request_no"] for item in rows] == ["REQ-1", "REQ-2"]
     assert db.fetchone("SELECT COUNT(*) AS n FROM flow_transactions")["n"] == 0
+
+    snapshot = _post_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        import_type="source_speed_lark",
+        idempotency_key="source-rows-import-3",
+        upload=_speed_lark_upload("REQ-3"),
+        base_revision=2,
+        import_mode="snapshot",
+    )
+    snapshot_preview = snapshot.json()
+    snapshot_confirm = _confirm_raw_file_import(
+        client,
+        headers=_admin_headers(),
+        preview=snapshot_preview,
+        base_revision=2,
+    )
+    assert snapshot_confirm.status_code == 200
+    rows = db.fetchall(
+        "SELECT request_no FROM source_transactions WHERE source_key=? ORDER BY record_key",
+        ("speed_lark",),
+    )
+    assert [item["request_no"] for item in rows] == ["REQ-3"]
 
 
 def test_business_api_phase1_sql_declares_required_tables() -> None:

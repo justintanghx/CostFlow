@@ -130,11 +130,11 @@ See [§7.6](#76-redesign-phase-map) for the code/test mapping per phase.
 | Interactive grid | `costflow/views/grid.py`, `costflow/views/grid_columns.py`, `costflow/app/controllers/grid_controller.py`, `costflow/app/controllers/navigation.py` | Render rows/matrices, grouped headers, column visibility, copy/paste, sorting. Scoped master views such as contract ledger force a grid refresh when the scope changes but the view mode is already active, and contract-ledger async results carry a scope signature so stale rows are discarded instead of repainting the wrong project. |
 | Cell editing + undo | `costflow/app/controllers/cloud_authority.py`, `costflow/app/controllers/editing.py`, `costflow/workers/cloud_runtime_worker.py` | In the 2.2.2 cloud runtime, an edit immediately shows pending state, then enqueues an idempotent typed mutation off the UI thread with the verified field/row revision. Accepted mutations run serially and are never cancelled by a later edit; failures remain visible and authority reloads after the queue drains. Conflicts require an explicit adopt-cloud or retry-from-current-revision choice. No normal cloud edit writes `cell_state`, a sync queue or another shared-business SQLite table. Legacy undo/local persistence remains outside the configured cloud runtime. |
 | Filtering & search | `costflow/app/controllers/filtering.py`, `costflow/filter_terms.py`, `costflow/views/combo_filter.py`, `costflow/views/excel_header_menu.py`, `costflow/services/grid_filter_sort.py` | Multi-term project/source/header filters persisted per OS user in `user_prefs` (including `HeaderFilterSpec` round-trip); shared header sort/filter helpers power the main grid, scoped workbench and pop-out grid.
-| Lark / Ramp data refresh | `costflow/app/controllers/refresh.py`, `costflow/integrations/lark_refresh.py`, `costflow/integrations/ramp_refresh.py`, `costflow/integrations/legacy_lark_ramp_transformer.py`, `business_api/file_imports.py` | Local browser automation may acquire/download Speed Lark, Payment Lark and Ramp source files when it depends on the user machine session. The authoritative import boundary is `POST /imports/files`: the desktop uploads the file, and `business_api` parses, validates, audits, writes cloud `source_transactions`, and queues compute work. No production import path may fall back to local `flow_transactions` writes. |
+| Lark / Ramp data refresh | `costflow/app/controllers/refresh.py`, `costflow/integrations/lark_refresh.py`, `costflow/integrations/ramp_refresh.py`, `costflow/integrations/ramp_canonical.py`, `costflow/integrations/legacy_lark_ramp_transformer.py`, `business_api/file_imports.py` | Local browser automation may acquire/download Speed Lark, Payment Lark and Ramp source files when it depends on the user machine session. The authoritative import boundary is `POST /imports/files`: the desktop uploads the file, and `business_api` parses, validates, audits, writes cloud `source_transactions`, and queues compute work. Ramp tables are independently mapped by exact header aliases before canonical rows are combined; multiset occurrence identities preserve every logical expense row. No production import path may fall back to local `flow_transactions` writes. |
 | Attachment download | 	est_text_utils.py, 	est_download_index_record.py, 	est_download_records_dict_eq.py, 	est_refresh_download_surface.py, 	est_source_ingestion.py | **Partial** - offline tests cover text helpers, download-index recording, grid-record extraction, surfaced failure cause, and batch task construction that lazily resolves missing Speed/Payment links before skipping rows; source attachment-count caps still need a focused regression test and no Playwright controller tests run in CI |
 | AI analysis | `costflow/app/controllers/analysis.py`, `costflow/services/cloud_ai_result_authority.py`, `costflow/workers/ai_cost_worker.py`, `costflow/workers/cloud_ai_result_worker.py` | The desktop may read a user-selected attachment, but cloud-active analysis takes the flow and Cost Code dictionary only from verified cloud snapshots. Pending/discard operations are typed `ai_cost_analysis` mutations; apply sends only the analysis id and authoritative revision to the server-owned `apply_ai_cost_analysis` job, then reloads the verified snapshot. The client never constructs shared split rows or reads/writes the local AI-result DAO in cloud mode. The local DAO/SplitEngine lifecycle remains only when no cloud runtime is configured. |
 | Translation | `costflow/services/translate.py`, `costflow/workers/translate_worker.py` | Translate text fields via a provider; key stored in keyring. |
-| File imports | `costflow/services/business_api_source_imports.py`, `business_api/file_imports.py`, `costflow/services/budget_import.py`, `costflow/services/project_budget_import.py` | All production imports use `POST /imports/files` with type-specific parsers: Speed/Payment/Ramp source files, project budget, off-process cost, project/vendor master (including optional supplier `scope_of_work`), project area, contract ledger, worker roster, and cost-code dictionary. The background UI lifecycle preserves a failed import's server error code and diagnostics ID rather than replacing them with a worker-finished fallback. Contract scope recognition remains part of contract ledger/cost-code processing, not a standalone import. The former `external_costs` / `scope.dynamic_cost` import surface is retired. |
+| File imports | `costflow/services/business_api_source_imports.py`, `business_api/file_imports.py`, `costflow/services/budget_import.py`, `costflow/services/project_budget_import.py` | All production imports use `POST /imports/files` with type-specific parsers: Speed/Payment/Ramp source files, project budget, off-process cost, project/vendor master (including optional supplier `scope_of_work`), project area, contract ledger, worker roster, and cost-code dictionary. Source imports default to incremental upsert and never tombstone omitted rows; complete snapshot replacement requires an explicit Ramp UI choice plus preview/confirm and limits tombstones to that source key. The preview reports actual headers, canonical mappings, reliable identity matches, omissions and manual-state migration risks. The background UI lifecycle preserves a failed import's server error code and diagnostics ID rather than replacing them with a worker-finished fallback. Contract scope recognition remains part of contract ledger/cost-code processing, not a standalone import. The former `external_costs` / `scope.dynamic_cost` import surface is retired. |
 | Local data foundation | `costflow/db.py`, `costflow/services/business_api_read_cache.py` | Legacy business/mirror tables remain available only to migration, rollback and tests. Once the authoritative runtime is attached, startup skips legacy AutoCache, SplitCache, local Cost Code seeding and `SyncEngine`. Normal 2.2.2 runtime uses only the encrypted account/org/project/view/revision/hash-scoped display cache after online revalidation; no shared-business SQLite table is a read, write, compute or fallback authority. |
 | Feature-map registry | 	est_feature_map.py | **Strong** - feature ids, primary entries and symbol paths stay unique and resolvable, so multi-window refactors have one canonical navigation spine |
 | Shared field catalog | `costflow/field_catalog.py`, `costflow/views/grid_columns.py` | Define the frozen UI redesign field keys, prefixes, source-column mappings and legacy grid-column bridge so presenters, grids, imports, filters, formulas and reports can share one dictionary. |
@@ -653,6 +653,17 @@ they contain `Construction Cost Request`, `Construction Cost Request（1）` and
 silently analyzed as complete data. Ramp ZIP files are unpacked safely, and CSV
 or renamed single-sheet inputs use a small temporary workbook only when the raw
 artifact is not already a readable source workbook.
+Each Ramp file/table is read against its own actual header row before any rows
+are combined. The exact aliases `Cost Code ID` and `Sage Intacct Cost Code ID`
+map to canonical `cost_code_id`; duplicate headers, missing required columns or
+conflicting simultaneous aliases fail the preview. Every canonical logical row
+is retained. A stable business-field fingerprint plus deterministic occurrence
+ordinal represents duplicate-row multiplicity without using physical row,
+column order, file name, export time or full attachment URL as business identity.
+The separate content hash still records content changes. The default incremental
+mode adds/updates reliable identities and preserves omissions. Complete snapshot
+replacement is explicit, source-key scoped and displays omitted identities plus
+any manual split/adjustment state that cannot be migrated safely before confirm.
 Speed and Payment Lark imports additionally scan the source workbook attachment
 columns for external hyperlinks, `HYPERLINK(...)` formulas, internal
 `#'Sheet'!$AP512`-style references and `N attachment(s)` display text by request
@@ -1314,10 +1325,10 @@ _Auto-generated by `scripts/gen_docs.py`. Do not edit this block by hand; re-run
 | --- | --- |
 | Clusters (top-level areas) | 8 |
 | Packages (dirs with `__init__.py`) | 11 |
-| Modules (`.py` files) | 249 |
-| Classes | 492 |
-| Module-level functions | 1438 |
-| Methods (functions inside classes) | 3146 |
+| Modules (`.py` files) | 250 |
+| Classes | 494 |
+| Module-level functions | 1450 |
+| Methods (functions inside classes) | 3150 |
 
 ### Cluster: `costflow (root)`
 
@@ -1379,7 +1390,7 @@ _MainWindow controller mixins (one responsibility each)._
 | `costflow/app/controllers/navigation.py` | 1 | 0 | 30 | 导航控制器（大改造 Part1 Phase3 起）。 |
 | `costflow/app/controllers/persistence.py` | 1 | 0 | 24 | Persistence, cache and local-save behavior for the CostFlow main window. |
 | `costflow/app/controllers/project_resolution.py` | 1 | 0 | 15 | Project- and vendor-resolution behavior for the CostFlow main window. |
-| `costflow/app/controllers/refresh.py` | 1 | 3 | 33 | Lark / Ramp data-refresh orchestration for the main window. |
+| `costflow/app/controllers/refresh.py` | 1 | 3 | 34 | Lark / Ramp data-refresh orchestration for the main window. |
 | `costflow/app/controllers/workbook.py` | 1 | 0 | 30 | Workbook loading and v2-state initialization for the main window. |
 
 ### Cluster: `costflow/integrations`
@@ -1392,8 +1403,9 @@ _Browser-automation workers (Lark / Ramp / downloads)._
 | `costflow/integrations/download.py` | 1 | 1 | 28 | Attachment/document download worker (Playwright). |
 | `costflow/integrations/lark_refresh.py` | 6 | 0 | 45 | Lark bitable export workers (Speed Lark / Payment Lark). |
 | `costflow/integrations/legacy_lark_ramp_transformer.py` | 0 | 9 | 0 |  |
+| `costflow/integrations/ramp_canonical.py` | 2 | 11 | 3 | Header-driven canonical Ramp row parsing and multiset identity. |
 | `costflow/integrations/ramp_refresh.py` | 1 | 0 | 72 | Ramp transactions export worker. |
-| `costflow/integrations/source_ingestion.py` | 1 | 35 | 1 | Prepare source artifacts for cloud import. |
+| `costflow/integrations/source_ingestion.py` | 1 | 36 | 1 | Prepare source artifacts for cloud import. |
 
 ### Cluster: `costflow/workers`
 

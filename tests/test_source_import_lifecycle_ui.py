@@ -41,10 +41,17 @@ class _Lifecycle:
 class _Adapter:
     def __init__(self, lifecycle: _Lifecycle) -> None:
         self.lifecycle = lifecycle
-        self.calls: list[tuple[str, str]] = []
+        self.calls: list[tuple[str, str, str]] = []
 
-    def begin_import(self, *, source_key: str, file_path: str, source_detail: str = ""):
-        self.calls.append((source_key, file_path))
+    def begin_import(
+        self,
+        *,
+        source_key: str,
+        file_path: str,
+        source_detail: str = "",
+        import_mode: str = "incremental",
+    ):
+        self.calls.append((source_key, file_path, import_mode))
         return self.lifecycle
 
 
@@ -132,7 +139,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     import_buttons[0].click()
     qapp.processEvents()
 
-    assert adapter.calls == [(SOURCE_SPEED_LARK, str(path))]
+    assert adapter.calls == [(SOURCE_SPEED_LARK, str(path), "incremental")]
     assert [name for name, _thread in lifecycle.calls] == ["preview", "confirm"]
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert prompts and prompts[0][0] == ui_thread
@@ -144,7 +151,9 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     assert dialog.checks[SOURCE_SPEED_LARK].isChecked() is False
 
     lifecycle = _Lifecycle()
-    _install_adapter(window, monkeypatch, _Adapter(lifecycle))
+    ramp_adapter = _Adapter(lifecycle)
+    _install_adapter(window, monkeypatch, ramp_adapter)
+    monkeypatch.setattr(window, "_choose_ramp_import_mode", lambda: "snapshot")
     monkeypatch.setattr(
         QMessageBox,
         "question",
@@ -160,6 +169,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
 
     assert window._import_source_artifact_manual(SOURCE_RAMP) is False
 
+    assert ramp_adapter.calls == [(SOURCE_RAMP, str(path), "snapshot")]
     assert [name for name, _thread in lifecycle.calls] == ["preview", "cancel"]
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert window._manual_import_done is False

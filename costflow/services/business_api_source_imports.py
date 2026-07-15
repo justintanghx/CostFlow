@@ -114,6 +114,7 @@ class BusinessApiFlowSourceImportAdapter:
         source_key: str,
         file_path: str,
         source_detail: str = "",
+        import_mode: str = "incremental",
     ) -> BusinessApiSourceImportLifecycle:
         """Create an explicit preview/confirm/cancel lifecycle for one source file."""
         clean_source_key = str(source_key or "").strip()
@@ -137,6 +138,7 @@ class BusinessApiFlowSourceImportAdapter:
             idempotency_key=f"{import_type}-{uuid.uuid4().hex}",
             base_revision=self._source_base_revision(),
             client_version=str(__version__),
+            import_mode=str(import_mode or "incremental").strip().casefold(),
         )
         raw_worker = RawFileImportWorker(
             build_raw_file_import_client_from_cloud(self._db, self._cloud),

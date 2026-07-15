@@ -2484,6 +2484,7 @@ def create_app(
                 matched_columns=parsed.matched_columns,
                 rows=parsed.rows,
                 rows_skipped=parsed.rows_skipped,
+                import_mode=request.import_mode,
             )
             _apply_source_import_write_contract(
                 body,

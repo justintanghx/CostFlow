@@ -1,3 +1,5 @@
+import csv
+import json
 import os
 import tempfile
 import unittest
@@ -133,6 +135,313 @@ class SourceIngestionTest(unittest.TestCase):
         self.assertEqual(rows[0]["source_key"], SOURCE_RAMP)
         self.assertEqual(rows[0]["flow_type"], "Ramp")
         self.assertEqual(rows[0]["request_no"], "20260531")
+
+    def test_ramp_cost_code_alias_and_column_order_produce_same_canonical_row(self):
+        transaction_id = "ramp.11111111-2222-4333-8444-555555555555"
+        receipt_url = (
+            "https://app.ramp.com/transactions/list/"
+            "11111111-2222-4333-8444-555555555555"
+        )
+        first_headers = [
+            "Merchant Name",
+            "Transaction Date",
+            "Amount",
+            "User",
+            "Card Last 4",
+            "Memo",
+            "Intacct Project",
+            "Has Receipt",
+            "Receipts Link",
+            "Intacct Category",
+            "Cost Code ID",
+            "Cost Code",
+        ]
+        first_values = [
+            "Store",
+            "05/31/26",
+            "300.00",
+            "Alice",
+            "1234",
+            "Material",
+            "789 Pine Ave",
+            "Yes",
+            receipt_url,
+            "Supplies",
+            "04-02-0010",
+            "Concrete",
+        ]
+        second_headers = [
+            "Sage Intacct Cost Code ID",
+            "Sage Intacct Cost Code",
+            "Amount",
+            "Receipts Link",
+            "Merchant Name",
+            "Card Last 4",
+            "Intacct Category",
+            "Transaction Date",
+            "Memo",
+            "User",
+            "Has Receipt",
+            "Intacct Project",
+            "External ID",
+        ]
+        second_values = [
+            "04-02-0010",
+            "Concrete",
+            "300.00",
+            receipt_url,
+            "Store",
+            "1234",
+            "Supplies",
+            "05/31/26",
+            "Material",
+            "Alice",
+            "Yes",
+            "789 Pine Ave",
+            transaction_id,
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first_path = os.path.join(tmp, "first.csv")
+            second_path = os.path.join(tmp, "second.csv")
+            for path, headers, values in (
+                (first_path, first_headers, first_values),
+                (second_path, second_headers, second_values),
+            ):
+                with open(path, "w", encoding="utf-8", newline="") as stream:
+                    stream.write(",".join(headers) + "\n")
+                    stream.write(",".join(values) + "\n")
+
+            first = transform_artifact_to_flow_rows(SOURCE_RAMP, first_path)[0]
+            second = transform_artifact_to_flow_rows(SOURCE_RAMP, second_path)[0]
+
+        self.assertEqual(first["record_key"], second["record_key"])
+        self.assertEqual(first["source_content_hash"], second["source_content_hash"])
+        self.assertEqual(first["desc_cost_code"], "04-02-0010 Concrete")
+        self.assertEqual(first["desc_cost_code"], second["desc_cost_code"])
+        self.assertEqual(first["sw_cost_code"], second["sw_cost_code"])
+
+    def test_ramp_zip_normalizes_each_table_before_combining_rows(self):
+        first_headers = [
+            "Merchant Name",
+            "Transaction Date",
+            "Amount",
+            "User",
+            "Card Last 4",
+            "Memo",
+            "Intacct Project",
+            "Has Receipt",
+            "Receipts Link",
+            "Intacct Category",
+            "Cost Code ID",
+            "Cost Code",
+        ]
+        second_headers = [
+            "Sage Intacct Cost Code",
+            "Amount",
+            "Merchant Name",
+            "Sage Intacct Cost Code ID",
+            "Receipts Link",
+            "Transaction Date",
+            "Intacct Project",
+            "Memo",
+            "Has Receipt",
+            "User",
+            "Intacct Category",
+            "Card Last 4",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            first_path = os.path.join(tmp, "first.csv")
+            second_path = os.path.join(tmp, "second.csv")
+            with open(first_path, "w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(first_headers)
+                writer.writerow(
+                    [
+                        "Store A",
+                        "05/31/26",
+                        "10",
+                        "Alice",
+                        "1111",
+                        "First",
+                        "Project A",
+                        "Yes",
+                        "https://example.test/a",
+                        "Supplies",
+                        "01-01",
+                        "Concrete",
+                    ]
+                )
+            with open(second_path, "w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(second_headers)
+                writer.writerow(
+                    [
+                        "Steel",
+                        "20",
+                        "Store B",
+                        "02-02",
+                        "https://example.test/b",
+                        "06/01/26",
+                        "Project B",
+                        "Second",
+                        "No",
+                        "Bob",
+                        "Materials",
+                        "2222",
+                    ]
+                )
+            zip_path = os.path.join(tmp, "ramp.zip")
+            with zipfile.ZipFile(zip_path, "w") as archive:
+                archive.write(first_path, "a/first.csv")
+                archive.write(second_path, "b/second.csv")
+
+            rows = transform_artifact_to_flow_rows(SOURCE_RAMP, zip_path)
+
+        self.assertEqual(len(rows), 2)
+        by_amount = {row["amount"]: row for row in rows}
+        self.assertEqual(by_amount["10"]["desc_cost_code"], "01-01 Concrete")
+        self.assertEqual(by_amount["20"]["desc_cost_code"], "02-02 Steel")
+        self.assertEqual(by_amount["20"]["payee"], "Store B")
+
+    def test_ramp_identical_rows_preserve_multiset_occurrences(self):
+        headers = [
+            "Transaction Date",
+            "Intacct Project",
+            "Has Receipt",
+            "Receipts Link",
+            "Memo",
+            "Intacct Category",
+            "Cost Code ID",
+            "Cost Code",
+            "User",
+            "Card Last 4",
+            "Merchant Name",
+            "Amount",
+        ]
+        values = [
+            "2026-05-31",
+            "Project A",
+            "Yes",
+            "https://example.test/repeated",
+            "Same",
+            "Supplies",
+            "01-01",
+            "Concrete",
+            "Alice",
+            "1111",
+            "Store",
+            "10.00",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "duplicates.csv")
+            with open(path, "w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(headers)
+                writer.writerows([values, values, values])
+
+            rows = transform_artifact_to_flow_rows(SOURCE_RAMP, path)
+
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(len({row["record_key"] for row in rows}), 3)
+        self.assertEqual({row["occurrence_ordinal"] for row in rows}, {1, 2, 3})
+        self.assertEqual(len({row["line_fingerprint"] for row in rows}), 1)
+        self.assertEqual(len({row["source_content_hash"] for row in rows}), 1)
+
+    def test_ramp_alias_conflict_and_duplicate_header_fail_closed(self):
+        base_headers = [
+            "Transaction Date",
+            "Intacct Project",
+            "Has Receipt",
+            "Receipts Link",
+            "Memo",
+            "Intacct Category",
+            "Cost Code ID",
+            "Sage Intacct Cost Code ID",
+            "Cost Code",
+            "User",
+            "Card Last 4",
+            "Merchant Name",
+            "Amount",
+        ]
+        values = [
+            "2026-05-31",
+            "Project A",
+            "Yes",
+            "https://example.test/r",
+            "Memo",
+            "Supplies",
+            "01-01",
+            "02-02",
+            "Concrete",
+            "Alice",
+            "1111",
+            "Store",
+            "10",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            conflict_path = os.path.join(tmp, "conflict.csv")
+            duplicate_path = os.path.join(tmp, "duplicate.csv")
+            for path, headers in (
+                (conflict_path, base_headers),
+                (duplicate_path, [*base_headers[:-1], "Merchant Name"]),
+            ):
+                with open(path, "w", encoding="utf-8", newline="") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(headers)
+                    writer.writerow(values)
+
+            with self.assertRaisesRegex(ValueError, "conflicting aliases"):
+                transform_artifact_to_flow_rows(SOURCE_RAMP, conflict_path)
+            with self.assertRaisesRegex(ValueError, "duplicate headers"):
+                transform_artifact_to_flow_rows(SOURCE_RAMP, duplicate_path)
+
+    def test_ramp_raw_provenance_is_not_part_of_record_identity(self):
+        headers = [
+            "Transaction Date",
+            "Intacct Project",
+            "Has Receipt",
+            "Receipts Link",
+            "Memo",
+            "Intacct Category",
+            "Cost Code ID",
+            "Cost Code",
+            "User",
+            "Card Last 4",
+            "Merchant Name",
+            "Amount",
+        ]
+        values = [
+            "2026-05-31",
+            "Project A",
+            "Yes",
+            "https://example.test/r",
+            "Memo",
+            "Supplies",
+            "01-01",
+            "Concrete",
+            "Alice",
+            "1111",
+            "Store",
+            "10",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [os.path.join(tmp, name) for name in ("one.csv", "renamed.csv")]
+            for path in paths:
+                with open(path, "w", encoding="utf-8", newline="") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(headers)
+                    writer.writerow(values)
+            first = transform_artifact_to_flow_rows(SOURCE_RAMP, paths[0])[0]
+            second = transform_artifact_to_flow_rows(SOURCE_RAMP, paths[1])[0]
+
+        self.assertEqual(first["record_key"], second["record_key"])
+        self.assertEqual(first["source_content_hash"], second["source_content_hash"])
+        first_raw = json.loads(first["raw_json"])
+        second_raw = json.loads(second["raw_json"])
+        self.assertNotEqual(
+            first_raw["provenance"]["source_name"], second_raw["provenance"]["source_name"]
+        )
 
     def test_payment_formula_attachment_url_is_backfilled(self):
         with tempfile.TemporaryDirectory() as tmp:

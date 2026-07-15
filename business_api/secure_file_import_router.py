@@ -59,6 +59,9 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
         base_revision = int(raw_revision)
     except ValueError as exc:
         raise ValueError("X-CostFlow-Base-Revision must be an integer") from exc
+    import_mode = request.headers.get("X-CostFlow-Import-Mode", "incremental").strip().casefold()
+    if import_mode not in {"incremental", "snapshot"}:
+        raise ValueError("X-CostFlow-Import-Mode must be incremental or snapshot")
     return ImportRequest(
         import_type=request.headers.get("X-CostFlow-Import-Type", "").strip(),
         filename=request.headers.get("X-CostFlow-Filename", "upload.bin").strip(),
@@ -73,4 +76,5 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
         base_revision=base_revision,
         operation_id=str(getattr(request.state, "operation_id", "")).strip(),
         diagnostics_id=str(getattr(request.state, "diagnostics_id", "")).strip(),
+        import_mode=import_mode,
     )

@@ -82,6 +82,7 @@ class RawImportRequest:
     project_ids: tuple[str, ...] = ()
     base_revision: int = 0
     client_version: str = ""
+    import_mode: str = "incremental"
 
 
 class RawFileImportClient:
@@ -271,6 +272,8 @@ class RawFileImportClient:
     def _validate_request(request: RawImportRequest) -> None:
         if not request.idempotency_key or not request.actor_session_id or not request.org_id:
             raise ValueError("org_id, actor_session_id, and idempotency_key are required")
+        if str(request.import_mode or "").strip().casefold() not in {"incremental", "snapshot"}:
+            raise ValueError("import_mode must be incremental or snapshot")
 
     def _headers(
         self,
@@ -299,6 +302,7 @@ class RawFileImportClient:
             "X-CostFlow-Project-Ids": ",".join(request.project_ids),
             "X-CostFlow-Base-Revision": str(request.base_revision),
             "X-CostFlow-Client-Version": request.client_version,
+            "X-CostFlow-Import-Mode": str(request.import_mode or "incremental").strip().casefold(),
             "X-CostFlow-Operation-Id": operation_id,
             "X-CostFlow-Diagnostics-Id": diagnostics_id,
         }

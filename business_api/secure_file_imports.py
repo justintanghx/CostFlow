@@ -90,6 +90,7 @@ class ImportRequest:
     base_revision: int = 0
     operation_id: str = ""
     diagnostics_id: str = ""
+    import_mode: str = "incremental"
 
 
 @dataclass
@@ -202,8 +203,18 @@ class SecureImportService:
                             "preview_token": lifecycle.preview_token,
                             "report": lifecycle.report,
                         }
-                payload = open(staged, "rb").read()
-                lifecycle = self._lifecycle.preview(payload=payload, base_revision=request.base_revision)
+                with open(staged, "rb") as source:
+                    payload = source.read()
+                report = await self._preview_report(
+                    request=request,
+                    parsed=parsed,
+                    payload=payload,
+                )
+                lifecycle = self._lifecycle.preview(
+                    payload=payload,
+                    base_revision=request.base_revision,
+                    report=report,
+                )
                 run.run_id = lifecycle.run_id
                 run.status = "awaiting_confirmation"
                 self._pending[lifecycle.run_id] = (parsed, run, apply)
@@ -382,7 +393,11 @@ class SecureImportService:
         )
         with open(staged, "rb") as source:
             payload = source.read()
-        report = inspect_archive(payload)
+        report = await self._preview_report(
+            request=request,
+            parsed=parsed,
+            payload=payload,
+        )
         preview_token = secrets.token_urlsafe(24)
         request_metadata = asdict(request)
         parsed_fingerprint = _parsed_fingerprint(parsed)
@@ -418,6 +433,44 @@ class SecureImportService:
             "preview_token": preview_token,
             "report": dict(persisted["preview_report"] or {}),
         }
+
+    async def _preview_report(
+        self,
+        *,
+        request: ImportRequest,
+        parsed: ParsedImportFile,
+        payload: bytes,
+    ) -> dict[str, Any]:
+        suffix = os.path.splitext(request.filename)[1].casefold()
+        if suffix in {".xlsx", ".xlsm", ".zip"}:
+            report = inspect_archive(payload)
+        else:
+            report = {
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "expanded_bytes": len(payload),
+                "sheets": 0,
+                "columns": len(parsed.source_columns),
+            }
+        report.update(
+            {
+                "rows": len(parsed.rows),
+                "rows_skipped": int(parsed.rows_skipped),
+                "source_columns": list(parsed.source_columns),
+                "matched_columns": dict(parsed.matched_columns),
+                "warnings": list(parsed.warnings),
+                "import_mode": request.import_mode,
+            }
+        )
+        if parsed.source_kind == "source_rows" and parsed.source_key:
+            reconciliation = await self._repository.preview_source_import(
+                source_key=parsed.source_key,
+                incoming_record_keys=tuple(
+                    str(row.get("record_key") or "") for row in parsed.rows
+                ),
+                import_mode=request.import_mode,
+            )
+            report["identity_reconciliation"] = reconciliation
+        return report
 
     async def process(
         self,

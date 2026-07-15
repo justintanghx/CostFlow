@@ -530,7 +530,7 @@ def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres() -
     asyncio.run(scenario())
 
 
-def test_source_import_replacement_tombstones_missing_rows_and_keeps_distinct_history() -> None:
+def test_source_import_incremental_keeps_missing_rows_and_explicit_snapshot_tombstones() -> None:
     if os.name == "nt":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
@@ -563,6 +563,15 @@ def test_source_import_replacement_tombstones_missing_rows_and_keeps_distinct_hi
             idempotency_key=f"pg-import-2-{run_id}",
             rows=[{"record_key": "row-2", "status": "updated"}],
         )
+        third = SourceImportRequest(
+            source_kind="source_rows",
+            source_key=source_key,
+            base_revision=2,
+            client_import_id=f"pg-import-3-{run_id}",
+            idempotency_key=f"pg-import-3-{run_id}",
+            rows=[{"record_key": "row-2", "status": "snapshot"}],
+            import_mode="snapshot",
+        )
         await repository.import_source(
             first,
             user=user,
@@ -585,10 +594,31 @@ def test_source_import_replacement_tombstones_missing_rows_and_keeps_distinct_hi
                     where source_key=%s order by record_key""",
                     (source_key,),
                 )
+                assert [dict(row) for row in await cur.fetchall()] == [
+                    {"record_key": "row-1", "revision": 1, "is_deleted": 0},
+                    {"record_key": "row-2", "revision": 2, "is_deleted": 0},
+                ]
+        finally:
+            await conn.close()
+        await repository.import_source(
+            third,
+            user=user,
+            impact=impact,
+            operation_id="pg-source-op-3",
+            diagnostics_id="pg-source-diag-3",
+        )
+        conn = await AsyncConnection.connect(POSTGRES_DSN, row_factory=dict_row)
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    """select record_key,revision,is_deleted from source_transactions
+                    where source_key=%s order by record_key""",
+                    (source_key,),
+                )
                 rows = [dict(row) for row in await cur.fetchall()]
                 assert rows == [
-                    {"record_key": "row-1", "revision": 2, "is_deleted": 1},
-                    {"record_key": "row-2", "revision": 2, "is_deleted": 0},
+                    {"record_key": "row-1", "revision": 3, "is_deleted": 1},
+                    {"record_key": "row-2", "revision": 3, "is_deleted": 0},
                 ]
                 await cur.execute(
                     """select count(*) as count from cloud_source_import_versions
@@ -596,7 +626,7 @@ def test_source_import_replacement_tombstones_missing_rows_and_keeps_distinct_hi
                       and coalesce(is_deleted,0)=0""",
                     (source_key,),
                 )
-                assert int((await cur.fetchone())["count"]) == 2
+                assert int((await cur.fetchone())["count"]) == 3
         finally:
             await conn.rollback()
             await conn.close()

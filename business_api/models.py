@@ -150,6 +150,7 @@ class SourceImportRequest(BaseModel):
     matched_columns: dict[str, str] = Field(default_factory=dict)
     rows: list[dict[str, Any]] = Field(default_factory=list, min_length=1)
     rows_skipped: int = Field(default=0, ge=0)
+    import_mode: Literal["incremental", "snapshot"] = "incremental"
 
 
 class SourceRevisionResponse(BaseModel):

@@ -28,6 +28,11 @@ from costflow.paths import db_path
 from costflow.text_utils import parse_int
 
 from . import legacy_lark_ramp_transformer
+from .ramp_canonical import (
+    RAMP_TRANSFORMER_HEADERS,
+    RampParseReport,
+    parse_ramp_artifact,
+)
 
 # R1 重导取数正确性·缺口A: 无单号流程改金额/详情致指纹身份变时, 重导自动迁移用户手改(默认开, 可整体关)。
 _IDENTITY_MIGRATE = os.environ.get("COSTFLOW_REIMPORT_IDENTITY_MIGRATE", "1") != "0"
@@ -217,10 +222,59 @@ def ingest_source_artifact_for_root(
 
 
 def transform_artifact_to_flow_rows(source_key: str, artifact_path: str) -> list[dict[str, object]]:
+    if source_key == SOURCE_RAMP:
+        rows, _report = transform_ramp_artifact_to_flow_rows(artifact_path)
+        return rows
     with tempfile.TemporaryDirectory(prefix="costflow_ingest_") as tmp:
         analysis_path = prepare_analysis_input_path(source_key, artifact_path, tmp)
         raw_rows = legacy_lark_ramp_transformer.analyze_workbook(analysis_path)
         return flow_rows_from_legacy_analysis(raw_rows, source_key, artifact_path)
+
+
+def transform_ramp_artifact_to_flow_rows(
+    artifact_path: str,
+) -> tuple[list[dict[str, object]], RampParseReport]:
+    """Normalize every Ramp table independently, then run frozen recognition."""
+
+    with tempfile.TemporaryDirectory(prefix="costflow_ramp_ingest_") as tmp:
+        canonical_rows, report = parse_ramp_artifact(artifact_path, extract_dir=tmp)
+        analysis_path = os.path.join(tmp, "canonical_ramp.xlsx")
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = "Ramp"
+        worksheet.append(list(RAMP_TRANSFORMER_HEADERS))
+        for canonical_row in canonical_rows:
+            worksheet.append(canonical_row.transformer_values())
+        workbook.save(analysis_path)
+        workbook.close()
+
+        raw_rows = legacy_lark_ramp_transformer.analyze_workbook(analysis_path)
+        if len(raw_rows) != len(canonical_rows):
+            raise RuntimeError(
+                "Ramp canonical rows and frozen transformer output differ: "
+                f"canonical={len(canonical_rows)} transformed={len(raw_rows)}"
+            )
+        rows = flow_rows_from_legacy_analysis(raw_rows, SOURCE_RAMP, artifact_path)
+        if len(rows) != len(canonical_rows):
+            raise RuntimeError(
+                "Ramp canonical rows and mapped flow rows differ: "
+                f"canonical={len(canonical_rows)} mapped={len(rows)}"
+            )
+        for row, canonical_row in zip(rows, canonical_rows, strict=True):
+            row["record_key"] = canonical_row.record_key
+            row["source_record_id"] = canonical_row.transaction_id
+            row["source_sheet"] = canonical_row.sheet_name
+            row["source_row"] = canonical_row.logical_row + 1
+            row["source_content_hash"] = canonical_row.content_hash
+            row["line_fingerprint"] = canonical_row.line_fingerprint
+            row["occurrence_ordinal"] = canonical_row.occurrence_ordinal
+            row["raw_json"] = json.dumps(
+                canonical_row.provenance_payload(),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        return rows, report
 
 
 def prepare_analysis_input_path(

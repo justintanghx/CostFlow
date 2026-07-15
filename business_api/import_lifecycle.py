@@ -37,11 +37,22 @@ class ImportLifecycleStore:
     def __init__(self) -> None:
         self.runs: dict[str, ImportLifecycleRun] = {}
 
-    def preview(self, *, payload: bytes, base_revision: int, limits: dict[str, int] | None = None) -> ImportLifecycleRun:
+    def preview(
+        self,
+        *,
+        payload: bytes,
+        base_revision: int,
+        limits: dict[str, int] | None = None,
+        report: dict[str, Any] | None = None,
+    ) -> ImportLifecycleRun:
         run = ImportLifecycleRun(run_id=secrets.token_hex(12), base_revision=base_revision, status="validating")
         self.runs[run.run_id] = run
         try:
-            run.report = inspect_archive(payload, limits=limits)
+            run.report = (
+                dict(report)
+                if report is not None
+                else inspect_archive(payload, limits=limits)
+            )
             run.preview_token = secrets.token_urlsafe(24)
             run.status = "awaiting_confirmation"
         except Exception as exc:
