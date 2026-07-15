@@ -385,7 +385,7 @@ def _legacy_view_records(cells: list[Mapping[str, Any]], *, revision: int) -> li
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", required=True, type=Path)
+    parser.add_argument("--scenario", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--artifact", type=Path)
@@ -402,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
                 output=args.output,
                 legacy_root=args.legacy_root,
             )
+        if args.scenario is None:
+            raise ProducerInputError("scenario_input_missing")
         scenario = _load_json(args.scenario)
         producer = scenario.get("producer_inputs") if isinstance(scenario, dict) else None
         if not isinstance(producer, dict):

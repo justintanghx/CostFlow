@@ -45,6 +45,46 @@ legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
 cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
 
 
+def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tmp_path) -> None:
+    artifact = tmp_path / "canonical.json"
+    database = tmp_path / "costflow.db"
+    legacy_root = tmp_path / "legacy"
+    output = tmp_path / "worker.json"
+    legacy_root.mkdir()
+    artifact.write_text("{}", encoding="utf-8")
+    database.write_bytes(b"sqlite")
+    called = {}
+
+    def worker(**kwargs):
+        called.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(legacy, "_worker", worker)
+
+    assert (
+        legacy.main(
+            [
+                "--worker",
+                "--artifact",
+                str(artifact),
+                "--legacy-db",
+                str(database),
+                "--legacy-root",
+                str(legacy_root),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    assert called == {
+        "artifact_path": artifact,
+        "db_path": database,
+        "output": output,
+        "legacy_root": legacy_root,
+    }
+
+
 def test_tracked_contract_owns_all_rules_operations_and_views() -> None:
     contract = tracked_execution_contract()
 
