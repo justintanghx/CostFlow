@@ -331,6 +331,78 @@ def test_modal_click_waits_for_real_dialog_lifecycle(real_main_window) -> None:
     assert QApplication.activeModalWidget() is None
 
 
+def test_modal_action_executes_without_leaving_a_modal(real_main_window) -> None:
+    from PyQt6.QtGui import QAction
+    from PyQt6.QtWidgets import QMessageBox
+
+    action = QAction("Open", real_main_window)
+    action.setObjectName("test_modal_action")
+    boxes: list[QMessageBox] = []
+
+    def open_modal() -> None:
+        box = QMessageBox(QMessageBox.Icon.Warning, "Save", "No workbook", parent=real_main_window)
+        box.setObjectName("test_modal_action_dialog")
+        boxes.append(box)
+        box.exec()
+
+    action.triggered.connect(open_modal)
+
+    control_id, state = harness._perform(
+        {
+            "target": action,
+            "control_id": "test.modal.action",
+            "interaction": {"kind": "modal_cancel_trigger"},
+        },
+        real_main_window,
+    )
+
+    assert control_id == "test.modal.action"
+    assert state["object_name"] == "test_modal_action"
+    assert QApplication.activeModalWidget() is None
+
+
+def test_static_qaction_uses_modal_safe_trigger(real_main_window, tmp_path: Path) -> None:
+    from PyQt6.QtGui import QAction
+
+    action = QAction("Terminal Static Action", real_main_window)
+    real_main_window.addAction(action)
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+
+    binding = probe.operation_binding(
+        {
+            "source": "static_inventory",
+            "inventory_id": "static:menu:test",
+            "static_category": "menu",
+            "static_attributes": {
+                "owner": "MainWindow.initUI",
+                "label_or_key": "Terminal Static Action",
+                "path": "costflow/app/main_window.py",
+                "definition": "addAction('Terminal Static Action')",
+            },
+        }
+    )
+
+    assert binding["target"] is action
+    assert binding["interaction"]["kind"] == "modal_cancel_trigger"
+
+
 def test_grid_state_fails_closed_on_non_numeric_visible_amount(
     real_main_window, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

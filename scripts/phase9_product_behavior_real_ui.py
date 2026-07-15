@@ -345,7 +345,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
     signal = None
     if kind == "click" and isinstance(target, QAbstractButton):
         signal = target.clicked
-    elif kind == "trigger" and isinstance(target, QAction):
+    elif kind in {"trigger", "modal_cancel_trigger"} and isinstance(target, QAction):
         signal = target.triggered
     elif kind == "tab" and isinstance(target, QTabBar):
         signal = target.currentChanged
@@ -384,7 +384,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 # QTest silently ignores an invisible button; QAbstractButton.click
                 # still executes the real Qt signal and its real product handler.
                 target.click()
-        elif kind == "modal_cancel_click":
+        elif kind in {"modal_cancel_click", "modal_cancel_trigger"}:
             from PyQt6.QtWidgets import QApplication
 
             attempts = 0
@@ -414,7 +414,9 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
 
             timer.timeout.connect(reject_modal)
             timer.start(10)
-            if target.isVisible():
+            if kind == "modal_cancel_trigger":
+                target.trigger()
+            elif target.isVisible():
                 QTest.mouseClick(target, Qt.MouseButton.LeftButton)
             else:
                 target.click()
@@ -897,7 +899,7 @@ class _TrackedCostFlowProbe:
                 "semantic_control_id": str(operation.get("inventory_id") or ""),
                 "interaction": {
                     "kind": (
-                        "trigger"
+                        "modal_cancel_trigger"
                         if isinstance(target, QAction)
                         else "modal_cancel_click"
                     )
