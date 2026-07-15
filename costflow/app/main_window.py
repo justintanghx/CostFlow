@@ -64,6 +64,7 @@ from costflow.app.controllers import (
     PersistenceMixin,
     ProjectResolutionMixin,
     RefreshMixin,
+    SourceDataMixin,
     WorkbookMixin,
 )
 from costflow.constants import (
@@ -123,6 +124,7 @@ class MainWindow(
     AnalysisMixin,
     WorkbookMixin,
     RefreshMixin,
+    SourceDataMixin,
     DownloadMixin,
     NavigationMixin,
     QMainWindow,

@@ -65,6 +65,7 @@ from .models import (
 )
 from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission, mutation_action
 from .postgres_pool import AsyncPostgresPool
+from .postgres_read_models import PostgresReadModelProvider
 from .read_models import (
     InvalidReadModelCursor,
     ReadModelProvider,
@@ -83,10 +84,12 @@ from .repository import (
     _job_project_ids,
 )
 from .runtime_snapshots import (
+    attach_financial_contract,
     canonical_view_key,
     merge_runtime_pages,
     normalize_runtime_snapshot,
 )
+from .source_data_read import PostgresSourceDataProvider, create_source_data_router
 from .secure_file_import_router import create_secure_file_import_router
 from .secure_file_imports import ImportConflictError, ImportRequest, SecureImportService
 from .security import LoginLockoutStore
@@ -984,6 +987,18 @@ async def _runtime_complete_snapshot_payload(
         merged["project_ids"] = list(project_ids)
     else:
         merged["project_id"] = scope_key
+    financial = await run_in_threadpool(
+        lambda: provider.financial_summary(
+            project_ids=project_ids,
+            scope_key=scope_key,
+        )
+    )
+    merged = attach_financial_contract(
+        merged,
+        financial,
+        scope_key=scope_key,
+        project_ids=project_ids,
+    )
     preference_reader = getattr(provider, "user_column_preferences", None)
     if callable(preference_reader):
         preferences = await run_in_threadpool(
@@ -1150,6 +1165,19 @@ def create_app(
         lifecycle_store=app.state.import_lifecycle_store,
         current_revision=secure_import_revision,
     )
+    if isinstance(app.state.read_model_provider, PostgresReadModelProvider):
+        app.state.source_data_provider = PostgresSourceDataProvider.from_read_model_provider(
+            app.state.read_model_provider
+        )
+    else:
+        app.state.source_data_provider = None
+    if app.state.source_data_provider is not None:
+        app.include_router(
+            create_source_data_router(
+                app.state.source_data_provider,
+                require_user=_require_user,
+            )
+        )
     _validate_production_components(app)
     app.state.login_lockout = (
         app.state.account_security.lockout

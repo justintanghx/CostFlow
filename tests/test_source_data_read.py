@@ -7,7 +7,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from business_api.app import create_app
+from business_api.config import Settings
 from business_api.models import UserContext
+from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.source_data_read import (
     PostgresSourceDataProvider,
     create_source_data_router,
@@ -112,6 +115,40 @@ def test_provider_reuses_existing_bounded_read_model_query_path() -> None:
         ]
         == "speed_lark:request:cf-1"
     )
+
+
+def test_app_registers_source_data_routes_only_for_postgres_read_authority() -> None:
+    def paths(app: FastAPI) -> set[str]:
+        return {
+            route.path
+            for mounted in app.routes
+            for route in getattr(
+                getattr(mounted, "original_router", None),
+                "routes",
+                (mounted,),
+            )
+            if hasattr(route, "path")
+        }
+
+    settings = Settings(
+        api_version="0.1.0",
+        min_client_version="2.2.0",
+        supabase_url="x",
+        supabase_anon_key="x",
+    )
+    postgres_app = create_app(
+        settings,
+        read_model_provider=PostgresReadModelProvider(
+            "postgresql://offline",
+            query_runner=_Runner([]),
+        ),
+    )
+    postgres_paths = paths(postgres_app)
+    assert "/read-models/source-data/rows/{source_key}/{record_key:path}" in postgres_paths
+    assert "/read-models/source-data/projects/{project_id:path}" in postgres_paths
+
+    memory_paths = paths(create_app(settings))
+    assert not any(path.startswith("/read-models/source-data/") for path in memory_paths)
 
 
 def test_row_content_hash_is_stable_across_database_aggregate_order() -> None:

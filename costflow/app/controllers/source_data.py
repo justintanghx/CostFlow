@@ -69,23 +69,8 @@ class SourceDataMixin:
         source_key = str(raw.get("source_key") or "").strip()
         project_id = str(raw.get("recognized_project_id") or raw.get("project_id") or "").strip()
 
-        record_id = int(getattr(grid_row, "record_id", -1) or -1)
-        if not record_key and record_id >= 0:
-            record = next(
-                (
-                    item
-                    for item in getattr(self, "all_records", ()) or ()
-                    if int(getattr(item, "record_id", -2)) == record_id
-                ),
-                None,
-            )
-            record_key = str(getattr(record, "record_key", "") or "").strip()
         if not source_key and record_key:
             source_key = record_key.split(":", 1)[0]
-        if not project_id:
-            engine = getattr(self, "_costflow_split_engine", None)
-            split_row = getattr(engine, "all_rows", {}).get(str(row_id)) if engine else None
-            project_id = str(getattr(split_row, "recognized_project_id", "") or "").strip()
         identity = (
             SourceRowIdentity(source_key=source_key, record_key=record_key)
             if source_key in {"speed_lark", "payment_lark", "ramp"} and record_key

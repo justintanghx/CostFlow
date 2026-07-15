@@ -71,6 +71,24 @@ def test_controller_disables_project_action_when_row_has_no_exact_project() -> N
     assert "project" in actions[1].disabled_reason.casefold()
 
 
+def test_controller_never_recovers_missing_cloud_identity_from_local_runtime() -> None:
+    row = GridRow(row_id="row-1", record_id=7, level=0, cells={}, raw_cells={})
+    window = _Window()
+    window.all_records = [
+        type("Legacy", (), {"record_id": 7, "record_key": "ramp:legacy-local"})()
+    ]
+    window._costflow_split_engine = type(
+        "LegacySplit",
+        (),
+        {"all_rows": {"row-1": type("Split", (), {"recognized_project_id": "p-local"})()}},
+    )()
+
+    actions = window._v2_source_data_menu_actions(_Grid([row]), row.row_id)
+
+    assert actions[0].enabled is False
+    assert actions[1].enabled is False
+
+
 def test_source_row_dialog_repaints_authoritative_payload(qapp) -> None:
     dialog = SourceRowDataDialog()
     dialog.set_payload(

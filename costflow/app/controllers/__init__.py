@@ -16,6 +16,7 @@ from costflow.app.controllers.navigation import NavigationMixin
 from costflow.app.controllers.persistence import PersistenceMixin
 from costflow.app.controllers.project_resolution import ProjectResolutionMixin
 from costflow.app.controllers.refresh import RefreshMixin
+from costflow.app.controllers.source_data import SourceDataMixin
 from costflow.app.controllers.workbook import WorkbookMixin
 
 __all__ = [
@@ -31,5 +32,6 @@ __all__ = [
     "PersistenceMixin",
     "ProjectResolutionMixin",
     "RefreshMixin",
+    "SourceDataMixin",
     "WorkbookMixin",
 ]
