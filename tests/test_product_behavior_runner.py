@@ -171,6 +171,7 @@ payload = {{
   'entry_operations': [{{
     'operation_id': 'view:flow:enter', 'scenario_id': 'view.flow.structure',
     'status': 'GREEN', 'ui_entrypoint': 'main_window.view.flow',
+    'semantic_control_id': 'view:flow:enter',
     'state': {{'visible_record_ids': ['row-1']}}{performance_field}
   }}],
   'scenarios': [{{
@@ -361,6 +362,90 @@ def test_collector_binds_final_signed_current_executable(tmp_path: Path, monkeyp
         "performance_target": "2.2.2_exact_h",
         "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
     }
+
+
+def test_collector_accepts_prefreeze_current_behavior_without_performance(
+    tmp_path: Path,
+) -> None:
+    contract = _contract(tmp_path / "contract.json")
+    fixture = _fixture(tmp_path / "fixture.json")
+    asset = tmp_path / "CostFlow.py"
+    asset.write_text("# exact source candidate\n", encoding="utf-8")
+    harness = _harness(tmp_path / "harness.py", include_performance=False)
+    inventory = _entry_inventory(tmp_path / "inventory.json", commit="c" * 40, tree="d" * 40)
+    output = tmp_path / "runner.json"
+
+    result = runner.main(
+        [
+            "collect",
+            "--kind",
+            "current",
+            "--phase",
+            "behavior",
+            "--contract",
+            str(contract),
+            "--fixture",
+            str(fixture),
+            "--entry-inventory",
+            str(inventory),
+            "--runtime-asset",
+            str(asset),
+            "--source-commit",
+            "c" * 40,
+            "--source-tree",
+            "d" * 40,
+            "--harness-command-json",
+            json.dumps([sys.executable, str(harness)]),
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert result == 0
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["runner_phase"] == "behavior"
+    assert payload["runtime_asset"]["usage"] == "SOURCE_CANDIDATE_REAL_UI"
+    assert payload["entry_operation_summary"]["performance_target"] == "PENDING_FINAL_H"
+    assert payload["entry_operation_summary"]["slowest_top_n"] == []
+
+
+def test_collector_rejects_performance_fields_during_prefreeze_behavior(
+    tmp_path: Path,
+) -> None:
+    contract = _contract(tmp_path / "contract.json")
+    fixture = _fixture(tmp_path / "fixture.json")
+    asset = tmp_path / "CostFlow.py"
+    asset.write_text("# exact source candidate\n", encoding="utf-8")
+    harness = _harness(tmp_path / "harness.py", include_performance=True)
+    inventory = _entry_inventory(tmp_path / "inventory.json", commit="c" * 40, tree="d" * 40)
+
+    result = runner.main(
+        [
+            "collect",
+            "--kind",
+            "current",
+            "--phase",
+            "behavior",
+            "--contract",
+            str(contract),
+            "--fixture",
+            str(fixture),
+            "--entry-inventory",
+            str(inventory),
+            "--runtime-asset",
+            str(asset),
+            "--source-commit",
+            "c" * 40,
+            "--source-tree",
+            "d" * 40,
+            "--harness-command-json",
+            json.dumps([sys.executable, str(harness)]),
+            "--output",
+            str(tmp_path / "runner.json"),
+        ]
+    )
+
+    assert result == 1
 
 
 def test_collector_fails_closed_when_one_performance_dimension_is_missing(

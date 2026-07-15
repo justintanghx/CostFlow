@@ -364,6 +364,7 @@ def _runner_evidence(
             "scenario_id": row["scenario_id"],
             "status": "GREEN",
             "ui_entrypoint": row["operation_id"],
+            "semantic_control_id": row["operation_id"],
             "state": {"visible_record_ids": ["row-1"]},
             **({"measurements": measurements} if kind == "current" else {}),
         }
@@ -432,8 +433,13 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
     current_asset.write_bytes(b"signed-current")
     fixture = _write_fixture(tmp_path / "fixture.json")
     old_evidence = _runner_evidence(
-        old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old",
-        repo=repo, contract=_mini_contract()
+        old_commit,
+        old_tree,
+        fixture=fixture,
+        runtime_asset=asset,
+        kind="old",
+        repo=repo,
+        contract=_mini_contract(),
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -516,8 +522,13 @@ def test_gate_requires_structured_actual_operation_evidence(
     current_asset.write_bytes(b"signed-current")
     fixture = _write_fixture(tmp_path / "fixture.json")
     old_evidence = _runner_evidence(
-        old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old",
-        repo=repo, contract=_mini_contract()
+        old_commit,
+        old_tree,
+        fixture=fixture,
+        runtime_asset=asset,
+        kind="old",
+        repo=repo,
+        contract=_mini_contract(),
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -602,8 +613,13 @@ def test_write_report_is_canonical_and_cli_red_exit_is_one(
     for name, payload in {
         "oracle": _confirmed_identity(repo, old_commit, old_tree, asset),
         "old": _runner_evidence(
-            old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old",
-            repo=repo, contract=_mini_contract()
+            old_commit,
+            old_tree,
+            fixture=fixture,
+            runtime_asset=asset,
+            kind="old",
+            repo=repo,
+            contract=_mini_contract(),
         ),
         "current": _runner_evidence(
             current_commit,
@@ -675,8 +691,13 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
     identity = _confirmed_identity(repo, old_commit, old_tree, old_asset)
 
     old_evidence = _runner_evidence(
-        old_commit, old_tree, fixture=fixture, runtime_asset=old_asset, kind="old",
-        repo=repo, contract=_mini_contract()
+        old_commit,
+        old_tree,
+        fixture=fixture,
+        runtime_asset=old_asset,
+        kind="old",
+        repo=repo,
+        contract=_mini_contract(),
     )
     old_evidence["scenarios"][0]["state"].pop("columns")
     current_evidence = _runner_evidence(
@@ -705,7 +726,9 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
         "scenario": "view.flow.structure",
         "missing_path": "columns",
     } in report["runtime_evidence_errors"]
-    assert not any(error["missing_path"] == "binding.commit" for error in report["runtime_evidence_errors"])
+    assert not any(
+        error["missing_path"] == "binding.commit" for error in report["runtime_evidence_errors"]
+    )
 
     old_evidence["binding"] = {"commit": old_commit, "tree": old_tree}
     forged = gate.evaluate_product_behavior(
@@ -726,9 +749,9 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
 
 def test_release_contract_expands_to_exactly_74_structured_scenarios() -> None:
     contract = json.loads(
-        (Path(__file__).parents[1] / "scripts" / "product_behavior_parity_contract_v1.json").read_text(
-            encoding="utf-8"
-        )
+        (
+            Path(__file__).parents[1] / "scripts" / "product_behavior_parity_contract_v1.json"
+        ).read_text(encoding="utf-8")
     )
 
     expanded = gate._expanded_scenarios(contract)
@@ -741,7 +764,7 @@ def test_release_contract_expands_to_exactly_74_structured_scenarios() -> None:
 
 
 def test_entry_inventory_expands_every_view_operation_and_static_ui_entry(
-    history_repo: tuple[Path, str, str, str, str]
+    history_repo: tuple[Path, str, str, str, str],
 ) -> None:
     repo, old_commit, old_tree, _current_commit, _current_tree = history_repo
     inventory = gate.build_entry_inventory(repo=repo, ref=old_commit, contract=_mini_contract())
@@ -754,6 +777,46 @@ def test_entry_inventory_expands_every_view_operation_and_static_ui_entry(
     assert any("static:qaction:" in operation_id for operation_id in operation_ids)
     assert any("static:button:" in operation_id for operation_id in operation_ids)
     assert any("static:subtab:" in operation_id for operation_id in operation_ids)
+    static_rows = [row for row in inventory["operations"] if row["source"] == "static_inventory"]
+    assert static_rows
+    assert all(row["static_category"] for row in static_rows)
+    assert all(row["static_attributes"] for row in static_rows)
+    assert all(len(row["static_fingerprint"]) == 64 for row in static_rows)
+
+
+def test_semantic_control_inventory_aligns_unique_real_runtime_controls() -> None:
+    evidence = {
+        "entry_operations": [
+            {
+                "operation_id": "inventory:static:button:old-label",
+                "semantic_control_id": "view.flow.search",
+                "state": {
+                    "visible_record_ids": ["row-1"],
+                    "qt_observation": {"text": "旧标签"},
+                },
+            }
+        ]
+    }
+
+    controls = gate._semantic_control_inventory(evidence)
+
+    assert controls["view.flow.search"][0] == "static:button:old-label"
+    assert len(controls["view.flow.search"][1]["fingerprint"]) == 64
+
+
+def test_semantic_control_inventory_rejects_ambiguous_runtime_identity() -> None:
+    evidence = {
+        "entry_operations": [
+            {
+                "operation_id": f"inventory:static:button:{suffix}",
+                "semantic_control_id": "duplicate.control",
+                "state": {},
+            }
+            for suffix in ("a", "b")
+        ]
+    }
+
+    assert "duplicate.control" not in gate._semantic_control_inventory(evidence)
 
 
 def test_gate_rejects_different_fixture_bytes_between_runners(
@@ -803,3 +866,91 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
         "scenario": "<fixture>",
         "missing_path": "same_fixture.sha256",
     } in report["runtime_evidence_errors"]
+
+
+def test_prefreeze_behavior_closes_drift_without_claiming_performance(
+    history_repo: tuple[Path, str, str, str, str], tmp_path: Path
+) -> None:
+    repo, old_commit, old_tree, current_commit, current_tree = history_repo
+    old_asset = _write_old_asset(tmp_path / "CostFlow-2.1.27-full.nupkg")
+    current_asset = tmp_path / "CostFlow.py"
+    current_asset.write_text("# exact current source candidate\n", encoding="utf-8")
+    fixture = _write_fixture(tmp_path / "fixture.json")
+    contract = _mini_contract()
+    old_evidence = _runner_evidence(
+        old_commit,
+        old_tree,
+        fixture=fixture,
+        runtime_asset=old_asset,
+        kind="old",
+        repo=repo,
+        contract=contract,
+    )
+    current_evidence = _runner_evidence(
+        current_commit,
+        current_tree,
+        fixture=fixture,
+        runtime_asset=current_asset,
+        kind="current",
+        repo=repo,
+        contract=contract,
+    )
+    current_evidence["runner_phase"] = "behavior"
+    current_evidence["runtime_asset"].update(
+        {
+            "usage": "SOURCE_CANDIDATE_REAL_UI",
+            "signature": {"status": "NOT_APPLICABLE_PRE_FREEZE", "thumbprint": ""},
+        }
+    )
+    for operation in current_evidence["entry_operations"]:
+        operation.pop("measurements", None)
+    count = len(current_evidence["entry_operations"])
+    current_evidence["entry_operation_summary"] = {
+        "expected_count": count,
+        "observed_count": count,
+        "green_count": count,
+        "red_count": 0,
+        "slowest_top_n": [],
+        "performance_target": "PENDING_FINAL_H",
+        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
+    }
+    decisions = {
+        "approved_changes": [
+            {
+                "pattern": "static:view_mode:*payment*",
+                "reason": "Cloud plan adds the payment authority view",
+                "user_instruction_ref": "cloud-plan-view-coverage",
+            },
+            {
+                "pattern": "static:qaction:*build_menu*",
+                "reason": "Public cloud action wording",
+                "user_instruction_ref": "public-domain-cutover",
+            },
+        ],
+        "known_bug_fixes": [
+            {
+                "pattern": "static:table_schema:*amount*",
+                "reason": "Approved visible width correction",
+                "user_instruction_ref": "known-ui-width-bug",
+            }
+        ],
+    }
+
+    report = gate.evaluate_product_behavior(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        oracle_identity=_confirmed_identity(repo, old_commit, old_tree, old_asset),
+        old_evidence=old_evidence,
+        current_evidence=current_evidence,
+        decisions=decisions,
+        contract=contract,
+    )
+
+    assert report["counts"]["MISSING_OR_DRIFTED"] == 0
+    assert report["behavior_ready"] is True
+    assert report["performance_ready"] is False
+    assert report["ready"] is False
+    assert report["performance_target"] == "PENDING_FINAL_H"
+    assert all("stable_ms" not in row for row in report["entry_operation_matrix"])
+    assert report["slowest_top_n"] == []

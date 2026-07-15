@@ -1,0 +1,1014 @@
+"""Drive fail-closed PRODUCT behavior observations through real Qt objects.
+
+The historical 2.1.27 run is feature/semantic reference only.  This harness
+never samples elapsed time and never emits performance measurements.  The
+current-candidate run is likewise a pre-freeze behavior pass; formal 2.2.2
+performance evidence remains the separate final-H signed-byte runner phase.
+
+The driver is intentionally built in.  Arbitrary ``build_probe`` modules are
+not accepted because a synthetic ``QMainWindow`` can otherwise masquerade as
+product evidence.  The current path reuses the repository's staging
+``_DesktopHarness`` and therefore constructs the real 2.2.2 ``MainWindow``
+with a real ``HttpCloudRuntime``.  The historical path imports the real
+``MainWindow`` from the confirmed 2.1.27 read-only checkout.  Missing runtime
+roots, credentials, fixture profiles or UI bindings fail closed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib
+import inspect
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
+CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
+FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
+ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
+
+
+class HarnessError(RuntimeError):
+    """Raised when a real UI observation cannot be proven."""
+
+
+@dataclass(frozen=True)
+class HarnessContext:
+    kind: str
+    phase: str
+    fixture: Mapping[str, Any]
+    fixture_path: Path
+    profile_root: Path
+    contract: Mapping[str, Any]
+    entry_inventory: Mapping[str, Any]
+    runtime_root: Path
+    runtime_binding: Mapping[str, str]
+
+
+def _json_object(path: Path, label: str) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise HarnessError(f"{label} is not readable JSON: {path}") from exc
+    if not isinstance(value, dict):
+        raise HarnessError(f"{label} must be a JSON object")
+    return value
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _expanded_scenarios(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for raw in contract.get("runtime_scenarios", []):
+        if not isinstance(raw, Mapping):
+            raise HarnessError("every runtime scenario must be an object")
+        template = str(raw.get("id") or "")
+        expansion = str(raw.get("expand") or "")
+        if not template:
+            raise HarnessError("runtime scenario ID is required")
+        if not expansion:
+            rows.append(dict(raw))
+            continue
+        values = contract.get(expansion)
+        if not isinstance(values, list):
+            raise HarnessError(f"runtime scenario expansion is missing: {expansion}")
+        token = "view" if expansion == "required_views" else "import_type"
+        for value in values:
+            row = dict(raw)
+            row["id"] = template.format(**{token: value})
+            rows.append(row)
+    return rows
+
+
+def _path_present(payload: Mapping[str, Any], dotted: str) -> bool:
+    current: Any = payload
+    for part in dotted.split("."):
+        if not isinstance(current, Mapping) or part not in current:
+            return False
+        current = current[part]
+    return True
+
+
+def _git_binding(root: Path) -> dict[str, str]:
+    if not root.is_dir():
+        raise HarnessError(f"runtime root is unavailable: {root}")
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True, stderr=subprocess.STDOUT
+        ).strip()
+        tree = subprocess.check_output(
+            ["git", "rev-parse", "HEAD^{tree}"],
+            cwd=root,
+            text=True,
+            stderr=subprocess.STDOUT,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise HarnessError(f"runtime root has no provable git identity: {root}") from exc
+    return {"commit": commit.lower(), "tree": tree.lower()}
+
+
+def _runtime_binding(
+    *, kind: str, runtime_root: Path, inventory: Mapping[str, Any]
+) -> dict[str, str]:
+    actual = _git_binding(runtime_root)
+    if kind == "current":
+        expected = inventory.get("binding")
+    else:
+        expected = {
+            "commit": "08a6e0c0662752ee8797a8a0af288ae02d3932a2",
+            "tree": "4edf410f21026441a88e772648a331e3187629db",
+        }
+    if not isinstance(expected, Mapping):
+        raise HarnessError("entry inventory lacks the current source binding")
+    wanted = {
+        "commit": str(expected.get("commit") or "").lower(),
+        "tree": str(expected.get("tree") or "").lower(),
+    }
+    if actual != wanted:
+        raise HarnessError(
+            f"{kind} runtime binding mismatch: expected {wanted}, observed {actual}"
+        )
+    return actual
+
+
+def _safe_extract_profile(archive: Path, destination: Path, expected_sha256: str) -> None:
+    if not archive.is_file() or _sha256(archive).casefold() != expected_sha256.casefold():
+        raise HarnessError("2.1.27 read-only profile archive binding mismatch")
+    with zipfile.ZipFile(archive) as bundle:
+        root = destination.resolve()
+        for member in bundle.infolist():
+            target = (destination / member.filename).resolve()
+            if target != root and root not in target.parents:
+                raise HarnessError("2.1.27 profile archive contains an unsafe path")
+        bundle.extractall(destination)
+
+
+def _import_main_window(runtime_root: Path):
+    expected_file = (runtime_root / "costflow" / "app" / "main_window.py").resolve()
+    loaded_costflow = [
+        module
+        for name, module in sys.modules.items()
+        if name == "costflow" or name.startswith("costflow.")
+    ]
+    for module in loaded_costflow:
+        source = getattr(module, "__file__", None)
+        if source and runtime_root.resolve() not in Path(source).resolve().parents:
+            raise HarnessError("another CostFlow source tree is already imported")
+    sys.path.insert(0, str(runtime_root.resolve()))
+    module = importlib.import_module("costflow.app.main_window")
+    main_window = getattr(module, "MainWindow", None)
+    if not isinstance(main_window, type):
+        raise HarnessError("runtime does not export the real CostFlow MainWindow")
+    source = Path(inspect.getfile(main_window)).resolve()
+    if source != expected_file:
+        raise HarnessError(f"MainWindow source mismatch: expected {expected_file}, observed {source}")
+    return main_window
+
+
+@contextmanager
+def _isolated_environment(profile_root: Path):
+    keys = ("APPDATA", "LOCALAPPDATA", "HOME", "USERPROFILE", "TEMP", "TMP")
+    previous = {key: os.environ.get(key) for key in keys}
+    locations = {
+        "APPDATA": profile_root / "Roaming",
+        "LOCALAPPDATA": profile_root / "Local",
+        "HOME": profile_root / "Home",
+        "USERPROFILE": profile_root / "Home",
+        "TEMP": profile_root / "Temp",
+        "TMP": profile_root / "Temp",
+    }
+    for key, path in locations.items():
+        path.mkdir(parents=True, exist_ok=True)
+        os.environ[key] = str(path)
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _qt_snapshot(target) -> dict[str, Any]:
+    from PyQt6.QtCore import QObject
+    from PyQt6.QtGui import QAction
+    from PyQt6.QtWidgets import QAbstractButton, QWidget
+
+    if not isinstance(target, QObject):
+        raise HarnessError("operation target must be a real Qt QObject")
+    snapshot: dict[str, Any] = {
+        "class_name": type(target).__name__,
+        "object_name": str(target.objectName() or ""),
+    }
+    if isinstance(target, QWidget):
+        snapshot.update(
+            {
+                "enabled": target.isEnabled(),
+                "visible": target.isVisible(),
+                "window_title": target.window().windowTitle(),
+            }
+        )
+    if isinstance(target, (QAction, QAbstractButton)):
+        snapshot.update(
+            {
+                "text": target.text(),
+                "enabled": target.isEnabled(),
+                "checkable": target.isCheckable(),
+                "checked": target.isChecked() if target.isCheckable() else False,
+            }
+        )
+    return snapshot
+
+
+def _belongs_to_window(target, window) -> bool:
+    from PyQt6.QtCore import QObject
+    from PyQt6.QtWidgets import QWidget
+
+    if not isinstance(target, QObject):
+        return False
+    if isinstance(target, QWidget) and target.window() is window:
+        return True
+    current = target
+    while isinstance(current, QObject):
+        if current is window:
+            return True
+        current = current.parent()
+    return False
+
+
+def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QAction
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import (
+        QAbstractButton,
+        QAbstractItemView,
+        QHeaderView,
+        QLineEdit,
+        QTabBar,
+    )
+
+    target = binding.get("target")
+    if not _belongs_to_window(target, window):
+        raise HarnessError("operation target is not a QObject owned by the real window")
+    interaction = binding.get("interaction")
+    if not isinstance(interaction, Mapping):
+        raise HarnessError("operation interaction must be an object")
+    kind = str(interaction.get("kind") or "")
+    signal_count = 0
+
+    def observed(*_args) -> None:
+        nonlocal signal_count
+        signal_count += 1
+
+    signal = None
+    if kind == "click" and isinstance(target, QAbstractButton):
+        signal = target.clicked
+    elif kind == "trigger" and isinstance(target, QAction):
+        signal = target.triggered
+    elif kind == "tab" and isinstance(target, QTabBar):
+        signal = target.currentChanged
+    elif kind == "text_submit" and isinstance(target, QLineEdit):
+        signal = target.returnPressed
+    elif kind == "model_click" and isinstance(target, QAbstractItemView):
+        signal = target.clicked
+    elif kind == "header_click" and isinstance(target, QHeaderView):
+        signal = target.sectionClicked
+    elif kind != "inspect":
+        raise HarnessError(f"interaction {kind!r} does not match its Qt target")
+    if signal is not None:
+        signal.connect(observed)
+    try:
+        if kind == "click":
+            QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+        elif kind == "trigger":
+            target.trigger()
+        elif kind == "tab":
+            index = int(interaction.get("index", -1))
+            if index < 0 or index >= target.count():
+                raise HarnessError("tab interaction index is out of range")
+            QTest.mouseClick(target, Qt.MouseButton.LeftButton, pos=target.tabRect(index).center())
+        elif kind == "text_submit":
+            target.setFocus()
+            target.selectAll()
+            QTest.keyClicks(target, str(interaction.get("text") or ""))
+            QTest.keyClick(target, Qt.Key.Key_Return)
+        elif kind == "model_click":
+            index = target.model().index(
+                int(interaction.get("row", 0)), int(interaction.get("column", 0))
+            )
+            if not index.isValid():
+                raise HarnessError("model interaction index is invalid")
+            QTest.mouseClick(
+                target.viewport(), Qt.MouseButton.LeftButton, pos=target.visualRect(index).center()
+            )
+        elif kind == "header_click":
+            section = int(interaction.get("section", 0))
+            position = target.sectionViewportPosition(section) + target.sectionSize(section) // 2
+            point = target.rect().center()
+            point.setX(position)
+            QTest.mouseClick(target.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        from PyQt6.QtWidgets import QApplication
+
+        QApplication.processEvents()
+    finally:
+        if signal is not None:
+            try:
+                signal.disconnect(observed)
+            except (TypeError, RuntimeError):
+                pass
+    if kind != "inspect" and signal_count < 1:
+        raise HarnessError(f"real Qt interaction {kind!r} emitted no observable signal")
+    return str(binding.get("control_id") or target.objectName() or type(target).__name__), (
+        _qt_snapshot(target)
+    )
+
+
+def _validate_environment(kind: str, evidence: Any) -> dict[str, Any]:
+    if not isinstance(evidence, Mapping):
+        raise HarnessError("adapter environment evidence must be an object")
+    expected_backend = "isolated_read_only_oracle" if kind == "old" else "postgres_staging"
+    if evidence.get("backend") != expected_backend:
+        raise HarnessError(f"adapter backend must equal {expected_backend}")
+    if evidence.get("production") is not False:
+        raise HarnessError("real UI parity may not use production")
+    if evidence.get("dangerous_actions_isolated") is not True:
+        raise HarnessError("dangerous UI actions require an isolated fixture backend")
+    return dict(evidence)
+
+
+def _real_window_identity(window, *, runtime_root: Path) -> dict[str, str]:
+    """Reject synthetic Qt shells and bind evidence to CostFlow.MainWindow."""
+
+    main_window = _import_main_window(runtime_root)
+    if type(window) is not main_window:
+        raise HarnessError(
+            "probe window must be the exact CostFlow MainWindow class, not a generic Qt window"
+        )
+    source = Path(inspect.getfile(type(window))).resolve()
+    return {
+        "class": f"{type(window).__module__}.{type(window).__qualname__}",
+        "source": str(source),
+        "source_sha256": _sha256(source),
+    }
+
+
+def _record_id(row: Any) -> str:
+    for attribute in ("record_id", "row_id", "id"):
+        value = getattr(row, attribute, None)
+        if value:
+            return str(value)
+    if isinstance(row, Mapping):
+        for key in ("record_id", "row_id", "id"):
+            if row.get(key):
+                return str(row[key])
+    raise HarnessError("visible product row has no stable record identity")
+
+
+class _TrackedCostFlowProbe:
+    """Built-in adapter over a real CostFlow window; no third-party probe seam."""
+
+    def __init__(
+        self,
+        *,
+        context: HarnessContext,
+        window,
+        close_callback,
+        cleanup_callback,
+        backend: str,
+        auxiliary: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.context = context
+        self.window = window
+        self._close_callback = close_callback
+        self._cleanup_callback = cleanup_callback
+        self._backend = backend
+        self._auxiliary = dict(auxiliary or {})
+        self.identity = _real_window_identity(window, runtime_root=context.runtime_root)
+        self._operation_states: dict[str, dict[str, Any]] = {}
+
+    def environment_evidence(self) -> dict[str, Any]:
+        return {
+            "backend": self._backend,
+            "production": False,
+            "dangerous_actions_isolated": True,
+            "runtime_binding": dict(self.context.runtime_binding),
+            "window_identity": dict(self.identity),
+            **self._auxiliary,
+        }
+
+    def available_views(self) -> list[str]:
+        buttons = getattr(self.window, "_v2_home_view_buttons", None)
+        if not isinstance(buttons, Mapping):
+            raise HarnessError("real MainWindow has no product view switcher")
+        return sorted(str(key) for key, button in buttons.items() if button is not None)
+
+    def available_imports(self) -> list[str]:
+        required = [str(item) for item in self.context.contract.get("required_imports", [])]
+        entrypoints = {
+            "source_speed_lark": "_v2_import_online_source_file",
+            "source_payment_lark": "_v2_import_online_source_file",
+            "source_ramp": "_v2_import_online_source_file",
+            "contract_ledger": "_v2_import_contract_ledger",
+            "cost_code_dict": "_v2_master_import_excel",
+            "off_process_cost": "_v2_import_off_process_cost",
+            "project_area": "_v2_import_project_areas",
+            "project_budget": "_v2_import_project_budget",
+            "project_master": "_v2_master_import_excel",
+            "vendor_master": "_v2_master_import_excel",
+            "worker_roster": "_v2_import_worker_roster",
+        }
+        if self.context.kind == "current":
+            entrypoints = {
+                import_type: "_v2_run_business_import_file_lifecycle"
+                for import_type in required
+            }
+        unresolved = [
+            import_type
+            for import_type in required
+            if not callable(getattr(self.window, entrypoints.get(import_type, ""), None))
+        ]
+        if unresolved:
+            raise HarnessError(f"real MainWindow import entries are unavailable: {unresolved}")
+        return required
+
+    def _view_button(self, view: str):
+        buttons = getattr(self.window, "_v2_home_view_buttons", None)
+        if not isinstance(buttons, Mapping) or view not in buttons:
+            raise HarnessError(f"real product view button is unavailable: {view}")
+        return buttons[view]
+
+    def _binding_for(self, evidence_id: str) -> Mapping[str, Any]:
+        """Resolve only tracked, deterministic CostFlow object registrations."""
+
+        parts = evidence_id.split(":")
+        if len(parts) == 3 and parts[0] == "view":
+            _prefix, view, operation = parts
+            if operation == "enter":
+                return {
+                    "target": self._view_button(view),
+                    "control_id": f"home.view.{view}",
+                    "interaction": {"kind": "click"},
+                }
+            if operation == "search" and hasattr(self.window, "btn_find"):
+                return {
+                    "target": self.window.btn_find,
+                    "control_id": "toolbar.search",
+                    "interaction": {"kind": "click"},
+                }
+            toolbar = getattr(self.window, "_v2_top_toolbar", None)
+            if operation == "column_display" and toolbar is not None:
+                return {
+                    "target": toolbar.btn_columns,
+                    "control_id": "toolbar.columns",
+                    "interaction": {"kind": "click"},
+                }
+        if evidence_id.startswith("view.") and evidence_id.endswith(".structure"):
+            return {
+                "target": self._view_button(evidence_id.split(".", 2)[1]),
+                "control_id": f"home.{evidence_id.split('.', 2)[1]}",
+                "interaction": {"kind": "click"},
+            }
+        raise HarnessError(f"tracked actual product UI binding is unresolved: {evidence_id}")
+
+    def _static_binding(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
+        from PyQt6.QtGui import QAction
+        from PyQt6.QtWidgets import QAbstractButton
+
+        attributes = operation.get("static_attributes")
+        if not isinstance(attributes, Mapping):
+            raise HarnessError("static operation lacks tracked inventory attributes")
+        label = str(attributes.get("label_or_key") or "").strip()
+        if not label:
+            raise HarnessError("static operation lacks a resolvable label or key")
+        candidates = []
+        for target in [
+            *self.window.findChildren(QAction),
+            *self.window.findChildren(QAbstractButton),
+        ]:
+            semantic_values = {
+                str(target.objectName() or "").strip(),
+                str(target.property("costflow_action_id") or "").strip(),
+            }
+            if isinstance(target, QAction):
+                semantic_values.add(str(target.data() or "").strip())
+                semantic_values.add(str(target.text() or "").strip())
+            else:
+                semantic_values.add(str(target.text() or "").strip())
+            if label in semantic_values:
+                candidates.append(target)
+        if len(candidates) != 1:
+            raise HarnessError(
+                f"static product control {label!r} resolved to {len(candidates)} real objects"
+            )
+        target = candidates[0]
+        semantic_id = str(
+            target.property("costflow_action_id")
+            or (target.data() if isinstance(target, QAction) else "")
+            or target.objectName()
+            or ""
+        ).strip()
+        if not semantic_id:
+            raise HarnessError(f"static product control {label!r} has no stable semantic ID")
+        return {
+            "target": target,
+            "control_id": f"product.{semantic_id}",
+            "semantic_control_id": semantic_id,
+            "interaction": {
+                "kind": "trigger" if isinstance(target, QAction) else "click"
+            },
+        }
+
+    def operation_binding(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
+        if operation.get("source") == "static_inventory":
+            return self._static_binding(operation)
+        binding = dict(self._binding_for(str(operation.get("operation_id") or "")))
+        binding["semantic_control_id"] = str(operation.get("operation_id") or "")
+        return binding
+
+    def _grid_state(self) -> dict[str, Any]:
+        grid = getattr(self.window, "_v2_dyn_grid", None)
+        model = grid.grid_model() if grid is not None and hasattr(grid, "grid_model") else None
+        if model is None:
+            raise HarnessError("real MainWindow grid model is unavailable")
+        rows = list(model.rows())
+        columns = list(model.columns())
+        return {
+            "visible_record_ids": [_record_id(row) for row in rows],
+            "visible_count": len(rows),
+            "visible_column_ids": [str(column.key) for column in columns],
+            "view_mode": str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "")),
+        }
+
+    def capture_operation_state(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
+        operation_id = str(operation.get("operation_id") or "")
+        state = self._grid_state()
+        self._operation_states[operation_id] = state
+        return state
+
+    def scenario_binding(self, scenario: Mapping[str, Any]) -> Mapping[str, Any]:
+        return self._binding_for(str(scenario.get("id") or ""))
+
+    def can_capture_scenario(self, scenario: Mapping[str, Any]) -> bool:
+        return str(scenario.get("id") or "").endswith(".structure")
+
+    def capture_scenario_state(self, scenario: Mapping[str, Any]) -> Mapping[str, Any]:
+        from PyQt6.QtGui import QAction
+
+        scenario_id = str(scenario.get("id") or "")
+        view = scenario_id.split(".", 2)[1] if scenario_id.startswith("view.") else ""
+        if self.context.kind == "current" and view:
+            deadline = time.monotonic() + float(
+                os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+            )
+            while True:
+                from PyQt6.QtWidgets import QApplication
+
+                QApplication.processEvents()
+                snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+                scope = getattr(getattr(snapshot, "manifest", None), "scope", None)
+                if str(getattr(scope, "view_key", "") or "") == view:
+                    break
+                worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
+                if worker is not None and not worker.isRunning():
+                    raise HarnessError(
+                        f"real cloud snapshot failed to publish for scenario {scenario_id}"
+                    )
+                if time.monotonic() >= deadline:
+                    raise HarnessError(
+                        f"real cloud snapshot timed out for scenario {scenario_id}"
+                    )
+                time.sleep(0.001)
+        state = self._grid_state()
+        if view and state["view_mode"] != view:
+            raise HarnessError(
+                f"scenario {scenario_id} did not leave the real product in view {view}"
+            )
+        if not scenario_id.endswith(".structure"):
+            raise HarnessError(f"tracked actual state capture is unresolved: {scenario_id}")
+        grid = self.window._v2_dyn_grid
+        model = grid.grid_model()
+        columns = [
+            {
+                "id": str(column.key),
+                "title": str(column.label),
+                "visible": not grid.isColumnHidden(index),
+            }
+            for index, column in enumerate(model.columns())
+        ]
+        rows = [
+            {
+                "record_id": _record_id(row),
+                "cells": dict(getattr(row, "cells", {}) or {}),
+            }
+            for row in model.rows()
+        ]
+        return {
+            "tabs": [view],
+            "columns": columns,
+            "rows": rows,
+            "spans": [],
+            "formats": [
+                {
+                    "column_id": item["id"],
+                    "display_role": "real_grid_column",
+                }
+                for item in columns
+            ],
+            "available_actions": sorted(
+                action.objectName() or action.text()
+                for action in self.window.findChildren(QAction)
+                if action.objectName() or action.text()
+            ),
+        }
+
+    def close(self) -> None:
+        self._close_callback()
+        self._cleanup_callback()
+
+
+def _environment_value(name: str) -> str:
+    value = str(os.environ.get(name) or "").strip()
+    if not value:
+        raise HarnessError(f"required secret environment value {name} is missing")
+    return value
+
+
+def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
+    from scripts.phase9_staging_client_performance import (
+        _DesktopHarness,
+        _LiveHttp,
+        _Session,
+    )
+
+    session = _Session(
+        label="PRODUCT_BEHAVIOR",
+        token=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_TOKEN"),
+        session_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID"),
+        account_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID"),
+        org_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ORG_ID"),
+        project_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID"),
+    )
+    from costflow.app.main_window import MainWindow
+
+    original_script_dir = MainWindow.script_dir
+    timeout = float(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0)
+    client = _LiveHttp(
+        business_url=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL"),
+        admin_url=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_URL"),
+        session=session,
+        proxy=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_HTTPS_PROXY"),
+        timeout_seconds=timeout,
+    )
+    MainWindow.script_dir = lambda _self: str(context.profile_root)
+    try:
+        desktop = _DesktopHarness(app=app, client=client, timeout_seconds=timeout)
+        desktop.configure()
+    except Exception:
+        if "desktop" in locals():
+            desktop.close()
+            desktop.cleanup()
+        client.close()
+        MainWindow.script_dir = original_script_dir
+        raise
+
+    def cleanup() -> None:
+        client.close()
+        desktop.cleanup()
+        MainWindow.script_dir = original_script_dir
+
+    return _TrackedCostFlowProbe(
+        context=context,
+        window=desktop.window,
+        close_callback=desktop.close,
+        cleanup_callback=cleanup,
+        backend="postgres_staging",
+    )
+
+
+def _build_old_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
+    profile_archive = Path(_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_OLD_PROFILE_ARCHIVE"))
+    profile_sha256 = _environment_value("COSTFLOW_PRODUCT_BEHAVIOR_OLD_PROFILE_SHA256")
+    if len(profile_sha256) != 64:
+        raise HarnessError("2.1.27 read-only profile archive SHA-256 is missing")
+    _safe_extract_profile(profile_archive, context.profile_root, profile_sha256)
+    package_path = Path(
+        str(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_OLD_PACKAGE") or "")
+        or r"C:\Users\thuai\AppData\Local\CostFlow\packages\CostFlow-2.1.27-full.nupkg"
+    )
+    expected_package_sha256 = str(
+        os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_OLD_PACKAGE_SHA256")
+        or "B69C1B85CD495373CBA1D5D640EE35D43462BD2B11D2B6133316D5C78DDB69C5"
+    )
+    if (
+        not package_path.is_file()
+        or package_path.stat().st_size != 172_970_548
+        or _sha256(package_path).casefold() != expected_package_sha256.casefold()
+    ):
+        raise HarnessError("2.1.27 auxiliary UI package identity is unavailable or mismatched")
+    main_window = _import_main_window(context.runtime_root)
+    original_script_dir = main_window.script_dir
+    main_window.script_dir = lambda _self: str(context.profile_root)
+    try:
+        window = main_window()
+    except Exception:
+        main_window.script_dir = original_script_dir
+        raise
+    window.show()
+    app.processEvents()
+    if not window.isVisible() or not window.isEnabled():
+        raise HarnessError("real 2.1.27 MainWindow did not become interactive")
+
+    def close() -> None:
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QMessageBox
+
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ):
+            window.close()
+        app.processEvents()
+        main_window.script_dir = original_script_dir
+
+    return _TrackedCostFlowProbe(
+        context=context,
+        window=window,
+        close_callback=close,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+        auxiliary={
+            "package_ui_auxiliary": {
+                "status": "AVAILABLE_AUXILIARY_ISOLATED_UI_ONLY",
+                "path": str(package_path.resolve()),
+                "size": package_path.stat().st_size,
+                "sha256": _sha256(package_path),
+            },
+            "package_commit_binding": "UNBOUND",
+        },
+    )
+
+
+def run_harness(
+    *,
+    kind: str,
+    contract_path: Path,
+    fixture_path: Path,
+    entry_inventory_path: Path,
+    runtime_root: Path,
+    output_path: Path,
+) -> dict[str, Any]:
+    if kind not in {"old", "current"}:
+        raise HarnessError("kind must be old or current")
+    contract = _json_object(contract_path, "contract")
+    fixture = _json_object(fixture_path, "fixture")
+    inventory = _json_object(entry_inventory_path, "entry inventory")
+    if contract.get("schema") != CONTRACT_SCHEMA:
+        raise HarnessError(f"contract schema must equal {CONTRACT_SCHEMA}")
+    if fixture.get("schema") != FIXTURE_SCHEMA:
+        raise HarnessError(f"fixture schema must equal {FIXTURE_SCHEMA}")
+    if inventory.get("schema") != ENTRY_INVENTORY_SCHEMA or inventory.get("ready") is not True:
+        raise HarnessError("entry inventory must be ready")
+    binding = _runtime_binding(kind=kind, runtime_root=runtime_root, inventory=inventory)
+    fixture_sha256 = _sha256(fixture_path)
+    expected_sha256 = os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256", "")
+    if expected_sha256 and expected_sha256.casefold() != fixture_sha256.casefold():
+        raise HarnessError("fixture SHA-256 does not match runner environment")
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication, QWidget
+
+    app = QApplication.instance() or QApplication(["costflow-product-behavior-real-ui"])
+    with tempfile.TemporaryDirectory(prefix=f"costflow-product-{kind}-") as profile:
+        profile_root = Path(profile)
+        with _isolated_environment(profile_root):
+            context = HarnessContext(
+                kind=kind,
+                phase="behavior",
+                fixture=fixture,
+                fixture_path=fixture_path.resolve(),
+                profile_root=profile_root,
+                contract=contract,
+                entry_inventory=inventory,
+                runtime_root=runtime_root.resolve(),
+                runtime_binding=binding,
+            )
+            try:
+                probe = (
+                    _build_old_probe(context, app)
+                    if kind == "old"
+                    else _build_current_probe(context, app)
+                )
+            except HarnessError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - product startup is terminal RED
+                raise HarnessError("real CostFlow runtime failed to build the UI probe") from exc
+            window = getattr(probe, "window", None)
+            if not isinstance(window, QWidget):
+                raise HarnessError("adapter probe must expose a real QWidget window")
+            window.show()
+            app.processEvents()
+            environment = _validate_environment(kind, probe.environment_evidence())
+            views = sorted(str(item) for item in probe.available_views())
+            imports = sorted(str(item) for item in probe.available_imports())
+            if set(views) != {str(item) for item in contract.get("required_views", [])}:
+                raise HarnessError("real UI views do not exactly cover the contract")
+            if set(imports) != {str(item) for item in contract.get("required_imports", [])}:
+                raise HarnessError("real UI imports do not exactly cover the contract")
+
+            operations: list[dict[str, Any]] = []
+            operation_ids: set[str] = set()
+            expected_operations = inventory.get("operations")
+            if not isinstance(expected_operations, list):
+                raise HarnessError("entry inventory operations must be a list")
+            unresolved: list[str] = []
+            for operation in expected_operations:
+                operation_id = (
+                    str(operation.get("operation_id") or "")
+                    if isinstance(operation, Mapping)
+                    else "<invalid-operation>"
+                )
+                try:
+                    probe.operation_binding(dict(operation))
+                except (HarnessError, TypeError, ValueError):
+                    unresolved.append(operation_id)
+            expanded_scenarios = _expanded_scenarios(contract)
+            for scenario in expanded_scenarios:
+                scenario_id = str(scenario.get("id") or "")
+                try:
+                    probe.scenario_binding(dict(scenario))
+                    if not probe.can_capture_scenario(dict(scenario)):
+                        raise HarnessError("scenario capture is not tracked")
+                except (HarnessError, TypeError, ValueError):
+                    unresolved.append(scenario_id)
+            if unresolved:
+                raise HarnessError(
+                    "tracked runtime-only UI bindings/captures unresolved: "
+                    + json.dumps(sorted(set(unresolved)), ensure_ascii=False)
+                )
+            for operation in expected_operations:
+                if not isinstance(operation, Mapping):
+                    raise HarnessError("entry inventory operation must be an object")
+                operation_id = str(operation.get("operation_id") or "")
+                scenario_id = str(operation.get("scenario_id") or "")
+                if not operation_id or operation_id in operation_ids or not scenario_id:
+                    raise HarnessError("entry inventory operation identity is invalid")
+                operation_ids.add(operation_id)
+                binding = probe.operation_binding(dict(operation))
+                if not isinstance(binding, Mapping):
+                    raise HarnessError(f"operation {operation_id} lacks a Qt binding")
+                control_id, snapshot = _perform(binding, window)
+                state = probe.capture_operation_state(dict(operation))
+                if not isinstance(state, Mapping):
+                    raise HarnessError(f"operation {operation_id} lacks structured state")
+                operations.append(
+                    {
+                        "operation_id": operation_id,
+                        "scenario_id": scenario_id,
+                        "status": "GREEN",
+                        "ui_entrypoint": control_id,
+                        "semantic_control_id": str(
+                            binding.get("semantic_control_id") or operation_id
+                        ),
+                        "state": {**dict(state), "qt_observation": snapshot},
+                    }
+                )
+
+            scenarios: list[dict[str, Any]] = []
+            driver_path = Path(__file__).resolve()
+            driver_sha256 = _sha256(driver_path)
+            for scenario in expanded_scenarios:
+                scenario_id = str(scenario["id"])
+                binding = probe.scenario_binding(dict(scenario))
+                if not isinstance(binding, Mapping):
+                    raise HarnessError(f"scenario {scenario_id} lacks a Qt binding")
+                control_id, _snapshot = _perform(binding, window)
+                state = probe.capture_scenario_state(dict(scenario))
+                if not isinstance(state, Mapping):
+                    raise HarnessError(f"scenario {scenario_id} lacks structured state")
+                for path in scenario.get("required_state_paths", []):
+                    if not _path_present(state, str(path)):
+                        raise HarnessError(f"scenario {scenario_id} lacks state path {path}")
+                scenarios.append(
+                    {
+                        "id": scenario_id,
+                        "status": "PASS",
+                        "execution": {
+                            "driver": "real_ui",
+                            "entrypoint": control_id,
+                            "actions": [str(binding.get("interaction", {}).get("kind") or "")],
+                            "observed_control_ids": [control_id],
+                            "semantic_control_id": str(
+                                binding.get("semantic_control_id") or scenario_id
+                            ),
+                            "driver_sha256": driver_sha256,
+                        },
+                        "state": dict(state),
+                    }
+                )
+            try:
+                probe.close()
+            finally:
+                app.processEvents()
+
+    performance_target = "REFERENCE_ONLY_NOT_MEASURED" if kind == "old" else "PENDING_FINAL_H"
+    payload = {
+        "schema": OBSERVATIONS_SCHEMA,
+        "evidence_phase": "behavior",
+        "fixture_sha256": fixture_sha256,
+        "performance_target": performance_target,
+        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
+        "isolation": {
+            "disposable_profile": True,
+            "host_business_data_access": False,
+            "fixture_reset": True,
+            "adapter_environment": environment,
+        },
+        "runtime_binding": binding,
+        "driver": {
+            "kind": "tracked_costflow_source_runtime",
+            "path": str(Path(__file__).resolve()),
+            "sha256": _sha256(Path(__file__).resolve()),
+        },
+        "views": views,
+        "imports": imports,
+        "entry_operations": operations,
+        "scenarios": scenarios,
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("x", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+        handle.write("\n")
+    return payload
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kind", choices=("old", "current"), required=True)
+    parser.add_argument("--contract", type=Path, required=True)
+    parser.add_argument("--entry-inventory", type=Path, required=True)
+    parser.add_argument("--runtime-root", type=Path, required=True)
+    parser.add_argument("--fixture", type=Path)
+    parser.add_argument("--output", type=Path)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    fixture = args.fixture or Path(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE", ""))
+    output = args.output or Path(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT", ""))
+    if not str(fixture) or not str(output):
+        return 1
+    try:
+        run_harness(
+            kind=args.kind,
+            contract_path=args.contract,
+            fixture_path=fixture,
+            entry_inventory_path=args.entry_inventory,
+            runtime_root=args.runtime_root,
+            output_path=output,
+        )
+    except (HarnessError, OSError, RuntimeError) as exc:
+        try:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open("x", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "schema": OBSERVATIONS_SCHEMA,
+                        "evidence_phase": "behavior",
+                        "ready": False,
+                        "kind": args.kind,
+                        "error": str(exc),
+                    },
+                    handle,
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+                handle.write("\n")
+        except OSError:
+            pass
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

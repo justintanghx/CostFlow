@@ -305,9 +305,10 @@ class _InventoryVisitor(ast.NodeVisitor):
                 label,
                 {"path": self.path, "owner": self.owner, "definition": call_shape},
             )
-        elif call_name in {"addToolBar", "addWidget", "addSeparator"} and "toolbar" in (
-            self.owner + self.path
-        ).casefold():
+        elif (
+            call_name in {"addToolBar", "addWidget", "addSeparator"}
+            and "toolbar" in (self.owner + self.path).casefold()
+        ):
             self._add(
                 "toolbar",
                 f"{call_name}:{first}",
@@ -316,7 +317,10 @@ class _InventoryVisitor(ast.NodeVisitor):
         elif call_name in {"addAction", "addMenu"}:
             category = (
                 "context_menu"
-                if any(token in (self.owner + self.path).casefold() for token in ("context", "right_click"))
+                if any(
+                    token in (self.owner + self.path).casefold()
+                    for token in ("context", "right_click")
+                )
                 else "menu"
             )
             self._add(
@@ -357,9 +361,7 @@ def collect_static_inventory(
     return {"entries": [entries[key] for key in sorted(entries)], "errors": errors}
 
 
-def build_entry_inventory(
-    *, repo: Path, ref: str, contract: Mapping[str, Any]
-) -> dict[str, Any]:
+def build_entry_inventory(*, repo: Path, ref: str, contract: Mapping[str, Any]) -> dict[str, Any]:
     commit, tree = _resolve_ref(repo, ref)
     static = collect_static_inventory(repo=repo, ref=commit, contract=contract)
     operations: dict[str, dict[str, Any]] = {}
@@ -403,6 +405,9 @@ def build_entry_inventory(
             "scenario_id": "shell.actions",
             "source": "static_inventory",
             "inventory_id": entry["id"],
+            "static_category": entry.get("category"),
+            "static_attributes": dict(entry.get("attributes") or {}),
+            "static_fingerprint": entry.get("fingerprint"),
         }
     return {
         "schema": ENTRY_INVENTORY_SCHEMA,
@@ -462,7 +467,9 @@ def validate_oracle_identity(
         except subprocess.CalledProcessError:
             errors.append("oracle tag cannot be resolved")
     elif identity.get("tag_status") != "ABSENT_CONFIRMED":
-        errors.append("missing tag must be recorded as ABSENT_CONFIRMED; tags may not be fabricated")
+        errors.append(
+            "missing tag must be recorded as ABSENT_CONFIRMED; tags may not be fabricated"
+        )
 
     assets = identity.get("assets")
     if not isinstance(assets, list) or not assets:
@@ -479,7 +486,9 @@ def validate_oracle_identity(
             actual_sha = hashlib.sha256(path.read_bytes()).hexdigest()
             if str(asset.get("sha256") or "").casefold() != actual_sha.casefold():
                 errors.append(f"asset[{index}] SHA-256 mismatch")
-            signature = asset.get("signature") if isinstance(asset.get("signature"), Mapping) else {}
+            signature = (
+                asset.get("signature") if isinstance(asset.get("signature"), Mapping) else {}
+            )
             if signature.get("status") != "Valid" or not signature.get("signer_thumbprint"):
                 errors.append(f"asset[{index}] lacks valid executable signature metadata")
             if asset.get("source_commit_binding") != "UNBOUND":
@@ -501,9 +510,10 @@ def validate_oracle_identity(
                 continue
             if int(embedded.get("size") or -1) != len(executable):
                 errors.append(f"asset[{index}] embedded executable size mismatch")
-            if str(embedded.get("sha256") or "").casefold() != hashlib.sha256(
-                executable
-            ).hexdigest():
+            if (
+                str(embedded.get("sha256") or "").casefold()
+                != hashlib.sha256(executable).hexdigest()
+            ):
                 errors.append(f"asset[{index}] embedded executable SHA-256 mismatch")
 
     return {
@@ -525,9 +535,10 @@ def _decision_for(identity: str, decisions: Mapping[str, Any]) -> tuple[str, dic
             decision = raw if isinstance(raw, Mapping) else {}
             pattern = str(decision.get("pattern") or "")
             if pattern and fnmatch.fnmatchcase(identity, pattern):
-                if not str(decision.get("reason") or "").strip() or not str(
-                    decision.get("user_instruction_ref") or ""
-                ).strip():
+                if (
+                    not str(decision.get("reason") or "").strip()
+                    or not str(decision.get("user_instruction_ref") or "").strip()
+                ):
                     continue
                 return status, dict(decision)
     return STATUS_DRIFTED, None
@@ -541,7 +552,11 @@ def _classify(
     current: Mapping[str, Any] | None,
     decisions: Mapping[str, Any],
 ) -> dict[str, Any]:
-    if old is not None and current is not None and old.get("fingerprint") == current.get("fingerprint"):
+    if (
+        old is not None
+        and current is not None
+        and old.get("fingerprint") == current.get("fingerprint")
+    ):
         status, decision = STATUS_UNCHANGED, None
     else:
         status, decision = _decision_for(identity, decisions)
@@ -552,6 +567,31 @@ def _classify(
         "old_fingerprint": old.get("fingerprint") if old else None,
         "current_fingerprint": current.get("fingerprint") if current else None,
         "decision": decision,
+    }
+
+
+def _semantic_control_inventory(
+    evidence: Mapping[str, Any],
+) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Return only unique static controls proven by stable runtime semantics."""
+
+    grouped: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for raw in evidence.get("entry_operations", []):
+        if not isinstance(raw, Mapping):
+            continue
+        operation_id = str(raw.get("operation_id") or "")
+        semantic_id = str(raw.get("semantic_control_id") or "")
+        if not operation_id.startswith("inventory:") or not semantic_id:
+            continue
+        state = dict(raw.get("state") or {}) if isinstance(raw.get("state"), Mapping) else {}
+        state.pop("qt_observation", None)
+        grouped.setdefault(semantic_id, []).append(
+            (operation_id.removeprefix("inventory:"), {"fingerprint": _fingerprint(state)})
+        )
+    return {
+        semantic_id: rows[0]
+        for semantic_id, rows in grouped.items()
+        if len(rows) == 1
     }
 
 
@@ -583,9 +623,10 @@ def _validate_file_descriptor(
         return [{"scenario": scenario, "missing_path": f"{prefix}.path"}]
     if int(descriptor.get("size") or -1) != path.stat().st_size:
         errors.append({"scenario": scenario, "missing_path": f"{prefix}.size"})
-    if str(descriptor.get("sha256") or "").casefold() != hashlib.sha256(
-        path.read_bytes()
-    ).hexdigest():
+    if (
+        str(descriptor.get("sha256") or "").casefold()
+        != hashlib.sha256(path.read_bytes()).hexdigest()
+    ):
         errors.append({"scenario": scenario, "missing_path": f"{prefix}.sha256"})
     return errors
 
@@ -601,6 +642,9 @@ def _validate_runner_evidence(
     expected_entry_inventory: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, str]]]:
     errors: list[dict[str, str]] = []
+    phase = str(evidence.get("runner_phase") or ("behavior" if kind == "old" else "terminal"))
+    if phase not in {"behavior", "terminal"} or (kind == "old" and phase != "behavior"):
+        errors.append({"scenario": "<schema>", "missing_path": "runner_phase"})
     if evidence.get("schema") != "costflow.product_behavior_runner.v1":
         errors.append({"scenario": "<schema>", "missing_path": "schema"})
     if evidence.get("runner_kind") != kind:
@@ -609,7 +653,10 @@ def _validate_runner_evidence(
     if kind == "old":
         if "binding" in evidence:
             errors.append(
-                {"scenario": "<runtime_asset>", "missing_path": "binding.forbidden_for_unbound_runtime"}
+                {
+                    "scenario": "<runtime_asset>",
+                    "missing_path": "binding.forbidden_for_unbound_runtime",
+                }
             )
         source = (
             evidence.get("oracle_source")
@@ -626,22 +673,30 @@ def _validate_runner_evidence(
         errors.append({"scenario": "<binding>", "missing_path": f"{source_prefix}.tree"})
 
     runtime_asset = (
-        evidence.get("runtime_asset")
-        if isinstance(evidence.get("runtime_asset"), Mapping)
-        else {}
+        evidence.get("runtime_asset") if isinstance(evidence.get("runtime_asset"), Mapping) else {}
     )
     if kind == "old":
         if runtime_asset.get("source_commit_binding") != "UNBOUND":
             errors.append(
-                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.source_commit_binding.UNBOUND"}
+                {
+                    "scenario": "<runtime_asset>",
+                    "missing_path": "runtime_asset.source_commit_binding.UNBOUND",
+                }
             )
         if runtime_asset.get("usage") != "AUXILIARY_ISOLATED_UI_ONLY":
             errors.append(
-                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.usage.AUXILIARY_ISOLATED_UI_ONLY"}
+                {
+                    "scenario": "<runtime_asset>",
+                    "missing_path": "runtime_asset.usage.AUXILIARY_ISOLATED_UI_ONLY",
+                }
             )
         assets = oracle_identity.get("assets") if isinstance(oracle_identity, Mapping) else None
         expected_asset = assets[0] if isinstance(assets, list) and len(assets) == 1 else {}
-        package = runtime_asset.get("package") if isinstance(runtime_asset.get("package"), Mapping) else {}
+        package = (
+            runtime_asset.get("package")
+            if isinstance(runtime_asset.get("package"), Mapping)
+            else {}
+        )
         executable = (
             runtime_asset.get("executable")
             if isinstance(runtime_asset.get("executable"), Mapping)
@@ -661,26 +716,41 @@ def _validate_runner_evidence(
             )
         )
         for field in ("size", "sha256"):
-            if str(package.get(field) or "").casefold() != str(
-                expected_asset.get(field) or ""
-            ).casefold():
+            if (
+                str(package.get(field) or "").casefold()
+                != str(expected_asset.get(field) or "").casefold()
+            ):
                 errors.append(
-                    {"scenario": "<runtime_asset>", "missing_path": f"runtime_asset.package.{field}"}
+                    {
+                        "scenario": "<runtime_asset>",
+                        "missing_path": f"runtime_asset.package.{field}",
+                    }
                 )
-            if str(executable.get(field) or "").casefold() != str(
-                expected_executable.get(field) or ""
-            ).casefold():
+            if (
+                str(executable.get(field) or "").casefold()
+                != str(expected_executable.get(field) or "").casefold()
+            ):
                 errors.append(
-                    {"scenario": "<runtime_asset>", "missing_path": f"runtime_asset.executable.{field}"}
+                    {
+                        "scenario": "<runtime_asset>",
+                        "missing_path": f"runtime_asset.executable.{field}",
+                    }
                 )
     else:
         if runtime_asset.get("source_commit_binding") != "BOUND":
             errors.append(
-                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.source_commit_binding.BOUND"}
+                {
+                    "scenario": "<runtime_asset>",
+                    "missing_path": "runtime_asset.source_commit_binding.BOUND",
+                }
             )
-        if runtime_asset.get("usage") != "FINAL_SIGNED_UI":
+        expected_usage = "SOURCE_CANDIDATE_REAL_UI" if phase == "behavior" else "FINAL_SIGNED_UI"
+        if runtime_asset.get("usage") != expected_usage:
             errors.append(
-                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.usage.FINAL_SIGNED_UI"}
+                {
+                    "scenario": "<runtime_asset>",
+                    "missing_path": f"runtime_asset.usage.{expected_usage}",
+                }
             )
         for field, expected in (("commit", expected_commit), ("tree", expected_tree)):
             if runtime_asset.get(field) != expected:
@@ -692,9 +762,20 @@ def _validate_runner_evidence(
             if isinstance(runtime_asset.get("signature"), Mapping)
             else {}
         )
-        if signature.get("status") != "Valid" or not signature.get("thumbprint"):
+        if phase == "terminal":
+            if signature.get("status") != "Valid" or not signature.get("thumbprint"):
+                errors.append(
+                    {
+                        "scenario": "<runtime_asset>",
+                        "missing_path": "runtime_asset.signature.Valid",
+                    }
+                )
+        elif signature != {"status": "NOT_APPLICABLE_PRE_FREEZE", "thumbprint": ""}:
             errors.append(
-                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.signature.Valid"}
+                {
+                    "scenario": "<runtime_asset>",
+                    "missing_path": "runtime_asset.signature.NOT_APPLICABLE_PRE_FREEZE",
+                }
             )
         executable = (
             runtime_asset.get("executable")
@@ -720,9 +801,10 @@ def _validate_runner_evidence(
     else:
         if int(fixture.get("size") or -1) != fixture_path.stat().st_size:
             errors.append({"scenario": "<fixture>", "missing_path": "fixture.size"})
-        if str(fixture.get("sha256") or "").casefold() != hashlib.sha256(
-            fixture_path.read_bytes()
-        ).hexdigest():
+        if (
+            str(fixture.get("sha256") or "").casefold()
+            != hashlib.sha256(fixture_path.read_bytes()).hexdigest()
+        ):
             errors.append({"scenario": "<fixture>", "missing_path": "fixture.sha256"})
         try:
             fixture_payload = _load_json(fixture_path)
@@ -784,6 +866,7 @@ def _validate_runner_evidence(
                 entry_inventory=entry_inventory,
                 contract=contract,
                 kind=kind,
+                phase=phase,
             )
         except EvidenceError:
             errors.append(
@@ -826,9 +909,7 @@ def _validate_runner_evidence(
         if scenario.get("status") != "PASS":
             errors.append({"scenario": scenario_id, "missing_path": "status.PASS"})
         execution = (
-            scenario.get("execution")
-            if isinstance(scenario.get("execution"), Mapping)
-            else {}
+            scenario.get("execution") if isinstance(scenario.get("execution"), Mapping) else {}
         )
         if execution.get("driver") != "real_ui":
             errors.append({"scenario": scenario_id, "missing_path": "execution.driver.real_ui"})
@@ -869,7 +950,33 @@ def evaluate_product_behavior(
     current_entries = {item["id"]: item for item in current_inventory["entries"]}
 
     classifications: list[dict[str, Any]] = []
+    old_semantic = _semantic_control_inventory(old_evidence)
+    current_semantic = _semantic_control_inventory(current_evidence)
+    aligned_old: set[str] = set()
+    aligned_current: set[str] = set()
+    for semantic_id in sorted(set(old_semantic) & set(current_semantic)):
+        old_identity, old_runtime = old_semantic[semantic_id]
+        current_identity, current_runtime = current_semantic[semantic_id]
+        if (
+            old_identity == current_identity
+            and old_entries.get(old_identity, {}).get("fingerprint")
+            == current_entries.get(current_identity, {}).get("fingerprint")
+        ):
+            continue
+        aligned_old.add(old_identity)
+        aligned_current.add(current_identity)
+        classifications.append(
+            _classify(
+                identity=f"semantic-control:{semantic_id}",
+                category="runtime_semantic_control",
+                old=old_runtime,
+                current=current_runtime,
+                decisions=decisions,
+            )
+        )
     for identity in sorted(set(old_entries) | set(current_entries)):
+        if identity in aligned_old or identity in aligned_current:
+            continue
         old = old_entries.get(identity)
         current = current_entries.get(identity)
         category = str((current or old or {}).get("category") or "unknown")
@@ -905,7 +1012,10 @@ def evaluate_product_behavior(
         ),
     )
     runtime_errors = old_runtime_errors + current_runtime_errors
-    old_fixture = old_evidence.get("fixture") if isinstance(old_evidence.get("fixture"), Mapping) else {}
+    current_phase = str(current_evidence.get("runner_phase") or "terminal")
+    old_fixture = (
+        old_evidence.get("fixture") if isinstance(old_evidence.get("fixture"), Mapping) else {}
+    )
     current_fixture = (
         current_evidence.get("fixture")
         if isinstance(current_evidence.get("fixture"), Mapping)
@@ -972,18 +1082,18 @@ def evaluate_product_behavior(
     for item in classifications:
         counts[item["status"]] += 1
     scan_errors = old_inventory["errors"] + current_inventory["errors"]
-    ready = (
-        oracle["valid"]
-        and not scan_errors
-        and not runtime_errors
-        and counts[STATUS_DRIFTED] == 0
+    behavior_ready = (
+        oracle["valid"] and not scan_errors and not runtime_errors and counts[STATUS_DRIFTED] == 0
     )
+    performance_ready = behavior_ready and current_phase == "terminal"
     return {
         "schema": "costflow.product_behavior_and_performance.report.v1",
         "gate_name": "PRODUCT_BEHAVIOR_AND_PERFORMANCE_GATE",
-        "performance_target": "2.2.2_exact_h",
+        "performance_target": ("2.2.2_exact_h" if performance_ready else "PENDING_FINAL_H"),
         "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
-        "ready": ready,
+        "behavior_ready": behavior_ready,
+        "performance_ready": performance_ready,
+        "ready": behavior_ready and performance_ready,
         "oracle": oracle,
         "binding": {
             "old": {"commit": old_commit, "tree": old_tree},
@@ -998,13 +1108,19 @@ def evaluate_product_behavior(
             {
                 "operation_id": operation.get("operation_id"),
                 "status": operation.get("status"),
-                "stable_ms": max(
-                    (
-                        float(row.get("stable_ms") or 0)
-                        for row in operation.get("measurements", [])
-                        if isinstance(row, Mapping)
-                    ),
-                    default=0.0,
+                **(
+                    {
+                        "stable_ms": max(
+                            (
+                                float(row.get("stable_ms") or 0)
+                                for row in operation.get("measurements", [])
+                                if isinstance(row, Mapping)
+                            ),
+                            default=0.0,
+                        )
+                    }
+                    if current_phase == "terminal"
+                    else {}
                 ),
             }
             for operation in current_evidence.get("entry_operations", [])
@@ -1012,7 +1128,8 @@ def evaluate_product_behavior(
         ],
         "slowest_top_n": (
             current_evidence.get("entry_operation_summary", {}).get("slowest_top_n", [])
-            if isinstance(current_evidence.get("entry_operation_summary"), Mapping)
+            if current_phase == "terminal"
+            and isinstance(current_evidence.get("entry_operation_summary"), Mapping)
             else []
         ),
         "classifications": classifications,
@@ -1022,7 +1139,9 @@ def evaluate_product_behavior(
 
 def _write_report(path: Path, report: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1038,7 +1157,9 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--decisions", type=Path, required=True)
     evaluate.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
     evaluate.add_argument("--output", type=Path, required=True)
-    inventory = subparsers.add_parser("entry-inventory", help="generate exact-ref UI entry inventory")
+    inventory = subparsers.add_parser(
+        "entry-inventory", help="generate exact-ref UI entry inventory"
+    )
     inventory.add_argument("--repo", type=Path, default=ROOT)
     inventory.add_argument("--ref", required=True)
     inventory.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)

@@ -149,11 +149,14 @@ def _validated_observations(
     fixture_sha256: str,
     contract: Mapping[str, Any],
     entry_inventory: Mapping[str, Any],
+    phase: str,
 ) -> dict[str, Any]:
     if payload.get("schema") != OBSERVATIONS_SCHEMA:
         raise EvidenceError(f"harness schema must equal {OBSERVATIONS_SCHEMA}")
     if str(payload.get("fixture_sha256") or "").lower() != fixture_sha256:
         raise EvidenceError("harness fixture SHA-256 does not match collector fixture")
+    if phase == "behavior" and payload.get("evidence_phase") not in (None, "behavior"):
+        raise EvidenceError("behavior runner received non-behavior observations")
     isolation = payload.get("isolation")
     if not isinstance(isolation, dict) or any(
         isolation.get(field) is not expected
@@ -200,8 +203,10 @@ def _validated_observations(
             raise EvidenceError(f"scenario {scenario_id} lacks a UI entrypoint")
         for field in ("actions", "observed_control_ids"):
             values = execution.get(field)
-            if not isinstance(values, list) or not values or any(
-                not str(value or "").strip() for value in values
+            if (
+                not isinstance(values, list)
+                or not values
+                or any(not str(value or "").strip() for value in values)
             ):
                 raise EvidenceError(f"scenario {scenario_id} lacks {field}")
         state = scenario.get("state")
@@ -215,6 +220,7 @@ def _validated_observations(
         entry_inventory=entry_inventory,
         contract=contract,
         kind=kind,
+        phase=phase,
     )
     return {
         "isolation": isolation,
@@ -232,6 +238,7 @@ def validate_entry_operations(
     entry_inventory: Mapping[str, Any],
     contract: Mapping[str, Any],
     kind: str,
+    phase: str = "terminal",
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if not isinstance(raw_operations, list):
         raise EvidenceError("entry_operations must be a list")
@@ -239,9 +246,7 @@ def validate_entry_operations(
     if not isinstance(expected_rows, list):
         raise EvidenceError("entry inventory operations must be a list")
     expected = {
-        str(row.get("operation_id") or ""): row
-        for row in expected_rows
-        if isinstance(row, Mapping)
+        str(row.get("operation_id") or ""): row for row in expected_rows if isinstance(row, Mapping)
     }
     observed: dict[str, dict[str, Any]] = {}
     for raw in raw_operations:
@@ -255,7 +260,7 @@ def validate_entry_operations(
         raise EvidenceError("observed operation_ids do not exactly match entry inventory")
 
     performance = contract.get("performance_contract")
-    if kind == "current" and not isinstance(performance, Mapping):
+    if kind == "current" and phase == "terminal" and not isinstance(performance, Mapping):
         raise EvidenceError("performance_contract is required for current runner")
     performance = performance if isinstance(performance, Mapping) else {}
     dimensions = {
@@ -276,10 +281,12 @@ def validate_entry_operations(
             row.get("state"), dict
         ):
             raise EvidenceError(f"entry operation {operation_id} lacks UI entrypoint/state")
+        if not str(row.get("semantic_control_id") or "").strip():
+            raise EvidenceError(f"entry operation {operation_id} lacks semantic_control_id")
         measurements = row.get("measurements")
-        if kind == "old":
+        if kind == "old" or phase == "behavior":
             if measurements not in (None, []):
-                raise EvidenceError("old reference runner must not report performance metrics")
+                raise EvidenceError("behavior/reference runner must not report performance metrics")
             validated.append(row)
             continue
         if not isinstance(measurements, list):
@@ -291,7 +298,9 @@ def validate_entry_operations(
                 raise EvidenceError(f"entry operation {operation_id} has invalid measurement")
             dimension = (str(measurement.get("dataset")), str(measurement.get("network")))
             if dimension in measured_dimensions:
-                raise EvidenceError(f"entry operation {operation_id} repeats a performance dimension")
+                raise EvidenceError(
+                    f"entry operation {operation_id} repeats a performance dimension"
+                )
             measured_dimensions.add(dimension)
             _validate_measurement(operation_id, measurement, performance)
             max_stable = max(max_stable, float(measurement["stable_max_ms"]))
@@ -310,7 +319,9 @@ def validate_entry_operations(
         "red_count": 0,
         "slowest_top_n": slowest[:top_n],
         "performance_target": (
-            "2.2.2_exact_h" if kind == "current" else "REFERENCE_ONLY_NOT_MEASURED"
+            "2.2.2_exact_h"
+            if kind == "current" and phase == "terminal"
+            else ("PENDING_FINAL_H" if kind == "current" else "REFERENCE_ONLY_NOT_MEASURED")
         ),
         "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
     }
@@ -364,9 +375,7 @@ def _validate_measurement(
         raise EvidenceError(f"entry operation {operation_id} feedback exceeded threshold")
     if float(measurement["event_loop_p95_gap_ms"]) > float(
         contract["event_loop_p95_gap_max_ms"]
-    ) or float(measurement["event_loop_max_gap_ms"]) > float(
-        contract["event_loop_max_gap_max_ms"]
-    ):
+    ) or float(measurement["event_loop_max_gap_ms"]) > float(contract["event_loop_max_gap_max_ms"]):
         raise EvidenceError(f"entry operation {operation_id} blocked the Qt event loop")
     for p95_field, max_field in (
         ("stable_p95_ms", "stable_max_ms"),
@@ -375,19 +384,17 @@ def _validate_measurement(
         ("incremental_projection_p95_ms", "incremental_projection_max_ms"),
     ):
         if float(measurement[p95_field]) > float(measurement[max_field]):
-            raise EvidenceError(
-                f"entry operation {operation_id} has {p95_field} above {max_field}"
-            )
+            raise EvidenceError(f"entry operation {operation_id} has {p95_field} above {max_field}")
     if float(measurement["stable_ms"]) > float(measurement["stable_max_ms"]):
         raise EvidenceError(f"entry operation {operation_id} stable sample exceeds measured max")
-    if float(measurement["server_query_job_ms"]) > float(
-        measurement["server_query_job_max_ms"]
-    ):
+    if float(measurement["server_query_job_ms"]) > float(measurement["server_query_job_max_ms"]):
         raise EvidenceError(f"entry operation {operation_id} server sample exceeds measured max")
     if float(measurement["second_client_visible_ms"]) > float(
         measurement["second_client_visible_max_ms"]
     ):
-        raise EvidenceError(f"entry operation {operation_id} propagation sample exceeds measured max")
+        raise EvidenceError(
+            f"entry operation {operation_id} propagation sample exceeds measured max"
+        )
     load_kind = str(measurement.get("load_kind") or "")
     stable_limits = {
         "hot": (contract["hot_stable_p95_max_ms"], None),
@@ -442,9 +449,10 @@ def _old_runtime_asset(path: Path, identity_path: Path) -> tuple[dict[str, Any],
         raise EvidenceError("oracle identity must contain exactly one auxiliary runtime asset")
     expected = assets[0]
     package = _descriptor(path)
-    if package["size"] != expected.get("size") or package["sha256"].upper() != str(
-        expected.get("sha256") or ""
-    ).upper():
+    if (
+        package["size"] != expected.get("size")
+        or package["sha256"].upper() != str(expected.get("sha256") or "").upper()
+    ):
         raise EvidenceError("old runtime package does not match the confirmed oracle asset")
     if expected.get("source_commit_binding") != "UNBOUND" or expected.get("usage") != (
         "AUXILIARY_ISOLATED_UI_ONLY"
@@ -464,9 +472,10 @@ def _old_runtime_asset(path: Path, identity_path: Path) -> tuple[dict[str, Any],
         "size": len(executable),
         "sha256": hashlib.sha256(executable).hexdigest(),
     }
-    if actual_executable["size"] != embedded.get("size") or actual_executable[
-        "sha256"
-    ].upper() != str(embedded.get("sha256") or "").upper():
+    if (
+        actual_executable["size"] != embedded.get("size")
+        or actual_executable["sha256"].upper() != str(embedded.get("sha256") or "").upper()
+    ):
         raise EvidenceError("old runtime embedded executable identity mismatch")
     oracle_source = {
         "commit": _hex(identity.get("commit"), 40, label="oracle commit"),
@@ -533,16 +542,43 @@ def _current_runtime_asset(
     )
 
 
+def _current_source_asset(
+    path: Path, *, commit: str, tree: str
+) -> tuple[dict[str, Any], dict[str, str]]:
+    source = {
+        "commit": _hex(commit, 40, label="source commit"),
+        "tree": _hex(tree, 40, label="source tree"),
+    }
+    return (
+        {
+            "source_commit_binding": "BOUND",
+            "usage": "SOURCE_CANDIDATE_REAL_UI",
+            **source,
+            "executable": _descriptor(path),
+            "signature": {"status": "NOT_APPLICABLE_PRE_FREEZE", "thumbprint": ""},
+        },
+        source,
+    )
+
+
 def collect(args: argparse.Namespace) -> dict[str, Any]:
     contract = _json_object(args.contract, label="product behavior contract")
     if contract.get("schema") != CONTRACT_SCHEMA:
         raise EvidenceError(f"contract schema must equal {CONTRACT_SCHEMA}")
     fixture = _fixture_descriptor(args.fixture)
+    phase = "behavior" if args.kind == "old" else args.phase
     if args.kind == "old":
         if args.oracle_identity is None:
             raise EvidenceError("old collection requires --oracle-identity")
         runtime_asset, source = _old_runtime_asset(args.runtime_asset, args.oracle_identity)
         source_key = "oracle_source"
+    elif phase == "behavior":
+        runtime_asset, source = _current_source_asset(
+            args.runtime_asset,
+            commit=args.source_commit,
+            tree=args.source_tree,
+        )
+        source_key = "binding"
     else:
         runtime_asset, source = _current_runtime_asset(
             args.runtime_asset,
@@ -552,9 +588,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         )
         source_key = "binding"
     entry_inventory = _json_object(args.entry_inventory, label="entry inventory")
-    if entry_inventory.get("schema") != ENTRY_INVENTORY_SCHEMA or entry_inventory.get(
-        "ready"
-    ) is not True:
+    if (
+        entry_inventory.get("schema") != ENTRY_INVENTORY_SCHEMA
+        or entry_inventory.get("ready") is not True
+    ):
         raise EvidenceError("entry inventory is not ready")
     inventory_binding = (
         entry_inventory.get("binding")
@@ -568,8 +605,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         command = json.loads(args.harness_command_json)
     except json.JSONDecodeError as exc:
         raise EvidenceError("harness command must be a JSON string array") from exc
-    if not isinstance(command, list) or not command or any(
-        not isinstance(item, str) or not item for item in command
+    if (
+        not isinstance(command, list)
+        or not command
+        or any(not isinstance(item, str) or not item for item in command)
     ):
         raise EvidenceError("harness command must be a non-empty JSON string array")
 
@@ -600,6 +639,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             fixture_sha256=str(fixture["sha256"]),
             contract=contract,
             entry_inventory=entry_inventory,
+            phase=phase,
         )
 
     command_sha256 = hashlib.sha256(
@@ -608,6 +648,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "schema": RUNNER_SCHEMA,
         "runner_kind": args.kind,
+        "runner_phase": phase,
         source_key: source,
         "runtime_asset": runtime_asset,
         "fixture": fixture,
@@ -626,6 +667,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     collect_parser = subparsers.add_parser("collect")
     collect_parser.add_argument("--kind", choices=("old", "current"), required=True)
+    collect_parser.add_argument("--phase", choices=("behavior", "terminal"), default="terminal")
     collect_parser.add_argument("--contract", type=Path, required=True)
     collect_parser.add_argument("--fixture", type=Path, required=True)
     collect_parser.add_argument("--entry-inventory", type=Path, required=True)
