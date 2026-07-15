@@ -40,6 +40,7 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     tracked_execution_contract,
     validate_operation_inputs,
 )
+from costflow import __version__  # noqa: E402
 
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -74,6 +75,7 @@ def _http_json(
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
+            "X-CostFlow-Client-Version": __version__,
             "X-CostFlow-Operation-Id": operation_id,
         },
     )

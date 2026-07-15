@@ -4,6 +4,7 @@ import importlib.util
 import json
 import sys
 import types
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,7 @@ from business_api.semantic_parity_producers import (
     tracked_execution_contract,
     validate_operation_inputs,
 )
+from costflow import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -338,6 +340,46 @@ def test_cloud_loopback_boundary_rejects_remote_api_and_database() -> None:
             schemes={"postgresql"},
             database_prefix="costflow_semantic_",
         )
+
+
+def test_cloud_adapter_sends_current_version_required_by_426_gate(monkeypatch) -> None:
+    seen = {}
+
+    class Response:
+        status = 200
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        @staticmethod
+        def read() -> bytes:
+            return b"{}"
+
+    def version_gate(request, *, timeout):
+        assert timeout == 30
+        headers = {key.lower(): value for key, value in request.header_items()}
+        seen.update(headers)
+        if headers.get("x-costflow-client-version") != __version__:
+            raise urllib.error.HTTPError(request.full_url, 426, "required", {}, None)
+        return Response()
+
+    monkeypatch.setattr(cloud.urllib.request, "urlopen", version_gate)
+
+    status, payload, _headers = cloud._http_json(
+        "http://127.0.0.1:51823",
+        method="GET",
+        path="/read-models/flow",
+        token="fake-terminal-token",
+        operation_id="semantic-version-gate",
+    )
+
+    assert status == 200
+    assert payload == {}
+    assert seen["x-costflow-client-version"] == __version__ == "2.2.2"
 
 
 def test_fixed_operation_oracle_applies_delete_restore_and_idempotent_retry() -> None:
