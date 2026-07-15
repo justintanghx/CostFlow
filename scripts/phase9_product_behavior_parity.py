@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -407,6 +408,23 @@ def validate_oracle_identity(
                 )
             if asset.get("usage") != "AUXILIARY_ISOLATED_UI_ONLY":
                 errors.append(f"asset[{index}] may only be used for auxiliary isolated UI evidence")
+            embedded = asset.get("embedded_executable")
+            if not isinstance(embedded, Mapping):
+                errors.append(f"asset[{index}] lacks embedded executable identity")
+                continue
+            embedded_path = str(embedded.get("path") or "")
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    executable = archive.read(embedded_path)
+            except (OSError, KeyError, zipfile.BadZipFile):
+                errors.append(f"asset[{index}] embedded executable is unreadable")
+                continue
+            if int(embedded.get("size") or -1) != len(executable):
+                errors.append(f"asset[{index}] embedded executable size mismatch")
+            if str(embedded.get("sha256") or "").casefold() != hashlib.sha256(
+                executable
+            ).hexdigest():
+                errors.append(f"asset[{index}] embedded executable SHA-256 mismatch")
 
     return {
         "valid": not errors,
@@ -476,22 +494,179 @@ def _expanded_scenarios(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
     return expanded
 
 
+def _validate_file_descriptor(
+    descriptor: Mapping[str, Any], *, scenario: str, prefix: str
+) -> list[dict[str, str]]:
+    errors: list[dict[str, str]] = []
+    path = Path(str(descriptor.get("path") or ""))
+    if not path.is_file():
+        return [{"scenario": scenario, "missing_path": f"{prefix}.path"}]
+    if int(descriptor.get("size") or -1) != path.stat().st_size:
+        errors.append({"scenario": scenario, "missing_path": f"{prefix}.size"})
+    if str(descriptor.get("sha256") or "").casefold() != hashlib.sha256(
+        path.read_bytes()
+    ).hexdigest():
+        errors.append({"scenario": scenario, "missing_path": f"{prefix}.sha256"})
+    return errors
+
+
 def _validate_runner_evidence(
     *,
     evidence: Mapping[str, Any],
     expected_commit: str,
     expected_tree: str,
     contract: Mapping[str, Any],
-    require_state: bool,
+    kind: str,
+    oracle_identity: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, str]]]:
     errors: list[dict[str, str]] = []
-    binding = evidence.get("binding") if isinstance(evidence.get("binding"), Mapping) else {}
-    if binding.get("commit") != expected_commit:
-        errors.append({"scenario": "<binding>", "missing_path": "binding.commit"})
-    if binding.get("tree") != expected_tree:
-        errors.append({"scenario": "<binding>", "missing_path": "binding.tree"})
     if evidence.get("schema") != "costflow.product_behavior_runner.v1":
         errors.append({"scenario": "<schema>", "missing_path": "schema"})
+    if evidence.get("runner_kind") != kind:
+        errors.append({"scenario": "<runtime_asset>", "missing_path": "runner_kind"})
+
+    if kind == "old":
+        if "binding" in evidence:
+            errors.append(
+                {"scenario": "<runtime_asset>", "missing_path": "binding.forbidden_for_unbound_runtime"}
+            )
+        source = (
+            evidence.get("oracle_source")
+            if isinstance(evidence.get("oracle_source"), Mapping)
+            else {}
+        )
+        source_prefix = "oracle_source"
+    else:
+        source = evidence.get("binding") if isinstance(evidence.get("binding"), Mapping) else {}
+        source_prefix = "binding"
+    if source.get("commit") != expected_commit:
+        errors.append({"scenario": "<binding>", "missing_path": f"{source_prefix}.commit"})
+    if source.get("tree") != expected_tree:
+        errors.append({"scenario": "<binding>", "missing_path": f"{source_prefix}.tree"})
+
+    runtime_asset = (
+        evidence.get("runtime_asset")
+        if isinstance(evidence.get("runtime_asset"), Mapping)
+        else {}
+    )
+    if kind == "old":
+        if runtime_asset.get("source_commit_binding") != "UNBOUND":
+            errors.append(
+                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.source_commit_binding.UNBOUND"}
+            )
+        if runtime_asset.get("usage") != "AUXILIARY_ISOLATED_UI_ONLY":
+            errors.append(
+                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.usage.AUXILIARY_ISOLATED_UI_ONLY"}
+            )
+        assets = oracle_identity.get("assets") if isinstance(oracle_identity, Mapping) else None
+        expected_asset = assets[0] if isinstance(assets, list) and len(assets) == 1 else {}
+        package = runtime_asset.get("package") if isinstance(runtime_asset.get("package"), Mapping) else {}
+        executable = (
+            runtime_asset.get("executable")
+            if isinstance(runtime_asset.get("executable"), Mapping)
+            else {}
+        )
+        expected_executable = (
+            expected_asset.get("embedded_executable")
+            if isinstance(expected_asset, Mapping)
+            and isinstance(expected_asset.get("embedded_executable"), Mapping)
+            else {}
+        )
+        errors.extend(
+            _validate_file_descriptor(
+                package,
+                scenario="<runtime_asset>",
+                prefix="runtime_asset.package",
+            )
+        )
+        for field in ("size", "sha256"):
+            if str(package.get(field) or "").casefold() != str(
+                expected_asset.get(field) or ""
+            ).casefold():
+                errors.append(
+                    {"scenario": "<runtime_asset>", "missing_path": f"runtime_asset.package.{field}"}
+                )
+            if str(executable.get(field) or "").casefold() != str(
+                expected_executable.get(field) or ""
+            ).casefold():
+                errors.append(
+                    {"scenario": "<runtime_asset>", "missing_path": f"runtime_asset.executable.{field}"}
+                )
+    else:
+        if runtime_asset.get("source_commit_binding") != "BOUND":
+            errors.append(
+                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.source_commit_binding.BOUND"}
+            )
+        if runtime_asset.get("usage") != "FINAL_SIGNED_UI":
+            errors.append(
+                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.usage.FINAL_SIGNED_UI"}
+            )
+        for field, expected in (("commit", expected_commit), ("tree", expected_tree)):
+            if runtime_asset.get(field) != expected:
+                errors.append(
+                    {"scenario": "<runtime_asset>", "missing_path": f"runtime_asset.{field}"}
+                )
+        signature = (
+            runtime_asset.get("signature")
+            if isinstance(runtime_asset.get("signature"), Mapping)
+            else {}
+        )
+        if signature.get("status") != "Valid" or not signature.get("thumbprint"):
+            errors.append(
+                {"scenario": "<runtime_asset>", "missing_path": "runtime_asset.signature.Valid"}
+            )
+        executable = (
+            runtime_asset.get("executable")
+            if isinstance(runtime_asset.get("executable"), Mapping)
+            else {}
+        )
+        errors.extend(
+            _validate_file_descriptor(
+                executable,
+                scenario="<runtime_asset>",
+                prefix="runtime_asset.executable",
+            )
+        )
+
+    fixture = evidence.get("fixture") if isinstance(evidence.get("fixture"), Mapping) else {}
+    fixture_path = Path(str(fixture.get("path") or ""))
+    if fixture.get("schema") != "costflow.product_behavior_fixture.v1":
+        errors.append({"scenario": "<fixture>", "missing_path": "fixture.schema"})
+    if not str(fixture.get("fixture_id") or "").strip():
+        errors.append({"scenario": "<fixture>", "missing_path": "fixture.fixture_id"})
+    if not fixture_path.is_file():
+        errors.append({"scenario": "<fixture>", "missing_path": "fixture.path"})
+    else:
+        if int(fixture.get("size") or -1) != fixture_path.stat().st_size:
+            errors.append({"scenario": "<fixture>", "missing_path": "fixture.size"})
+        if str(fixture.get("sha256") or "").casefold() != hashlib.sha256(
+            fixture_path.read_bytes()
+        ).hexdigest():
+            errors.append({"scenario": "<fixture>", "missing_path": "fixture.sha256"})
+        try:
+            fixture_payload = _load_json(fixture_path)
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            fixture_payload = {}
+        if not isinstance(fixture_payload, Mapping) or fixture_payload.get("schema") != fixture.get(
+            "schema"
+        ):
+            errors.append({"scenario": "<fixture>", "missing_path": "fixture.content.schema"})
+        if not isinstance(fixture_payload, Mapping) or fixture_payload.get(
+            "fixture_id"
+        ) != fixture.get("fixture_id"):
+            errors.append({"scenario": "<fixture>", "missing_path": "fixture.content.fixture_id"})
+
+    harness = evidence.get("harness") if isinstance(evidence.get("harness"), Mapping) else {}
+    if harness.get("exit_code") != 0 or harness.get("structured_real_ui") is not True:
+        errors.append({"scenario": "<harness>", "missing_path": "harness.structured_real_ui"})
+    isolation = evidence.get("isolation") if isinstance(evidence.get("isolation"), Mapping) else {}
+    for field, expected in (
+        ("disposable_profile", True),
+        ("host_business_data_access", False),
+        ("fixture_reset", True),
+    ):
+        if isolation.get(field) is not expected:
+            errors.append({"scenario": "<harness>", "missing_path": f"isolation.{field}"})
 
     required_views = {str(item) for item in contract.get("required_views", [])}
     actual_views = {str(item) for item in evidence.get("views", [])}
@@ -518,10 +693,21 @@ def _validate_runner_evidence(
         if scenario is None:
             errors.append({"scenario": scenario_id, "missing_path": "scenario"})
             continue
-        if require_state and scenario.get("status") != "PASS":
+        if scenario.get("status") != "PASS":
             errors.append({"scenario": scenario_id, "missing_path": "status.PASS"})
-        if not require_state:
-            continue
+        execution = (
+            scenario.get("execution")
+            if isinstance(scenario.get("execution"), Mapping)
+            else {}
+        )
+        if execution.get("driver") != "real_ui":
+            errors.append({"scenario": scenario_id, "missing_path": "execution.driver.real_ui"})
+        if not str(execution.get("entrypoint") or "").strip():
+            errors.append({"scenario": scenario_id, "missing_path": "execution.entrypoint"})
+        for field in ("actions", "observed_control_ids"):
+            values = execution.get(field)
+            if not isinstance(values, list) or not values:
+                errors.append({"scenario": scenario_id, "missing_path": f"execution.{field}"})
         state = scenario.get("state") if isinstance(scenario.get("state"), Mapping) else {}
         for dotted_path in required.get("required_state_paths", []):
             present, _ = _path_value(state, str(dotted_path))
@@ -572,16 +758,28 @@ def evaluate_product_behavior(
         expected_commit=old_commit,
         expected_tree=old_tree,
         contract=contract,
-        require_state=False,
+        kind="old",
+        oracle_identity=oracle_identity,
     )
     current_scenarios, current_runtime_errors = _validate_runner_evidence(
         evidence=current_evidence,
         expected_commit=current_commit,
         expected_tree=current_tree,
         contract=contract,
-        require_state=True,
+        kind="current",
     )
     runtime_errors = old_runtime_errors + current_runtime_errors
+    old_fixture = old_evidence.get("fixture") if isinstance(old_evidence.get("fixture"), Mapping) else {}
+    current_fixture = (
+        current_evidence.get("fixture")
+        if isinstance(current_evidence.get("fixture"), Mapping)
+        else {}
+    )
+    for field in ("schema", "fixture_id", "size", "sha256"):
+        if old_fixture.get(field) != current_fixture.get(field):
+            runtime_errors.append(
+                {"scenario": "<fixture>", "missing_path": f"same_fixture.{field}"}
+            )
 
     for required in _expanded_scenarios(contract):
         scenario_id = str(required.get("id") or "")
