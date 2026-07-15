@@ -39,6 +39,11 @@ COMMON: dict[str, dict[str, str]] = {
     "common.no": {"zh": "否", "en": "No"},
     "common.search": {"zh": "搜索", "en": "Search"},
     "common.export": {"zh": "导出", "en": "Export"},
+    "close.confirm.title": {"zh": "确认退出", "en": "Exit CostFlow"},
+    "close.confirm.text": {
+        "zh": "确定要退出 CostFlow 吗？",
+        "en": "Are you sure you want to exit CostFlow?",
+    },
     # 语言切换按钮自身(中文界面显示「EN」提示切到英文, 英文界面显示「中」)。
     "common.lang_toggle_to_en": {"zh": "EN", "en": "EN"},
     "common.lang_toggle_to_zh": {"zh": "中", "en": "Chinese"},

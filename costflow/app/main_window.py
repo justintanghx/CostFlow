@@ -1445,28 +1445,24 @@ class MainWindow(
         label.setText("上次更新：" + (" | ".join(parts) if parts else "暂无记录"))
 
     def closeEvent(self, event):
-        # D2(#15, owner 2026-06-18): 点右上角叉不直接关 —— 先弹确认; 若有未推云端的改动, 明确告知,
-        # 让用户别误关丢了「还没上传」的改动。pytest 下不弹(conftest 会调 close 收尾, 不能卡住)。
+        # Production asks explicitly before exit. The default pytest fixture close stays
+        # non-blocking; the close-entry regression opts back into this branch.
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             try:
-                reply = QMessageBox.question(
-                    self,
-                    "????",
-                    "????? CostFlow ??",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
-                )
+                from costflow.views.close_confirmation import confirm_application_close
+
+                should_close = confirm_application_close(self)
             except Exception:
-                reply = QMessageBox.StandardButton.Yes
-            if reply != QMessageBox.StandardButton.Yes:
+                should_close = True
+            if not should_close:
                 event.ignore()
                 return
         try:
             self._v2_stop_presence()  # mark this session offline (best-effort)
         except Exception:
             pass
-        # Phase 4 M4.4: 关软件前停同步驱动 + 有界收尾 push(只推不拉, 网络卡住也不拖住退出, R5)。
-        # 放在缓存快照之前, 让未推的改动尽量上云; 推不完的下次开机补传(队列幂等)。
+        # Stop the compatibility sync driver before local runtime cleanup. Cloud-authority
+        # mode never promises a local retry or flushes local pending business writes here.
         try:
             driver = getattr(self, "_costflow_sync_driver", None)
             if driver is not None:

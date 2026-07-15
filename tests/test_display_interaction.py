@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 
 def test_d1_project_scope_subtitle_shows_project_name(main_window):
     # #13: 单项目范围副标题显**项目名称**(范围：899 N 19th St…), 不是编号(范围：S0248)。
@@ -54,3 +56,61 @@ def test_d2_closeevent_does_not_block_under_pytest(main_window):
     ev = QCloseEvent()
     win.closeEvent(ev)
     assert ev.isAccepted()  # 未被 event.ignore() 拦下
+
+
+@pytest.mark.parametrize(
+    ("language", "expected", "answer"),
+    [
+        ("zh", ("确认退出", "确定要退出 CostFlow 吗？", "是", "否"), "no"),
+        ("en", ("Exit CostFlow", "Are you sure you want to exit CostFlow?", "Yes", "No"), "no"),
+        ("zh", ("确认退出", "确定要退出 CostFlow 吗？", "是", "否"), "yes"),
+        ("en", ("Exit CostFlow", "Are you sure you want to exit CostFlow?", "Yes", "No"), "yes"),
+    ],
+)
+def test_d2_closeevent_confirmation_uses_readable_i18n_labels(
+    main_window, monkeypatch, language, expected, answer
+):
+    """The real closeEvent must build a readable, language-complete QMessageBox."""
+
+    from PyQt6.QtGui import QCloseEvent
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.services.i18n import current_language, set_language
+
+    previous_language = current_language()
+    captured = {}
+
+    def _exec(box):
+        yes = box.button(QMessageBox.StandardButton.Yes)
+        no = box.button(QMessageBox.StandardButton.No)
+        captured.update(
+            title=box.windowTitle(),
+            text=box.text(),
+            yes=yes.text() if yes is not None else "",
+            no=no.text() if no is not None else "",
+        )
+        return QMessageBox.StandardButton.Yes if answer == "yes" else QMessageBox.StandardButton.No
+
+    def _question(parent, title, text, buttons, default):
+        box = QMessageBox(parent)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(title)
+        box.setText(text)
+        box.setStandardButtons(buttons)
+        box.setDefaultButton(default)
+        return box.exec()
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(_question))
+    monkeypatch.setattr(QMessageBox, "exec", _exec)
+    set_language(language)
+    try:
+        event = QCloseEvent()
+        main_window.closeEvent(event)
+    finally:
+        set_language(previous_language)
+
+    assert (captured["title"], captured["text"], captured["yes"], captured["no"]) == expected
+    assert "????" not in " ".join(captured.values())
+    assert "\ufffd" not in " ".join(captured.values())
+    assert event.isAccepted() is (answer == "yes")
