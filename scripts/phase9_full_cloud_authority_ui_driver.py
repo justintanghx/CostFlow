@@ -12,6 +12,7 @@ produce a machine-readable RED receipt.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import os
@@ -671,6 +672,38 @@ def _record_import_callbacks(window, events: list[dict[str, Any]]) -> None:
     window._on_manual_source_import_confirmed = MethodType(on_source_confirmed, window)
 
 
+def _schedule_project_master_choice() -> dict[str, Any]:
+    """Select the real Project Info import action inside its modal chooser."""
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QAbstractButton, QApplication
+
+    state: dict[str, Any] = {"attempts": 0, "clicked": False, "error": ""}
+
+    def select_project() -> None:
+        state["attempts"] += 1
+        dialog = QApplication.activeModalWidget()
+        if dialog is None:
+            if state["attempts"] < 20:
+                QTimer.singleShot(10, select_project)
+            else:
+                state["error"] = "project_import_choice_dialog_missing"
+            return
+        if dialog.objectName() != "project_info_import_choice_dialog":
+            state["error"] = "project_import_choice_dialog_unexpected"
+            dialog.reject()
+            return
+        button = dialog.findChild(QAbstractButton, "project_info_import_project")
+        if button is None:
+            state["error"] = "project_import_choice_button_missing"
+            dialog.reject()
+            return
+        state["clicked"] = True
+        button.click()
+
+    QTimer.singleShot(0, select_project)
+    return state
+
+
 def invoke_import_ui_entry(window, fixture: ImportFixture) -> None:
     """Invoke one shipping Qt import entry without bypassing its UI controller."""
     import_type = fixture.import_type
@@ -696,11 +729,20 @@ def invoke_import_ui_entry(window, fixture: ImportFixture) -> None:
     method = getattr(window, method_name, None)
     if not callable(method):
         raise RuntimeEvidenceError(f"import_ui_entry_missing:{import_type}")
+    project_choice = None
+    if import_type == "project_master":
+        from costflow.app.controllers.analysis import AnalysisMixin
+
+        if getattr(method, "__func__", None) is AnalysisMixin._v2_master_import_excel:
+            project_choice = _schedule_project_master_choice()
     if view_kind:
         with patch.object(window, "_v2_master_view_kind", return_value=view_kind):
             method()
     else:
         method()
+    if project_choice is not None and not project_choice["clicked"]:
+        code = str(project_choice["error"] or "project_import_choice_not_selected")
+        raise RuntimeEvidenceError(code)
 
 
 def run_import(contract: DriverContract, import_type: str, work_dir: Path) -> dict[str, Any]:
@@ -1063,6 +1105,17 @@ def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
+def _release_ui_runtime_resources() -> None:
+    """Collect Qt/Python signal cycles before deleting a disposable profile."""
+    try:
+        from PyQt6.QtCore import QCoreApplication, QEvent
+
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        QCoreApplication.processEvents()
+    finally:
+        gc.collect()
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--action", required=True, choices=("import", "authority-trace"))
@@ -1084,6 +1137,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 payload = run_import(contract, str(args.identity).strip(), work_dir)
             else:
                 payload = run_authority_trace(contract, work_dir)
+            _release_ui_runtime_resources()
         _atomic_write(args.output, payload)
         return 0
     except Exception as exc:  # fail-closed CLI boundary; safe fields only

@@ -228,6 +228,115 @@ def test_each_shipping_import_identity_invokes_its_real_qt_entry() -> None:
         assert window.calls == [expected_call]
 
 
+def test_project_master_driver_clicks_real_combined_import_dialog(qapp, monkeypatch) -> None:
+    mod = _load_module()
+    from PyQt6.QtCore import QEventLoop, QTimer
+    from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
+
+    from costflow.app.controllers.analysis import AnalysisMixin
+
+    class ProjectImportWindow(AnalysisMixin, QWidget):
+        def __init__(self) -> None:
+            super().__init__()
+            self.imports = []
+
+        def _v2_master_view_kind(self):
+            return "project"
+
+        def _v2_guard_import(self, *_args, **_kwargs):
+            return True
+
+        def _v2_upload_import_file_to_cloud(self, **kwargs):
+            self.imports.append(dict(kwargs))
+
+    window = ProjectImportWindow()
+    window.show()
+    qapp.processEvents()
+    safety_cancelled = []
+
+    def modal_exec(dialog) -> int:
+        loop = QEventLoop(dialog)
+        dialog.finished.connect(loop.quit)
+        dialog.setModal(True)
+        dialog.show()
+        loop.exec()
+        return int(dialog.result())
+
+    monkeypatch.setattr(QMessageBox, "exec", modal_exec)
+
+    def cancel_stuck_dialog() -> None:
+        dialog = QApplication.activeModalWidget()
+        if dialog is not None and dialog.objectName() == "project_info_import_choice_dialog":
+            safety_cancelled.append(True)
+            dialog.reject()
+
+    QTimer.singleShot(250, cancel_stuck_dialog)
+    fixture = mod.ImportFixture("project_master", Path("unused"), "0" * 64, "incremental")
+
+    mod.invoke_import_ui_entry(window, fixture)
+    qapp.processEvents()
+
+    assert not safety_cancelled
+    assert window.imports == [
+        {
+            "import_type": "project_master",
+            "title": "Import project master",
+        }
+    ]
+
+
+def test_cli_releases_qt_cycles_before_disposable_profile_cleanup(tmp_path, monkeypatch) -> None:
+    mod = _load_module()
+    events = []
+
+    class DisposableProfile:
+        def __enter__(self):
+            events.append("profile_enter")
+            return str(tmp_path / "profile")
+
+        def __exit__(self, *_args):
+            events.append("profile_exit")
+            assert events[-2] == "resources_released"
+
+    monkeypatch.setattr(mod, "load_contract", lambda _path: object())
+    monkeypatch.setattr(
+        mod,
+        "run_import",
+        lambda _contract, _identity, _work_dir: events.append("import_run")
+        or {"ready": True},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_release_ui_runtime_resources",
+        lambda: events.append("resources_released"),
+    )
+    monkeypatch.setattr(mod.tempfile, "TemporaryDirectory", lambda **_kwargs: DisposableProfile())
+    monkeypatch.setattr(mod, "_atomic_write", lambda _path, _payload: events.append("written"))
+
+    assert (
+        mod.main(
+            [
+                "--action",
+                "import",
+                "--identity",
+                "project_master",
+                "--scenario",
+                str(tmp_path / "scenario.json"),
+                "--output",
+                str(tmp_path / "receipt.json"),
+            ]
+        )
+        == 0
+    )
+    assert events == [
+        "profile_enter",
+        "import_run",
+        "resources_released",
+        "profile_exit",
+        "written",
+    ]
+
+
 def test_contract_rejects_caller_results_and_incomplete_probe_matrix(tmp_path, monkeypatch) -> None:
     mod = _load_module()
     path = _scenario(tmp_path)
