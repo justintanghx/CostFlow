@@ -51,6 +51,8 @@ def history_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
         "    COST_CODE = 'cost_code'\n"
         "def build_menu():\n"
         "    open_action = QAction('Open')\n"
+        "    run_button = QPushButton('Run')\n"
+        "    tabs.addTab(widget, 'Details')\n"
         "    return open_action\n"
         "COLUMNS = [GridColumn('amount', 'Amount', 'finance', width=120)]\n"
         "EXPORT_COLUMNS = ('amount',)\n",
@@ -70,6 +72,8 @@ def history_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
         "    PAYMENT = 'payment'\n"
         "def build_menu():\n"
         "    open_action = QAction('Open Cloud')\n"
+        "    run_button = QPushButton('Run')\n"
+        "    tabs.addTab(widget, 'Details')\n"
         "    return open_action\n"
         "COLUMNS = [GridColumn('amount', 'Amount', 'finance', width=140)]\n"
         "EXPORT_COLUMNS = ('amount',)\n",
@@ -87,12 +91,29 @@ def _mini_contract() -> dict:
         "inventory_categories": [
             "view_mode",
             "qaction",
+            "button",
+            "subtab",
             "table_schema",
             "export_definition",
             "ui_test",
         ],
         "required_views": ["flow"],
         "required_imports": ["source_speed_lark"],
+        "entry_operation_templates": ["enter", "filter"],
+        "performance_contract": {
+            "datasets": ["production", "synthetic_2x"],
+            "networks": ["normal", "3mbps"],
+            "feedback_or_progress_max_ms": 100,
+            "event_loop_p95_gap_max_ms": 50,
+            "event_loop_max_gap_max_ms": 150,
+            "hot_stable_max_ms": 1000,
+            "cold_stable_max_ms": 5000,
+            "mutation_stable_max_ms": 1000,
+            "mutation_server_max_ms": 800,
+            "second_client_visible_max_ms": 1500,
+            "long_task_progress_interval_max_ms": 500,
+            "top_n": 20,
+        },
         "runtime_scenarios": [
             {
                 "id": "view.{view}.structure",
@@ -125,6 +146,7 @@ def _mini_contract() -> dict:
                     "exported_record_ids",
                 ],
             },
+            {"id": "shell.actions", "required_state_paths": ["menus"]},
         ],
     }
 
@@ -204,6 +226,8 @@ def _runner_evidence(
     fixture: Path,
     runtime_asset: Path,
     kind: str,
+    repo: Path,
+    contract: dict,
 ) -> dict:
     common_rows = [{"record_id": "row-1", "values": {"amount": "10.00"}}]
     evidence = {
@@ -260,7 +284,91 @@ def _runner_evidence(
                     "exported_record_ids": ["row-1"],
                 },
             ),
+            _scenario("shell.actions", {"menus": ["Open"]}),
         ],
+    }
+    inventory = gate.build_entry_inventory(repo=repo, ref=commit, contract=contract)
+    inventory_path = fixture.parent / f"entry-inventory-{kind}.json"
+    inventory_path.write_text(json.dumps(inventory), encoding="utf-8")
+    measurements = []
+    for dataset in ("production", "synthetic_2x"):
+        for network in ("normal", "3mbps"):
+            measurements.append(
+                {
+                    "dataset": dataset,
+                    "network": network,
+                    "load_kind": "hot",
+                    "feedback_ms": 10,
+                    "progress_shown": False,
+                    "stable_ms": 100,
+                    "event_loop_p95_gap_ms": 10,
+                    "event_loop_max_gap_ms": 20,
+                    "http_request_count": 1,
+                    "http_bytes": 100,
+                    "server_query_job_ms": 20,
+                    "affected_records": 1,
+                    "affected_projections": 1,
+                    "repaint_count": 1,
+                    "local_business_writes": 0,
+                    "second_client_visible_ms": 0,
+                    "progress_interval_ms": 0,
+                    "triggered_full_table_read": False,
+                    "triggered_full_rebuild": False,
+                    "sync_engine": False,
+                    "sync_queue": False,
+                    "polling": False,
+                    "ui_thread_io": False,
+                    "atomic_snapshot": True,
+                    "generation_id": "generation-1",
+                    "cancellation_token": "cancel-1",
+                    "revision_before": "1",
+                    "revision_after": "1",
+                    "content_hash_before": "a" * 64,
+                    "content_hash_after": "a" * 64,
+                    "cloud_path": {
+                        "qt_entry": True,
+                        "cloud_runtime": True,
+                        "api_client": True,
+                        "https": True,
+                        "business_api": True,
+                        "postgres_or_job": True,
+                        "sse": True,
+                        "verified_cache": True,
+                        "atomic_repaint": True,
+                    },
+                }
+            )
+    evidence["entry_inventory"] = {
+        "path": str(inventory_path),
+        "size": inventory_path.stat().st_size,
+        "sha256": hashlib.sha256(inventory_path.read_bytes()).hexdigest(),
+        "binding": inventory["binding"],
+    }
+    evidence["entry_operations"] = [
+        {
+            "operation_id": row["operation_id"],
+            "scenario_id": row["scenario_id"],
+            "status": "GREEN",
+            "ui_entrypoint": row["operation_id"],
+            "state": {"visible_record_ids": ["row-1"]},
+            **({"measurements": measurements} if kind == "current" else {}),
+        }
+        for row in inventory["operations"]
+    ]
+    evidence["entry_operation_summary"] = {
+        "expected_count": len(inventory["operations"]),
+        "observed_count": len(inventory["operations"]),
+        "green_count": len(inventory["operations"]),
+        "red_count": 0,
+        "slowest_top_n": (
+            [
+                {"operation_id": row["operation_id"], "stable_ms": 100.0}
+                for row in inventory["operations"]
+            ]
+            if kind == "current"
+            else []
+        ),
+        "performance_target": kind == "current",
     }
     if kind == "old":
         with zipfile.ZipFile(runtime_asset) as archive:
@@ -307,7 +415,8 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
     current_asset.write_bytes(b"signed-current")
     fixture = _write_fixture(tmp_path / "fixture.json")
     old_evidence = _runner_evidence(
-        old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old"
+        old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old",
+        repo=repo, contract=_mini_contract()
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -315,6 +424,8 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
         fixture=fixture,
         runtime_asset=current_asset,
         kind="current",
+        repo=repo,
+        contract=_mini_contract(),
     )
     current_evidence["scenarios"][0]["state"]["screenshot"] = "new.png"
 
@@ -374,6 +485,8 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
     assert classified["counts"]["KNOWN_BUG_FIXED"] >= 1
     assert classified["counts"]["MISSING_OR_DRIFTED"] == 0
     assert classified["ready"] is True
+    assert classified["performance_target"] == "2.2.2_exact_h"
+    assert classified["oracle_performance_usage"] == "REFERENCE_ONLY_NOT_MEASURED"
 
 
 def test_gate_requires_structured_actual_operation_evidence(
@@ -386,7 +499,8 @@ def test_gate_requires_structured_actual_operation_evidence(
     current_asset.write_bytes(b"signed-current")
     fixture = _write_fixture(tmp_path / "fixture.json")
     old_evidence = _runner_evidence(
-        old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old"
+        old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old",
+        repo=repo, contract=_mini_contract()
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -394,6 +508,8 @@ def test_gate_requires_structured_actual_operation_evidence(
         fixture=fixture,
         runtime_asset=current_asset,
         kind="current",
+        repo=repo,
+        contract=_mini_contract(),
     )
     current_evidence["scenarios"][1]["state"]["operations"]["filter"].pop("visible_record_ids")
 
@@ -469,7 +585,8 @@ def test_write_report_is_canonical_and_cli_red_exit_is_one(
     for name, payload in {
         "oracle": _confirmed_identity(repo, old_commit, old_tree, asset),
         "old": _runner_evidence(
-            old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old"
+            old_commit, old_tree, fixture=fixture, runtime_asset=asset, kind="old",
+            repo=repo, contract=_mini_contract()
         ),
         "current": _runner_evidence(
             current_commit,
@@ -477,6 +594,8 @@ def test_write_report_is_canonical_and_cli_red_exit_is_one(
             fixture=fixture,
             runtime_asset=current_asset,
             kind="current",
+            repo=repo,
+            contract=_mini_contract(),
         ),
         "decisions": {"approved_changes": [], "known_bug_fixes": []},
         "contract": _mini_contract(),
@@ -539,7 +658,8 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
     identity = _confirmed_identity(repo, old_commit, old_tree, old_asset)
 
     old_evidence = _runner_evidence(
-        old_commit, old_tree, fixture=fixture, runtime_asset=old_asset, kind="old"
+        old_commit, old_tree, fixture=fixture, runtime_asset=old_asset, kind="old",
+        repo=repo, contract=_mini_contract()
     )
     old_evidence["scenarios"][0]["state"].pop("columns")
     current_evidence = _runner_evidence(
@@ -548,6 +668,8 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
         fixture=fixture,
         runtime_asset=current_asset,
         kind="current",
+        repo=repo,
+        contract=_mini_contract(),
     )
 
     report = gate.evaluate_product_behavior(
@@ -597,6 +719,24 @@ def test_release_contract_expands_to_exactly_74_structured_scenarios() -> None:
     assert len(expanded) == 74
     assert len({scenario["id"] for scenario in expanded}) == 74
     assert all(scenario["required_state_paths"] for scenario in expanded)
+    cloud = next(item for item in expanded if item["id"] == "cloud.sse_state_preservation")
+    assert "empty_race.first_empty_then_same_revision_nonempty" in cloud["required_state_paths"]
+
+
+def test_entry_inventory_expands_every_view_operation_and_static_ui_entry(
+    history_repo: tuple[Path, str, str, str, str]
+) -> None:
+    repo, old_commit, old_tree, _current_commit, _current_tree = history_repo
+    inventory = gate.build_entry_inventory(repo=repo, ref=old_commit, contract=_mini_contract())
+    operation_ids = {row["operation_id"] for row in inventory["operations"]}
+
+    assert inventory["binding"] == {"commit": old_commit, "tree": old_tree}
+    assert "view:flow:enter" in operation_ids
+    assert "view:flow:filter" in operation_ids
+    assert "import:source_speed_lark:roundtrip" in operation_ids
+    assert any("static:qaction:" in operation_id for operation_id in operation_ids)
+    assert any("static:button:" in operation_id for operation_id in operation_ids)
+    assert any("static:subtab:" in operation_id for operation_id in operation_ids)
 
 
 def test_gate_rejects_different_fixture_bytes_between_runners(
@@ -617,6 +757,8 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
         fixture=old_fixture,
         runtime_asset=old_asset,
         kind="old",
+        repo=repo,
+        contract=_mini_contract(),
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -624,6 +766,8 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
         fixture=current_fixture,
         runtime_asset=current_asset,
         kind="current",
+        repo=repo,
+        contract=_mini_contract(),
     )
 
     report = gate.evaluate_product_behavior(

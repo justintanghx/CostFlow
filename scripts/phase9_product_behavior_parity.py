@@ -29,8 +29,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+try:
+    from scripts.phase9_product_behavior_runner import EvidenceError, validate_entry_operations
+except ModuleNotFoundError:  # direct ``python scripts/...`` execution
+    from phase9_product_behavior_runner import EvidenceError, validate_entry_operations
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONTRACT = Path(__file__).with_name("product_behavior_parity_contract_v1.json")
+ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 
 STATUS_UNCHANGED = "UNCHANGED"
 STATUS_APPROVED = "APPROVED_CHANGE"
@@ -281,6 +287,24 @@ class _InventoryVisitor(ast.NodeVisitor):
                     "definition": call_shape,
                 },
             )
+        elif call_name in {"QPushButton", "QToolButton"}:
+            self._add(
+                "button",
+                first,
+                {
+                    "path": self.path,
+                    "owner": self.owner,
+                    "label_or_key": first,
+                    "definition": call_shape,
+                },
+            )
+        elif call_name == "addTab":
+            label = _literal(node.args[1]) if len(node.args) > 1 else first
+            self._add(
+                "subtab",
+                label,
+                {"path": self.path, "owner": self.owner, "definition": call_shape},
+            )
         elif call_name in {"addToolBar", "addWidget", "addSeparator"} and "toolbar" in (
             self.owner + self.path
         ).casefold():
@@ -331,6 +355,62 @@ def collect_static_inventory(
                 continue
             entries[payload["id"]] = payload
     return {"entries": [entries[key] for key in sorted(entries)], "errors": errors}
+
+
+def build_entry_inventory(
+    *, repo: Path, ref: str, contract: Mapping[str, Any]
+) -> dict[str, Any]:
+    commit, tree = _resolve_ref(repo, ref)
+    static = collect_static_inventory(repo=repo, ref=commit, contract=contract)
+    operations: dict[str, dict[str, Any]] = {}
+    templates = [str(item) for item in contract.get("entry_operation_templates", [])]
+    scenario_for_view_operation = {
+        "enter": "structure",
+        "filter": "filter_query_sort",
+        "search": "filter_query_sort",
+        "sort": "filter_query_sort",
+        "expand": "filter_query_sort",
+        "column_display": "filter_query_sort",
+        "create": "crud_refresh",
+        "edit": "crud_refresh",
+        "delete": "crud_refresh",
+        "restore": "crud_refresh",
+        "refresh": "crud_refresh",
+        "export": "export",
+    }
+    for view in contract.get("required_views", []):
+        for operation in templates:
+            operation_id = f"view:{view}:{operation}"
+            operations[operation_id] = {
+                "operation_id": operation_id,
+                "scenario_id": f"view.{view}.{scenario_for_view_operation[operation]}",
+                "source": "contract_view_operation",
+            }
+    for import_type in contract.get("required_imports", []):
+        operation_id = f"import:{import_type}:roundtrip"
+        operations[operation_id] = {
+            "operation_id": operation_id,
+            "scenario_id": f"import.{import_type}.roundtrip",
+            "source": "contract_import_operation",
+        }
+    actionable = {"qaction", "toolbar", "menu", "context_menu", "button", "subtab"}
+    for entry in static["entries"]:
+        if entry.get("category") not in actionable:
+            continue
+        operation_id = f"inventory:{entry['id']}"
+        operations[operation_id] = {
+            "operation_id": operation_id,
+            "scenario_id": "shell.actions",
+            "source": "static_inventory",
+            "inventory_id": entry["id"],
+        }
+    return {
+        "schema": ENTRY_INVENTORY_SCHEMA,
+        "binding": {"commit": commit, "tree": tree},
+        "operations": [operations[key] for key in sorted(operations)],
+        "scan_errors": static["errors"],
+        "ready": not static["errors"],
+    }
 
 
 def _source_version(repo: Path, ref: str) -> str:
@@ -518,6 +598,7 @@ def _validate_runner_evidence(
     contract: Mapping[str, Any],
     kind: str,
     oracle_identity: Mapping[str, Any] | None = None,
+    expected_entry_inventory: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, str]]]:
     errors: list[dict[str, str]] = []
     if evidence.get("schema") != "costflow.product_behavior_runner.v1":
@@ -668,6 +749,55 @@ def _validate_runner_evidence(
         if isolation.get(field) is not expected:
             errors.append({"scenario": "<harness>", "missing_path": f"isolation.{field}"})
 
+    entry_descriptor = (
+        evidence.get("entry_inventory")
+        if isinstance(evidence.get("entry_inventory"), Mapping)
+        else {}
+    )
+    errors.extend(
+        _validate_file_descriptor(
+            entry_descriptor,
+            scenario="<entry_inventory>",
+            prefix="entry_inventory",
+        )
+    )
+    try:
+        entry_inventory = _load_json(Path(str(entry_descriptor.get("path") or "")))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        entry_inventory = {}
+    if not isinstance(entry_inventory, Mapping) or entry_inventory.get("schema") != (
+        ENTRY_INVENTORY_SCHEMA
+    ):
+        errors.append({"scenario": "<entry_inventory>", "missing_path": "entry_inventory.schema"})
+    elif entry_inventory.get("binding") != source:
+        errors.append({"scenario": "<entry_inventory>", "missing_path": "entry_inventory.binding"})
+    elif not isinstance(expected_entry_inventory, Mapping) or entry_inventory.get(
+        "operations"
+    ) != expected_entry_inventory.get("operations"):
+        errors.append(
+            {"scenario": "<entry_inventory>", "missing_path": "entry_inventory.expected_operations"}
+        )
+    else:
+        try:
+            _operations, calculated_summary = validate_entry_operations(
+                evidence.get("entry_operations"),
+                entry_inventory=entry_inventory,
+                contract=contract,
+                kind=kind,
+            )
+        except EvidenceError:
+            errors.append(
+                {"scenario": "<entry_operations>", "missing_path": "entry_operations.GREEN"}
+            )
+        else:
+            if evidence.get("entry_operation_summary") != calculated_summary:
+                errors.append(
+                    {
+                        "scenario": "<entry_operations>",
+                        "missing_path": "entry_operation_summary",
+                    }
+                )
+
     required_views = {str(item) for item in contract.get("required_views", [])}
     actual_views = {str(item) for item in evidence.get("views", [])}
     for missing in sorted(required_views - actual_views):
@@ -760,6 +890,9 @@ def evaluate_product_behavior(
         contract=contract,
         kind="old",
         oracle_identity=oracle_identity,
+        expected_entry_inventory=build_entry_inventory(
+            repo=repo, ref=old_commit, contract=contract
+        ),
     )
     current_scenarios, current_runtime_errors = _validate_runner_evidence(
         evidence=current_evidence,
@@ -767,6 +900,9 @@ def evaluate_product_behavior(
         expected_tree=current_tree,
         contract=contract,
         kind="current",
+        expected_entry_inventory=build_entry_inventory(
+            repo=repo, ref=current_commit, contract=contract
+        ),
     )
     runtime_errors = old_runtime_errors + current_runtime_errors
     old_fixture = old_evidence.get("fixture") if isinstance(old_evidence.get("fixture"), Mapping) else {}
@@ -843,7 +979,10 @@ def evaluate_product_behavior(
         and counts[STATUS_DRIFTED] == 0
     )
     return {
-        "schema": "costflow.product_behavior_parity.report.v1",
+        "schema": "costflow.product_behavior_and_performance.report.v1",
+        "gate_name": "PRODUCT_BEHAVIOR_AND_PERFORMANCE_GATE",
+        "performance_target": "2.2.2_exact_h",
+        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
         "ready": ready,
         "oracle": oracle,
         "binding": {
@@ -855,6 +994,27 @@ def evaluate_product_behavior(
         "current_feature_total": len(current_entries) + len(_expanded_scenarios(contract)),
         "scan_errors": scan_errors,
         "runtime_evidence_errors": runtime_errors,
+        "entry_operation_matrix": [
+            {
+                "operation_id": operation.get("operation_id"),
+                "status": operation.get("status"),
+                "stable_ms": max(
+                    (
+                        float(row.get("stable_ms") or 0)
+                        for row in operation.get("measurements", [])
+                        if isinstance(row, Mapping)
+                    ),
+                    default=0.0,
+                ),
+            }
+            for operation in current_evidence.get("entry_operations", [])
+            if isinstance(operation, Mapping)
+        ],
+        "slowest_top_n": (
+            current_evidence.get("entry_operation_summary", {}).get("slowest_top_n", [])
+            if isinstance(current_evidence.get("entry_operation_summary"), Mapping)
+            else []
+        ),
         "classifications": classifications,
         "differences": [item for item in classifications if item["status"] != STATUS_UNCHANGED],
     }
@@ -878,11 +1038,24 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--decisions", type=Path, required=True)
     evaluate.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
     evaluate.add_argument("--output", type=Path, required=True)
+    inventory = subparsers.add_parser("entry-inventory", help="generate exact-ref UI entry inventory")
+    inventory.add_argument("--repo", type=Path, default=ROOT)
+    inventory.add_argument("--ref", required=True)
+    inventory.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
+    inventory.add_argument("--output", type=Path, required=True)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "entry-inventory":
+        inventory = build_entry_inventory(
+            repo=args.repo,
+            ref=args.ref,
+            contract=_load_json(args.contract),
+        )
+        _write_report(args.output, inventory)
+        return 0 if inventory["ready"] else 1
     if args.command != "evaluate":
         raise AssertionError(f"unexpected command: {args.command}")
     report = evaluate_product_behavior(

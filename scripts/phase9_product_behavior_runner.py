@@ -25,6 +25,31 @@ RUNNER_SCHEMA = "costflow.product_behavior_runner.v1"
 OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
 CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
+ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
+
+_PERFORMANCE_NUMERIC_FIELDS = (
+    "feedback_ms",
+    "stable_ms",
+    "event_loop_p95_gap_ms",
+    "event_loop_max_gap_ms",
+    "http_request_count",
+    "http_bytes",
+    "server_query_job_ms",
+    "affected_records",
+    "affected_projections",
+    "repaint_count",
+    "local_business_writes",
+    "second_client_visible_ms",
+    "progress_interval_ms",
+)
+_PERFORMANCE_FALSE_FIELDS = (
+    "triggered_full_table_read",
+    "triggered_full_rebuild",
+    "sync_engine",
+    "sync_queue",
+    "polling",
+    "ui_thread_io",
+)
 
 
 class EvidenceError(ValueError):
@@ -112,8 +137,10 @@ def _path_present(payload: Mapping[str, Any], dotted_path: str) -> bool:
 def _validated_observations(
     payload: Mapping[str, Any],
     *,
+    kind: str,
     fixture_sha256: str,
     contract: Mapping[str, Any],
+    entry_inventory: Mapping[str, Any],
 ) -> dict[str, Any]:
     if payload.get("schema") != OBSERVATIONS_SCHEMA:
         raise EvidenceError(f"harness schema must equal {OBSERVATIONS_SCHEMA}")
@@ -175,12 +202,181 @@ def _validated_observations(
         for dotted_path in required.get("required_state_paths", []):
             if not _path_present(state, str(dotted_path)):
                 raise EvidenceError(f"scenario {scenario_id} lacks state path {dotted_path}")
+    entry_operations, entry_summary = validate_entry_operations(
+        payload.get("entry_operations"),
+        entry_inventory=entry_inventory,
+        contract=contract,
+        kind=kind,
+    )
     return {
         "isolation": isolation,
         "views": sorted(actual_views),
         "imports": sorted(actual_imports),
         "scenarios": [scenarios[key] for key in sorted(scenarios)],
+        "entry_operations": entry_operations,
+        "entry_operation_summary": entry_summary,
     }
+
+
+def validate_entry_operations(
+    raw_operations: Any,
+    *,
+    entry_inventory: Mapping[str, Any],
+    contract: Mapping[str, Any],
+    kind: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not isinstance(raw_operations, list):
+        raise EvidenceError("entry_operations must be a list")
+    expected_rows = entry_inventory.get("operations")
+    if not isinstance(expected_rows, list):
+        raise EvidenceError("entry inventory operations must be a list")
+    expected = {
+        str(row.get("operation_id") or ""): row
+        for row in expected_rows
+        if isinstance(row, Mapping)
+    }
+    observed: dict[str, dict[str, Any]] = {}
+    for raw in raw_operations:
+        if not isinstance(raw, dict):
+            raise EvidenceError("every entry operation must be an object")
+        operation_id = str(raw.get("operation_id") or "")
+        if not operation_id or operation_id in observed:
+            raise EvidenceError("entry operation IDs must be non-empty and unique")
+        observed[operation_id] = raw
+    if set(observed) != set(expected):
+        raise EvidenceError("observed operation_ids do not exactly match entry inventory")
+
+    performance = contract.get("performance_contract")
+    if kind == "current" and not isinstance(performance, Mapping):
+        raise EvidenceError("performance_contract is required for current runner")
+    performance = performance if isinstance(performance, Mapping) else {}
+    dimensions = {
+        (str(dataset), str(network))
+        for dataset in performance.get("datasets", [])
+        for network in performance.get("networks", [])
+    }
+    validated: list[dict[str, Any]] = []
+    slowest: list[dict[str, Any]] = []
+    for operation_id in sorted(observed):
+        row = observed[operation_id]
+        expected_row = expected[operation_id]
+        if row.get("scenario_id") != expected_row.get("scenario_id"):
+            raise EvidenceError(f"entry operation {operation_id} scenario binding mismatch")
+        if row.get("status") != "GREEN":
+            raise EvidenceError(f"entry operation {operation_id} is not GREEN")
+        if not str(row.get("ui_entrypoint") or "").strip() or not isinstance(
+            row.get("state"), dict
+        ):
+            raise EvidenceError(f"entry operation {operation_id} lacks UI entrypoint/state")
+        measurements = row.get("measurements")
+        if kind == "old":
+            if measurements not in (None, []):
+                raise EvidenceError("old reference runner must not report performance metrics")
+            validated.append(row)
+            continue
+        if not isinstance(measurements, list):
+            raise EvidenceError(f"entry operation {operation_id} lacks measurements")
+        measured_dimensions: set[tuple[str, str]] = set()
+        max_stable = 0.0
+        for measurement in measurements:
+            if not isinstance(measurement, dict):
+                raise EvidenceError(f"entry operation {operation_id} has invalid measurement")
+            dimension = (str(measurement.get("dataset")), str(measurement.get("network")))
+            if dimension in measured_dimensions:
+                raise EvidenceError(f"entry operation {operation_id} repeats a performance dimension")
+            measured_dimensions.add(dimension)
+            _validate_measurement(operation_id, measurement, performance)
+            max_stable = max(max_stable, float(measurement["stable_ms"]))
+        if measured_dimensions != dimensions:
+            raise EvidenceError(
+                f"entry operation {operation_id} lacks production/2x normal/3Mbps dimensions"
+            )
+        validated.append(row)
+        slowest.append({"operation_id": operation_id, "stable_ms": max_stable})
+    top_n = int(performance.get("top_n") or 20) if isinstance(performance, Mapping) else 0
+    slowest.sort(key=lambda item: (-float(item["stable_ms"]), str(item["operation_id"])))
+    return validated, {
+        "expected_count": len(expected),
+        "observed_count": len(observed),
+        "green_count": len(observed),
+        "red_count": 0,
+        "slowest_top_n": slowest[:top_n],
+        "performance_target": kind == "current",
+    }
+
+
+def _validate_measurement(
+    operation_id: str,
+    measurement: Mapping[str, Any],
+    contract: Mapping[str, Any],
+) -> None:
+    for field in _PERFORMANCE_NUMERIC_FIELDS:
+        value = measurement.get(field)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise EvidenceError(f"entry operation {operation_id} lacks numeric {field}")
+    for field in _PERFORMANCE_FALSE_FIELDS:
+        if measurement.get(field) is not False:
+            raise EvidenceError(f"entry operation {operation_id} violates {field}=false")
+    if measurement.get("atomic_snapshot") is not True:
+        raise EvidenceError(f"entry operation {operation_id} lacks atomic_snapshot")
+    for field in (
+        "generation_id",
+        "cancellation_token",
+        "revision_before",
+        "revision_after",
+        "content_hash_before",
+        "content_hash_after",
+    ):
+        if not str(measurement.get(field) or "").strip():
+            raise EvidenceError(f"entry operation {operation_id} lacks {field}")
+    cloud_path = measurement.get("cloud_path")
+    required_cloud_path = (
+        "qt_entry",
+        "cloud_runtime",
+        "api_client",
+        "https",
+        "business_api",
+        "postgres_or_job",
+        "sse",
+        "verified_cache",
+        "atomic_repaint",
+    )
+    if not isinstance(cloud_path, Mapping) or any(
+        cloud_path.get(field) is not True for field in required_cloud_path
+    ):
+        raise EvidenceError(f"entry operation {operation_id} lacks complete Qt-to-cloud path")
+    if measurement.get("local_business_writes") != 0:
+        raise EvidenceError(f"entry operation {operation_id} performed local business writes")
+    if float(measurement["feedback_ms"]) > float(contract["feedback_or_progress_max_ms"]) and (
+        measurement.get("progress_shown") is not True
+    ):
+        raise EvidenceError(f"entry operation {operation_id} feedback exceeded threshold")
+    if float(measurement["event_loop_p95_gap_ms"]) > float(
+        contract["event_loop_p95_gap_max_ms"]
+    ) or float(measurement["event_loop_max_gap_ms"]) > float(
+        contract["event_loop_max_gap_max_ms"]
+    ):
+        raise EvidenceError(f"entry operation {operation_id} blocked the Qt event loop")
+    load_kind = str(measurement.get("load_kind") or "")
+    stable_limit = {
+        "hot": contract["hot_stable_max_ms"],
+        "cold": contract["cold_stable_max_ms"],
+        "mutation": contract["mutation_stable_max_ms"],
+        "long_task": contract["cold_stable_max_ms"],
+    }.get(load_kind)
+    if stable_limit is None or float(measurement["stable_ms"]) > float(stable_limit):
+        raise EvidenceError(f"entry operation {operation_id} stable_ms exceeded threshold")
+    if load_kind == "mutation":
+        if float(measurement["server_query_job_ms"]) > float(contract["mutation_server_max_ms"]):
+            raise EvidenceError(f"entry operation {operation_id} mutation server time exceeded")
+        if float(measurement["second_client_visible_ms"]) > float(
+            contract["second_client_visible_max_ms"]
+        ):
+            raise EvidenceError(f"entry operation {operation_id} propagation exceeded")
+    if load_kind == "long_task" and float(measurement["progress_interval_ms"]) > float(
+        contract["long_task_progress_interval_max_ms"]
+    ):
+        raise EvidenceError(f"entry operation {operation_id} progress interval exceeded")
 
 
 def _old_runtime_asset(path: Path, identity_path: Path) -> tuple[dict[str, Any], dict[str, str]]:
@@ -299,6 +495,18 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             signer_thumbprint=args.signer_thumbprint,
         )
         source_key = "binding"
+    entry_inventory = _json_object(args.entry_inventory, label="entry inventory")
+    if entry_inventory.get("schema") != ENTRY_INVENTORY_SCHEMA or entry_inventory.get(
+        "ready"
+    ) is not True:
+        raise EvidenceError("entry inventory is not ready")
+    inventory_binding = (
+        entry_inventory.get("binding")
+        if isinstance(entry_inventory.get("binding"), Mapping)
+        else {}
+    )
+    if inventory_binding != source:
+        raise EvidenceError("entry inventory source binding mismatch")
 
     try:
         command = json.loads(args.harness_command_json)
@@ -332,8 +540,10 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             raise EvidenceError("real-UI harness failed or produced no observation file")
         observations = _validated_observations(
             _json_object(raw_path, label="harness observations"),
+            kind=args.kind,
             fixture_sha256=str(fixture["sha256"]),
             contract=contract,
+            entry_inventory=entry_inventory,
         )
 
     command_sha256 = hashlib.sha256(
@@ -345,6 +555,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         source_key: source,
         "runtime_asset": runtime_asset,
         "fixture": fixture,
+        "entry_inventory": {**_descriptor(args.entry_inventory), "binding": source},
         "harness": {
             "command_sha256": command_sha256,
             "exit_code": 0,
@@ -361,6 +572,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser.add_argument("--kind", choices=("old", "current"), required=True)
     collect_parser.add_argument("--contract", type=Path, required=True)
     collect_parser.add_argument("--fixture", type=Path, required=True)
+    collect_parser.add_argument("--entry-inventory", type=Path, required=True)
     collect_parser.add_argument("--runtime-asset", type=Path, required=True)
     collect_parser.add_argument("--oracle-identity", type=Path)
     collect_parser.add_argument("--source-commit", default="")
