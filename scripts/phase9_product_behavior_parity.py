@@ -1,0 +1,718 @@
+"""Fail-closed product-behavior parity gate for the CostFlow 2.2.2 cutover.
+
+The gate compares two independent evidence layers:
+
+* a deterministic source inventory extracted from an approved mature-local Git
+  ref and the release candidate ref; and
+* structured observations produced by isolated old/current UI runners.
+
+Screenshots are deliberately ignored during comparison.  They may accompany
+runner evidence, but the release decision is based on widget structure, row
+identity, operations, values, spans, formats, actions, and state preservation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import fnmatch
+import hashlib
+import io
+import json
+import re
+import subprocess
+import sys
+import tarfile
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONTRACT = Path(__file__).with_name("product_behavior_parity_contract_v1.json")
+
+STATUS_UNCHANGED = "UNCHANGED"
+STATUS_APPROVED = "APPROVED_CHANGE"
+STATUS_BUG_FIXED = "KNOWN_BUG_FIXED"
+STATUS_DRIFTED = "MISSING_OR_DRIFTED"
+STATUSES = (STATUS_UNCHANGED, STATUS_APPROVED, STATUS_BUG_FIXED, STATUS_DRIFTED)
+
+_IGNORED_RUNTIME_KEYS = {
+    "captured_at",
+    "diagnostic_path",
+    "diagnostics_path",
+    "screenshot",
+    "screenshots",
+}
+
+
+def _run_git(repo: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return completed.stdout.strip()
+
+
+def _resolve_ref(repo: Path, ref: str) -> tuple[str, str]:
+    commit = _run_git(repo, "rev-parse", f"{ref}^{{commit}}")
+    tree = _run_git(repo, "rev-parse", f"{commit}^{{tree}}")
+    return commit, tree
+
+
+def _git_text(repo: Path, ref: str, path: str) -> str:
+    return _run_git(repo, "show", f"{ref}:{path}")
+
+
+def _git_python_sources(repo: Path, ref: str) -> Iterable[tuple[str, str]]:
+    completed = subprocess.run(
+        ["git", "archive", "--format=tar", ref, "--", "costflow", "tests"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    with tarfile.open(fileobj=io.BytesIO(completed.stdout), mode="r:") as archive:
+        members = sorted(
+            (
+                member
+                for member in archive.getmembers()
+                if member.isfile() and member.name.endswith(".py")
+            ),
+            key=lambda member: member.name,
+        )
+        for member in members:
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                continue
+            yield member.name, extracted.read().decode("utf-8")
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _fingerprint(value: Any) -> str:
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+def _load_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _path_value(payload: Mapping[str, Any], dotted_path: str) -> tuple[bool, Any]:
+    current: Any = payload
+    for part in dotted_path.split("."):
+        if not isinstance(current, Mapping) or part not in current:
+            return False, None
+        current = current[part]
+    return True, current
+
+
+def _normalized_runtime(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _normalized_runtime(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+            if str(key) not in _IGNORED_RUNTIME_KEYS
+        }
+    if isinstance(value, list):
+        return [_normalized_runtime(item) for item in value]
+    return value
+
+
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _literal(node: ast.AST | None) -> Any:
+    if node is None:
+        return None
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError):
+        return ast.dump(node, annotate_fields=True, include_attributes=False)
+
+
+def _safe_id_part(value: Any) -> str:
+    clean = re.sub(r"\s+", " ", str(value or "").strip()).casefold()
+    return re.sub(r"[^0-9a-zA-Z_.:/\-\u4e00-\u9fff]+", "_", clean)[:180]
+
+
+@dataclass(frozen=True)
+class _InventoryEntry:
+    category: str
+    identity: str
+    attributes: Mapping[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        attributes = dict(self.attributes)
+        return {
+            "id": f"static:{self.category}:{self.identity}",
+            "category": self.category,
+            "attributes": attributes,
+            "fingerprint": _fingerprint(attributes),
+        }
+
+
+class _InventoryVisitor(ast.NodeVisitor):
+    def __init__(self, *, path: str) -> None:
+        self.path = path.replace("\\", "/")
+        self.stack: list[str] = []
+        self.entries: list[_InventoryEntry] = []
+        self._occurrences: dict[tuple[str, str], int] = {}
+
+    @property
+    def owner(self) -> str:
+        return ".".join(self.stack) or "<module>"
+
+    def _add(self, category: str, key: Any, attributes: Mapping[str, Any]) -> None:
+        base_identity = ":".join(
+            (_safe_id_part(self.path), _safe_id_part(self.owner), _safe_id_part(key))
+        )
+        occurrence_key = (category, base_identity)
+        occurrence = self._occurrences.get(occurrence_key, 0) + 1
+        self._occurrences[occurrence_key] = occurrence
+        identity = f"{base_identity}:occurrence-{occurrence}"
+        self.entries.append(_InventoryEntry(category, identity, attributes))
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:  # noqa: N802
+        self.stack.append(node.name)
+        if node.name == "ViewMode":
+            for child in node.body:
+                if isinstance(child, (ast.Assign, ast.AnnAssign)):
+                    target = child.target if isinstance(child, ast.AnnAssign) else child.targets[0]
+                    value_node = child.value
+                    if isinstance(target, ast.Name) and value_node is not None:
+                        value = _literal(value_node)
+                        self._add(
+                            "view_mode",
+                            value,
+                            {"name": target.id, "value": value, "path": self.path},
+                        )
+        self.generic_visit(node)
+        self.stack.pop()
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:  # noqa: N802
+        self._visit_function(node)
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:  # noqa: N802
+        self._visit_function(node)
+
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self.stack.append(node.name)
+        if self.path.startswith("tests/") and node.name.startswith("test_"):
+            self._add(
+                "ui_test",
+                node.name,
+                {"name": node.name, "path": self.path, "owner": self.owner},
+            )
+        if "export" in node.name.casefold():
+            self._add(
+                "export_definition",
+                node.name,
+                {
+                    "name": node.name,
+                    "path": self.path,
+                    "signature": ast.dump(
+                        node.args, annotate_fields=True, include_attributes=False
+                    ),
+                },
+            )
+        self.generic_visit(node)
+        self.stack.pop()
+
+    def visit_Assign(self, node: ast.Assign) -> None:  # noqa: N802
+        for target in node.targets:
+            if not isinstance(target, ast.Name):
+                continue
+            name = target.id
+            normalized = ast.dump(node.value, annotate_fields=True, include_attributes=False)
+            upper = name.upper()
+            is_registry_definition = name.isupper() or self.owner == "<module>"
+            if "EXPORT" in upper and is_registry_definition:
+                self._add(
+                    "export_definition",
+                    name,
+                    {"name": name, "path": self.path, "definition": normalized},
+                )
+            if is_registry_definition and any(
+                token in upper for token in ("FIELD", "REGISTRY", "SCHEMA")
+            ):
+                self._add(
+                    "field_registry",
+                    name,
+                    {"name": name, "path": self.path, "definition": normalized},
+                )
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:  # noqa: N802
+        call_name = _call_name(node.func)
+        first = _literal(node.args[0]) if node.args else "<none>"
+        call_shape = ast.dump(node, annotate_fields=True, include_attributes=False)
+        if call_name == "QAction":
+            self._add(
+                "qaction",
+                first,
+                {
+                    "path": self.path,
+                    "owner": self.owner,
+                    "label_or_key": first,
+                    "definition": call_shape,
+                },
+            )
+        elif call_name == "GridColumn":
+            key = first
+            self._add(
+                "table_schema",
+                key,
+                {
+                    "path": self.path,
+                    "owner": self.owner,
+                    "column_id": key,
+                    "definition": call_shape,
+                },
+            )
+        elif call_name in {"addToolBar", "addWidget", "addSeparator"} and "toolbar" in (
+            self.owner + self.path
+        ).casefold():
+            self._add(
+                "toolbar",
+                f"{call_name}:{first}",
+                {"path": self.path, "owner": self.owner, "definition": call_shape},
+            )
+        elif call_name in {"addAction", "addMenu"}:
+            category = (
+                "context_menu"
+                if any(token in (self.owner + self.path).casefold() for token in ("context", "right_click"))
+                else "menu"
+            )
+            self._add(
+                category,
+                f"{call_name}:{first}",
+                {"path": self.path, "owner": self.owner, "definition": call_shape},
+            )
+        self.generic_visit(node)
+
+
+def collect_static_inventory(
+    *, repo: Path, ref: str, contract: Mapping[str, Any]
+) -> dict[str, Any]:
+    categories = {str(item) for item in contract.get("inventory_categories", [])}
+    entries: dict[str, dict[str, Any]] = {}
+    errors: list[dict[str, str]] = []
+    try:
+        sources = list(_git_python_sources(repo, ref))
+    except (subprocess.CalledProcessError, tarfile.TarError, UnicodeError) as exc:
+        return {"entries": [], "errors": [{"path": "<archive>", "error": str(exc)}]}
+    for path, source in sources:
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError as exc:
+            errors.append({"path": path, "error": str(exc)})
+            continue
+        visitor = _InventoryVisitor(path=path)
+        visitor.visit(tree)
+        for entry in visitor.entries:
+            if categories and entry.category not in categories:
+                continue
+            payload = entry.as_dict()
+            existing = entries.get(payload["id"])
+            if existing is not None and existing["fingerprint"] != payload["fingerprint"]:
+                errors.append({"path": path, "error": f"duplicate inventory id: {payload['id']}"})
+                continue
+            entries[payload["id"]] = payload
+    return {"entries": [entries[key] for key in sorted(entries)], "errors": errors}
+
+
+def _source_version(repo: Path, ref: str) -> str:
+    try:
+        source = _git_text(repo, ref, "costflow/__init__.py")
+    except subprocess.CalledProcessError:
+        return ""
+    match = re.search(r"^__version__\s*=\s*['\"]([^'\"]+)['\"]", source, re.MULTILINE)
+    return match.group(1).strip() if match else ""
+
+
+def validate_oracle_identity(
+    *,
+    repo: Path,
+    old_ref: str,
+    identity: Mapping[str, Any],
+    contract: Mapping[str, Any],
+) -> dict[str, Any]:
+    errors: list[str] = []
+    expected_version = str(contract.get("expected_oracle_version") or "").strip()
+    forbidden = {str(item).strip() for item in contract.get("forbidden_oracle_versions", [])}
+    try:
+        commit, tree = _resolve_ref(repo, old_ref)
+    except subprocess.CalledProcessError as exc:
+        return {"valid": False, "errors": [f"old ref cannot be resolved: {exc}"]}
+
+    version = str(identity.get("version") or "").strip()
+    if identity.get("status") != "CONFIRMED_BY_USER":
+        errors.append("oracle identity was not explicitly confirmed by the user")
+    if not str(identity.get("confirmation_ref") or "").strip():
+        errors.append("oracle confirmation_ref is missing")
+    if version in forbidden:
+        errors.append(f"migration-era version {version} is forbidden as product oracle")
+    if version != expected_version:
+        errors.append(f"oracle version {version!r} does not equal {expected_version!r}")
+    if str(identity.get("commit") or "") != commit:
+        errors.append("oracle commit does not match resolved old ref")
+    if str(identity.get("tree") or "") != tree:
+        errors.append("oracle tree does not match resolved old ref")
+    if _source_version(repo, commit) != expected_version:
+        errors.append("oracle source version file does not match the approved version")
+
+    tag = str(identity.get("tag") or "").strip()
+    if tag:
+        try:
+            tag_commit, _ = _resolve_ref(repo, tag)
+            if tag_commit != commit:
+                errors.append("oracle tag does not resolve to the approved commit")
+        except subprocess.CalledProcessError:
+            errors.append("oracle tag cannot be resolved")
+    elif identity.get("tag_status") != "ABSENT_CONFIRMED":
+        errors.append("missing tag must be recorded as ABSENT_CONFIRMED; tags may not be fabricated")
+
+    assets = identity.get("assets")
+    if not isinstance(assets, list) or not assets:
+        errors.append("at least one auxiliary release asset is required")
+    else:
+        for index, raw in enumerate(assets):
+            asset = raw if isinstance(raw, Mapping) else {}
+            path = Path(str(asset.get("path") or ""))
+            if not path.is_file():
+                errors.append(f"asset[{index}] is missing")
+                continue
+            if int(asset.get("size") or -1) != path.stat().st_size:
+                errors.append(f"asset[{index}] size mismatch")
+            actual_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+            if str(asset.get("sha256") or "").casefold() != actual_sha.casefold():
+                errors.append(f"asset[{index}] SHA-256 mismatch")
+            signature = asset.get("signature") if isinstance(asset.get("signature"), Mapping) else {}
+            if signature.get("status") != "Valid" or not signature.get("signer_thumbprint"):
+                errors.append(f"asset[{index}] lacks valid executable signature metadata")
+            if asset.get("source_commit_binding") != "UNBOUND":
+                errors.append(
+                    f"asset[{index}] must truthfully record the absent source-commit binding"
+                )
+            if asset.get("usage") != "AUXILIARY_ISOLATED_UI_ONLY":
+                errors.append(f"asset[{index}] may only be used for auxiliary isolated UI evidence")
+
+    return {
+        "valid": not errors,
+        "errors": errors,
+        "binding": {"version": version, "commit": commit, "tree": tree, "tag": tag or None},
+    }
+
+
+def _decision_for(identity: str, decisions: Mapping[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    for collection, status in (
+        ("known_bug_fixes", STATUS_BUG_FIXED),
+        ("approved_changes", STATUS_APPROVED),
+    ):
+        raw_entries = decisions.get(collection, [])
+        if not isinstance(raw_entries, list):
+            continue
+        for raw in raw_entries:
+            decision = raw if isinstance(raw, Mapping) else {}
+            pattern = str(decision.get("pattern") or "")
+            if pattern and fnmatch.fnmatchcase(identity, pattern):
+                if not str(decision.get("reason") or "").strip() or not str(
+                    decision.get("user_instruction_ref") or ""
+                ).strip():
+                    continue
+                return status, dict(decision)
+    return STATUS_DRIFTED, None
+
+
+def _classify(
+    *,
+    identity: str,
+    category: str,
+    old: Mapping[str, Any] | None,
+    current: Mapping[str, Any] | None,
+    decisions: Mapping[str, Any],
+) -> dict[str, Any]:
+    if old is not None and current is not None and old.get("fingerprint") == current.get("fingerprint"):
+        status, decision = STATUS_UNCHANGED, None
+    else:
+        status, decision = _decision_for(identity, decisions)
+    return {
+        "id": identity,
+        "category": category,
+        "status": status,
+        "old_fingerprint": old.get("fingerprint") if old else None,
+        "current_fingerprint": current.get("fingerprint") if current else None,
+        "decision": decision,
+    }
+
+
+def _expanded_scenarios(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
+    expanded: list[dict[str, Any]] = []
+    for raw in contract.get("runtime_scenarios", []):
+        if not isinstance(raw, Mapping):
+            continue
+        template = str(raw.get("id") or "")
+        expansion = str(raw.get("expand") or "")
+        if expansion:
+            values = contract.get(expansion, [])
+            token = "view" if expansion == "required_views" else "import_type"
+            for value in values:
+                item = dict(raw)
+                item["id"] = template.format(**{token: value})
+                expanded.append(item)
+        else:
+            expanded.append(dict(raw))
+    return expanded
+
+
+def _validate_runner_evidence(
+    *,
+    evidence: Mapping[str, Any],
+    expected_commit: str,
+    expected_tree: str,
+    contract: Mapping[str, Any],
+    require_state: bool,
+) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, str]]]:
+    errors: list[dict[str, str]] = []
+    binding = evidence.get("binding") if isinstance(evidence.get("binding"), Mapping) else {}
+    if binding.get("commit") != expected_commit:
+        errors.append({"scenario": "<binding>", "missing_path": "binding.commit"})
+    if binding.get("tree") != expected_tree:
+        errors.append({"scenario": "<binding>", "missing_path": "binding.tree"})
+    if evidence.get("schema") != "costflow.product_behavior_runner.v1":
+        errors.append({"scenario": "<schema>", "missing_path": "schema"})
+
+    required_views = {str(item) for item in contract.get("required_views", [])}
+    actual_views = {str(item) for item in evidence.get("views", [])}
+    for missing in sorted(required_views - actual_views):
+        errors.append({"scenario": "<views>", "missing_path": f"views.{missing}"})
+    required_imports = {str(item) for item in contract.get("required_imports", [])}
+    actual_imports = {str(item) for item in evidence.get("imports", [])}
+    for missing in sorted(required_imports - actual_imports):
+        errors.append({"scenario": "<imports>", "missing_path": f"imports.{missing}"})
+
+    scenarios: dict[str, Mapping[str, Any]] = {}
+    for raw in evidence.get("scenarios", []):
+        if not isinstance(raw, Mapping):
+            continue
+        scenario_id = str(raw.get("id") or "")
+        if scenario_id and scenario_id not in scenarios:
+            scenarios[scenario_id] = raw
+        elif scenario_id:
+            errors.append({"scenario": scenario_id, "missing_path": "unique_scenario_id"})
+
+    for required in _expanded_scenarios(contract):
+        scenario_id = str(required.get("id") or "")
+        scenario = scenarios.get(scenario_id)
+        if scenario is None:
+            errors.append({"scenario": scenario_id, "missing_path": "scenario"})
+            continue
+        if require_state and scenario.get("status") != "PASS":
+            errors.append({"scenario": scenario_id, "missing_path": "status.PASS"})
+        if not require_state:
+            continue
+        state = scenario.get("state") if isinstance(scenario.get("state"), Mapping) else {}
+        for dotted_path in required.get("required_state_paths", []):
+            present, _ = _path_value(state, str(dotted_path))
+            if not present:
+                errors.append({"scenario": scenario_id, "missing_path": str(dotted_path)})
+    return scenarios, errors
+
+
+def evaluate_product_behavior(
+    *,
+    repo: Path,
+    old_ref: str,
+    current_ref: str,
+    oracle_identity: Mapping[str, Any],
+    old_evidence: Mapping[str, Any],
+    current_evidence: Mapping[str, Any],
+    decisions: Mapping[str, Any],
+    contract: Mapping[str, Any],
+) -> dict[str, Any]:
+    repo = repo.resolve()
+    old_commit, old_tree = _resolve_ref(repo, old_ref)
+    current_commit, current_tree = _resolve_ref(repo, current_ref)
+    oracle = validate_oracle_identity(
+        repo=repo, old_ref=old_ref, identity=oracle_identity, contract=contract
+    )
+    old_inventory = collect_static_inventory(repo=repo, ref=old_commit, contract=contract)
+    current_inventory = collect_static_inventory(repo=repo, ref=current_commit, contract=contract)
+    old_entries = {item["id"]: item for item in old_inventory["entries"]}
+    current_entries = {item["id"]: item for item in current_inventory["entries"]}
+
+    classifications: list[dict[str, Any]] = []
+    for identity in sorted(set(old_entries) | set(current_entries)):
+        old = old_entries.get(identity)
+        current = current_entries.get(identity)
+        category = str((current or old or {}).get("category") or "unknown")
+        classifications.append(
+            _classify(
+                identity=identity,
+                category=category,
+                old=old,
+                current=current,
+                decisions=decisions,
+            )
+        )
+
+    old_scenarios, old_runtime_errors = _validate_runner_evidence(
+        evidence=old_evidence,
+        expected_commit=old_commit,
+        expected_tree=old_tree,
+        contract=contract,
+        require_state=False,
+    )
+    current_scenarios, current_runtime_errors = _validate_runner_evidence(
+        evidence=current_evidence,
+        expected_commit=current_commit,
+        expected_tree=current_tree,
+        contract=contract,
+        require_state=True,
+    )
+    runtime_errors = old_runtime_errors + current_runtime_errors
+
+    for required in _expanded_scenarios(contract):
+        scenario_id = str(required.get("id") or "")
+        identity = f"runtime:{scenario_id}"
+        old_scenario = old_scenarios.get(scenario_id)
+        current_scenario = current_scenarios.get(scenario_id)
+        old_payload = (
+            {
+                "fingerprint": _fingerprint(
+                    {
+                        "status": old_scenario.get("status"),
+                        "state": _normalized_runtime(old_scenario.get("state", {})),
+                    }
+                )
+            }
+            if old_scenario
+            else None
+        )
+        current_payload = (
+            {
+                "fingerprint": _fingerprint(
+                    {
+                        "status": current_scenario.get("status"),
+                        "state": _normalized_runtime(current_scenario.get("state", {})),
+                    }
+                )
+            }
+            if current_scenario
+            else None
+        )
+        classifications.append(
+            _classify(
+                identity=identity,
+                category="runtime",
+                old=old_payload,
+                current=current_payload,
+                decisions=decisions,
+            )
+        )
+
+    for error in runtime_errors:
+        classifications.append(
+            {
+                "id": f"runtime-evidence:{error['scenario']}:{error['missing_path']}",
+                "category": "runtime_evidence",
+                "status": STATUS_DRIFTED,
+                "old_fingerprint": None,
+                "current_fingerprint": None,
+                "decision": None,
+            }
+        )
+
+    counts = {status: 0 for status in STATUSES}
+    for item in classifications:
+        counts[item["status"]] += 1
+    scan_errors = old_inventory["errors"] + current_inventory["errors"]
+    ready = (
+        oracle["valid"]
+        and not scan_errors
+        and not runtime_errors
+        and counts[STATUS_DRIFTED] == 0
+    )
+    return {
+        "schema": "costflow.product_behavior_parity.report.v1",
+        "ready": ready,
+        "oracle": oracle,
+        "binding": {
+            "old": {"commit": old_commit, "tree": old_tree},
+            "current": {"commit": current_commit, "tree": current_tree},
+        },
+        "counts": counts,
+        "old_feature_total": len(old_entries) + len(_expanded_scenarios(contract)),
+        "current_feature_total": len(current_entries) + len(_expanded_scenarios(contract)),
+        "scan_errors": scan_errors,
+        "runtime_evidence_errors": runtime_errors,
+        "classifications": classifications,
+        "differences": [item for item in classifications if item["status"] != STATUS_UNCHANGED],
+    }
+
+
+def _write_report(path: Path, report: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    evaluate = subparsers.add_parser("evaluate", help="evaluate source and UI-runner parity")
+    evaluate.add_argument("--repo", type=Path, default=ROOT)
+    evaluate.add_argument("--old-ref", required=True)
+    evaluate.add_argument("--current-ref", required=True)
+    evaluate.add_argument("--oracle-identity", type=Path, required=True)
+    evaluate.add_argument("--old-evidence", type=Path, required=True)
+    evaluate.add_argument("--current-evidence", type=Path, required=True)
+    evaluate.add_argument("--decisions", type=Path, required=True)
+    evaluate.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
+    evaluate.add_argument("--output", type=Path, required=True)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command != "evaluate":
+        raise AssertionError(f"unexpected command: {args.command}")
+    report = evaluate_product_behavior(
+        repo=args.repo,
+        old_ref=args.old_ref,
+        current_ref=args.current_ref,
+        oracle_identity=_load_json(args.oracle_identity),
+        old_evidence=_load_json(args.old_evidence),
+        current_evidence=_load_json(args.current_evidence),
+        decisions=_load_json(args.decisions),
+        contract=_load_json(args.contract),
+    )
+    _write_report(args.output, report)
+    digest = hashlib.sha256(args.output.read_bytes()).hexdigest()
+    print(
+        json.dumps(
+            {
+                "ready": report["ready"],
+                "output": str(args.output),
+                "sha256": digest,
+                "counts": report["counts"],
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+    )
+    return 0 if report["ready"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

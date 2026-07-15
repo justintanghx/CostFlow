@@ -1,0 +1,188 @@
+{
+  "schema": "costflow.product_behavior_parity.contract.v1",
+  "expected_oracle_version": "2.1.27",
+  "forbidden_oracle_versions": [
+    "2.2.0",
+    "2.2.1"
+  ],
+  "oracle_priority": [
+    "explicit_user_2.2.2_rules",
+    "independent_business_invariants",
+    "confirmed_mature_local_2.1.27",
+    "migration_era_2.2.0_and_2.2.1_forbidden"
+  ],
+  "inventory_categories": [
+    "view_mode",
+    "qaction",
+    "toolbar",
+    "menu",
+    "context_menu",
+    "table_schema",
+    "field_registry",
+    "export_definition",
+    "ui_test"
+  ],
+  "required_views": [
+    "cost_summary",
+    "project_info",
+    "cost_code",
+    "flow",
+    "supplier",
+    "metrics",
+    "fee_category",
+    "cost_code_dict",
+    "project_budget",
+    "contract_ledger",
+    "worker_roster",
+    "payment",
+    "cost_report",
+    "off_process_cost"
+  ],
+  "required_imports": [
+    "source_speed_lark",
+    "source_payment_lark",
+    "source_ramp",
+    "contract_ledger",
+    "cost_code_dict",
+    "off_process_cost",
+    "project_area",
+    "project_budget",
+    "project_master",
+    "vendor_master",
+    "worker_roster"
+  ],
+  "runtime_scenarios": [
+    {
+      "id": "view.{view}.structure",
+      "expand": "required_views",
+      "required_state_paths": [
+        "tabs",
+        "columns",
+        "rows",
+        "spans",
+        "formats",
+        "available_actions"
+      ]
+    },
+    {
+      "id": "view.{view}.filter_query_sort",
+      "expand": "required_views",
+      "required_state_paths": [
+        "operations.filter.visible_record_ids",
+        "operations.filter.visible_count",
+        "operations.filter.totals",
+        "operations.query.visible_record_ids",
+        "operations.query.visible_count",
+        "operations.sort.visible_record_ids",
+        "operations.sort.visible_count",
+        "operations.expand.visible_record_ids",
+        "operations.column_display.visible_column_ids"
+      ]
+    },
+    {
+      "id": "view.{view}.crud_refresh",
+      "expand": "required_views",
+      "required_state_paths": [
+        "supported_actions",
+        "operations.create",
+        "operations.edit",
+        "operations.delete",
+        "operations.restore",
+        "operations.refresh",
+        "revision_before",
+        "revision_after"
+      ]
+    },
+    {
+      "id": "view.{view}.export",
+      "expand": "required_views",
+      "required_state_paths": [
+        "exported_record_ids",
+        "columns",
+        "totals"
+      ]
+    },
+    {
+      "id": "import.{import_type}.roundtrip",
+      "expand": "required_imports",
+      "required_state_paths": [
+        "preview",
+        "confirm",
+        "visible_record_ids",
+        "exported_record_ids",
+        "second_client_record_ids",
+        "revision",
+        "content_hash"
+      ]
+    },
+    {
+      "id": "shell.actions",
+      "required_state_paths": [
+        "menus",
+        "toolbars",
+        "context_menus",
+        "shortcuts"
+      ]
+    },
+    {
+      "id": "clipboard.span_aware",
+      "required_state_paths": [
+        "html",
+        "plain_text",
+        "selected_record_ids",
+        "spans"
+      ]
+    },
+    {
+      "id": "links.dispatch",
+      "required_state_paths": [
+        "speed_lark",
+        "payment_lark",
+        "ramp",
+        "contracts",
+        "attachments"
+      ]
+    },
+    {
+      "id": "finance.summaries",
+      "required_state_paths": [
+        "detail_totals",
+        "current_display_totals",
+        "footer_totals",
+        "summary_cards",
+        "status_bar",
+        "cross_view_totals"
+      ]
+    },
+    {
+      "id": "i18n.zh_en",
+      "required_state_paths": [
+        "zh",
+        "en",
+        "untranslated_visible_strings",
+        "replacement_character_count"
+      ]
+    },
+    {
+      "id": "permissions.failures",
+      "required_state_paths": [
+        "role_states",
+        "disabled_actions",
+        "failure_messages"
+      ]
+    },
+    {
+      "id": "cloud.sse_state_preservation",
+      "required_state_paths": [
+        "selection_before",
+        "selection_after",
+        "filter_before",
+        "filter_after",
+        "scroll_before",
+        "scroll_after",
+        "revision",
+        "content_hash"
+      ]
+    }
+  ]
+}
