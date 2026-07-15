@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -225,6 +226,50 @@ def _select_contract_target(dsn: str, *, project_id: str) -> str:
     return row_id
 
 
+def _contract_base_revisions(
+    dsn: str, *, contract_row_id: str, contract_ids: list[str]
+) -> dict[str, int]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    keys = [
+        *(f"contract_ledger:{contract_id}" for contract_id in contract_ids),
+        f"contract_row_override:{contract_row_id}",
+    ]
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select entity_key,revision from business_revisions
+            where entity_key=any(%s::text[])""",
+            (keys,),
+        )
+        revisions = {
+            str(row["entity_key"]): int(row["revision"])
+            for row in cur.fetchall()
+        }
+    return {key: revisions.get(key, 0) for key in keys}
+
+
+def _source_partition_evidence(rows: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    grouped: dict[str, list[tuple[str, int]]] = {}
+    for row in rows:
+        source_key = str(row.get("source_key") or "").strip()
+        record_key = str(row.get("record_key") or "").strip()
+        if not source_key or not record_key:
+            raise ProducerInputError("cloud_source_identity_missing")
+        grouped.setdefault(source_key, []).append((record_key, int(row.get("revision") or 0)))
+    evidence: dict[str, dict[str, Any]] = {}
+    for source_key, records in sorted(grouped.items()):
+        ordered = sorted(records)
+        payload = "\x1e".join(f"{record_key}\x1f{revision}" for record_key, revision in ordered)
+        evidence[source_key] = {
+            "row_count": len(ordered),
+            "content_hash": hashlib.sha256(payload.encode()).hexdigest(),
+        }
+    return evidence
+
+
 def _pg_readback(dsn: str, *, run_id: str, contract_row_id: str) -> dict[str, Any]:
     try:
         import psycopg
@@ -303,19 +348,11 @@ def _pg_readback(dsn: str, *, run_id: str, contract_row_id: str) -> dict[str, An
         )
         contract_target = dict(cur.fetchone() or {})
         cur.execute(
-            """select source_key,count(*)::bigint as row_count,
-            encode(digest(string_agg(record_key || chr(31) || revision::text,
-            chr(30) order by record_key),'sha256'),'hex') as content_hash
+            """select source_key,record_key,revision
             from source_transactions where coalesce(is_deleted,0)=0
-            group by source_key order by source_key"""
+            order by source_key,record_key"""
         )
-        source = {
-            str(row["source_key"]): {
-                "row_count": int(row["row_count"]),
-                "content_hash": str(row["content_hash"]),
-            }
-            for row in cur.fetchall()
-        }
+        source = _source_partition_evidence([dict(row) for row in cur.fetchall()])
     if source_count != 30_141 or not mutations or not jobs:
         raise ProducerInputError("cloud_postgres_execution_incomplete")
     if not contract_target:
@@ -471,6 +508,34 @@ def _contract_operation_records(
     return [record]
 
 
+def _bind_off_process_payment_request(
+    requests: list[dict[str, Any]], setup_response: Mapping[str, Any]
+) -> None:
+    authoritative = setup_response.get("authoritative")
+    if not isinstance(authoritative, Mapping):
+        raise ProducerInputError("off_process_parent_authoritative_missing")
+    parent_id = str(authoritative.get("off_process_cost_id") or "").strip()
+    if not parent_id:
+        raise ProducerInputError("off_process_parent_stable_id_missing")
+    primary = next(
+        (request for request in requests if request.get("phase") == "primary"),
+        None,
+    )
+    if not isinstance(primary, dict) or not isinstance(primary.get("body"), dict):
+        raise ProducerInputError("off_process_payment_primary_missing")
+    body = primary["body"]
+    payload = body.get("payload")
+    if not isinstance(payload, dict):
+        raise ProducerInputError("off_process_payment_payload_missing")
+    idempotency_key = str(payload.get("idempotency_key") or "").strip()
+    if not idempotency_key:
+        raise ProducerInputError("off_process_payment_idempotency_missing")
+    from costflow.services.off_process_cost import payment_id_for
+
+    payload["off_process_cost_id"] = parent_id
+    body["entity_id"] = payment_id_for(parent_id, idempotency_key)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", required=True, type=Path)
@@ -509,6 +574,20 @@ def main(argv: list[str] | None = None) -> int:
             dsn,
             project_id=str(runtime_scope.get("project_id") or ""),
         )
+        contract_ids = [
+            str(value).strip()
+            for value in (
+                operation_inputs["contract_attribution"].get("payload", {}).get(
+                    "contract_attribution", []
+                )
+            )
+            if str(value).strip()
+        ]
+        contract_revisions = _contract_base_revisions(
+            dsn,
+            contract_row_id=contract_row_id,
+            contract_ids=contract_ids,
+        )
         operation_responses: dict[str, Any] = {}
         api_trace = []
         for operation in REQUIRED_OPERATION_SEQUENCE:
@@ -521,6 +600,7 @@ def main(argv: list[str] | None = None) -> int:
                 },
                 run_id=run_id,
                 trusted_contract_row_id=contract_row_id,
+                trusted_base_revisions=contract_revisions,
             )
             for request in requests:
                 started = time.perf_counter()
@@ -549,6 +629,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if request["phase"] == "primary":
                     operation_responses[operation] = response
+                elif operation == "offprocess_payments" and request["phase"] == "setup":
+                    _bind_off_process_payment_request(requests, response)
         clients: dict[str, Any] = {}
         for account, token in tokens.items():
             views = {}

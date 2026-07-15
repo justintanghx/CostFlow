@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -184,6 +185,11 @@ def test_contract_attribution_prepares_active_contracts_in_the_same_project() ->
         runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
         run_id="semantic-run",
         trusted_contract_row_id="actual-leaf-row",
+        trusted_base_revisions={
+            "contract_ledger:contract-a": 3,
+            "contract_ledger:contract-b": 5,
+            "contract_row_override:actual-leaf-row": 7,
+        },
     )
 
     setups = requests[:-1]
@@ -193,9 +199,11 @@ def test_contract_attribution_prepares_active_contracts_in_the_same_project() ->
         "contract_ledger",
     ]
     assert [item["body"]["entity_id"] for item in setups] == ["contract-a", "contract-b"]
+    assert [item["body"]["base_revision"] for item in setups] == [3, 5]
     assert all(item["body"]["payload"]["project_id"] == "project-1" for item in setups)
     assert primary["entity_type"] == "contract_row_override"
     assert primary["entity_id"] == "actual-leaf-row"
+    assert primary["base_revision"] == 7
     assert primary["payload"]["contract_ids"] == ["contract-a", "contract-b"]
     assert "semantic_parity" not in primary["payload"]
 
@@ -262,6 +270,27 @@ def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
     ]
 
 
+def test_source_partition_hash_does_not_require_postgres_digest_extension() -> None:
+    rows = [
+        {"source_key": "speed_lark", "record_key": "b", "revision": 2},
+        {"source_key": "ramp", "record_key": "r1", "revision": 4},
+        {"source_key": "speed_lark", "record_key": "a", "revision": 1},
+    ]
+
+    evidence = cloud._source_partition_evidence(rows)
+
+    assert evidence == {
+        "ramp": {
+            "row_count": 1,
+            "content_hash": hashlib.sha256(b"r1\x1f4").hexdigest(),
+        },
+        "speed_lark": {
+            "row_count": 2,
+            "content_hash": hashlib.sha256(b"a\x1f1\x1eb\x1f2").hexdigest(),
+        },
+    }
+
+
 def test_off_process_payment_uses_its_canonical_run_scoped_uuid() -> None:
     requests = build_cloud_operation_requests(
         "offprocess_payments",
@@ -278,6 +307,40 @@ def test_off_process_payment_uses_its_canonical_run_scoped_uuid() -> None:
         primary["payload"]["idempotency_key"],
     )
     assert primary["entity_id"] != "new"
+
+
+def test_off_process_payment_rebinds_to_authoritative_parent_uuid() -> None:
+    requests = build_cloud_operation_requests(
+        "offprocess_payments",
+        {"payload": {"incurred_cost": "100", "paid_amount": "25"}},
+        runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
+        run_id="semantic-run",
+    )
+    authoritative_parent_id = "20f8e3ce-7e99-4c88-b9e8-41db66e53c12"
+
+    cloud._bind_off_process_payment_request(
+        requests,
+        {"authoritative": {"off_process_cost_id": authoritative_parent_id}},
+    )
+
+    primary = requests[-1]["body"]
+    assert primary["payload"]["off_process_cost_id"] == authoritative_parent_id
+    assert primary["entity_id"] == payment_id_for(
+        authoritative_parent_id,
+        primary["payload"]["idempotency_key"],
+    )
+
+
+def test_off_process_payment_fails_closed_without_authoritative_parent_uuid() -> None:
+    requests = build_cloud_operation_requests(
+        "offprocess_payments",
+        {"payload": {"incurred_cost": "100", "paid_amount": "25"}},
+        runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
+        run_id="semantic-run",
+    )
+
+    with pytest.raises(ProducerInputError, match="parent_stable_id_missing"):
+        cloud._bind_off_process_payment_request(requests, {"authoritative": {}})
 
 
 def test_cloud_operation_readback_normalizes_persisted_semantic_payload() -> None:

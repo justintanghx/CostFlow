@@ -167,6 +167,7 @@ def build_cloud_operation_requests(
     runtime_scope: Mapping[str, Any],
     run_id: str,
     trusted_contract_row_id: str = "",
+    trusted_base_revisions: Mapping[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Translate one abstract replay step into fixed registered typed mutations."""
     if abstract_operation not in CLOUD_OPERATION_ADAPTERS:
@@ -179,6 +180,7 @@ def build_cloud_operation_requests(
     actor_session_id = str(runtime_scope.get("actor_session_id") or f"{run_id}:session")
     source = dict(operation_input.get("payload") or {})
     semantic = deepcopy(source)
+    base_revisions = dict(trusted_base_revisions or {})
     typed = CLOUD_OPERATION_ADAPTERS[abstract_operation]
     lifecycle_id = f"{run_id}-lifecycle"
     unique_id = f"{run_id}-{abstract_operation.replace('_', '-')}"
@@ -238,7 +240,9 @@ def build_cloud_operation_requests(
                         "operation": "upsert",
                         "entity_type": "contract_ledger",
                         "entity_id": contract_id,
-                        "base_revision": 0,
+                        "base_revision": int(
+                            base_revisions.get(f"contract_ledger:{contract_id}", 0)
+                        ),
                         "payload": {
                             "id": contract_id,
                             "project_id": project_id,
@@ -256,7 +260,9 @@ def build_cloud_operation_requests(
             "contract_ids": contract_ids,
             "source_window": "semantic_parity",
         }
-        base_revision = 0
+        base_revision = int(
+            base_revisions.get(f"contract_row_override:{entity_id}", 0)
+        )
     elif typed["entity_type"] == "off_process_payment":
         from costflow.services.off_process_cost import payment_id_for
 
