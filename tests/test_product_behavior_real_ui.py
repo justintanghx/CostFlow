@@ -269,17 +269,16 @@ def test_static_duplicate_label_binds_to_declared_view_owner(
         for row in generated
         if row["static_attributes"].get("action_id")
     } == {"payment.jump_project", "budget.jump_project"}
-    targets = {
-        "wd.payment.jump": payment,
-        "wd.budget.jump": budget,
-    }
     for operation in generated:
-        translation_key = operation["static_attributes"]["translation_key"]
         binding = probe.operation_binding(operation)
-        assert binding["target"] is targets[translation_key]
-        assert binding["semantic_control_id"] == targets[translation_key].property(
-            "costflow_action_id"
-        )
+        assert binding["target"] is real_main_window
+        assert binding["semantic_control_id"] == operation["inventory_id"]
+        assert binding["interaction"]["kind"] == "source_hierarchy"
+        assert binding["inventory_hierarchy"] == {
+            "path": operation["static_attributes"]["path"],
+            "owner": operation["static_attributes"]["owner"],
+            "category": operation["static_category"],
+        }
 
 
 def test_grid_state_fails_closed_on_non_numeric_visible_amount(
@@ -596,6 +595,22 @@ def test_static_inventory_without_runtime_label_uses_source_hierarchy(
     }
 
 
+def test_static_source_hierarchy_is_not_counted_as_runtime_pass() -> None:
+    operation = {"source": "static_inventory"}
+
+    assert harness._metadata_only_runtime_error(
+        operation,
+        {"interaction": {"kind": "source_hierarchy"}},
+    ) == "static_inventory_runtime_operation_unresolved"
+    assert (
+        harness._metadata_only_runtime_error(
+            operation,
+            {"interaction": {"kind": "click"}},
+        )
+        == ""
+    )
+
+
 def test_structured_scenario_readback_uses_executed_view_operation_states(
     real_main_window,
     tmp_path: Path,
@@ -673,6 +688,58 @@ def test_import_fixture_requires_exact_declared_sha(
 
     with pytest.raises(harness.HarnessError, match="hash-bound import fixture mismatched"):
         probe._fixture_for_import("source_speed_lark")
+
+
+def test_import_fixture_is_bound_without_current_runtime_driver(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fixture = tmp_path / "fixture.xlsx"
+    fixture.write_bytes(b"exact-product-import-fixture")
+    declared = harness._sha256(fixture)
+    scenario = tmp_path / "scenario.json"
+    _write_json(
+        scenario,
+        {
+            "imports": [
+                {
+                    "import_type": "source_speed_lark",
+                    "file": str(fixture),
+                    "sha256": declared,
+                    "import_mode": "incremental",
+                }
+            ]
+        },
+    )
+    monkeypatch.setenv("COSTFLOW_PRODUCT_BEHAVIOR_IMPORT_SCENARIO", str(scenario))
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": ["source_speed_lark"]},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+
+    bound = probe._fixture_for_import("source_speed_lark")
+
+    assert bound == harness.ProductImportFixture(
+        import_type="source_speed_lark",
+        path=fixture.resolve(),
+        sha256=declared,
+        import_mode="incremental",
+    )
 
 
 def test_old_runtime_binding_is_fixed_to_confirmed_2_1_27() -> None:
