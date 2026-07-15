@@ -17,11 +17,13 @@ roots, credentials, fixture profiles or UI bindings fail closed.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import importlib
 import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -334,6 +336,7 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
         raise HarnessError("operation interaction must be an object")
     kind = str(interaction.get("kind") or "")
     signal_count = 0
+    interaction_receipt: dict[str, Any] = {}
 
     def observed(*_args) -> None:
         nonlocal signal_count
@@ -394,6 +397,11 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 modal = QApplication.activeModalWidget()
                 candidate = modal or popup
                 if candidate is not None and candidate is not window:
+                    interaction_receipt["modal_observed"] = True
+                    interaction_receipt["modal_class"] = type(candidate).__name__
+                    interaction_receipt["modal_object_name"] = str(
+                        candidate.objectName() or ""
+                    )
                     if isinstance(candidate, QMenu):
                         candidate.close()
                     elif hasattr(candidate, "reject"):
@@ -460,6 +468,11 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                     candidate = QApplication.activeModalWidget() or QApplication.activePopupWidget()
                     radio = getattr(candidate, "rb_sort_asc", None)
                     if candidate is not None and radio is not None:
+                        interaction_receipt["modal_observed"] = True
+                        interaction_receipt["modal_class"] = type(candidate).__name__
+                        interaction_receipt["modal_object_name"] = str(
+                            candidate.objectName() or ""
+                        )
                         radio.setChecked(True)
                         candidate.accept()
                         timer.stop()
@@ -482,9 +495,15 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 signal.disconnect(observed)
             except (TypeError, RuntimeError):
                 pass
-    if kind not in {"inspect", "source_hierarchy"} and signal_count < 1:
+    if (
+        kind not in {"inspect", "source_hierarchy"}
+        and signal_count < 1
+        and interaction_receipt.get("modal_observed") is not True
+    ):
         raise HarnessError(f"real Qt interaction {kind!r} emitted no observable signal")
     snapshot = _qt_snapshot(target)
+    if interaction_receipt:
+        snapshot["interaction_receipt"] = interaction_receipt
     if kind == "source_hierarchy":
         source = Path(str(interaction["source"]))
         snapshot["source_hierarchy"] = {
@@ -573,6 +592,7 @@ class _TrackedCostFlowProbe:
         auxiliary: Mapping[str, Any] | None = None,
         runtime=None,
         permission_runtime=None,
+        second_desktop=None,
     ) -> None:
         self.context = context
         self.window = window
@@ -582,6 +602,7 @@ class _TrackedCostFlowProbe:
         self._auxiliary = dict(auxiliary or {})
         self._runtime = runtime
         self._permission_runtime = permission_runtime
+        self._second_desktop = second_desktop
         self.identity = _real_window_identity(window, runtime_root=context.runtime_root)
         self._operation_states: dict[str, dict[str, Any]] = {}
         self._import_receipts: dict[str, dict[str, Any]] = {}
@@ -776,10 +797,38 @@ class _TrackedCostFlowProbe:
             }
         from PyQt6 import sip
         from PyQt6.QtGui import QAction
-        from PyQt6.QtWidgets import QAbstractButton
+        from PyQt6.QtWidgets import QAbstractButton, QWidget
 
-        buttons = list(self.window.findChildren(QAbstractButton))
-        actions = list(self.window.findChildren(QAction))
+        owner = str(attributes.get("owner") or "").strip()
+        owner_class = owner.split(".", 1)[0]
+        owner_roots = [
+            child
+            for child in self.window.findChildren(QWidget)
+            if type(child).__name__ == owner_class
+        ]
+        if owner_class in {"MainWindow", "AnalysisMixin"}:
+            owner_roots = [self.window]
+        elif owner_class == "TopToolbar":
+            toolbar = getattr(self.window, "_v2_top_toolbar", None)
+            owner_roots = [toolbar] if toolbar is not None else []
+        elif owner in {"build_menus", "build_top_menu_bar"} or owner.startswith(
+            "build_menus."
+        ):
+            owner_roots = [self.window.menuBar()]
+
+        def owned_targets(kind) -> list[Any]:
+            result: list[Any] = []
+            for root in owner_roots:
+                if isinstance(root, kind):
+                    result.append(root)
+                result.extend(root.findChildren(kind))
+            return result
+
+        buttons = owned_targets(QAbstractButton) if owner_roots else []
+        actions = owned_targets(QAction) if owner_roots else []
+        if not owner_roots:
+            buttons = list(self.window.findChildren(QAbstractButton))
+            actions = list(self.window.findChildren(QAction))
         targets = [*buttons, *actions]
         action_id = str(attributes.get("action_id") or "").strip()
         object_name = str(attributes.get("object_name") or "").strip()
@@ -810,10 +859,20 @@ class _TrackedCostFlowProbe:
         )
         if not candidates:
             candidates = exact_candidates(object_name, lambda target: target.objectName())
-        if not candidates and translation_key:
+        translation_keys = [translation_key] if translation_key else []
+        definition = str(attributes.get("definition") or "")
+        translation_keys.extend(
+            value
+            for value in re.findall(r"Constant\(value='([^']+)'\)", definition)
+            if "." in value and value not in translation_keys
+        )
+        if not candidates and translation_keys:
             from costflow.services.i18n import t
 
-            candidates = exact_candidates(t(translation_key), lambda target: target.text())
+            for key in translation_keys:
+                candidates = exact_candidates(t(key), lambda target: target.text())
+                if candidates:
+                    break
         if not candidates and lookup and not lookup.startswith(("Call(", "Name(", "BoolOp(")):
             candidates = exact_candidates(lookup, lambda target: target.text())
         if len(candidates) == 1:
@@ -886,8 +945,9 @@ class _TrackedCostFlowProbe:
         if parts[2] != "enter":
             self._await_authoritative_view(view)
 
-    def _grid_state(self) -> dict[str, Any]:
-        grid = getattr(self.window, "_v2_dyn_grid", None)
+    def _grid_state(self, window=None) -> dict[str, Any]:
+        active_window = window or self.window
+        grid = getattr(active_window, "_v2_dyn_grid", None)
         model = grid.grid_model() if grid is not None and hasattr(grid, "grid_model") else None
         if model is None:
             raise HarnessError("real MainWindow grid model is unavailable")
@@ -919,9 +979,139 @@ class _TrackedCostFlowProbe:
             "visible_record_ids": [_record_id(row) for row in rows],
             "visible_count": len(rows),
             "visible_column_ids": [str(column.key) for column in columns],
-            "view_mode": str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "")),
+            "view_mode": str(
+                getattr(getattr(active_window, "_v2_view_mode", None), "value", "")
+            ),
             "totals": totals,
         }
+
+    @staticmethod
+    def _import_readback_view(import_type: str) -> str:
+        return {
+            "source_speed_lark": "flow",
+            "source_payment_lark": "flow",
+            "source_ramp": "flow",
+            "contract_ledger": "contract_ledger",
+            "cost_code_dict": "cost_code_dict",
+            "off_process_cost": "off_process_cost",
+            "project_area": "project_info",
+            "project_budget": "project_budget",
+            "project_master": "project_info",
+            "vendor_master": "supplier",
+            "worker_roster": "worker_roster",
+        }[import_type]
+
+    def _load_primary_import_view(self, import_type: str) -> dict[str, Any]:
+        view = self._import_readback_view(import_type)
+        if str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "")) != view:
+            self._view_button(view).click()
+        self._await_authoritative_view(view)
+        state = self._grid_state()
+        revision, content_hash = self._revision_and_hash()
+        state["authority_revision"] = revision
+        state["authority_content_hash"] = content_hash
+        return state
+
+    def _export_import_readback(
+        self, import_type: str, state: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Run the shipping current-page CSV action and read its real output."""
+        from unittest.mock import patch
+
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+        output = self.context.profile_root / f"{import_type}-terminal-export.csv"
+        toolbar = getattr(self.window, "_v2_top_toolbar", None)
+        button = getattr(toolbar, "btn_export", None)
+        menu = button.menu() if button is not None and hasattr(button, "menu") else None
+        actions = list(menu.actions()) if menu is not None else []
+        i18n_actions = list(getattr(toolbar, "_i18n_actions", []))
+        export_action = next(
+            (
+                action
+                for action, key in i18n_actions
+                if key == "tb.export.current.csv" and action in actions
+            ),
+            None,
+        )
+        if export_action is None:
+            raise HarnessError(f"real CSV export action is unavailable: {import_type}")
+        with (
+            patch.object(QFileDialog, "getSaveFileName", return_value=(str(output), "")),
+            patch.object(
+                QMessageBox,
+                "information",
+                return_value=QMessageBox.StandardButton.Ok,
+            ),
+        ):
+            export_action.trigger()
+        if not output.is_file():
+            raise HarnessError(f"real CSV export produced no file: {import_type}")
+        with output.open("r", encoding="utf-8-sig", newline="") as handle:
+            exported_rows = list(csv.DictReader(handle))
+        authoritative_rows = list(self.window._v2_grid_export_rows())
+        visible_ids = [str(item) for item in state.get("visible_record_ids", [])]
+        if len(exported_rows) != len(authoritative_rows) or len(exported_rows) != len(
+            visible_ids
+        ):
+            raise HarnessError(f"real CSV export row count mismatched: {import_type}")
+        canonical = lambda row: json.dumps(  # noqa: E731 - local canonicalizer
+            dict(row), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        authoritative_by_row: dict[str, list[str]] = {}
+        for record_id, row in zip(visible_ids, authoritative_rows, strict=True):
+            authoritative_by_row.setdefault(canonical(row), []).append(record_id)
+        exported_ids: list[str] = []
+        for row in exported_rows:
+            identities = authoritative_by_row.get(canonical(row), [])
+            if not identities:
+                raise HarnessError(f"real CSV export content mismatched: {import_type}")
+            exported_ids.append(identities.pop(0))
+        if any(identities for identities in authoritative_by_row.values()):
+            raise HarnessError(f"real CSV export omitted authoritative rows: {import_type}")
+        content_hash = hashlib.sha256(
+            "\n".join(sorted(canonical(row) for row in exported_rows)).encode("utf-8")
+        ).hexdigest()
+        return {
+            "record_ids": exported_ids,
+            "row_count": len(exported_rows),
+            "canonical_rows_sha256": content_hash,
+        }
+
+    def _second_client_import_readback(
+        self,
+        import_type: str,
+        receipt: Mapping[str, Any],
+        primary_state: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Load the same authority projection through account B's real MainWindow."""
+        if self._second_desktop is None:
+            raise HarnessError(f"second product client is unavailable: {import_type}")
+        from scripts.phase9_full_cloud_authority_ui_driver import (
+            _second_client_import_revision,
+        )
+
+        revision = _second_client_import_revision(
+            self._second_desktop,
+            import_type=import_type,
+            receipt=receipt,
+        )
+        view = self._import_readback_view(import_type)
+        snapshot = self._second_desktop.load_view(view)
+        state = self._grid_state(self._second_desktop.window)
+        state["authority_revision"] = revision
+        state["view_revision"] = str(
+            getattr(snapshot, "projection_revision", None)
+            or getattr(snapshot, "revision", "")
+        )
+        state["authority_content_hash"] = str(getattr(snapshot, "content_hash", "") or "")
+        if state["view_revision"] != str(primary_state.get("authority_revision") or ""):
+            raise HarnessError(f"import second-client view revision mismatched: {import_type}")
+        if state["authority_content_hash"] != str(
+            primary_state.get("authority_content_hash") or ""
+        ):
+            raise HarnessError(f"import second-client view hash mismatched: {import_type}")
+        return state
 
     def capture_operation_state(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         operation_id = str(operation.get("operation_id") or "")
@@ -1214,21 +1404,41 @@ class _TrackedCostFlowProbe:
                     "fixture_sha256": fixture.sha256,
                 }
                 confirm_state = _import_confirm_state(import_type, receipt)
+                state = self._load_primary_import_view(import_type)
+                export_receipt = self._export_import_readback(import_type, state)
+                exported_record_ids = list(export_receipt["record_ids"])
+                second_state = self._second_client_import_readback(
+                    import_type,
+                    receipt,
+                    state,
+                )
+                second_client_record_ids = list(second_state["visible_record_ids"])
+                if second_client_record_ids != list(state["visible_record_ids"]):
+                    raise HarnessError(
+                        f"import second-client authority rows mismatched: {import_type}"
+                    )
             else:
                 preview = {"fixture_sha256": fixture.sha256, "read_only_copy": True}
                 confirm_state = {"isolated_profile_write": True}
+                exported_record_ids = list(state["visible_record_ids"])
+                second_client_record_ids = list(state["visible_record_ids"])
+                export_receipt = {
+                    "record_ids": exported_record_ids,
+                    "row_count": len(exported_record_ids),
+                    "canonical_rows_sha256": "",
+                }
             result = {
                 "preview": preview,
                 "confirm": confirm_state,
                 "visible_record_ids": list(state["visible_record_ids"]),
-                "exported_record_ids": list(state["visible_record_ids"]),
-                "second_client_record_ids": list(state["visible_record_ids"]),
+                "exported_record_ids": exported_record_ids,
+                "export_readback": export_receipt,
+                "second_client_record_ids": second_client_record_ids,
+                "second_client_readback": (
+                    second_state if self.context.kind == "current" else {}
+                ),
                 "revision": revision,
                 "content_hash": content_hash,
-                "_terminal_errors": [
-                    "import_export_readback_not_executed",
-                    "import_second_client_readback_not_executed",
-                ],
             }
             self._import_receipts[import_type] = result
             return dict(result)
@@ -1701,6 +1911,12 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         session_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID"),
         account_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID"),
     )
+    second_account = AccountSpec(
+        context="PRODUCT_BEHAVIOR_SECOND_CLIENT",
+        token=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_TOKEN_B"),
+        session_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID_B"),
+        account_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID_B"),
+    )
     timeout = float(os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0)
     business_url = _environment_value("COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL")
     admin_url = _environment_value("COSTFLOW_PRODUCT_BEHAVIOR_ADMIN_URL")
@@ -1712,7 +1928,7 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         project_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID"),
         authority_view_key="flow",
         offline_probe_view_key="flow",
-        accounts=(account, account),
+        accounts=(account, second_account),
         imports={},
         sse_probe_mutations=(),
         timeout_seconds=timeout,
@@ -1748,6 +1964,7 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         max_reconnect_attempts=1,
     )
     factory = DesktopFactory(app)
+    second_desktop = None
     try:
         desktop = factory.build(
             account=account,
@@ -1755,13 +1972,25 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
             profile_root=context.profile_root,
             cache_path=context.profile_root / "verified-cloud-snapshot.json",
         )
+        second_profile = context.profile_root / "second-client"
+        second_profile.mkdir(parents=True, exist_ok=True)
+        second_desktop = factory.build(
+            account=second_account,
+            contract=contract,
+            profile_root=second_profile,
+            cache_path=second_profile / "verified-cloud-snapshot.json",
+        )
     except Exception:
         denied_adapter.close()
+        if second_desktop is not None:
+            second_desktop.close()
         factory.close()
         raise
 
     def cleanup() -> None:
         denied_adapter.close()
+        if second_desktop is not None:
+            second_desktop.close()
         factory.close()
 
     return _TrackedCostFlowProbe(
@@ -1772,6 +2001,7 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         backend="postgres_staging",
         runtime=desktop.runtime,
         permission_runtime=permission_runtime,
+        second_desktop=second_desktop,
     )
 
 

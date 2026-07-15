@@ -400,6 +400,9 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
         "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN": "token-a",
         "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID": "session-a",
         "COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID": "account-a",
+        "COSTFLOW_PRODUCT_BEHAVIOR_TOKEN_B": "token-b",
+        "COSTFLOW_PRODUCT_BEHAVIOR_SESSION_ID_B": "session-b",
+        "COSTFLOW_PRODUCT_BEHAVIOR_ACCOUNT_ID_B": "account-b",
         "COSTFLOW_PRODUCT_BEHAVIOR_ORG_ID": "org-a",
         "COSTFLOW_PRODUCT_BEHAVIOR_PROJECT_ID": "project-a",
         "COSTFLOW_PRODUCT_BEHAVIOR_BUSINESS_URL": "http://127.0.0.1:51823",
@@ -417,7 +420,7 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
             observed["app"] = app
 
         def build(self, **kwargs):
-            observed.update(kwargs)
+            observed.setdefault("builds", []).append(dict(kwargs))
             return SimpleNamespace(
                 window=real_main_window,
                 close=lambda: None,
@@ -441,16 +444,136 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     )
 
     probe = harness._build_current_probe(context, QApplication.instance())
-    contract = observed["contract"]
+    first_build, second_build = observed["builds"]
+    contract = first_build["contract"]
 
     assert contract.api_url == "http://127.0.0.1:51823"
     assert contract.org_id == "org-a"
     assert contract.project_id == "project-a"
-    assert observed["cache_path"] == tmp_path / "verified-cloud-snapshot.json"
+    assert first_build["cache_path"] == tmp_path / "verified-cloud-snapshot.json"
+    assert second_build["account"].account_id == "account-b"
+    assert second_build["cache_path"] == (
+        tmp_path / "second-client" / "verified-cloud-snapshot.json"
+    )
     assert probe._runtime is runtime
     assert probe.environment_evidence()["backend"] == "postgres_staging"
     probe.close()
     assert observed["closed"] is True
+
+
+def test_import_csv_export_readback_uses_real_toolbar_action(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    state = {"visible_record_ids": ["row-a", "row-b"]}
+    authoritative_rows = [{"value": "1"}, {"value": "2"}]
+    monkeypatch.setattr(
+        real_main_window,
+        "_v2_grid_export_rows",
+        lambda: list(authoritative_rows),
+    )
+
+    def export_csv(mode: str) -> None:
+        assert mode == "csv"
+        from PyQt6.QtWidgets import QFileDialog
+
+        path, _filter = QFileDialog.getSaveFileName()
+        Path(path).write_text("value\n1\n2\n", encoding="utf-8-sig")
+
+    monkeypatch.setattr(real_main_window, "export_data", export_csv)
+
+    receipt = probe._export_import_readback("source_ramp", state)
+
+    assert receipt["record_ids"] == ["row-a", "row-b"]
+    assert receipt["row_count"] == 2
+    assert len(receipt["canonical_rows_sha256"]) == 64
+    assert (tmp_path / "source_ramp-terminal-export.csv").is_file()
+
+
+def test_import_second_client_readback_loads_real_authority_view(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded: list[str] = []
+    second = SimpleNamespace(
+        window=real_main_window,
+        load_view=lambda view: (
+            loaded.append(view)
+            or SimpleNamespace(
+                projection_revision="view-revision-12",
+                content_hash="a" * 64,
+            )
+        ),
+    )
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+        second_desktop=second,
+    )
+    monkeypatch.setattr(
+        "scripts.phase9_full_cloud_authority_ui_driver._second_client_import_revision",
+        lambda *_args, **_kwargs: 12,
+    )
+    monkeypatch.setattr(
+        probe,
+        "_grid_state",
+        lambda window=None: {
+            "visible_record_ids": ["row-a"],
+            "visible_count": 1,
+            "visible_column_ids": [],
+            "view_mode": "flow",
+            "totals": {},
+        },
+    )
+
+    state = probe._second_client_import_readback(
+        "source_speed_lark",
+        {"revision": 12, "source_key": "speed_lark"},
+        {
+            "authority_revision": "view-revision-12",
+            "authority_content_hash": "a" * 64,
+        },
+    )
+
+    assert loaded == ["flow"]
+    assert state["visible_record_ids"] == ["row-a"]
+    assert state["authority_revision"] == 12
+    assert state["view_revision"] == "view-revision-12"
+    assert state["authority_content_hash"] == "a" * 64
 
 
 def test_unresolved_preflight_closes_real_probe_before_failing(
@@ -923,9 +1046,7 @@ def test_terminal_reads_published_validated_snapshot_shape(
 
     probe._await_authoritative_view("flow")
 
-    assert harness._published_snapshot_scope(
-        real_main_window._v2_cloud_snapshot
-    ).view_key == "flow"
+    assert harness._published_snapshot_scope(real_main_window._v2_cloud_snapshot).view_key == "flow"
     assert probe._revision_and_hash() == ("projection-8", "a" * 64)
 
 
@@ -975,9 +1096,7 @@ def test_permission_terminal_executes_visible_denied_mutation_path(
     )
     original_runtime = object()
     real_main_window._v2_cloud_runtime = original_runtime
-    real_main_window._v2_cloud_snapshot = SimpleNamespace(
-        scope=SimpleNamespace(view_key="flow")
-    )
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(scope=SimpleNamespace(view_key="flow"))
     real_main_window._v2_view_mode = ViewMode.FLOW
 
     def deny(**_kwargs):
@@ -1056,9 +1175,7 @@ def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
         mode=ViewMode.FLOW,
         flat_layout=True,
     )
-    real_main_window._v2_grid_header_filters = {
-        "cost_code": SimpleNamespace(selected_values=None)
-    }
+    real_main_window._v2_grid_header_filters = {"cost_code": SimpleNamespace(selected_values=None)}
 
     observed = probe.capture_scenario_state({"id": "cloud.sse_state_preservation"})
 
