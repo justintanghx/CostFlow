@@ -302,8 +302,7 @@ def test_cli_releases_qt_cycles_before_disposable_profile_cleanup(tmp_path, monk
     monkeypatch.setattr(
         mod,
         "run_import",
-        lambda _contract, _identity, _work_dir: events.append("import_run")
-        or {"ready": True},
+        lambda _contract, _identity, _work_dir: events.append("import_run") or {"ready": True},
     )
     monkeypatch.setattr(
         mod,
@@ -433,6 +432,94 @@ def test_business_import_receipt_uses_audit_identity_instead_of_source_batch() -
     assert receipt["entity_type"] == "vendor_master"
     assert "source_batch_id" not in receipt
     assert "source_key" not in receipt
+
+
+@pytest.mark.parametrize(
+    ("import_type", "receipt", "expected_kind", "expected_key"),
+    [
+        (
+            "source_speed_lark",
+            {"source_key": "speed_lark", "revision": 7},
+            "source_rows",
+            "speed_lark",
+        ),
+        (
+            "vendor_master",
+            {"revision": 4},
+            "file_import",
+            "vendor_master",
+        ),
+    ],
+)
+def test_import_revision_is_read_through_real_second_account_client(
+    monkeypatch,
+    import_type,
+    receipt,
+    expected_kind,
+    expected_key,
+) -> None:
+    mod = _load_module()
+    calls = []
+
+    class Client:
+        def source_revision(self, *, source_kind, source_key):
+            calls.append((source_kind, source_key))
+            return int(receipt["revision"])
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_client.build_business_api_client_from_cloud",
+        lambda db, facade, **kwargs: Client(),
+    )
+    desktop = type(
+        "SecondDesktop",
+        (),
+        {
+            "db": object(),
+            "facade": object(),
+            "contract": type("Contract", (), {"timeout_seconds": 30.0})(),
+        },
+    )()
+
+    revision = mod._second_client_import_revision(
+        desktop,
+        import_type=import_type,
+        receipt=receipt,
+    )
+
+    assert revision == receipt["revision"]
+    assert calls == [(expected_kind, expected_key)]
+
+
+def test_import_revision_fails_closed_when_second_account_is_stale(monkeypatch) -> None:
+    mod = _load_module()
+
+    class Client:
+        def source_revision(self, **_kwargs):
+            return 6
+
+    monkeypatch.setattr(
+        "costflow.services.business_api_client.build_business_api_client_from_cloud",
+        lambda db, facade, **kwargs: Client(),
+    )
+    desktop = type(
+        "SecondDesktop",
+        (),
+        {
+            "db": object(),
+            "facade": object(),
+            "contract": type("Contract", (), {"timeout_seconds": 30.0})(),
+        },
+    )()
+
+    with pytest.raises(
+        mod.RuntimeEvidenceError,
+        match="import_second_client_revision_mismatch:source_ramp",
+    ):
+        mod._second_client_import_revision(
+            desktop,
+            import_type="source_ramp",
+            receipt={"source_key": "ramp", "revision": 7},
+        )
 
 
 def test_cli_writes_structured_red_when_runtime_capability_is_missing(tmp_path) -> None:

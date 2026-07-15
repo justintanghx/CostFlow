@@ -428,6 +428,25 @@ class RealHttp:
         return status, payload
 
 
+def _scope_off_process_payload(
+    payload: dict[str, Any],
+    *,
+    project_id: str,
+) -> dict[str, Any]:
+    """Apply the API endpoint's explicit project scope to direct PG readback."""
+    scoped = dict(payload)
+    rows = payload.get("rows")
+    if isinstance(rows, list):
+        clean_project_id = str(project_id or "").strip()
+        scoped["rows"] = [
+            row
+            for row in rows
+            if isinstance(row, dict)
+            and str(row.get("project_id") or "").strip() == clean_project_id
+        ]
+    return scoped
+
+
 class RealPostgres:
     def __init__(self, dsn: str) -> None:
         self.dsn = _loopback(dsn, dsn=True)
@@ -468,13 +487,18 @@ class RealPostgres:
                 raise TerminalExecutionError("import_postgres_type_mismatch")
             return row
         row = self._one(
-            """select source_batch_id,source_key,rows_imported,revision
-            from source_import_batches where source_batch_id=%s""",
+            """select batch.source_batch_id,batch.source_key,batch.rows_imported,
+            batch.revision as batch_revision,
+            coalesce(authority.revision,0) as source_revision
+            from source_import_batches batch
+            left join business_revisions authority
+              on authority.entity_key='source_rows:' || batch.source_key
+            where batch.source_batch_id=%s""",
             (str(receipt.get("source_batch_id") or ""),),
         )
         if str(row.get("source_key") or "") != str(receipt.get("source_key") or ""):
             raise TerminalExecutionError("import_postgres_source_mismatch")
-        if int(row.get("revision") or 0) != int(receipt.get("revision") or 0):
+        if int(row.get("source_revision") or 0) != int(receipt.get("revision") or 0):
             raise TerminalExecutionError("import_postgres_revision_mismatch")
         return row
 
@@ -547,7 +571,10 @@ class RealPostgres:
             elif view_key == "cost_summary":
                 direct_payload = provider.cost_summary(user=user, project_ids=project_ids)
             elif view_key == "off_process_cost":
-                direct_payload = provider.off_process_costs()
+                direct_payload = _scope_off_process_payload(
+                    provider.off_process_costs(),
+                    project_id=project_id,
+                )
             else:  # pragma: no cover - guarded by source_contract
                 raise TerminalExecutionError(f"view_postgres_dispatch_missing:{view_key}")
         except TerminalExecutionError:

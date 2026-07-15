@@ -11,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 FINANCIAL_CONTRACT_SCHEMA = "financial_contract.v1"
+FINANCIAL_CONTRACT_CURRENCY = "USD"
 
 _PRIMARY_DETAIL_AMOUNT = {
     "flow": "split_amount",
@@ -157,6 +158,7 @@ def _validated_contract(
     bound = dict(contract)
     identity = {
         "schema_version": bound.get("schema_version"),
+        "currency": bound.get("currency"),
         "scope": bound.get("scope"),
         "project_count": bound.get("project_count"),
         "project_revisions": bound.get("project_revisions"),
@@ -167,6 +169,7 @@ def _validated_contract(
     contract_scope = _mapping(identity["scope"])
     if (
         identity["schema_version"] != FINANCIAL_CONTRACT_SCHEMA
+        or identity["currency"] != FINANCIAL_CONTRACT_CURRENCY
         or str(contract_scope.get("scope_key") or "").strip()
         != str(scope_key or "").strip()
         or str(bound.get("revision") or "") != expected_revision

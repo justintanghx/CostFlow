@@ -644,6 +644,32 @@ def build_import_receipt(import_type: str, events: list[dict[str, Any]]) -> dict
     }
 
 
+def _second_client_import_revision(
+    desktop: LiveDesktop,
+    *,
+    import_type: str,
+    receipt: Mapping[str, Any],
+) -> int:
+    """Read the confirmed collection revision through account B's product client."""
+    from costflow.services.business_api_client import build_business_api_client_from_cloud
+
+    if import_type in _SOURCE_KEYS:
+        source_kind = "source_rows"
+        source_key = str(receipt.get("source_key") or "").strip()
+    else:
+        source_kind = "file_import"
+        source_key = str(import_type or "").strip()
+    revision = build_business_api_client_from_cloud(
+        desktop.db,
+        desktop.facade,
+        timeout=max(1, int(desktop.contract.timeout_seconds)),
+    ).source_revision(source_kind=source_kind, source_key=source_key)
+    expected = int(receipt.get("revision") or 0)
+    if revision != expected:
+        raise RuntimeEvidenceError(f"import_second_client_revision_mismatch:{import_type}")
+    return revision
+
+
 def _record_import_callbacks(window, events: list[dict[str, Any]]) -> None:
     business_preview = window._v2_on_business_import_preview
     business_confirmed = window._v2_on_business_import_confirmed
@@ -753,6 +779,7 @@ def run_import(contract: DriverContract, import_type: str, work_dir: Path) -> di
     app = _qt_app()
     factory = DesktopFactory(app)
     desktop: LiveDesktop | None = None
+    second_desktop: LiveDesktop | None = None
     warnings: list[str] = []
     events: list[dict[str, Any]] = []
     try:
@@ -803,8 +830,24 @@ def run_import(contract: DriverContract, import_type: str, work_dir: Path) -> di
             invoke_import_ui_entry(window, fixture)
         if warnings:
             raise RuntimeEvidenceError(f"import_ui_warning:{import_type}")
-        return build_import_receipt(import_type, events)
+        receipt = build_import_receipt(import_type, events)
+        second_profile = work_dir / "import-profile-second-client"
+        second_profile.mkdir(parents=True, exist_ok=True)
+        second_desktop = factory.build(
+            account=contract.accounts[1],
+            contract=contract,
+            profile_root=second_profile,
+            cache_path=work_dir / "import-cache-second-client.sqlite",
+        )
+        receipt["second_client_revision"] = _second_client_import_revision(
+            second_desktop,
+            import_type=import_type,
+            receipt=receipt,
+        )
+        return receipt
     finally:
+        if second_desktop is not None:
+            second_desktop.close()
         if desktop is not None:
             desktop.close()
         factory.close()

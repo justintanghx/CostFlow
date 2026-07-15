@@ -22,6 +22,7 @@ from scripts.phase9_full_cloud_authority_terminal import (
     RealUiDriver,
     TerminalExecutionError,
     TerminalInputError,
+    _scope_off_process_payload,
     _validate_authority_trace,
     _view_receipts,
     load_scenario,
@@ -250,6 +251,50 @@ def test_real_postgres_verifies_business_import_by_audit_identity(monkeypatch) -
     assert postgres.verify_import(receipt)["audit_id"] == "audit-1"
     assert "business_mutations" in captured["query"]
     assert captured["params"] == ("audit-1",)
+
+
+def test_real_postgres_verifies_source_import_against_collection_revision(monkeypatch) -> None:
+    postgres = object.__new__(RealPostgres)
+    captured = {}
+
+    def one(query, params):
+        captured["query"] = query
+        captured["params"] = params
+        return {
+            "source_batch_id": "batch-1",
+            "source_key": "ramp",
+            "rows_imported": 2,
+            "batch_revision": 1,
+            "source_revision": 3,
+        }
+
+    monkeypatch.setattr(postgres, "_one", one)
+    receipt = {
+        "import_type": "source_ramp",
+        "source_batch_id": "batch-1",
+        "source_key": "ramp",
+        "revision": 3,
+    }
+
+    assert postgres.verify_import(receipt)["source_revision"] == 3
+    assert "business_revisions" in captured["query"]
+    assert "source_rows:" in captured["query"]
+    assert captured["params"] == ("batch-1",)
+
+
+def test_off_process_direct_readback_uses_same_explicit_project_scope_as_api() -> None:
+    payload = {
+        "rows": [
+            {"off_process_cost_id": "in-scope", "project_id": "project-1"},
+            {"off_process_cost_id": "other", "project_id": "project-2"},
+            {"off_process_cost_id": "unassigned", "project_id": ""},
+        ]
+    }
+
+    assert _scope_off_process_payload(payload, project_id="project-1") == {
+        "rows": [{"off_process_cost_id": "in-scope", "project_id": "project-1"}]
+    }
+    assert len(payload["rows"]) == 3
 
 
 def _authority_trace() -> list[dict]:

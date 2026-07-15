@@ -3122,24 +3122,24 @@ _Pure binding from one verified cloud snapshot to every financial surface.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `CloudFinancialDisplayError` | 26 | Raised when a cloud financial display cannot be bound safely. |
-| class | `CloudFinancialDisplay` | 31 | One immutable result reused by footer, status, cards and export. |
-| function | `build_cloud_financial_display` | 49 | Validate the server contract and aggregate only the supplied rows. |
-| function | `validate_cloud_composite_financial_metrics` | 115 | Reject composite same-name totals that diverge from the contract. |
-| function | `_validated_contract `(private)`` | 150 |  |
-| function | `_sum_authoritative_column `(private)`` | 180 |  |
-| function | `_split_parent_ids `(private)`` | 233 |  |
-| function | `_unique_rows `(private)`` | 251 |  |
-| function | `_merge_identity `(private)`` | 263 |  |
-| function | `_has_numeric_value `(private)`` | 270 |  |
-| function | `_raw_value `(private)`` | 278 |  |
-| function | `_row_is_deleted `(private)`` | 285 |  |
-| function | `_decimal `(private)`` | 292 |  |
-| function | `_float `(private)`` | 301 |  |
-| function | `_format_amount `(private)`` | 305 |  |
-| function | `_mapping `(private)`` | 309 |  |
-| function | `_sum_mapping_values `(private)`` | 313 |  |
-| function | `_canonical_hash `(private)`` | 320 |  |
+| class | `CloudFinancialDisplayError` | 27 | Raised when a cloud financial display cannot be bound safely. |
+| class | `CloudFinancialDisplay` | 32 | One immutable result reused by footer, status, cards and export. |
+| function | `build_cloud_financial_display` | 50 | Validate the server contract and aggregate only the supplied rows. |
+| function | `validate_cloud_composite_financial_metrics` | 116 | Reject composite same-name totals that diverge from the contract. |
+| function | `_validated_contract `(private)`` | 151 |  |
+| function | `_sum_authoritative_column `(private)`` | 183 |  |
+| function | `_split_parent_ids `(private)`` | 236 |  |
+| function | `_unique_rows `(private)`` | 254 |  |
+| function | `_merge_identity `(private)`` | 266 |  |
+| function | `_has_numeric_value `(private)`` | 273 |  |
+| function | `_raw_value `(private)`` | 281 |  |
+| function | `_row_is_deleted `(private)`` | 288 |  |
+| function | `_decimal `(private)`` | 295 |  |
+| function | `_float `(private)`` | 304 |  |
+| function | `_format_amount `(private)`` | 308 |  |
+| function | `_mapping `(private)`` | 312 |  |
+| function | `_sum_mapping_values `(private)`` | 316 |  |
+| function | `_canonical_hash `(private)`` | 323 |  |
 
 ### `costflow/services/cloud_migration_bundle_verify.py`
 
