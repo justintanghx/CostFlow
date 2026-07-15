@@ -227,6 +227,59 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -
     assert params == ("org-1",)
 
 
+def test_postgres_provider_binds_requested_project_missing_from_latest_rollup_as_zero() -> None:
+    """A real project without a rollup row still has an authoritative zero contract."""
+
+    snapshot_rows = [
+        {
+            "project_id": "P-WITH-ROLLUP",
+            "values": _rollup(
+                "P-WITH-ROLLUP",
+                revision=19,
+                budget=1000,
+                dynamic=900,
+                incurred=600,
+                pending=300,
+                overrun=0,
+                surplus=100,
+                unpaid=300,
+            )["values"],
+        }
+    ]
+
+    def runner(_sql: str, _params: tuple[object, ...]):
+        return [
+            {
+                "output_revision": 19,
+                "row_count": 1,
+                "content_hash": canonical_content_hash(snapshot_rows),
+                "generated_at": "2026-07-16T00:00:00Z",
+                **snapshot_rows[0],
+            }
+        ]
+
+    contract = PostgresReadModelProvider(
+        "postgresql://example",
+        org_id="org-1",
+        query_runner=runner,
+    ).financial_summary(project_ids=("P-NO-ROLLUP",), scope_key="P-NO-ROLLUP")
+
+    assert contract["scope"] == {
+        "scope_key": "P-NO-ROLLUP",
+        "project_ids": ["P-NO-ROLLUP"],
+    }
+    assert contract["project_revisions"] == {"P-NO-ROLLUP": 19}
+    assert contract["metrics"] == {
+        "budget_amount": 0.0,
+        "dynamic_cost": 0.0,
+        "incurred_cost": 0.0,
+        "pending_cost": 0.0,
+        "budget_overrun": 0.0,
+        "budget_surplus": 0.0,
+        "remaining_unpaid": 0.0,
+    }
+
+
 @pytest.mark.parametrize(
     "view_key",
     (

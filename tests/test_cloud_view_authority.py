@@ -94,6 +94,20 @@ class _Runtime:
         raise AssertionError(f"completed job {job_id} must not be polled")
 
 
+class _BlockingSnapshotRuntime(_Runtime):
+    def __init__(self, envelopes: dict[str, _Envelope]) -> None:
+        super().__init__(envelopes)
+        self.snapshot_started = threading.Event()
+        self.release_snapshot = threading.Event()
+
+    def load_authoritative_snapshot(self, scope):
+        self.scopes.append(scope)
+        self.snapshot_started.set()
+        if not self.release_snapshot.wait(5.0):
+            raise RuntimeError("timed out waiting to release snapshot")
+        return self.envelopes[scope.view_key]
+
+
 class _Conflict(RuntimeError):
     def __init__(self) -> None:
         super().__init__("field revision conflict")
@@ -376,8 +390,8 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
             budget_total_by_project={"project": 20.0},
             incurred_total_by_project={"project": 12.5},
         )
-        payload["presentation"]["metadata"]["financial_contract"] = (
-            _financial_contract(scope, budget=20.0, dynamic=12.5, incurred=12.5)
+        payload["presentation"]["metadata"]["financial_contract"] = _financial_contract(
+            scope, budget=20.0, dynamic=12.5, incurred=12.5
         )
     elif scope.view_key == "metrics":
         contract = {
@@ -454,8 +468,8 @@ def _populated_composite_envelope(scope: _Scope) -> _Envelope:
                 "imported_by": "tester",
             },
         )
-        payload["presentation"]["metadata"]["financial_contract"] = (
-            _financial_contract(scope, budget=20.0)
+        payload["presentation"]["metadata"]["financial_contract"] = _financial_contract(
+            scope, budget=20.0
         )
     return _Envelope(
         _Manifest(scope, f"{scope.view_key}:populated-r1", _hash(payload), 7),
@@ -671,9 +685,7 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     )
     assert loaded, window.lbl_table_hint.text()
     first_contract = dict(window._v2_cloud_financial_display.project_metrics)
-    assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells[
-        "summary_dynamic_cost"
-    ] == 300.0
+    assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells["summary_dynamic_cost"] == 300.0
     assert "all filtered results" in window._v2_grid_summary_bar.text().casefold()
 
     window._v2_grid_header_filters = {
@@ -685,9 +697,7 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     window._v2_apply_header_filters()
 
     assert window._v2_dyn_grid.grid_model().rowCount() == 1
-    assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells[
-        "summary_dynamic_cost"
-    ] == 100.0
+    assert window._v2_dyn_grid._footer_model.rows()[0].raw_cells["summary_dynamic_cost"] == 100.0
     assert window._v2_cloud_financial_display.project_metrics == first_contract
     assert window._v2_metric_strip._cards[1].val.text() == "$1,000"
     assert window._v2_metric_strip._cards[2].val.text() == "$300"
@@ -1250,6 +1260,50 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
         time.sleep(0.005)
     qapp.processEvents()
     return bool(predicate())
+
+
+def test_snapshot_refresh_retains_last_verified_rows_until_atomic_publish(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _BlockingSnapshotRuntime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    previous_snapshot = SimpleNamespace(revision="flow:prior")
+    window._v2_cloud_snapshot = previous_snapshot
+    window._v2_dyn_grid.apply_authoritative_rows(
+        rows=[
+            GridRow(
+                row_id="prior-row",
+                record_id=1,
+                level=0,
+                cells={"request_no": "PRIOR"},
+                raw_cells={"request_no": "PRIOR"},
+            )
+        ],
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+
+    assert window._v2_request_authoritative_view()
+    assert runtime.snapshot_started.wait(1.0)
+    qapp.processEvents()
+
+    assert window._v2_cloud_snapshot is previous_snapshot
+    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == ["prior-row"]
+    assert "Loading authoritative" in window.lbl_table_hint.text()
+
+    runtime.release_snapshot.set()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not previous_snapshot)
+    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] != ["prior-row"]
 
 
 def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(

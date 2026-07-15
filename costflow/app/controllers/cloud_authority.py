@@ -111,6 +111,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_conflict_resolver = conflict_resolver
         self._v2_cloud_authority_state = CloudAuthorityState()
         self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_loading_scope = None
         self._v2_cloud_mutation_worker = None
         self._v2_cloud_job_worker = None
         self._v2_cloud_change_worker = None
@@ -223,6 +224,7 @@ class CloudAuthorityMixin:
         self._v2_cancel_cloud_change_listener()
 
         self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_loading_scope = None
         self._v2_cloud_mutation_worker = None
         self._v2_cloud_job_worker = None
         self._v2_cloud_mutation_queue = []
@@ -443,12 +445,15 @@ class CloudAuthorityMixin:
         ) != _cloud_scope_identity(scope):
             self._v2_cancel_cloud_change_listener()
         generation = state.begin(scope)
-        self._v2_cloud_snapshot = None
-        self._v2_cloud_row_metadata = {}
-        self._v2_publish_cloud_empty_state(
-            mode,
-            "Loading authoritative cloud snapshot (read-only).",
-        )
+        # Keep the last completely verified publication visible while the next
+        # revision is fetched.  Clearing here creates the user-visible
+        # first-empty/second-present race and publishes a half-transitioned
+        # view.  The loaded callback replaces every surface atomically.
+        self._v2_cloud_loading_scope = scope
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText("Loading authoritative cloud snapshot (read-only).")
+            hint.setStyleSheet("color: #b06000; font-weight: bold;")
         worker = CloudSnapshotWorker(
             state=state,
             runtime=runtime,
@@ -470,6 +475,7 @@ class CloudAuthorityMixin:
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         if mode != getattr(self, "_v2_view_mode", None):
             return
+        self._v2_cloud_loading_scope = None
         self._v2_hidden_keys = self._v2_cloud_hidden_keys(snapshot, mode)
         if mode in {
             ViewMode.PROJECT_BUDGET,
@@ -498,7 +504,6 @@ class CloudAuthorityMixin:
             else:
                 state.discard(scope, generation)
             return
-        self._v2_cloud_snapshot = snapshot
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
         try:
             display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
@@ -519,6 +524,7 @@ class CloudAuthorityMixin:
             flat_layout=flat_layout,
             footer=footer,
         )
+        self._v2_cloud_snapshot = snapshot
         self._v2_base_grid_rows = list(rows)
         self._v2_cloud_financial_display = display
         self._v2_publish_cloud_financial_surfaces(display)
@@ -1124,12 +1130,15 @@ class CloudAuthorityMixin:
             return
         state.invalidate(scope)
         mode = ViewMode(str(getattr(scope, "view_key", "")))
-        self._v2_cloud_snapshot = None
-        self._v2_cloud_row_metadata = {}
-        self._v2_publish_cloud_empty_state(
-            mode,
-            f"Cloud data unavailable; local fallback disabled: {error}",
-        )
+        self._v2_cloud_loading_scope = None
+        message = f"Cloud data unavailable; local fallback disabled: {error}"
+        if self.__dict__.get("_v2_cloud_snapshot") is None:
+            self._v2_publish_cloud_empty_state(mode, message)
+            return
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(message)
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_publish_cloud_empty_state(self, mode, message: str) -> None:
         self._v2_clear_cloud_publication_state(mode)

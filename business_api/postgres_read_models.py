@@ -374,6 +374,20 @@ class PostgresReadModelProvider:
             for row in snapshot["rows"]
             if not clean_project_ids or row["project_id"] in clean_project_ids
         ]
+        # A valid project may not have contributed a row to the latest rollup yet
+        # (for example, a newly-created or deliberately empty project).  The
+        # financial contract still has to bind the exact authorized scope.  Use
+        # the immutable output revision with explicit zero values; omitting the
+        # project makes every runtime view fail closed with a scope mismatch.
+        present = {row["project_id"] for row in rows}
+        for project_id in sorted(clean_project_ids - present):
+            rows.append(
+                {
+                    "project_id": project_id,
+                    "values": {},
+                    "output_revision": snapshot["output_revision"],
+                }
+            )
         return build_financial_contract(rows, scope_key=scope_key)
 
     def _project_rollup_snapshot(self) -> dict[str, Any]:

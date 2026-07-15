@@ -7,8 +7,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+)
 
+from costflow.views.grid import GridRow
+from costflow.views.grid_columns import ViewMode
 from scripts import phase9_product_behavior_parity as inventory_gate
 from scripts import phase9_product_behavior_real_ui as harness
 
@@ -271,14 +279,37 @@ def test_static_duplicate_label_binds_to_declared_view_owner(
     } == {"payment.jump_project", "budget.jump_project"}
     for operation in generated:
         binding = probe.operation_binding(operation)
-        assert binding["target"] is real_main_window
+        expected = (
+            payment if operation["static_attributes"]["action_id"].startswith("payment") else budget
+        )
+        assert binding["target"] is expected
         assert binding["semantic_control_id"] == operation["inventory_id"]
-        assert binding["interaction"]["kind"] == "source_hierarchy"
-        assert binding["inventory_hierarchy"] == {
-            "path": operation["static_attributes"]["path"],
-            "owner": operation["static_attributes"]["owner"],
-            "category": operation["static_category"],
-        }
+        assert binding["interaction"]["kind"] == "modal_cancel_click"
+
+
+def test_modal_click_waits_for_real_dialog_lifecycle(real_main_window) -> None:
+    button = QPushButton("Open", real_main_window)
+    button.setObjectName("test_modal_open")
+
+    def open_modal() -> None:
+        dialog = QDialog(real_main_window)
+        dialog.setObjectName("test_modal_dialog")
+        dialog.exec()
+
+    button.clicked.connect(open_modal)
+
+    control_id, state = harness._perform(
+        {
+            "target": button,
+            "control_id": "test.modal.open",
+            "interaction": {"kind": "modal_cancel_click"},
+        },
+        real_main_window,
+    )
+
+    assert control_id == "test.modal.open"
+    assert state["object_name"] == "test_modal_open"
+    assert QApplication.activeModalWidget() is None
 
 
 def test_grid_state_fails_closed_on_non_numeric_visible_amount(
@@ -488,9 +519,7 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
     tmp_path: Path,
 ) -> None:
     contract = json.loads(
-        (ROOT / "scripts/product_behavior_parity_contract_v1.json").read_text(
-            encoding="utf-8"
-        )
+        (ROOT / "scripts/product_behavior_parity_contract_v1.json").read_text(encoding="utf-8")
     )
     context = harness.HarnessContext(
         kind="current",
@@ -534,9 +563,7 @@ def test_contract_view_and_scenario_preflight_bindings_are_complete(
         ):
             if (view, operation) in not_applicable:
                 continue
-            binding = probe.operation_binding(
-                {"operation_id": f"view:{view}:{operation}"}
-            )
+            binding = probe.operation_binding({"operation_id": f"view:{view}:{operation}"})
             assert binding["target"] is not None
             assert binding["interaction"]["kind"] != "inspect"
 
@@ -598,10 +625,13 @@ def test_static_inventory_without_runtime_label_uses_source_hierarchy(
 def test_static_source_hierarchy_is_not_counted_as_runtime_pass() -> None:
     operation = {"source": "static_inventory"}
 
-    assert harness._metadata_only_runtime_error(
-        operation,
-        {"interaction": {"kind": "source_hierarchy"}},
-    ) == "static_inventory_runtime_operation_unresolved"
+    assert (
+        harness._metadata_only_runtime_error(
+            operation,
+            {"interaction": {"kind": "source_hierarchy"}},
+        )
+        == "static_inventory_runtime_operation_unresolved"
+    )
     assert (
         harness._metadata_only_runtime_error(
             operation,
@@ -690,6 +720,198 @@ def test_import_fixture_requires_exact_declared_sha(
         probe._fixture_for_import("source_speed_lark")
 
 
+def test_import_fixture_resolves_manifest_and_file_from_runtime_root(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fixture_dir = tmp_path / "bound-fixtures"
+    fixture_dir.mkdir()
+    fixture = fixture_dir / "source.xlsx"
+    fixture.write_bytes(b"repo-root-bound-import")
+    scenario = fixture_dir / "scenario.json"
+    _write_json(
+        scenario,
+        {
+            "imports": [
+                {
+                    "import_type": "source_speed_lark",
+                    "file": "source.xlsx",
+                    "sha256": harness._sha256(fixture),
+                    "import_mode": "incremental",
+                }
+            ]
+        },
+    )
+    relative_manifest = scenario.resolve().relative_to(ROOT.resolve(), walk_up=True)
+    monkeypatch.setenv(
+        "COSTFLOW_PRODUCT_BEHAVIOR_IMPORT_SCENARIO",
+        str(relative_manifest),
+    )
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": ["source_speed_lark"]},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+
+    bound = probe._fixture_for_import("source_speed_lark")
+
+    assert bound.path == fixture.resolve()
+
+
+def test_i18n_terminal_uses_real_retranslate_entry(real_main_window, tmp_path: Path) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+
+    observed = probe.capture_scenario_state({"id": "i18n.zh_en"})
+
+    assert observed["replacement_character_count"] == 0
+
+
+def test_permission_terminal_executes_visible_denied_mutation_path(
+    real_main_window, tmp_path: Path, monkeypatch
+) -> None:
+    fixture = {
+        "permission_probe_mutation": {
+            "operation": "upsert",
+            "entity_type": "ai_cost_analysis",
+            "entity_id": "permission-probe-{run_id}",
+            "expected_revision": "0",
+            "payload": {"project_id": "project-a"},
+            "idempotency_key": "permission-probe-{run_id}",
+            "client_mutation_id": "permission-probe-{run_id}",
+        }
+    }
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture=fixture,
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+
+    def deny(**_kwargs):
+        real_main_window._v2_cloud_last_mutation_error = "permission denied"
+        real_main_window.lbl_table_hint.setText("Cloud edit failed: permission denied")
+        return True
+
+    monkeypatch.setattr(real_main_window, "_v2_submit_authoritative_action", deny)
+
+    observed = probe.capture_scenario_state({"id": "permissions.failures"})
+
+    assert observed["failure_messages"] == ["Cloud edit failed: permission denied"]
+
+
+def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
+    real_main_window, tmp_path: Path
+) -> None:
+    fixture = {
+        "sse_probe_mutations": [
+            {
+                "operation": "upsert",
+                "entity_type": "ai_cost_analysis",
+                "entity_id": "sse-probe-{run_id}",
+                "expected_revision": "0",
+                "payload": {"project_id": "project-a"},
+                "idempotency_key": "sse-probe-{run_id}",
+                "client_mutation_id": "sse-probe-{run_id}",
+            }
+        ]
+    }
+
+    class Runtime:
+        def submit_mutation(self, _command):
+            real_main_window._v2_cloud_snapshot = SimpleNamespace(
+                revision="r2",
+                manifest=SimpleNamespace(revision="r2", content_hash="hash-r2"),
+            )
+            return SimpleNamespace(event_sequence=2)
+
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture=fixture,
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+        runtime=Runtime(),
+    )
+    real_main_window._v2_view_mode = ViewMode.FLOW
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        revision="r1",
+        manifest=SimpleNamespace(revision="r1", content_hash="hash-r1"),
+    )
+    real_main_window._v2_dyn_grid.apply_authoritative_rows(
+        rows=[
+            GridRow(
+                row_id="row-1",
+                record_id=1,
+                level=0,
+                cells={"request_no": "R-1"},
+                raw_cells={"request_no": "R-1"},
+            )
+        ],
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+
+    observed = probe.capture_scenario_state({"id": "cloud.sse_state_preservation"})
+
+    assert observed["revision"] == "r2"
+    assert observed["selection_before"] == observed["selection_after"] == ["1"]
+    assert observed["empty_race"]["old_result_retained_while_loading"] is True
+
+
 def test_import_fixture_is_bound_without_current_runtime_driver(
     real_main_window,
     tmp_path: Path,
@@ -740,6 +962,48 @@ def test_import_fixture_is_bound_without_current_runtime_driver(
         sha256=declared,
         import_mode="incremental",
     )
+
+
+def test_import_fixture_manifest_can_be_bound_by_terminal_fixture(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    fixture = tmp_path / "fixture.xlsx"
+    fixture.write_bytes(b"fixture-manifest-binding")
+    scenario = _write_json(
+        tmp_path / "scenario.json",
+        {
+            "imports": [
+                {
+                    "import_type": "source_speed_lark",
+                    "file": fixture.name,
+                    "sha256": harness._sha256(fixture),
+                }
+            ]
+        },
+    )
+    monkeypatch.delenv("COSTFLOW_PRODUCT_BEHAVIOR_IMPORT_SCENARIO", raising=False)
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={"import_fixture_manifest": str(scenario)},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": ["source_speed_lark"]},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+
+    assert probe._fixture_for_import("source_speed_lark").path == fixture.resolve()
 
 
 def test_old_runtime_binding_is_fixed_to_confirmed_2_1_27() -> None:

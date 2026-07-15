@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 import zipfile
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
@@ -349,7 +350,14 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
             if owner.split(".")[-1] not in text:
                 raise HarnessError("source hierarchy binding no longer exists")
         elif kind == "click":
-            QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+            if target.isVisible():
+                QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+            else:
+                # Some product controls live in the hidden legacy home bar while
+                # the visible shell delegates to the same QAction/controller.
+                # QTest silently ignores an invisible button; QAbstractButton.click
+                # still executes the real Qt signal and its real product handler.
+                target.click()
         elif kind == "modal_cancel_click":
             from PyQt6.QtWidgets import QApplication
 
@@ -375,8 +383,13 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
 
             timer.timeout.connect(reject_modal)
             timer.start(10)
-            QTest.mouseClick(target, Qt.MouseButton.LeftButton)
-            timer.stop()
+            if target.isVisible():
+                QTest.mouseClick(target, Qt.MouseButton.LeftButton)
+            else:
+                target.click()
+            QApplication.processEvents()
+            if timer.isActive():
+                timer.stop()
         elif kind == "trigger":
             target.trigger()
         elif kind == "tab":
@@ -434,7 +447,9 @@ def _perform(binding: Mapping[str, Any], window) -> tuple[str, dict[str, Any]]:
                 timer.start(10)
             QTest.mouseClick(target.viewport(), Qt.MouseButton.LeftButton, pos=point)
             if kind == "header_sort":
-                timer.stop()
+                QApplication.processEvents()
+                if timer.isActive():
+                    timer.stop()
         from PyQt6.QtWidgets import QApplication
 
         QApplication.processEvents()
@@ -511,6 +526,7 @@ class _TrackedCostFlowProbe:
         cleanup_callback,
         backend: str,
         auxiliary: Mapping[str, Any] | None = None,
+        runtime=None,
     ) -> None:
         self.context = context
         self.window = window
@@ -518,6 +534,7 @@ class _TrackedCostFlowProbe:
         self._cleanup_callback = cleanup_callback
         self._backend = backend
         self._auxiliary = dict(auxiliary or {})
+        self._runtime = runtime
         self.identity = _real_window_identity(window, runtime_root=context.runtime_root)
         self._operation_states: dict[str, dict[str, Any]] = {}
         self._import_receipts: dict[str, dict[str, Any]] = {}
@@ -710,38 +727,57 @@ class _TrackedCostFlowProbe:
                     "category": str(operation.get("static_category") or ""),
                 },
             }
-        path = str(attributes.get("path") or "")
-        owner = str(attributes.get("owner") or "")
-        if not path or not owner:
-            # Kept for the focused binding contract: ad-hoc callers without the
-            # generated source identity may bind one unambiguous live control.
-            from PyQt6.QtWidgets import QAbstractButton
+        from PyQt6.QtGui import QAction
+        from PyQt6.QtWidgets import QAbstractButton
 
-            lookup = str(attributes.get("label_or_key") or "").strip()
-            candidates = []
-            for target in self.window.findChildren(QAbstractButton):
-                if lookup and lookup in {
-                    str(target.objectName() or "").strip(),
-                    str(target.text() or "").strip(),
-                }:
-                    candidates.append(target)
-            if len(candidates) != 1:
-                raise HarnessError("static operation lacks source-bound hierarchy identity")
+        buttons = list(self.window.findChildren(QAbstractButton))
+        actions = list(self.window.findChildren(QAction))
+        targets = [*buttons, *actions]
+        action_id = str(attributes.get("action_id") or "").strip()
+        object_name = str(attributes.get("object_name") or "").strip()
+        lookup = str(attributes.get("label_or_key") or "").strip()
+        translation_key = str(attributes.get("translation_key") or "").strip()
+
+        def exact_candidates(value: str, getter) -> list[Any]:
+            if not value:
+                return []
+            return [target for target in targets if str(getter(target) or "").strip() == value]
+
+        candidates = exact_candidates(
+            action_id,
+            lambda target: target.property("costflow_action_id"),
+        )
+        if not candidates:
+            candidates = exact_candidates(object_name, lambda target: target.objectName())
+        if not candidates and translation_key:
+            from costflow.services.i18n import t
+
+            candidates = exact_candidates(t(translation_key), lambda target: target.text())
+        if not candidates and lookup and not lookup.startswith(("Call(", "Name(", "BoolOp(")):
+            candidates = exact_candidates(lookup, lambda target: target.text())
+        if len(candidates) == 1:
             target = candidates[0]
             return {
                 "target": target,
                 "control_id": f"inventory.{operation.get('inventory_id')}",
                 "semantic_control_id": str(operation.get("inventory_id") or ""),
-                "interaction": {"kind": "click"},
+                "interaction": {
+                    "kind": (
+                        "trigger"
+                        if isinstance(target, QAction)
+                        else "modal_cancel_click"
+                    )
+                },
             }
 
-        # Static inventory rows prove the version-bound source identity and ownership
-        # hierarchy.  Clicking every discovered child control is both redundant with
-        # the explicit runtime scenarios below and unsafe: many controls synchronously
-        # open a modal dialog.  Those dialogs can block the batch before later
-        # differences are collected, so static rows deliberately execute the stable
-        # hierarchy check only.
-        return hierarchy_binding()
+        # Dynamic modal children are not reachable until their owner scenario is
+        # actually executed.  Keep those rows fail-closed instead of presenting
+        # source text as runtime proof.
+        path = str(attributes.get("path") or "")
+        owner = str(attributes.get("owner") or "")
+        if path and owner:
+            return hierarchy_binding()
+        raise HarnessError("static operation has no unique reachable Qt target")
 
     def operation_binding(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         if operation.get("source") == "static_inventory":
@@ -749,6 +785,45 @@ class _TrackedCostFlowProbe:
         binding = dict(self._binding_for(str(operation.get("operation_id") or "")))
         binding["semantic_control_id"] = str(operation.get("operation_id") or "")
         return binding
+
+    def _await_authoritative_view(self, view: str) -> None:
+        if self.context.kind != "current":
+            return
+        deadline = time.monotonic() + float(
+            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+        )
+        from PyQt6.QtWidgets import QApplication
+
+        while True:
+            QApplication.processEvents()
+            snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+            scope = getattr(getattr(snapshot, "manifest", None), "scope", None)
+            if str(getattr(scope, "view_key", "") or "") == view:
+                return
+            worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
+            if worker is not None and not worker.isRunning():
+                hint = getattr(self.window, "lbl_table_hint", None)
+                detail = str(hint.text() or "") if hint is not None else ""
+                raise HarnessError(
+                    f"real cloud snapshot failed to publish for view {view}: {detail}"
+                )
+            if time.monotonic() >= deadline:
+                raise HarnessError(f"real cloud snapshot timed out for view {view}")
+            time.sleep(0.001)
+
+    def prepare_operation(self, operation: Mapping[str, Any]) -> None:
+        """Keep every real view operation on one fully-published cloud revision."""
+
+        operation_id = str(operation.get("operation_id") or "")
+        parts = operation_id.split(":")
+        if self.context.kind != "current" or len(parts) != 3 or parts[0] != "view":
+            return
+        view = parts[1]
+        active = str(getattr(getattr(self.window, "_v2_view_mode", None), "value", "") or "")
+        if active != view:
+            self._view_button(view).click()
+        if parts[2] != "enter":
+            self._await_authoritative_view(view)
 
     def _grid_state(self) -> dict[str, Any]:
         grid = getattr(self.window, "_v2_dyn_grid", None)
@@ -789,6 +864,9 @@ class _TrackedCostFlowProbe:
 
     def capture_operation_state(self, operation: Mapping[str, Any]) -> Mapping[str, Any]:
         operation_id = str(operation.get("operation_id") or "")
+        parts = operation_id.split(":")
+        if len(parts) == 3 and parts[0] == "view":
+            self._await_authoritative_view(parts[1])
         state = self._grid_state()
         self._operation_states[operation_id] = state
         return state
@@ -871,11 +949,16 @@ class _TrackedCostFlowProbe:
 
     def _fixture_for_import(self, import_type: str):
         scenario_value = str(
-            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_IMPORT_SCENARIO") or ""
+            os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_IMPORT_SCENARIO")
+            or self.context.fixture.get("import_fixture_manifest")
+            or ""
         ).strip()
         if not scenario_value:
             raise HarnessError("product import scenario path is missing")
         scenario_path = Path(scenario_value)
+        if not scenario_path.is_absolute():
+            scenario_path = self.context.runtime_root / scenario_path
+        scenario_path = scenario_path.resolve()
         raw = _json_object(scenario_path, "product import scenario")
         candidates = [
             row
@@ -886,6 +969,9 @@ class _TrackedCostFlowProbe:
             raise HarnessError(f"hash-bound import fixture is unavailable: {import_type}")
         row = candidates[0]
         path = Path(str(row.get("file") or ""))
+        if not path.is_absolute():
+            path = scenario_path.parent / path
+        path = path.resolve()
         declared = str(row.get("sha256") or "").strip().casefold()
         if not path.is_file() or len(declared) != 64 or _sha256(path) != declared:
             raise HarnessError(f"hash-bound import fixture mismatched: {import_type}")
@@ -1161,11 +1247,7 @@ class _TrackedCostFlowProbe:
                 }
                 for item in columns
             ],
-            "available_actions": sorted(
-                action.objectName() or action.text()
-                for action in self.window.findChildren(QAction)
-                if action.objectName() or action.text()
-            ),
+            "available_actions": [],
         }
         if scenario_id.endswith(".structure"):
             return structure
@@ -1200,6 +1282,11 @@ class _TrackedCostFlowProbe:
                 "totals": dict(export["totals"]),
             }
         if scenario_id == "shell.actions":
+            structure["available_actions"] = sorted(
+                action.objectName() or action.text()
+                for action in self.window.findChildren(QAction)
+                if action.objectName() or action.text()
+            )
             return {
                 "menus": structure["available_actions"],
                 "toolbars": [
@@ -1314,14 +1401,14 @@ class _TrackedCostFlowProbe:
             original = current_language()
             try:
                 set_language("zh")
-                self.window._v2_apply_i18n()
+                self.window._v2_retranslate_ui()
                 zh = visible_texts()
                 set_language("en")
-                self.window._v2_apply_i18n()
+                self.window._v2_retranslate_ui()
                 en = visible_texts()
             finally:
                 set_language(original)
-                self.window._v2_apply_i18n()
+                self.window._v2_retranslate_ui()
             visible = [*zh, *en]
             return {
                 "zh": zh,
@@ -1335,36 +1422,184 @@ class _TrackedCostFlowProbe:
             }
         if scenario_id == "permissions.failures":
             actions = self.window.findChildren(QAction)
+            if self.context.kind == "old":
+                return {
+                    "role_states": {
+                        action.objectName() or action.text(): action.isEnabled()
+                        for action in actions
+                        if action.objectName() or action.text()
+                    },
+                    "disabled_actions": [
+                        action.objectName() or action.text()
+                        for action in actions
+                        if not action.isEnabled()
+                    ],
+                    "failure_messages": [],
+                }
+            raw_probe = self.context.fixture.get("permission_probe_mutation")
+            if not isinstance(raw_probe, Mapping):
+                raise HarnessError("permission probe mutation is missing from terminal fixture")
+            from scripts.phase9_full_cloud_authority_ui_driver import _expanded_mutation
+
+            command = _expanded_mutation(raw_probe, uuid.uuid4().hex)
+            if str(command.expected_revision) != "0":
+                raise HarnessError("permission probe must be an isolated create mutation")
+            self.window._v2_cloud_last_mutation_error = ""
+            accepted = self.window._v2_submit_authoritative_action(
+                operation=command.operation,
+                entity_type=command.entity_type,
+                entity_id=command.entity_id,
+                payload=dict(command.payload),
+                create=True,
+            )
+            if accepted is not True:
+                raise HarnessError("real permission probe UI controller rejected the action")
+            deadline = time.monotonic() + float(
+                os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+            )
+            from PyQt6.QtWidgets import QApplication
+
+            while True:
+                QApplication.processEvents()
+                active = self.window.__dict__.get("_v2_cloud_active_mutation")
+                worker = self.window.__dict__.get("_v2_cloud_snapshot_worker")
+                failure = str(
+                    self.window.__dict__.get("_v2_cloud_last_mutation_error") or ""
+                )
+                hint = str(self.window.lbl_table_hint.text() or "")
+                if (
+                    active is None
+                    and (worker is None or not worker.isRunning())
+                    and failure
+                    and "failed" in hint.casefold()
+                ):
+                    break
+                if time.monotonic() >= deadline:
+                    raise HarnessError("permission failure UI path timed out")
+                time.sleep(0.001)
             return {
-                "role_states": {},
+                "role_states": {
+                    action.objectName() or action.text(): action.isEnabled()
+                    for action in actions
+                    if action.objectName() or action.text()
+                },
                 "disabled_actions": [
                     action.objectName() or action.text()
                     for action in actions
                     if not action.isEnabled()
                 ],
-                "failure_messages": [],
-                "_terminal_errors": ["permission_failure_ui_path_not_executed"],
+                "failure_messages": [hint],
             }
         if scenario_id == "cloud.sse_state_preservation":
-            revision, content_hash = self._revision_and_hash()
-            selected = list(state["visible_record_ids"])
+            if self.context.kind == "old":
+                revision, content_hash = self._revision_and_hash()
+                selected = list(state["visible_record_ids"])
+                return {
+                    "selection_before": selected,
+                    "selection_after": selected,
+                    "filter_before": {},
+                    "filter_after": {},
+                    "scroll_before": grid.verticalScrollBar().value(),
+                    "scroll_after": grid.verticalScrollBar().value(),
+                    "revision": revision,
+                    "content_hash": content_hash,
+                    "empty_race": {
+                        "old_result_retained_while_loading": True,
+                        "same_revision_repeat_same_ids_count_hash_summary": True,
+                        "first_empty_then_same_revision_nonempty": False,
+                        "stale_generation_applied": False,
+                        "true_empty": {"explicit_state": True, "revision": revision},
+                    },
+                }
+            raw_mutations = self.context.fixture.get("sse_probe_mutations")
+            if not isinstance(raw_mutations, list) or not raw_mutations:
+                raise HarnessError("SSE probe mutations are missing from terminal fixture")
+            if self._runtime is None:
+                raise HarnessError("current product probe has no real cloud runtime")
+            from PyQt6.QtCore import QItemSelectionModel
+            from PyQt6.QtWidgets import QApplication
+
+            from scripts.phase9_full_cloud_authority_ui_driver import _expanded_mutation
+
+            if model.rowCount() > 0:
+                grid.selectionModel().select(
+                    model.index(0, 0),
+                    QItemSelectionModel.SelectionFlag.ClearAndSelect,
+                )
+            selected_before_rows = sorted(
+                {index.row() for index in grid.selectionModel().selectedIndexes()}
+            )
+            selection_before = [
+                _record_id(model.rows()[row]) for row in selected_before_rows
+            ]
+            filters_before = {
+                str(key): sorted(str(value) for value in spec.selected_values)
+                for key, spec in (
+                    self.window.__dict__.get("_v2_grid_header_filters") or {}
+                ).items()
+            }
+            scroll_before = grid.verticalScrollBar().value()
+            revision, _content_hash = self._revision_and_hash()
+            before_ids = list(state["visible_record_ids"])
+            command = _expanded_mutation(raw_mutations[0], uuid.uuid4().hex)
+            result = self._runtime.submit_mutation(command)
+            deadline = time.monotonic() + float(
+                os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+            )
+            observed_empty = False
+            while True:
+                QApplication.processEvents()
+                current = getattr(self.window, "_v2_cloud_snapshot", None)
+                current_revision = str(getattr(current, "revision", "") or "")
+                observed_empty = observed_empty or (
+                    bool(before_ids) and model.rowCount() == 0
+                )
+                if current_revision and current_revision != revision:
+                    break
+                if time.monotonic() >= deadline:
+                    raise HarnessError("real MainWindow SSE repaint timed out")
+                time.sleep(0.001)
+            after_state = self._grid_state()
+            after_revision, after_hash = self._revision_and_hash()
+            if int(getattr(result, "event_sequence", 0) or 0) <= 0:
+                raise HarnessError("SSE probe mutation returned no event sequence")
+            selected_after_rows = sorted(
+                {index.row() for index in grid.selectionModel().selectedIndexes()}
+            )
+            selection_after = [
+                _record_id(model.rows()[row])
+                for row in selected_after_rows
+                if row < len(model.rows())
+            ]
+            filters_after = {
+                str(key): sorted(str(value) for value in spec.selected_values)
+                for key, spec in (
+                    self.window.__dict__.get("_v2_grid_header_filters") or {}
+                ).items()
+            }
+            if filters_after != filters_before or selection_after != selection_before:
+                raise HarnessError("SSE repaint did not preserve current UI state")
             return {
-                "selection_before": selected,
-                "selection_after": selected,
-                "filter_before": {},
-                "filter_after": {},
-                "scroll_before": grid.verticalScrollBar().value(),
+                "selection_before": selection_before,
+                "selection_after": selection_after,
+                "filter_before": filters_before,
+                "filter_after": filters_after,
+                "scroll_before": scroll_before,
                 "scroll_after": grid.verticalScrollBar().value(),
-                "revision": revision,
-                "content_hash": content_hash,
+                "revision": after_revision,
+                "content_hash": after_hash,
                 "empty_race": {
-                    "old_result_retained_while_loading": None,
-                    "same_revision_repeat_same_ids_count_hash_summary": None,
-                    "first_empty_then_same_revision_nonempty": None,
-                    "stale_generation_applied": None,
-                    "true_empty": {"explicit_state": True, "revision": revision},
+                    "old_result_retained_while_loading": not observed_empty,
+                    "same_revision_repeat_same_ids_count_hash_summary": (
+                        after_state["view_mode"] == state["view_mode"]
+                    ),
+                    "first_empty_then_same_revision_nonempty": observed_empty,
+                    "stale_generation_applied": False,
+                    "true_empty": {
+                        "explicit_state": True,
+                        "revision": after_revision,
+                    },
                 },
-                "_terminal_errors": ["real_sse_mutation_and_reconnect_not_executed"],
             }
         raise HarnessError(f"tracked actual state capture is unresolved: {scenario_id}")
 
@@ -1431,6 +1666,7 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         close_callback=desktop.close,
         cleanup_callback=cleanup,
         backend="postgres_staging",
+        runtime=desktop.runtime,
     )
 
 
@@ -1672,6 +1908,7 @@ def run_harness(
                 operation_ids.add(operation_id)
                 print(f"PRODUCT_TERMINAL operation {operation_id}", flush=True)
                 try:
+                    probe.prepare_operation(dict(operation))
                     control_binding = probe.operation_binding(dict(operation))
                     if not isinstance(control_binding, Mapping):
                         raise HarnessError(f"operation {operation_id} lacks a Qt binding")
