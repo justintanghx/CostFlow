@@ -7,8 +7,9 @@ executes the legacy-pure and cloud-API/job adapters as real subprocesses, proves
 the cloud adapter's operation/job claims against one loopback PostgreSQL target,
 and feeds the resulting evidence into the existing parity gate.
 
-Secrets are accepted only through the named DSN environment variable.  The DSN,
-adapter output streams and raw business rows are never copied into evidence.
+Secrets are accepted only through a named environment variable or an ACL-protected
+DPAPI file named by environment.  The DSN, adapter output streams and raw business
+rows are never copied into evidence.
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -44,6 +44,11 @@ from business_api.semantic_parity import (  # noqa: E402
 from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_FIXTURE_EVIDENCE,
     canonical_hash,
+)
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    TerminalCredentialError,
+    load_terminal_dsn,
+    safe_error_payload,
 )
 
 SCHEMA_VERSION = "costflow.semantic_parity_evidence_runner.v1"
@@ -529,8 +534,8 @@ def inspect_cloud_postgres(
         parsed = urlsplit(str(dsn or "").strip())
         host = str(parsed.hostname or "").lower()
         database = unquote(parsed.path).lstrip("/")
-    except ValueError as exc:
-        raise EvidenceInputError("cloud_dsn_invalid") from exc
+    except ValueError:
+        raise EvidenceInputError("cloud_dsn_invalid") from None
     if (
         parsed.scheme not in {"postgres", "postgresql"}
         or not parsed.username
@@ -603,8 +608,8 @@ def inspect_cloud_postgres(
             observed_jobs = {str(row["job_id"]): dict(row) for row in cur.fetchall()}
     except EvidenceRuntimeError:
         raise
-    except Exception as exc:  # noqa: BLE001 - do not expose database exception text
-        raise EvidenceRuntimeError("cloud_postgres_readback_failed") from exc
+    except Exception:  # noqa: BLE001 - do not expose database exception text
+        raise EvidenceRuntimeError("cloud_postgres_readback_failed") from None
     expected_records = list(scenario["normalized_source_records"])
     if db_records != expected_records:
         raise EvidenceRuntimeError("cloud_source_manifest_mismatch")
@@ -673,6 +678,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--operation-inputs", required=True, type=Path)
     parser.add_argument("--runtime-scope", required=True, type=Path)
     parser.add_argument("--cloud-dsn-env", default="COSTFLOW_SEMANTIC_CLOUD_DSN")
+    parser.add_argument("--cloud-dsn-password-file-env", default="")
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
     parser.add_argument("--expected-source-archive-sha256", required=True)
@@ -739,7 +745,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             validate_adapter_evidence(legacy, side="legacy", scenario=scenario)
             validate_adapter_evidence(cloud, side="cloud", scenario=scenario)
-            dsn = os.environ.get(args.cloud_dsn_env, "")
+            dsn = load_terminal_dsn(
+                dsn_env=args.cloud_dsn_env,
+                password_file_env=args.cloud_dsn_password_file_env,
+                database_prefix="costflow_semantic_",
+            ).value()
             cloud["postgres_binding"] = inspect_cloud_postgres(
                 dsn,
                 scenario=scenario,
@@ -769,7 +779,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
         return 0 if result["ready"] else 1
-    except (EvidenceInputError, EvidenceRuntimeError, OSError, json.JSONDecodeError) as exc:
+    except (EvidenceInputError, EvidenceRuntimeError) as exc:
         print(
             json.dumps(
                 {
@@ -781,6 +791,12 @@ def main(argv: list[str] | None = None) -> int:
                 sort_keys=True,
             )
         )
+        return 2
+    except (TerminalCredentialError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps(safe_error_payload(exc), ensure_ascii=False, sort_keys=True))
+        return 2
+    except Exception as exc:
+        print(json.dumps(safe_error_payload(exc), ensure_ascii=False, sort_keys=True))
         return 2
 
 

@@ -29,6 +29,11 @@ from scripts.phase9_full_cloud_authority_terminal import (  # noqa: E402
     _validate_authority_trace,
     load_scenario,
 )
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    TerminalCredentialError,
+    assert_secret_free_command,
+    safe_error_payload,
+)
 
 SCHEMA = "costflow.authority_mutation_terminal.v1"
 PREPARE_RECEIPT_SCHEMA = "costflow.authority_mutation_prepare.v1"
@@ -88,6 +93,7 @@ class RealFixturePreparer:
             str(output),
         ]
         try:
+            assert_secret_free_command(command)
             completed = subprocess.run(
                 command,
                 cwd=str(self.work_dir),
@@ -96,10 +102,12 @@ class RealFixturePreparer:
                 timeout=120,
                 check=False,
             )
-        except (OSError, subprocess.SubprocessError) as exc:
+        except TerminalCredentialError as exc:
+            raise TerminalExecutionError(exc.code) from None
+        except (OSError, subprocess.SubprocessError):
             raise TerminalExecutionError(
                 f"mutation_setup_driver_failed:{operation}:{entity_type}"
-            ) from exc
+            ) from None
         if completed.returncode != 0 or not output.is_file():
             raise TerminalExecutionError(
                 f"mutation_setup_driver_failed:{operation}:{entity_type}"
@@ -164,13 +172,16 @@ class RealMutationPostgres:
             join business_revisions revision on revision.entity_key=mutation.entity_key
             where mutation.audit_id=%s
         """
-        with (
-            psycopg.connect(self.dsn, row_factory=dict_row) as connection,
-            connection.cursor() as cursor,
-        ):
-            cursor.execute("set transaction read only")
-            cursor.execute(query, (idempotency_key, str(receipt.get("audit_id") or "")))
-            row = cursor.fetchone()
+        try:
+            with (
+                psycopg.connect(self.dsn, row_factory=dict_row) as connection,
+                connection.cursor() as cursor,
+            ):
+                cursor.execute("set transaction read only")
+                cursor.execute(query, (idempotency_key, str(receipt.get("audit_id") or "")))
+                row = cursor.fetchone()
+        except Exception:
+            raise TerminalExecutionError("staging_postgres_readback_failed") from None
         if row is None:
             raise TerminalExecutionError("mutation_postgres_receipt_missing")
         captured = dict(row)
@@ -348,26 +359,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scenario", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
-    raw = json.loads(args.scenario.read_text(encoding="utf-8"))
-    setup_driver = raw.get("mutation_setup_driver")
-    if not isinstance(setup_driver, list) or not setup_driver:
-        raise SystemExit("mutation_setup_driver_missing")
-    scenario = _scenario_with_source_requests(load_scenario(args.scenario))
-    with tempfile.TemporaryDirectory(prefix="costflow-authority-mutations-") as temp:
-        work_dir = Path(temp)
-        ui = RealUiDriver(scenario.ui_driver, scenario_path=args.scenario, work_dir=work_dir)
-        result = run_mutation_terminal(
-            scenario,
-            http=RealHttp(scenario.api_url),
-            postgres=RealMutationPostgres(scenario.dsn),
-            preparer=RealFixturePreparer(
-                tuple(str(item) for item in setup_driver),
-                scenario_path=args.scenario,
-                work_dir=work_dir,
-            ),
-            authority_trace=ui.authority_trace(),
-            run_id=f"authority-mutations-{scenario.binding['commit'][:8]}-{int(time.time())}",
-        )
+    try:
+        raw = json.loads(args.scenario.read_text(encoding="utf-8"))
+        setup_driver = raw.get("mutation_setup_driver")
+        if not isinstance(setup_driver, list) or not setup_driver:
+            raise TerminalInputError("mutation_setup_driver_missing")
+        scenario = _scenario_with_source_requests(load_scenario(args.scenario))
+        with tempfile.TemporaryDirectory(prefix="costflow-authority-mutations-") as temp:
+            work_dir = Path(temp)
+            ui = RealUiDriver(scenario.ui_driver, scenario_path=args.scenario, work_dir=work_dir)
+            result = run_mutation_terminal(
+                scenario,
+                http=RealHttp(scenario.api_url),
+                postgres=RealMutationPostgres(scenario.dsn),
+                preparer=RealFixturePreparer(
+                    tuple(str(item) for item in setup_driver),
+                    scenario_path=args.scenario,
+                    work_dir=work_dir,
+                ),
+                authority_trace=ui.authority_trace(),
+                run_id=f"authority-mutations-{scenario.binding['commit'][:8]}-{int(time.time())}",
+            )
+    except Exception as exc:
+        print(json.dumps(safe_error_payload(exc), sort_keys=True))
+        return 2
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n",

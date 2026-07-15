@@ -33,6 +33,7 @@ from scripts.phase9_full_cloud_authority_terminal import (  # noqa: E402
     Scenario,
     load_scenario,
 )
+from scripts.phase9_terminal_credentials import safe_error_payload  # noqa: E402
 
 SCHEMA = "costflow.authority_job_receipts.v1"
 _FAULT_MARKER = "authority_terminal_deterministic_fault"
@@ -394,7 +395,10 @@ async def _run(scenario_path: Path, output: Path) -> bool:
     except ImportError as exc:  # pragma: no cover - terminal environment gate
         raise JobTerminalError("psycopg_unavailable") from exc
     scenario = load_scenario(scenario_path)
-    connection = await AsyncConnection.connect(scenario.dsn, row_factory=dict_row)
+    try:
+        connection = await AsyncConnection.connect(scenario.dsn, row_factory=dict_row)
+    except Exception:
+        raise JobTerminalError("staging_postgres_connection_failed") from None
     try:
         payload = await collect_job_matrix(
             scenario,
@@ -417,9 +421,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--scenario", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
-    if os.name == "nt":
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    return 0 if asyncio.run(_run(args.scenario, args.output)) else 1
+    try:
+        if os.name == "nt":
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        return 0 if asyncio.run(_run(args.scenario, args.output)) else 1
+    except Exception as exc:
+        print(json.dumps(safe_error_payload(exc), sort_keys=True))
+        return 2
 
 
 if __name__ == "__main__":

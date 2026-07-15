@@ -39,6 +39,12 @@ from costflow.services.business_api_source_imports import (  # noqa: E402
     BUSINESS_FILE_IMPORT_TYPES,
     SOURCE_FILE_IMPORT_TYPES,
 )
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    TerminalCredentialError,
+    assert_secret_free_command,
+    load_terminal_dsn,
+    safe_error_payload,
+)
 
 SCHEMA = "costflow.full_cloud_authority_terminal.v1"
 MACHINE_SCHEMA = "costflow.staging_machine_evidence.v1"
@@ -177,9 +183,13 @@ def unresolved_contract(*, reason: str) -> dict[str, Any]:
 
 
 def _loopback(value: str, *, dsn: bool = False) -> str:
-    parsed = urllib.parse.urlsplit(str(value or "").strip())
+    try:
+        parsed = urllib.parse.urlsplit(str(value or "").strip())
+        database = urllib.parse.unquote(parsed.path).lstrip("/")
+        _ = parsed.port
+    except (TypeError, ValueError):
+        raise TerminalInputError("authority_target_invalid") from None
     schemes = {"postgres", "postgresql"} if dsn else {"http", "https"}
-    database = urllib.parse.unquote(parsed.path).lstrip("/")
     if parsed.scheme not in schemes or str(parsed.hostname or "").lower() not in _LOOPBACK:
         raise TerminalInputError("authority_target_not_loopback")
     if dsn and not database.startswith("costflow_staging"):
@@ -253,9 +263,16 @@ def load_scenario(path: Path) -> Scenario:
     runtime = raw.get("runtime") if isinstance(raw.get("runtime"), dict) else {}
     api_url = _loopback(str(runtime.get("api_url") or ""))
     dsn_env = str(runtime.get("dsn_env") or "").strip()
-    if not dsn_env or not str(os.environ.get(dsn_env) or "").strip():
-        raise TerminalInputError("staging_dsn_env_missing")
-    dsn = _loopback(str(os.environ[dsn_env]), dsn=True)
+    password_file_env = str(runtime.get("dsn_password_file_env") or "").strip()
+    try:
+        dsn_credential = load_terminal_dsn(
+            dsn_env=dsn_env,
+            password_file_env=password_file_env,
+            database_prefix="costflow_staging",
+        )
+    except TerminalCredentialError as exc:
+        raise TerminalInputError(exc.code) from None
+    dsn = dsn_credential.value()
 
     def secret(name: str) -> str:
         env_name = str(runtime.get(name) or "").strip()
@@ -409,13 +426,18 @@ class RealPostgres:
             from psycopg.rows import dict_row
         except ImportError as exc:
             raise TerminalExecutionError("psycopg_unavailable") from exc
-        with (
-            psycopg.connect(self.dsn, row_factory=dict_row) as connection,
-            connection.cursor() as cur,
-        ):
-            cur.execute("set transaction read only")
-            cur.execute(query, params)
-            row = cur.fetchone()
+        try:
+            with (
+                psycopg.connect(self.dsn, row_factory=dict_row) as connection,
+                connection.cursor() as cur,
+            ):
+                cur.execute("set transaction read only")
+                cur.execute(query, params)
+                row = cur.fetchone()
+        except TerminalExecutionError:
+            raise
+        except Exception:
+            raise TerminalExecutionError("staging_postgres_readback_failed") from None
         if row is None:
             raise TerminalExecutionError("postgres_readback_missing")
         return dict(row)
@@ -466,40 +488,53 @@ class RealPostgres:
         api_envelope: dict[str, Any],
         project_id: str,
     ) -> dict[str, Any]:
-        provider = PostgresReadModelProvider(self.dsn)
-        user = UserContext(
-            user_id="authority-terminal",
-            role="admin",
-            project_ids=[project_id],
-        )
-        project_ids = (project_id,)
-        if view_key == "flow":
-            direct_payload = provider.flow_projection(project_ids=project_ids, limit=200)
-        elif view_key in {"cost_code", "fee_category", "metrics", "supplier", "payment"}:
-            direct_payload = provider.analysis_projection(
-                view_key=view_key,
-                project_ids=project_ids,
-                limit=100,
+        provider = None
+        try:
+            provider = PostgresReadModelProvider(self.dsn)
+        except Exception:
+            raise TerminalExecutionError("staging_postgres_readback_failed") from None
+        try:
+            user = UserContext(
+                user_id="authority-terminal",
+                role="admin",
+                project_ids=[project_id],
             )
-        elif view_key == "cost_code_dict":
-            direct_payload = provider.cost_code_dict(limit=200)
-        elif view_key == "project_budget":
-            direct_payload = provider.project_budget(project_id=project_id, limit=100)
-        elif view_key == "contract_ledger":
-            direct_payload = provider.contract_ledger(project_ids=project_ids, limit=200)
-        elif view_key == "worker_roster":
-            direct_payload = provider.worker_roster(limit=200)
-        elif view_key == "cost_report":
-            direct_payload = provider.cost_report(project_ids=project_ids, limit=100)
-        elif view_key == "project_info":
-            direct_payload = provider.project_info()
-        elif view_key == "cost_summary":
-            direct_payload = provider.cost_summary(user=user, project_ids=project_ids)
-        elif view_key == "off_process_cost":
-            direct_payload = provider.off_process_costs()
-        else:  # pragma: no cover - guarded by source_contract
-            raise TerminalExecutionError(f"view_postgres_dispatch_missing:{view_key}")
-        provider.close()
+            project_ids = (project_id,)
+            if view_key == "flow":
+                direct_payload = provider.flow_projection(project_ids=project_ids, limit=200)
+            elif view_key in {"cost_code", "fee_category", "metrics", "supplier", "payment"}:
+                direct_payload = provider.analysis_projection(
+                    view_key=view_key,
+                    project_ids=project_ids,
+                    limit=100,
+                )
+            elif view_key == "cost_code_dict":
+                direct_payload = provider.cost_code_dict(limit=200)
+            elif view_key == "project_budget":
+                direct_payload = provider.project_budget(project_id=project_id, limit=100)
+            elif view_key == "contract_ledger":
+                direct_payload = provider.contract_ledger(project_ids=project_ids, limit=200)
+            elif view_key == "worker_roster":
+                direct_payload = provider.worker_roster(limit=200)
+            elif view_key == "cost_report":
+                direct_payload = provider.cost_report(project_ids=project_ids, limit=100)
+            elif view_key == "project_info":
+                direct_payload = provider.project_info()
+            elif view_key == "cost_summary":
+                direct_payload = provider.cost_summary(user=user, project_ids=project_ids)
+            elif view_key == "off_process_cost":
+                direct_payload = provider.off_process_costs()
+            else:  # pragma: no cover - guarded by source_contract
+                raise TerminalExecutionError(f"view_postgres_dispatch_missing:{view_key}")
+        except TerminalExecutionError:
+            raise
+        except Exception:
+            raise TerminalExecutionError("staging_postgres_readback_failed") from None
+        finally:
+            try:
+                provider.close()
+            except Exception:
+                pass
         api_payload = api_envelope.get("payload")
         if not isinstance(api_payload, dict) or api_payload != direct_payload:
             raise TerminalExecutionError(f"view_postgres_payload_mismatch:{view_key}")
@@ -531,18 +566,23 @@ class RealUiDriver:
         output = (
             self.work_dir / f"ui-{action}-{hashlib.sha256(identity.encode()).hexdigest()[:16]}.json"
         )
+        command = [
+            *self.command,
+            "--action",
+            action,
+            "--identity",
+            identity,
+            "--scenario",
+            str(self.scenario_path),
+            "--output",
+            str(output),
+        ]
+        try:
+            assert_secret_free_command(command)
+        except TerminalCredentialError as exc:
+            raise TerminalExecutionError(exc.code) from None
         completed = subprocess.run(
-            [
-                *self.command,
-                "--action",
-                action,
-                "--identity",
-                identity,
-                "--scenario",
-                str(self.scenario_path),
-                "--output",
-                str(output),
-            ],
+            command,
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -1040,8 +1080,8 @@ def main(argv: list[str] | None = None) -> int:
                     scenario.ui_driver, scenario_path=args.scenario, work_dir=Path(temp)
                 ),
             )
-    except TerminalInputError as exc:
-        print(json.dumps({"ready": False, "error": str(exc)}, sort_keys=True))
+    except Exception as exc:
+        print(json.dumps(safe_error_payload(exc), sort_keys=True))
         return 2
     print(
         json.dumps({"ready": result["ready"], "output_dir": str(args.output_dir)}, sort_keys=True)
