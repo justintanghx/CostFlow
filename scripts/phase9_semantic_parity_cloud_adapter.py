@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Produce cloud semantic evidence from real HTTP responses and PG readback."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from business_api.semantic_parity import (  # noqa: E402
+    REQUIRED_OPERATION_SEQUENCE,
+    REQUIRED_RULE_IDS,
+    SEMANTIC_COMPARISON_FIELDS,
+)
+from business_api.semantic_parity_producers import (  # noqa: E402
+    CLOUD_FIXTURE_EVIDENCE,
+    CLOUD_OPERATION_METHOD,
+    CLOUD_OPERATION_PATH,
+    CLOUD_RULE_EVIDENCE,
+    CLOUD_VIEW_PATHS,
+    ProducerInputError,
+    canonical_hash,
+    is_effective_in_dynamic_cost,
+    reject_caller_control,
+    resolve_view_paths,
+    tracked_execution_contract,
+    validate_operation_inputs,
+)
+
+SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
+    parsed = urllib.parse.urlsplit(str(value or "").strip())
+    database = urllib.parse.unquote(parsed.path).lstrip("/")
+    if (
+        parsed.scheme not in schemes
+        or str(parsed.hostname or "").lower() not in _LOOPBACK
+        or (database_prefix and not database.startswith(database_prefix))
+    ):
+        raise ProducerInputError("cloud_runtime_not_disposable_loopback")
+    return value.rstrip("/")
+
+
+def _http_json(
+    base_url: str,
+    *,
+    method: str,
+    path: str,
+    token: str,
+    operation_id: str,
+    body: Mapping[str, Any] | None = None,
+) -> tuple[int, dict[str, Any], dict[str, str]]:
+    raw = None if body is None else json.dumps(dict(body), ensure_ascii=False).encode()
+    request = urllib.request.Request(
+        f"{base_url}/{path.lstrip('/')}",
+        data=raw,
+        method=method,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "X-CostFlow-Operation-Id": operation_id,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - loopback only
+            response_raw = response.read()
+            status = int(response.status)
+            headers = {str(key).lower(): str(value) for key, value in response.headers.items()}
+    except (OSError, urllib.error.HTTPError) as exc:
+        raise ProducerInputError("cloud_api_request_failed") from exc
+    try:
+        payload = json.loads(response_raw.decode())
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ProducerInputError("cloud_api_response_invalid") from exc
+    if not isinstance(payload, dict) or not 200 <= status < 300:
+        raise ProducerInputError("cloud_api_response_invalid")
+    returned_operation = headers.get("x-costflow-operation-id", "")
+    if returned_operation and returned_operation != operation_id:
+        raise ProducerInputError("cloud_api_operation_header_mismatch")
+    return status, payload, headers
+
+
+def _view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
+    payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
+    payload = dict(payload)
+    details = next(
+        (
+            payload[key]
+            for key in ("details", "rows", "contracts", "versions", "snapshots")
+            if isinstance(payload.get(key), list)
+        ),
+        [],
+    )
+    financial = payload.get("financial_contract")
+    summary = (
+        dict(financial.get("metrics") or {})
+        if isinstance(financial, Mapping)
+        else dict(payload.get("summary") or {})
+    )
+    revision = str(
+        response.get("snapshot_version")
+        or payload.get("projection_revision")
+        or payload.get("revision")
+        or ""
+    )
+    content_hash = str(
+        response.get("content_hash") or payload.get("content_hash") or canonical_hash(payload)
+    )
+    if not revision:
+        raise ProducerInputError("cloud_view_revision_missing")
+    return {
+        "details": details,
+        "summary": summary,
+        "revision": revision,
+        "content_hash": content_hash,
+    }
+
+
+def _semantic_records(response: Mapping[str, Any], *, source: str) -> list[dict[str, Any]]:
+    records = response.get("semantic_records")
+    if records is None:
+        authoritative = response.get("authoritative")
+        records = authoritative if isinstance(authoritative, list) else [authoritative]
+    if not isinstance(records, list) or not records or not all(
+        isinstance(item, Mapping) for item in records
+    ):
+        raise ProducerInputError(f"cloud_semantic_records_missing:{source}")
+    normalized = [dict(item) for item in records]
+    for record in normalized:
+        missing = [field for field in SEMANTIC_COMPARISON_FIELDS if field not in record]
+        if missing:
+            raise ProducerInputError(f"cloud_semantic_record_fields_missing:{source}:{missing[0]}")
+    return normalized
+
+
+def _resolve_fixed_evidence(selector: tuple[str, ...], runtime: Mapping[str, Any]) -> Any:
+    kind = selector[0]
+    if kind == "view_details":
+        value = runtime["view"][selector[1]]["details"]
+    elif kind == "view":
+        value = runtime["view"][selector[1]]
+    elif kind == "operation":
+        value = runtime["operation"][selector[1]]
+    elif kind == "operation_pair":
+        value = [runtime["operation"][selector[1]], runtime["operation"][selector[2]]]
+    elif kind == "postgres":
+        value = runtime["postgres"][selector[1]]
+        if len(selector) == 3:
+            value = value[selector[2]]
+    else:  # pragma: no cover - tracked constant corruption
+        raise ProducerInputError("tracked_rule_selector_invalid")
+    if value in (None, "", [], {}):
+        raise ProducerInputError("tracked_rule_evidence_empty")
+    return value
+
+
+def _producer_label(selector: tuple[str, ...]) -> str:
+    if selector[0].startswith("view"):
+        return f"GET:{CLOUD_VIEW_PATHS[selector[1]]}"
+    if selector[0].startswith("operation"):
+        return f"{CLOUD_OPERATION_METHOD}:{CLOUD_OPERATION_PATH}"
+    return "postgresql:tracked_readback"
+
+
+def _pg_readback(dsn: str, *, run_id: str) -> dict[str, Any]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select operation_id,operation,entity_type,entity_id,revision,created_at
+            from business_mutations where operation_id like %s order by created_at,operation_id""",
+            (f"{run_id}:%",),
+        )
+        mutations = [dict(row) for row in cur.fetchall()]
+        cur.execute(
+            """select job_id,operation_id,job_type,status,output_revision
+            from business_compute_jobs where operation_id like %s order by created_at,job_id""",
+            (f"{run_id}:%",),
+        )
+        jobs = [dict(row) for row in cur.fetchall()]
+        cur.execute(
+            """select count(*) as count from source_transactions
+            where org_id='local' and coalesce(is_deleted,0)=0"""
+        )
+        source_count = int(cur.fetchone()["count"])
+        cur.execute(
+            """select leaf.source_key,leaf.record_key,leaf.row_id,leaf.parent_row_id,
+            leaf.level,leaf.sort_order,leaf.is_leaf,leaf.project_name,leaf.cost_code,
+            leaf.recognized_project_id,leaf.recognized_project_state,
+            leaf.recognized_project_name,leaf.recognized_cost_code,
+            leaf.recognized_cost_code_state,leaf.recognized_cost_code_desc,
+            leaf.split_amount,leaf.is_user_modified,leaf.output_revision,
+            source.is_deleted as source_is_deleted,source.raw_json,
+            coalesce(manual.split_basis,'') as split_basis,
+            coalesce(manual.warning_flags,'') as warning_flags,
+            coalesce(cell.value,'') as include_in_dynamic,
+            coalesce(override.contract_ids_json,'[]') as contract_ids_json,
+            coalesce(vendor.recognized_vendor_id,'') as vendor_id,
+            coalesce(vendor.recognized_vendor_name,'') as vendor_name
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            left join split_rows manual
+              on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
+             and coalesce(manual.is_deleted,0)=0
+            left join cell_state cell
+              on cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
+             and coalesce(cell.is_deleted,0)=0
+            left join cloud_contract_row_overrides override
+              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+             and coalesce(override.is_deleted,0)=0
+            left join business_vendor_resolution_rows vendor
+              on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
+             and vendor.record_key=leaf.record_key
+            where leaf.org_id='local' and leaf.is_leaf=true
+            order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id"""
+        )
+        raw_leaves = [dict(row) for row in cur.fetchall()]
+        cur.execute(
+            """select source_key,count(*)::bigint as row_count,
+            encode(digest(string_agg(record_key || chr(31) || revision::text,
+            chr(30) order by record_key),'sha256'),'hex') as content_hash
+            from source_transactions where coalesce(is_deleted,0)=0
+            group by source_key order by source_key"""
+        )
+        source = {
+            str(row["source_key"]): {
+                "row_count": int(row["row_count"]),
+                "content_hash": str(row["content_hash"]),
+            }
+            for row in cur.fetchall()
+        }
+    if source_count != 30_141 or not mutations or not jobs:
+        raise ProducerInputError("cloud_postgres_execution_incomplete")
+    if any(row.get("status") != "succeeded" or int(row.get("output_revision") or 0) < 1 for row in jobs):
+        raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+    parent_totals: dict[tuple[str, str], float] = {}
+    parent_amounts: dict[tuple[str, str], float] = {}
+    for row in raw_leaves:
+        key = (str(row["source_key"]), str(row["record_key"]))
+        parent_totals[key] = parent_totals.get(key, 0.0) + float(row["split_amount"])
+        raw = _json_object(row.get("raw_json"), error_code="cloud_leaf_raw_json_invalid")
+        parent_amounts[key] = float(
+            _required_raw_value(raw, "amount", "source_amount", "Amount")
+        )
+    leaves = [
+        _leaf_evidence(
+            row,
+            rounding_delta=parent_amounts[(str(row["source_key"]), str(row["record_key"]))]
+            - parent_totals[(str(row["source_key"]), str(row["record_key"]))],
+        )
+        for row in raw_leaves
+    ]
+    ai_writeback = [
+        row for row in mutations if str(row.get("entity_type") or "").startswith("ai_")
+    ]
+    if not ai_writeback:
+        raise ProducerInputError("cloud_ai_writeback_not_observed")
+    return {
+        "mutations": mutations,
+        "jobs": jobs,
+        "leaf_rows": leaves,
+        "source": source,
+        "ai_writeback": ai_writeback,
+    }
+
+
+def _json_object(value: Any, *, error_code: str) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ProducerInputError(error_code) from exc
+        if isinstance(parsed, Mapping):
+            return dict(parsed)
+    raise ProducerInputError(error_code)
+
+
+def _required_raw_value(raw: Mapping[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in raw and raw[key] is not None:
+            return raw[key]
+    raise ProducerInputError(f"cloud_leaf_source_field_missing:{keys[0]}")
+
+
+def _include_in_dynamic_is_effective(row: Mapping[str, Any]) -> bool:
+    return is_effective_in_dynamic_cost(row.get("include_in_dynamic"))
+
+
+def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str, Any]:
+    raw = _json_object(row.get("raw_json"), error_code="cloud_leaf_raw_json_invalid")
+    currency = _required_raw_value(raw, "currency", "currency_code", "Currency")
+    contracts = json.loads(str(row.get("contract_ids_json") or "[]"))
+    if not isinstance(contracts, list):
+        raise ProducerInputError("cloud_leaf_contract_attribution_invalid")
+    source_deleted = bool(row.get("source_is_deleted"))
+    effective = _include_in_dynamic_is_effective(row)
+    return {
+        "leaf_identity": f"{row['source_key']}:{row['record_key']}:{row['row_id']}",
+        "parent_stable_identity": f"{row['source_key']}:{row['record_key']}",
+        "record_key": str(row["row_id"]),
+        "occurrence": int(row["sort_order"]),
+        "project_id": str(row["recognized_project_id"] or ""),
+        "project_name": str(row["recognized_project_name"] or row["project_name"] or ""),
+        "cost_code": str(row["recognized_cost_code"] or row["cost_code"] or ""),
+        "cost_code_description": str(row["recognized_cost_code_desc"] or ""),
+        "amount": str(row["split_amount"]),
+        "currency": str(currency),
+        "recognition_source": "user" if row["is_user_modified"] else "automatic",
+        "recognition_rule": {
+            "project": str(row["recognized_project_state"] or ""),
+            "cost_code": str(row["recognized_cost_code_state"] or ""),
+        },
+        "manual_override_state": {
+            "is_user_modified": bool(row["is_user_modified"]),
+            "split_basis": str(row.get("split_basis") or ""),
+            "warning_flags": row.get("warning_flags"),
+        },
+        "contract_attribution": contracts,
+        "vendor_attribution": {
+            "vendor_id": str(row.get("vendor_id") or ""),
+            "vendor_name": str(row.get("vendor_name") or ""),
+        },
+        "other_attribution": {
+            "output_revision": int(row["output_revision"]),
+            "level": int(row["level"]),
+        },
+        "deleted": source_deleted,
+        "effective": effective and not source_deleted,
+        "is_leaf": bool(row["is_leaf"]),
+        "rounding_delta": str(rounding_delta),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        scenario = json.loads(args.scenario.read_text(encoding="utf-8"))
+        producer = scenario.get("producer_inputs") if isinstance(scenario, dict) else None
+        if not isinstance(producer, Mapping):
+            raise ProducerInputError("producer_inputs_missing")
+        reject_caller_control(producer)
+        tracked_execution_contract()
+        operation_inputs = validate_operation_inputs(producer.get("operation_inputs"))
+        view_paths = resolve_view_paths(producer.get("runtime_scope"))
+        api_url = _loopback_url(os.environ.get("COSTFLOW_SEMANTIC_API_URL", ""), schemes={"http", "https"})
+        dsn = _loopback_url(
+            os.environ.get("COSTFLOW_SEMANTIC_CLOUD_DSN", ""),
+            schemes={"postgres", "postgresql"},
+            database_prefix="costflow_semantic_",
+        )
+        tokens = {
+            "account_a": os.environ.get("COSTFLOW_SEMANTIC_ACCOUNT_A_TOKEN", ""),
+            "account_b": os.environ.get("COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN", ""),
+        }
+        if not all(tokens.values()):
+            raise ProducerInputError("cloud_account_tokens_missing")
+        run_id = f"semantic-{uuid.uuid4().hex}"
+        operation_responses: dict[str, Any] = {}
+        api_trace = []
+        for operation in REQUIRED_OPERATION_SEQUENCE:
+            body = operation_inputs[operation]
+            operation_id = f"{run_id}:{operation}"
+            started = time.perf_counter()
+            status, response, _headers = _http_json(
+                api_url,
+                method=CLOUD_OPERATION_METHOD,
+                path=CLOUD_OPERATION_PATH,
+                token=tokens["account_a"],
+                operation_id=operation_id,
+                body=body,
+            )
+            operation_responses[operation] = response
+            api_trace.append(
+                {
+                    "method": CLOUD_OPERATION_METHOD,
+                    "path": CLOUD_OPERATION_PATH,
+                    "status_code": status,
+                    "operation_id": operation_id,
+                    "response_hash": canonical_hash(response),
+                    "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+                }
+            )
+        clients: dict[str, Any] = {}
+        for account, token in tokens.items():
+            views = {}
+            for view, path in view_paths.items():
+                _status, response, _headers = _http_json(
+                    api_url,
+                    method="GET",
+                    path=str(path),
+                    token=token,
+                    operation_id=f"{run_id}:view:{account}:{view}",
+                )
+                views[str(view)] = _view_evidence(response)
+            clients[account] = {"views": views}
+        pg = _pg_readback(dsn, run_id=run_id)
+        runtime_evidence = {
+            "operation": {
+                key: _semantic_records(value, source=f"operation:{key}")
+                for key, value in operation_responses.items()
+            },
+            "view": clients["account_a"]["views"],
+            "postgres": pg,
+        }
+        fixtures = {
+            fixture_id: _resolve_fixed_evidence(selector, runtime_evidence)
+            for fixture_id, selector in CLOUD_FIXTURE_EVIDENCE.items()
+        }
+        rule_invocations = []
+        for rule_id in sorted(REQUIRED_RULE_IDS):
+            selector = CLOUD_RULE_EVIDENCE[rule_id]
+            selected = _resolve_fixed_evidence(selector, runtime_evidence)
+            rule_invocations.append(
+                {
+                    "rule_id": rule_id,
+                    "status": "passed",
+                    "selector": list(selector),
+                    "producer": _producer_label(selector),
+                    "result_hash": canonical_hash(selected),
+                }
+            )
+        binding = {
+            "source_content_hash": scenario["active_source_manifest"]["content_hash"],
+            "project_mapping_revision": scenario["project_mapping_revision"],
+            "cost_code_dict_revision": scenario["cost_code_dict_revision"],
+            **scenario["release_identity"],
+        }
+        evidence = {
+            "schema_version": SCHEMA_VERSION,
+            "execution_path": "cloud_api_job_postgres",
+            "input_binding": binding,
+            "rule_invocations": rule_invocations,
+            "differential_fixtures": fixtures,
+            "leaf_rows": pg["leaf_rows"],
+            "operations": {
+                operation: _semantic_records(response, source=f"operation:{operation}")
+                for operation, response in operation_responses.items()
+            },
+            "views": clients["account_a"]["views"],
+            "clients": clients,
+            "execution_trace": {
+                "api_requests": api_trace,
+                "jobs": [
+                    {
+                        "job_id": str(row["job_id"]),
+                        "job_type": str(row["job_type"]),
+                        "status": str(row["status"]),
+                        "output_revision": int(row["output_revision"]),
+                    }
+                    for row in pg["jobs"]
+                ],
+            },
+            "postgres_readback_hash": canonical_hash(pg),
+        }
+        args.output.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+        return 0
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(json.dumps({"ready": False, "error_code": str(exc).split(":", 1)[0]}))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,608 @@
+#!/usr/bin/env python3
+"""Produce fixed semantic reference evidence from the approved 2.1.27 oracle.
+
+The 2.1.27 database is copied by its established ``correctness_oracle`` and is
+never connected to the current runtime.  User-approved post-2.1.27 semantics
+use code-owned independent invariants/shared pure modules and are labelled as
+such; they are never presented as legacy equivalence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from business_api.semantic_parity import (  # noqa: E402
+    REQUIRED_RULE_IDS,
+    complex_financial_golden_fixture,
+    golden_split_fixture,
+)
+from business_api.semantic_parity_producers import (  # noqa: E402
+    CLOUD_FIXTURE_EVIDENCE,
+    CLOUD_RULE_EVIDENCE,
+    ProducerInputError,
+    apply_reference_operations,
+    build_reference_views,
+    canonical_hash,
+    is_effective_in_dynamic_cost,
+    reject_caller_control,
+    semantic_record_from_input,
+    tracked_execution_contract,
+    verify_legacy_root,
+)
+
+SCHEMA_VERSION = "costflow.semantic_parity_legacy_actual.v2"
+SOURCE_COUNTS = {"speed_lark": 24_295, "payment_lark": 2_770, "ramp": 3_076}
+_SQLITE_COMPONENT_SUFFIXES = {"database": "", "wal": "-wal", "shm": "-shm"}
+
+_USER_APPROVED_RULES = frozenset(
+    {
+        "finance.six_metrics",
+        "finance.off_process",
+        "finance.summary_views",
+        "lifecycle.delete_restore",
+        "mutation.revision_idempotency",
+    }
+)
+_SHARED_CANONICAL_RULES = frozenset({"ai.result_writeback"})
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _load_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _validated_sqlite_components(binding: Mapping[str, Any]) -> dict[str, Path]:
+    if binding.get("schema_version") != "costflow.sqlite_wal_triplet.v1":
+        raise ProducerInputError("legacy_oracle_database_binding_schema_invalid")
+    components = binding.get("components")
+    if not isinstance(components, Mapping) or set(components) != set(
+        _SQLITE_COMPONENT_SUFFIXES
+    ):
+        raise ProducerInputError("legacy_oracle_database_components_incomplete")
+    database = components.get("database")
+    if not isinstance(database, Mapping):
+        raise ProducerInputError("legacy_oracle_database_component_invalid")
+    database_path = Path(str(database.get("path") or "")).resolve(strict=False)
+    paths: dict[str, Path] = {}
+    normalized: dict[str, dict[str, Any]] = {}
+    for name, suffix in _SQLITE_COMPONENT_SUFFIXES.items():
+        component = components.get(name)
+        if not isinstance(component, Mapping):
+            raise ProducerInputError(f"legacy_oracle_{name}_component_invalid")
+        path = Path(str(component.get("path") or "")).resolve(strict=False)
+        if path != Path(f"{database_path}{suffix}"):
+            raise ProducerInputError(f"legacy_oracle_{name}_path_invalid")
+        expected_sha = str(component.get("sha256") or "").lower()
+        expected_bytes = component.get("bytes")
+        if (
+            not path.is_file()
+            or len(expected_sha) != 64
+            or expected_bytes != path.stat().st_size
+            or _sha256(path) != expected_sha
+        ):
+            raise ProducerInputError(f"legacy_oracle_{name}_binding_mismatch")
+        paths[name] = path
+        normalized[name] = {
+            "path": str(path),
+            "bytes": expected_bytes,
+            "sha256": expected_sha,
+        }
+    expected_binding_sha = canonical_hash(normalized)
+    if binding.get("binding_sha256") != expected_binding_sha:
+        raise ProducerInputError("legacy_oracle_database_binding_hash_mismatch")
+    return paths
+
+
+def copy_bound_sqlite_triplet(binding: Mapping[str, Any], destination: Path) -> Path:
+    """Copy one fully bound DB/WAL/SHM set and reject any concurrent drift."""
+    source_paths = _validated_sqlite_components(binding)
+    destination.mkdir(parents=True, exist_ok=False)
+    target_db = destination / source_paths["database"].name
+    target_paths = {
+        name: Path(f"{target_db}{suffix}")
+        for name, suffix in _SQLITE_COMPONENT_SUFFIXES.items()
+    }
+    for name in _SQLITE_COMPONENT_SUFFIXES:
+        shutil.copy2(source_paths[name], target_paths[name])
+    # Re-read the live source only after the complete triplet has been copied.
+    # A writer touching any component during this short window invalidates the
+    # snapshot rather than letting SQLite consume an unbound WAL generation.
+    _validated_sqlite_components(binding)
+    components = binding["components"]
+    for name, target in target_paths.items():
+        expected = components[name]
+        if target.stat().st_size != expected["bytes"] or _sha256(target) != expected["sha256"]:
+            raise ProducerInputError(f"legacy_oracle_{name}_snapshot_mismatch")
+    return target_db
+
+
+def load_canonical_input(path: Path, expected_sha256: str) -> dict[str, Any]:
+    if _sha256(path) != str(expected_sha256 or "").lower():
+        raise ProducerInputError("canonical_raw_sha256_mismatch")
+    payload = _load_json(path)
+    if not isinstance(payload, dict) or payload.get("schema_version") != "costflow.canonical_raw.v1":
+        raise ProducerInputError("canonical_raw_schema_invalid")
+    records = payload.get("records")
+    if not isinstance(records, list) or len(records) != 30_141:
+        raise ProducerInputError("canonical_raw_record_count_mismatch")
+    identities: set[tuple[str, str]] = set()
+    counts: Counter[str] = Counter()
+    for row in records:
+        if not isinstance(row, dict):
+            raise ProducerInputError("canonical_raw_record_invalid")
+        source_key = str(row.get("source_key") or "")
+        record_key = str(row.get("record_key") or "")
+        if source_key not in SOURCE_COUNTS or not record_key or row.get("is_deleted") not in (0, False):
+            raise ProducerInputError("canonical_raw_identity_invalid")
+        fields = row.get("canonical_fields")
+        if not isinstance(fields, dict):
+            raise ProducerInputError("canonical_raw_fields_missing")
+        revision = row.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ProducerInputError("canonical_raw_revision_invalid")
+        identity = (source_key, record_key)
+        if identity in identities:
+            raise ProducerInputError("canonical_raw_identity_duplicate")
+        identities.add(identity)
+        counts[source_key] += 1
+    if dict(counts) != SOURCE_COUNTS:
+        raise ProducerInputError("canonical_raw_source_counts_mismatch")
+    return payload
+
+
+def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Path) -> int:
+    sys.path.insert(0, str(legacy_root))
+    from costflow.services.correctness_oracle import load_headless, view_snapshot
+
+    artifact = _load_json(artifact_path)
+    context = load_headless(str(db_path), copy_first=True)
+    if context is None:
+        raise ProducerInputError("legacy_oracle_database_unreadable")
+    try:
+        leaves, source_records = _legacy_actual_rows(context, artifact)
+        snapshot = view_snapshot(context)
+        view_amount_cells = {
+            view: [
+                {"row_id": row_id, "metric": metric, "value": value}
+                for (row_id, metric), value in sorted(cells.items())
+            ]
+            for view, cells in snapshot.cells.items()
+        }
+        output.write_text(
+            json.dumps(
+                {
+                    "leaf_rows": leaves,
+                    "source_records": source_records,
+                    "view_amount_cells": view_amount_cells,
+                    "invocation": {
+                        "target": "costflow.services.correctness_oracle.load_headless",
+                        "result_hash": canonical_hash(
+                            {"leaf_rows": leaves, "source_records": source_records}
+                        ),
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    finally:
+        context.db.close()
+    return 0
+
+
+def _record_source(record: Any, canonical_by_key: Mapping[str, Mapping[str, Any]]) -> str:
+    key = str(record.record_key or "")
+    row = canonical_by_key.get(key)
+    if row is None:
+        raise ProducerInputError("legacy_record_not_in_canonical_manifest")
+    return str(row["source_key"])
+
+
+def _include_in_dynamic_is_effective(record: Any) -> bool:
+    return is_effective_in_dynamic_cost(record.get("include_in_dynamic"))
+
+
+def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list[dict], list[dict]]:
+    canonical_rows = artifact.get("records")
+    if not isinstance(canonical_rows, list):
+        raise ProducerInputError("canonical_raw_records_missing")
+    canonical_by_key = {str(row["record_key"]): row for row in canonical_rows}
+    actual_keys = {str(record.record_key or "") for record in context.records}
+    if actual_keys != set(canonical_by_key):
+        raise ProducerInputError("legacy_canonical_record_key_set_mismatch")
+    record_by_id = {int(record.record_id): record for record in context.records}
+    children_by_record: dict[int, list[Any]] = {}
+    for split in context.engine.all_rows.values():
+        if int(split.level) not in (0, 3) or bool(getattr(split, "is_off_process", False)):
+            continue
+        children_by_record.setdefault(int(split.record_id), []).append(split)
+    leaves: list[dict[str, Any]] = []
+    source_records: list[dict[str, Any]] = []
+    for record_id, record in sorted(record_by_id.items()):
+        source_key = _record_source(record, canonical_by_key)
+        canonical = canonical_by_key[str(record.record_key)]
+        revision = int(canonical.get("revision") or 0)
+        splits = sorted(children_by_record.get(record_id, []), key=lambda item: (item.sort_order, item.row_id))
+        if not splits:
+            raise ProducerInputError("legacy_active_record_has_no_leaf")
+        parent_amount = float(record.get("amount") or 0)
+        split_total = sum(float(item.split_amount or 0) for item in splits)
+        source_leaf_rows = []
+        for split in splits:
+            fields = canonical["canonical_fields"]
+            currency = fields.get("currency") or fields.get("currency_code")
+            if currency is None:
+                raise ProducerInputError("legacy_leaf_currency_missing")
+            contracts = context.contracts_by_row.get(str(split.row_id), ())
+            contract_ids = sorted(
+                str(getattr(item, "contract_id", item) or "") for item in contracts
+            )
+            derived = dict(record.derived or {})
+            leaf = {
+                "leaf_identity": f"{source_key}:{record.record_key}:{split.row_id}",
+                "parent_stable_identity": f"{source_key}:{record.record_key}",
+                "record_key": str(split.row_id),
+                "occurrence": int(split.sort_order),
+                "project_id": str(split.recognized_project_id or ""),
+                "project_name": str(split.recognized_project_name or split.project_name or ""),
+                "cost_code": str(split.recognized_cost_code or split.cost_code or ""),
+                "cost_code_description": str(split.recognized_cost_code_desc or ""),
+                "amount": str(split.split_amount),
+                "currency": str(currency),
+                "recognition_source": "user" if split.is_user_modified else "automatic",
+                "recognition_rule": {
+                    "project": str(split.recognized_project_state or ""),
+                    "cost_code": str(split.recognized_cost_code_state or ""),
+                },
+                "manual_override_state": {
+                    "is_user_modified": bool(split.is_user_modified),
+                    "split_basis": str(split.split_basis or ""),
+                    "warning_flags": list(split.warning_flags or ()),
+                },
+                "contract_attribution": contract_ids,
+                "vendor_attribution": {
+                    "vendor_id": str(derived.get("recognized_vendor_id") or ""),
+                    "vendor_name": str(derived.get("recognized_vendor_name") or ""),
+                },
+                "other_attribution": {"record_id": record_id, "source_key": source_key},
+                "deleted": bool(canonical.get("is_deleted")),
+                "effective": _include_in_dynamic_is_effective(record),
+                "is_leaf": True,
+                "rounding_delta": str(parent_amount - split_total),
+            }
+            leaves.append(leaf)
+            source_leaf_rows.append(leaf)
+        semantic_input = {
+            "record_identity": f"{source_key}:{record.record_key}",
+            "amount": record.get("amount"),
+            "project": sorted({row["project_id"] for row in source_leaf_rows}),
+            "cost_code": sorted({row["cost_code"] for row in source_leaf_rows}),
+            "contract_attribution": sorted(
+                {
+                    contract_id
+                    for row in source_leaf_rows
+                    for contract_id in row["contract_attribution"]
+                }
+            ),
+            "split_result": source_leaf_rows,
+        }
+        source_records.append(semantic_record_from_input(semantic_input, revision=revision))
+    if len(source_records) != 30_141:
+        raise ProducerInputError("legacy_source_record_count_mismatch")
+    return leaves, source_records
+
+
+def _resolve_reference(selector: tuple[str, ...], runtime: Mapping[str, Any]) -> Any:
+    kind = selector[0]
+    if kind == "view_details":
+        value = runtime["view"][selector[1]]["details"]
+    elif kind == "view":
+        value = runtime["view"][selector[1]]
+    elif kind == "operation":
+        value = runtime["operation"][selector[1]]
+    elif kind == "operation_pair":
+        value = [runtime["operation"][selector[1]], runtime["operation"][selector[2]]]
+    elif kind == "postgres":
+        # Reference producer has no PostgreSQL.  These fixed selectors bind to
+        # the corresponding actual 2.1.27 source/leaf/mutation oracle output.
+        value = runtime["legacy"][selector[1]]
+        if len(selector) == 3:
+            value = value[selector[2]]
+    else:
+        raise ProducerInputError("tracked_reference_selector_invalid")
+    if value in (None, "", [], {}):
+        raise ProducerInputError("tracked_reference_evidence_empty")
+    return value
+
+
+def _oracle_source(rule_id: str) -> str:
+    if rule_id in _USER_APPROVED_RULES:
+        return "INDEPENDENT_USER_APPROVED"
+    if rule_id in _SHARED_CANONICAL_RULES:
+        return "SHARED_CANONICAL"
+    return "ORACLE_2_1_27"
+
+
+def _fixture_oracle_source(
+    selector: tuple[str, ...], view_sources: Mapping[str, str]
+) -> str:
+    if selector[0] in {"operation", "operation_pair"}:
+        return "INDEPENDENT_USER_APPROVED"
+    if selector[0] == "view_details":
+        return view_sources[selector[1]]
+    if selector[0] == "postgres":
+        return "SHARED_CANONICAL"
+    raise ProducerInputError("tracked_reference_selector_invalid")
+
+
+def _legacy_view_records(cells: list[Mapping[str, Any]], *, revision: int) -> list[dict[str, Any]]:
+    records = []
+    for cell in cells:
+        metric = str(cell.get("metric") or "")
+        value = cell.get("value")
+        semantic: dict[str, Any] = {
+            "record_identity": f"{cell.get('row_id')}:{metric}",
+            "amount": value,
+        }
+        if "incurred" in metric and "unincurred" not in metric:
+            semantic["incurred_cost"] = value
+        elif "paid" in metric:
+            semantic["paid_amount"] = value
+        elif "pending" in metric or "unincurred" in metric:
+            semantic["pending_cost"] = value
+        elif "dynamic" in metric:
+            semantic["dynamic_cost"] = value
+        elif "remaining" in metric:
+            semantic["remaining_unpaid"] = value
+        elif "overrun" in metric:
+            semantic["budget_overrun"] = value
+        records.append(semantic_record_from_input(semantic, revision=revision))
+    if not records:
+        raise ProducerInputError("legacy_view_snapshot_empty")
+    return records
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--worker", action="store_true")
+    parser.add_argument("--artifact", type=Path)
+    parser.add_argument("--legacy-db", type=Path)
+    parser.add_argument("--legacy-root", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.worker:
+            if not args.artifact or not args.legacy_db or not args.legacy_root:
+                raise ProducerInputError("legacy_worker_inputs_missing")
+            return _worker(
+                artifact_path=args.artifact,
+                db_path=args.legacy_db,
+                output=args.output,
+                legacy_root=args.legacy_root,
+            )
+        scenario = _load_json(args.scenario)
+        producer = scenario.get("producer_inputs") if isinstance(scenario, dict) else None
+        if not isinstance(producer, dict):
+            raise ProducerInputError("producer_inputs_missing")
+        reject_caller_control(producer)
+        tracked_execution_contract()
+        legacy_root = Path(str(producer.get("legacy_root") or ""))
+        legacy_identity = verify_legacy_root(legacy_root)
+        canonical = producer.get("canonical_raw")
+        if not isinstance(canonical, dict):
+            raise ProducerInputError("canonical_raw_binding_missing")
+        artifact_path = Path(str(canonical.get("path") or ""))
+        artifact = load_canonical_input(artifact_path, str(canonical.get("sha256") or ""))
+        db_binding = producer.get("legacy_oracle_db")
+        if not isinstance(db_binding, Mapping):
+            raise ProducerInputError("legacy_oracle_database_binding_missing")
+        with tempfile.TemporaryDirectory(prefix="costflow-legacy-semantic-") as temp_dir:
+            db_path = copy_bound_sqlite_triplet(
+                db_binding,
+                Path(temp_dir) / "bound-oracle",
+            )
+            worker_out = Path(temp_dir) / "worker.json"
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--worker",
+                    "--artifact",
+                    str(artifact_path),
+                    "--legacy-db",
+                    str(db_path),
+                    "--legacy-root",
+                    str(legacy_root),
+                    "--output",
+                    str(worker_out),
+                ],
+                cwd=legacy_root,
+                check=False,
+                capture_output=True,
+                timeout=7200,
+            )
+            if completed.returncode != 0 or not worker_out.is_file():
+                raise ProducerInputError("legacy_isolated_execution_failed")
+            worker = _load_json(worker_out)
+        operations = apply_reference_operations(producer.get("operation_inputs"))
+        views = build_reference_views(
+            worker["source_records"],
+            revision=max(int(row.get("revision") or 0) for row in artifact["records"]),
+        )
+        view_revision = max(int(row.get("revision") or 0) for row in artifact["records"])
+        legacy_view_map = {
+            "flow": "flow",
+            "cost_code": "cost_code",
+            "supplier": "supplier",
+            "fee_category": "fee_category",
+        }
+        for target_view, oracle_view in legacy_view_map.items():
+            details = _legacy_view_records(
+                worker["view_amount_cells"].get(oracle_view, []),
+                revision=view_revision,
+            )
+            summary = {"record_count": len(details)}
+            views[target_view] = {
+                "details": details,
+                "summary": summary,
+                "revision": str(view_revision),
+                "content_hash": canonical_hash({"details": details, "summary": summary}),
+            }
+        runtime = {
+            "operation": operations,
+            "view": views,
+            "legacy": {
+                "leaf_rows": worker["leaf_rows"],
+                "mutations": operations,
+                "ai_writeback": operations["edit"],
+                "source": {
+                    source: {
+                        "row_count": count,
+                        "content_hash": canonical_hash(
+                            [
+                                row
+                                for row in artifact["records"]
+                                if row["source_key"] == source
+                            ]
+                        ),
+                    }
+                    for source, count in SOURCE_COUNTS.items()
+                },
+            },
+        }
+        fixtures = {
+            fixture_id: _resolve_reference(selector, runtime)
+            for fixture_id, selector in CLOUD_FIXTURE_EVIDENCE.items()
+        }
+        # User-approved finance/split Golden remain independent immutable oracles.
+        finance = complex_financial_golden_fixture()
+        split = golden_split_fixture()
+        finance_identity = operations["offprocess_payments"][0]["record_identity"]
+        finance_reference = semantic_record_from_input(
+            {
+                "record_identity": finance_identity,
+                "project": "golden-project",
+                "cost_code": "golden-cost-code",
+                "amount": finance["expected"]["incurred_cost"],
+                "contract_attribution": ["contract-a", "contract-b"],
+                "split_result": finance["input"],
+                "incurred_cost": finance["expected"]["incurred_cost"],
+                "paid_amount": finance["expected"]["paid_amount"],
+                "pending_cost": finance["expected"]["pending_cost"],
+                "dynamic_cost": finance["expected"]["dynamic_cost"],
+                "remaining_unpaid": finance["expected"]["remaining_unpaid"],
+                "budget_overrun": finance["expected"]["budget_overrun"],
+            },
+            revision=operations["offprocess_payments"][0]["revision"],
+        )
+        fixtures["finance.complex_contract_off_process.v1"] = [finance_reference]
+        view_oracle_sources = {
+            view: (
+                "ORACLE_2_1_27"
+                if view in {"flow", "cost_code", "supplier", "fee_category"}
+                else "INDEPENDENT_USER_APPROVED"
+                if view in {"cost_summary", "metrics", "payment", "cost_report", "off_process_cost"}
+                else "SHARED_CANONICAL"
+            )
+            for view in views
+        }
+        for view, source in view_oracle_sources.items():
+            if source != "INDEPENDENT_USER_APPROVED":
+                continue
+            details = [finance_reference]
+            summary = dict(finance["expected"])
+            views[view] = {
+                "details": details,
+                "summary": summary,
+                "revision": str(finance_reference["revision"]),
+                "content_hash": canonical_hash({"details": details, "summary": summary}),
+            }
+        rule_invocations = []
+        for rule_id in sorted(REQUIRED_RULE_IDS):
+            selected = _resolve_reference(CLOUD_RULE_EVIDENCE[rule_id], runtime)
+            rule_invocations.append(
+                {
+                    "rule_id": rule_id,
+                    "status": "passed",
+                    "oracle_source": _oracle_source(rule_id),
+                    "target": (
+                        worker["invocation"]["target"]
+                        if _oracle_source(rule_id) == "ORACLE_2_1_27"
+                        else "business_api.semantic_parity_producers"
+                    ),
+                    "result_hash": canonical_hash(selected),
+                }
+            )
+        binding = {
+            "source_content_hash": scenario["active_source_manifest"]["content_hash"],
+            "project_mapping_revision": scenario["project_mapping_revision"],
+            "cost_code_dict_revision": scenario["cost_code_dict_revision"],
+            **scenario["release_identity"],
+        }
+        evidence = {
+            "schema_version": SCHEMA_VERSION,
+            "execution_path": "legacy_canonical_pure",
+            "input_binding": binding,
+            "legacy_oracle": {
+                **legacy_identity,
+                "database_binding_sha256": db_binding["binding_sha256"],
+                "database_components": {
+                    name: {
+                        "bytes": component["bytes"],
+                        "sha256": component["sha256"],
+                    }
+                    for name, component in db_binding["components"].items()
+                },
+            },
+            "canonical_raw_sha256": _sha256(artifact_path),
+            "rule_invocations": rule_invocations,
+            "differential_fixtures": fixtures,
+            "leaf_rows": worker["leaf_rows"],
+            "operations": operations,
+            "operation_oracle_sources": {
+                operation: "INDEPENDENT_USER_APPROVED" for operation in operations
+            },
+            "views": views,
+            "view_oracle_sources": view_oracle_sources,
+            "fixture_oracle_sources": {
+                fixture_id: _fixture_oracle_source(
+                    CLOUD_FIXTURE_EVIDENCE[fixture_id], view_oracle_sources
+                )
+                for fixture_id in fixtures
+            },
+            "independent_oracles": {
+                "financial": finance,
+                "split": split,
+            },
+        }
+        args.output.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+        return 0
+    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
+        print(json.dumps({"ready": False, "error_code": str(exc).split(":", 1)[0]}))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

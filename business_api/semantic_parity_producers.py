@@ -1,0 +1,341 @@
+"""Tracked execution contract for semantic-parity evidence producers.
+
+The scenario supplies data and runtime values only.  It cannot select modules,
+HTTP paths, database queries, coverage, or output selectors; those are frozen in
+this exact-H module so a caller cannot manufacture a green comparison.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+from collections.abc import Mapping
+from copy import deepcopy
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from .semantic_parity import (
+    REQUIRED_OPERATION_SEQUENCE,
+    REQUIRED_RULE_IDS,
+    REQUIRED_VIEW_KEYS,
+    SEMANTIC_COMPARISON_FIELDS,
+)
+
+LEGACY_COMMIT = "08a6e0c0662752ee8797a8a0af288ae02d3932a2"
+LEGACY_TREE = "4edf410f21026441a88e772648a331e3187629db"
+
+# Paths and methods are deliberately code-owned.  Values inside mutation bodies
+# are supplied by the canonical scenario, but the caller cannot redirect them.
+CLOUD_OPERATION_METHOD = "POST"
+CLOUD_OPERATION_PATH = "/mutations"
+CLOUD_VIEW_PATHS = {
+    "cost_summary": "/read-models/cost-summary",
+    "project_info": "/read-models/project-info",
+    "cost_code": "/read-models/analysis/cost_code",
+    "flow": "/read-models/flow-projection",
+    "supplier": "/read-models/analysis/supplier",
+    "metrics": "/read-models/analysis/metrics",
+    "fee_category": "/read-models/analysis/fee_category",
+    "cost_code_dict": "/read-models/cost-code-dict",
+    "project_budget": "/read-models/project-budgets/{project_id}",
+    "contract_ledger": "/read-models/contract-ledger",
+    "worker_roster": "/read-models/worker-roster",
+    "payment": "/read-models/analysis/payment",
+    "cost_report": "/read-models/cost-report",
+    "off_process_cost": "/read-models/off-process-costs",
+}
+
+# Each rule is tied to a concrete runtime receipt.  The cloud adapter resolves
+# these selectors only from actual HTTP/PG results and hashes the selected value.
+CLOUD_RULE_EVIDENCE = {
+    "import.source_speed_lark": ("postgres", "source", "speed_lark"),
+    "import.source_payment_lark": ("postgres", "source", "payment_lark"),
+    "import.source_ramp": ("postgres", "source", "ramp"),
+    "import.contract_ledger": ("view", "contract_ledger"),
+    "import.cost_code_dict": ("view", "cost_code_dict"),
+    "import.off_process_cost": ("view", "off_process_cost"),
+    "import.project_area": ("view", "project_info"),
+    "import.project_budget": ("view", "project_budget"),
+    "import.project_master": ("view", "project_info"),
+    "import.vendor_master": ("view", "supplier"),
+    "import.worker_roster": ("view", "worker_roster"),
+    "recognition.project": ("postgres", "leaf_rows"),
+    "recognition.cost_code": ("postgres", "leaf_rows"),
+    "recognition.vendor": ("view", "supplier"),
+    "split.rebuild": ("postgres", "leaf_rows"),
+    "contract.attribution": ("operation", "contract_attribution"),
+    "finance.six_metrics": ("view", "cost_summary"),
+    "finance.off_process": ("operation", "offprocess_payments"),
+    "finance.summary_views": ("view", "cost_report"),
+    "lifecycle.delete_restore": ("operation_pair", "delete", "restore"),
+    "mutation.revision_idempotency": ("postgres", "mutations"),
+    "ai.result_writeback": ("postgres", "ai_writeback"),
+}
+
+CLOUD_FIXTURE_EVIDENCE = {
+    "import.contract_ledger.v1": ("view_details", "contract_ledger"),
+    "import.cost_code_dict.v1": ("view_details", "cost_code_dict"),
+    "import.off_process_cost.v1": ("view_details", "off_process_cost"),
+    "import.project_area.v1": ("view_details", "project_info"),
+    "import.project_budget.v1": ("view_details", "project_budget"),
+    "import.project_master.v1": ("view_details", "project_info"),
+    "import.vendor_master.v1": ("view_details", "supplier"),
+    "import.worker_roster.v1": ("view_details", "worker_roster"),
+    "recognition.vendor.v1": ("view_details", "supplier"),
+    "contract.attribution.v1": ("operation", "contract_attribution"),
+    "finance.complex_contract_off_process.v1": ("operation", "offprocess_payments"),
+    "finance.off_process_parent_child.v1": ("view_details", "off_process_cost"),
+}
+
+_FORBIDDEN_CONTROL_KEYS = frozenset(
+    {
+        "actions",
+        "candidate",
+        "coverage",
+        "evidence",
+        "expected",
+        "execution_plan",
+        "legacy_execution_plan",
+        "cloud_execution_plan",
+        "outputs",
+        "reference",
+        "selectors",
+        "targets",
+        "view_paths",
+    }
+)
+
+
+class ProducerInputError(ValueError):
+    """Fail-closed producer input error."""
+
+
+def is_effective_in_dynamic_cost(value: Any) -> bool:
+    """Normalize the existing bilingual include-in-dynamic false values."""
+    normalized = "" if value is None else str(value).strip().lower()
+    return normalized not in {"0", "false", "no", "否"}
+
+
+def canonical_hash(value: Any) -> str:
+    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def tracked_execution_contract() -> dict[str, Any]:
+    """Return the immutable 22-rule/10-operation/14-view exact-H contract."""
+    if set(CLOUD_VIEW_PATHS) != set(REQUIRED_VIEW_KEYS):
+        raise ProducerInputError("tracked_view_contract_incomplete")
+    if set(CLOUD_RULE_EVIDENCE) != set(REQUIRED_RULE_IDS):
+        raise ProducerInputError("tracked_rule_contract_incomplete")
+    return {
+        "operations": list(REQUIRED_OPERATION_SEQUENCE),
+        "operation_method": CLOUD_OPERATION_METHOD,
+        "operation_path": CLOUD_OPERATION_PATH,
+        "views": dict(CLOUD_VIEW_PATHS),
+        "rule_evidence": {key: list(value) for key, value in CLOUD_RULE_EVIDENCE.items()},
+        "fixture_evidence": {
+            key: list(value) for key, value in CLOUD_FIXTURE_EVIDENCE.items()
+        },
+    }
+
+
+def reject_caller_control(value: Any, *, path: str = "$") -> None:
+    """Reject any scenario attempt to choose the execution or expected output."""
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if str(key) in _FORBIDDEN_CONTROL_KEYS:
+                raise ProducerInputError(f"caller_execution_control_forbidden:{path}.{key}")
+            reject_caller_control(child, path=f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            reject_caller_control(child, path=f"{path}[{index}]")
+
+
+def validate_operation_inputs(value: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(value, Mapping) or set(value) != set(REQUIRED_OPERATION_SEQUENCE):
+        raise ProducerInputError("operation_inputs_incomplete")
+    reject_caller_control(value)
+    result: dict[str, dict[str, Any]] = {}
+    for operation, payload in value.items():
+        if not isinstance(payload, Mapping):
+            raise ProducerInputError("operation_input_invalid")
+        body = dict(payload)
+        if str(body.get("operation") or "") != operation:
+            raise ProducerInputError("operation_input_identity_mismatch")
+        result[str(operation)] = body
+    return result
+
+
+def resolve_view_paths(runtime_scope: Any) -> dict[str, str]:
+    if not isinstance(runtime_scope, Mapping):
+        raise ProducerInputError("runtime_scope_missing")
+    reject_caller_control(runtime_scope)
+    project_id = str(runtime_scope.get("project_id") or "").strip()
+    if not project_id:
+        raise ProducerInputError("runtime_scope_project_id_missing")
+    return {key: path.format(project_id=project_id) for key, path in CLOUD_VIEW_PATHS.items()}
+
+
+def verify_legacy_root(root: Path) -> dict[str, str]:
+    """Require the approved detached 2.1.27 oracle and a clean worktree."""
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        tree = subprocess.run(
+            ["git", "rev-parse", "HEAD^{tree}"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--short"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ProducerInputError("legacy_root_unreadable") from exc
+    if commit != LEGACY_COMMIT or tree != LEGACY_TREE or status:
+        raise ProducerInputError("legacy_root_identity_mismatch")
+    return {"commit": commit, "tree": tree}
+
+
+def semantic_record_from_input(
+    value: Mapping[str, Any], *, revision: int, deleted: bool | None = None
+) -> dict[str, Any]:
+    """Normalize raw operation/source values without accepting expected output."""
+    source = dict(value.get("payload") or value.get("canonical_fields") or value)
+    identity = str(
+        source.get("record_identity")
+        or source.get("record_key")
+        or source.get("entity_id")
+        or value.get("entity_id")
+        or value.get("record_key")
+        or ""
+    ).strip()
+    if not identity:
+        raise ProducerInputError("semantic_input_identity_missing")
+    project = source.get("project") or source.get("project_id") or ""
+    cost_code = source.get("cost_code") or source.get("recognized_cost_code") or ""
+    amount = _decimal_text(source.get("amount", 0))
+    split_result = source.get("split_result")
+    if split_result is None:
+        split_result = source.get("leaf_rows") or []
+    record = {
+        "record_identity": identity,
+        "project": project,
+        "cost_code": cost_code,
+        "amount": amount,
+        "contract_attribution": source.get("contract_attribution")
+        or source.get("contract_ids")
+        or [],
+        "split_result": deepcopy(split_result),
+        "incurred_cost": _decimal_text(source.get("incurred_cost", 0)),
+        "paid_amount": _decimal_text(source.get("paid_amount", 0)),
+        "pending_cost": _decimal_text(source.get("pending_cost", 0)),
+        "dynamic_cost": _decimal_text(source.get("dynamic_cost", 0)),
+        "remaining_unpaid": _decimal_text(source.get("remaining_unpaid", 0)),
+        "budget_overrun": _decimal_text(source.get("budget_overrun", 0)),
+        "deleted": bool(source.get("deleted", False) if deleted is None else deleted),
+        "revision": int(revision),
+    }
+    if set(record) != set(SEMANTIC_COMPARISON_FIELDS):
+        raise ProducerInputError("semantic_record_contract_corrupt")
+    return record
+
+
+def apply_reference_operations(
+    operation_inputs: Mapping[str, Mapping[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Fixed immutable ten-operation oracle; no I/O and no caller selectors."""
+    inputs = validate_operation_inputs(operation_inputs)
+    state: dict[str, dict[str, Any]] = {}
+    revision_by_identity: dict[str, int] = {}
+    outputs: dict[str, list[dict[str, Any]]] = {}
+    for operation in REQUIRED_OPERATION_SEQUENCE:
+        raw = inputs[operation]
+        payload = dict(raw.get("payload") or {})
+        identity = str(
+            raw.get("entity_id") or payload.get("record_key") or payload.get("entity_id") or ""
+        ).strip()
+        if not identity:
+            raise ProducerInputError(f"operation_entity_identity_missing:{operation}")
+        current = deepcopy(state.get(identity, payload))
+        if operation in {"create", "reimport"}:
+            current = deepcopy(payload)
+        elif operation in {"edit", "dict_revision", "contract_attribution", "offprocess_payments"}:
+            current.update(payload)
+        elif operation == "delete":
+            current["deleted"] = True
+        elif operation == "restore":
+            current["deleted"] = False
+        elif operation == "concurrent_edit":
+            expected = int(raw.get("expected_revision") or 0)
+            actual = revision_by_identity.get(identity, 0)
+            if expected != actual:
+                current = deepcopy(state.get(identity, current))
+            else:
+                current.update(payload)
+        elif operation == "job_retry":
+            current = deepcopy(state.get(identity, current))
+        revision = revision_by_identity.get(identity, 0) + (
+            0 if operation == "job_retry" else 1
+        )
+        revision_by_identity[identity] = revision
+        current["entity_id"] = identity
+        state[identity] = deepcopy(current)
+        outputs[operation] = [
+            semantic_record_from_input(current, revision=revision, deleted=current.get("deleted"))
+        ]
+    return outputs
+
+
+def build_reference_views(
+    records: list[dict[str, Any]], *, revision: int
+) -> dict[str, dict[str, Any]]:
+    """Project the same canonical semantic rows into the fixed fourteen view contracts."""
+    if not records:
+        raise ProducerInputError("reference_view_records_empty")
+    details = [deepcopy(record) for record in records]
+    summary = {
+        "record_count": len(details),
+        "amount": _decimal_text(sum(Decimal(str(row["amount"])) for row in details)),
+        "incurred_cost": _decimal_text(
+            sum(Decimal(str(row["incurred_cost"])) for row in details)
+        ),
+        "paid_amount": _decimal_text(sum(Decimal(str(row["paid_amount"])) for row in details)),
+        "pending_cost": _decimal_text(
+            sum(Decimal(str(row["pending_cost"])) for row in details)
+        ),
+        "dynamic_cost": _decimal_text(
+            sum(Decimal(str(row["dynamic_cost"])) for row in details)
+        ),
+        "remaining_unpaid": _decimal_text(
+            sum(Decimal(str(row["remaining_unpaid"])) for row in details)
+        ),
+        "budget_overrun": _decimal_text(
+            sum(Decimal(str(row["budget_overrun"])) for row in details)
+        ),
+    }
+    content_hash = canonical_hash({"details": details, "summary": summary})
+    return {
+        view: {
+            "details": deepcopy(details),
+            "summary": deepcopy(summary),
+            "revision": str(revision),
+            "content_hash": content_hash,
+        }
+        for view in REQUIRED_VIEW_KEYS
+    }
+
+
+def _decimal_text(value: Any) -> str:
+    try:
+        return format(Decimal(str(value or 0)), "f")
+    except (ArithmeticError, ValueError) as exc:
+        raise ProducerInputError("semantic_numeric_input_invalid") from exc

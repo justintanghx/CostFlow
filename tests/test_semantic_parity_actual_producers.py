@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+from business_api.semantic_parity import (
+    REQUIRED_OPERATION_SEQUENCE,
+    REQUIRED_RULE_IDS,
+    REQUIRED_VIEW_KEYS,
+)
+from business_api.semantic_parity_producers import (
+    CLOUD_OPERATION_PATH,
+    CLOUD_RULE_EVIDENCE,
+    CLOUD_VIEW_PATHS,
+    ProducerInputError,
+    apply_reference_operations,
+    build_reference_views,
+    is_effective_in_dynamic_cost,
+    reject_caller_control,
+    resolve_view_paths,
+    tracked_execution_contract,
+    validate_operation_inputs,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_script(name: str):
+    path = ROOT / "scripts" / name
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
+cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
+
+
+def test_tracked_contract_owns_all_rules_operations_and_views() -> None:
+    contract = tracked_execution_contract()
+
+    assert contract["operations"] == list(REQUIRED_OPERATION_SEQUENCE)
+    assert set(contract["views"]) == set(REQUIRED_VIEW_KEYS)
+    assert set(contract["rule_evidence"]) == set(REQUIRED_RULE_IDS)
+    assert set(CLOUD_RULE_EVIDENCE) == set(REQUIRED_RULE_IDS)
+    assert set(CLOUD_VIEW_PATHS) == set(REQUIRED_VIEW_KEYS)
+    assert CLOUD_OPERATION_PATH == "/mutations"
+
+
+@pytest.mark.parametrize(
+    "key", ["actions", "coverage", "outputs", "targets", "cloud_execution_plan", "expected"]
+)
+def test_scenario_cannot_control_execution_or_expected_output(key: str) -> None:
+    with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
+        reject_caller_control({"nested": {key: {"forged": True}}})
+
+
+def test_operation_input_values_are_allowed_but_routes_are_not() -> None:
+    inputs = {
+        operation: {"operation": operation, "entity_type": "semantic_fixture"}
+        for operation in REQUIRED_OPERATION_SEQUENCE
+    }
+    assert validate_operation_inputs(inputs) == inputs
+
+    inputs["create"]["path"] = "/forged"
+    # Unknown business payload fields are validated later by the real API, but
+    # execution-control fields are never accepted here.
+    inputs["create"]["targets"] = ["forged"]
+    with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
+        validate_operation_inputs(inputs)
+
+
+def test_view_paths_are_tracked_and_only_scope_value_is_supplied() -> None:
+    paths = resolve_view_paths({"project_id": "project-1"})
+    assert paths["project_budget"].endswith("/project-1")
+    assert paths["cost_summary"] == "/read-models/cost-summary"
+
+    with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
+        resolve_view_paths({"project_id": "p", "view_paths": {"flow": "/forged"}})
+
+
+def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> None:
+    rows = []
+    for source, count in legacy.SOURCE_COUNTS.items():
+        rows.extend(
+            {
+                "source_key": source,
+                "record_key": f"{source}:{index}",
+                "revision": index,
+                "is_deleted": False,
+                "canonical_fields": {"amount": index},
+            }
+            for index in range(count)
+        )
+    path = tmp_path / "canonical.json"
+    path.write_text(
+        json.dumps({"schema_version": "costflow.canonical_raw.v1", "records": rows}),
+        encoding="utf-8",
+    )
+    digest = legacy._sha256(path)
+
+    assert len(legacy.load_canonical_input(path, digest)["records"]) == 30_141
+
+    rows[0]["is_deleted"] = True
+    path.write_text(
+        json.dumps({"schema_version": "costflow.canonical_raw.v1", "records": rows}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ProducerInputError, match="identity_invalid"):
+        legacy.load_canonical_input(path, legacy._sha256(path))
+
+
+def test_sqlite_oracle_triplet_is_bound_copied_and_tamper_closed(tmp_path) -> None:
+    db = tmp_path / "costflow.db"
+    db.write_bytes(b"database-generation")
+    Path(f"{db}-wal").write_bytes(b"wal-generation")
+    Path(f"{db}-shm").write_bytes(b"shm-generation")
+    binding = _load_script("phase9_semantic_parity_evidence.py")._sqlite_triplet_binding(db)
+
+    copied_db = legacy.copy_bound_sqlite_triplet(binding, tmp_path / "snapshot")
+
+    assert copied_db.read_bytes() == b"database-generation"
+    assert Path(f"{copied_db}-wal").read_bytes() == b"wal-generation"
+    assert Path(f"{copied_db}-shm").read_bytes() == b"shm-generation"
+
+    Path(f"{db}-wal").write_bytes(b"tampered-wal")
+    with pytest.raises(ProducerInputError, match="legacy_oracle_wal_binding_mismatch"):
+        legacy.copy_bound_sqlite_triplet(binding, tmp_path / "tampered-snapshot")
+
+
+def test_sqlite_oracle_binding_requires_both_sidecars(tmp_path) -> None:
+    evidence = _load_script("phase9_semantic_parity_evidence.py")
+    db = tmp_path / "costflow.db"
+    db.write_bytes(b"database-generation")
+    Path(f"{db}-wal").write_bytes(b"wal-generation")
+
+    with pytest.raises(evidence.EvidenceInputError, match="legacy_oracle_shm_missing"):
+        evidence._sqlite_triplet_binding(db)
+
+
+def test_cloud_rule_evidence_rejects_empty_actual_result() -> None:
+    with pytest.raises(ProducerInputError, match="tracked_rule_evidence_empty"):
+        cloud._resolve_fixed_evidence(("operation", "create"), {"operation": {"create": []}})
+
+
+def test_cloud_leaf_evidence_uses_actual_pg_and_source_fields() -> None:
+    row = {
+        "source_key": "ramp",
+        "record_key": "r-1",
+        "row_id": "leaf-1",
+        "sort_order": 2,
+        "recognized_project_id": "p-1",
+        "recognized_project_name": "Project 1",
+        "project_name": "",
+        "recognized_cost_code": "03-10",
+        "cost_code": "",
+        "recognized_cost_code_desc": "Concrete",
+        "split_amount": 10,
+        "raw_json": {"amount": 10, "currency": "USD"},
+        "contract_ids_json": '["c-1"]',
+        "vendor_id": "v-1",
+        "vendor_name": "Vendor 1",
+        "source_is_deleted": 0,
+        "include_in_dynamic": "yes",
+        "is_user_modified": True,
+        "recognized_project_state": "confirmed",
+        "recognized_cost_code_state": "confirmed",
+        "split_basis": "manual",
+        "warning_flags": "",
+        "output_revision": 7,
+        "level": 1,
+        "is_leaf": True,
+    }
+
+    leaf = cloud._leaf_evidence(row, rounding_delta=0)
+
+    assert leaf["currency"] == "USD"
+    assert leaf["contract_attribution"] == ["c-1"]
+    assert leaf["vendor_attribution"] == {"vendor_id": "v-1", "vendor_name": "Vendor 1"}
+    assert leaf["deleted"] is False
+    assert leaf["effective"] is True
+    assert leaf["rounding_delta"] == "0"
+
+
+def test_cloud_leaf_evidence_does_not_invent_missing_currency() -> None:
+    row = {
+        "raw_json": {"amount": 10},
+        "contract_ids_json": "[]",
+    }
+    with pytest.raises(ProducerInputError, match="source_field_missing:currency"):
+        cloud._leaf_evidence(row, rounding_delta=0)
+
+
+@pytest.mark.parametrize("value", [0, "false", "NO", "\u5426"])
+def test_bilingual_include_in_dynamic_false_values_are_not_effective(value) -> None:
+    assert is_effective_in_dynamic_cost(value) is False
+
+
+def test_cloud_and_legacy_adapters_both_reject_chinese_false_value() -> None:
+    row = {"include_in_dynamic": "否"}
+
+    assert cloud._include_in_dynamic_is_effective(row) is False
+    assert legacy._include_in_dynamic_is_effective(row) is False
+
+
+def test_cloud_loopback_boundary_rejects_remote_api_and_database() -> None:
+    with pytest.raises(ProducerInputError, match="not_disposable_loopback"):
+        cloud._loopback_url("https://api.costflowx.com", schemes={"http", "https"})
+    with pytest.raises(ProducerInputError, match="not_disposable_loopback"):
+        cloud._loopback_url(
+            "postgresql://user@localhost:5432/postgres",
+            schemes={"postgresql"},
+            database_prefix="costflow_semantic_",
+        )
+
+
+def test_fixed_operation_oracle_applies_delete_restore_and_idempotent_retry() -> None:
+    inputs = {
+        operation: {
+            "operation": operation,
+            "entity_type": "semantic_fixture",
+            "entity_id": "row-1",
+            "payload": {"record_key": "row-1", "amount": 10},
+        }
+        for operation in REQUIRED_OPERATION_SEQUENCE
+    }
+    inputs["concurrent_edit"]["expected_revision"] = 999
+
+    output = apply_reference_operations(inputs)
+
+    assert output["delete"][0]["deleted"] is True
+    assert output["restore"][0]["deleted"] is False
+    assert output["job_retry"][0]["revision"] == output["offprocess_payments"][0]["revision"]
+    assert set(output) == set(REQUIRED_OPERATION_SEQUENCE)
+
+
+def test_shared_canonical_view_projector_is_fixed_fourteen_view_contract() -> None:
+    record = {
+        "record_identity": "row-1",
+        "project": "p-1",
+        "cost_code": "03-10",
+        "amount": "10",
+        "contract_attribution": [],
+        "split_result": [],
+        "incurred_cost": "8",
+        "paid_amount": "5",
+        "pending_cost": "2",
+        "dynamic_cost": "10",
+        "remaining_unpaid": "5",
+        "budget_overrun": "0",
+        "deleted": False,
+        "revision": 4,
+    }
+
+    views = build_reference_views([record], revision=4)
+
+    assert set(views) == set(REQUIRED_VIEW_KEYS)
+    assert all(payload["details"] == [record] for payload in views.values())
+    assert all(payload["revision"] == "4" for payload in views.values())
+
+
+def test_rule_oracle_sources_do_not_claim_approved_finance_is_legacy() -> None:
+    assert legacy._oracle_source("finance.six_metrics") == "INDEPENDENT_USER_APPROVED"
+    assert legacy._oracle_source("ai.result_writeback") == "SHARED_CANONICAL"
+    assert legacy._oracle_source("recognition.project") == "ORACLE_2_1_27"
+
+
+def test_fixture_oracle_sources_follow_their_actual_reference_path() -> None:
+    view_sources = {
+        "supplier": "ORACLE_2_1_27",
+        "off_process_cost": "INDEPENDENT_USER_APPROVED",
+    }
+
+    assert (
+        legacy._fixture_oracle_source(("view_details", "supplier"), view_sources) == "ORACLE_2_1_27"
+    )
+    assert (
+        legacy._fixture_oracle_source(("view_details", "off_process_cost"), view_sources)
+        == "INDEPENDENT_USER_APPROVED"
+    )
+    assert (
+        legacy._fixture_oracle_source(("operation", "contract_attribution"), view_sources)
+        == "INDEPENDENT_USER_APPROVED"
+    )
