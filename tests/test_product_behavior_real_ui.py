@@ -923,7 +923,21 @@ def test_terminal_reads_published_validated_snapshot_shape(
 
     probe._await_authoritative_view("flow")
 
+    assert harness._published_snapshot_scope(
+        real_main_window._v2_cloud_snapshot
+    ).view_key == "flow"
     assert probe._revision_and_hash() == ("projection-8", "a" * 64)
+
+
+def test_terminal_uses_cloud_row_key_when_record_id_is_local_sentinel() -> None:
+    row = GridRow(
+        row_id="project:project-a",
+        record_id=-1,
+        level=0,
+        raw_cells={"project_uid": "project-a"},
+    )
+
+    assert harness._record_id(row) == "project:project-a"
 
 
 def test_permission_terminal_executes_visible_denied_mutation_path(
@@ -957,9 +971,17 @@ def test_permission_terminal_executes_visible_denied_mutation_path(
         close_callback=lambda: None,
         cleanup_callback=lambda: None,
         backend="postgres_staging",
+        permission_runtime=object(),
     )
+    original_runtime = object()
+    real_main_window._v2_cloud_runtime = original_runtime
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        scope=SimpleNamespace(view_key="flow")
+    )
+    real_main_window._v2_view_mode = ViewMode.FLOW
 
     def deny(**_kwargs):
+        assert real_main_window._v2_cloud_runtime is probe._permission_runtime
         real_main_window._v2_cloud_last_mutation_error = "permission denied"
         real_main_window.lbl_table_hint.setText("Cloud edit failed: permission denied")
         return True
@@ -969,6 +991,7 @@ def test_permission_terminal_executes_visible_denied_mutation_path(
     observed = probe.capture_scenario_state({"id": "permissions.failures"})
 
     assert observed["failure_messages"] == ["Cloud edit failed: permission denied"]
+    assert real_main_window._v2_cloud_runtime is original_runtime
 
 
 def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
@@ -1033,6 +1056,9 @@ def test_sse_terminal_uses_real_runtime_mutation_and_preserves_grid_state(
         mode=ViewMode.FLOW,
         flat_layout=True,
     )
+    real_main_window._v2_grid_header_filters = {
+        "cost_code": SimpleNamespace(selected_values=None)
+    }
 
     observed = probe.capture_scenario_state({"id": "cloud.sse_state_preservation"})
 

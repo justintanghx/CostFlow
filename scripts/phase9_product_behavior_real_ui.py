@@ -526,15 +526,37 @@ def _real_window_identity(window, *, runtime_root: Path) -> dict[str, str]:
 
 
 def _record_id(row: Any) -> str:
+    def stable(value: Any) -> str:
+        clean = str(value or "").strip()
+        return "" if clean in {"", "-1"} else clean
+
+    # Cloud master-data rows intentionally carry record_id=-1.  Fall through
+    # to their server row_key instead of accepting that local-only sentinel.
     for attribute in ("record_id", "row_id", "id"):
         value = getattr(row, attribute, None)
-        if value:
-            return str(value)
+        clean = stable(value)
+        if clean:
+            return clean
+    raw_cells = getattr(row, "raw_cells", None)
+    if isinstance(raw_cells, Mapping):
+        for key in ("record_key", "project_uid", "project_id", "entity_id", "id"):
+            clean = stable(raw_cells.get(key))
+            if clean:
+                return clean
     if isinstance(row, Mapping):
-        for key in ("record_id", "row_id", "id"):
-            if row.get(key):
-                return str(row[key])
+        for key in ("row_id", "record_id", "record_key", "entity_id", "id"):
+            clean = stable(row.get(key))
+            if clean:
+                return clean
     raise HarnessError("visible product row has no stable record identity")
+
+
+def _published_snapshot_scope(snapshot: Any) -> Any:
+    """Read both the shipping validated snapshot and legacy envelope shapes."""
+
+    return getattr(snapshot, "scope", None) or getattr(
+        getattr(snapshot, "manifest", None), "scope", None
+    )
 
 
 class _TrackedCostFlowProbe:
@@ -550,6 +572,7 @@ class _TrackedCostFlowProbe:
         backend: str,
         auxiliary: Mapping[str, Any] | None = None,
         runtime=None,
+        permission_runtime=None,
     ) -> None:
         self.context = context
         self.window = window
@@ -558,6 +581,7 @@ class _TrackedCostFlowProbe:
         self._backend = backend
         self._auxiliary = dict(auxiliary or {})
         self._runtime = runtime
+        self._permission_runtime = permission_runtime
         self.identity = _real_window_identity(window, runtime_root=context.runtime_root)
         self._operation_states: dict[str, dict[str, Any]] = {}
         self._import_receipts: dict[str, dict[str, Any]] = {}
@@ -834,9 +858,7 @@ class _TrackedCostFlowProbe:
         while True:
             QApplication.processEvents()
             snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
-            scope = getattr(snapshot, "scope", None) or getattr(
-                getattr(snapshot, "manifest", None), "scope", None
-            )
+            scope = _published_snapshot_scope(snapshot)
             if str(getattr(scope, "view_key", "") or "") == view:
                 return
             worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
@@ -1045,18 +1067,10 @@ class _TrackedCostFlowProbe:
                 import_type == "project_master"
                 and box.objectName() == "project_info_import_choice_dialog"
             ):
-                button = next(
-                    (
-                        item
-                        for item in box.buttons()
-                        if item.objectName() == "project_info_import_project"
-                    ),
-                    None,
-                )
-                if button is None:
-                    raise HarnessError("project master import choice is unavailable")
-                button.click()
-                return int(QMessageBox.StandardButton.Ok)
+                # invoke_import_ui_entry schedules the real project button
+                # click. Keep the modal event loop alive so clickedButton()
+                # records that exact user choice.
+                return int(original_message_exec(box))
             return int(original_message_exec(box))
 
         if self.context.kind == "current":
@@ -1236,7 +1250,7 @@ class _TrackedCostFlowProbe:
 
                 QApplication.processEvents()
                 snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
-                scope = getattr(getattr(snapshot, "manifest", None), "scope", None)
+                scope = _published_snapshot_scope(snapshot)
                 if str(getattr(scope, "view_key", "") or "") == view:
                     break
                 worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
@@ -1482,39 +1496,53 @@ class _TrackedCostFlowProbe:
             command = _expanded_mutation(raw_probe, uuid.uuid4().hex)
             if str(command.expected_revision) != "0":
                 raise HarnessError("permission probe must be an isolated create mutation")
-            self.window._v2_cloud_last_mutation_error = ""
-            accepted = self.window._v2_submit_authoritative_action(
-                operation=command.operation,
-                entity_type=command.entity_type,
-                entity_id=command.entity_id,
-                payload=dict(command.payload),
-                create=True,
-            )
-            if accepted is not True:
-                raise HarnessError("real permission probe UI controller rejected the action")
-            deadline = time.monotonic() + float(
-                os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
-            )
-            from PyQt6.QtWidgets import QApplication
-
-            while True:
-                QApplication.processEvents()
-                active = self.window.__dict__.get("_v2_cloud_active_mutation")
-                worker = self.window.__dict__.get("_v2_cloud_snapshot_worker")
-                failure = str(
-                    self.window.__dict__.get("_v2_cloud_last_mutation_error") or ""
+            if getattr(self.window, "_v2_cloud_snapshot", None) is None:
+                self._view_button("flow").click()
+                self._await_authoritative_view("flow")
+            denied_runtime = self._permission_runtime
+            if denied_runtime is None:
+                denied_runtime = self.window._v2_cloud_runtime
+            original_runtime = self.window._v2_cloud_runtime
+            self.window._v2_cloud_runtime = denied_runtime
+            failure_hint = ""
+            try:
+                self.window._v2_cloud_last_mutation_error = ""
+                accepted = self.window._v2_submit_authoritative_action(
+                    operation=command.operation,
+                    entity_type=command.entity_type,
+                    entity_id=command.entity_id,
+                    payload=dict(command.payload),
+                    create=True,
                 )
-                hint = str(self.window.lbl_table_hint.text() or "")
-                if (
-                    active is None
-                    and (worker is None or not worker.isRunning())
-                    and failure
-                    and "failed" in hint.casefold()
-                ):
-                    break
-                if time.monotonic() >= deadline:
-                    raise HarnessError("permission failure UI path timed out")
-                time.sleep(0.001)
+                if accepted is not True:
+                    raise HarnessError("real permission probe UI controller rejected the action")
+                deadline = time.monotonic() + float(
+                    os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_TIMEOUT_SECONDS") or 30.0
+                )
+                from PyQt6.QtWidgets import QApplication
+
+                while True:
+                    QApplication.processEvents()
+                    active = self.window.__dict__.get("_v2_cloud_active_mutation")
+                    worker = self.window.__dict__.get("_v2_cloud_snapshot_worker")
+                    failure = str(
+                        self.window.__dict__.get("_v2_cloud_last_mutation_error") or ""
+                    )
+                    hint = str(self.window.lbl_table_hint.text() or "")
+                    if failure and "failed" in hint.casefold():
+                        failure_hint = hint
+                    if (
+                        active is None
+                        and (worker is None or not worker.isRunning())
+                        and failure
+                    ):
+                        break
+                    if time.monotonic() >= deadline:
+                        raise HarnessError("permission failure UI path timed out")
+                    time.sleep(0.001)
+            finally:
+                self.window._v2_cloud_runtime = original_runtime
+            hint = failure_hint or str(self.window.lbl_table_hint.text() or "")
             return {
                 "role_states": {
                     action.objectName() or action.text(): action.isEnabled()
@@ -1571,7 +1599,7 @@ class _TrackedCostFlowProbe:
                 _record_id(model.rows()[row]) for row in selected_before_rows
             ]
             filters_before = {
-                str(key): sorted(str(value) for value in spec.selected_values)
+                str(key): sorted(str(value) for value in (spec.selected_values or ()))
                 for key, spec in (
                     self.window.__dict__.get("_v2_grid_header_filters") or {}
                 ).items()
@@ -1610,7 +1638,7 @@ class _TrackedCostFlowProbe:
                 if row < len(model.rows())
             ]
             filters_after = {
-                str(key): sorted(str(value) for value in spec.selected_values)
+                str(key): sorted(str(value) for value in (spec.selected_values or ()))
                 for key, spec in (
                     self.window.__dict__.get("_v2_grid_header_filters") or {}
                 ).items()
@@ -1654,6 +1682,12 @@ def _environment_value(name: str) -> str:
 
 
 def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+        VerifiedSnapshotStore,
+    )
     from scripts.phase9_full_cloud_authority_ui_driver import (
         AccountSpec,
         DesktopFactory,
@@ -1683,6 +1717,36 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         sse_probe_mutations=(),
         timeout_seconds=timeout,
     )
+    denied_account = AccountSpec(
+        context="PRODUCT_BEHAVIOR_DENIED",
+        token=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_DENIED_TOKEN"),
+        session_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_DENIED_SESSION_ID"),
+        account_id=_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_DENIED_ACCOUNT_ID"),
+    )
+
+    def denied_ready() -> SessionReady:
+        return SessionReady(
+            denied_account.account_id,
+            denied_account.session_id,
+            True,
+        )
+
+    denied_adapter = HttpxCloudRuntimeAdapter(
+        base_url=business_url,
+        token_provider=lambda: denied_account.token,
+        session_id_provider=lambda: denied_account.session_id,
+        session_registrar=denied_ready,
+        session_ready_provider=denied_ready,
+        timeout_seconds=timeout,
+    )
+    permission_runtime = HttpCloudRuntime(
+        denied_adapter,
+        cache=VerifiedSnapshotStore(
+            context.profile_root / "denied-verified-cloud-snapshot.json"
+        ),
+        authorized_project_ids=(contract.project_id,),
+        max_reconnect_attempts=1,
+    )
     factory = DesktopFactory(app)
     try:
         desktop = factory.build(
@@ -1692,10 +1756,12 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
             cache_path=context.profile_root / "verified-cloud-snapshot.json",
         )
     except Exception:
+        denied_adapter.close()
         factory.close()
         raise
 
     def cleanup() -> None:
+        denied_adapter.close()
         factory.close()
 
     return _TrackedCostFlowProbe(
@@ -1705,6 +1771,7 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
         cleanup_callback=cleanup,
         backend="postgres_staging",
         runtime=desktop.runtime,
+        permission_runtime=permission_runtime,
     )
 
 
