@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from PyQt6.QtCore import QEvent, QObject
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
 from costflow.services.cloud_financial_display import build_cloud_financial_display
@@ -1865,12 +1865,12 @@ def test_cloud_cost_report_and_scoped_entries_never_reach_local_daos(
     assert any("local business-data fallback is disabled" in message for message in warnings)
 
 
-def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
+def test_failed_cloud_view_entry_retains_prior_rows_and_disables_editing(
     loaded_window, qapp, monkeypatch
 ) -> None:
     window = loaded_window
     scope = _Scope("acct", "org", "project", "flow")
-    runtime = _Runtime({"flow": _envelope(scope)})
+    runtime = _Runtime({"flow": _editable_flow_envelope(scope)})
     window._v2_configure_cloud_runtime(
         runtime,
         account_id="acct",
@@ -1882,6 +1882,8 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    prior_snapshot = window._v2_cloud_snapshot
+    prior_rows = list(window._v2_dyn_grid.grid_model().rows())
     runtime.ensure_session_ready = lambda: SimpleNamespace(active=False)
     monkeypatch.setattr(
         window,
@@ -1894,15 +1896,22 @@ def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: "local fallback disabled" in window.lbl_table_hint.text())
 
-    assert window._v2_dyn_grid.grid_model().rows() == []
-    assert window._v2_cloud_snapshot is None
+    assert window._v2_dyn_grid.grid_model().rows() == prior_rows
+    assert window._v2_cloud_snapshot is prior_snapshot
+    assert window._v2_cloud_publication_error
+    window._v2_submit_authoritative_cell_edit(
+        "flow-1", "project_name", "Old", "New"
+    )
+    qapp.processEvents()
+    assert runtime.mutations == []
+    assert "edit rejected" in window.lbl_table_hint.text()
     assert _wait_until(
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
     )
 
 
-def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors(
+def test_invalid_composite_revision_retains_snapshot_and_prior_action_descriptors(
     loaded_window, qapp
 ) -> None:
     window = loaded_window
@@ -1923,6 +1932,10 @@ def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors
     assert window._v2_cloud_cost_report_actions["capture"]["job_type"] == (
         "capture_cost_report_snapshot"
     )
+    prior_snapshot = window._v2_cloud_snapshot
+    prior_actions = copy.deepcopy(window._v2_cloud_cost_report_actions)
+    prior_payloads = copy.deepcopy(window._v2_cloud_cost_report_payloads)
+    prior_lifecycle = copy.deepcopy(window._v2_cloud_cost_report_lifecycle)
 
     invalid_payload = copy.deepcopy(runtime.envelopes["cost_report"].payload)
     invalid_payload["presentation"]["widget_payload"]["capture_action"] = {
@@ -1943,10 +1956,12 @@ def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors
         lambda: "presentation is incomplete" in window.lbl_table_hint.text(),
     )
 
-    assert window._v2_cloud_snapshot is None
-    assert window._v2_cloud_cost_report_actions == {}
-    assert window._v2_cloud_cost_report_payloads == {}
-    assert window._v2_cloud_cost_report_lifecycle == {}
+    assert window._v2_cloud_snapshot is prior_snapshot
+    assert window._v2_cloud_cost_report_actions == prior_actions
+    assert window._v2_cloud_cost_report_payloads == prior_payloads
+    assert window._v2_cloud_cost_report_lifecycle == prior_lifecycle
+    assert "client_guessed_job" not in repr(window._v2_cloud_cost_report_actions)
+    assert window._v2_cloud_publication_error
     assert window._v2_cloud_authority_state.current(runtime.scopes[-1]) is None
 
 
@@ -2394,10 +2409,19 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
     )
 
     window._v2_import_contract_ledger()
-    window._v2_import_project_areas()
     window._v2_import_worker_roster()
     window._v2_import_off_process_cost()
     monkeypatch.setattr(window, "_v2_master_view_kind", lambda: "project")
+    selections = iter(("project_info_import_area", "project_info_import_project"))
+
+    def choose_project_info_import(box) -> int:
+        target = box.findChild(QPushButton, next(selections))
+        assert target is not None
+        target.click()
+        return int(QMessageBox.DialogCode.Accepted)
+
+    monkeypatch.setattr(QMessageBox, "exec", choose_project_info_import)
+    window._v2_master_import_excel()
     window._v2_master_import_excel()
     monkeypatch.setattr(window, "_v2_master_view_kind", lambda: "vendor")
     window._v2_master_import_excel()
@@ -2406,9 +2430,9 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
 
     assert [call["import_type"] for call in calls] == [
         "contract_ledger",
-        "project_area",
         "worker_roster",
         "off_process_cost",
+        "project_area",
         "project_master",
         "vendor_master",
         "cost_code_dict",
@@ -2421,7 +2445,7 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
     "view_key",
     ["payment", "metrics", "project_budget", "cost_report"],
 )
-def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
+def test_invalid_composite_revision_retains_every_prior_widget_and_action_member(
     loaded_window, qapp, view_key
 ) -> None:
     window = loaded_window
@@ -2441,6 +2465,9 @@ def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
 
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    prior_snapshot = window._v2_cloud_snapshot
+    prior_metadata = copy.deepcopy(window._v2_cloud_row_metadata)
+    prior_rows = list(window._v2_base_grid_rows)
     if view_key == "payment":
         assert window._v2_payment_widget._loaded[0]
         assert window._v2_payment_widget._amounts_by_project
@@ -2471,46 +2498,33 @@ def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
         qapp,
         lambda: "payload schema is invalid" in window.lbl_table_hint.text(),
     )
-    assert window._v2_cloud_snapshot is None
-    assert window._v2_cloud_row_metadata == {}
-    assert window._v2_base_grid_rows == []
+    assert window._v2_cloud_snapshot is prior_snapshot
+    assert window._v2_cloud_row_metadata == prior_metadata
+    assert window._v2_base_grid_rows == prior_rows
+    assert window._v2_cloud_publication_error
     assert window._v2_cloud_authority_state.current(scope) is None
 
     if view_key == "payment":
         widget = window._v2_payment_widget
-        assert widget._loaded == ({}, {}, {})
-        assert widget._amounts_by_project == {}
-        assert widget._combined_by_code == {}
-        assert widget._all_codes == []
-        assert widget._budget_total_by_project == {}
-        assert widget._incurred_total_by_project == {}
+        assert widget._loaded[0]
+        assert widget._amounts_by_project
+        assert widget._combined_by_code
     elif view_key == "metrics":
         widget = window._v2_metrics_widget
-        assert widget._loaded == {
-            "building": None,
-            "benchmark": None,
-            "contract": None,
-        }
-        assert widget._tab_state == {}
-        assert widget._contract_filter_options == []
-        assert widget._contract_filter_keys == set()
-        assert widget._area_delegate._options == []
-        assert window._v2_cloud_metrics_mutations == {}
+        assert widget._loaded["contract"].rows
+        assert window._v2_cloud_metrics_mutations
     elif view_key == "project_budget":
         widget = window._v2_budget_workbook
-        assert widget._authoritative_payload is None
-        assert widget._authoritative_actions == {}
-        assert widget._authoritative_submit is None
-        assert widget.tabs.count() == 0
+        assert widget._authoritative_payload is not None
+        assert widget._authoritative_actions
     else:
         widget = window._v2_cost_report_widget
-        assert widget._all_snapshots == []
-        assert widget.current_snapshot_id() == ""
-        assert widget.current_report_html() == ""
-        assert widget.current_report_snapshot_meta() == {}
-        assert window._v2_cloud_cost_report_actions == {}
-        assert window._v2_cloud_cost_report_payloads == {}
-        assert window._v2_cloud_cost_report_lifecycle == {}
+        assert widget._all_snapshots
+        assert widget.current_report_html() == "<p>prior authoritative report</p>"
+        assert window._v2_cloud_cost_report_actions
+    assert "unexpected_client_guess" not in repr(
+        getattr(window, "_v2_cloud_snapshot", None)
+    )
 
 
 def test_authoritative_user_entry_repaints_published_rows_after_event_loop_turn(

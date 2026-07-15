@@ -410,6 +410,7 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     monkeypatch.delenv("COSTFLOW_PRODUCT_BEHAVIOR_HTTPS_PROXY", raising=False)
 
     observed: dict[str, object] = {}
+    runtime = object()
 
     class FakeFactory:
         def __init__(self, app) -> None:
@@ -417,7 +418,11 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
 
         def build(self, **kwargs):
             observed.update(kwargs)
-            return SimpleNamespace(window=real_main_window, close=lambda: None)
+            return SimpleNamespace(
+                window=real_main_window,
+                close=lambda: None,
+                runtime=runtime,
+            )
 
         def close(self) -> None:
             observed["closed"] = True
@@ -442,6 +447,7 @@ def test_current_probe_reuses_loopback_cloud_runtime_driver(
     assert contract.org_id == "org-a"
     assert contract.project_id == "project-a"
     assert observed["cache_path"] == tmp_path / "verified-cloud-snapshot.json"
+    assert probe._runtime is runtime
     assert probe.environment_evidence()["backend"] == "postgres_staging"
     probe.close()
     assert observed["closed"] is True
@@ -620,6 +626,64 @@ def test_static_inventory_without_runtime_label_uses_source_hierarchy(
         "owner": "MainWindow.show_table_context_menu",
         "category": "context_menu",
     }
+
+
+def test_static_binding_skips_deleted_qt_wrappers(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PyQt6 import sip
+    from PyQt6.QtGui import QAction
+    from PyQt6.QtWidgets import QAbstractButton
+
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+    stale = QPushButton()
+    sip.delete(stale)
+    live = QPushButton(real_main_window)
+    live.setObjectName("live-static-control")
+
+    def find_children(kind):
+        if kind is QAbstractButton:
+            return [stale, live]
+        if kind is QAction:
+            return []
+        return []
+
+    monkeypatch.setattr(real_main_window, "findChildren", find_children)
+    operation = {
+        "source": "static_inventory",
+        "inventory_id": "static:button:main_window:live",
+        "operation_id": "inventory:static:button:main_window:live",
+        "static_category": "button",
+        "static_attributes": {
+            "action_id": "",
+            "object_name": "live-static-control",
+            "label_or_key": "",
+            "translation_key": "",
+        },
+    }
+
+    binding = probe.operation_binding(operation)
+
+    assert binding["target"] is live
 
 
 def test_static_source_hierarchy_is_not_counted_as_runtime_pass() -> None:

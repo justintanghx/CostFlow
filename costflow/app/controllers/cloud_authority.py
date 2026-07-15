@@ -126,6 +126,7 @@ class CloudAuthorityMixin:
         self._v2_cloud_mutation_queue = []
         self._v2_cloud_active_mutation = None
         self._v2_cloud_last_mutation_error = ""
+        self._v2_cloud_publication_error = ""
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_snapshot = None
         self._v2_cloud_financial_display = None
@@ -491,7 +492,7 @@ class CloudAuthorityMixin:
                 validate_cloud_composite_financial_metrics(display, widget_payload)
             except CloudFinancialDisplayError as exc:
                 state.discard(scope, generation)
-                self._v2_publish_cloud_empty_state(
+                self._v2_publish_cloud_candidate_error(
                     mode,
                     f"Cloud financial contract is invalid; local fallback disabled: {exc}",
                 )
@@ -499,6 +500,7 @@ class CloudAuthorityMixin:
             if self._v2_publish_authoritative_composite(snapshot, mode):
                 self._v2_cloud_snapshot = snapshot
                 self._v2_cloud_financial_display = display
+                self._v2_cloud_publication_error = ""
                 self._v2_ensure_cloud_change_listener(scope, snapshot)
                 self._v2_restore_cloud_mutation_failure_hint()
             else:
@@ -509,7 +511,7 @@ class CloudAuthorityMixin:
             display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
         except CloudFinancialDisplayError as exc:
             state.discard(scope, generation)
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 mode,
                 f"Cloud financial contract is invalid; local fallback disabled: {exc}",
             )
@@ -525,6 +527,7 @@ class CloudAuthorityMixin:
             footer=footer,
         )
         self._v2_cloud_snapshot = snapshot
+        self._v2_cloud_publication_error = ""
         self._v2_base_grid_rows = list(rows)
         self._v2_cloud_financial_display = display
         self._v2_publish_cloud_financial_surfaces(display)
@@ -722,7 +725,7 @@ class CloudAuthorityMixin:
             return False
         kind = str((snapshot.presentation or {}).get("kind") or "")
         if kind != mode.value:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 mode,
                 f"Cloud {mode.value} presentation contract is missing; local fallback disabled.",
             )
@@ -767,7 +770,7 @@ class CloudAuthorityMixin:
             or not _valid_cost_report_history_action(history_action)
             or export_authority != "cloud_snapshot_payload"
         ):
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.COST_REPORT,
                 "Cloud cost report presentation is incomplete; local fallback disabled.",
             )
@@ -788,7 +791,7 @@ class CloudAuthorityMixin:
                 snapshot_id=snapshot_id,
                 project_id=project_id,
             ):
-                self._v2_publish_cloud_empty_state(
+                self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
                     "Cloud cost report lifecycle is malformed; local fallback disabled.",
                 )
@@ -798,20 +801,20 @@ class CloudAuthorityMixin:
         required = {"id", "project_id", "label", "created_at", "author", "total_dynamic"}
         for item in raw_snapshots:
             if not isinstance(item, dict):
-                self._v2_publish_cloud_empty_state(
+                self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
                     "Cloud cost report presentation is malformed; local fallback disabled.",
                 )
                 return False
             values = dict(item)
             if any(key not in values for key in required):
-                self._v2_publish_cloud_empty_state(
+                self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
                     "Cloud cost report presentation is incomplete; local fallback disabled.",
                 )
                 return False
             if str(values["id"]) not in row_ids:
-                self._v2_publish_cloud_empty_state(
+                self._v2_publish_cloud_candidate_error(
                     ViewMode.COST_REPORT,
                     "Cloud cost report identity mismatch; local fallback disabled.",
                 )
@@ -830,7 +833,7 @@ class CloudAuthorityMixin:
                 }
             )
         if {str(item["id"]) for item in raw_snapshots} != row_ids:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.COST_REPORT,
                 "Cloud cost report rows are incomplete; local fallback disabled.",
             )
@@ -860,7 +863,7 @@ class CloudAuthorityMixin:
         widget = getattr(self, "_v2_payment_widget", None)
         stack = getattr(self, "_v2_center_stack", None)
         if not isinstance(widget_payload, dict) or widget is None or stack is None:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.PAYMENT,
                 "Cloud payment presentation is incomplete; local fallback disabled.",
             )
@@ -905,7 +908,7 @@ class CloudAuthorityMixin:
                 incurred_total_by_project=dict(widget_payload["incurred_total_by_project"]),
             )
         except (TypeError, ValueError) as exc:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.PAYMENT,
                 f"Cloud payment presentation is invalid; local fallback disabled: {exc}",
             )
@@ -939,7 +942,7 @@ class CloudAuthorityMixin:
         widget = getattr(self, "_v2_metrics_widget", None)
         stack = getattr(self, "_v2_center_stack", None)
         if not isinstance(widget_payload, dict) or widget is None or stack is None:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.METRICS,
                 "Cloud metrics presentation is incomplete; local fallback disabled.",
             )
@@ -972,7 +975,7 @@ class CloudAuthorityMixin:
             ):
                 raise TypeError("metrics benchmark options are malformed")
         except (TypeError, ValueError) as exc:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.METRICS,
                 f"Cloud metrics presentation is invalid; local fallback disabled: {exc}",
             )
@@ -996,7 +999,7 @@ class CloudAuthorityMixin:
         widget = getattr(self, "_v2_budget_workbook", None)
         stack = getattr(self, "_v2_center_stack", None)
         if not isinstance(widget_payload, dict) or widget is None or stack is None:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.PROJECT_BUDGET,
                 "Cloud project budget presentation is incomplete; local fallback disabled.",
             )
@@ -1031,7 +1034,7 @@ class CloudAuthorityMixin:
                 submit_action=self._v2_submit_cloud_descriptor_action,
             )
         except (TypeError, ValueError) as exc:
-            self._v2_publish_cloud_empty_state(
+            self._v2_publish_cloud_candidate_error(
                 ViewMode.PROJECT_BUDGET,
                 f"Cloud project budget presentation is invalid; local fallback disabled: {exc}",
             )
@@ -1132,12 +1135,18 @@ class CloudAuthorityMixin:
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         self._v2_cloud_loading_scope = None
         message = f"Cloud data unavailable; local fallback disabled: {error}"
+        self._v2_publish_cloud_candidate_error(mode, message)
+
+    def _v2_publish_cloud_candidate_error(self, mode, message: str) -> None:
+        """Reject a new candidate without erasing the last verified publication."""
+        self._v2_cloud_loading_scope = None
         if self.__dict__.get("_v2_cloud_snapshot") is None:
             self._v2_publish_cloud_empty_state(mode, message)
             return
+        self._v2_cloud_publication_error = str(message)
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
-            hint.setText(message)
+            hint.setText(str(message))
             hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_publish_cloud_empty_state(self, mode, message: str) -> None:
@@ -1525,6 +1534,16 @@ class CloudAuthorityMixin:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return
+        if self.__dict__.get("_v2_cloud_loading_scope") is not None or str(
+            self.__dict__.get("_v2_cloud_publication_error") or ""
+        ):
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(
+                    "Cloud snapshot refresh is incomplete or invalid; edit rejected."
+                )
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            return
         queue = self.__dict__.setdefault("_v2_cloud_mutation_queue", [])
         active = self.__dict__.get("_v2_cloud_active_mutation")
         if active is None and not queue:
@@ -1669,6 +1688,16 @@ class CloudAuthorityMixin:
     def _v2_start_authoritative_job(self, command) -> bool:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
+            return False
+        if self.__dict__.get("_v2_cloud_loading_scope") is not None or str(
+            self.__dict__.get("_v2_cloud_publication_error") or ""
+        ):
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(
+                    "Cloud snapshot refresh is incomplete or invalid; job rejected."
+                )
+                hint.setStyleSheet("color: #b3261e; font-weight: bold;")
             return False
         scope = getattr(command, "scope", None)
         signature = _cloud_scope_identity(scope)

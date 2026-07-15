@@ -727,6 +727,7 @@ class _TrackedCostFlowProbe:
                     "category": str(operation.get("static_category") or ""),
                 },
             }
+        from PyQt6 import sip
         from PyQt6.QtGui import QAction
         from PyQt6.QtWidgets import QAbstractButton
 
@@ -741,7 +742,20 @@ class _TrackedCostFlowProbe:
         def exact_candidates(value: str, getter) -> list[Any]:
             if not value:
                 return []
-            return [target for target in targets if str(getter(target) or "").strip() == value]
+            candidates: list[Any] = []
+            for target in targets:
+                try:
+                    if sip.isdeleted(target):
+                        continue
+                    candidate = str(getter(target) or "").strip()
+                except (ReferenceError, RuntimeError):
+                    # Qt may delete a dynamic modal action/button between
+                    # findChildren() and property access.  A stale wrapper is
+                    # not a reachable product control and must be skipped.
+                    continue
+                if candidate == value:
+                    candidates.append(target)
+            return candidates
 
         candidates = exact_candidates(
             action_id,
