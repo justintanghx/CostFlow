@@ -27,7 +27,12 @@ from business_api.compute_projection_jobs import (  # noqa: E402
     PERSISTED_OUTPUT_HANDLERS,
     run_compute_projection_jobs,
 )
+from business_api.cost_code_projection_jobs import (  # noqa: E402
+    cost_code_dictionary_snapshot,
+    flow_projection_authority_snapshot,
+)
 from business_api.jobs import KNOWN_JOB_TYPES  # noqa: E402
+from costflow.schema import record_id_for_key  # noqa: E402
 from scripts.phase9_full_cloud_authority_terminal import (  # noqa: E402
     RealHttp,
     Scenario,
@@ -37,6 +42,9 @@ from scripts.phase9_terminal_credentials import safe_error_payload  # noqa: E402
 
 SCHEMA = "costflow.authority_job_receipts.v1"
 _FAULT_MARKER = "authority_terminal_deterministic_fault"
+_AI_ANALYSIS_ID = "authority-terminal-ai-analysis"
+_AUTHORITY_SOURCE_KEY = "authority-source"
+_DEFAULT_JOB_TIMEOUT_SECONDS = 120.0
 
 
 class JobTerminalError(RuntimeError):
@@ -109,6 +117,145 @@ def _queue_job(http: Any, scenario: Scenario, fixture: dict[str, Any], *, key: s
     return job_id
 
 
+async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict[str, Any]:
+    """Seed only the exact server reference required by the AI job contract."""
+    job_type = str(fixture.get("job_type") or "")
+    if job_type == "fingerprint_source_rows":
+        async with connection.cursor() as cur:
+            await cur.execute(
+                "select coalesce(max(output_revision),0) as revision "
+                "from business_source_fingerprint_outputs"
+            )
+            revision = int((await cur.fetchone() or {}).get("revision") or 0)
+            await cur.execute(
+                """insert into business_projection_revisions(
+                  projection_key,revision,updated_at
+                ) values('source_fingerprint:__all__',%s,now())
+                on conflict(projection_key) do update set
+                  revision=greatest(business_projection_revisions.revision,
+                                    excluded.revision),updated_at=now()""",
+                (revision,),
+            )
+        await connection.commit()
+        return fixture
+    if job_type == "scan_cost_code_projection_changes":
+        async with connection.cursor() as cur:
+            dictionary = await cost_code_dictionary_snapshot(cur)
+            master = await flow_projection_authority_snapshot(cur)
+        prepared = dict(fixture)
+        prepared["_terminal_request_scope"] = {
+            "cost_code_dictionary": dictionary,
+            "flow_projection_authority": master,
+        }
+        return prepared
+    if job_type == "rebuild_vendor_resolution":
+        async with connection.cursor() as cur:
+            await cur.execute(
+                """select count(distinct source.record_key) as row_count
+                from source_transactions source
+                join business_flow_projection_leaf_rows leaf
+                  on leaf.org_id='local' and leaf.source_key=source.source_key
+                 and leaf.record_key=source.record_key and leaf.is_leaf=true
+                where source.source_key=%s and coalesce(source.is_deleted,0)=0""",
+                (_AUTHORITY_SOURCE_KEY,),
+            )
+            row_count = int((await cur.fetchone() or {}).get("row_count") or 0)
+        if row_count != 1:
+            raise JobTerminalError("job_vendor_source_fixture_invalid")
+        prepared = dict(fixture)
+        prepared["request"] = {
+            **dict(fixture.get("request") or {}),
+            "source_key": _AUTHORITY_SOURCE_KEY,
+        }
+        return prepared
+    if job_type != "apply_ai_cost_analysis":
+        return fixture
+    async with connection.cursor() as cur:
+        await cur.execute(
+            """select source_key,record_key,amount from source_transactions
+            where org_id='local' and coalesce(is_deleted,0)=0
+              and coalesce(record_key,'')<>'' order by source_key,record_key limit 1"""
+        )
+        source = await cur.fetchone()
+        if source is None:
+            raise JobTerminalError("job_ai_source_fixture_missing")
+        record_id = record_id_for_key(str(source["record_key"]))
+        if record_id <= 0:
+            raise JobTerminalError("job_ai_source_fixture_invalid")
+        amount = float(source.get("amount") or 1)
+        await cur.execute(
+            """update source_transactions set source_record_id=%s
+            where source_key=%s and record_key=%s""",
+            (str(record_id), source["source_key"], source["record_key"]),
+        )
+        await cur.execute(
+            """insert into ai_cost_analysis(
+              id,org_id,record_id,project_id,status,reported_total,rows_json,
+              created_by,created_at,updated_at,revision,is_deleted,deleted_at
+            ) values(%s,'local',%s,'B001','pending',%s,%s,'authority-terminal',
+                     extract(epoch from now())::text,extract(epoch from now())::text,1,0,null)
+            on conflict(id) do update set record_id=excluded.record_id,
+              project_id=excluded.project_id,status='pending',
+              reported_total=excluded.reported_total,rows_json=excluded.rows_json,
+              updated_at=excluded.updated_at,revision=1,is_deleted=0,deleted_at=null""",
+            (
+                _AI_ANALYSIS_ID,
+                record_id,
+                amount,
+                json.dumps(
+                    [{"project": "", "code": "", "amount": amount}],
+                    separators=(",", ":"),
+                ),
+            ),
+        )
+    await connection.commit()
+    prepared = dict(fixture)
+    prepared["request"] = {
+        **dict(fixture.get("request") or {}),
+        "payload": {
+            "analysis_id": _AI_ANALYSIS_ID,
+            "expected_analysis_revision": 1,
+        },
+    }
+    return prepared
+
+
+async def _prepare_queued_job(
+    connection: Any,
+    *,
+    fixture: dict[str, Any],
+    job_id: str,
+) -> None:
+    job_type = str(fixture.get("job_type") or "")
+    async with connection.cursor() as cur:
+        if job_type == "scan_cost_code_projection_changes":
+            request_scope = fixture.get("_terminal_request_scope")
+            if not isinstance(request_scope, dict):
+                raise JobTerminalError("job_cost_code_candidate_missing")
+            from psycopg.types.json import Jsonb
+
+            await cur.execute(
+                "update business_compute_jobs set request_scope=%s where job_id=%s",
+                (Jsonb(request_scope), job_id),
+            )
+        elif job_type == "recalculate_supplier_rollups":
+            await cur.execute(
+                """select operation_id from business_compute_jobs
+                where job_type='rebuild_vendor_resolution' and status='succeeded'
+                  and output_revision is not null
+                order by finished_at desc,job_id limit 1"""
+            )
+            upstream = await cur.fetchone()
+            operation_id = str((upstream or {}).get("operation_id") or "")
+            if not operation_id:
+                raise JobTerminalError("job_supplier_upstream_missing")
+            await cur.execute(
+                "update business_compute_jobs set operation_id=%s where job_id=%s",
+                (operation_id, job_id),
+            )
+    await connection.commit()
+
+
 async def _job_row(connection: Any, job_id: str) -> dict[str, Any]:
     async with connection.cursor() as cur:
         await cur.execute(
@@ -143,6 +290,61 @@ async def _make_ready(connection: Any, job_id: str) -> None:
     await connection.commit()
 
 
+async def _defer_other_ready(connection: Any, job_id: str) -> list[tuple[str, Any]]:
+    """Temporarily isolate the target from older ready rows in disposable staging."""
+    async with connection.cursor() as cur:
+        await cur.execute(
+            """select job_id,not_before from business_compute_jobs
+            where job_id<>%s and status in ('queued','failed')
+              and (not_before is null or not_before<=now())
+            for update""",
+            (job_id,),
+        )
+        rows = [(str(row["job_id"]), row.get("not_before")) for row in await cur.fetchall()]
+        if rows:
+            await cur.execute(
+                """update business_compute_jobs set not_before=now()+interval '1 day'
+                where job_id=any(%s)""",
+                ([row[0] for row in rows],),
+            )
+    await connection.commit()
+    return rows
+
+
+async def _restore_deferred(connection: Any, rows: list[tuple[str, Any]]) -> None:
+    if not rows:
+        return
+    async with connection.cursor() as cur:
+        await cur.executemany(
+            "update business_compute_jobs set not_before=%s where job_id=%s",
+            [(not_before, job_id) for job_id, not_before in rows],
+        )
+    await connection.commit()
+
+
+async def _run_target_worker(
+    connection: Any,
+    *,
+    job_id: str,
+    job_type: str,
+    worker_id: str,
+    handlers: dict[str, Any],
+) -> Any:
+    deferred = await _defer_other_ready(connection, job_id)
+    try:
+        response = await run_compute_projection_jobs(
+            connection,
+            max_jobs=1,
+            worker_id=worker_id,
+            lease_seconds=30,
+            retry_delay_seconds=0,
+            handlers=handlers,
+        )
+        return _one_worker_item(response, job_id=job_id, job_type=job_type)
+    finally:
+        await _restore_deferred(connection, deferred)
+
+
 async def _defer_unfinished(connection: Any, job_id: str) -> None:
     """Keep one red receipt from contaminating later matrix entries."""
     await connection.rollback()
@@ -175,18 +377,17 @@ async def _success_receipt(
 ) -> dict[str, Any]:
     job_type = str(fixture["job_type"])
     job_id = _queue_job(http, scenario, fixture, key=f"{run_id}:success:{job_type}")
+    await _prepare_queued_job(connection, fixture=fixture, job_id=job_id)
     succeeded = False
     try:
         await _make_ready(connection, job_id)
-        response = await run_compute_projection_jobs(
+        item = await _run_target_worker(
             connection,
-            max_jobs=1,
+            job_id=job_id,
+            job_type=job_type,
             worker_id=f"authority-success-{job_type}",
-            lease_seconds=30,
-            retry_delay_seconds=0,
             handlers=PERSISTED_OUTPUT_HANDLERS,
         )
-        item = _one_worker_item(response, job_id=job_id, job_type=job_type)
         row = await _job_row(connection, job_id)
         audit_verified = bool(
             row.get("audit_id")
@@ -231,6 +432,7 @@ async def _fault_receipt(
 ) -> dict[str, Any]:
     job_type = str(fixture["job_type"])
     job_id = _queue_job(http, scenario, fixture, key=f"{run_id}:fault:{job_type}")
+    await _prepare_queued_job(connection, fixture=fixture, job_id=job_id)
     await _make_ready(connection, job_id)
     queued = await _job_row(connection, job_id)
     max_attempts = int(queued.get("max_attempts") or 0)
@@ -268,15 +470,13 @@ async def _fault_receipt(
         raise RuntimeError(f"{_FAULT_MARKER}:{job_type}")
 
     for expected_attempt in range(1, max_attempts + 1):
-        response = await run_compute_projection_jobs(
+        item = await _run_target_worker(
             connection,
-            max_jobs=1,
+            job_id=job_id,
+            job_type=job_type,
             worker_id=f"authority-fault-{job_type}-{expected_attempt}",
-            lease_seconds=30,
-            retry_delay_seconds=0,
             handlers={job_type: deterministic_failure},
         )
-        item = _one_worker_item(response, job_id=job_id, job_type=job_type)
         row = await _job_row(connection, job_id)
         expected_status = "dead" if expected_attempt == max_attempts else "failed"
         if (
@@ -329,6 +529,7 @@ async def _execute_job(
     *,
     run_id: str,
 ) -> dict[str, Any]:
+    fixture = await _prepare_job_fixture(connection, fixture)
     job_type = str(fixture.get("job_type") or "").strip()
     row: dict[str, Any] = {"job_type": job_type}
     errors: list[str] = []
@@ -360,26 +561,51 @@ async def collect_job_matrix(
     http: Any,
     connection: Any,
     run_id: str,
+    job_timeout_seconds: float = _DEFAULT_JOB_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """Execute every manifest job and collect the complete red/green batch."""
     receipts: list[dict[str, Any]] = []
-    for fixture in scenario.jobs:
+    total = len(scenario.jobs)
+    for index, fixture in enumerate(scenario.jobs, start=1):
+        job_type = str(fixture.get("job_type") or "")
+        _emit_progress(
+            job_type=job_type,
+            phase="started",
+            current=index,
+            total=total,
+        )
         try:
-            row = await _execute_job(
-                scenario,
-                http,
-                connection,
-                fixture,
-                run_id=run_id,
+            row = await asyncio.wait_for(
+                _execute_job(
+                    scenario,
+                    http,
+                    connection,
+                    fixture,
+                    run_id=run_id,
+                ),
+                timeout=max(0.001, float(job_timeout_seconds)),
             )
+        except TimeoutError:
+            row = {
+                "job_type": job_type,
+                "passed": False,
+                "classification": "AUTHORITY_VIOLATION",
+                "error": "job_terminal_timeout",
+            }
         except Exception:
             row = {
-                "job_type": str(fixture.get("job_type") or ""),
+                "job_type": job_type,
                 "passed": False,
                 "classification": "AUTHORITY_VIOLATION",
                 "error": "job_terminal_execution_failed",
             }
         receipts.append(row)
+        _emit_progress(
+            job_type=job_type,
+            phase="passed" if row.get("passed") else "failed",
+            current=index,
+            total=total,
+        )
     return {
         "schema": SCHEMA,
         "binding": dict(scenario.binding),
@@ -388,13 +614,38 @@ async def collect_job_matrix(
     }
 
 
-async def _run(scenario_path: Path, output: Path) -> bool:
+def _emit_progress(*, job_type: str, phase: str, current: int, total: int) -> None:
+    """Emit only stable non-secret progress fields for bounded terminal runs."""
+    print(
+        json.dumps(
+            {
+                "schema": "costflow.authority_job_progress.v1",
+                "job_type": job_type,
+                "phase": phase,
+                "current": current,
+                "total": total,
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+
+
+async def _run(
+    scenario_path: Path,
+    output: Path,
+    *,
+    job_timeout_seconds: float = _DEFAULT_JOB_TIMEOUT_SECONDS,
+) -> bool:
     try:
         from psycopg import AsyncConnection
         from psycopg.rows import dict_row
     except ImportError as exc:  # pragma: no cover - terminal environment gate
         raise JobTerminalError("psycopg_unavailable") from exc
-    scenario = load_scenario(scenario_path)
+    scenario = load_scenario(
+        scenario_path,
+        database_prefixes=("costflow_staging", "costflow_semantic_"),
+    )
     try:
         connection = await AsyncConnection.connect(scenario.dsn, row_factory=dict_row)
     except Exception:
@@ -405,6 +656,7 @@ async def _run(scenario_path: Path, output: Path) -> bool:
             http=RealHttp(scenario.api_url),
             connection=connection,
             run_id=f"authority-jobs-{scenario.binding['commit'][:8]}-{int(time.time())}",
+            job_timeout_seconds=job_timeout_seconds,
         )
     finally:
         await connection.close()
@@ -420,11 +672,26 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--scenario", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--job-timeout-seconds",
+        type=float,
+        default=_DEFAULT_JOB_TIMEOUT_SECONDS,
+    )
     args = parser.parse_args(argv)
     try:
         if os.name == "nt":
             asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-        return 0 if asyncio.run(_run(args.scenario, args.output)) else 1
+        return (
+            0
+            if asyncio.run(
+                _run(
+                    args.scenario,
+                    args.output,
+                    job_timeout_seconds=args.job_timeout_seconds,
+                )
+            )
+            else 1
+        )
     except Exception as exc:
         print(json.dumps(safe_error_payload(exc), sort_keys=True))
         return 2

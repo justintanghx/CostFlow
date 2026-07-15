@@ -33,7 +33,7 @@ FORBIDDEN_RESULT_FIELDS = frozenset(
 
 _PROJECT = "authority-project"
 _TARGET_PROJECT = "authority-project-renamed"
-_OFF_PROCESS_COST = "authority-off-process-cost"
+_OFF_PROCESS_COST = "22222222-2222-5222-8222-222222222222"
 _PAYMENT_ID = "11111111-1111-5111-8111-111111111111"
 _SPLIT_ROW = "920001-L3-authority"
 _CONTRACT = "authority-contract"

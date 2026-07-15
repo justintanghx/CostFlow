@@ -237,7 +237,11 @@ class Scenario:
     ui_driver: tuple[str, ...]
 
 
-def load_scenario(path: Path) -> Scenario:
+def load_scenario(
+    path: Path,
+    *,
+    database_prefixes: tuple[str, ...] = ("costflow_staging",),
+) -> Scenario:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -264,14 +268,22 @@ def load_scenario(path: Path) -> Scenario:
     api_url = _loopback(str(runtime.get("api_url") or ""))
     dsn_env = str(runtime.get("dsn_env") or "").strip()
     password_file_env = str(runtime.get("dsn_password_file_env") or "").strip()
-    try:
-        dsn_credential = load_terminal_dsn(
-            dsn_env=dsn_env,
-            password_file_env=password_file_env,
-            database_prefix="costflow_staging",
-        )
-    except TerminalCredentialError as exc:
-        raise TerminalInputError(exc.code) from None
+    dsn_credential = None
+    last_credential_error: TerminalCredentialError | None = None
+    for database_prefix in database_prefixes:
+        try:
+            dsn_credential = load_terminal_dsn(
+                dsn_env=dsn_env,
+                password_file_env=password_file_env,
+                database_prefix=database_prefix,
+            )
+            break
+        except TerminalCredentialError as exc:
+            last_credential_error = exc
+    if dsn_credential is None:
+        raise TerminalInputError(
+            (last_credential_error or TerminalCredentialError("terminal_dsn_invalid")).code
+        ) from None
     dsn = dsn_credential.value()
 
     def secret(name: str) -> str:

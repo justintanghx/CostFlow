@@ -93,6 +93,56 @@ def test_off_process_payment_mutation_uses_parent_authority_and_idempotency() ->
     assert params[3] == "1200"
 
 
+def test_cell_state_mutation_quotes_postgres_column_identifier() -> None:
+    cursor = _Cursor(
+        fetchones=[
+            {"project_id": "p1"},
+            {"exists": 1},
+            None,
+        ]
+    )
+    body = _body(
+        "upsert",
+        "cell_state",
+        "920001:include_in_dynamic",
+        {
+            "record_id": 920001,
+            "column": "include_in_dynamic",
+            "project_id": "p1",
+            "field_key": "include_in_dynamic",
+            "new_value": "yes",
+        },
+    )
+
+    asyncio.run(apply_typed_mutation(cursor, body, USER))
+
+    cell_sql = " ".join(sql for sql, _params in cursor.calls if "cell_state" in sql.lower())
+    assert '"column"=%s' in cell_sql
+    assert 'record_id,"column",value' in cell_sql
+    assert 'on conflict(record_id,"column")' in cell_sql
+
+
+def test_split_row_restore_is_identity_only_and_clears_tombstone() -> None:
+    cursor = _Cursor(
+        fetchones=[
+            {"row_id": "split-1", "recognized_project_id": "p1", "is_deleted": 1},
+            {"exists": 1},
+        ]
+    )
+    body = _body(
+        "restore",
+        "split_row",
+        "split-1",
+        {"row_id": "split-1", "recognized_project_id": "p1"},
+    )
+
+    asyncio.run(apply_typed_mutation(cursor, body, USER))
+
+    sql, params = cursor.calls[-1]
+    assert "update split_rows set is_deleted=0,deleted_at=null" in sql.lower()
+    assert params == ("local", "split-1")
+
+
 def test_project_mapping_job_scope_uses_authoritative_records_and_old_project_ids() -> None:
     cursor = _Cursor(
         fetchalls=[

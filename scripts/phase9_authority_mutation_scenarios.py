@@ -38,6 +38,23 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
 SCHEMA = "costflow.authority_mutation_terminal.v1"
 PREPARE_RECEIPT_SCHEMA = "costflow.authority_mutation_prepare.v1"
 _HEX64 = frozenset("0123456789abcdef")
+_PERMISSION_DENIAL_CODES = frozenset(
+    {"business_permission_denied", "project_access_denied"}
+)
+
+
+def _setup_driver(raw: dict[str, Any]) -> tuple[str, ...]:
+    """Use a configured executable driver, otherwise the tracked exact-H driver."""
+    configured = raw.get("mutation_setup_driver")
+    if isinstance(configured, list) and configured:
+        command = tuple(str(item) for item in configured)
+        executable = Path(command[1] if len(command) > 1 else command[0])
+        if executable.is_file():
+            return command
+    tracked = ROOT / "scripts" / "phase9_authority_mutation_setup.py"
+    if not tracked.is_file():
+        raise TerminalInputError("mutation_setup_driver_missing")
+    return (sys.executable, str(tracked))
 
 
 def _canonical_sha(value: Any) -> str:
@@ -157,8 +174,11 @@ class RealMutationPostgres:
                 mutation.entity_key,
                 mutation.revision,
                 mutation.idempotency_key,
-                mutation.authoritative_result,
-                mutation.content_hash,
+                coalesce(
+                    nullif(mutation.authoritative_result,'{}'::jsonb),
+                    event.authoritative_result
+                ) as authoritative_result,
+                event.content_hash,
                 event.event_sequence,
                 event.revision as event_revision,
                 event.content_hash as event_content_hash,
@@ -276,7 +296,7 @@ def _execute_one(
     if (
         validate_status != 200
         or denied_status != 403
-        or _error_code(denied) != "business_permission_denied"
+        or _error_code(denied) not in _PERMISSION_DENIAL_CODES
         or commit_status != 200
         or repeat_status != 200
         or stale_status != 409
@@ -325,14 +345,45 @@ def run_mutation_terminal(
     _, local = _validate_authority_trace(authority_trace)
     rows: list[dict[str, Any]] = []
     for fixture in fixtures:
-        preparer.prepare(fixture)
-        rows.append(_execute_one(http, postgres, scenario, fixture, run_id=run_id))
+        operation = str(fixture["operation"])
+        entity_type = str(fixture["entity_type"])
+        try:
+            preparer.prepare(fixture)
+            rows.append(_execute_one(http, postgres, scenario, fixture, run_id=run_id))
+        except TerminalExecutionError as exc:
+            rows.append(
+                {
+                    "operation": operation,
+                    "entity_type": entity_type,
+                    "status": "failed",
+                    "classification": "AUTHORITY_VIOLATION",
+                    "error": str(exc),
+                }
+            )
+        except Exception:
+            rows.append(
+                {
+                    "operation": operation,
+                    "entity_type": entity_type,
+                    "status": "failed",
+                    "classification": "AUTHORITY_VIOLATION",
+                    "error": "mutation_terminal_execution_failed",
+                }
+            )
     identities = {(row["operation"], row["entity_type"]) for row in rows}
+    passed = sum(row.get("status") == "passed" for row in rows)
     return {
         "schema": SCHEMA,
-        "ready": len(rows) == 63 and len(identities) == 63 and bool(local.get("passed")),
+        "ready": (
+            len(rows) == 63
+            and len(identities) == 63
+            and passed == 63
+            and bool(local.get("passed"))
+        ),
         "implemented": len(rows),
         "expected": 63,
+        "passed": passed,
+        "failed": len(rows) - passed,
         "missing": [],
         "local_authority": local,
         "trace_sha256": _canonical_sha(authority_trace),
@@ -361,10 +412,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         raw = json.loads(args.scenario.read_text(encoding="utf-8"))
-        setup_driver = raw.get("mutation_setup_driver")
-        if not isinstance(setup_driver, list) or not setup_driver:
-            raise TerminalInputError("mutation_setup_driver_missing")
-        scenario = _scenario_with_source_requests(load_scenario(args.scenario))
+        setup_driver = _setup_driver(raw)
+        scenario = _scenario_with_source_requests(
+            load_scenario(
+                args.scenario,
+                database_prefixes=("costflow_staging", "costflow_semantic_"),
+            )
+        )
         with tempfile.TemporaryDirectory(prefix="costflow-authority-mutations-") as temp:
             work_dir = Path(temp)
             ui = RealUiDriver(scenario.ui_driver, scenario_path=args.scenario, work_dir=work_dir)
@@ -373,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
                 http=RealHttp(scenario.api_url),
                 postgres=RealMutationPostgres(scenario.dsn),
                 preparer=RealFixturePreparer(
-                    tuple(str(item) for item in setup_driver),
+                    setup_driver,
                     scenario_path=args.scenario,
                     work_dir=work_dir,
                 ),

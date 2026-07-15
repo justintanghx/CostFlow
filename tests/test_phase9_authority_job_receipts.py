@@ -99,3 +99,74 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
     failure = payload["receipts"][2]
     assert failure["classification"] == "AUTHORITY_VIOLATION"
     assert failure["error"] == "job_terminal_execution_failed"
+
+
+def test_collect_matrix_emits_progress_and_bounds_each_job(monkeypatch, capsys) -> None:
+    fixtures = [
+        {"job_type": item, "request": {"job_type": item}}
+        for item in sorted(KNOWN_JOB_TYPES)
+    ]
+    scenario = SimpleNamespace(binding={"commit": "a" * 40}, jobs=fixtures)
+
+    async def fake_execute(_scenario, _http, _connection, fixture, *, run_id):
+        if fixture is fixtures[0]:
+            await asyncio.sleep(0.02)
+        return _passing_receipt(str(fixture["job_type"]))
+
+    monkeypatch.setattr(receipts, "_execute_job", fake_execute)
+
+    payload = asyncio.run(
+        receipts.collect_job_matrix(
+            scenario,
+            http=object(),
+            connection=object(),
+            run_id="authority-test",
+            job_timeout_seconds=0.001,
+        )
+    )
+
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 20
+    assert '"phase": "started"' in lines[0]
+    assert '"phase": "failed"' in lines[1]
+    assert '"phase": "passed"' in lines[-1]
+    assert payload["receipts"][0]["error"] == "job_terminal_timeout"
+    assert payload["summary"]["passed"] == 9
+
+
+def test_target_worker_defers_and_restores_other_ready_rows(monkeypatch) -> None:
+    events: list[object] = []
+
+    async def fake_defer(_connection, job_id):
+        events.append(("defer", job_id))
+        return [("older-job", "original-time")]
+
+    async def fake_restore(_connection, rows):
+        events.append(("restore", rows))
+
+    async def fake_run(_connection, **kwargs):
+        events.append(("run", kwargs["worker_id"]))
+        return SimpleNamespace(
+            items=[SimpleNamespace(job_id="target", job_type="rebuild_split_rows")]
+        )
+
+    monkeypatch.setattr(receipts, "_defer_other_ready", fake_defer)
+    monkeypatch.setattr(receipts, "_restore_deferred", fake_restore)
+    monkeypatch.setattr(receipts, "run_compute_projection_jobs", fake_run)
+
+    item = asyncio.run(
+        receipts._run_target_worker(
+            object(),
+            job_id="target",
+            job_type="rebuild_split_rows",
+            worker_id="worker",
+            handlers={},
+        )
+    )
+
+    assert item.job_id == "target"
+    assert events == [
+        ("defer", "target"),
+        ("run", "worker"),
+        ("restore", [("older-job", "original-time")]),
+    ]

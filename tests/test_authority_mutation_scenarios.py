@@ -18,8 +18,10 @@ from scripts.phase9_authority_mutation_scenarios import (
     PREPARE_RECEIPT_SCHEMA,
     RealFixturePreparer,
     TerminalExecutionError,
+    _setup_driver,
     run_mutation_terminal,
 )
+from scripts.phase9_authority_mutation_setup import fixture_for
 from scripts.phase9_full_cloud_authority_terminal import Scenario
 
 
@@ -152,7 +154,9 @@ def test_identity_sensitive_requests_are_stable_and_source_owned() -> None:
 
     payment = rows[("upsert", "off_process_payment")]
     assert payment["entity_id"] == "new"
-    assert payment["payload"]["off_process_cost_id"] == "authority-off-process-cost"
+    assert payment["payload"]["off_process_cost_id"] == (
+        "22222222-2222-5222-8222-222222222222"
+    )
     assert payment["payload"]["idempotency_key"] == payment["idempotency_key"]
 
     split = rows[("insert", "split_row")]
@@ -164,6 +168,30 @@ def test_identity_sensitive_requests_are_stable_and_source_owned() -> None:
     assert rename["guard_revisions"] == {
         "project_budget_version:authority-project-renamed": 0
     }
+
+
+def test_tracked_setup_driver_replaces_missing_external_driver() -> None:
+    command = _setup_driver(
+        {"mutation_setup_driver": ["python", "Z:/missing/setup-driver.py"]}
+    )
+
+    assert Path(command[1]).name == "phase9_authority_mutation_setup.py"
+    assert Path(command[1]).is_file()
+
+
+def test_setup_manifest_fails_closed_on_dependency_drift() -> None:
+    fixture = mutation_scenarios()[0]
+    assert fixture_for(
+        str(fixture["operation"]),
+        str(fixture["entity_type"]),
+        list(fixture["setup_dependencies"]),
+    ) == fixture
+    with pytest.raises(RuntimeError, match="mutation_setup_manifest_mismatch"):
+        fixture_for(
+            str(fixture["operation"]),
+            str(fixture["entity_type"]),
+            ["changed:dependency"],
+        )
 
 
 def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_trace() -> None:
