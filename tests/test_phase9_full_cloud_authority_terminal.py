@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from business_api.jobs import KNOWN_JOB_TYPES
+from business_api.postgres_mutations import MUTATION_HANDLERS
+from business_api.semantic_parity_producers import CLOUD_VIEW_PATHS
+from costflow.services.business_api_source_imports import (
+    BUSINESS_FILE_IMPORT_TYPES,
+    SOURCE_FILE_IMPORT_TYPES,
+)
+from scripts.phase9_full_cloud_authority_terminal import (
+    RECEIPT_SCHEMA,
+    SCHEMA,
+    RealUiDriver,
+    TerminalInputError,
+    load_scenario,
+    source_contract,
+    unresolved_contract,
+)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, dict]:
+    fixture = tmp_path / "fixture.csv"
+    fixture.write_text("id,amount\n1,1\n", encoding="utf-8")
+    archive = tmp_path / "source.tar"
+    archive.write_bytes(b"bound-source")
+    contract = source_contract()
+    raw = {
+        "schema": SCHEMA,
+        "binding": {
+            "commit": "a" * 40,
+            "tree": "b" * 40,
+            "source_archive": str(archive),
+            "source_archive_sha256": _sha256(archive),
+        },
+        "runtime": {
+            "api_url": "http://127.0.0.1:8765",
+            "dsn_env": "AUTHORITY_TEST_DSN",
+            "token_a_env": "AUTHORITY_TOKEN_A",
+            "token_b_env": "AUTHORITY_TOKEN_B",
+            "token_denied_env": "AUTHORITY_TOKEN_DENIED",
+            "sessions": {"a": "session-a", "b": "session-b", "denied": "session-denied"},
+            "project_id": "project-1",
+        },
+        "imports": [
+            {"import_type": identity, "file": str(fixture), "sha256": _sha256(fixture)}
+            for identity in contract["imports"]
+        ],
+        "mutations": [
+            {**identity, "request": dict(identity)} for identity in contract["mutations"]
+        ],
+        "jobs": [
+            {"job_type": identity, "request": {"job_type": identity}}
+            for identity in contract["jobs"]
+        ],
+        "ui_driver": ["python", "driver.py"],
+    }
+    monkeypatch.setenv("AUTHORITY_TEST_DSN", "postgresql://u:p@127.0.0.1/costflow_staging_gate")
+    monkeypatch.setenv("AUTHORITY_TOKEN_A", "token-a")
+    monkeypatch.setenv("AUTHORITY_TOKEN_B", "token-b")
+    monkeypatch.setenv("AUTHORITY_TOKEN_DENIED", "token-denied")
+    path = tmp_path / "scenario.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    return path, raw
+
+
+def test_source_contract_is_derived_from_shipping_registries() -> None:
+    contract = source_contract()
+
+    assert contract["imports"] == sorted(
+        set(SOURCE_FILE_IMPORT_TYPES.values()) | BUSINESS_FILE_IMPORT_TYPES
+    )
+    assert contract["mutations"] == [
+        {"operation": operation, "entity_type": entity_type}
+        for operation, entity_type in sorted(MUTATION_HANDLERS)
+    ]
+    assert contract["jobs"] == sorted(KNOWN_JOB_TYPES)
+    assert contract["views"] == sorted(CLOUD_VIEW_PATHS)
+    assert contract["cardinality"] == {"imports": 11, "mutations": 63, "jobs": 10, "views": 14}
+    assert contract["currency_authority"] == "USD"
+
+
+def test_unresolved_contract_covers_every_identity_without_claiming_pass() -> None:
+    payload = unresolved_contract(reason="payload_semantics_unavailable")
+
+    assert payload["ready"] is False
+    assert payload["terminal_status"] == "unresolved"
+    assert {row["import_type"] for row in payload["receipts"]["imports"]} == set(
+        source_contract()["imports"]
+    )
+    assert len(payload["receipts"]["mutations"]) == 63
+    assert len(payload["receipts"]["jobs"]) == 10
+    assert len(payload["receipts"]["views"]) == 14
+    assert all(
+        row["classification"] == "UNRESOLVED"
+        for rows in payload["receipts"].values()
+        for row in rows
+    )
+
+
+def test_scenario_requires_exact_matrix_and_loopback_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+    assert len(load_scenario(path).mutations) == 63
+
+    raw["runtime"]["api_url"] = "https://api.costflowx.com"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(TerminalInputError, match="authority_target_not_loopback"):
+        load_scenario(path)
+
+
+def test_scenario_fails_closed_when_one_source_contract_identity_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+    raw["jobs"].pop()
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(TerminalInputError, match="job_fixture_matrix_mismatch"):
+        load_scenario(path)
+
+
+@pytest.mark.parametrize(
+    "self_reported_key",
+    ["passed", "postgres_roundtrip", "same_revision", "retry_verified"],
+)
+def test_scenario_rejects_caller_self_reported_results(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    self_reported_key: str,
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+    raw["mutations"][0][self_reported_key] = True
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(TerminalInputError, match="caller_result_field_forbidden"):
+        load_scenario(path)
+
+
+def test_real_ui_driver_dispatches_exact_action_and_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+    captured: list[list[str]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        captured.append(command)
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(
+            json.dumps(
+                {
+                    "schema": RECEIPT_SCHEMA,
+                    "import_type": "source_ramp",
+                    "events": [
+                        {"event": "preview_ready"},
+                        {"event": "confirm_submitted"},
+                        {"event": "confirmed"},
+                    ],
+                    "run_id": "run-1",
+                    "source_batch_id": "batch-1",
+                    "source_key": "ramp",
+                    "operation_id": "operation-1",
+                    "revision": 1,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    driver = RealUiDriver(("python", "driver.py"), scenario_path=scenario, work_dir=tmp_path)
+
+    receipt = driver.import_file({"import_type": "source_ramp"})
+
+    assert receipt["source_batch_id"] == "batch-1"
+    assert captured == [
+        [
+            "python",
+            "driver.py",
+            "--action",
+            "import",
+            "--identity",
+            "source_ramp",
+            "--scenario",
+            str(scenario),
+            "--output",
+            str(tmp_path / "ui-import-66558a59a09fa1d5.json"),
+        ]
+    ]
