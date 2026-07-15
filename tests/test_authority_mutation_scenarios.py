@@ -1,0 +1,307 @@
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from business_api.authority_mutation_scenarios import (
+    FORBIDDEN_RESULT_FIELDS,
+    mutation_scenario_manifest,
+    mutation_scenarios,
+)
+from business_api.models import MutationDryRunRequest
+from business_api.postgres_mutations import MUTATION_HANDLERS
+from scripts.phase9_authority_mutation_scenarios import (
+    PREPARE_RECEIPT_SCHEMA,
+    RealFixturePreparer,
+    TerminalExecutionError,
+    run_mutation_terminal,
+)
+from scripts.phase9_full_cloud_authority_terminal import Scenario
+
+
+def _keys(rows: tuple[dict[str, object], ...]) -> set[tuple[str, str]]:
+    return {
+        (str(row["operation"]), str(row["entity_type"]))
+        for row in rows
+    }
+
+
+def _assert_no_result_claims(value: object) -> None:
+    if isinstance(value, dict):
+        assert not (set(value) & FORBIDDEN_RESULT_FIELDS)
+        for nested in value.values():
+            _assert_no_result_claims(nested)
+    elif isinstance(value, (list, tuple)):
+        for nested in value:
+            _assert_no_result_claims(nested)
+
+
+def _scenario() -> Scenario:
+    return Scenario(
+        binding={
+            "commit": "a" * 40,
+            "tree": "b" * 40,
+            "source_archive_sha256": "c" * 64,
+        },
+        api_url="http://127.0.0.1:8765",
+        dsn="postgresql://u:p@127.0.0.1/costflow_staging_mutations",
+        token_a="token-a",
+        token_b="token-b",
+        token_denied="token-denied",
+        session_a="session-a",
+        session_b="session-b",
+        session_denied="session-denied",
+        project_id="authority-project",
+        imports=[],
+        mutations=[],
+        jobs=[],
+        ui_driver=("python", "driver.py"),
+    )
+
+
+def _authority_trace() -> list[dict]:
+    content_hash = "d" * 64
+    return [
+        {"event": "authority_trace_started"},
+        {
+            "event": "authority_counter_snapshot",
+            "counters": {
+                "shared_business_reads": 0,
+                "shared_business_writes": 0,
+                "fallbacks": 0,
+                "outbox_rows": 0,
+                "shared_compute": 0,
+                "offline_old_data_displayed": 0,
+                "offline_edit_enabled": False,
+                "sqlite_write_guard": True,
+            },
+        },
+        {
+            "event": "client_snapshot",
+            "context": "host",
+            "account_id": "account-a",
+            "cache_id": "cache-a",
+            "scope": "authority-project",
+            "revision": "revision-1",
+            "content_hash": content_hash,
+        },
+        {
+            "event": "client_snapshot",
+            "context": "windows_sandbox",
+            "account_id": "account-b",
+            "cache_id": "cache-b",
+            "scope": "authority-project",
+            "revision": "revision-1",
+            "content_hash": content_hash,
+        },
+        {
+            "event": "sse_delivery",
+            "event_id": "event-1",
+            "source_revision": "revision-1",
+            "target_revision": "revision-1",
+            "source_hash": content_hash,
+            "target_hash": content_hash,
+        },
+        {
+            "event": "last_event_id_reconnect",
+            "requested_last_event_id": "event-1",
+            "first_replayed_event_id": "event-2",
+        },
+        {
+            "event": "missed_event_recovery",
+            "stale_hash": "e" * 64,
+            "authoritative_hash": content_hash,
+            "recovered_hash": content_hash,
+        },
+        {"event": "authority_trace_finished"},
+    ]
+
+
+def test_manifest_owns_exact_63_resolved_shipping_requests_without_results() -> None:
+    rows = mutation_scenarios()
+
+    assert len(rows) == 63
+    assert _keys(rows) == set(MUTATION_HANDLERS)
+    assert all(row["classification"] == "RESOLVED" for row in rows)
+    assert all(row["setup_dependencies"] for row in rows)
+    for row in rows:
+        request = MutationDryRunRequest.model_validate(row["request"])
+        assert (request.operation, request.entity_type) == (
+            row["operation"],
+            row["entity_type"],
+        )
+        assert request.idempotency_key == request.client_mutation_id
+
+    manifest = mutation_scenario_manifest()
+    assert manifest["schema"] == "costflow.authority_mutation_scenarios.v1"
+    assert manifest["cardinality"] == {"mutations": 63}
+    assert manifest["unresolved"] == []
+    assert manifest["ready"] is False
+    _assert_no_result_claims(manifest)
+
+
+def test_identity_sensitive_requests_are_stable_and_source_owned() -> None:
+    rows = {
+        (row["operation"], row["entity_type"]): row["request"]
+        for row in mutation_scenarios()
+    }
+
+    payment = rows[("upsert", "off_process_payment")]
+    assert payment["entity_id"] == "new"
+    assert payment["payload"]["off_process_cost_id"] == "authority-off-process-cost"
+    assert payment["payload"]["idempotency_key"] == payment["idempotency_key"]
+
+    split = rows[("insert", "split_row")]
+    assert split["payload"]["record_id"] == 920001
+    assert split["payload"]["row_id"] == "920001-L3-authority"
+
+    rename = rows[("rename", "project_budget_version")]
+    assert rename["payload"]["new_project_id"] == "authority-project-renamed"
+    assert rename["guard_revisions"] == {
+        "project_budget_version:authority-project-renamed": 0
+    }
+
+
+def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_trace() -> None:
+    class Preparer:
+        def __init__(self) -> None:
+            self.identities: list[tuple[str, str]] = []
+
+        def prepare(self, fixture: dict[str, object]) -> None:
+            self.identities.append(
+                (str(fixture["operation"]), str(fixture["entity_type"]))
+            )
+
+    class Http:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str, str, str]] = []
+            self.receipts: dict[str, dict] = {}
+            self.sequence = 0
+
+        def request(
+            self,
+            method: str,
+            path: str,
+            *,
+            token: str,
+            session_id: str,
+            body: dict | None = None,
+            idempotency_key: str = "",
+        ) -> tuple[int, dict]:
+            assert method == "POST"
+            assert body is not None
+            self.calls.append((path, token, session_id, idempotency_key))
+            if path == "/mutations/validate":
+                return 200, {"accepted": True}
+            assert body["idempotency_key"] == idempotency_key
+            assert body["client_mutation_id"] == idempotency_key
+            if token == "token-denied":
+                return 403, {"detail": {"code": "business_permission_denied"}}
+            if idempotency_key.endswith(":stale"):
+                return 409, {"detail": {"code": "revision_conflict"}}
+            if idempotency_key not in self.receipts:
+                self.sequence += 1
+                self.receipts[idempotency_key] = {
+                    "audit_id": f"audit-{self.sequence}",
+                    "operation_id": f"operation-{self.sequence}",
+                    "revision": 2,
+                    "event_sequence": self.sequence,
+                    "content_hash": f"{self.sequence:064x}",
+                    "authoritative": {"entity_id": body["entity_id"]},
+                }
+            return 200, dict(self.receipts[idempotency_key])
+
+    class Postgres:
+        def __init__(self) -> None:
+            self.identities: list[tuple[str, str]] = []
+
+        def capture(
+            self,
+            fixture: dict[str, object],
+            receipt: dict[str, object],
+            *,
+            idempotency_key: str,
+        ) -> dict[str, object]:
+            identity = (str(fixture["operation"]), str(fixture["entity_type"]))
+            self.identities.append(identity)
+            assert str(receipt["audit_id"]).startswith("audit-")
+            assert idempotency_key.startswith("test-run:mutation:")
+            return {
+                "audit_id": receipt["audit_id"],
+                "revision": receipt["revision"],
+                "mutation_count": 1,
+                "event_count": 1,
+            }
+
+    preparer = Preparer()
+    http = Http()
+    postgres = Postgres()
+    result = run_mutation_terminal(
+        _scenario(),
+        http=http,
+        postgres=postgres,
+        preparer=preparer,
+        authority_trace=_authority_trace(),
+        run_id="test-run",
+    )
+
+    assert result["ready"] is True
+    assert result["implemented"] == result["expected"] == 63
+    assert result["missing"] == []
+    assert result["local_authority"]["shared_business_reads"] == 0
+    assert result["local_authority"]["shared_business_writes"] == 0
+    assert set(preparer.identities) == set(MUTATION_HANDLERS)
+    assert set(postgres.identities) == set(MUTATION_HANDLERS)
+    assert len(http.calls) == 63 * 5
+
+
+def test_driver_fails_closed_before_mutations_when_local_authority_trace_is_nonzero() -> None:
+    trace = _authority_trace()
+    trace[1]["counters"]["shared_business_writes"] = 1
+
+    with pytest.raises(TerminalExecutionError, match="local_authority_counter_nonzero"):
+        run_mutation_terminal(
+            _scenario(),
+            http=object(),  # type: ignore[arg-type]
+            postgres=object(),  # type: ignore[arg-type]
+            preparer=object(),  # type: ignore[arg-type]
+            authority_trace=trace,
+            run_id="test-run",
+        )
+
+
+def test_real_preparer_requires_exact_machine_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = mutation_scenarios()[0]
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+
+    def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(
+            json.dumps(
+                {
+                    "schema": PREPARE_RECEIPT_SCHEMA,
+                    "operation": fixture["operation"],
+                    "entity_type": fixture["entity_type"],
+                    "prepared": True,
+                    "setup_dependencies": fixture["setup_dependencies"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    preparer = RealFixturePreparer(
+        ("python", "prepare.py"),
+        scenario_path=scenario,
+        work_dir=tmp_path,
+    )
+
+    preparer.prepare(fixture)
