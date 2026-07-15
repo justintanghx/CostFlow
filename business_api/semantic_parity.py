@@ -174,7 +174,8 @@ _GOLDEN_SPLIT_FIXTURE = {
         "parent_stable_identity": "flow-a",
         "amount": 2800,
         "currency": "USD",
-        "project_mapping_revision": 5,
+        "project_master_revision": 5,
+        "project_master_manifest": {"active_record_count": 440, "max_revision": 5},
         "cost_code_dict_revision": 7,
     },
     "parent_amounts": {"flow-a": 2800},
@@ -864,10 +865,16 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
             value = str(release_identity.get(field) or "").strip().lower()
             if len(value) != length or any(character not in "0123456789abcdef" for character in value):
                 uncovered.append(f"scenario.release_identity.{field}")
-    for revision_key in ("project_mapping_revision", "cost_code_dict_revision"):
+    for revision_key in ("project_master_revision", "cost_code_dict_revision"):
         value = scenario.get(revision_key)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             uncovered.append(f"scenario.{revision_key}")
+    project_manifest = scenario.get("project_master_manifest")
+    if not isinstance(project_manifest, Mapping) or dict(project_manifest) != {
+        "active_record_count": 440,
+        "max_revision": scenario.get("project_master_revision"),
+    }:
+        uncovered.append("scenario.project_master_manifest")
     parent_amounts = scenario.get("parent_amounts")
     if not isinstance(parent_amounts, Mapping) or not parent_amounts:
         uncovered.append("scenario.parent_amounts")
@@ -905,7 +912,8 @@ def _runner_binding_uncovered(
     manifest = _mapping_or_empty(scenario.get("active_source_manifest"))
     expected = {
         "source_content_hash": manifest.get("content_hash"),
-        "project_mapping_revision": scenario.get("project_mapping_revision"),
+        "project_master_revision": scenario.get("project_master_revision"),
+        "project_master_manifest": scenario.get("project_master_manifest"),
         "cost_code_dict_revision": scenario.get("cost_code_dict_revision"),
         **_mapping_or_empty(scenario.get("release_identity")),
     }

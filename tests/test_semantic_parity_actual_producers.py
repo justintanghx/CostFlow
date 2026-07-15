@@ -6,17 +6,21 @@ from pathlib import Path
 
 import pytest
 
+from business_api.impact import ImpactGraph
+from business_api.postgres_mutations import MUTATION_HANDLERS
 from business_api.semantic_parity import (
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
     REQUIRED_VIEW_KEYS,
 )
 from business_api.semantic_parity_producers import (
+    CLOUD_OPERATION_ADAPTERS,
     CLOUD_OPERATION_PATH,
     CLOUD_RULE_EVIDENCE,
     CLOUD_VIEW_PATHS,
     ProducerInputError,
     apply_reference_operations,
+    build_cloud_operation_requests,
     build_reference_views,
     is_effective_in_dynamic_cost,
     reject_caller_control,
@@ -50,6 +54,55 @@ def test_tracked_contract_owns_all_rules_operations_and_views() -> None:
     assert set(CLOUD_RULE_EVIDENCE) == set(REQUIRED_RULE_IDS)
     assert set(CLOUD_VIEW_PATHS) == set(REQUIRED_VIEW_KEYS)
     assert CLOUD_OPERATION_PATH == "/mutations"
+
+
+def test_abstract_operations_map_to_fixed_registered_typed_mutations() -> None:
+    assert set(CLOUD_OPERATION_ADAPTERS) == set(REQUIRED_OPERATION_SEQUENCE)
+
+    graph = ImpactGraph()
+    for abstract_operation, typed in CLOUD_OPERATION_ADAPTERS.items():
+        operation = typed["operation"]
+        entity_type = typed["entity_type"]
+        assert (operation, entity_type) in MUTATION_HANDLERS, abstract_operation
+        assert graph.resolve(operation, entity_type).operation != "*", abstract_operation
+
+
+def test_caller_cannot_replace_fixed_typed_mutation_identity() -> None:
+    inputs = {
+        operation: {
+            "operation": operation,
+            "entity_type": "forged_entity",
+            "entity_id": "row-1",
+            "payload": {"operation": "forged_operation"},
+        }
+        for operation in REQUIRED_OPERATION_SEQUENCE
+    }
+
+    validated = validate_operation_inputs(inputs)
+
+    assert validated["create"]["entity_type"] == "forged_entity"
+    assert CLOUD_OPERATION_ADAPTERS["create"] == {
+        "operation": "upsert",
+        "entity_type": "ai_cost_analysis",
+    }
+    for abstract_operation, operation_input in validated.items():
+        requests = build_cloud_operation_requests(
+            abstract_operation,
+            operation_input,
+            runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
+            run_id="semantic-run",
+        )
+        for request in requests:
+            body = request["body"]
+            assert (body["operation"], body["entity_type"]) in MUTATION_HANDLERS
+            assert ImpactGraph().resolve(body["operation"], body["entity_type"]).operation != "*"
+        primary = requests[-1]["body"]
+        assert {
+            "operation": primary["operation"],
+            "entity_type": primary["entity_type"],
+        } == CLOUD_OPERATION_ADAPTERS[abstract_operation]
+        assert primary["operation"] != "forged_operation"
+        assert primary["entity_type"] != "forged_entity"
 
 
 @pytest.mark.parametrize(

@@ -39,7 +39,7 @@ def test_full_active_source_contract_binds_30141_three_sources_and_revisions(tmp
             "tree": "b" * 40,
             "source_archive_sha256": "c" * 64,
         },
-        project_mapping_revision=7,
+        project_master_revision=7,
         cost_code_dict_revision=11,
         parent_amounts={"flow-a": "100.00"},
     )
@@ -50,7 +50,11 @@ def test_full_active_source_contract_binds_30141_three_sources_and_revisions(tmp
         "ramp": 3_076,
         "speed_lark": 24_295,
     }
-    assert scenario["project_mapping_revision"] == 7
+    assert scenario["project_master_revision"] == 7
+    assert scenario["project_master_manifest"] == {
+        "active_record_count": 440,
+        "max_revision": 7,
+    }
     assert scenario["cost_code_dict_revision"] == 11
     assert set(scenario["operation_sequence"]) == set(REQUIRED_OPERATION_SEQUENCE)
 
@@ -265,8 +269,8 @@ class _Cursor:
                 "database": "costflow_semantic_exact_h",
                 "server_version": "PostgreSQL disposable",
             }
-        if "cloud_project_mapping" in self.sql:
-            return {"revision": self.connection.scenario["project_mapping_revision"]}
+        if "cloud_project_master" in self.sql:
+            return dict(self.connection.scenario["project_master_manifest"])
         if "cloud_cost_code_dict" in self.sql:
             return {"revision": self.connection.scenario["cost_code_dict_revision"]}
         return None
@@ -331,7 +335,7 @@ def _scenario() -> dict[str, object]:
             "tree": "b" * 40,
             "source_archive_sha256": "c" * 64,
         },
-        project_mapping_revision=7,
+        project_master_revision=7,
         cost_code_dict_revision=11,
         parent_amounts={"flow-a": "100.00"},
     )
@@ -356,7 +360,8 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
     record = _record("record-1")
     binding = {
         "source_content_hash": scenario["active_source_manifest"]["content_hash"],
-        "project_mapping_revision": scenario["project_mapping_revision"],
+        "project_master_revision": scenario["project_master_revision"],
+        "project_master_manifest": scenario["project_master_manifest"],
         "cost_code_dict_revision": scenario["cost_code_dict_revision"],
         **scenario["release_identity"],
     }

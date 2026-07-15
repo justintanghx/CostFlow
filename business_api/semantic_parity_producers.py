@@ -30,6 +30,24 @@ LEGACY_TREE = "4edf410f21026441a88e772648a331e3187629db"
 # are supplied by the canonical scenario, but the caller cannot redirect them.
 CLOUD_OPERATION_METHOD = "POST"
 CLOUD_OPERATION_PATH = "/mutations"
+CLOUD_OPERATION_ADAPTERS = {
+    "create": {"operation": "upsert", "entity_type": "ai_cost_analysis"},
+    "edit": {"operation": "upsert", "entity_type": "ai_cost_analysis"},
+    "delete": {"operation": "delete", "entity_type": "ai_cost_analysis"},
+    "restore": {"operation": "restore", "entity_type": "ai_cost_analysis"},
+    "reimport": {"operation": "upsert", "entity_type": "source_version_record"},
+    "dict_revision": {"operation": "upsert", "entity_type": "cost_code_dict"},
+    "contract_attribution": {
+        "operation": "upsert",
+        "entity_type": "contract_row_override",
+    },
+    "offprocess_payments": {
+        "operation": "upsert",
+        "entity_type": "off_process_payment",
+    },
+    "job_retry": {"operation": "upsert", "entity_type": "cost_code_dict"},
+    "concurrent_edit": {"operation": "upsert", "entity_type": "ai_cost_analysis"},
+}
 CLOUD_VIEW_PATHS = {
     "cost_summary": "/read-models/cost-summary",
     "project_info": "/read-models/project-info",
@@ -133,12 +151,130 @@ def tracked_execution_contract() -> dict[str, Any]:
         "operations": list(REQUIRED_OPERATION_SEQUENCE),
         "operation_method": CLOUD_OPERATION_METHOD,
         "operation_path": CLOUD_OPERATION_PATH,
+        "operation_adapters": deepcopy(CLOUD_OPERATION_ADAPTERS),
         "views": dict(CLOUD_VIEW_PATHS),
         "rule_evidence": {key: list(value) for key, value in CLOUD_RULE_EVIDENCE.items()},
         "fixture_evidence": {
             key: list(value) for key, value in CLOUD_FIXTURE_EVIDENCE.items()
         },
     }
+
+
+def build_cloud_operation_requests(
+    abstract_operation: str,
+    operation_input: Mapping[str, Any],
+    *,
+    runtime_scope: Mapping[str, Any],
+    run_id: str,
+) -> list[dict[str, Any]]:
+    """Translate one abstract replay step into fixed registered typed mutations."""
+    if abstract_operation not in CLOUD_OPERATION_ADAPTERS:
+        raise ProducerInputError("abstract_operation_unknown")
+    reject_caller_control(operation_input)
+    reject_caller_control(runtime_scope)
+    project_id = str(runtime_scope.get("project_id") or "").strip()
+    if not project_id:
+        raise ProducerInputError("runtime_scope_project_id_missing")
+    actor_session_id = str(runtime_scope.get("actor_session_id") or f"{run_id}:session")
+    source = dict(operation_input.get("payload") or {})
+    semantic = deepcopy(source)
+    typed = CLOUD_OPERATION_ADAPTERS[abstract_operation]
+    lifecycle_id = f"{run_id}-lifecycle"
+    unique_id = f"{run_id}-{abstract_operation.replace('_', '-')}"
+
+    if typed["entity_type"] == "ai_cost_analysis":
+        entity_id = lifecycle_id if abstract_operation in {"create", "edit", "delete", "restore"} else unique_id
+        payload = {
+            "id": entity_id,
+            "project_id": project_id,
+            "status": abstract_operation,
+            "reported_total": semantic.get("amount", 0),
+            "rows_json": [semantic],
+            "warnings_json": [],
+            "semantic_parity": semantic,
+        }
+        base_revision = {"create": 0, "edit": 1, "delete": 2, "restore": 3}.get(
+            abstract_operation, 0
+        )
+    elif typed["entity_type"] == "source_version_record":
+        entity_id = f"speed_lark:{unique_id}"
+        payload = {
+            "source_key": "speed_lark",
+            "version_id": unique_id,
+            "row_count": 1,
+            "semantic_parity": semantic,
+        }
+        base_revision = 0
+    elif typed["entity_type"] == "cost_code_dict":
+        entity_id = f"SEM-{canonical_hash(unique_id)[:12].upper()}"
+        payload = {
+            "code": entity_id,
+            "description": abstract_operation,
+            "source": "semantic_parity",
+            "semantic_parity": semantic,
+        }
+        base_revision = 0
+    elif typed["entity_type"] == "contract_row_override":
+        entity_id = unique_id
+        payload = {
+            "row_id": entity_id,
+            "project_id": project_id,
+            "contract_ids": list(semantic.get("contract_attribution") or []),
+            "source_window": "semantic_parity",
+        }
+        base_revision = 0
+    elif typed["entity_type"] == "off_process_payment":
+        parent_id = f"{run_id}-off-process-parent"
+        setup_id = f"{run_id}:{abstract_operation}:setup"
+        setup = {
+            "phase": "setup",
+            "abstract_operation": abstract_operation,
+            "operation_id": setup_id,
+            "body": {
+                "operation": "upsert",
+                "entity_type": "off_process_cost",
+                "entity_id": parent_id,
+                "base_revision": 0,
+                "payload": {
+                    "row_id": parent_id,
+                    "project_id": project_id,
+                    "amount": semantic.get("incurred_cost", semantic.get("amount", 0)),
+                    "include_in_dynamic": "yes",
+                    "source_window": "semantic_parity",
+                },
+                "client_mutation_id": setup_id,
+                "idempotency_key": setup_id,
+                "actor_session_id": actor_session_id,
+            },
+        }
+        entity_id = "new"
+        payload = {
+            "off_process_cost_id": parent_id,
+            "amount": semantic.get("paid_amount", semantic.get("amount", 0)),
+            "idempotency_key": f"{run_id}:{abstract_operation}:payment",
+            "semantic_parity": semantic,
+        }
+        base_revision = 0
+    else:  # pragma: no cover - tracked adapter corruption
+        raise ProducerInputError("tracked_operation_adapter_invalid")
+
+    primary_id = f"{run_id}:{abstract_operation}:primary"
+    primary = {
+        "phase": "primary",
+        "abstract_operation": abstract_operation,
+        "operation_id": primary_id,
+        "body": {
+            "operation": typed["operation"],
+            "entity_type": typed["entity_type"],
+            "entity_id": entity_id,
+            "base_revision": base_revision,
+            "payload": payload,
+            "client_mutation_id": primary_id,
+            "idempotency_key": primary_id,
+            "actor_session_id": actor_session_id,
+        },
+    }
+    return [setup, primary] if typed["entity_type"] == "off_process_payment" else [primary]
 
 
 def reject_caller_control(value: Any, *, path: str = "$") -> None:

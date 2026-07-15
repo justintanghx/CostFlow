@@ -32,6 +32,7 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_RULE_EVIDENCE,
     CLOUD_VIEW_PATHS,
     ProducerInputError,
+    build_cloud_operation_requests,
     canonical_hash,
     is_effective_in_dynamic_cost,
     reject_caller_control,
@@ -382,28 +383,38 @@ def main(argv: list[str] | None = None) -> int:
         operation_responses: dict[str, Any] = {}
         api_trace = []
         for operation in REQUIRED_OPERATION_SEQUENCE:
-            body = operation_inputs[operation]
-            operation_id = f"{run_id}:{operation}"
-            started = time.perf_counter()
-            status, response, _headers = _http_json(
-                api_url,
-                method=CLOUD_OPERATION_METHOD,
-                path=CLOUD_OPERATION_PATH,
-                token=tokens["account_a"],
-                operation_id=operation_id,
-                body=body,
+            requests = build_cloud_operation_requests(
+                operation,
+                operation_inputs[operation],
+                runtime_scope=producer.get("runtime_scope"),
+                run_id=run_id,
             )
-            operation_responses[operation] = response
-            api_trace.append(
-                {
-                    "method": CLOUD_OPERATION_METHOD,
-                    "path": CLOUD_OPERATION_PATH,
-                    "status_code": status,
-                    "operation_id": operation_id,
-                    "response_hash": canonical_hash(response),
-                    "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
-                }
-            )
+            for request in requests:
+                started = time.perf_counter()
+                status, response, _headers = _http_json(
+                    api_url,
+                    method=CLOUD_OPERATION_METHOD,
+                    path=CLOUD_OPERATION_PATH,
+                    token=tokens["account_a"],
+                    operation_id=request["operation_id"],
+                    body=request["body"],
+                )
+                api_trace.append(
+                    {
+                        "method": CLOUD_OPERATION_METHOD,
+                        "path": CLOUD_OPERATION_PATH,
+                        "status_code": status,
+                        "operation_id": request["operation_id"],
+                        "abstract_operation": operation,
+                        "phase": request["phase"],
+                        "typed_operation": request["body"]["operation"],
+                        "entity_type": request["body"]["entity_type"],
+                        "response_hash": canonical_hash(response),
+                        "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+                    }
+                )
+                if request["phase"] == "primary":
+                    operation_responses[operation] = response
         clients: dict[str, Any] = {}
         for account, token in tokens.items():
             views = {}
@@ -445,7 +456,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         binding = {
             "source_content_hash": scenario["active_source_manifest"]["content_hash"],
-            "project_mapping_revision": scenario["project_mapping_revision"],
+            "project_master_revision": scenario["project_master_revision"],
+            "project_master_manifest": scenario["project_master_manifest"],
             "cost_code_dict_revision": scenario["cost_code_dict_revision"],
             **scenario["release_identity"],
         }

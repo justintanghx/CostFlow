@@ -557,7 +557,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         binding = {
             "source_content_hash": scenario["active_source_manifest"]["content_hash"],
-            "project_mapping_revision": scenario["project_mapping_revision"],
+            "project_master_revision": scenario["project_master_revision"],
+            "project_master_manifest": scenario["project_master_manifest"],
             "cost_code_dict_revision": scenario["cost_code_dict_revision"],
             **scenario["release_identity"],
         }

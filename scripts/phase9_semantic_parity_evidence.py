@@ -55,6 +55,7 @@ PRODUCTION_SOURCE_COUNTS = {
     "ramp": 3_076,
 }
 PRODUCTION_ACTIVE_ROWS = sum(PRODUCTION_SOURCE_COUNTS.values())
+PRODUCTION_PROJECT_MASTER_ACTIVE_ROWS = 440
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _SAFE_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
@@ -208,12 +209,12 @@ def build_scenario(
     records: Sequence[Mapping[str, Any]],
     *,
     release_identity: Mapping[str, str],
-    project_mapping_revision: int,
+    project_master_revision: int,
     cost_code_dict_revision: int,
     parent_amounts: Mapping[str, Any],
     producer_inputs: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    if project_mapping_revision < 1 or cost_code_dict_revision < 1:
+    if project_master_revision < 1 or cost_code_dict_revision < 1:
         raise EvidenceInputError("authority_revision_invalid")
     if not parent_amounts:
         raise EvidenceInputError("parent_amounts_missing")
@@ -228,7 +229,11 @@ def build_scenario(
             "content_hash": canonical_evidence_hash(normalized),
         },
         "release_identity": dict(release_identity),
-        "project_mapping_revision": project_mapping_revision,
+        "project_master_revision": project_master_revision,
+        "project_master_manifest": {
+            "active_record_count": PRODUCTION_PROJECT_MASTER_ACTIVE_ROWS,
+            "max_revision": project_master_revision,
+        },
         "cost_code_dict_revision": cost_code_dict_revision,
         "parent_amounts": dict(parent_amounts),
         "operation_sequence": list(REQUIRED_OPERATION_SEQUENCE),
@@ -368,7 +373,8 @@ def validate_adapter_evidence(
     manifest = scenario["active_source_manifest"]
     expected_binding = {
         "source_content_hash": manifest["content_hash"],
-        "project_mapping_revision": scenario["project_mapping_revision"],
+        "project_master_revision": scenario["project_master_revision"],
+        "project_master_manifest": scenario["project_master_manifest"],
         "cost_code_dict_revision": scenario["cost_code_dict_revision"],
         **scenario["release_identity"],
     }
@@ -523,10 +529,11 @@ def inspect_cloud_postgres(
             )
             db_records = [dict(row) for row in cur.fetchall()]
             cur.execute(
-                """select coalesce(max(revision),0) as revision
-                from cloud_project_mapping where org_id='local' and coalesce(is_deleted,0)=0"""
+                """select count(*)::bigint as active_record_count,
+                coalesce(max(revision),0) as max_revision
+                from cloud_project_master where org_id='local' and coalesce(is_deleted,0)=0"""
             )
-            project_revision = int((cur.fetchone() or {}).get("revision") or 0)
+            project_manifest = dict(cur.fetchone() or {})
             cur.execute(
                 """select coalesce(max(revision),0) as revision
                 from cloud_cost_code_dict where org_id='local' and coalesce(is_deleted,0)=0"""
@@ -554,8 +561,8 @@ def inspect_cloud_postgres(
     expected_records = list(scenario["normalized_source_records"])
     if db_records != expected_records:
         raise EvidenceRuntimeError("cloud_source_manifest_mismatch")
-    if project_revision != scenario["project_mapping_revision"]:
-        raise EvidenceRuntimeError("cloud_project_mapping_revision_mismatch")
+    if project_manifest != scenario["project_master_manifest"]:
+        raise EvidenceRuntimeError("cloud_project_master_revision_mismatch")
     if cost_revision != scenario["cost_code_dict_revision"]:
         raise EvidenceRuntimeError("cloud_cost_code_revision_mismatch")
     if observed_operations != set(operation_ids):
@@ -569,6 +576,7 @@ def inspect_cloud_postgres(
         "engine": "postgresql",
         "mode": "shadow",
         "source_record_count": len(db_records),
+        "project_master_manifest": project_manifest,
         "database_fingerprint": _sha256_bytes(
             f"{database}|{identity.get('server_version', '')}".encode()
         ),
@@ -621,7 +629,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
     parser.add_argument("--expected-source-archive-sha256", required=True)
-    parser.add_argument("--project-mapping-revision", required=True, type=int)
+    parser.add_argument("--project-master-revision", required=True, type=int)
     parser.add_argument("--cost-code-dict-revision", required=True, type=int)
     parser.add_argument("--scenario-out", required=True, type=Path)
     parser.add_argument("--legacy-out", required=True, type=Path)
@@ -661,7 +669,7 @@ def main(argv: list[str] | None = None) -> int:
         scenario = build_scenario(
             records,
             release_identity=identity,
-            project_mapping_revision=args.project_mapping_revision,
+            project_master_revision=args.project_master_revision,
             cost_code_dict_revision=args.cost_code_dict_revision,
             parent_amounts=parent_amounts,
             producer_inputs=producer_inputs,
