@@ -1684,23 +1684,23 @@ _Unified grid context menu, sort/filter channel wiring for MainWindow.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `GridInteractionMixin` | 24 | Standard right-click menu and multi-cell selection for all v2 grids. |
-| method | `GridInteractionMixin._v2_source_data_context_actions `(private)`` | 27 | Adapt the cloud source-data controller actions to grid-menu entries. |
-| method | `GridInteractionMixin._v2_selection_context_from_grid `(private)`` | 44 | Build ``SelectionContext`` honoring current multi-cell / multi-row selection. |
-| method | `GridInteractionMixin._v2_right_click_service_actions_from_grid `(private)`` | 93 |  |
-| method | `GridInteractionMixin._v2_dispatch_right_click_action `(private)`` | 122 |  |
-| method | `GridInteractionMixin._v2_build_grid_context_menu `(private)`` | 158 |  |
-| method | `GridInteractionMixin._v2_dispatch_right_click_service_action `(private)`` | 213 |  |
-| method | `GridInteractionMixin._v2_show_standard_grid_context_menu `(private)`` | 230 | Unified PyQt right-click menu for main and scoped grids. |
-| method | `GridInteractionMixin._v2_show_cell_history `(private)`` | 285 | 打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。 |
-| method | `GridInteractionMixin._v2_cell_history_rows `(private)`` | 311 | 该单元格 (record_id, 列) 的全员修改时间线(旧→新), 取自统一审计账 audit_log。 |
-| method | `GridInteractionMixin._v2_cell_details_text `(private)`` | 361 | 条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。 |
-| method | `GridInteractionMixin._v2_build_grid_context_extra_sections `(private)`` | 380 | View-specific entries that sit below the standard service/clipboard block. |
-| method | `GridInteractionMixin._v2_open_contract_links `(private)`` | 641 | Open only the exact selected contract's deduplicated authoritative URL. |
-| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 719 | Phase 11+ — unified right-click menu for the main v2 grid. |
-| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 734 | Unified right-click menu for scoped workbench grids. |
-| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 747 | Show a readable summary of the active filter/sort channel. |
-| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 759 |  |
+| class | `GridInteractionMixin` | 25 | Standard right-click menu and multi-cell selection for all v2 grids. |
+| method | `GridInteractionMixin._v2_source_data_context_actions `(private)`` | 28 | Adapt the cloud source-data controller actions to grid-menu entries. |
+| method | `GridInteractionMixin._v2_selection_context_from_grid `(private)`` | 43 | Build ``SelectionContext`` honoring current multi-cell / multi-row selection. |
+| method | `GridInteractionMixin._v2_right_click_service_actions_from_grid `(private)`` | 92 |  |
+| method | `GridInteractionMixin._v2_dispatch_right_click_action `(private)`` | 121 |  |
+| method | `GridInteractionMixin._v2_build_grid_context_menu `(private)`` | 157 |  |
+| method | `GridInteractionMixin._v2_dispatch_right_click_service_action `(private)`` | 212 |  |
+| method | `GridInteractionMixin._v2_show_standard_grid_context_menu `(private)`` | 229 | Unified PyQt right-click menu for main and scoped grids. |
+| method | `GridInteractionMixin._v2_show_cell_history `(private)`` | 284 | 打开「单元格历史」对话框，展示该 (record_id, 列) 的全部 old→new 修改。 |
+| method | `GridInteractionMixin._v2_cell_history_rows `(private)`` | 310 | 该单元格 (record_id, 列) 的全员修改时间线(旧→新), 取自统一审计账 audit_log。 |
+| method | `GridInteractionMixin._v2_cell_details_text `(private)`` | 360 | 条 6: 取该单元格「修改详情 / 公式来源 / 覆盖 / 冲突」格式化文本(并入单元格历史弹窗)。 |
+| method | `GridInteractionMixin._v2_build_grid_context_extra_sections `(private)`` | 379 | View-specific entries that sit below the standard service/clipboard block. |
+| method | `GridInteractionMixin._v2_open_contract_links `(private)`` | 640 | Open only the exact selected contract's deduplicated authoritative URL. |
+| method | `GridInteractionMixin._v2_grid_context_stub `(private)`` | 718 | Phase 11+ — unified right-click menu for the main v2 grid. |
+| method | `GridInteractionMixin._v2_scoped_grid_context_stub `(private)`` | 733 | Unified right-click menu for scoped workbench grids. |
+| method | `GridInteractionMixin._v2_show_view_filters_dialog `(private)`` | 746 | Show a readable summary of the active filter/sort channel. |
+| method | `GridInteractionMixin._v2_active_filter_summary_lines `(private)`` | 758 |  |
 
 ### `costflow/app/controllers/navigation.py`
 
