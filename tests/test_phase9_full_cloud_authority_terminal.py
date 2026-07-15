@@ -18,6 +18,7 @@ from costflow.services.business_api_source_imports import (
 from scripts.phase9_full_cloud_authority_terminal import (
     RECEIPT_SCHEMA,
     SCHEMA,
+    RealPostgres,
     RealUiDriver,
     TerminalExecutionError,
     TerminalInputError,
@@ -92,6 +93,23 @@ def test_source_contract_is_derived_from_shipping_registries() -> None:
     assert contract["views"] == sorted(CLOUD_VIEW_PATHS)
     assert contract["cardinality"] == {"imports": 11, "mutations": 63, "jobs": 10, "views": 14}
     assert contract["currency_authority"] == "USD"
+
+
+def test_project_bearing_terminal_views_bind_the_same_project_scope_as_direct_pg() -> None:
+    project_scoped = {
+        "contract_ledger",
+        "cost_code",
+        "cost_report",
+        "cost_summary",
+        "fee_category",
+        "flow",
+        "metrics",
+        "off_process_cost",
+        "payment",
+        "supplier",
+    }
+
+    assert all("project_ids={project_id}" in CLOUD_VIEW_PATHS[key] for key in project_scoped)
 
 
 def test_unresolved_contract_covers_every_identity_without_claiming_pass() -> None:
@@ -203,6 +221,35 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
             str(tmp_path / "ui-import-66558a59a09fa1d5.json"),
         ]
     ]
+
+
+def test_real_postgres_verifies_business_import_by_audit_identity(monkeypatch) -> None:
+    postgres = object.__new__(RealPostgres)
+    captured = {}
+
+    def one(query, params):
+        captured["query"] = query
+        captured["params"] = params
+        return {
+            "audit_id": "audit-1",
+            "operation_id": "operation-1",
+            "entity_type": "vendor_master",
+            "entity_id": "vendor_master",
+            "revision": 3,
+        }
+
+    monkeypatch.setattr(postgres, "_one", one)
+    receipt = {
+        "import_type": "vendor_master",
+        "audit_id": "audit-1",
+        "operation_id": "operation-1",
+        "entity_type": "vendor_master",
+        "revision": 3,
+    }
+
+    assert postgres.verify_import(receipt)["audit_id"] == "audit-1"
+    assert "business_mutations" in captured["query"]
+    assert captured["params"] == ("audit-1",)
 
 
 def _authority_trace() -> list[dict]:

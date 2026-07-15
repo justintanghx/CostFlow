@@ -1901,14 +1901,26 @@ def create_app(
     @app.get("/read-models/off-process-costs", response_model=ReadModelEnvelope)
     async def read_off_process_costs(
         user: UserContext = Depends(_require_user),
+        project_ids: list[str] = Query(default_factory=list),
     ) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
+        effective = _read_model_project_scope(project_ids, user)
         try:
+            payload = await run_in_threadpool(provider.off_process_costs)
+            if project_ids:
+                allowed = set(effective)
+                payload = dict(payload)
+                payload["rows"] = [
+                    row
+                    for row in payload.get("rows", [])
+                    if str(row.get("project_id") or "").strip() in allowed
+                ]
+            else:
+                payload = _scope_project_payload(payload, user)
             return build_read_model_envelope(
                 "off_process_costs",
-                payload=_scope_project_payload(
-                    await run_in_threadpool(provider.off_process_costs), user
-                ),
+                scope={"project_ids": list(effective)},
+                payload=payload,
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -2454,12 +2466,12 @@ def create_app(
             project_ids=[],
         )
         clean_source_kind = str(source_kind or "").strip()
-        if clean_source_kind != "source_rows":
+        if clean_source_kind not in {"source_rows", "file_import"}:
             raise HTTPException(
                 status_code=400,
                 detail={
                     "code": "unknown_source_kind",
-                    "message": "source_kind must be source_rows",
+                    "message": "source_kind must be source_rows or file_import",
                 },
             )
         clean_source_key = str(source_key or "").strip()

@@ -11,7 +11,10 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from .analysis_projections import read_analysis_projection
 from .change_events import canonical_content_hash
@@ -1847,11 +1850,21 @@ def _row_dict(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _json_value(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(key): _json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
     if isinstance(value, str):
         text = value.strip()
         if text.startswith("{") or text.startswith("["):
             try:
-                return json.loads(text)
+                return _json_value(json.loads(text))
             except json.JSONDecodeError:
                 return value
     return value

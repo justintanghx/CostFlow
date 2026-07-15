@@ -49,20 +49,20 @@ CLOUD_OPERATION_ADAPTERS = {
     "concurrent_edit": {"operation": "upsert", "entity_type": "ai_cost_analysis"},
 }
 CLOUD_VIEW_PATHS = {
-    "cost_summary": "/read-models/cost-summary",
+    "cost_summary": "/read-models/cost-summary?project_ids={project_id}",
     "project_info": "/read-models/project-info",
-    "cost_code": "/read-models/analysis/cost_code",
-    "flow": "/read-models/flow-projection",
-    "supplier": "/read-models/analysis/supplier",
-    "metrics": "/read-models/analysis/metrics",
-    "fee_category": "/read-models/analysis/fee_category",
+    "cost_code": "/read-models/analysis/cost_code?project_ids={project_id}",
+    "flow": "/read-models/flow-projection?project_ids={project_id}",
+    "supplier": "/read-models/analysis/supplier?project_ids={project_id}",
+    "metrics": "/read-models/analysis/metrics?project_ids={project_id}",
+    "fee_category": "/read-models/analysis/fee_category?project_ids={project_id}",
     "cost_code_dict": "/read-models/cost-code-dict",
     "project_budget": "/read-models/project-budgets/{project_id}",
-    "contract_ledger": "/read-models/contract-ledger",
+    "contract_ledger": "/read-models/contract-ledger?project_ids={project_id}",
     "worker_roster": "/read-models/worker-roster",
-    "payment": "/read-models/analysis/payment",
-    "cost_report": "/read-models/cost-report",
-    "off_process_cost": "/read-models/off-process-costs",
+    "payment": "/read-models/analysis/payment?project_ids={project_id}",
+    "cost_report": "/read-models/cost-report?project_ids={project_id}",
+    "off_process_cost": "/read-models/off-process-costs?project_ids={project_id}",
 }
 
 # Each rule is tied to a concrete runtime receipt.  The cloud adapter resolves

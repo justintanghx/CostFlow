@@ -301,6 +301,31 @@ def test_import_receipt_requires_actual_three_event_lifecycle() -> None:
         )
 
 
+def test_business_import_receipt_uses_audit_identity_instead_of_source_batch() -> None:
+    mod = _load_module()
+    receipt = mod.build_import_receipt(
+        "vendor_master",
+        [
+            {"event": "preview_ready", "payload": {"run_id": "run-business"}},
+            {"event": "confirm_submitted", "run_id": "run-business"},
+            {
+                "event": "confirmed",
+                "payload": {
+                    "audit_id": "audit-business",
+                    "operation_id": "operation-business",
+                    "entity_type": "vendor_master",
+                    "revision": 4,
+                },
+            },
+        ],
+    )
+
+    assert receipt["audit_id"] == "audit-business"
+    assert receipt["entity_type"] == "vendor_master"
+    assert "source_batch_id" not in receipt
+    assert "source_key" not in receipt
+
+
 def test_cli_writes_structured_red_when_runtime_capability_is_missing(tmp_path) -> None:
     mod = _load_module()
     output = tmp_path / "driver.json"

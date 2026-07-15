@@ -610,11 +610,24 @@ def build_import_receipt(import_type: str, events: list[dict[str, Any]]) -> dict
         raise RuntimeEvidenceError(f"import_ui_payload_invalid:{import_type}")
     values = {
         "run_id": preview.get("run_id") or confirmed.get("run_id"),
-        "source_batch_id": confirmed.get("source_batch_id") or preview.get("source_batch_id"),
-        "source_key": confirmed.get("source_key") or preview.get("source_key"),
         "operation_id": confirmed.get("operation_id") or preview.get("operation_id"),
         "revision": confirmed.get("revision") or preview.get("revision"),
     }
+    if import_type in _SOURCE_KEYS:
+        values.update(
+            {
+                "source_batch_id": confirmed.get("source_batch_id")
+                or preview.get("source_batch_id"),
+                "source_key": confirmed.get("source_key") or preview.get("source_key"),
+            }
+        )
+    else:
+        values.update(
+            {
+                "audit_id": confirmed.get("audit_id") or preview.get("audit_id"),
+                "entity_type": confirmed.get("entity_type") or preview.get("entity_type"),
+            }
+        )
     missing = [key for key, value in values.items() if value in (None, "")]
     if missing:
         raise RuntimeEvidenceError(

@@ -136,7 +136,7 @@ class BusinessApiFlowSourceImportAdapter:
             org_id=self._org_id,
             actor_session_id=actor_session_id,
             idempotency_key=f"{import_type}-{uuid.uuid4().hex}",
-            base_revision=self._source_base_revision(),
+            base_revision=self._source_base_revision(clean_source_key),
             client_version=str(__version__),
             import_mode=str(import_mode or "incremental").strip().casefold(),
         )
@@ -149,18 +149,13 @@ class BusinessApiFlowSourceImportAdapter:
             invalidate_caches=self._invalidate_caches,
         )
 
-    def _source_base_revision(self) -> int:
-        try:
-            from .business_api_read_models import (
-                read_model_cache_for_desktop,
-                source_transactions_cache_key_for_desktop,
+    def _source_base_revision(self, source_key: str) -> int:
+        client = build_business_api_client_from_cloud(self._db, self._cloud)
+        if not client.is_available():
+            raise BusinessApiUnavailable(
+                "business api is unavailable; the authoritative source revision is required"
             )
-
-            key = source_transactions_cache_key_for_desktop(self._cloud)
-            entry = read_model_cache_for_desktop(self._db).get(key)
-            return max(0, int(entry.revision)) if entry is not None else 0
-        except (AttributeError, TypeError, ValueError):
-            return 0
+        return client.source_revision(source_kind="source_rows", source_key=source_key)
 
     def _invalidate_caches(self) -> None:
         try:
@@ -236,7 +231,7 @@ class BusinessApiFileImportAdapter:
             org_id=self._org_id,
             actor_session_id=actor_session_id,
             idempotency_key=f"{clean_import_type}-{uuid.uuid4().hex}",
-            base_revision=0,
+            base_revision=self._import_base_revision(clean_import_type),
             client_version=str(__version__),
         )
         raw_worker = RawFileImportWorker(
@@ -247,6 +242,14 @@ class BusinessApiFileImportAdapter:
             raw_worker,
             invalidate_caches=self._invalidate_caches,
         )
+
+    def _import_base_revision(self, import_type: str) -> int:
+        client = build_business_api_client_from_cloud(self._db, self._cloud)
+        if not client.is_available():
+            raise BusinessApiUnavailable(
+                "business api is unavailable; the authoritative import revision is required"
+            )
+        return client.source_revision(source_kind="file_import", source_key=import_type)
 
     def _invalidate_caches(self) -> None:
         try:

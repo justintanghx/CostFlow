@@ -258,6 +258,17 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, m
         lambda _db, _cloud: FakeRawClient(),
     )
     monkeypatch.setattr(
+        "costflow.services.business_api_source_imports.build_business_api_client_from_cloud",
+        lambda _db, _cloud: type(
+            "RevisionClient",
+            (),
+            {
+                "is_available": lambda self: True,
+                "source_revision": lambda self, **kwargs: 3,
+            },
+        )(),
+    )
+    monkeypatch.setattr(
         "costflow.services.business_api_read_models.invalidate_all_read_model_caches",
         lambda _db: events.append("invalidate_read_models"),
     )
@@ -292,6 +303,7 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, m
     assert request.org_id == "org-cloud"
     assert request.actor_session_id == "session-1"
     assert request.idempotency_key.startswith("source_speed_lark-")
+    assert request.base_revision == 3
 
 
 def test_flow_source_lifecycle_cancel_never_invalidates(tmp_path, monkeypatch) -> None:
@@ -319,6 +331,17 @@ def test_flow_source_lifecycle_cancel_never_invalidates(tmp_path, monkeypatch) -
     monkeypatch.setattr(
         "costflow.services.business_api_source_imports.build_raw_file_import_client_from_cloud",
         lambda _db, _cloud: FakeRawClient(),
+    )
+    monkeypatch.setattr(
+        "costflow.services.business_api_source_imports.build_business_api_client_from_cloud",
+        lambda _db, _cloud: type(
+            "RevisionClient",
+            (),
+            {
+                "is_available": lambda self: True,
+                "source_revision": lambda self, **kwargs: 2,
+            },
+        )(),
     )
     monkeypatch.setattr(
         "costflow.services.business_api_read_models.invalidate_all_read_model_caches",

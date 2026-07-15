@@ -612,6 +612,7 @@ async def apply_business_file_import(
             )
     return {
         "ok": True,
+        "audit_id": audit_id,
         "import_type": parsed.import_type,
         "entity_type": parsed.entity_type,
         "revision": revision,

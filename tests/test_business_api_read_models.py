@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +13,11 @@ from business_api.app import create_app
 from business_api.change_events import canonical_content_hash
 from business_api.config import Settings
 from business_api.models import TokenResponse, UserContext
-from business_api.read_models import ReadModelUnavailable, UnavailableReadModelProvider
+from business_api.read_models import (
+    ReadModelUnavailable,
+    UnavailableReadModelProvider,
+    build_read_model_envelope,
+)
 from business_api.sqlite_read_models import SQLiteReadModelProvider
 from costflow.db import MasterDataMirrorDAO, open_db
 
@@ -227,6 +234,38 @@ def test_read_model_off_process_costs_returns_rows_payload() -> None:
     assert response.status_code == 200
     assert response.json()["read_model"] == "off_process_costs"
     assert response.json()["payload"]["rows"][0]["id"] == "opc-1"
+    assert response.json()["scope"]["project_ids"] == ["project-1"]
+
+
+def test_postgres_off_process_payload_normalizes_database_scalars_for_json() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    identifier = UUID("f0f6c3b7-55f5-47bc-a8a5-b97df981dc61")
+
+    def runner(query, _params):
+        if "from cloud_off_process_cost" in query:
+            return [
+                {
+                    "id": identifier,
+                    "off_process_cost_id": identifier,
+                    "project_id": "project-1",
+                    "amount": Decimal("12.50"),
+                    "created_at": datetime(2026, 7, 16, tzinfo=UTC),
+                    "raw_json": {"parent_id": identifier},
+                }
+            ]
+        return []
+
+    provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
+    payload = provider.off_process_costs()
+    envelope = build_read_model_envelope("off_process_costs", payload=payload)
+
+    row = envelope.payload["rows"][0]
+    assert row["id"] == str(identifier)
+    assert row["off_process_cost_id"] == str(identifier)
+    assert row["amount"] == 12.5
+    assert row["created_at"] == "2026-07-16T00:00:00+00:00"
+    assert row["raw_json"]["parent_id"] == str(identifier)
 
 
 def test_read_model_source_transactions_returns_scoped_page() -> None:

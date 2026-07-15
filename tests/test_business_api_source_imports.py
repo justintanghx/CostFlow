@@ -28,8 +28,9 @@ def test_retained_file_import_contract_is_exactly_eleven_cloud_lifecycles() -> N
 
 
 class _Client:
-    def __init__(self, response: dict) -> None:
+    def __init__(self, response: dict, *, revision: int = 0) -> None:
         self.response = response
+        self.revision = revision
         self.calls = []
 
     def is_available(self) -> bool:
@@ -38,6 +39,10 @@ class _Client:
     def import_file(self, **kwargs):
         self.calls.append(kwargs)
         return dict(self.response)
+
+    def source_revision(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.revision
 
 
 def _install_client(monkeypatch, module, response: dict) -> _Client:
@@ -193,6 +198,12 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
         "build_raw_file_import_client_from_cloud",
         lambda _db, _cloud: _RawClient(),
     )
+    revision_client = _Client({}, revision=7)
+    monkeypatch.setattr(
+        module,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: revision_client,
+    )
     cloud = type("Cloud", (), {"session_id": lambda self: "session-business"})()
     adapter = module.BusinessApiFileImportAdapter(
         object(),
@@ -213,7 +224,10 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     assert request.import_type == "worker_roster"
     assert request.org_id == "org-cloud"
     assert request.actor_session_id == "session-business"
-    assert request.base_revision == 0
+    assert request.base_revision == 7
+    assert revision_client.calls == [
+        {"source_kind": "file_import", "source_key": "worker_roster"}
+    ]
 
     cancel_lifecycle = adapter.begin_import(
         import_type="worker_roster",

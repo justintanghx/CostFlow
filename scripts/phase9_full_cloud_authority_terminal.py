@@ -443,6 +443,18 @@ class RealPostgres:
         return dict(row)
 
     def verify_import(self, receipt: dict[str, Any]) -> dict[str, Any]:
+        if str(receipt.get("import_type") or "") not in SOURCE_FILE_IMPORT_TYPES.values():
+            row = self._one(
+                """select audit_id,operation_id,entity_type,entity_id,revision
+                from business_mutations where audit_id=%s and operation='import'""",
+                (str(receipt.get("audit_id") or ""),),
+            )
+            for field in ("audit_id", "operation_id", "entity_type", "revision"):
+                if str(row.get(field) or "") != str(receipt.get(field) or ""):
+                    raise TerminalExecutionError(f"import_postgres_{field}_mismatch")
+            if str(row.get("entity_id") or "") != str(receipt.get("import_type") or ""):
+                raise TerminalExecutionError("import_postgres_type_mismatch")
+            return row
         row = self._one(
             """select source_batch_id,source_key,rows_imported,revision
             from source_import_batches where source_batch_id=%s""",
@@ -609,7 +621,12 @@ class RealUiDriver:
         ]
         if receipt.get("import_type") != identity or tuple(events) != _IMPORT_EVENTS:
             raise TerminalExecutionError(f"import_ui_lifecycle_incomplete:{identity}")
-        for field in ("run_id", "source_batch_id", "source_key", "operation_id", "revision"):
+        fields = ["run_id", "operation_id", "revision"]
+        if identity in SOURCE_FILE_IMPORT_TYPES.values():
+            fields.extend(("source_batch_id", "source_key"))
+        else:
+            fields.extend(("audit_id", "entity_type"))
+        for field in fields:
             if receipt.get(field) in (None, ""):
                 raise TerminalExecutionError(f"import_ui_receipt_missing:{identity}:{field}")
         return receipt

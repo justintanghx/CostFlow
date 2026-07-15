@@ -167,7 +167,7 @@ class SourceImportRequest(BaseModel):
 
 class SourceRevisionResponse(BaseModel):
     ok: Literal[True] = True
-    source_kind: Literal["source_rows"]
+    source_kind: Literal["source_rows", "file_import"]
     source_key: str
     revision: int
 

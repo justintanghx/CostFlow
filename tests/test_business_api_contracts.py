@@ -3031,6 +3031,23 @@ def test_business_api_file_import_is_idempotent_and_advances_revision() -> None:
     assert second_confirm.json()["revision"] == 2
 
 
+def test_business_api_exposes_current_business_file_import_revision() -> None:
+    client = _client()
+
+    revision = client.get(
+        "/source/revisions?source_kind=file_import&source_key=vendor_master",
+        headers=_admin_headers(),
+    )
+
+    assert revision.status_code == 200
+    assert revision.json() == {
+        "ok": True,
+        "source_kind": "file_import",
+        "source_key": "vendor_master",
+        "revision": 0,
+    }
+
+
 def test_business_api_rejects_unknown_source_kind() -> None:
     client = _client()
 
