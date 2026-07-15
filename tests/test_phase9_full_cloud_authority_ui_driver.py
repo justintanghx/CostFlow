@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
 
 import pytest
+
+from tests.test_file_import_goldens import GOLDENS
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "phase9_full_cloud_authority_ui_driver.py"
@@ -32,11 +35,18 @@ def _load_module():
 
 
 def _scenario(tmp_path: Path) -> Path:
-    fixture = tmp_path / "source.csv"
-    fixture.write_text("id,amount\n1,2\n", encoding="utf-8")
-    import hashlib
-
-    sha = hashlib.sha256(fixture.read_bytes()).hexdigest()
+    fixtures = []
+    for import_type in sorted(EXPECTED_IMPORT_TYPES):
+        filename, factory = GOLDENS[import_type]
+        fixture = tmp_path / f"{import_type}-{filename}"
+        fixture.write_bytes(factory())
+        fixtures.append(
+            {
+                "import_type": import_type,
+                "file": str(fixture),
+                "sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
+            }
+        )
     payload = {
         "schema": "costflow.full_cloud_authority_terminal.v1",
         "runtime": {
@@ -46,14 +56,7 @@ def _scenario(tmp_path: Path) -> Path:
             "sessions": {"a": "session-a", "b": "session-b"},
             "project_id": "project-1",
         },
-        "imports": [
-            {
-                "import_type": import_type,
-                "file": str(fixture),
-                "sha256": sha,
-            }
-            for import_type in sorted(EXPECTED_IMPORT_TYPES)
-        ],
+        "imports": fixtures,
         "ui_runtime": {
             "org_id": "org-1",
             "authority_view_key": "flow",
@@ -96,7 +99,7 @@ def test_contract_is_loopback_secret_indirect_and_requires_four_sse_mutations(
     assert contract.accounts[1].account_id == "account-b"
     assert len(contract.sse_probe_mutations) == 4
     assert set(contract.imports) == EXPECTED_IMPORT_TYPES
-    assert contract.imports["source_speed_lark"].path.name == "source.csv"
+    assert contract.imports["source_speed_lark"].path.name == "source_speed_lark-speed.xlsx"
 
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw["runtime"]["api_url"] = "https://api.costflowx.com/business-api"
@@ -129,6 +132,42 @@ def test_contract_requires_the_exact_eleven_shipping_import_identities(
 
     with pytest.raises(mod.DriverContractError, match="import_fixture_matrix_incomplete"):
         mod.load_contract(path)
+
+
+def test_import_adapter_rejects_hash_valid_but_semantically_invalid_fixture(tmp_path) -> None:
+    mod = _load_module()
+    fixture_path = tmp_path / "contract-ledger.csv"
+    fixture_path.write_text("id,amount\n1,2\n", encoding="utf-8")
+    fixture = mod.ImportFixture(
+        "contract_ledger",
+        fixture_path,
+        hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
+        "incremental",
+    )
+
+    with pytest.raises(
+        mod.DriverContractError,
+        match="import_fixture_content_invalid:contract_ledger",
+    ):
+        mod.validate_import_fixture(fixture)
+
+
+def test_import_adapter_accepts_all_eleven_canonical_source_fixtures(tmp_path) -> None:
+    mod = _load_module()
+    raw = json.loads(_scenario(tmp_path).read_text(encoding="utf-8"))
+
+    validated = []
+    for row in raw["imports"]:
+        fixture = mod.ImportFixture(
+            row["import_type"],
+            Path(row["file"]),
+            row["sha256"],
+            "incremental",
+        )
+        mod.validate_import_fixture(fixture)
+        validated.append(fixture.import_type)
+
+    assert set(validated) == EXPECTED_IMPORT_TYPES
 
 
 def test_each_shipping_import_identity_invokes_its_real_qt_entry() -> None:
@@ -197,9 +236,7 @@ def test_contract_rejects_caller_results_and_incomplete_probe_matrix(tmp_path, m
     monkeypatch.setenv("ACCOUNT_A", "account-a")
     monkeypatch.setenv("ACCOUNT_B", "account-b")
     raw = json.loads(path.read_text(encoding="utf-8"))
-    raw["ui_runtime"]["sse_probe_mutations"] = raw["ui_runtime"][
-        "sse_probe_mutations"
-    ][:3]
+    raw["ui_runtime"]["sse_probe_mutations"] = raw["ui_runtime"]["sse_probe_mutations"][:3]
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(mod.DriverContractError, match="sse_probe_matrix_incomplete"):
         mod.load_contract(path)
@@ -306,9 +343,9 @@ def test_drop_first_adapter_forwards_real_events_but_drops_exactly_one() -> None
 
     adapter = mod.DropFirstEventAdapter(Adapter())
 
-    assert list(
-        adapter.stream_scope_changes("scope", last_event_id=10, stop_event="stop")
-    ) == ["event-12"]
+    assert list(adapter.stream_scope_changes("scope", last_event_id=10, stop_event="stop")) == [
+        "event-12"
+    ]
     assert adapter.dropped == "event-11"
     assert adapter.marker == "real-adapter"
 

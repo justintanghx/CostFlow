@@ -25,7 +25,8 @@ import uuid
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from types import MethodType
 from typing import Any, NamedTuple
@@ -121,6 +122,43 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def validate_import_fixture(fixture: ImportFixture) -> None:
+    """Prove that a hash-bound fixture is valid for its declared import identity."""
+
+    from business_api.file_imports import (
+        BUSINESS_IMPORT_ENTITY_TYPES,
+        SOURCE_IMPORT_TYPES,
+        parse_import_file,
+    )
+
+    try:
+        with (
+            fixture.path.open("rb") as stream,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            parsed = parse_import_file(
+                import_type=fixture.import_type,
+                filename=fixture.path.name,
+                stream=stream,
+            )
+    except Exception as exc:  # noqa: BLE001 - parser families expose different errors
+        raise DriverContractError(
+            f"import_fixture_content_invalid:{fixture.import_type}"
+        ) from exc
+
+    if not parsed.rows:
+        raise DriverContractError(f"import_fixture_content_invalid:{fixture.import_type}")
+    expected_source = SOURCE_IMPORT_TYPES.get(fixture.import_type)
+    expected_entity = BUSINESS_IMPORT_ENTITY_TYPES.get(fixture.import_type)
+    if expected_source is not None:
+        valid_identity = parsed.source_key == expected_source and parsed.entity_type == "source_rows"
+    else:
+        valid_identity = expected_entity is not None and parsed.entity_type == expected_entity
+    if not valid_identity:
+        raise DriverContractError(f"import_fixture_identity_mismatch:{fixture.import_type}")
 
 
 def _canonical_sha(value: Any) -> str:
@@ -656,6 +694,7 @@ def run_import(contract: DriverContract, import_type: str, work_dir: Path) -> di
     fixture = contract.imports.get(import_type)
     if fixture is None:
         raise DriverContractError(f"import_fixture_missing:{import_type}")
+    validate_import_fixture(fixture)
     app = _qt_app()
     factory = DesktopFactory(app)
     desktop: LiveDesktop | None = None
