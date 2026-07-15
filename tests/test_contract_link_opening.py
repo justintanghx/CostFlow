@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from costflow.app.controllers.grid_interaction import GridInteractionMixin
+from costflow.views.grid import GridRow
+
+
+class _Model:
+    def __init__(self, raw_cells=None):
+        self._raw_cells = raw_cells or {}
+
+    def rows(self):
+        return [
+            GridRow(
+                row_id="cc-1",
+                record_id=-1,
+                level=0,
+                cells={"subject_contract_names": "A\nB"},
+                raw_cells=self._raw_cells,
+            )
+        ]
+
+
+class _Grid:
+    def __init__(self, raw_cells=None):
+        self._raw_cells = raw_cells
+
+    def grid_model(self):
+        return _Model(self._raw_cells)
+
+
+class _Status:
+    def __init__(self):
+        self.messages: list[str] = []
+
+    def showMessage(self, message, _timeout):
+        self.messages.append(message)
+
+
+class _Window(GridInteractionMixin):
+    def __init__(self):
+        self._costflow_db = object()
+        self._status = _Status()
+
+    def statusBar(self):
+        return self._status
+
+
+def test_contract_link_user_entry_chooses_one_distinct_link(monkeypatch, qapp) -> None:
+    heads = [
+        ({"id": "c1", "contract_name": "A", "preview_url": "https://example.test/a"}, []),
+        ({"id": "c2", "contract_name": "B", "preview_url": "https://example.test/b"}, []),
+    ]
+
+    class DAO:
+        def __init__(self, _db):
+            pass
+
+        def list_with_lines(self, _org_id):
+            return heads
+
+    opened: list[str] = []
+    monkeypatch.setattr("costflow.db.ContractLedgerDAO", DAO)
+    monkeypatch.setattr(
+        "PyQt6.QtWidgets.QInputDialog.getItem",
+        lambda *_args, **_kwargs: ("B — https://example.test/b", True),
+    )
+    monkeypatch.setattr(
+        "costflow.services.link_opening.dispatch_authoritative_links",
+        lambda urls: opened.extend(urls) or type("Result", (), {"ok": True})(),
+    )
+
+    window = _Window()
+    assert window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+    assert opened == ["https://example.test/b"]
+    assert window._status.messages == ["正在打开链接…"]
+
+
+def test_contract_link_user_entry_dedupes_same_url_without_prompt(monkeypatch, qapp) -> None:
+    heads = [
+        ({"id": "c1", "contract_name": "A", "preview_url": "https://example.test/shared"}, []),
+        ({"id": "c2", "contract_name": "B", "preview_url": "https://example.test/shared"}, []),
+    ]
+
+    class DAO:
+        def __init__(self, _db):
+            pass
+
+        def list_with_lines(self, _org_id):
+            return heads
+
+    opened: list[str] = []
+    monkeypatch.setattr("costflow.db.ContractLedgerDAO", DAO)
+    monkeypatch.setattr(
+        "PyQt6.QtWidgets.QInputDialog.getItem",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("no prompt expected")),
+    )
+    monkeypatch.setattr(
+        "costflow.services.link_opening.dispatch_authoritative_links",
+        lambda urls: opened.extend(urls) or type("Result", (), {"ok": True})(),
+    )
+
+    window = _Window()
+    assert window._v2_open_contract_links(_Grid(), "cc-1", "subject_contract_names", "preview_url")
+    assert opened == ["https://example.test/shared"]
+
+
+def test_contract_link_cloud_entry_uses_authoritative_row_metadata_without_local_fallback(
+    monkeypatch,
+    qapp,
+) -> None:
+    opened: list[str] = []
+
+    class CloudWindow(_Window):
+        def __init__(self):
+            super().__init__()
+            self._v2_cloud_snapshot = SimpleNamespace(
+                presentation={
+                    "metadata": {
+                        "contract_links": [
+                            {
+                                "id": "c2",
+                                "contract_name": "B",
+                                "preview_url": "https://example.test/cloud-b",
+                            }
+                        ]
+                    }
+                }
+            )
+
+        def _v2_cloud_authority_active(self):
+            return True
+
+    monkeypatch.setattr(
+        "costflow.db.ContractLedgerDAO.list_with_lines",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("local DAO fallback is forbidden")),
+    )
+    monkeypatch.setattr(
+        "costflow.services.link_opening.dispatch_authoritative_links",
+        lambda urls: opened.extend(urls) or type("Result", (), {"ok": True})(),
+    )
+    grid = _Grid()
+
+    assert CloudWindow()._v2_open_contract_links(
+        grid,
+        "cc-1",
+        "subject_contract_names",
+        "preview_url",
+    )
+    assert opened == ["https://example.test/cloud-b"]

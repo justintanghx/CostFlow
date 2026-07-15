@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import time
-import webbrowser
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
@@ -68,14 +67,9 @@ class DownloadMixin:
         return record_to_legacy_dict(rec)
 
     def _v2_can_resolve_record_link(self, record) -> bool:
-        source_key, artifact_path, request_no, _db_url, _db_count = (
-            self._v2_record_link_lookup_fields(record)
-        )
-        return bool(
-            source_key in {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK}
-            and clean_text(artifact_path)
-            and clean_text(request_no)
-        )
+        from costflow.services.link_opening import normalize_authoritative_url
+
+        return bool(normalize_authoritative_url(_record_value(record, "url", "link")))
 
     def _v2_record_link_lookup_fields(self, record) -> tuple[str, str, str, str, str]:
         source_key = clean_text(_record_value(record, "source_key"))
@@ -88,6 +82,8 @@ class DownloadMixin:
         return source_key, artifact_path, request_no, db_url, db_count
 
     def _v2_resolve_record_link(self, record) -> str:
+        """Legacy batch-download resolver; never called by the link-opening entry."""
+
         url = clean_text(_record_value(record, "url", "link"))
         if url:
             return url
@@ -117,8 +113,8 @@ class DownloadMixin:
                 cache[cache_key] = resolve_lark_attachment_for_request(
                     source_key, artifact_path, request_no
                 )
-            except Exception as e:
-                print(f"resolve lark attachment link failed request={request_no}: {e}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"resolve lark attachment link failed request={request_no}: {exc}")
                 cache[cache_key] = {}
         attachment = cache.get(cache_key) or {}
         url = clean_text(attachment.get("url"))
@@ -128,6 +124,25 @@ class DownloadMixin:
         _apply_resolved_link(record, url, count)
         self._v2_persist_resolved_record_link(record, url, count)
         return url
+
+    def _v2_authoritative_record_link(self, record) -> str:
+        from costflow.services.link_opening import normalize_authoritative_url
+
+        return normalize_authoritative_url(_record_value(record, "url", "link"))
+
+    def _v2_open_authoritative_record_link(self, record) -> bool:
+        from costflow.services.link_opening import dispatch_authoritative_links
+
+        url = self._v2_authoritative_record_link(record)
+        try:
+            self.statusBar().showMessage("正在打开链接…", 1500)
+        except (AttributeError, RuntimeError):
+            pass
+        result = dispatch_authoritative_links([url])
+        if result.ok:
+            return True
+        QMessageBox.information(self, "打开链接", result.message or "该流程没有有效链接。")
+        return False
 
     def _v2_persist_resolved_record_link(self, record, url: str, count: str = "") -> None:
         return
@@ -566,11 +581,7 @@ class DownloadMixin:
         record = self.record_at_model_row(row)
         if not record:
             return
-        url = self._v2_resolve_record_link(record)
-        if not url:
-            QMessageBox.information(self, "提示", "该流程没有链接。")
-            return
-        webbrowser.open(url)
+        self._v2_open_authoritative_record_link(record)
 
     def open_task_folder(self, row):
         record = self.record_at_model_row(row)

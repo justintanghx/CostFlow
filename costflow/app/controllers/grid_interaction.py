@@ -615,6 +615,84 @@ class GridInteractionMixin:
         # 条 6: 右键「批量替换…」已按 owner 要求移除(所有视角)。
         return sections
 
+    def _v2_open_contract_links(
+        self,
+        grid,
+        row_id: str,
+        col_key: str,
+        url_field: str,
+    ) -> bool:
+        """Open only the exact selected contract's deduplicated authoritative URL.
+
+        A cell may represent several contracts. In that case the user chooses one
+        candidate; the controller never opens all sibling contracts implicitly.
+        """
+
+        if grid is None or self._costflow_db is None:
+            return False
+        cell = ""
+        for row in grid.grid_model().rows():
+            if row.row_id == row_id:
+                cell = str(row.cells.get(col_key) or "")
+                break
+        if not cell.strip():
+            return False
+        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+        from costflow.db import ContractLedgerDAO
+        from costflow.services.link_opening import (
+            contract_link_candidates,
+            dispatch_authoritative_links,
+        )
+
+        cloud_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(cloud_active) and cloud_active():
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            presentation = getattr(snapshot, "presentation", None)
+            metadata = presentation.get("metadata") if isinstance(presentation, dict) else None
+            authoritative = metadata.get("contract_links") if isinstance(metadata, dict) else None
+            if not isinstance(authoritative, list):
+                QMessageBox.information(
+                    self,
+                    "打开链接",
+                    "当前云端快照没有该合同的权威链接元数据，已禁止本地回退。",
+                )
+                return False
+            heads = [item for item in authoritative if isinstance(item, dict)]
+        else:
+            heads = [
+                head
+                for head, _lines in ContractLedgerDAO(self._costflow_db).list_with_lines("local")
+            ]
+        candidates = contract_link_candidates(cell, heads, url_field)
+        if not candidates:
+            link_label = "预览链接" if url_field == "preview_url" else "下载链接"
+            QMessageBox.information(self, "打开链接", f"该单元格对应的合同没有{link_label}。")
+            return False
+        candidate = candidates[0]
+        if len(candidates) > 1:
+            items = [f"{item.name} — {item.url}" for item in candidates]
+            selected, ok = QInputDialog.getItem(
+                self,
+                "选择合同链接",
+                "该科目有多个合同，请选择要打开的合同：",
+                items,
+                0,
+                False,
+            )
+            if not ok:
+                return False
+            candidate = candidates[items.index(selected)]
+        try:
+            self.statusBar().showMessage("正在打开链接…", 1500)
+        except (AttributeError, RuntimeError):
+            pass
+        result = dispatch_authoritative_links([candidate.url])
+        if result.ok:
+            return True
+        QMessageBox.information(self, "打开链接", result.message)
+        return False
+
     def _v2_grid_context_stub(self, row_id, col_key, global_pos):
         """Phase 11+ — unified right-click menu for the main v2 grid."""
         extra = self._v2_build_grid_context_extra_sections(

@@ -54,6 +54,74 @@ class GridExportSnapshotTest(unittest.TestCase):
         self.assertEqual(ws.cell(2, 1).value, "01-00-0000")
         self.assertEqual(ws.cell(2, 2).hyperlink.target, "https://lark.example/req/1")
 
+    def test_cost_code_export_appends_authoritative_row_link_column(self):
+        from costflow.views.grid_columns import ViewMode
+
+        g = Grid()
+        self.addCleanup(g.deleteLater)
+        g.set_view_mode(ViewMode.COST_CODE)
+        rows = [
+            GridRow(
+                row_id="cc-04-42-0010",
+                record_id=-1,
+                level=0,
+                is_group=True,
+                cells={"cc_code": "04-42-0010"},
+                raw_cells={"url": ""},
+                merge_group="cc-04-42-0010",
+                shared_columns={"cc_code"},
+            ),
+            GridRow(
+                row_id="speed-1",
+                record_id=1,
+                level=1,
+                cells={"cc_code": "04-42-0010"},
+                raw_cells={"url": "https://lark.example/speed?q=a%20b&lang=中文"},
+                merge_group="cc-04-42-0010",
+                shared_columns={"cc_code"},
+            ),
+            GridRow(
+                row_id="payment-1",
+                record_id=2,
+                level=1,
+                cells={"cc_code": "04-42-0010"},
+                raw_cells={"url": "https://lark.example/payment/2"},
+                merge_group="cc-04-42-0010",
+                shared_columns={"cc_code"},
+            ),
+            GridRow(
+                row_id="ramp-1",
+                record_id=3,
+                level=1,
+                cells={"cc_code": "04-42-0010"},
+                raw_cells={"url": ""},
+                merge_group="cc-04-42-0010",
+                shared_columns={"cc_code"},
+            ),
+        ]
+        g.set_rows(rows)
+
+        snap_zh = g.export_snapshot("科目视角", language="zh")
+        snap_en = g.export_snapshot("科目视角", language="en")
+
+        self.assertEqual(snap_zh.columns[-1].label, "链接")
+        self.assertEqual(snap_en.columns[-1].label, "Link")
+        self.assertEqual(snap_zh.rows[1][-1].value, rows[1].raw_cells["url"])
+        self.assertEqual(snap_zh.rows[1][-1].hyperlink, rows[1].raw_cells["url"])
+        self.assertEqual(snap_zh.rows[2][-1].hyperlink, rows[2].raw_cells["url"])
+        self.assertEqual(snap_zh.rows[3][-1].value, "")
+        self.assertIsNone(snap_zh.rows[3][-1].hyperlink)
+        self.assertTrue(all(merge[1] != len(snap_zh.columns) - 1 for merge in snap_zh.merges))
+
+        export_views([snap_zh], self.path)
+        wb = load_workbook(self.path)
+        ws = wb[wb.sheetnames[0]]
+        self.assertEqual(ws.cell(3, len(snap_zh.columns)).value, rows[1].raw_cells["url"])
+        self.assertEqual(
+            ws.cell(3, len(snap_zh.columns)).hyperlink.target,
+            rows[1].raw_cells["url"],
+        )
+
     def test_snapshot_merges_outline_and_collapse(self):
         g = Grid()
         self.addCleanup(g.deleteLater)

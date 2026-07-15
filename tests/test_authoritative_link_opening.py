@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import time
+
+import pytest
+
+
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark", "ramp"])
+def test_three_sources_dispatch_persisted_authoritative_link_under_100ms(source_key: str) -> None:
+    from costflow.services.link_opening import dispatch_authoritative_links
+
+    opened: list[str] = []
+    started = time.perf_counter()
+    result = dispatch_authoritative_links(
+        [f"https://example.test/{source_key}/row?q=a%20b"],
+        opener=lambda url: opened.append(url) or True,
+    )
+    elapsed = time.perf_counter() - started
+
+    assert result.ok is True
+    assert opened == [f"https://example.test/{source_key}/row?q=a%20b"]
+    assert elapsed < 0.1
+
+
+def test_invalid_or_missing_link_fails_immediately_with_diagnostic() -> None:
+    from costflow.services.link_opening import dispatch_authoritative_links
+
+    result = dispatch_authoritative_links(["", "javascript:alert(1)"])
+
+    assert result.ok is False
+    assert result.error_code == "invalid_or_missing_link"
+    assert result.message
+
+
+def test_authoritative_url_preserves_encoded_query_and_fragment() -> None:
+    from costflow.services.link_opening import normalize_authoritative_url
+
+    assert (
+        normalize_authoritative_url("HTTPS://Example.TEST:443/a%20b?q=%E4%B8%AD#receipt-2")
+        == "https://example.test/a%20b?q=%E4%B8%AD#receipt-2"
+    )
+
+
+def test_contract_candidates_match_exact_names_and_dedupe_contract_or_url() -> None:
+    from costflow.services.link_opening import contract_link_candidates
+
+    contracts = [
+        {"id": "c1", "contract_name": "A", "preview_url": "HTTPS://Example.test:443/a"},
+        {"id": "c1", "contract_name": "A", "preview_url": "https://example.test/a"},
+        {"id": "c2", "contract_name": "A Plus", "preview_url": "https://example.test/b"},
+        {"id": "c3", "contract_name": "B", "preview_url": "https://example.test/b"},
+    ]
+
+    exact = contract_link_candidates("A", contracts, "preview_url")
+    multi = contract_link_candidates("A Plus\n合同金额 1\nB", contracts, "preview_url")
+
+    assert [(candidate.contract_id, candidate.name) for candidate in exact] == [("c1", "A")]
+    assert [(candidate.contract_id, candidate.name) for candidate in multi] == [("c2", "A Plus")]
+
+
+def test_link_entry_never_reopens_source_workbook_for_missing_link(monkeypatch) -> None:
+    from costflow.app.controllers.download_controller import DownloadMixin
+
+    class Window(DownloadMixin):
+        pass
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("source workbook lookup must not run from UI link opening")
+
+    monkeypatch.setattr(
+        "costflow.integrations.source_ingestion.resolve_lark_attachment_for_request",
+        forbidden,
+    )
+    record = {
+        "source_key": "payment_lark",
+        "source_artifact_path": "slow-source.xlsx",
+        "request_no": "REQ-1",
+        "url": "",
+    }
+
+    messages: list[str] = []
+    monkeypatch.setattr(
+        "costflow.app.controllers.download_controller.QMessageBox.information",
+        lambda _parent, _title, message: messages.append(message),
+    )
+
+    assert Window()._v2_open_authoritative_record_link(record) is False
+    assert messages
+
+
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark", "ramp"])
+def test_link_user_entry_dispatches_each_source_without_slow_lookup(
+    monkeypatch,
+    source_key: str,
+) -> None:
+    from costflow.app.controllers.download_controller import DownloadMixin
+    from costflow.services.link_opening import LinkDispatchResult
+
+    dispatched: list[str] = []
+    status_messages: list[tuple[str, int]] = []
+
+    class StatusBar:
+        def showMessage(self, text: str, timeout: int) -> None:
+            status_messages.append((text, timeout))
+
+    class Window(DownloadMixin):
+        def statusBar(self):
+            return StatusBar()
+
+    def dispatch(values):
+        dispatched.extend(values)
+        return LinkDispatchResult(ok=True, opened=tuple(values))
+
+    monkeypatch.setattr("costflow.services.link_opening.dispatch_authoritative_links", dispatch)
+    started = time.perf_counter()
+    ok = Window()._v2_open_authoritative_record_link(
+        {
+            "source_key": source_key,
+            "url": f"https://example.test/{source_key}/authoritative",
+            "source_artifact_path": "must-not-be-read.xlsx",
+        }
+    )
+
+    assert ok is True
+    assert time.perf_counter() - started < 0.1
+    assert dispatched == [f"https://example.test/{source_key}/authoritative"]
+    assert status_messages and "链接" in status_messages[0][0]
+
+
+def test_link_user_entry_reports_missing_authoritative_link(monkeypatch) -> None:
+    from costflow.app.controllers.download_controller import DownloadMixin
+
+    messages: list[tuple[str, str]] = []
+
+    class Window(DownloadMixin):
+        pass
+
+    monkeypatch.setattr(
+        "costflow.app.controllers.download_controller.QMessageBox.information",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+
+    assert Window()._v2_open_authoritative_record_link({"source_key": "payment_lark"}) is False
+    assert messages
+    assert messages[0][0] == "打开链接"
+    assert "link" in messages[0][1].lower()

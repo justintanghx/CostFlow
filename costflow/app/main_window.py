@@ -14,7 +14,6 @@ import csv
 import os
 import sys
 import time
-import webbrowser
 from datetime import datetime
 
 import pandas as pd
@@ -3214,14 +3213,7 @@ class MainWindow(
         # The "attachment" column opens the URL — a small but useful early win
         # so the new grid behaves like the legacy one in this respect.
         if col_key in {"attachment", "request_no"}:
-            url = self._v2_resolve_record_link(rec)
-            if not url:
-                QMessageBox.information(self, "打开链接", "该流程没有链接。")
-                return
-            try:
-                webbrowser.open(url)
-            except Exception as e:
-                print(f"open url failed: {e}")
+            self._v2_open_authoritative_record_link(rec)
 
     def _v2_grid_row_by_id(self, row_id):
         try:
@@ -4061,48 +4053,6 @@ class MainWindow(
             ContractViewDialog(contracts, parent=self).exec()
         except Exception as e:  # noqa: BLE001
             print(f"_v2_show_contract_for_row warning: {e}")
-
-    def _v2_open_contract_links(self, grid, row_id: str, col_key: str, url_field: str) -> None:
-        """owner 2026-06-27: 科目视角双击「合同范围」/右键 → 打开该格对应合同的预览/下载链接(可多合同各开一个)。
-
-        被点格(合同范围)是多行 metadata 文本(**非 ' | ' 分隔**, lookup_contracts_by_name 的精确名匹配对它失效),
-        故用**子串匹配**: 凡台账 contract_name 非空且是该格文本子串者命中, 取其 ``url_field``
-        (preview_url/download_url)非空者 ``webbrowser.open``。A 名是 B 子串时可能多开一个(数据不错, 可接受);
-        全空则一句提示。``url_field`` 列对刚迁移老行可能 NULL/缺列 → try/except 兜。"""
-        if grid is None or self._costflow_db is None:
-            return
-        try:
-            cell = ""
-            for row in grid.grid_model().rows():
-                if row.row_id == row_id:
-                    cell = str(row.cells.get(col_key) or "")
-                    break
-            if not cell.strip():
-                return
-            from costflow.db import ContractLedgerDAO
-
-            urls: list[str] = []
-            for head, _lines in ContractLedgerDAO(self._costflow_db).list_with_lines("local"):
-                name = str(head["contract_name"] or "").strip()
-                if not name or name not in cell:
-                    continue
-                try:
-                    u = str(head[url_field] or "").strip()
-                except (KeyError, IndexError):
-                    u = ""
-                if u and u not in urls:
-                    urls.append(u)
-            if not urls:
-                label = "预览链接" if url_field == "preview_url" else "下载链接"
-                QMessageBox.information(self, "打开链接", f"该单元格对应的合同没有{label}。")
-                return
-            for u in urls:
-                try:
-                    webbrowser.open(u)
-                except Exception as e:  # noqa: BLE001
-                    print(f"open contract link failed: {e}")
-        except Exception as e:  # noqa: BLE001
-            print(f"_v2_open_contract_links warning: {e}")
 
     def _v2_show_budget_detail_for_code(self, grid, row_id: str):
         """科目视角重做 Step 3: 右键「查看该码预算明细」→ 只读弹窗。

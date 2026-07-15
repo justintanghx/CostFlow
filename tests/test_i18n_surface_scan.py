@@ -50,6 +50,17 @@ def _assert_no_cjk(texts: list[str], *, where: str) -> None:
     assert not bad, f"{where} still has untranslated Chinese system text: {bad}"
 
 
+def test_final_cloud_surface_terms_are_registered_in_both_languages() -> None:
+    set_language("en")
+    assert label("科目视角") == "Dynamic Cost"
+    assert label("无流程付款") == "Off-process Payments"
+    assert label("查看该行源数据") == "View Source Row"
+    assert label("查看该项目源数据") == "View Project Source Data"
+    set_language("zh")
+    assert label("科目视角") == "科目视角"
+    assert label("无流程付款") == "无流程付款"
+
+
 def _collect_widget_texts(widget: QWidget) -> list[str]:
     texts: list[str] = [widget.windowTitle()]
     for child in widget.findChildren(QWidget):

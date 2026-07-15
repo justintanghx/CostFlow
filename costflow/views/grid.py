@@ -37,6 +37,7 @@ _FROZEN_VIEW_MIRROR_OFF = os.environ.get("COSTFLOW_DROP_FROZEN_VIEW_MIRROR", "1"
 from PyQt6.QtCore import (
     QAbstractTableModel,
     QEvent,
+    QMimeData,
     QModelIndex,
     QPoint,
     QRect,
@@ -2310,6 +2311,18 @@ class Grid(QTableView):
             )
             for c, col in enumerate(cols)
         ]
+        is_cost_code = getattr(model._mode, "value", "") == "cost_code"
+        if is_cost_code:
+            from costflow.services.link_opening import normalize_authoritative_url
+
+            out_cols.append(
+                ExportColumn(
+                    key="__authoritative_link",
+                    label=label_for_language("链接", lang),
+                    width_chars=32.0,
+                    align="left",
+                )
+            )
         # 条10: Qt 的 rowSpan/columnSpan 对合并块内**任意**格都返回整块尺寸(非左上角也 >1) →
         # 旧版每格都 append 合并 → 重叠/越界的合并(多被 _write_sheet 的 try/except 吞掉, 脆弱)。
         # 改用 span_origin_map: 覆盖格在图里, 跳过; 只在真左上角记一次合并(并钳到表范围内)。
@@ -2344,6 +2357,15 @@ class Grid(QTableView):
                         merges.append(
                             (r, c, min(r + rs - 1, nrows - 1), min(c + cs - 1, ncols - 1))
                         )
+            if is_cost_code:
+                raw_url = str((getattr(grow, "raw_cells", None) or {}).get("url") or "").strip()
+                authoritative_url = normalize_authoritative_url(raw_url)
+                cells.append(
+                    ExportCell(
+                        value=authoritative_url,
+                        hyperlink=authoritative_url or None,
+                    )
+                )
             rows_out.append(cells)
             outline_levels.append(int(getattr(grow, "cost_code_level", 0) or 0) if grow else 0)
             collapsed_rows.append(bool(self.isRowHidden(r)))
@@ -2368,6 +2390,8 @@ class Grid(QTableView):
                         bold=key in fbold,
                     )
                 )
+            if is_cost_code:
+                fcells.append(ExportCell(value=""))
             rows_out.append(fcells)
             outline_levels.append(0)
             collapsed_rows.append(False)
@@ -2849,19 +2873,24 @@ class Grid(QTableView):
         sel = self.selectionModel().selectedIndexes()
         if not sel:
             return
-        sel.sort(key=lambda ix: (ix.row(), ix.column()))
-        rows: List[List[str]] = []
-        cur_row = sel[0].row()
-        line: List[str] = []
-        for ix in sel:
-            if ix.row() != cur_row:
-                rows.append(line)
-                line = []
-                cur_row = ix.row()
-            line.append(str(self._model.data(ix, Qt.ItemDataRole.DisplayRole) or ""))
-        rows.append(line)
-        text = "\n".join("\t".join(r) for r in rows)
-        QApplication.clipboard().setText(text)
+        from costflow.services.grid_clipboard import build_clipboard_payload
+
+        selected = {
+            (ix.row(), ix.column()): str(
+                self._model.data(ix, Qt.ItemDataRole.DisplayRole) or ""
+            )
+            for ix in sel
+        }
+        payload = build_clipboard_payload(
+            selected=selected,
+            rows=sorted({row for row, _column in selected}),
+            columns=sorted({column for _row, column in selected}),
+            span_origins=self.span_origin_map(),
+        )
+        mime = QMimeData()
+        mime.setText(payload.text)
+        mime.setHtml(payload.html)
+        QApplication.clipboard().setMimeData(mime)
 
     def paste_clipboard(self) -> None:
         ix = self.currentIndex()

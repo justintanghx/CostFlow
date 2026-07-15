@@ -15,7 +15,7 @@ VIEW_NAMES: dict[str, dict[str, str]] = {
     "view.flow": {"zh": "流程视角", "en": "Workflow"},
     "view.contract_ledger": {"zh": "合同台账", "en": "Contract Ledger"},
     "view.worker_roster": {"zh": "工人名单", "en": "Worker Roster"},
-    "view.cost_code": {"zh": "科目视角", "en": "Cost Code"},
+    "view.cost_code": {"zh": "科目视角", "en": "Dynamic Cost"},
     "view.supplier": {"zh": "供应商视角", "en": "Suppliers"},
     "view.metrics": {"zh": "指标分析", "en": "Metrics"},
     "view.fee_category": {"zh": "费用类别视角", "en": "Fee Category"},
@@ -154,6 +154,8 @@ TOOLBAR: dict[str, dict[str, str]] = {
 COLUMN_LABELS: dict[str, str] = {
     # 无流程成本视角 (off-process cost)
     "无流程成本": "Off-Process Cost",
+    "无流程付款": "Off-process Payments",
+    "链接": "Link",
     "费用所属Cost Code": "Cost Code",
     "费用金额": "Amount",
     "费用事项": "Cost Item",
@@ -2701,7 +2703,9 @@ HARVESTED_LABELS: dict[str, str] = {
     "确认删除": "Confirm delete",
     "确认当前项目筛选条件并刷新数据展示栏。": "Confirm current project filter conditions and refresh the data display panel.",
     "确认新密码:": "Confirm New Password:",
-    "科目视角": "Cost Code",
+    "科目视角": "Dynamic Cost",
+    "查看该行源数据": "View Source Row",
+    "查看该项目源数据": "View Project Source Data",
     "科目释义 — 中文释义": "Cost Code Definition — Chinese interpretation",
     "科目释义与预算栏": "Cost Code Dictionary & Budget Bar",
     "空闲": "Idle",

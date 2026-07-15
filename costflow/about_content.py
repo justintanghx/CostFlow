@@ -139,7 +139,7 @@ EN: dict[str, object] = {
         ),
         (
             "Multi-dimensional views",
-            "More than a dozen views — Cost Summary, Cost Code, Contract Ledger, Payment Timeline, "
+            "More than a dozen views — Cost Summary, Dynamic Cost, Contract Ledger, Payment Timeline, "
             "Metrics, Suppliers, Project Info, Budget Workbook, Cost Report, and more — reorganize the "
             "same data instantly to suit different roles.",
         ),
