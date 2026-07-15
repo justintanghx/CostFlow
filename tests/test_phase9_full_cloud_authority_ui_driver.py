@@ -571,6 +571,31 @@ def test_drop_first_adapter_forwards_real_events_but_drops_exactly_one() -> None
     assert adapter.marker == "real-adapter"
 
 
+def test_drop_first_adapter_skips_dropped_sequence_after_single_event_reconnect() -> None:
+    mod = _load_module()
+
+    class Event:
+        def __init__(self, sequence: int) -> None:
+            self.sequence = sequence
+
+    calls: list[int] = []
+
+    class Adapter:
+        def stream_scope_changes(self, _scope, *, last_event_id, stop_event=None):
+            del stop_event
+            calls.append(last_event_id)
+            yield Event(last_event_id + 1)
+
+    adapter = mod.DropFirstEventAdapter(Adapter())
+
+    assert list(adapter.stream_scope_changes("scope", last_event_id=10)) == []
+    replay = list(adapter.stream_scope_changes("scope", last_event_id=10))
+
+    assert [event.sequence for event in replay] == [12]
+    assert adapter.dropped.sequence == 11
+    assert calls == [10, 11]
+
+
 def test_offline_edit_counter_is_true_only_when_ui_accepts_or_starts_work() -> None:
     mod = _load_module()
     before = object()

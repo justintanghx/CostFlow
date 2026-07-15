@@ -342,7 +342,7 @@ def test_cloud_loopback_boundary_rejects_remote_api_and_database() -> None:
         )
 
 
-def test_cloud_adapter_sends_current_version_required_by_426_gate(monkeypatch) -> None:
+def test_cloud_adapter_sends_current_version_and_registered_session(monkeypatch) -> None:
     seen = {}
 
     class Response:
@@ -365,6 +365,8 @@ def test_cloud_adapter_sends_current_version_required_by_426_gate(monkeypatch) -
         seen.update(headers)
         if headers.get("x-costflow-client-version") != __version__:
             raise urllib.error.HTTPError(request.full_url, 426, "required", {}, None)
+        if headers.get("x-costflow-actor-session-id") != "session-actual":
+            raise urllib.error.HTTPError(request.full_url, 401, "session required", {}, None)
         return Response()
 
     monkeypatch.setattr(cloud.urllib.request, "urlopen", version_gate)
@@ -374,12 +376,14 @@ def test_cloud_adapter_sends_current_version_required_by_426_gate(monkeypatch) -
         method="GET",
         path="/read-models/flow",
         token="fake-terminal-token",
+        actor_session_id="session-actual",
         operation_id="semantic-version-gate",
     )
 
     assert status == 200
     assert payload == {}
     assert seen["x-costflow-client-version"] == __version__ == "2.2.2"
+    assert seen["x-costflow-actor-session-id"] == "session-actual"
 
 
 def test_fixed_operation_oracle_applies_delete_restore_and_idempotent_retry() -> None:

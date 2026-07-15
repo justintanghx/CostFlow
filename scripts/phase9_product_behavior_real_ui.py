@@ -54,6 +54,9 @@ OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
 FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
+SOURCE_ROW_IMPORT_TYPES = frozenset(
+    {"source_speed_lark", "source_payment_lark", "source_ramp"}
+)
 
 
 class HarnessError(RuntimeError):
@@ -79,6 +82,26 @@ class ProductImportFixture:
     path: Path
     sha256: str
     import_mode: str
+
+
+def _import_confirm_state(import_type: str, receipt: Mapping[str, Any]) -> dict[str, str]:
+    operation_id = str(receipt.get("operation_id") or "").strip()
+    if not operation_id:
+        raise HarnessError(f"import receipt lacks operation identity: {import_type}")
+    if import_type in SOURCE_ROW_IMPORT_TYPES:
+        source_batch_id = str(receipt.get("source_batch_id") or "").strip()
+        if not source_batch_id:
+            raise HarnessError(f"source import receipt lacks batch identity: {import_type}")
+        return {"operation_id": operation_id, "source_batch_id": source_batch_id}
+    audit_id = str(receipt.get("audit_id") or "").strip()
+    entity_type = str(receipt.get("entity_type") or "").strip()
+    if not audit_id or not entity_type:
+        raise HarnessError(f"business import receipt lacks audit identity: {import_type}")
+    return {
+        "operation_id": operation_id,
+        "audit_id": audit_id,
+        "entity_type": entity_type,
+    }
 
 
 def _json_object(path: Path, label: str) -> dict[str, Any]:
@@ -1172,10 +1195,7 @@ class _TrackedCostFlowProbe:
                     "run_id": str(receipt["run_id"]),
                     "fixture_sha256": fixture.sha256,
                 }
-                confirm_state = {
-                    "operation_id": str(receipt["operation_id"]),
-                    "source_batch_id": str(receipt["source_batch_id"]),
-                }
+                confirm_state = _import_confirm_state(import_type, receipt)
             else:
                 preview = {"fixture_sha256": fixture.sha256, "read_only_copy": True}
                 confirm_state = {"isolated_profile_write": True}

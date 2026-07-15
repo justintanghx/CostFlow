@@ -864,9 +864,15 @@ class DropFirstEventAdapter:
         return getattr(self._adapter, name)
 
     def stream_scope_changes(self, scope, *, last_event_id: int, stop_event=None):
+        effective_last_event_id = int(last_event_id)
+        if self.dropped is not None:
+            effective_last_event_id = max(
+                effective_last_event_id,
+                int(getattr(self.dropped, "sequence", effective_last_event_id)),
+            )
         events = self._adapter.stream_scope_changes(
             scope,
-            last_event_id=last_event_id,
+            last_event_id=effective_last_event_id,
             stop_event=stop_event,
         )
         for event in events:

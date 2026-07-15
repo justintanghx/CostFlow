@@ -836,6 +836,38 @@ def test_import_fixture_resolves_manifest_and_file_from_runtime_root(
     assert bound.path == fixture.resolve()
 
 
+def test_terminal_import_confirm_state_uses_source_batch_only_for_source_rows() -> None:
+    assert harness._import_confirm_state(
+        "source_speed_lark",
+        {"operation_id": "op-source", "source_batch_id": "batch-1"},
+    ) == {"operation_id": "op-source", "source_batch_id": "batch-1"}
+    assert harness._import_confirm_state(
+        "project_area",
+        {
+            "operation_id": "op-area",
+            "audit_id": "audit-area",
+            "entity_type": "project_area",
+        },
+    ) == {
+        "operation_id": "op-area",
+        "audit_id": "audit-area",
+        "entity_type": "project_area",
+    }
+
+
+def test_terminal_import_confirm_state_rejects_wrong_receipt_identity() -> None:
+    with pytest.raises(harness.HarnessError, match="source import receipt lacks batch"):
+        harness._import_confirm_state(
+            "source_ramp",
+            {"operation_id": "op-ramp", "audit_id": "audit-ramp"},
+        )
+    with pytest.raises(harness.HarnessError, match="business import receipt lacks audit"):
+        harness._import_confirm_state(
+            "project_area",
+            {"operation_id": "op-area", "source_batch_id": "batch-area"},
+        )
+
+
 def test_i18n_terminal_uses_real_retranslate_entry(real_main_window, tmp_path: Path) -> None:
     context = harness.HarnessContext(
         kind="current",

@@ -64,6 +64,7 @@ def _http_json(
     method: str,
     path: str,
     token: str,
+    actor_session_id: str,
     operation_id: str,
     body: Mapping[str, Any] | None = None,
 ) -> tuple[int, dict[str, Any], dict[str, str]]:
@@ -76,6 +77,7 @@ def _http_json(
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "X-CostFlow-Client-Version": __version__,
+            "X-CostFlow-Actor-Session-Id": actor_session_id,
             "X-CostFlow-Operation-Id": operation_id,
         },
     )
@@ -381,6 +383,12 @@ def main(argv: list[str] | None = None) -> int:
         }
         if not all(tokens.values()):
             raise ProducerInputError("cloud_account_tokens_missing")
+        sessions = {
+            "account_a": os.environ.get("COSTFLOW_SEMANTIC_ACCOUNT_A_SESSION_ID", ""),
+            "account_b": os.environ.get("COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID", ""),
+        }
+        if not all(sessions.values()):
+            raise ProducerInputError("cloud_account_sessions_missing")
         run_id = f"semantic-{uuid.uuid4().hex}"
         operation_responses: dict[str, Any] = {}
         api_trace = []
@@ -388,7 +396,10 @@ def main(argv: list[str] | None = None) -> int:
             requests = build_cloud_operation_requests(
                 operation,
                 operation_inputs[operation],
-                runtime_scope=producer.get("runtime_scope"),
+                runtime_scope={
+                    **dict(producer.get("runtime_scope") or {}),
+                    "actor_session_id": sessions["account_a"],
+                },
                 run_id=run_id,
             )
             for request in requests:
@@ -398,6 +409,7 @@ def main(argv: list[str] | None = None) -> int:
                     method=CLOUD_OPERATION_METHOD,
                     path=CLOUD_OPERATION_PATH,
                     token=tokens["account_a"],
+                    actor_session_id=sessions["account_a"],
                     operation_id=request["operation_id"],
                     body=request["body"],
                 )
@@ -426,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
                     method="GET",
                     path=str(path),
                     token=token,
+                    actor_session_id=sessions[account],
                     operation_id=f"{run_id}:view:{account}:{view}",
                 )
                 views[str(view)] = _view_evidence(response)
