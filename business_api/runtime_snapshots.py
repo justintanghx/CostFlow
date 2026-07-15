@@ -187,11 +187,14 @@ def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
     for key in collections:
         merged[key] = list(first.get(key) or [])
     expected_revision = str(first.get("projection_revision") or "")
+    expected_contract_links = first.get("contract_links")
     for page in pages[1:]:
         if not isinstance(page, dict):
             raise ValueError("runtime snapshot page shape changed during pagination")
         if str(page.get("projection_revision") or "") != expected_revision:
             raise ValueError("runtime snapshot revision changed during pagination")
+        if page.get("contract_links") != expected_contract_links:
+            raise ValueError("runtime snapshot contract links changed during pagination")
         for key in collections:
             values = page.get(key) or []
             if not isinstance(values, list):

@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import pytest
 
+import business_api.postgres_read_models as postgres_read_models
 from business_api.financial_consistency import (
     FinancialConsistencyError,
     build_financial_contract,
     compare_financial_contracts,
 )
 from business_api.postgres_read_models import PostgresReadModelProvider
-from business_api.runtime_snapshots import attach_financial_contract, normalize_runtime_snapshot
+from business_api.runtime_snapshots import (
+    attach_financial_contract,
+    merge_runtime_pages,
+    normalize_runtime_snapshot,
+)
 
 
 def _rollup(
@@ -304,3 +309,77 @@ def test_runtime_rejects_tampered_financial_contract_content() -> None:
             scope_key="__org__",
             project_ids=(),
         )
+
+
+def test_cost_code_projection_publishes_revision_bound_postgres_contract_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = {
+        "schema_version": "analysis_projection.v1",
+        "view_key": "cost_code",
+        "projection_revision": "cost-code:17",
+        "rows": [],
+        "has_more": False,
+        "next_cursor": "",
+    }
+    monkeypatch.setattr(
+        postgres_read_models,
+        "read_analysis_projection",
+        lambda *_args, **_kwargs: dict(base),
+    )
+    calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def runner(sql: str, params: tuple[object, ...]):
+        calls.append((sql, params))
+        assert "from cloud_contract_ledger" in sql
+        return [
+            {
+                "contract_id": "contract-1",
+                "contract_name": "Main contract",
+                "preview_url": "https://api.costflowx.com/contracts/1/preview",
+                "download_url": "https://api.costflowx.com/contracts/1/download",
+                "revision": 9,
+            }
+        ]
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example",
+        org_id="org-1",
+        query_runner=runner,
+    ).analysis_projection(
+        view_key="cost_code",
+        project_ids=("project-1",),
+    )
+    snapshot = normalize_runtime_snapshot("cost_code", payload)
+
+    assert len(calls) == 1
+    assert calls[0][1] == ("org-1", ["project-1"])
+    links = snapshot["presentation"]["metadata"]["contract_links"]
+    assert links["projection_revision"] == snapshot["projection_revision"]
+    assert links["items"] == [
+        {
+            "contract_id": "contract-1",
+            "contract_name": "Main contract",
+            "preview_url": "https://api.costflowx.com/contracts/1/preview",
+            "download_url": "https://api.costflowx.com/contracts/1/download",
+            "revision": 9,
+        }
+    ]
+    assert payload["base_projection_revision"] == "cost-code:17"
+    assert len(links["revision"]) == 24
+    assert len(payload["canonical_hash"]) == 64
+
+
+def test_cost_code_pagination_rejects_contract_link_revision_drift() -> None:
+    first = {
+        "projection_revision": "combined:1",
+        "rows": [],
+        "contract_links": {"revision": "links:1", "items": []},
+    }
+    second = {
+        **first,
+        "contract_links": {"revision": "links:2", "items": []},
+    }
+
+    with pytest.raises(ValueError, match="contract links changed"):
+        merge_runtime_pages("cost_code", [first, second])

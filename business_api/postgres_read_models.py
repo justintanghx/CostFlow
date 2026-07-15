@@ -1113,7 +1113,20 @@ class PostgresReadModelProvider:
                 granularity=granularity,
                 record_keys=record_keys,
             )
-            if view_key == "payment":
+            if view_key == "cost_code":
+                contract_links = self._contract_links(project_ids=project_ids)
+                base_revision = _text(payload.get("projection_revision"))
+                projection_revision = _a8_canonical_hash(
+                    {
+                        "base_projection_revision": base_revision,
+                        "contract_links_revision": contract_links["revision"],
+                    }
+                )[:24]
+                contract_links["projection_revision"] = projection_revision
+                payload["base_projection_revision"] = base_revision
+                payload["projection_revision"] = projection_revision
+                payload["contract_links"] = contract_links
+            elif view_key == "payment":
                 payload["widget_payload"] = payment_widget_payload(
                     self._fetchall,
                     org_id=self._org_id,
@@ -1126,7 +1139,7 @@ class PostgresReadModelProvider:
                     project_ids=project_ids,
                     project_info=self.project_info(),
                 )
-            if "widget_payload" in payload:
+            if "widget_payload" in payload or "contract_links" in payload:
                 payload["canonical_hash"] = _a8_canonical_hash(
                     {key: value for key, value in payload.items() if key != "canonical_hash"}
                 )
@@ -1139,6 +1152,44 @@ class PostgresReadModelProvider:
                     "analysis projection migrations 019, 026, and 028 are unavailable"
                 ) from exc
             raise
+
+    def _contract_links(self, *, project_ids: tuple[str, ...]) -> dict[str, Any]:
+        project_scope = tuple(
+            sorted({_text(project_id) for project_id in project_ids if _text(project_id)})
+        )
+        rows = (
+            self._fetchall(
+                """select id as contract_id, contract_name, preview_url, download_url,
+                          revision
+                   from cloud_contract_ledger
+                   where org_id=%s and project_id=any(%s)
+                     and coalesce(is_deleted,0)=0
+                   order by id""",
+                (self._org_id, list(project_scope)),
+            )
+            if project_scope
+            else []
+        )
+        items = [
+            {
+                "contract_id": _text(row.get("contract_id")),
+                "contract_name": _text(row.get("contract_name")),
+                "preview_url": _text(row.get("preview_url")),
+                "download_url": _text(row.get("download_url")),
+                "revision": _int(row.get("revision")),
+            }
+            for row in rows
+            if _text(row.get("contract_id"))
+        ]
+        identity = {
+            "schema_version": "contract_links.v1",
+            "project_ids": list(project_scope),
+            "items": items,
+        }
+        return {
+            **identity,
+            "revision": _a8_canonical_hash(identity)[:24],
+        }
 
     def _project_rows(
         self,

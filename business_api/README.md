@@ -105,6 +105,10 @@ cloud-only desktop runtime:
   seven shared financial metrics therefore retain one revision and hash across
   all 14 views; duplicate project identities and metric drift fail closed with
   structured row-key evidence instead of a hash-only error.
+- the cost-code projection publishes `contract_links.v1` in the same canonical
+  snapshot, with PostgreSQL contract id/name/preview/download URLs and an exact
+  link revision. Pagination fails closed if those links change mid-snapshot;
+  desktop callers never consult a local contract DAO.
 
 Migration 031 is deliberately an additive release migration, not a replacement
 for the approved production business-schema baseline. It creates only the
