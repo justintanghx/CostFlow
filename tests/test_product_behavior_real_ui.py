@@ -154,9 +154,27 @@ def test_tracked_probe_clicks_real_costflow_view_control(real_main_window, tmp_p
 
 
 def test_static_unique_control_uses_exact_inventory_identity_when_qt_id_is_absent(
-    real_main_window, tmp_path: Path
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from PyQt6.QtGui import QAction
+    from PyQt6.QtWidgets import QAbstractButton
+
     button = real_main_window.btn_find
+    original_find_children = real_main_window.findChildren
+    action_scan_attempted = False
+
+    def find_children(kind, *args, **kwargs):
+        nonlocal action_scan_attempted
+        if kind is QAbstractButton:
+            return [button]
+        if kind is QAction:
+            action_scan_attempted = True
+            raise AssertionError("button identity must not scan transient QActions")
+        return original_find_children(kind, *args, **kwargs)
+
+    monkeypatch.setattr(real_main_window, "findChildren", find_children)
     context = harness.HarnessContext(
         kind="old",
         phase="behavior",
@@ -186,6 +204,7 @@ def test_static_unique_control_uses_exact_inventory_identity_when_qt_id_is_absen
 
     assert binding["target"] is button
     assert binding["semantic_control_id"] == "static:button:costflow/app/main_window.py:search"
+    assert action_scan_attempted is False
 
 
 def test_view_operation_binding_uses_exact_real_controller_entry(

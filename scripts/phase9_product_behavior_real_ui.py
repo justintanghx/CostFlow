@@ -824,11 +824,25 @@ class _TrackedCostFlowProbe:
                 result.extend(root.findChildren(kind))
             return result
 
-        buttons = owned_targets(QAbstractButton) if owner_roots else []
-        actions = owned_targets(QAction) if owner_roots else []
+        category = str(operation.get("static_category") or "").strip()
+        if not category:
+            inventory_parts = str(operation.get("inventory_id") or "").split(":", 2)
+            if len(inventory_parts) >= 2 and inventory_parts[0] == "static":
+                category = inventory_parts[1]
+        button_categories = {"button", "subtab"}
+        action_categories = {"qaction", "menu", "context_menu"}
+        scan_buttons = category not in action_categories
+        scan_actions = category not in button_categories
+
+        buttons = (
+            owned_targets(QAbstractButton) if owner_roots and scan_buttons else []
+        )
+        actions = owned_targets(QAction) if owner_roots and scan_actions else []
         if not owner_roots:
-            buttons = list(self.window.findChildren(QAbstractButton))
-            actions = list(self.window.findChildren(QAction))
+            if scan_buttons:
+                buttons = list(self.window.findChildren(QAbstractButton))
+            if scan_actions:
+                actions = list(self.window.findChildren(QAction))
         targets = [*buttons, *actions]
         action_id = str(attributes.get("action_id") or "").strip()
         object_name = str(attributes.get("object_name") or "").strip()
