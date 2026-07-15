@@ -37,6 +37,7 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     is_effective_in_dynamic_cost,
     reject_caller_control,
     resolve_view_paths,
+    semantic_record_from_input,
     tracked_execution_contract,
     validate_operation_inputs,
 )
@@ -140,7 +141,24 @@ def _semantic_records(response: Mapping[str, Any], *, source: str) -> list[dict[
     records = response.get("semantic_records")
     if records is None:
         authoritative = response.get("authoritative")
-        records = authoritative if isinstance(authoritative, list) else [authoritative]
+        if isinstance(authoritative, Mapping):
+            raw = _json_object(
+                authoritative.get("raw_json"),
+                error_code=f"cloud_semantic_raw_json_invalid:{source}",
+            )
+            semantic = raw.get("semantic_parity")
+            if isinstance(semantic, Mapping):
+                records = [
+                    semantic_record_from_input(
+                        semantic,
+                        revision=int(response.get("revision") or authoritative.get("revision") or 0),
+                        deleted=bool(authoritative.get("is_deleted", 0)),
+                    )
+                ]
+            else:
+                records = [authoritative]
+        else:
+            records = authoritative if isinstance(authoritative, list) else [authoritative]
     if not isinstance(records, list) or not records or not all(
         isinstance(item, Mapping) for item in records
     ):
@@ -182,7 +200,32 @@ def _producer_label(selector: tuple[str, ...]) -> str:
     return "postgresql:tracked_readback"
 
 
-def _pg_readback(dsn: str, *, run_id: str) -> dict[str, Any]:
+def _select_contract_target(dsn: str, *, project_id: str) -> str:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select leaf.row_id
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            where leaf.org_id='local' and leaf.is_leaf=true
+              and leaf.recognized_project_id=%s and coalesce(source.is_deleted,0)=0
+            order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id
+            limit 1""",
+            (project_id,),
+        )
+        row = cur.fetchone()
+    row_id = str((row or {}).get("row_id") or "").strip()
+    if not row_id:
+        raise ProducerInputError("contract_authoritative_row_missing")
+    return row_id
+
+
+def _pg_readback(dsn: str, *, run_id: str, contract_row_id: str) -> dict[str, Any]:
     try:
         import psycopg
         from psycopg.rows import dict_row
@@ -240,6 +283,26 @@ def _pg_readback(dsn: str, *, run_id: str) -> dict[str, Any]:
         )
         raw_leaves = [dict(row) for row in cur.fetchall()]
         cur.execute(
+            """select leaf.row_id,leaf.source_key,leaf.record_key,
+            leaf.recognized_project_id,leaf.recognized_cost_code,leaf.output_revision,
+            source.raw_json,source.is_deleted as source_is_deleted,
+            coalesce(override.contract_ids_json,'[]') as contract_ids_json,
+            rollup.values as rollup_values
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            left join cloud_contract_row_overrides override
+              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+             and coalesce(override.is_deleted,0)=0
+            left join business_project_rollup_rows rollup
+              on rollup.org_id=leaf.org_id
+             and rollup.project_id=leaf.recognized_project_id
+            where leaf.org_id='local' and leaf.is_leaf=true and leaf.row_id=%s
+              and coalesce(source.is_deleted,0)=0""",
+            (contract_row_id,),
+        )
+        contract_target = dict(cur.fetchone() or {})
+        cur.execute(
             """select source_key,count(*)::bigint as row_count,
             encode(digest(string_agg(record_key || chr(31) || revision::text,
             chr(30) order by record_key),'sha256'),'hex') as content_hash
@@ -255,6 +318,8 @@ def _pg_readback(dsn: str, *, run_id: str) -> dict[str, Any]:
         }
     if source_count != 30_141 or not mutations or not jobs:
         raise ProducerInputError("cloud_postgres_execution_incomplete")
+    if not contract_target:
+        raise ProducerInputError("contract_authoritative_readback_missing")
     if any(row.get("status") != "succeeded" or int(row.get("output_revision") or 0) < 1 for row in jobs):
         raise ProducerInputError("cloud_postgres_jobs_not_terminal")
     parent_totals: dict[tuple[str, str], float] = {}
@@ -285,6 +350,7 @@ def _pg_readback(dsn: str, *, run_id: str) -> dict[str, Any]:
         "leaf_rows": leaves,
         "source": source,
         "ai_writeback": ai_writeback,
+        "contract_target": contract_target,
     }
 
 
@@ -357,6 +423,54 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str
     }
 
 
+def _contract_operation_records(
+    pg: Mapping[str, Any], response: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    target = pg.get("contract_target")
+    leaves = pg.get("leaf_rows")
+    if not isinstance(target, Mapping) or not isinstance(leaves, list):
+        raise ProducerInputError("contract_authoritative_readback_missing")
+    source_key = str(target.get("source_key") or "")
+    record_key = str(target.get("record_key") or "")
+    parent_identity = f"{source_key}:{record_key}"
+    split_result = [
+        dict(row)
+        for row in leaves
+        if isinstance(row, Mapping) and row.get("parent_stable_identity") == parent_identity
+    ]
+    if not source_key or not record_key or not split_result:
+        raise ProducerInputError("contract_authoritative_source_missing")
+    raw = _json_object(target.get("raw_json"), error_code="contract_source_raw_json_invalid")
+    rollup = _json_object(
+        target.get("rollup_values"), error_code="contract_project_rollup_missing"
+    )
+    contracts = json.loads(str(target.get("contract_ids_json") or "[]"))
+    if not isinstance(contracts, list):
+        raise ProducerInputError("contract_authoritative_attribution_invalid")
+    revision = int(response.get("revision") or 0)
+    if revision < 1:
+        raise ProducerInputError("contract_authoritative_revision_missing")
+    record = semantic_record_from_input(
+        {
+            "record_identity": parent_identity,
+            "project": str(target.get("recognized_project_id") or ""),
+            "cost_code": str(target.get("recognized_cost_code") or ""),
+            "amount": _required_raw_value(raw, "amount", "source_amount", "Amount"),
+            "contract_attribution": contracts,
+            "split_result": split_result,
+            "incurred_cost": _required_raw_value(rollup, "summary_incurred_cost"),
+            "paid_amount": _required_raw_value(rollup, "summary_paid_amount"),
+            "pending_cost": _required_raw_value(rollup, "summary_pending_cost"),
+            "dynamic_cost": _required_raw_value(rollup, "summary_dynamic_cost"),
+            "remaining_unpaid": _required_raw_value(rollup, "summary_remaining_payment"),
+            "budget_overrun": _required_raw_value(rollup, "summary_budget_overrun"),
+        },
+        revision=revision,
+        deleted=bool(target.get("source_is_deleted")),
+    )
+    return [record]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", required=True, type=Path)
@@ -390,6 +504,11 @@ def main(argv: list[str] | None = None) -> int:
         if not all(sessions.values()):
             raise ProducerInputError("cloud_account_sessions_missing")
         run_id = f"semantic-{uuid.uuid4().hex}"
+        runtime_scope = dict(producer.get("runtime_scope") or {})
+        contract_row_id = _select_contract_target(
+            dsn,
+            project_id=str(runtime_scope.get("project_id") or ""),
+        )
         operation_responses: dict[str, Any] = {}
         api_trace = []
         for operation in REQUIRED_OPERATION_SEQUENCE:
@@ -397,10 +516,11 @@ def main(argv: list[str] | None = None) -> int:
                 operation,
                 operation_inputs[operation],
                 runtime_scope={
-                    **dict(producer.get("runtime_scope") or {}),
+                    **runtime_scope,
                     "actor_session_id": sessions["account_a"],
                 },
                 run_id=run_id,
+                trusted_contract_row_id=contract_row_id,
             )
             for request in requests:
                 started = time.perf_counter()
@@ -443,12 +563,17 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 views[str(view)] = _view_evidence(response)
             clients[account] = {"views": views}
-        pg = _pg_readback(dsn, run_id=run_id)
+        pg = _pg_readback(dsn, run_id=run_id, contract_row_id=contract_row_id)
+        operation_evidence = {
+            key: (
+                _contract_operation_records(pg, value)
+                if key == "contract_attribution"
+                else _semantic_records(value, source=f"operation:{key}")
+            )
+            for key, value in operation_responses.items()
+        }
         runtime_evidence = {
-            "operation": {
-                key: _semantic_records(value, source=f"operation:{key}")
-                for key, value in operation_responses.items()
-            },
+            "operation": operation_evidence,
             "view": clients["account_a"]["views"],
             "postgres": pg,
         }
@@ -483,10 +608,7 @@ def main(argv: list[str] | None = None) -> int:
             "rule_invocations": rule_invocations,
             "differential_fixtures": fixtures,
             "leaf_rows": pg["leaf_rows"],
-            "operations": {
-                operation: _semantic_records(response, source=f"operation:{operation}")
-                for operation, response in operation_responses.items()
-            },
+            "operations": operation_evidence,
             "views": clients["account_a"]["views"],
             "clients": clients,
             "execution_trace": {

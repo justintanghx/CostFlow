@@ -166,6 +166,7 @@ def build_cloud_operation_requests(
     *,
     runtime_scope: Mapping[str, Any],
     run_id: str,
+    trusted_contract_row_id: str = "",
 ) -> list[dict[str, Any]]:
     """Translate one abstract replay step into fixed registered typed mutations."""
     if abstract_operation not in CLOUD_OPERATION_ADAPTERS:
@@ -181,6 +182,7 @@ def build_cloud_operation_requests(
     typed = CLOUD_OPERATION_ADAPTERS[abstract_operation]
     lifecycle_id = f"{run_id}-lifecycle"
     unique_id = f"{run_id}-{abstract_operation.replace('_', '-')}"
+    setup_requests: list[dict[str, Any]] = []
 
     if typed["entity_type"] == "ai_cost_analysis":
         entity_id = lifecycle_id if abstract_operation in {"create", "edit", "delete", "restore"} else unique_id
@@ -215,43 +217,80 @@ def build_cloud_operation_requests(
         }
         base_revision = 0
     elif typed["entity_type"] == "contract_row_override":
-        entity_id = unique_id
+        entity_id = str(trusted_contract_row_id or "").strip()
+        if not entity_id:
+            raise ProducerInputError("contract_authoritative_row_missing")
+        contract_ids = list(
+            dict.fromkeys(
+                str(item or "").strip()
+                for item in semantic.get("contract_attribution") or []
+                if str(item or "").strip()
+            )
+        )
+        for index, contract_id in enumerate(contract_ids):
+            setup_id = f"{run_id}:{abstract_operation}:contract:{index}:setup"
+            setup_requests.append(
+                {
+                    "phase": "setup",
+                    "abstract_operation": abstract_operation,
+                    "operation_id": setup_id,
+                    "body": {
+                        "operation": "upsert",
+                        "entity_type": "contract_ledger",
+                        "entity_id": contract_id,
+                        "base_revision": 0,
+                        "payload": {
+                            "id": contract_id,
+                            "project_id": project_id,
+                            "contract_name": contract_id,
+                        },
+                        "client_mutation_id": setup_id,
+                        "idempotency_key": setup_id,
+                        "actor_session_id": actor_session_id,
+                    },
+                }
+            )
         payload = {
             "row_id": entity_id,
             "project_id": project_id,
-            "contract_ids": list(semantic.get("contract_attribution") or []),
+            "contract_ids": contract_ids,
             "source_window": "semantic_parity",
         }
         base_revision = 0
     elif typed["entity_type"] == "off_process_payment":
+        from costflow.services.off_process_cost import payment_id_for
+
         parent_id = f"{run_id}-off-process-parent"
         setup_id = f"{run_id}:{abstract_operation}:setup"
-        setup = {
-            "phase": "setup",
-            "abstract_operation": abstract_operation,
-            "operation_id": setup_id,
-            "body": {
-                "operation": "upsert",
-                "entity_type": "off_process_cost",
-                "entity_id": parent_id,
-                "base_revision": 0,
-                "payload": {
-                    "row_id": parent_id,
-                    "project_id": project_id,
-                    "amount": semantic.get("incurred_cost", semantic.get("amount", 0)),
-                    "include_in_dynamic": "yes",
-                    "source_window": "semantic_parity",
+        setup_requests.append(
+            {
+                "phase": "setup",
+                "abstract_operation": abstract_operation,
+                "operation_id": setup_id,
+                "body": {
+                    "operation": "upsert",
+                    "entity_type": "off_process_cost",
+                    "entity_id": parent_id,
+                    "base_revision": 0,
+                    "payload": {
+                        "row_id": parent_id,
+                        "project_id": project_id,
+                        "amount": semantic.get("incurred_cost", semantic.get("amount", 0)),
+                        "include_in_dynamic": "yes",
+                        "source_window": "semantic_parity",
+                    },
+                    "client_mutation_id": setup_id,
+                    "idempotency_key": setup_id,
+                    "actor_session_id": actor_session_id,
                 },
-                "client_mutation_id": setup_id,
-                "idempotency_key": setup_id,
-                "actor_session_id": actor_session_id,
-            },
-        }
-        entity_id = "new"
+            }
+        )
+        payment_idempotency_key = f"{run_id}:{abstract_operation}:payment"
+        entity_id = payment_id_for(parent_id, payment_idempotency_key)
         payload = {
             "off_process_cost_id": parent_id,
             "amount": semantic.get("paid_amount", semantic.get("amount", 0)),
-            "idempotency_key": f"{run_id}:{abstract_operation}:payment",
+            "idempotency_key": payment_idempotency_key,
             "semantic_parity": semantic,
         }
         base_revision = 0
@@ -274,7 +313,7 @@ def build_cloud_operation_requests(
             "actor_session_id": actor_session_id,
         },
     }
-    return [setup, primary] if typed["entity_type"] == "off_process_payment" else [primary]
+    return [*setup_requests, primary]
 
 
 def reject_caller_control(value: Any, *, path: str = "$") -> None:

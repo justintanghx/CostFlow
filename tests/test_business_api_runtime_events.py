@@ -18,6 +18,7 @@ from business_api.change_events import (
 from business_api.config import Settings
 from business_api.models import ChangeEventItem, ComputeJobStartRequest, TokenResponse, UserContext
 from business_api.repository import InMemoryBusinessRepository, MutationRejected
+from costflow.services.cloud_runtime import CloudScope, _iter_sse_events
 
 
 class _Auth:
@@ -349,9 +350,19 @@ def test_sse_replays_last_event_id_with_durable_sequence() -> None:
         return await anext(stream)
 
     frame = asyncio.run(scenario())
+    event = next(
+        _iter_sse_events(
+            frame.splitlines(),
+            CloudScope(account_id="u1", org_id="local", project_id="p1", view_key="flow"),
+            stop_event=None,
+        )
+    )
 
     assert frame.startswith("id: 42\nevent: business-change\n")
-    assert '"event_sequence":42' in frame
+    assert event.sequence == 42
+    assert event.revision == "8"
+    assert event.event_type == "business-change"
+    assert event.payload == {"project_id": "p1", "value": "new"}
     assert '"scope_key":"p1"' in frame
     assert '"client_mutation_id":"client-1"' in frame
 

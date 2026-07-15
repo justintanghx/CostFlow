@@ -262,6 +262,10 @@ async def sse_event_stream(
         for item in page.items:
             cursor = item.event_sequence
             payload = item.model_dump(mode="json")
+            payload["sequence"] = payload.pop("event_sequence")
+            payload["event_type"] = "business-change"
+            payload["payload"] = payload.pop("authoritative")
+            payload["previous_content_hash"] = ""
             yield (
                 f"id: {cursor}\n"
                 "event: business-change\n"

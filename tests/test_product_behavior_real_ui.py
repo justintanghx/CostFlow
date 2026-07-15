@@ -893,6 +893,39 @@ def test_i18n_terminal_uses_real_retranslate_entry(real_main_window, tmp_path: P
     assert observed["replacement_character_count"] == 0
 
 
+def test_terminal_reads_published_validated_snapshot_shape(
+    real_main_window, tmp_path: Path
+) -> None:
+    context = harness.HarnessContext(
+        kind="current",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="postgres_staging",
+    )
+    real_main_window._v2_cloud_snapshot = SimpleNamespace(
+        scope=SimpleNamespace(view_key="flow"),
+        revision="revision-7",
+        projection_revision="projection-8",
+        content_hash="a" * 64,
+    )
+
+    probe._await_authoritative_view("flow")
+
+    assert probe._revision_and_hash() == ("projection-8", "a" * 64)
+
+
 def test_permission_terminal_executes_visible_denied_mutation_path(
     real_main_window, tmp_path: Path, monkeypatch
 ) -> None:

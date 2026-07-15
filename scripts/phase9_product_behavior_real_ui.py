@@ -834,7 +834,9 @@ class _TrackedCostFlowProbe:
         while True:
             QApplication.processEvents()
             snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
-            scope = getattr(getattr(snapshot, "manifest", None), "scope", None)
+            scope = getattr(snapshot, "scope", None) or getattr(
+                getattr(snapshot, "manifest", None), "scope", None
+            )
             if str(getattr(scope, "view_key", "") or "") == view:
                 return
             worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
@@ -955,7 +957,9 @@ class _TrackedCostFlowProbe:
         snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
         manifest = getattr(snapshot, "manifest", None)
         revision = str(
-            getattr(manifest, "projection_revision", None)
+            getattr(snapshot, "projection_revision", None)
+            or getattr(snapshot, "revision", None)
+            or getattr(manifest, "projection_revision", None)
             or getattr(manifest, "revision", None)
             or "reference-only"
         )

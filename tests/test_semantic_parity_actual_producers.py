@@ -32,6 +32,7 @@ from business_api.semantic_parity_producers import (
     validate_operation_inputs,
 )
 from costflow import __version__
+from costflow.services.off_process_cost import payment_id_for
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -161,6 +162,7 @@ def test_caller_cannot_replace_fixed_typed_mutation_identity() -> None:
             operation_input,
             runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
             run_id="semantic-run",
+            trusted_contract_row_id="actual-leaf-row",
         )
         for request in requests:
             body = request["body"]
@@ -173,6 +175,152 @@ def test_caller_cannot_replace_fixed_typed_mutation_identity() -> None:
         } == CLOUD_OPERATION_ADAPTERS[abstract_operation]
         assert primary["operation"] != "forged_operation"
         assert primary["entity_type"] != "forged_entity"
+
+
+def test_contract_attribution_prepares_active_contracts_in_the_same_project() -> None:
+    requests = build_cloud_operation_requests(
+        "contract_attribution",
+        {"payload": {"contract_attribution": ["contract-a", "contract-b"]}},
+        runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
+        run_id="semantic-run",
+        trusted_contract_row_id="actual-leaf-row",
+    )
+
+    setups = requests[:-1]
+    primary = requests[-1]["body"]
+    assert [item["body"]["entity_type"] for item in setups] == [
+        "contract_ledger",
+        "contract_ledger",
+    ]
+    assert [item["body"]["entity_id"] for item in setups] == ["contract-a", "contract-b"]
+    assert all(item["body"]["payload"]["project_id"] == "project-1" for item in setups)
+    assert primary["entity_type"] == "contract_row_override"
+    assert primary["entity_id"] == "actual-leaf-row"
+    assert primary["payload"]["contract_ids"] == ["contract-a", "contract-b"]
+    assert "semantic_parity" not in primary["payload"]
+
+
+def test_contract_attribution_requires_adapter_selected_authoritative_row() -> None:
+    with pytest.raises(ProducerInputError, match="contract_authoritative_row_missing"):
+        build_cloud_operation_requests(
+            "contract_attribution",
+            {"payload": {"contract_attribution": ["contract-a"]}},
+            runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
+            run_id="semantic-run",
+        )
+
+
+def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
+    leaf = {
+        "parent_stable_identity": "speed_lark:record-1",
+        "leaf_identity": "speed_lark:record-1:leaf-1",
+        "record_key": "leaf-1",
+        "project_id": "project-1",
+        "cost_code": "01-100",
+        "amount": "125.00",
+    }
+    pg = {
+        "leaf_rows": [leaf],
+        "contract_target": {
+            "source_key": "speed_lark",
+            "record_key": "record-1",
+            "recognized_project_id": "project-1",
+            "recognized_cost_code": "01-100",
+            "raw_json": {"amount": "125.00", "currency": "USD"},
+            "source_is_deleted": 0,
+            "contract_ids_json": '["contract-a"]',
+            "rollup_values": {
+                "summary_incurred_cost": "1000.00",
+                "summary_paid_amount": "750.00",
+                "summary_pending_cost": "250.00",
+                "summary_dynamic_cost": "1250.00",
+                "summary_remaining_payment": "500.00",
+                "summary_budget_overrun": "0.00",
+            },
+        },
+    }
+
+    records = cloud._contract_operation_records(pg, {"revision": 9})
+
+    assert records == [
+        {
+            "record_identity": "speed_lark:record-1",
+            "project": "project-1",
+            "cost_code": "01-100",
+            "amount": "125.00",
+            "contract_attribution": ["contract-a"],
+            "split_result": [leaf],
+            "incurred_cost": "1000.00",
+            "paid_amount": "750.00",
+            "pending_cost": "250.00",
+            "dynamic_cost": "1250.00",
+            "remaining_unpaid": "500.00",
+            "budget_overrun": "0.00",
+            "deleted": False,
+            "revision": 9,
+        }
+    ]
+
+
+def test_off_process_payment_uses_its_canonical_run_scoped_uuid() -> None:
+    requests = build_cloud_operation_requests(
+        "offprocess_payments",
+        {"payload": {"incurred_cost": "100", "paid_amount": "25"}},
+        runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
+        run_id="semantic-run",
+    )
+
+    parent_id = requests[0]["body"]["entity_id"]
+    primary = requests[-1]["body"]
+    assert primary["entity_type"] == "off_process_payment"
+    assert primary["entity_id"] == payment_id_for(
+        parent_id,
+        primary["payload"]["idempotency_key"],
+    )
+    assert primary["entity_id"] != "new"
+
+
+def test_cloud_operation_readback_normalizes_persisted_semantic_payload() -> None:
+    semantic = {
+        "record_identity": "row-1",
+        "project": "project-1",
+        "cost_code": "01-100",
+        "amount": "100",
+        "contract_attribution": ["contract-a"],
+        "split_result": [],
+        "incurred_cost": "100",
+        "paid_amount": "25",
+        "pending_cost": "0",
+        "dynamic_cost": "100",
+        "remaining_unpaid": "75",
+        "budget_overrun": "0",
+    }
+
+    records = cloud._semantic_records(
+        {
+            "revision": 4,
+            "authoritative": {
+                "is_deleted": 0,
+                "raw_json": {"semantic_parity": semantic},
+            },
+        },
+        source="operation:create",
+    )
+
+    assert records == [
+        {
+            **semantic,
+            "amount": "100",
+            "incurred_cost": "100",
+            "paid_amount": "25",
+            "pending_cost": "0",
+            "dynamic_cost": "100",
+            "remaining_unpaid": "75",
+            "budget_overrun": "0",
+            "deleted": False,
+            "revision": 4,
+        }
+    ]
 
 
 @pytest.mark.parametrize(
