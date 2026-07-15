@@ -55,8 +55,17 @@ ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 STATUS_UNCHANGED = "UNCHANGED"
 STATUS_APPROVED = "APPROVED_CHANGE"
 STATUS_BUG_FIXED = "KNOWN_BUG_FIXED"
+STATUS_OBSOLETE_LOCAL = "OBSOLETE_LOCAL_ARCHITECTURE"
 STATUS_DRIFTED = "MISSING_OR_DRIFTED"
-STATUSES = (STATUS_UNCHANGED, STATUS_APPROVED, STATUS_BUG_FIXED, STATUS_DRIFTED)
+STATUS_UNRESOLVED = "UNRESOLVED"
+STATUSES = (
+    STATUS_UNCHANGED,
+    STATUS_APPROVED,
+    STATUS_BUG_FIXED,
+    STATUS_OBSOLETE_LOCAL,
+    STATUS_DRIFTED,
+    STATUS_UNRESOLVED,
+)
 
 _IGNORED_RUNTIME_KEYS = {
     "captured_at",
@@ -541,6 +550,7 @@ def _decision_for(identity: str, decisions: Mapping[str, Any]) -> tuple[str, dic
     for collection, status in (
         ("known_bug_fixes", STATUS_BUG_FIXED),
         ("approved_changes", STATUS_APPROVED),
+        ("obsolete_local_architecture", STATUS_OBSOLETE_LOCAL),
     ):
         raw_entries = decisions.get(collection, [])
         if not isinstance(raw_entries, list):
@@ -1561,7 +1571,7 @@ def evaluate_product_behavior(
             {
                 "id": f"runtime-evidence:{error['scenario']}:{error['missing_path']}",
                 "category": "runtime_evidence",
-                "status": STATUS_DRIFTED,
+                "status": STATUS_UNRESOLVED,
                 "old_fingerprint": None,
                 "current_fingerprint": None,
                 "decision": None,
@@ -1573,7 +1583,11 @@ def evaluate_product_behavior(
         counts[item["status"]] += 1
     scan_errors = old_inventory["errors"] + current_inventory["errors"]
     behavior_ready = (
-        oracle["valid"] and not scan_errors and not runtime_errors and counts[STATUS_DRIFTED] == 0
+        oracle["valid"]
+        and not scan_errors
+        and not runtime_errors
+        and counts[STATUS_DRIFTED] == 0
+        and counts[STATUS_UNRESOLVED] == 0
     )
     performance_ready = behavior_ready and current_phase == "terminal"
     return {

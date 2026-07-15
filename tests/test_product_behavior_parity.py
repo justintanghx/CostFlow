@@ -372,7 +372,7 @@ def test_runtime_required_manifest_rejects_shrinking_and_forged_evidence_hash(
         )
 
 
-def test_runtime_required_gap_missing_from_runner_stays_missing_or_drifted(
+def test_runtime_required_gap_missing_from_runner_stays_unresolved(
     history_repo: tuple[Path, str, str, str, str], tmp_path: Path
 ) -> None:
     repo, old_commit, old_tree, current_commit, current_tree = history_repo
@@ -461,7 +461,26 @@ def test_runtime_required_gap_missing_from_runner_stays_missing_or_drifted(
     )
 
     assert report["behavior_ready"] is False
-    assert report["counts"]["MISSING_OR_DRIFTED"] > 0
+    assert report["counts"]["UNRESOLVED"] > 0
+
+
+def test_obsolete_local_architecture_requires_an_explicit_user_decision() -> None:
+    identity = "static:service:costflow/services/sync_engine.py:SyncEngine"
+    decisions = {
+        "obsolete_local_architecture": [
+            {
+                "pattern": "static:service:*sync_engine.py:*",
+                "reason": "2.2.2 retires local shared-business synchronization",
+                "user_instruction_ref": "full-cloud-zero-local-authority",
+            }
+        ]
+    }
+
+    status, decision = gate._decision_for(identity, decisions)
+
+    assert status == "OBSOLETE_LOCAL_ARCHITECTURE"
+    assert decision is not None
+    assert gate._decision_for(identity, {}) == ("MISSING_OR_DRIFTED", None)
 
 def _runner_evidence(
     commit: str,
@@ -800,6 +819,7 @@ def test_gate_requires_structured_actual_operation_evidence(
     )
 
     assert report["ready"] is False
+    assert report["counts"]["UNRESOLVED"] > 0
     assert {
         "scenario": "view.flow.filter_query_sort",
         "missing_path": "operations.filter.visible_record_ids",
