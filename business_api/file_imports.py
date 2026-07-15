@@ -520,6 +520,10 @@ async def apply_business_file_import(
             )
             row = await cur.fetchone()
             revision = int(row["revision"]) + 1 if row else 1
+            if parsed.import_type in {"cost_code_dict", "project_master"}:
+                from .cost_code_projection_jobs import lock_cost_code_dictionary
+
+                await lock_cost_code_dictionary(cur)
             rows_imported = await _apply_rows(cur, parsed, user=user)
             await cur.execute(
                 """
@@ -565,6 +569,17 @@ async def apply_business_file_import(
                     Jsonb(impact.model_dump()),
                 ),
             )
+            request_scope: dict[str, Any] = {}
+            if parsed.import_type == "cost_code_dict":
+                from .cost_code_projection_jobs import (
+                    cost_code_dictionary_snapshot,
+                    flow_projection_authority_snapshot,
+                )
+
+                request_scope = {
+                    "cost_code_dictionary": await cost_code_dictionary_snapshot(cur),
+                    "flow_projection_authority": await flow_projection_authority_snapshot(cur),
+                }
             queued_jobs = await _queue_jobs(
                 cur,
                 impact,
@@ -574,6 +589,7 @@ async def apply_business_file_import(
                 source_detail=parsed.source_detail,
                 rows_imported=rows_imported,
                 rows_skipped=parsed.rows_skipped,
+                request_scope=request_scope,
             )
     return {
         "ok": True,
@@ -661,6 +677,7 @@ async def _queue_jobs(
     source_detail: str,
     rows_imported: int,
     rows_skipped: int,
+    request_scope: dict[str, Any] | None = None,
 ) -> list[QueuedJob]:
     from psycopg.types.json import Jsonb
 
@@ -671,16 +688,17 @@ async def _queue_jobs(
             job_type=job_type,
             cache_scopes=list(impact.cache_scopes),
             project_ids=[],
+            request_scope=dict(request_scope or {}),
         )
         queued.append(job)
         await cur.execute(
             """
             insert into business_compute_jobs(
                 job_id, audit_id, operation_id, diagnostics_id, job_type,
-                cache_scopes, project_ids, source_key, source_batch_id, source_detail,
+                cache_scopes, project_ids, source_key, source_batch_id, request_scope, source_detail,
                 rows_imported, rows_skipped, status
             )
-            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 job.job_id,
@@ -692,6 +710,7 @@ async def _queue_jobs(
                 Jsonb(job.project_ids),
                 "",
                 "",
+                Jsonb(job.request_scope),
                 source_detail,
                 rows_imported,
                 rows_skipped,

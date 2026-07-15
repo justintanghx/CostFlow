@@ -24,6 +24,11 @@ from .authority_jobs import (
     fingerprint_source_rows,
     recalculate_contract_rollups,
 )
+from .cost_code_projection_jobs import (
+    COST_CODE_SCAN_JOB_TYPE,
+    CostCodeProjectionScanResult,
+    scan_cost_code_projection_changes,
+)
 from .flow_projection_jobs import (
     FLOW_JOB_TYPE,
     FlowProjectionResult,
@@ -63,6 +68,7 @@ ProjectionResult = (
     | ContractRollupResult
     | ReportSnapshotResult
     | ApplyAiCostAnalysisResult
+    | CostCodeProjectionScanResult
 )
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
@@ -106,6 +112,7 @@ PERSISTED_OUTPUT_HANDLERS: dict[str, ProjectionHandler] = {
     CONTRACT_ROLLUP_JOB_TYPE: recalculate_contract_rollups,
     REPORT_SNAPSHOT_JOB_TYPE: capture_cost_report_snapshot,
     APPLY_AI_COST_ANALYSIS_JOB_TYPE: apply_ai_cost_analysis,
+    COST_CODE_SCAN_JOB_TYPE: scan_cost_code_projection_changes,
 }
 
 
@@ -158,10 +165,56 @@ async def complete_compute_job(
     job_type = str(job.get("job_type") or "").strip()
     job_id = str(job.get("job_id") or "").strip()
     lease_token = str(job.get("lease_token") or "").strip()
-    if result.output_revision <= 0:
+    if result.output_revision <= 0 and not isinstance(result, CostCodeProjectionScanResult):
         raise RuntimeError("compute job cannot succeed without an output revision")
 
-    if job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
+    if job_type == COST_CODE_SCAN_JOB_TYPE:
+        await cur.execute(
+            """select output_revision,scanned_records,changed_records,
+              affected_project_ids,candidate_revision,candidate_hash,
+              master_revision,master_hash,
+              rules_version,superseded
+            from business_cost_code_projection_scan_outputs
+            where job_id=%s""",
+            (job_id,),
+        )
+        manifest = await cur.fetchone()
+        if manifest is None or not isinstance(result, CostCodeProjectionScanResult):
+            raise RuntimeError(
+                "compute job cannot succeed without persisted cost code scan output"
+            )
+        if (
+            int(manifest.get("output_revision") or 0) != result.output_revision
+            or int(manifest.get("scanned_records") or 0) != result.scanned_records
+            or int(manifest.get("changed_records") or 0) != result.changed_records
+            or tuple(str(item) for item in _json_list_value(manifest.get("affected_project_ids")))
+            != result.affected_project_ids
+            or int(manifest.get("candidate_revision") or 0) != result.candidate_revision
+            or str(manifest.get("candidate_hash") or "") != result.candidate_hash
+            or bool(manifest.get("superseded")) != result.superseded
+            or int(manifest.get("master_revision") or 0) != result.master_revision
+            or str(manifest.get("master_hash") or "") != result.master_hash
+            or str(manifest.get("rules_version") or "") != result.rules_version
+        ):
+            raise RuntimeError("compute job cannot succeed with partial cost code scan output")
+        output_detail_sql = (
+            "jsonb_build_object('scanned_records',%s,'changed_records',%s,"
+            "'affected_project_ids',%s::jsonb,'candidate_revision',%s,"
+            "'candidate_hash',%s,'master_revision',%s,'master_hash',%s,"
+            "'rules_version',%s,'superseded',%s)"
+        )
+        output_params = (
+            result.scanned_records,
+            result.changed_records,
+            json.dumps(list(result.affected_project_ids), separators=(",", ":")),
+            result.candidate_revision,
+            result.candidate_hash,
+            result.master_revision,
+            result.master_hash,
+            result.rules_version,
+            result.superseded,
+        )
+    elif job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE:
         await cur.execute(
             """select output_revision,row_count,analysis_revision,event_sequences
             from business_ai_analysis_apply_outputs

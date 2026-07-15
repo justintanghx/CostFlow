@@ -6,6 +6,8 @@ from typing import Any
 import pytest
 
 from business_api import postgres_repository
+from business_api.cost_code_projection_jobs import COST_CODE_SCAN_JOB_TYPE
+from business_api.impact import ImpactGraph
 from business_api.models import ImpactRule, MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import MUTATION_HANDLERS, apply_typed_mutation
 from business_api.postgres_repository import PostgresBusinessRepository
@@ -146,6 +148,64 @@ def test_project_master_job_scope_unions_existing_rows_and_current_tokens() -> N
     calls = [sql.lower() for sql, _params in cursor.calls]
     assert "recognized_project_id=%s" in calls[0]
     assert "regexp_split_to_table" in calls[1]
+
+
+@pytest.mark.parametrize("operation", ["import", "upsert", "delete", "restore"])
+def test_cost_code_changes_queue_only_revision_fenced_background_scan(
+    operation: str,
+) -> None:
+    impact = ImpactGraph().resolve(operation, "cost_code_dict")
+
+    assert impact.compute_jobs == [COST_CODE_SCAN_JOB_TYPE]
+    assert "rebuild_split_rows" not in impact.compute_jobs
+    assert "recalculate_project_rollups" not in impact.compute_jobs
+
+
+def test_cost_code_job_scope_freezes_dictionary_revision_hash_and_rules_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cursor = _Cursor()
+    body = _body("upsert", "cost_code_dict", "01-00-0010", {"new_value": "Framing"})
+
+    async def snapshot(_cur: Any) -> dict[str, object]:
+        assert _cur is cursor
+        return {
+            "revision": 17,
+            "content_hash": "dict-hash-17",
+            "rules_version": "split-engine-v1",
+        }
+
+    async def master_snapshot(_cur: Any) -> dict[str, object]:
+        assert _cur is cursor
+        return {"revision": 4, "content_hash": "master-hash-4"}
+
+    monkeypatch.setattr(postgres_repository, "cost_code_dictionary_snapshot", snapshot)
+    monkeypatch.setattr(
+        postgres_repository,
+        "flow_projection_authority_snapshot",
+        master_snapshot,
+    )
+
+    project_ids, request_scope = asyncio.run(
+        postgres_repository._derive_mutation_job_scope(
+            cursor,
+            body=body,
+            authoritative={"code": "01-00-0010"},
+        )
+    )
+
+    assert project_ids == []
+    assert request_scope == {
+        "cost_code_dictionary": {
+            "revision": 17,
+            "content_hash": "dict-hash-17",
+            "rules_version": "split-engine-v1",
+        },
+        "flow_projection_authority": {
+            "revision": 4,
+            "content_hash": "master-hash-4",
+        },
+    }
 
 
 @pytest.mark.parametrize(

@@ -14,6 +14,7 @@ KNOWN_JOB_TYPES = {
     "recalculate_supplier_rollups",
     "capture_cost_report_snapshot",
     "apply_ai_cost_analysis",
+    "scan_cost_code_projection_changes",
 }
 
 

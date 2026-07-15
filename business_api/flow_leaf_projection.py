@@ -165,6 +165,75 @@ async def rebuild_flow_leaf_projection(
     return persisted
 
 
+async def stage_cost_code_projection_candidates(
+    cur: Any,
+    *,
+    job: dict[str, Any],
+) -> int:
+    """Compute all automatic leaves into a disposable candidate table without publishing."""
+    sources = await _source_rows(cur, source_key="")
+    await cur.execute(
+        """create temporary table costflow_cost_code_source_snapshot(
+          source_key text not null,record_key text not null,revision bigint not null,
+          primary key(source_key,record_key)
+        ) on commit drop"""
+    )
+    if sources:
+        await cur.execute(
+            """insert into costflow_cost_code_source_snapshot(
+              source_key,record_key,revision
+            ) select * from unnest(%s::text[],%s::text[],%s::bigint[])""",
+            (
+                [_text(row.get("source_key")) for row in sources],
+                [_text(row.get("record_key")) for row in sources],
+                [_int(row.get("revision")) for row in sources],
+            ),
+        )
+    await cur.execute(
+        """create temporary table costflow_cost_code_projection_candidates
+        on commit drop as
+        select * from business_flow_projection_leaf_rows with no data"""
+    )
+    if not sources:
+        return 0
+    manual_by_key, manual_by_record_id = await _manual_rows(cur, sources=sources)
+    automatic_sources: list[tuple[int, dict[str, Any]]] = []
+    for index, source in enumerate(sources):
+        record = _record_from_source(source)
+        if manual_by_key.get(record.record_key) or manual_by_record_id.get(record.record_id):
+            continue
+        automatic_sources.append((index, source))
+    project_rows = await _project_authority_rows(cur)
+    project_index, exact_projects = _project_authority_from_rows(project_rows)
+    cost_code_rows = await _cost_code_rows(cur)
+    mappings = await _project_mappings(cur)
+    projected, copy_batches = await _automatic_projection_batches(
+        automatic_sources,
+        project_rows=project_rows,
+        cost_code_rows=cost_code_rows,
+        mappings=mappings,
+        exact_projects=exact_projects,
+        output_revision=0,
+        sequential_engine=SplitEngine(
+            project_index,
+            _cost_code_index_from_rows(cost_code_rows),
+        ),
+    )
+    rows = [
+        row
+        for index in range(len(sources))
+        for row in projected.get(index, ())
+    ]
+    await _persist_leaf_rows(
+        cur,
+        rows,
+        copy_batches=copy_batches,
+        table_name="costflow_cost_code_projection_candidates",
+    )
+    await checkpoint_job(job, stage="cost_code_scan_compute", current=len(sources), total=len(sources))
+    return len(sources)
+
+
 async def _automatic_projection_batches(
     sources: list[tuple[int, dict[str, Any]]],
     *,
@@ -410,12 +479,18 @@ async def _persist_leaf_rows(
     rows: list[FlowLeafProjectionRow],
     *,
     copy_batches: tuple[ProjectionCopyBatch, ...] = (),
+    table_name: str = "business_flow_projection_leaf_rows",
 ) -> int:
     copy_row_count = sum(batch.row_count for batch in copy_batches)
     if not rows and not copy_row_count:
         return 0
     if callable(getattr(cur, "copy", None)):
-        await _copy_leaf_rows(cur, rows, copy_batches=copy_batches)
+        await _copy_leaf_rows(
+            cur,
+            rows,
+            copy_batches=copy_batches,
+            table_name=table_name,
+        )
         return len(rows) + copy_row_count
     if copy_batches:
         raise RuntimeError("preformatted projection shards require PostgreSQL COPY")
@@ -424,7 +499,7 @@ async def _persist_leaf_rows(
     while pending_rows:
         batch = pending_rows[:LEAF_INSERT_BATCH_SIZE]
         del pending_rows[:LEAF_INSERT_BATCH_SIZE]
-        await _insert_leaf_rows(cur, batch)
+        await _insert_leaf_rows(cur, batch, table_name=table_name)
         persisted += len(batch)
     return persisted
 
@@ -455,7 +530,7 @@ async def _source_rows(
     source_records: tuple[tuple[str, str], ...] | None = None,
 ) -> list[dict[str, Any]]:
     select_sql = """select source.source_key,source.record_key,source.source_batch_id,
-          source.source_row,
+          source.source_row,source.revision,
           desc_project,desc_project_addr,sw_project_addr,desc_details,desc_reason,
           desc_cost_code,sw_cost_code,payee,amount,flow_split_amount,sw_split_amount,
           jsonb_strip_nulls(jsonb_build_object(
@@ -792,9 +867,19 @@ def _manual_projection_rows(
     ]
 
 
-async def _insert_leaf_rows(cur: Any, rows: list[FlowLeafProjectionRow]) -> None:
+async def _insert_leaf_rows(
+    cur: Any,
+    rows: list[FlowLeafProjectionRow],
+    *,
+    table_name: str = "business_flow_projection_leaf_rows",
+) -> None:
+    if table_name not in {
+        "business_flow_projection_leaf_rows",
+        "costflow_cost_code_projection_candidates",
+    }:
+        raise ValueError("unsupported flow leaf projection target")
     await cur.executemany(
-        """insert into business_flow_projection_leaf_rows(
+        f"""insert into {table_name}(
           org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
           project_name,cost_code,recognized_project_id,recognized_project_state,
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,
@@ -810,9 +895,15 @@ async def _copy_leaf_rows(
     rows: list[FlowLeafProjectionRow],
     *,
     copy_batches: tuple[ProjectionCopyBatch, ...] = (),
+    table_name: str = "business_flow_projection_leaf_rows",
 ) -> None:
+    if table_name not in {
+        "business_flow_projection_leaf_rows",
+        "costflow_cost_code_projection_candidates",
+    }:
+        raise ValueError("unsupported flow leaf projection target")
     async with cur.copy(
-        """copy business_flow_projection_leaf_rows(
+        f"""copy {table_name}(
           org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
           project_name,cost_code,recognized_project_id,recognized_project_state,
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,

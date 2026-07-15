@@ -126,7 +126,7 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         entity_type="cost_code_dict",
         direct_tables=["cost_code_dict"],
         read_models=["split_rows", "project_cost_summary", "analysis_views"],
-        compute_jobs=["rebuild_split_rows", "recalculate_project_rollups"],
+        compute_jobs=["scan_cost_code_projection_changes"],
         cache_scopes=["global", "source", "project"],
     ),
     ImpactRule(
@@ -267,7 +267,7 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         entity_type="cost_code_dict",
         direct_tables=["cost_code_dict"],
         read_models=["cost_code_dict", "split_rows", "analysis_views"],
-        compute_jobs=["rebuild_split_rows", "recalculate_project_rollups"],
+        compute_jobs=["scan_cost_code_projection_changes"],
         cache_scopes=["global", "source", "project"],
     ),
     ImpactRule(
@@ -275,7 +275,7 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         entity_type="cost_code_dict",
         direct_tables=["cost_code_dict"],
         read_models=["cost_code_dict", "split_rows", "analysis_views"],
-        compute_jobs=["rebuild_split_rows", "recalculate_project_rollups"],
+        compute_jobs=["scan_cost_code_projection_changes"],
         cache_scopes=["global", "source", "project"],
     ),
     ImpactRule(
@@ -283,7 +283,7 @@ DEFAULT_RULES: tuple[ImpactRule, ...] = (
         entity_type="cost_code_dict",
         direct_tables=["cost_code_dict"],
         read_models=["cost_code_dict", "split_rows", "analysis_views"],
-        compute_jobs=["rebuild_split_rows", "recalculate_project_rollups"],
+        compute_jobs=["scan_cost_code_projection_changes"],
         cache_scopes=["global", "source", "project"],
     ),
     ImpactRule(

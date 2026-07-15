@@ -1,0 +1,508 @@
+"""Revision-fenced, changed-only Cost Code projection refresh jobs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from .flow_leaf_projection import stage_cost_code_projection_candidates
+from .job_control import checkpoint_job
+
+COST_CODE_SCAN_JOB_TYPE = "scan_cost_code_projection_changes"
+COST_CODE_RULES_VERSION = "split-engine-v1"
+FLOW_AUTHORITY_LOCK_KEY = "costflow:flow-projection-authority"
+PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
+
+
+@dataclass(frozen=True)
+class CostCodeProjectionScanResult:
+    output_revision: int
+    scanned_records: int
+    changed_records: int
+    affected_project_ids: tuple[str, ...]
+    candidate_revision: int
+    candidate_hash: str
+    master_revision: int
+    master_hash: str
+    rules_version: str
+    superseded: bool = False
+
+
+def dictionary_snapshot_from_rows(rows: list[dict[str, Any]]) -> dict[str, object]:
+    """Return the canonical active dictionary identity plus monotonic row revision sum."""
+    canonical_rows = [
+        {
+            "code": str(row.get("code") or "").strip(),
+            "description": str(row.get("description") or "").strip(),
+            "desc_zh": str(row.get("desc_zh") or "").strip(),
+            "scope_en": str(row.get("scope_en") or "").strip(),
+            "scope_zh": str(row.get("scope_zh") or "").strip(),
+            "level": int(row.get("level") or 0),
+            "sort_index": int(row.get("sort_index") or 0),
+            "revision": int(row.get("revision") or 0),
+            "is_deleted": int(row.get("is_deleted") or 0),
+        }
+        for row in rows
+    ]
+    canonical_rows.sort(key=lambda row: row["code"])
+    payload = json.dumps(
+        canonical_rows,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return {
+        "revision": sum(int(row["revision"]) for row in canonical_rows),
+        "content_hash": hashlib.sha256(payload).hexdigest(),
+        "rules_version": COST_CODE_RULES_VERSION,
+    }
+
+
+async def cost_code_dictionary_snapshot(cur: Any) -> dict[str, object]:
+    await cur.execute(
+        """select code,description,desc_zh,scope_en,scope_zh,level,sort_index,
+          revision,is_deleted
+        from cloud_cost_code_dict
+        where org_id='local'
+        order by code"""
+    )
+    return dictionary_snapshot_from_rows([dict(row) for row in await cur.fetchall()])
+
+
+async def flow_projection_authority_snapshot(cur: Any) -> dict[str, object]:
+    """Bind project master and mapping inputs used by the same SplitEngine scan."""
+    await cur.execute(
+        """select 'master' as authority_type,project_id as authority_key,
+          project_number,project_name,'' as project_id,'' as mapping_state,
+          revision,is_deleted
+        from cloud_project_master where org_id='local'
+        union all
+        select 'mapping' as authority_type,source_project_token as authority_key,
+          '' as project_number,'' as project_name,project_id,mapping_state,
+          revision,is_deleted
+        from cloud_project_mapping where org_id='local'
+        order by authority_type,authority_key"""
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    canonical = json.dumps(
+        rows,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return {
+        "revision": sum(int(row.get("revision") or 0) for row in rows),
+        "content_hash": hashlib.sha256(canonical).hexdigest(),
+    }
+
+
+async def lock_cost_code_dictionary(cur: Any) -> None:
+    """Serialize a short dictionary mutation with a scan's final publish boundary."""
+    await cur.execute(
+        "select pg_advisory_xact_lock(hashtext(%s)::bigint)",
+        (FLOW_AUTHORITY_LOCK_KEY,),
+    )
+
+
+async def try_lock_cost_code_dictionary(cur: Any) -> bool:
+    await cur.execute(
+        "select pg_try_advisory_xact_lock(hashtext(%s)::bigint) as locked",
+        (FLOW_AUTHORITY_LOCK_KEY,),
+    )
+    row = await cur.fetchone()
+    return bool((row or {}).get("locked"))
+
+
+async def scan_cost_code_projection_changes(
+    cur: Any,
+    job: dict[str, Any],
+) -> CostCodeProjectionScanResult:
+    """Scan one immutable dictionary candidate and publish only changed automatic records."""
+    job_id = str(job.get("job_id") or "").strip()
+    replay = await _replay_result(cur, job_id)
+    if replay is not None:
+        return replay
+    candidate, master_candidate = _candidate_snapshot(job)
+    await checkpoint_job(job, stage="cost_code_scan", current=0, total=3)
+    scanned_records = await stage_cost_code_projection_candidates(cur, job=job)
+    await checkpoint_job(job, stage="cost_code_scan", current=1, total=3)
+
+    locked = await try_lock_cost_code_dictionary(cur)
+    current_snapshot = await cost_code_dictionary_snapshot(cur)
+    current_master = await flow_projection_authority_snapshot(cur)
+    if not locked or current_snapshot != candidate or current_master != master_candidate:
+        result = CostCodeProjectionScanResult(
+            output_revision=await _current_flow_revision(cur),
+            scanned_records=scanned_records,
+            changed_records=0,
+            affected_project_ids=(),
+            candidate_revision=int(candidate["revision"]),
+            candidate_hash=str(candidate["content_hash"]),
+            master_revision=int(master_candidate["revision"]),
+            master_hash=str(master_candidate["content_hash"]),
+            rules_version=str(candidate["rules_version"]),
+            superseded=True,
+        )
+        await _persist_scan_output(cur, job_id=job_id, result=result)
+        return result
+
+    changes = await _changed_records(cur)
+    if changes:
+        changes = await _lock_current_changed_records(cur, changes)
+    if not changes:
+        result = CostCodeProjectionScanResult(
+            output_revision=await _current_flow_revision(cur),
+            scanned_records=scanned_records,
+            changed_records=0,
+            affected_project_ids=(),
+            candidate_revision=int(candidate["revision"]),
+            candidate_hash=str(candidate["content_hash"]),
+            master_revision=int(master_candidate["revision"]),
+            master_hash=str(master_candidate["content_hash"]),
+            rules_version=str(candidate["rules_version"]),
+        )
+        await _persist_scan_output(cur, job_id=job_id, result=result)
+        return result
+
+    output_revision = await _next_flow_revision(cur)
+    await _publish_changed_records(
+        cur,
+        job=job,
+        changes=changes,
+        output_revision=output_revision,
+    )
+    affected_project_ids = tuple(
+        sorted(
+            {
+                str(project_id or "").strip()
+                for change in changes
+                for project_id in _json_list(change.get("project_ids"))
+                if str(project_id or "").strip()
+            }
+        )
+    )
+    result = CostCodeProjectionScanResult(
+        output_revision=output_revision,
+        scanned_records=scanned_records,
+        changed_records=len(changes),
+        affected_project_ids=affected_project_ids,
+        candidate_revision=int(candidate["revision"]),
+        candidate_hash=str(candidate["content_hash"]),
+        master_revision=int(master_candidate["revision"]),
+        master_hash=str(master_candidate["content_hash"]),
+        rules_version=str(candidate["rules_version"]),
+    )
+    await _persist_scan_output(cur, job_id=job_id, result=result)
+    await checkpoint_job(job, stage="cost_code_scan", current=3, total=3)
+    return result
+
+
+def _candidate_snapshot(
+    job: dict[str, Any],
+) -> tuple[dict[str, object], dict[str, object]]:
+    request_scope = job.get("request_scope")
+    raw = request_scope.get("cost_code_dictionary") if isinstance(request_scope, dict) else None
+    raw_master = (
+        request_scope.get("flow_projection_authority")
+        if isinstance(request_scope, dict)
+        else None
+    )
+    if not isinstance(raw, dict) or not isinstance(raw_master, dict):
+        raise RuntimeError("cost code scan requires a frozen dictionary candidate")
+    candidate = {
+        "revision": int(raw.get("revision") or 0),
+        "content_hash": str(raw.get("content_hash") or "").strip(),
+        "rules_version": str(raw.get("rules_version") or "").strip(),
+    }
+    if not candidate["content_hash"] or candidate["rules_version"] != COST_CODE_RULES_VERSION:
+        raise RuntimeError("cost code scan dictionary candidate is incomplete")
+    master_candidate = {
+        "revision": int(raw_master.get("revision") or 0),
+        "content_hash": str(raw_master.get("content_hash") or "").strip(),
+    }
+    if not master_candidate["content_hash"]:
+        raise RuntimeError("cost code scan project authority candidate is incomplete")
+    return candidate, master_candidate
+
+
+async def _replay_result(cur: Any, job_id: str) -> CostCodeProjectionScanResult | None:
+    await cur.execute(
+        """select output_revision,scanned_records,changed_records,affected_project_ids,
+          candidate_revision,candidate_hash,master_revision,master_hash,
+          rules_version,superseded
+        from business_cost_code_projection_scan_outputs where job_id=%s""",
+        (job_id,),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    return CostCodeProjectionScanResult(
+        output_revision=int(row.get("output_revision") or 0),
+        scanned_records=int(row.get("scanned_records") or 0),
+        changed_records=int(row.get("changed_records") or 0),
+        affected_project_ids=tuple(str(item) for item in _json_list(row.get("affected_project_ids"))),
+        candidate_revision=int(row.get("candidate_revision") or 0),
+        candidate_hash=str(row.get("candidate_hash") or ""),
+        master_revision=int(row.get("master_revision") or 0),
+        master_hash=str(row.get("master_hash") or ""),
+        rules_version=str(row.get("rules_version") or ""),
+        superseded=bool(row.get("superseded")),
+    )
+
+
+async def _current_flow_revision(cur: Any) -> int:
+    await cur.execute(
+        "select revision from business_projection_revisions where projection_key='flow'"
+    )
+    row = await cur.fetchone()
+    return int((row or {}).get("revision") or 0)
+
+
+async def _next_flow_revision(cur: Any) -> int:
+    await cur.execute(
+        """insert into business_projection_revisions(projection_key,revision,updated_at)
+        values('flow',0,now()) on conflict(projection_key) do nothing"""
+    )
+    await cur.execute(
+        """select revision from business_projection_revisions
+        where projection_key='flow' for update"""
+    )
+    row = await cur.fetchone()
+    return int((row or {}).get("revision") or 0) + 1
+
+
+async def _changed_records(cur: Any) -> list[dict[str, Any]]:
+    signature = """jsonb_agg(jsonb_build_array(
+      row_id,parent_row_id,level,sort_order,is_leaf,project_name,cost_code,
+      recognized_project_id,recognized_project_state,recognized_project_name,
+      recognized_cost_code,recognized_cost_code_state,recognized_cost_code_desc,
+      split_amount,source_batch_id
+    ) order by sort_order,row_id)"""
+    await cur.execute(
+        f"""with safe_scope as (
+          select frozen.source_key,frozen.record_key
+          from costflow_cost_code_source_snapshot frozen
+          join source_transactions source using(source_key,record_key)
+          where source.org_id='local' and coalesce(source.is_deleted,0)=0
+            and source.revision=frozen.revision
+        ), candidate as (
+          select source_key,record_key,{signature} as signature,
+            array_agg(distinct recognized_project_id)
+              filter(where recognized_project_id != '') as project_ids
+          from costflow_cost_code_projection_candidates
+          join safe_scope using(source_key,record_key)
+          group by source_key,record_key
+        ), current_rows as (
+          select source_key,record_key,{signature} as signature,
+            array_agg(distinct recognized_project_id)
+              filter(where recognized_project_id != '') as project_ids
+          from business_flow_projection_leaf_rows leaf
+          join safe_scope using(source_key,record_key)
+          where leaf.org_id='local' and leaf.is_user_modified=false
+          group by leaf.source_key,leaf.record_key
+        )
+        select coalesce(candidate.source_key,current_rows.source_key) as source_key,
+          coalesce(candidate.record_key,current_rows.record_key) as record_key,
+          array(select distinct value from unnest(
+            coalesce(candidate.project_ids,'{{}}'::text[]) ||
+            coalesce(current_rows.project_ids,'{{}}'::text[])
+          ) value where value != '' order by value) as project_ids
+        from candidate full join current_rows using(source_key,record_key)
+        where candidate.signature is distinct from current_rows.signature
+        order by source_key,record_key"""
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
+async def _lock_current_changed_records(
+    cur: Any,
+    changes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Lock only changed source rows and discard candidates whose revision advanced."""
+    source_keys = [str(row.get("source_key") or "").strip() for row in changes]
+    record_keys = [str(row.get("record_key") or "").strip() for row in changes]
+    await cur.execute(
+        """create temporary table costflow_cost_code_changed_records(
+          source_key text not null, record_key text not null,
+          primary key(source_key,record_key)
+        ) on commit drop"""
+    )
+    await cur.execute(
+        """insert into costflow_cost_code_changed_records(source_key,record_key)
+        select * from unnest(%s::text[],%s::text[])""",
+        (source_keys, record_keys),
+    )
+    await cur.execute(
+        """select source.source_key,source.record_key
+        from source_transactions source
+        join costflow_cost_code_changed_records changed using(source_key,record_key)
+        join costflow_cost_code_source_snapshot frozen using(source_key,record_key)
+        where source.org_id='local' and coalesce(source.is_deleted,0)=0
+          and source.revision=frozen.revision
+        for update of source"""
+    )
+    await cur.fetchall()
+    await cur.execute(
+        """delete from costflow_cost_code_changed_records changed
+        where not exists (
+          select 1 from source_transactions source
+          join costflow_cost_code_source_snapshot frozen using(source_key,record_key)
+          where source.source_key=changed.source_key
+            and source.record_key=changed.record_key
+            and source.org_id='local' and coalesce(source.is_deleted,0)=0
+            and source.revision=frozen.revision
+        )"""
+    )
+    await cur.execute(
+        """select source_key,record_key
+        from costflow_cost_code_changed_records
+        order by source_key,record_key"""
+    )
+    safe_keys = {
+        (str(row.get("source_key") or ""), str(row.get("record_key") or ""))
+        for row in await cur.fetchall()
+    }
+    return [
+        row
+        for row in changes
+        if (
+            str(row.get("source_key") or "").strip(),
+            str(row.get("record_key") or "").strip(),
+        )
+        in safe_keys
+    ]
+
+
+async def _publish_changed_records(
+    cur: Any,
+    *,
+    job: dict[str, Any],
+    changes: list[dict[str, Any]],
+    output_revision: int,
+) -> None:
+    """Publish records already fenced in ``costflow_cost_code_changed_records``."""
+    if not changes:
+        raise ValueError("changed projection publish requires at least one record")
+    await cur.execute(
+        """delete from business_flow_projection_leaf_rows target
+        using costflow_cost_code_changed_records changed
+        where target.org_id='local'
+          and target.source_key=changed.source_key
+          and target.record_key=changed.record_key
+          and target.is_user_modified=false"""
+    )
+    await cur.execute(
+        """insert into business_flow_projection_leaf_rows(
+          org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
+          project_name,cost_code,recognized_project_id,recognized_project_state,
+          recognized_project_name,recognized_cost_code,recognized_cost_code_state,
+          recognized_cost_code_desc,split_amount,is_user_modified,source_batch_id,
+          output_revision,created_at,updated_at
+        )
+        select candidate.org_id,candidate.source_key,candidate.record_key,candidate.record_id,
+          candidate.row_id,candidate.parent_row_id,candidate.level,candidate.sort_order,
+          candidate.is_leaf,candidate.project_name,candidate.cost_code,
+          candidate.recognized_project_id,candidate.recognized_project_state,
+          candidate.recognized_project_name,candidate.recognized_cost_code,
+          candidate.recognized_cost_code_state,candidate.recognized_cost_code_desc,
+          candidate.split_amount,false,candidate.source_batch_id,%s,now(),now()
+        from costflow_cost_code_projection_candidates candidate
+        join costflow_cost_code_changed_records changed using(source_key,record_key)""",
+        (output_revision,),
+    )
+    await cur.execute(
+        """update business_projection_revisions set revision=%s,updated_at=now()
+        where projection_key='flow'""",
+        (output_revision,),
+    )
+    await cur.execute(
+        """select
+          (select count(*) from business_flow_projection_rows) as detail_rows,
+          (select count(*) from business_flow_projection_rollups) as rollup_rows,
+          (select count(*) from business_flow_projection_leaf_rows) as leaf_rows"""
+    )
+    counts = dict(await cur.fetchone() or {})
+    await cur.execute(
+        """insert into business_flow_projection_outputs(
+          output_revision,source_key,source_batch_id,detail_rows,rollup_rows,leaf_rows,created_at
+        ) values(%s,'cost_code_dictionary','',%s,%s,%s,now())""",
+        (
+            output_revision,
+            int(counts.get("detail_rows") or 0),
+            int(counts.get("rollup_rows") or 0),
+            int(counts.get("leaf_rows") or 0),
+        ),
+    )
+    project_ids = sorted(
+        {
+            str(project_id or "").strip()
+            for change in changes
+            for project_id in _json_list(change.get("project_ids"))
+            if str(project_id or "").strip()
+        }
+    )
+    if project_ids:
+        child_job_id = f"{str(job.get('job_id') or '').strip()}:project-rollups"
+        request_scope = json.dumps(
+            {"trigger_job_id": str(job.get("job_id") or "").strip()},
+            separators=(",", ":"),
+        )
+        await cur.execute(
+            """insert into business_compute_jobs(
+              job_id,audit_id,operation_id,diagnostics_id,job_type,cache_scopes,
+              project_ids,source_key,source_batch_id,request_scope,source_detail,
+              rows_imported,rows_skipped,status
+            ) values(%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,'','',%s::jsonb,%s,0,0,'queued')
+            on conflict(job_id) do nothing""",
+            (
+                child_job_id,
+                str(job.get("audit_id") or ""),
+                str(job.get("operation_id") or ""),
+                str(job.get("diagnostics_id") or ""),
+                PROJECT_ROLLUP_JOB_TYPE,
+                json.dumps(["project"], separators=(",", ":")),
+                json.dumps(project_ids, separators=(",", ":")),
+                request_scope,
+                "cost-code projection changes",
+            ),
+        )
+
+
+async def _persist_scan_output(
+    cur: Any,
+    *,
+    job_id: str,
+    result: CostCodeProjectionScanResult,
+) -> None:
+    await cur.execute(
+        """insert into business_cost_code_projection_scan_outputs(
+          job_id,output_revision,scanned_records,changed_records,affected_project_ids,
+          candidate_revision,candidate_hash,master_revision,master_hash,
+          rules_version,superseded,created_at
+        ) values(%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,now())""",
+        (
+            job_id,
+            result.output_revision,
+            result.scanned_records,
+            result.changed_records,
+            json.dumps(list(result.affected_project_ids), separators=(",", ":")),
+            result.candidate_revision,
+            result.candidate_hash,
+            result.master_revision,
+            result.master_hash,
+            result.rules_version,
+            result.superseded,
+        ),
+    )
+
+
+def _json_list(value: Any) -> list[Any]:
+    if isinstance(value, list | tuple):
+        return list(value)
+    if isinstance(value, str) and value.strip():
+        parsed = json.loads(value)
+        return parsed if isinstance(parsed, list) else []
+    return []

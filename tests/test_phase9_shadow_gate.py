@@ -21,7 +21,7 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     sql_dir = tmp_path / "business_api" / "sql"
     sql_dir.mkdir(parents=True)
     expected: list[tuple[str, str, str]] = []
-    for number in range(13, 35):
+    for number in range(13, 36):
         version = f"{number:03d}"
         name = f"{version}_gate_test.sql"
         payload = f"select '{version}' as migration_marker;\n"
@@ -248,6 +248,8 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "cancel_requested_at" in by_version["033"].sql
     assert by_version["034"].filename == "034_flow_leaf_project_scope_index.sql"
     assert "idx_business_flow_projection_leaf_project_scope" in by_version["034"].sql
+    assert by_version["035"].filename == "035_cost_code_projection_scan.sql"
+    assert "business_cost_code_projection_scan_outputs" in by_version["035"].sql
     for migration in migrations:
         sql = (mod.ROOT / "business_api" / "sql" / migration.filename).read_text(encoding="utf-8")
         assert (
@@ -271,16 +273,16 @@ def test_catalog_normalizes_sql_line_endings_but_rejects_content_change(tmp_path
     assert changed["018"] != baseline["018"]
 
 
-def test_catalog_fails_closed_when_required_034_is_missing(tmp_path):
+def test_catalog_fails_closed_when_required_035_is_missing(tmp_path):
     root, _expected = _migration_root(tmp_path)
-    (root / "business_api" / "sql" / "034_gate_test.sql").unlink()
+    (root / "business_api" / "sql" / "035_gate_test.sql").unlink()
 
     with pytest.raises(mod.GateFailure) as failure:
         mod.discover_migrations(root)
 
     assert failure.value.error_code == "migration_catalog_incomplete"
     assert failure.value.exit_code == mod.EXIT_CONFIG
-    assert failure.value.context == {"version": "034"}
+    assert failure.value.context == {"version": "035"}
 
 
 def test_apply_orders_migrations_and_keeps_dsn_only_in_child_env(tmp_path, capsys):
@@ -357,10 +359,10 @@ def test_apply_accepts_historical_crlf_checksum_without_rewriting_ledger(tmp_pat
     _raw, payload = _output(capsys)
     assert payload["migration_result"]["already_applied"] == [migration.version]
     assert connection.ledger[migration.version] == (migration.filename, crlf_sha256)
-    assert connection.ledger["034"][1] == expected[-1][2]
+    assert connection.ledger["035"][1] == expected[-1][2]
 
 
-def test_apply_rejects_noncanonical_checksum_for_new_034(tmp_path, capsys):
+def test_apply_rejects_noncanonical_checksum_for_new_035(tmp_path, capsys):
     root, _expected = _migration_root(tmp_path)
     migration = mod.discover_migrations(root)[-1]
     crlf_sha256 = hashlib.sha256(migration.sql.replace("\n", "\r\n").encode("utf-8")).hexdigest()
@@ -378,7 +380,7 @@ def test_apply_rejects_noncanonical_checksum_for_new_034(tmp_path, capsys):
     assert exit_code == mod.EXIT_MIGRATION
     _raw, payload = _output(capsys)
     assert payload["error_code"] == "migration_checksum_drift"
-    assert payload["error_context"] == {"version": "034"}
+    assert payload["error_context"] == {"version": "035"}
 
 
 def test_apply_rejects_missing_migration_binding_without_runtime_fallback(tmp_path, capsys):

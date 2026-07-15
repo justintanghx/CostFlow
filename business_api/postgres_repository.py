@@ -21,6 +21,11 @@ from .ai_analysis_jobs import (
     validate_apply_ai_request_payload,
 )
 from .compute_projection_jobs import run_compute_projection_jobs
+from .cost_code_projection_jobs import (
+    cost_code_dictionary_snapshot,
+    flow_projection_authority_snapshot,
+    lock_cost_code_dictionary,
+)
 from .job_control import PostgresJobRuntimeControl
 from .jobs import KNOWN_JOB_TYPES
 from .models import (
@@ -218,6 +223,11 @@ async def _derive_mutation_job_scope(
     """Freeze the exact source records affected by project authority mutations."""
     project_ids = list(_job_project_ids(body))
     entity_type = str(body.entity_type or "").strip()
+    if entity_type == "cost_code_dict":
+        return project_ids, {
+            "cost_code_dictionary": await cost_code_dictionary_snapshot(cur),
+            "flow_projection_authority": await flow_projection_authority_snapshot(cur),
+        }
     if entity_type not in {"project_mapping", "project_master"}:
         return project_ids, {}
 
@@ -398,6 +408,12 @@ class PostgresBusinessRepository:
                     current_revisions[revision_key] = current_revision
                 next_revision = current_revisions.get(entity_key, 0) + 1
                 audit_id = uuid.uuid4().hex
+                if body.entity_type in {
+                    "cost_code_dict",
+                    "project_mapping",
+                    "project_master",
+                }:
+                    await lock_cost_code_dictionary(cur)
                 await apply_typed_mutation(cur, body, user)
                 for revision_key in sorted(current_revisions):
                     await cur.execute(

@@ -25,6 +25,11 @@ from business_api.compute_projection_jobs import (
     complete_compute_job,
     run_compute_projection_jobs,
 )
+from business_api.cost_code_projection_jobs import (
+    COST_CODE_SCAN_JOB_TYPE,
+    CostCodeProjectionScanResult,
+    scan_cost_code_projection_changes,
+)
 from business_api.flow_projection_jobs import FlowProjectionResult, rebuild_flow_projection
 from business_api.project_rollup_jobs import (
     ProjectRollupResult,
@@ -154,6 +159,7 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
         "recalculate_contract_rollups",
         "capture_cost_report_snapshot",
         "apply_ai_cost_analysis",
+        COST_CODE_SCAN_JOB_TYPE,
     }
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_split_rows"] is rebuild_flow_projection
     assert PERSISTED_OUTPUT_HANDLERS["rebuild_project_resolution"] is rebuild_flow_projection
@@ -163,6 +169,7 @@ def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
     assert PERSISTED_OUTPUT_HANDLERS["recalculate_contract_rollups"] is recalculate_contract_rollups
     assert PERSISTED_OUTPUT_HANDLERS["capture_cost_report_snapshot"] is capture_cost_report_snapshot
     assert PERSISTED_OUTPUT_HANDLERS[APPLY_AI_COST_ANALYSIS_JOB_TYPE] is apply_ai_cost_analysis
+    assert PERSISTED_OUTPUT_HANDLERS[COST_CODE_SCAN_JOB_TYPE] is scan_cost_code_projection_changes
     for unsupported in ("manual_review_required",):
         assert unsupported not in PERSISTED_OUTPUT_HANDLERS
 
@@ -391,6 +398,20 @@ def test_project_rollup_completion_requires_its_persisted_manifest() -> None:
                 event_sequences=(42, 43),
             ),
         ),
+        (
+            COST_CODE_SCAN_JOB_TYPE,
+            CostCodeProjectionScanResult(
+                output_revision=5,
+                scanned_records=30_141,
+                changed_records=2,
+                affected_project_ids=("project-1",),
+                candidate_revision=17,
+                candidate_hash="dictionary-17",
+                master_revision=4,
+                master_hash="master-4",
+                rules_version="split-engine-v1",
+            ),
+        ),
     ],
 )
 def test_new_registered_types_complete_only_after_typed_output(
@@ -404,6 +425,7 @@ def test_new_registered_types_complete_only_after_typed_output(
         | ContractRollupResult
         | ReportSnapshotResult
         | ApplyAiCostAnalysisResult
+        | CostCodeProjectionScanResult
     ),
 ) -> None:
     job = _job(job_type)
@@ -434,6 +456,19 @@ def test_new_registered_types_complete_only_after_typed_output(
             "row_count": handler_result.row_count,
             "analysis_revision": handler_result.analysis_revision,
             "event_sequences": list(handler_result.event_sequences),
+        }
+    elif isinstance(handler_result, CostCodeProjectionScanResult):
+        manifest = {
+            "output_revision": handler_result.output_revision,
+            "scanned_records": handler_result.scanned_records,
+            "changed_records": handler_result.changed_records,
+            "affected_project_ids": list(handler_result.affected_project_ids),
+            "candidate_revision": handler_result.candidate_revision,
+            "candidate_hash": handler_result.candidate_hash,
+            "master_revision": handler_result.master_revision,
+            "master_hash": handler_result.master_hash,
+            "rules_version": handler_result.rules_version,
+            "superseded": handler_result.superseded,
         }
     else:
         manifest = {"output_revision": handler_result.output_revision}
@@ -505,6 +540,7 @@ def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str)
         "recalculate_supplier_rollups",
         "capture_cost_report_snapshot",
         "apply_ai_cost_analysis",
+        COST_CODE_SCAN_JOB_TYPE,
     ],
 )
 def test_registered_job_lease_loss_is_visible_and_never_succeeds(job_type: str) -> None:
