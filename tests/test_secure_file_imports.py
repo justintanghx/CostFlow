@@ -394,3 +394,48 @@ async def _business_import_apply_records_domain_write_intent(
     assert second["revision"] == 2
     assert repository.file_import_records[key] == [{"source": import_type}]
     assert repository.file_import_audits[-1]["entity_key"] == key
+
+
+def test_project_budget_import_retires_current_version_with_new_revision(
+    monkeypatch,
+) -> None:
+    from business_api.file_imports import _apply_project_budget
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        async def execute(self, sql, params=None) -> None:
+            self.calls.append((str(sql), params))
+
+        async def fetchall(self):
+            return []
+
+        async def fetchone(self):
+            return {"project_id": "project-1"}
+
+    monkeypatch.setattr(
+        "costflow.services.project_budget_workbook.build_version_payload",
+        lambda *_args, **_kwargs: {
+            "budget_amount": 10,
+            "snapshot": {},
+            "recognized": {},
+        },
+    )
+    cursor = Cursor()
+
+    imported = asyncio.run(
+        _apply_project_budget(
+            cursor,
+            [{"project_hint": "Project One"}],
+            user=UserContext(user_id="u1"),
+        )
+    )
+
+    assert imported == 1
+    retire_sql = next(
+        " ".join(sql.split()).casefold()
+        for sql, _params in cursor.calls
+        if "update cloud_project_budget_versions" in sql.casefold()
+    )
+    assert "set is_current = 0, updated_at = %s, revision = revision + 1" in retire_sql

@@ -1194,7 +1194,7 @@ async def _apply_project_budget(cur: Any, rows: list[dict[str, Any]], *, user: U
         await cur.execute(
             """
             update cloud_project_budget_versions
-            set is_current = 0, updated_at = %s
+            set is_current = 0, updated_at = %s, revision = revision + 1
             where org_id = %s and project_id = %s and is_current = 1
             """,
             (now, ORG_ID, project_id),
