@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from business_api.currency import BASE_CURRENCY  # noqa: E402
 from business_api.semantic_parity import (  # noqa: E402
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
@@ -311,7 +313,13 @@ def _wait_for_run_jobs(
             raise ProducerInputError("cloud_postgres_execution_incomplete")
 
 
-def _pg_readback(dsn: str, *, run_id: str, contract_row_id: str) -> dict[str, Any]:
+def _pg_readback(
+    dsn: str,
+    *,
+    run_id: str,
+    contract_row_id: str,
+    parent_amounts: Mapping[str, Any],
+) -> dict[str, Any]:
     try:
         import psycopg
         from psycopg.rows import dict_row
@@ -396,18 +404,28 @@ def _pg_readback(dsn: str, *, run_id: str, contract_row_id: str) -> dict[str, An
     if any(row.get("status") != "succeeded" or int(row.get("output_revision") or 0) < 1 for row in jobs):
         raise ProducerInputError("cloud_postgres_jobs_not_terminal")
     parent_totals: dict[tuple[str, str], float] = {}
-    parent_amounts: dict[tuple[str, str], float] = {}
+    bound_parent_amounts: dict[tuple[str, str], Any] = {}
     for row in raw_leaves:
         key = (str(row["source_key"]), str(row["record_key"]))
         parent_totals[key] = parent_totals.get(key, 0.0) + float(row["split_amount"])
-        raw = _json_object(row.get("raw_json"), error_code="cloud_leaf_raw_json_invalid")
-        parent_amounts[key] = float(
-            _required_raw_value(raw, "amount", "source_amount", "Amount")
+        bound_parent_amounts[key] = _bound_parent_amount(
+            parent_amounts,
+            source_key=key[0],
+            record_key=key[1],
         )
+    contract_target["bound_parent_amount"] = _bound_parent_amount(
+        parent_amounts,
+        source_key=str(contract_target["source_key"]),
+        record_key=str(contract_target["record_key"]),
+    )
     leaves = [
         _leaf_evidence(
             row,
-            rounding_delta=parent_amounts[(str(row["source_key"]), str(row["record_key"]))]
+            rounding_delta=float(
+                bound_parent_amounts[
+                    (str(row["source_key"]), str(row["record_key"]))
+                ]
+            )
             - parent_totals[(str(row["source_key"]), str(row["record_key"]))],
         )
         for row in raw_leaves
@@ -447,13 +465,29 @@ def _required_raw_value(raw: Mapping[str, Any], *keys: str) -> Any:
     raise ProducerInputError(f"cloud_leaf_source_field_missing:{keys[0]}")
 
 
+def _bound_parent_amount(
+    parent_amounts: Mapping[str, Any], *, source_key: str, record_key: str
+) -> Any:
+    identity = f"{source_key}:{record_key}"
+    if identity not in parent_amounts:
+        raise ProducerInputError("cloud_parent_amount_binding_missing")
+    value = parent_amounts[identity]
+    if isinstance(value, bool):
+        raise ProducerInputError("cloud_parent_amount_binding_invalid")
+    try:
+        amount = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ProducerInputError("cloud_parent_amount_binding_invalid") from exc
+    if not math.isfinite(amount):
+        raise ProducerInputError("cloud_parent_amount_binding_invalid")
+    return value
+
+
 def _include_in_dynamic_is_effective(row: Mapping[str, Any]) -> bool:
     return is_effective_in_dynamic_cost(row.get("include_in_dynamic"))
 
 
 def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str, Any]:
-    raw = _json_object(row.get("raw_json"), error_code="cloud_leaf_raw_json_invalid")
-    currency = _required_raw_value(raw, "currency", "currency_code", "Currency")
     contracts = json.loads(str(row.get("contract_ids_json") or "[]"))
     if not isinstance(contracts, list):
         raise ProducerInputError("cloud_leaf_contract_attribution_invalid")
@@ -469,7 +503,7 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str
         "cost_code": str(row["recognized_cost_code"] or row["cost_code"] or ""),
         "cost_code_description": str(row["recognized_cost_code_desc"] or ""),
         "amount": str(row["split_amount"]),
-        "currency": str(currency),
+        "currency": BASE_CURRENCY,
         "recognition_source": "user" if row["is_user_modified"] else "automatic",
         "recognition_rule": {
             "project": str(row["recognized_project_state"] or ""),
@@ -513,7 +547,8 @@ def _contract_operation_records(
     ]
     if not source_key or not record_key or not split_result:
         raise ProducerInputError("contract_authoritative_source_missing")
-    raw = _json_object(target.get("raw_json"), error_code="contract_source_raw_json_invalid")
+    if target.get("bound_parent_amount") is None:
+        raise ProducerInputError("cloud_parent_amount_binding_missing")
     rollup = _json_object(
         target.get("rollup_values"), error_code="contract_project_rollup_missing"
     )
@@ -528,7 +563,7 @@ def _contract_operation_records(
             "record_identity": parent_identity,
             "project": str(target.get("recognized_project_id") or ""),
             "cost_code": str(target.get("recognized_cost_code") or ""),
-            "amount": _required_raw_value(raw, "amount", "source_amount", "Amount"),
+            "amount": target["bound_parent_amount"],
             "contract_attribution": contracts,
             "split_result": split_result,
             "incurred_cost": _required_raw_value(rollup, "summary_incurred_cost"),
@@ -681,7 +716,15 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 views[str(view)] = _view_evidence(response)
             clients[account] = {"views": views}
-        pg = _pg_readback(dsn, run_id=run_id, contract_row_id=contract_row_id)
+        parent_amounts = scenario.get("parent_amounts")
+        if not isinstance(parent_amounts, Mapping) or not parent_amounts:
+            raise ProducerInputError("parent_amounts_missing")
+        pg = _pg_readback(
+            dsn,
+            run_id=run_id,
+            contract_row_id=contract_row_id,
+            parent_amounts=parent_amounts,
+        )
         operation_evidence = {
             key: (
                 _contract_operation_records(pg, value)

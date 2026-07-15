@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from business_api.currency import BASE_CURRENCY
 from business_api.impact import ImpactGraph
 from business_api.postgres_mutations import MUTATION_HANDLERS
 from business_api.semantic_parity import (
@@ -234,7 +235,8 @@ def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
             "record_key": "record-1",
             "recognized_project_id": "project-1",
             "recognized_cost_code": "01-100",
-            "raw_json": {"amount": "125.00", "currency": "USD"},
+            "raw_json": {"报销金额": "999.00", "原始附件": "https://example.invalid"},
+            "bound_parent_amount": "125.00",
             "source_is_deleted": 0,
             "contract_ids_json": '["contract-a"]',
             "rollup_values": {
@@ -576,7 +578,7 @@ def test_cloud_rule_evidence_rejects_empty_actual_result() -> None:
         cloud._resolve_fixed_evidence(("operation", "create"), {"operation": {"create": []}})
 
 
-def test_cloud_leaf_evidence_uses_actual_pg_and_source_fields() -> None:
+def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() -> None:
     row = {
         "source_key": "ramp",
         "record_key": "r-1",
@@ -589,7 +591,7 @@ def test_cloud_leaf_evidence_uses_actual_pg_and_source_fields() -> None:
         "cost_code": "",
         "recognized_cost_code_desc": "Concrete",
         "split_amount": 10,
-        "raw_json": {"amount": 10, "currency": "USD"},
+        "raw_json": {"费用金额": "999.00", "项目名称": "中文源表头"},
         "contract_ids_json": '["c-1"]',
         "vendor_id": "v-1",
         "vendor_name": "Vendor 1",
@@ -605,23 +607,26 @@ def test_cloud_leaf_evidence_uses_actual_pg_and_source_fields() -> None:
         "is_leaf": True,
     }
 
-    leaf = cloud._leaf_evidence(row, rounding_delta=0)
+    bound_amount = cloud._bound_parent_amount(
+        {"ramp:r-1": "10.25"}, source_key="ramp", record_key="r-1"
+    )
+    leaf = cloud._leaf_evidence(
+        row, rounding_delta=float(bound_amount) - row["split_amount"]
+    )
 
-    assert leaf["currency"] == "USD"
+    assert bound_amount == "10.25"
+    assert leaf["currency"] == BASE_CURRENCY == "USD"
     assert leaf["contract_attribution"] == ["c-1"]
     assert leaf["vendor_attribution"] == {"vendor_id": "v-1", "vendor_name": "Vendor 1"}
     assert leaf["deleted"] is False
     assert leaf["effective"] is True
-    assert leaf["rounding_delta"] == "0"
+    assert leaf["rounding_delta"] == "0.25"
 
 
-def test_cloud_leaf_evidence_does_not_invent_missing_currency() -> None:
-    row = {
-        "raw_json": {"amount": 10},
-        "contract_ids_json": "[]",
-    }
-    with pytest.raises(ProducerInputError, match="source_field_missing:currency"):
-        cloud._leaf_evidence(row, rounding_delta=0)
+@pytest.mark.parametrize("parent_amounts", [{}, {"ramp:r-1": "not-an-amount"}])
+def test_cloud_parent_amount_binding_fails_closed(parent_amounts) -> None:
+    with pytest.raises(ProducerInputError, match="cloud_parent_amount_binding_"):
+        cloud._bound_parent_amount(parent_amounts, source_key="ramp", record_key="r-1")
 
 
 @pytest.mark.parametrize("value", [0, "false", "NO", "\u5426"])
