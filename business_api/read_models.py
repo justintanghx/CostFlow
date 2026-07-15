@@ -44,6 +44,14 @@ class ReadModelProvider(Protocol):
     ) -> dict[str, Any]:
         """Return the cost-summary read model."""
 
+    def financial_summary(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        scope_key: str,
+    ) -> dict[str, Any]:
+        """Return the revision-bound financial definition shared by all views."""
+
     def off_process_costs(self) -> dict[str, Any]:
         """Return off-process cost rows for the staged desktop views."""
 
@@ -190,6 +198,15 @@ class UnavailableReadModelProvider:
         include_unconfirmed: bool = True,
         cached_only: bool = False,
     ) -> dict[str, Any]:
+        self._raise()
+
+    def financial_summary(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        scope_key: str,
+    ) -> dict[str, Any]:
+        del project_ids, scope_key
         self._raise()
 
     def off_process_costs(self) -> dict[str, Any]:

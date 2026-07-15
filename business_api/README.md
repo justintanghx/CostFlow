@@ -100,6 +100,11 @@ cloud-only desktop runtime:
   flow, metrics, payment and cost-summary reads. It preserves the existing
   immutable projection rows while making selective project predicates the
   indexed production path.
+- every complete runtime snapshot binds `financial_contract.v1` from the
+  persisted project-rollup rows for the exact authorized project scope. The
+  seven shared financial metrics therefore retain one revision and hash across
+  all 14 views; duplicate project identities and metric drift fail closed with
+  structured row-key evidence instead of a hash-only error.
 
 Migration 031 is deliberately an additive release migration, not a replacement
 for the approved production business-schema baseline. It creates only the

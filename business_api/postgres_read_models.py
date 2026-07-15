@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .analysis_projections import read_analysis_projection
+from .financial_consistency import build_financial_contract
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
@@ -350,6 +351,32 @@ class PostgresReadModelProvider:
             "cache_hit": True,
             "entity_revisions": entity_revisions,
         }
+
+    def financial_summary(
+        self,
+        *,
+        project_ids: tuple[str, ...],
+        scope_key: str,
+    ) -> dict[str, Any]:
+        """Return the one persisted financial definition shared by every view."""
+        clean_project_ids = tuple(
+            sorted({_text(item) for item in project_ids if _text(item)})
+        )
+        rows = self._fetchall(
+            """
+            select rollup.project_id, rollup.values, rollup.output_revision
+            from business_project_rollup_rows rollup
+            join cloud_project_master project
+              on project.org_id=rollup.org_id
+             and project.project_id=rollup.project_id
+             and coalesce(project.is_deleted,0)=0
+            where rollup.org_id=%s
+              and (cardinality(%s::text[])=0 or rollup.project_id=any(%s::text[]))
+            order by rollup.project_id
+            """,
+            (self._org_id, list(clean_project_ids), list(clean_project_ids)),
+        )
+        return build_financial_contract(rows, scope_key=scope_key)
 
     def off_process_costs(self) -> dict[str, Any]:
         rows = self._fetchall_optional(

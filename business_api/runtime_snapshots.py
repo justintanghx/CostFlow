@@ -12,6 +12,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .financial_consistency import validate_financial_contract
 from .widget_projections import cost_report_widget_payload, project_budget_widget_payload
 
 SCHEMA_VERSION = "cloud_ui_snapshot.v1"
@@ -207,6 +208,30 @@ def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
     elif clean_view == "cost_report":
         merged["widget_payload"] = cost_report_widget_payload(merged)
     return merged
+
+
+def attach_financial_contract(
+    payload: Mapping[str, Any],
+    contract: Mapping[str, Any],
+    *,
+    scope_key: str,
+    project_ids: Sequence[str],
+) -> dict[str, Any]:
+    """Bind one authorized financial definition to a complete runtime payload."""
+    bound = validate_financial_contract(contract)
+    contract_scope = _json_object(bound.get("scope"))
+    expected_projects = sorted(
+        {str(project_id or "").strip() for project_id in project_ids if str(project_id or "").strip()}
+    )
+    actual_projects = sorted(str(item or "").strip() for item in contract_scope.get("project_ids") or ())
+    if (
+        str(contract_scope.get("scope_key") or "").strip() != str(scope_key or "").strip()
+        or actual_projects != expected_projects
+    ):
+        raise ValueError("financial contract scope mismatch")
+    attached = dict(payload)
+    attached["financial_contract"] = bound
+    return attached
 
 
 def normalize_runtime_snapshot(

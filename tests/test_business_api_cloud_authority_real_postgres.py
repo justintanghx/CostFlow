@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 try:
-    from psycopg import AsyncConnection
+    from psycopg import AsyncConnection, connect
     from psycopg.rows import dict_row
 except ModuleNotFoundError as exc:
     raise RuntimeError(
@@ -30,6 +30,7 @@ from business_api.models import (
 )
 from business_api.postgres_mutations import apply_typed_mutation
 from business_api.postgres_pool import AsyncPostgresPool
+from business_api.postgres_read_models import PostgresReadModelProvider
 from business_api.postgres_repository import PostgresBusinessRepository
 from business_api.sessions import PostgresSessionChecker, SessionCheckError
 from costflow.schema import record_id_for_key
@@ -62,6 +63,69 @@ def _body(operation: str, entity_type: str, entity_id: str, payload: dict):
         payload=payload,
         client_mutation_id=f"pg-{operation}-{entity_type}",
     )
+
+
+def test_financial_contract_reads_one_revision_bound_definition_from_real_postgres() -> None:
+    project_id = f"pg-financial-{uuid.uuid4().hex}"
+    conn = connect(POSTGRES_DSN, row_factory=dict_row)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """insert into cloud_project_master(org_id,project_id,project_name,is_deleted)
+                values('local',%s,'Financial fixture',0)""",
+                (project_id,),
+            )
+            cur.execute(
+                """insert into business_project_rollup_rows(
+                    org_id,project_id,values,output_revision,updated_at
+                ) values('local',%s,%s::jsonb,117,now())""",
+                (
+                    project_id,
+                    json.dumps(
+                        {
+                            "summary_project_id": project_id,
+                            "summary_budget_amount": 1000,
+                            "summary_dynamic_cost": 900,
+                            "summary_incurred_cost": 600,
+                            "summary_pending_cost": 400,
+                            "summary_budget_overrun": 0,
+                            "summary_budget_surplus": 400,
+                            "summary_remaining_payment": 300,
+                        },
+                        separators=(",", ":"),
+                    ),
+                ),
+            )
+
+        def query_runner(sql: str, params: tuple[object, ...]):
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                return [dict(row) for row in cur.fetchall()]
+
+        contract = PostgresReadModelProvider(
+            POSTGRES_DSN,
+            query_runner=query_runner,
+        ).financial_summary(project_ids=(project_id,), scope_key=project_id)
+
+        assert contract["scope"] == {
+            "scope_key": project_id,
+            "project_ids": [project_id],
+        }
+        assert contract["project_revisions"] == {project_id: 117}
+        assert contract["metrics"] == {
+            "budget_amount": 1000.0,
+            "dynamic_cost": 900.0,
+            "incurred_cost": 600.0,
+            "pending_cost": 400.0,
+            "budget_overrun": 0.0,
+            "budget_surplus": 400.0,
+            "remaining_unpaid": 300.0,
+        }
+        assert contract["revision"].startswith("financial:")
+        assert len(contract["content_hash"]) == 64
+    finally:
+        conn.rollback()
+        conn.close()
 
 
 def test_cutover_before_image_schema_has_post_apply_hash_guard() -> None:
