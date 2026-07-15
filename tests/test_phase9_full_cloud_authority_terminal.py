@@ -143,6 +143,18 @@ def test_scenario_requires_exact_matrix_and_loopback_targets(
         load_scenario(path)
 
 
+def test_real_postgres_accepts_terminal_disposable_prefixes_and_redacts_rejections() -> None:
+    semantic = RealPostgres(
+        "postgresql://runner:canary-view-dsn-secret@127.0.0.1:55432/costflow_semantic_exact_h"
+    )
+    assert semantic.dsn.endswith("/costflow_semantic_exact_h")
+
+    with pytest.raises(TerminalInputError) as captured:
+        RealPostgres("postgresql://runner:canary-view-dsn-secret@127.0.0.1:55432/production")
+    assert str(captured.value) == "authority_database_not_disposable_staging"
+    assert "canary-view-dsn-secret" not in str(captured.value)
+
+
 def test_scenario_fails_closed_when_one_source_contract_identity_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

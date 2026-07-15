@@ -51,6 +51,7 @@ MACHINE_SCHEMA = "costflow.staging_machine_evidence.v1"
 RECEIPT_SCHEMA = "costflow.authority_ui_driver_receipt.v1"
 RELEASE_VERSION = "2.2.2"
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+_DISPOSABLE_DATABASE_PREFIXES = ("costflow_staging", "costflow_semantic_")
 _HEX40 = frozenset("0123456789abcdef")
 _HEX64 = frozenset("0123456789abcdef")
 _IMPORT_EVENTS = ("preview_ready", "confirm_submitted", "confirmed")
@@ -192,7 +193,7 @@ def _loopback(value: str, *, dsn: bool = False) -> str:
     schemes = {"postgres", "postgresql"} if dsn else {"http", "https"}
     if parsed.scheme not in schemes or str(parsed.hostname or "").lower() not in _LOOPBACK:
         raise TerminalInputError("authority_target_not_loopback")
-    if dsn and not database.startswith("costflow_staging"):
+    if dsn and not database.startswith(_DISPOSABLE_DATABASE_PREFIXES):
         raise TerminalInputError("authority_database_not_disposable_staging")
     return value.rstrip("/")
 
