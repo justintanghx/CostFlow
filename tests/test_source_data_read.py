@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from business_api.models import UserContext
+from business_api.source_data_read import (
+    PostgresSourceDataProvider,
+    create_source_data_router,
+)
+from costflow.services.business_api_client import ConditionalReadResult
+from costflow.services.source_data_read import SourceDataReadService
+
+
+def _source_row(**overrides: Any) -> dict[str, Any]:
+    row = {
+        "source_key": "speed_lark",
+        "record_key": "speed_lark:request:cf-1",
+        "flow_type": "Speed Lark",
+        "request_no": "CF-1",
+        "status": "Approved",
+        "desc_project": "Project One",
+        "desc_cost_code": "03-100",
+        "sw_cost_code": "03-100",
+        "amount": "125.50",
+        "url": "https://example.test/source/1",
+        "source_artifact_path": "cloud://imports/speed.xlsx",
+        "source_sheet": "Requests",
+        "source_row": 8,
+        "source_record_id": "external-1",
+        "source_batch_id": "batch-7",
+        "imported_at": 1234.0,
+        "updated_at": 1240.0,
+        "revision": 9,
+        "content_hash": "d" * 64,
+        "fingerprint_revision": 12,
+        "raw_json": {"Request No": "CF-1", "Amount": "125.50"},
+        "recognition_rows": [
+            {
+                "project_id": "p-1",
+                "project_name": "Project One",
+                "cost_code": "03-100",
+                "cost_code_state": "confirmed",
+            }
+        ],
+        "projection_revision": 41,
+    }
+    row.update(overrides)
+    return row
+
+
+class _Runner:
+    def __init__(self, rows: Sequence[Mapping[str, Any]]) -> None:
+        self.rows = [dict(row) for row in rows]
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    def __call__(self, query: str, params: tuple[Any, ...]):
+        self.calls.append((query, params))
+        if "max(output_revision)" in query:
+            return [{"projection_revision": 41}]
+        return list(self.rows)
+
+
+def test_provider_returns_authoritative_row_with_raw_canonical_and_provenance() -> None:
+    runner = _Runner([_source_row()])
+    provider = PostgresSourceDataProvider(query_runner=runner)
+
+    payload = provider.source_row(
+        source_key="speed_lark",
+        record_key="speed_lark:request:cf-1",
+    )
+
+    assert payload["schema_version"] == "source_data.row.v1"
+    assert payload["source_type"] == "speed_lark"
+    assert payload["raw_fields"] == {"Request No": "CF-1", "Amount": "125.50"}
+    assert payload["canonical_fields"]["request_no"] == "CF-1"
+    assert payload["canonical_fields"]["amount"] == "125.50"
+    assert payload["provenance"] == {
+        "source_artifact_path": "cloud://imports/speed.xlsx",
+        "source_sheet": "Requests",
+        "logical_row": 8,
+        "source_record_id": "external-1",
+        "source_batch_id": "batch-7",
+        "imported_at": 1234.0,
+        "updated_at": 1240.0,
+    }
+    assert payload["recognized_project_ids"] == ["p-1"]
+    assert payload["recognition"][0]["cost_code"] == "03-100"
+    assert payload["revision"] == 9
+    assert payload["content_hash"] == "d" * 64
+    assert payload["fingerprint_revision"] == 12
+    assert "source.org_id=%s" in runner.calls[-1][0]
+
+
+def test_provider_reuses_existing_bounded_read_model_query_path() -> None:
+    runner = _Runner([_source_row()])
+
+    class _ReadProvider:
+        _org_id = "org-1"
+        _fetchall = runner
+
+    provider = PostgresSourceDataProvider.from_read_model_provider(_ReadProvider())
+
+    assert provider.org_id == "org-1"
+    assert (
+        provider.source_row(source_key="speed_lark", record_key="speed_lark:request:cf-1")[
+            "record_key"
+        ]
+        == "speed_lark:request:cf-1"
+    )
+
+
+def test_row_content_hash_is_stable_across_database_aggregate_order() -> None:
+    recognition = [
+        {"project_id": "p-2", "cost_code": "04-100"},
+        {"project_id": "p-1", "cost_code": "03-100"},
+    ]
+    first = PostgresSourceDataProvider(
+        query_runner=_Runner([_source_row(recognition_rows=recognition)])
+    ).source_row(source_key="speed_lark", record_key="speed_lark:request:cf-1")
+    second = PostgresSourceDataProvider(
+        query_runner=_Runner([_source_row(recognition_rows=list(reversed(recognition)))])
+    ).source_row(source_key="speed_lark", record_key="speed_lark:request:cf-1")
+
+    assert first["recognition"] == second["recognition"]
+    assert first["content_hash"] == second["content_hash"]
+
+
+def test_provider_project_page_uses_exact_project_and_revision_bound_cursor() -> None:
+    runner = _Runner(
+        [
+            _source_row(record_key="speed_lark:request:cf-1"),
+            _source_row(
+                source_key="ramp",
+                record_key="ramp:line:a:occ:1",
+                flow_type="Ramp",
+            ),
+            _source_row(
+                source_key="payment_lark",
+                record_key="payment_lark:request:p-2",
+                flow_type="Payment Lark",
+            ),
+        ]
+    )
+    provider = PostgresSourceDataProvider(query_runner=runner)
+
+    first = provider.project_source_rows(project_id="p-1", source_keys=("ramp",), limit=2)
+
+    assert len(first["rows"]) == 2
+    assert first["has_more"] is True
+    assert first["next_cursor"]
+    query, params = runner.calls[-1]
+    assert "leaf.recognized_project_id=%s" in query
+    assert "source.source_key=any(%s)" in query
+    assert "p-1" in params
+    assert ["ramp"] in params
+
+    runner.rows = [_source_row(source_key="ramp", record_key="ramp:line:z:occ:1")]
+    second = provider.project_source_rows(
+        project_id="p-1",
+        source_keys=("ramp",),
+        limit=2,
+        cursor=first["next_cursor"],
+    )
+    assert second["has_more"] is False
+    assert "(source.source_key,source.record_key)>(%s,%s)" in runner.calls[-1][0]
+
+    runner.rows = []
+    runner.calls.clear()
+    with pytest.raises(ValueError, match="cursor scope"):
+        provider.project_source_rows(
+            project_id="p-2",
+            source_keys=("ramp",),
+            limit=2,
+            cursor=first["next_cursor"],
+        )
+
+
+def test_router_enforces_project_permission_and_allows_unassigned_visible_row() -> None:
+    assigned = _source_row()
+    provider = PostgresSourceDataProvider(query_runner=_Runner([assigned]))
+    user = UserContext(user_id="u-1", role="editor", org_id="local", project_ids=["p-2"])
+
+    async def require_user() -> UserContext:
+        return user
+
+    app = FastAPI()
+    app.include_router(create_source_data_router(provider, require_user=require_user))
+    client = TestClient(app)
+
+    denied = client.get("/read-models/source-data/rows/speed_lark/speed_lark%3Arequest%3Acf-1")
+    assert denied.status_code == 403
+    project_denied = client.get("/read-models/source-data/projects/p-1")
+    assert project_denied.status_code == 403
+
+    provider._query_runner = _Runner([_source_row(recognition_rows=[])])
+    allowed = client.get("/read-models/source-data/rows/speed_lark/speed_lark%3Arequest%3Acf-1")
+    assert allowed.status_code == 200
+    assert allowed.json()["payload"]["record_key"] == "speed_lark:request:cf-1"
+
+    user.org_id = "other-org"
+    cross_org = client.get("/read-models/source-data/rows/speed_lark/speed_lark%3Arequest%3Acf-1")
+    assert cross_org.status_code == 403
+    assert cross_org.json()["detail"]["code"] == "organization_access_denied"
+
+
+class _Client:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[tuple[str, str]]]] = []
+
+    def read_model_conditional(self, path: str, *, params=None, etag: str = ""):
+        del etag
+        clean_params = list(params or [])
+        self.calls.append((path, clean_params))
+        return ConditionalReadResult(
+            not_modified=False,
+            envelope={"payload": {"rows": [{"record_key": "rk"}], "has_more": False}},
+            etag="etag-1",
+            status=200,
+        )
+
+
+def test_desktop_service_reads_row_and_project_page_without_local_fallback() -> None:
+    client = _Client()
+    service = SourceDataReadService(client)
+
+    row = service.read_row(source_key="speed_lark", record_key="speed:lark/1")
+    page = service.read_project_page(
+        project_id="project/one",
+        source_keys=("speed_lark", "ramp"),
+        cursor="next",
+        limit=250,
+    )
+
+    assert row["rows"][0]["record_key"] == "rk"
+    assert page["has_more"] is False
+    assert client.calls[0][0].endswith("/speed_lark/speed%3Alark%2F1")
+    assert client.calls[1] == (
+        "/read-models/source-data/projects/project%2Fone",
+        [
+            ("source_keys", "speed_lark"),
+            ("source_keys", "ramp"),
+            ("limit", "250"),
+            ("cursor", "next"),
+        ],
+    )
