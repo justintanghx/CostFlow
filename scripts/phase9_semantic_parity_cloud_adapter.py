@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,7 @@ _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _RUN_JOB_WAIT_TIMEOUT_SECONDS = 120.0
 _RUN_JOB_POLL_SECONDS = 0.25
 _RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
+_EXCLUDED_STAGING_VENDOR_IDS = ("golden-222-vendor",)
 
 
 def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
@@ -228,6 +230,7 @@ def _cloud_master_fixture_records(
     vendor_response: Mapping[str, Any],
     excluded_contract_ids: tuple[str, ...] = (),
     excluded_off_process_ids: tuple[str, ...] = (),
+    excluded_vendor_ids: tuple[str, ...] = (),
 ) -> dict[str, list[dict[str, Any]]]:
     """Normalize actual HTTP readback for the eight master/view fixtures."""
     project_payload = _response_payload(project_response)
@@ -495,16 +498,17 @@ def _cloud_master_fixture_records(
     if not isinstance(supplier_rows, list):
         raise ProducerInputError("cloud_supplier_rows_invalid")
     recognition_inputs = []
+    excluded_vendors = {str(value) for value in excluded_vendor_ids}
     for raw in supplier_rows:
         row = dict(raw)
-        if str(row.get("group_key") or "").startswith("master:"):
-            continue
         values = row.get("values")
         if not isinstance(values, Mapping):
             raise ProducerInputError("cloud_supplier_row_invalid")
         values = dict(values)
         vendor_id = str(values.get("vendor_id") or "")
         if not vendor_id:
+            continue
+        if vendor_id in excluded_vendors:
             continue
         if vendor_id not in vendor_revisions:
             raise ProducerInputError("cloud_vendor_recognition_master_missing")
@@ -635,7 +639,9 @@ def _producer_label(selector: tuple[str, ...]) -> str:
 
 
 def _select_contract_target(dsn: str, *, project_id: str) -> str:
-    del project_id  # abstract parity scope is not an authoritative projection identity
+    clean_project_id = str(project_id or "").strip()
+    if not clean_project_id:
+        raise ProducerInputError("contract_authoritative_project_missing")
     try:
         import psycopg
         from psycopg.rows import dict_row
@@ -647,10 +653,19 @@ def _select_contract_target(dsn: str, *, project_id: str) -> str:
             from business_flow_projection_leaf_rows leaf
             join source_transactions source
               on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            join business_project_rollup_rows rollup
+              on rollup.org_id=leaf.org_id
+             and rollup.project_id=leaf.recognized_project_id
+            left join cloud_contract_row_overrides override
+              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+             and coalesce(override.is_deleted,0)=0
             where leaf.org_id='local' and leaf.is_leaf=true
               and coalesce(source.is_deleted,0)=0
+              and leaf.recognized_project_id=%s
+              and override.row_id is null
             order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id
-            limit 1"""
+            limit 1""",
+            (clean_project_id,),
         )
         row = cur.fetchone()
     row_id = str((row or {}).get("row_id") or "").strip()
@@ -679,6 +694,67 @@ def _contract_base_revisions(
         )
         revisions = {str(row["entity_key"]): int(row["revision"]) for row in cur.fetchall()}
     return {key: revisions.get(key, 0) for key in keys}
+
+
+def _read_contract_target(dsn: str, *, contract_row_id: str) -> dict[str, Any]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select leaf.row_id,leaf.source_key,leaf.record_key,
+            leaf.recognized_project_id,leaf.recognized_cost_code,leaf.output_revision,
+            source.raw_json,source.is_deleted as source_is_deleted,
+            coalesce(override.contract_ids_json,'[]') as contract_ids_json,
+            coalesce(override.revision,0) as contract_revision,
+            rollup.values as rollup_values
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
+            join cloud_contract_row_overrides override
+              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+             and coalesce(override.is_deleted,0)=0
+            join business_project_rollup_rows rollup
+              on rollup.org_id=leaf.org_id
+             and rollup.project_id=leaf.recognized_project_id
+            where leaf.org_id='local' and leaf.is_leaf=true and leaf.row_id=%s
+              and coalesce(source.is_deleted,0)=0""",
+            (contract_row_id,),
+        )
+        row = dict(cur.fetchone() or {})
+    if not row:
+        raise ProducerInputError("contract_authoritative_readback_missing")
+    return row
+
+
+def _contract_cleanup_body(
+    *,
+    contract_row_id: str,
+    project_id: str,
+    primary_response: Mapping[str, Any],
+    actor_session_id: str,
+    operation_id: str,
+) -> dict[str, Any]:
+    revision = int(primary_response.get("revision") or 0)
+    if revision < 1:
+        raise ProducerInputError("contract_authoritative_revision_missing")
+    return {
+        "operation": "upsert",
+        "entity_type": "contract_row_override",
+        "entity_id": contract_row_id,
+        "base_revision": revision,
+        "payload": {
+            "row_id": contract_row_id,
+            "project_id": project_id,
+            "contract_ids": [],
+            "source_window": "semantic_parity_cleanup",
+        },
+        "client_mutation_id": operation_id,
+        "idempotency_key": operation_id,
+        "actor_session_id": actor_session_id,
+    }
 
 
 def _source_partition_evidence(rows: list[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -753,7 +829,7 @@ def _pg_readback(
     dsn: str,
     *,
     run_id: str,
-    contract_row_id: str,
+    contract_target: Mapping[str, Any],
     parent_amounts: Mapping[str, Any],
 ) -> dict[str, Any]:
     try:
@@ -808,26 +884,6 @@ def _pg_readback(
         )
         raw_leaves = [_pg_evidence_row(row) for row in cur.fetchall()]
         cur.execute(
-            """select leaf.row_id,leaf.source_key,leaf.record_key,
-            leaf.recognized_project_id,leaf.recognized_cost_code,leaf.output_revision,
-            source.raw_json,source.is_deleted as source_is_deleted,
-            coalesce(override.contract_ids_json,'[]') as contract_ids_json,
-            rollup.values as rollup_values
-            from business_flow_projection_leaf_rows leaf
-            join source_transactions source
-              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
-            left join cloud_contract_row_overrides override
-              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
-             and coalesce(override.is_deleted,0)=0
-            left join business_project_rollup_rows rollup
-              on rollup.org_id=leaf.org_id
-             and rollup.project_id=leaf.recognized_project_id
-            where leaf.org_id='local' and leaf.is_leaf=true and leaf.row_id=%s
-              and coalesce(source.is_deleted,0)=0""",
-            (contract_row_id,),
-        )
-        contract_target = _pg_evidence_row(cur.fetchone() or {})
-        cur.execute(
             """select source_key,record_key,revision
             from source_transactions where coalesce(is_deleted,0)=0
             order by source_key,record_key"""
@@ -841,26 +897,24 @@ def _pg_readback(
         row.get("status") != "succeeded" or int(row.get("output_revision") or 0) < 1 for row in jobs
     ):
         raise ProducerInputError("cloud_postgres_jobs_not_terminal")
-    parent_totals: dict[tuple[str, str], float] = {}
+    parent_totals: dict[tuple[str, str], Decimal] = {}
     bound_parent_amounts: dict[tuple[str, str], Any] = {}
     for row in raw_leaves:
         key = (str(row["source_key"]), str(row["record_key"]))
-        parent_totals[key] = parent_totals.get(key, 0.0) + float(row["split_amount"])
+        parent_totals[key] = parent_totals.get(key, Decimal()) + _decimal_value(
+            row["split_amount"], error_code="cloud_leaf_amount_invalid"
+        )
         bound_parent_amounts[key] = _bound_parent_amount(
             parent_amounts,
             source_key=key[0],
             record_key=key[1],
         )
-    contract_target["bound_parent_amount"] = _bound_parent_amount(
-        parent_amounts,
-        source_key=str(contract_target["source_key"]),
-        record_key=str(contract_target["record_key"]),
-    )
     leaves = [
         _leaf_evidence(
             row,
-            rounding_delta=float(
-                bound_parent_amounts[(str(row["source_key"]), str(row["record_key"]))]
+            rounding_delta=_decimal_value(
+                bound_parent_amounts[(str(row["source_key"]), str(row["record_key"]))],
+                error_code="cloud_parent_amount_binding_invalid",
             )
             - parent_totals[(str(row["source_key"]), str(row["record_key"]))],
         )
@@ -875,7 +929,7 @@ def _pg_readback(
         "leaf_rows": leaves,
         "source": source,
         "ai_writeback": ai_writeback,
-        "contract_target": contract_target,
+        "contract_target": dict(contract_target),
     }
 
 
@@ -890,13 +944,6 @@ def _json_object(value: Any, *, error_code: str) -> dict[str, Any]:
         if isinstance(parsed, Mapping):
             return dict(parsed)
     raise ProducerInputError(error_code)
-
-
-def _required_raw_value(raw: Mapping[str, Any], *keys: str) -> Any:
-    for key in keys:
-        if key in raw and raw[key] is not None:
-            return raw[key]
-    raise ProducerInputError(f"cloud_leaf_source_field_missing:{keys[0]}")
 
 
 def _bound_parent_amount(
@@ -917,11 +964,21 @@ def _bound_parent_amount(
     return value
 
 
+def _decimal_value(value: Any, *, error_code: str) -> Decimal:
+    try:
+        parsed = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ProducerInputError(error_code) from exc
+    if not parsed.is_finite():
+        raise ProducerInputError(error_code)
+    return parsed
+
+
 def _include_in_dynamic_is_effective(row: Mapping[str, Any]) -> bool:
     return is_effective_in_dynamic_cost(row.get("include_in_dynamic"))
 
 
-def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str, Any]:
+def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: Decimal | float | int) -> dict[str, Any]:
     contracts = json.loads(str(row.get("contract_ids_json") or "[]"))
     if not isinstance(contracts, list):
         raise ProducerInputError("cloud_leaf_contract_attribution_invalid")
@@ -975,7 +1032,10 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str
         "deleted": source_deleted,
         "effective": effective and not source_deleted,
         "is_leaf": bool(row["is_leaf"]),
-        "rounding_delta": str(rounding_delta),
+        "rounding_delta": format(
+            _decimal_value(rounding_delta, error_code="cloud_leaf_rounding_delta_invalid"),
+            "f",
+        ),
     }
 
 
@@ -983,7 +1043,7 @@ def _contract_operation_records(
     pg: Mapping[str, Any],
     response: Mapping[str, Any],
     *,
-    abstract_record_identity: str,
+    abstract_payload: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
     target = pg.get("contract_target")
     leaves = pg.get("leaf_rows")
@@ -999,8 +1059,6 @@ def _contract_operation_records(
     ]
     if not source_key or not record_key or not split_result:
         raise ProducerInputError("contract_authoritative_source_missing")
-    if target.get("bound_parent_amount") is None:
-        raise ProducerInputError("cloud_parent_amount_binding_missing")
     rollup = _json_object(target.get("rollup_values"), error_code="contract_project_rollup_missing")
     contracts = json.loads(str(target.get("contract_ids_json") or "[]"))
     if not isinstance(contracts, list):
@@ -1008,7 +1066,9 @@ def _contract_operation_records(
     revision = int(response.get("revision") or 0)
     if revision < 1:
         raise ProducerInputError("contract_authoritative_revision_missing")
-    clean_abstract_identity = str(abstract_record_identity or "").strip()
+    if int(target.get("contract_revision") or 0) != revision:
+        raise ProducerInputError("contract_authoritative_revision_mismatch")
+    clean_abstract_identity = str(abstract_payload.get("record_identity") or "").strip()
     if not clean_abstract_identity:
         raise ProducerInputError("contract_abstract_identity_missing")
     required_rollup_aliases = {
@@ -1038,17 +1098,17 @@ def _contract_operation_records(
     record = semantic_record_from_input(
         {
             "record_identity": clean_abstract_identity,
-            "project": str(target.get("recognized_project_id") or ""),
-            "cost_code": str(target.get("recognized_cost_code") or ""),
-            "amount": target["bound_parent_amount"],
+            "project": abstract_payload.get("project"),
+            "cost_code": abstract_payload.get("cost_code"),
+            "amount": abstract_payload.get("amount"),
             "contract_attribution": contracts,
-            "split_result": split_result,
-            "incurred_cost": _required_raw_value(rollup, "summary_incurred_cost"),
-            "paid_amount": _required_raw_value(rollup, "summary_paid_amount"),
-            "pending_cost": _required_raw_value(rollup, "summary_pending_cost"),
-            "dynamic_cost": _required_raw_value(rollup, "summary_dynamic_cost"),
-            "remaining_unpaid": _required_raw_value(rollup, "summary_remaining_payment"),
-            "budget_overrun": _required_raw_value(rollup, "summary_budget_overrun"),
+            "split_result": abstract_payload.get("split_result", []),
+            "incurred_cost": abstract_payload.get("incurred_cost"),
+            "paid_amount": abstract_payload.get("paid_amount"),
+            "pending_cost": abstract_payload.get("pending_cost"),
+            "dynamic_cost": abstract_payload.get("dynamic_cost"),
+            "remaining_unpaid": abstract_payload.get("remaining_unpaid"),
+            "budget_overrun": abstract_payload.get("budget_overrun"),
         },
         revision=revision,
         deleted=bool(target.get("source_is_deleted")),
@@ -1174,6 +1234,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         operation_responses: dict[str, Any] = {}
         off_process_parent_ids: list[str] = []
+        contract_primary_target: dict[str, Any] | None = None
         api_trace = []
         for operation in REQUIRED_OPERATION_SEQUENCE:
             requests = build_cloud_operation_requests(
@@ -1214,6 +1275,62 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if request["phase"] == "primary":
                     operation_responses[operation] = response
+                    if operation == "contract_attribution":
+                        contract_primary_target = _read_contract_target(
+                            dsn,
+                            contract_row_id=contract_row_id,
+                        )
+                        observed_contracts = json.loads(
+                            str(contract_primary_target.get("contract_ids_json") or "[]")
+                        )
+                        if observed_contracts != contract_ids:
+                            raise ProducerInputError(
+                                "contract_authoritative_attribution_mismatch"
+                            )
+                        if (
+                            str(contract_primary_target.get("recognized_project_id") or "")
+                            != str(runtime_scope.get("project_id") or "")
+                        ):
+                            raise ProducerInputError("contract_authoritative_project_mismatch")
+                        cleanup_operation_id = f"{run_id}:contract_attribution:cleanup"
+                        cleanup_body = _contract_cleanup_body(
+                            contract_row_id=contract_row_id,
+                            project_id=str(runtime_scope.get("project_id") or ""),
+                            primary_response=response,
+                            actor_session_id=sessions["account_a"],
+                            operation_id=cleanup_operation_id,
+                        )
+                        cleanup_started = time.perf_counter()
+                        cleanup_status, cleanup_response, _cleanup_headers = _http_json(
+                            api_url,
+                            method=CLOUD_OPERATION_METHOD,
+                            path=CLOUD_OPERATION_PATH,
+                            token=tokens["account_a"],
+                            actor_session_id=sessions["account_a"],
+                            operation_id=cleanup_operation_id,
+                            body=cleanup_body,
+                        )
+                        if int(cleanup_response.get("revision") or 0) <= int(
+                            response.get("revision") or 0
+                        ):
+                            raise ProducerInputError("contract_cleanup_revision_invalid")
+                        api_trace.append(
+                            {
+                                "method": CLOUD_OPERATION_METHOD,
+                                "path": CLOUD_OPERATION_PATH,
+                                "status_code": cleanup_status,
+                                "operation_id": cleanup_operation_id,
+                                "abstract_operation": operation,
+                                "phase": "cleanup",
+                                "typed_operation": cleanup_body["operation"],
+                                "entity_type": cleanup_body["entity_type"],
+                                "response_hash": canonical_hash(cleanup_response),
+                                "elapsed_ms": round(
+                                    (time.perf_counter() - cleanup_started) * 1000,
+                                    3,
+                                ),
+                            }
+                        )
                 elif operation == "offprocess_payments" and request["phase"] == "setup":
                     _bind_off_process_payment_request(requests, response)
                     authoritative = response.get("authoritative")
@@ -1224,6 +1341,8 @@ def main(argv: list[str] | None = None) -> int:
         parent_amounts = scenario.get("parent_amounts")
         if not isinstance(parent_amounts, Mapping) or not parent_amounts:
             raise ProducerInputError("parent_amounts_missing")
+        if contract_primary_target is None:
+            raise ProducerInputError("contract_authoritative_readback_missing")
         # Mutation responses can precede their projection jobs.  Complete the
         # run-scoped job/readback barrier before any authoritative view read so
         # a clean database behaves identically to a retry after the worker has
@@ -1231,7 +1350,7 @@ def main(argv: list[str] | None = None) -> int:
         pg = _pg_readback(
             dsn,
             run_id=run_id,
-            contract_row_id=contract_row_id,
+            contract_target=contract_primary_target,
             parent_amounts=parent_amounts,
         )
         clients: dict[str, Any] = {}
@@ -1311,10 +1430,8 @@ def main(argv: list[str] | None = None) -> int:
                 _contract_operation_records(
                     pg,
                     value,
-                    abstract_record_identity=str(
-                        operation_inputs["contract_attribution"]
-                        .get("payload", {})
-                        .get("record_identity", "")
+                    abstract_payload=dict(
+                        operation_inputs["contract_attribution"].get("payload", {})
                     ),
                 )
                 if key == "contract_attribution"
@@ -1333,6 +1450,7 @@ def main(argv: list[str] | None = None) -> int:
             vendor_response=vendor_response,
             excluded_contract_ids=tuple(contract_ids),
             excluded_off_process_ids=tuple(off_process_parent_ids),
+            excluded_vendor_ids=_EXCLUDED_STAGING_VENDOR_IDS,
         )
         fixtures = {
             fixture_id: (

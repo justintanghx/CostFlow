@@ -19,6 +19,7 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -585,6 +586,36 @@ def _include_in_dynamic_is_effective(record: Any) -> bool:
     return is_effective_in_dynamic_cost(record.get("include_in_dynamic"))
 
 
+def _include_in_dynamic_overrides(context: Any) -> dict[int, Any]:
+    rows = context.db.fetchall(
+        """select record_id,value from cell_state
+        where column='include_in_dynamic' and coalesce(is_deleted,0)=0"""
+    )
+    return {int(row["record_id"]): row["value"] for row in rows}
+
+
+def _contract_ids(contracts: Any) -> list[str]:
+    values: list[str] = []
+    for item in contracts or ():
+        contract_id = item.get("contract_id") if isinstance(item, Mapping) else getattr(
+            item, "contract_id", item
+        )
+        clean = str(contract_id or "").strip()
+        if clean:
+            values.append(clean)
+    return sorted(values)
+
+
+def _legacy_leaf_rows(engine: Any) -> list[Any]:
+    rows = [
+        row
+        for row in engine.all_rows.values()
+        if not bool(getattr(row, "is_off_process", False))
+    ]
+    parent_ids = {str(row.parent_row_id) for row in rows if row.parent_row_id}
+    return [row for row in rows if str(row.row_id) not in parent_ids]
+
+
 def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list[dict], list[dict]]:
     canonical_rows = artifact.get("records")
     if not isinstance(canonical_rows, list):
@@ -595,12 +626,11 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
         raise ProducerInputError("legacy_canonical_record_key_set_mismatch")
     record_by_id = {int(record.record_id): record for record in context.records}
     children_by_record: dict[int, list[Any]] = {}
-    for split in context.engine.all_rows.values():
-        if int(split.level) not in (0, 3) or bool(getattr(split, "is_off_process", False)):
-            continue
+    for split in _legacy_leaf_rows(context.engine):
         children_by_record.setdefault(int(split.record_id), []).append(split)
     leaves: list[dict[str, Any]] = []
     source_records: list[dict[str, Any]] = []
+    include_in_dynamic = _include_in_dynamic_overrides(context)
     for record_id, record in sorted(record_by_id.items()):
         source_key = _record_source(record, canonical_by_key)
         canonical = canonical_by_key[str(record.record_key)]
@@ -610,8 +640,8 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
         )
         if not splits:
             raise ProducerInputError("legacy_active_record_has_no_leaf")
-        parent_amount = float(record.get("amount") or 0)
-        split_total = sum(float(item.split_amount or 0) for item in splits)
+        parent_amount = Decimal(str(record.get("amount") or 0))
+        split_total = sum((Decimal(str(item.split_amount or 0)) for item in splits), Decimal())
         source_leaf_rows = []
         for split in splits:
             fields = canonical["canonical_fields"]
@@ -619,9 +649,7 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
             if currency is None:
                 raise ProducerInputError("legacy_leaf_currency_missing")
             contracts = context.contracts_by_row.get(str(split.row_id), ())
-            contract_ids = sorted(
-                str(getattr(item, "contract_id", item) or "") for item in contracts
-            )
+            contract_ids = _contract_ids(contracts)
             derived = dict(record.derived or {})
             leaf = {
                 "leaf_identity": f"{source_key}:{record.record_key}:{split.row_id}",
@@ -651,9 +679,11 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
                 },
                 "other_attribution": {"record_id": record_id, "source_key": source_key},
                 "deleted": bool(canonical.get("is_deleted")),
-                "effective": _include_in_dynamic_is_effective(record),
+                "effective": is_effective_in_dynamic_cost(
+                    include_in_dynamic.get(record_id, record.get("include_in_dynamic"))
+                ),
                 "is_leaf": True,
-                "rounding_delta": str(parent_amount - split_total),
+                "rounding_delta": format(parent_amount - split_total, "f"),
             }
             leaves.append(leaf)
             source_leaf_rows.append(leaf)

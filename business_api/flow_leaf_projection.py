@@ -531,12 +531,11 @@ async def _source_rows(
 ) -> list[dict[str, Any]]:
     select_sql = """select source.source_key,source.record_key,source.source_batch_id,
           source.source_row,source.revision,
-          desc_project,desc_project_addr,sw_project_addr,desc_details,desc_reason,
-          desc_cost_code,sw_cost_code,payee,amount,flow_split_amount,sw_split_amount,
-          jsonb_strip_nulls(jsonb_build_object(
-            'source_project_token',raw_json->'source_project_token',
-            'source_project_text',raw_json->'source_project_text'
-          )) as raw_json
+          flow_type,request_no,status,desc_project,has_attachment,url,
+          attachment_count,desc_reason,desc_details,desc_cost_code,sw_cost_code,
+          payer,payee,amount,flow_split_amount,sw_split_amount,d_door_numbers,
+          fg_door_numbers,desc_project_addr,sw_project_addr,split_row_type,
+          split_basis,remark,source_sheet,source_record_id,source.raw_json
         from source_transactions source"""
     if source_records is not None:
         if not source_records:
@@ -584,7 +583,7 @@ async def _manual_rows(
         _text(row.get("record_key")) for row in changed_rows if _text(row.get("record_key"))
     ]
     manual_record_ids = [
-        _int(row.get("record_id")) for row in changed_rows if not _text(row.get("record_key"))
+        _int(row.get("record_id")) for row in changed_rows if _int(row.get("record_id")) > 0
     ]
     if not manual_record_keys and not manual_record_ids:
         return {}, {}
@@ -595,20 +594,23 @@ async def _manual_rows(
           recognized_cost_code_state,recognized_cost_code_desc,is_user_modified
         from split_rows selected
         where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
-          and (record_key=any(%s)
-            or (coalesce(record_key,'')='' and record_id=any(%s)))
+          and (record_key=any(%s) or record_id=any(%s))
         order by record_id,sort_order,row_id""",
         (ORG_ID, manual_record_keys, manual_record_ids),
     )
     by_key: dict[str, list[dict[str, Any]]] = {}
     by_record_id: dict[int, list[dict[str, Any]]] = {}
+    source_key_by_record_id = {
+        record_id_for_key(record_key): record_key for record_key in record_keys
+    }
     for raw in await cur.fetchall():
         row = dict(raw)
-        record_key = _text(row.get("record_key"))
+        record_id = _int(row.get("record_id"))
+        record_key = _text(row.get("record_key")) or source_key_by_record_id.get(record_id, "")
         if record_key:
             by_key.setdefault(record_key, []).append(row)
         else:
-            by_record_id.setdefault(_int(row.get("record_id")), []).append(row)
+            by_record_id.setdefault(record_id, []).append(row)
     return by_key, by_record_id
 
 

@@ -17,6 +17,7 @@ from business_api.flow_leaf_projection import (
     _automatic_projection_rows,
     _copy_text_value,
     _cost_code_index_from_rows,
+    _manual_rows,
     _persist_leaf_rows,
     _project_authority_from_rows,
     _project_automatic_chunk,
@@ -112,6 +113,18 @@ class _CopyCursor(_Cursor):
     def copy(self, sql: str) -> _CopyWriter:
         self.copy_sql = " ".join(sql.split())
         return self.copy_writer
+
+
+class _MixedRecordKeyCursor:
+    def __init__(self, changed: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+        self._results = [[changed], rows]
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        self.calls.append((" ".join(sql.split()), tuple(params)))
+
+    async def fetchall(self) -> list[dict[str, Any]]:
+        return self._results.pop(0)
 
 
 class _CompletionCursor:
@@ -506,6 +519,40 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
     assert [row["is_user_modified"] for row in persisted] == [False, True]
 
 
+def test_manual_tree_keeps_blank_record_key_siblings_of_named_modified_row() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    changed = {
+        "record_key": source["record_key"],
+        "record_id": record_id,
+    }
+    rows = [
+        {
+            "row_id": "automatic-sibling",
+            "record_id": record_id,
+            "record_key": "",
+            "is_user_modified": 0,
+        },
+        {
+            "row_id": "edited-sibling",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "is_user_modified": 1,
+        },
+    ]
+    cursor = _MixedRecordKeyCursor(changed, rows)
+
+    by_key, by_record_id = asyncio.run(_manual_rows(cursor, sources=[source]))
+
+    assert [row["row_id"] for row in by_key[source["record_key"]]] == [
+        "automatic-sibling",
+        "edited-sibling",
+    ]
+    assert by_record_id == {}
+    _sql, params = cursor.calls[1]
+    assert params[2] == [record_id]
+
+
 def test_flow_projection_bounds_leaf_insert_batches() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
@@ -573,7 +620,7 @@ def test_real_cursor_uses_one_copy_for_the_complete_deterministic_leaf_set() -> 
     assert [line.split("\t")[4] for line in copied] == [row.row_id for row in rows]
 
 
-def test_worker_source_payload_excludes_unused_authority_metadata() -> None:
+def test_worker_source_payload_includes_business_input_and_excludes_transient_metadata() -> None:
     cursor = _Cursor(
         sources=[_source_row()],
         projects=_project_rows(),
@@ -587,17 +634,31 @@ def test_worker_source_payload_excludes_unused_authority_metadata() -> None:
     assert "select *" not in sql
     for field in (
         "record_key",
+        "flow_type",
+        "request_no",
+        "status",
         "desc_project",
+        "has_attachment",
+        "url",
+        "attachment_count",
         "sw_project_addr",
         "desc_details",
         "desc_reason",
         "sw_cost_code",
+        "payer",
         "amount",
         "flow_split_amount",
+        "d_door_numbers",
+        "fg_door_numbers",
+        "split_row_type",
+        "split_basis",
+        "remark",
+        "source_sheet",
+        "source_record_id",
+        "source.raw_json",
     ):
         assert field in sql
-    assert "source_project_token" in sql
-    assert "source_project_text" in sql
+    assert "jsonb_strip_nulls" not in sql
     assert "source_artifact_path" not in sql
     assert "imported_at" not in sql
 

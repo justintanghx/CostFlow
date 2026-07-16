@@ -227,7 +227,7 @@ def test_contract_attribution_requires_adapter_selected_authoritative_row() -> N
         )
 
 
-def test_contract_target_uses_authoritative_leaf_outside_abstract_fixture_scope(
+def test_contract_target_uses_unmodified_authoritative_leaf_in_requested_project(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import psycopg
@@ -265,11 +265,13 @@ def test_contract_target_uses_authoritative_leaf_outside_abstract_fixture_scope(
     )
     assert len(statements) == 1
     statement, params = statements[0]
-    assert "recognized_project_id=%s" not in statement
-    assert params is None
+    assert "recognized_project_id=%s" in statement
+    assert "join business_project_rollup_rows" in statement
+    assert "override.row_id is null" in statement
+    assert params == ("abstract-B001",)
 
 
-def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
+def test_contract_operation_evidence_binds_mutated_field_to_pg_and_abstract_delta() -> None:
     leaf = {
         "parent_stable_identity": "speed_lark:record-1",
         "leaf_identity": "speed_lark:record-1:leaf-1",
@@ -289,6 +291,7 @@ def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
             "bound_parent_amount": "125.00",
             "source_is_deleted": 0,
             "contract_ids_json": '["contract-a"]',
+            "contract_revision": 9,
             "rollup_values": {
                 "summary_incurred_cost": "1000.00",
                 "summary_paid_amount": "750.00",
@@ -303,22 +306,34 @@ def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
     records = cloud._contract_operation_records(
         pg,
         {"revision": 9},
-        abstract_record_identity="semantic-parity-record",
+        abstract_payload={
+            "record_identity": "semantic-parity-record",
+            "project": "abstract-project",
+            "cost_code": "99-999",
+            "amount": "100.00",
+            "split_result": [],
+            "incurred_cost": "100.00",
+            "paid_amount": "25.00",
+            "pending_cost": "0.00",
+            "dynamic_cost": "100.00",
+            "remaining_unpaid": "75.00",
+            "budget_overrun": "0.00",
+        },
     )
 
     assert records == [
         {
             "record_identity": "semantic-parity-record",
-            "project": "project-1",
-            "cost_code": "01-100",
-            "amount": "125.00",
+            "project": "abstract-project",
+            "cost_code": "99-999",
+            "amount": "100.00",
             "contract_attribution": ["contract-a"],
-            "split_result": [leaf],
-            "incurred_cost": "1000.00",
-            "paid_amount": "750.00",
-            "pending_cost": "250.00",
-            "dynamic_cost": "1250.00",
-            "remaining_unpaid": "500.00",
+            "split_result": [],
+            "incurred_cost": "100.00",
+            "paid_amount": "25.00",
+            "pending_cost": "0.00",
+            "dynamic_cost": "100.00",
+            "remaining_unpaid": "75.00",
             "budget_overrun": "0.00",
             "deleted": False,
             "revision": 9,
@@ -857,6 +872,103 @@ def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() ->
     assert leaf["rounding_delta"] == "0.25"
 
 
+def test_legacy_contract_ids_read_mapping_values_not_mapping_keys() -> None:
+    assert legacy._contract_ids(
+        [
+            {
+                "contract_id": "contract-a",
+                "amount": 100,
+                "cost_code": "01-100",
+            }
+        ]
+    ) == ["contract-a"]
+
+
+def test_legacy_effective_override_uses_authoritative_cell_state() -> None:
+    database = types.SimpleNamespace(
+        fetchall=lambda _sql: [
+            {"record_id": 17, "value": "否"},
+            {"record_id": 18, "value": "yes"},
+        ]
+    )
+
+    assert legacy._include_in_dynamic_overrides(types.SimpleNamespace(db=database)) == {
+        17: "否",
+        18: "yes",
+    }
+
+
+def test_legacy_leaf_rows_use_actual_tree_leaves_not_level_numbers() -> None:
+    rows = [
+        types.SimpleNamespace(
+            row_id="parent",
+            parent_row_id=None,
+            level=1,
+            is_off_process=False,
+        ),
+        types.SimpleNamespace(
+            row_id="level-two-leaf",
+            parent_row_id="parent",
+            level=2,
+            is_off_process=False,
+        ),
+        types.SimpleNamespace(
+            row_id="level-three-parent",
+            parent_row_id="parent",
+            level=3,
+            is_off_process=False,
+        ),
+        types.SimpleNamespace(
+            row_id="nested-leaf",
+            parent_row_id="level-three-parent",
+            level=3,
+            is_off_process=False,
+        ),
+    ]
+    engine = types.SimpleNamespace(all_rows={row.row_id: row for row in rows})
+
+    assert [row.row_id for row in legacy._legacy_leaf_rows(engine)] == [
+        "level-two-leaf",
+        "nested-leaf",
+    ]
+
+
+def test_contract_cleanup_restores_empty_attribution_after_primary_receipt() -> None:
+    body = cloud._contract_cleanup_body(
+        contract_row_id="leaf-1",
+        project_id="B001",
+        primary_response={"revision": 7},
+        actor_session_id="session-1",
+        operation_id="semantic-run:contract:cleanup",
+    )
+
+    assert body == {
+        "operation": "upsert",
+        "entity_type": "contract_row_override",
+        "entity_id": "leaf-1",
+        "base_revision": 7,
+        "payload": {
+            "row_id": "leaf-1",
+            "project_id": "B001",
+            "contract_ids": [],
+            "source_window": "semantic_parity_cleanup",
+        },
+        "client_mutation_id": "semantic-run:contract:cleanup",
+        "idempotency_key": "semantic-run:contract:cleanup",
+        "actor_session_id": "session-1",
+    }
+
+
+def test_cloud_rounding_delta_uses_decimal_arithmetic() -> None:
+    parent = cloud._decimal_value("21974.32", error_code="invalid")
+    parts = sum(
+        (cloud._decimal_value(value, error_code="invalid") for value in ("1000.11", "20974.22")),
+        cloud.Decimal(),
+    )
+
+    assert format(parent - parts, "f") == "-0.01"
+
+
 @pytest.mark.parametrize("value", ["not-json", "{}", 1])
 def test_cloud_leaf_evidence_rejects_invalid_warning_flags(value) -> None:
     row = {
@@ -1040,6 +1152,7 @@ def test_contract_operation_reports_all_missing_rollup_fields_at_once() -> None:
             "recognized_cost_code": "01-100",
             "bound_parent_amount": "125.00",
             "contract_ids_json": "[]",
+            "contract_revision": 1,
             "rollup_values": {"summary_incurred_cost": "125.00"},
         },
     }
@@ -1048,7 +1161,7 @@ def test_contract_operation_reports_all_missing_rollup_fields_at_once() -> None:
         cloud._contract_operation_records(
             pg,
             {"revision": 1},
-            abstract_record_identity="semantic-parity-record",
+            abstract_payload={"record_identity": "semantic-parity-record"},
         )
 
     message = str(caught.value)
@@ -1183,15 +1296,18 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
         "supplier": {
             "payload": {
                 "rows": [
-                    {"group_key": "master:vendor-1", "values": {"vendor_id": "vendor-1"}},
                     {
-                        "group_key": "recognized:vendor-1",
+                        "group_key": "master:vendor-1",
                         "values": {
                             "vendor_id": "vendor-1",
                             "vendor_name": "Vendor",
                             "flow_count": 2,
                             "split_amount": 30,
                         },
+                    },
+                    {
+                        "group_key": "master:golden-222-vendor",
+                        "values": {"vendor_id": "golden-222-vendor"},
                     },
                 ]
             }
@@ -1221,6 +1337,7 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
         },
         excluded_contract_ids=("semantic-contract",),
         excluded_off_process_ids=("semantic-off",),
+        excluded_vendor_ids=("golden-222-vendor",),
     )
 
     assert [row["record_identity"] for row in fixtures["import.cost_code_dict.v1"]] == ["03-10"]
