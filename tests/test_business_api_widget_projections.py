@@ -22,8 +22,31 @@ def _fetchall(query: str, _params: tuple[Any, ...]) -> list[dict[str, Any]]:
         return [{"code": "01-100", "description": "Concrete", "desc_zh": "混凝土"}]
     if "from cloud_project_master" in normalized:
         return [{"project_id": "p1", "project_name": "Alpha"}]
-    if "from cloud_budget_rows" in normalized:
-        return [{"project_id": "p1", "cost_code": "01-100", "budget": 5000}]
+    if "from cloud_project_budget_versions" in normalized:
+        return [
+            {
+                "project_id": "p1",
+                # The workbook's authoritative total may include a tail/markup
+                # outside the recognized per-code rows.
+                "budget_amount": 5500,
+                "summary_row_index": -1,
+                "summary_row_manual": 0,
+                "snapshot_json": {
+                    "values": [
+                        ["Cost Code", "Item", "Qty", "Unit Price", "Budget"],
+                        ["01-100", "Concrete", "1", "5000", "5000"],
+                    ]
+                },
+                "column_label_map_json": {
+                    "0": "cost_code",
+                    "1": "item",
+                    "2": "quantity",
+                    "3": "unit_price",
+                    "4": "budget",
+                },
+                "recognized_json": {"1": {"cost_code": "01-100 Concrete"}},
+            }
+        ]
     if "from business_flow_projection_leaf_rows" in normalized:
         return []
     if "from cloud_off_process_payments" in normalized:
@@ -86,6 +109,8 @@ def test_payment_and_metrics_widgets_are_complete_cloud_payloads() -> None:
     )
 
     assert payment["schema_version"] == "payment_widget.v1"
+    assert payment["amounts_by_project"]["p1"]["01-100"]["budget"] == 5000.0
+    assert payment["budget_total_by_project"] == {"p1": 5500.0}
     assert set(payment["timelines_by_granularity"]) == {
         "month",
         "week",

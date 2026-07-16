@@ -3048,35 +3048,9 @@ def _budget_contrib_rows(wb_rows):
 
     ``is_breakdown`` 未标(老路径/老测试)的行 → 每行各自成段、当作纯小计行(形态 2)→ 全部计入,
     与旧「逐行求和」行为一致(向后兼容)。真实库验证: 850 完美 / 560 99.85% / 61 Irving 96.4%。"""
-    segs: list = []
-    cur = None
-    for r in wb_rows:
-        if r.get("is_breakdown"):
-            if cur is None:  # 没有科目行的孤立拆解行(罕见) → 单独成段
-                cur = {"anchor": None, "breaks": []}
-                segs.append(cur)
-            cur["breaks"].append(r)
-        else:
-            cur = {"anchor": r, "breaks": []}
-            segs.append(cur)
-    contrib: list = []
-    for s in segs:
-        a = s["anchor"]
-        breaks = s["breaks"]
-        if a is None:
-            contrib.extend(breaks)
-            continue
-        has_qp = bool(str(a.get("quantity") or "").strip()) or bool(
-            str(a.get("unit_price") or "").strip()
-        )
-        if has_qp:  # 形态1: 清单明细科目行 + 其拆解
-            contrib.append(a)
-            contrib.extend(breaks)
-        elif _to_float(a.get("budget")):  # 形态2: 纯小计行(只计自己)
-            contrib.append(a)
-        else:  # 形态3: 码头占位(预算在拆解行上)
-            contrib.extend(breaks)
-    return contrib
+    from costflow.services.project_budget_projection import budget_contribution_rows
+
+    return budget_contribution_rows(wb_rows)
 
 
 def _code_budget_contrib(wb_rows) -> list:
@@ -3090,17 +3064,16 @@ def _code_budget_contrib(wb_rows) -> list:
        ``_budget_contrib_rows(全部行)`` 把总计行(形态2)与明细行(形态1)双双计入 → 翻倍(Roof Truss
        17,451.50 显成 34,903)。改用 own-aware: 有自身行(总计)就只算自身, 不再叠加 rolled 子行。
     ③ 自身行算不出金额(own≈0)→ 退回归并行之和。未标 ``is_rolled`` 的老路径 → 全部当自身行(兼容)。"""
-    own = [r for r in wb_rows if not r.get("is_rolled")]
-    own_contrib = _budget_contrib_rows(own)
-    own_amt = round(sum(_to_float(r.get("budget")) for r in own_contrib), 2)
-    if abs(own_amt) > 1e-9 or len(own) == len(wb_rows):
-        return own_contrib
-    return _budget_contrib_rows([r for r in wb_rows if r.get("is_rolled")])
+    from costflow.services.project_budget_projection import code_budget_contribution_rows
+
+    return code_budget_contribution_rows(wb_rows)
 
 
 def _code_budget_own(wb_rows) -> float:
     """该码自己的预算金额(= ``_code_budget_contrib`` 计入行金额之和)。"""
-    return round(sum(_to_float(r.get("budget")) for r in _code_budget_contrib(wb_rows)), 2)
+    from costflow.services.project_budget_projection import code_budget_amount
+
+    return code_budget_amount(wb_rows)
 
 
 def _cc_strict_under(code: str, parent: str) -> bool:

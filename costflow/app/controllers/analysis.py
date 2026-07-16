@@ -5276,24 +5276,17 @@ class AnalysisMixin:
         ``recognized_json``(行→combined码)命中码的行 → 用 ``column_label_map`` 的
         ``field_index_map`` 从 ``snapshot_json["values"]`` 取 7 字段；多项目(D7)合并；combined 码经
         字典 peel 成裸码(与识别码分组键一致)。"""
-        import json
         from collections import defaultdict
 
         out: dict = defaultdict(list)
         if self._costflow_db is None:
             return dict(out)
 
-        def _cell(values, f2i, r, field):
-            i = f2i.get(field)
-            if i is None or not (0 <= r < len(values)):
-                return ""
-            row = values[r]
-            return row[i] if 0 <= i < len(row) else ""
-
         try:
             from costflow.db import ProjectBudgetVersionDAO
-            from costflow.services.cost_code_utils import normalise_cost_code
-            from costflow.services.project_budget_workbook import field_index_map
+            from costflow.services.project_budget_projection import (
+                budget_rows_by_project_and_code,
+            )
 
             idx = getattr(self, "_costflow_cost_codes", None)
             dao = ProjectBudgetVersionDAO(self._costflow_db)
@@ -5301,6 +5294,7 @@ class AnalysisMixin:
             # 修#9.2: version_override 为空时一次批量取当前版本(替代逐 pid current_for_project
             # 的 N+1); version_override(后评估选特定历史版本)仍逐 pid get_version(通常单项目)。
             current_by_pid = {} if version_override else dao.current_for_projects("local", pids)
+            versions = []
             for pid in pids:
                 if version_override:
                     ver = dao.get_version("local", pid, str(version_override))
@@ -5308,81 +5302,21 @@ class AnalysisMixin:
                     ver = current_by_pid.get(pid)
                 if ver is None or int(ver["is_deleted"] or 0):
                     continue
-                try:
-                    grid = json.loads(ver["snapshot_json"] or "{}")
-                    recognized = json.loads(ver["recognized_json"] or "{}")
-                    label_map = json.loads(ver["column_label_map_json"] or "{}")
-                except (ValueError, TypeError):
-                    continue
-                values = (grid or {}).get("values") or []
-                f2i = field_index_map(label_map)
-                # Step 1b (owner Q2): 汇总行若是「用户手动指定」(summary_row_manual=1), 只统计该行
-                # 及以上的预算明细——其下面的行(项目级加价 / 被排除明细)不计入逐码预算与合计;
-                # 自动检测的汇总行 / 旧库(manual=0) 则照计全部行(向后兼容)。合计行(footer)另由
-                # _v2_budget_grand_total 锚定 budget_amount(=汇总行金额, 手动时即手动汇总行金额)。
-                summary_manual = False
-                summary_idx = -1
-                try:
-                    summary_manual = bool(ver["summary_row_manual"])
-                    summary_idx = int(ver["summary_row_index"])
-                except (KeyError, IndexError, TypeError, ValueError):
-                    pass
-                # 按行序处理, 给每行打两个标记(求和「身份证」+ 三态用):
-                #   is_breakdown: Cost Code 单元格为空、靠继承上一行得到码的行 = 明细拆解行。
-                #     presenter._budget_contrib_rows 据科目行形态三态求和(带量价=清单明细+拆解都计 / 无量价
-                #     有金额=纯小计只计自己 / 无量价无金额=码头计拆解)。
-                #   is_rolled: 锚行「写明的码规范化后 != 识别码」= 它被归并/改配到别的码(如 Basement
-                #     03-30-0000→03-00-0000 / Stucco 09-24-0000→07-24-0000)。明细行继承同码锚行。
-                #     presenter._code_budget_own 据此「逐码 own 只算 explicit==识别码的自身行」, 归并进来的
-                #     is_rolled 行当该码 breakdown 不重复加(防 03-00-0000 的 L1 小计被 Basement 双计成 738k)。
-                cur_bare = None
-                cur_rolled = False
-                cur_explicit = ""
-                for r_str, rec in sorted(
-                    (recognized or {}).items(),
-                    key=lambda kv: int(kv[0]) if str(kv[0]).lstrip("-").isdigit() else 0,
-                ):
-                    try:
-                        r = int(r_str)
-                    except (ValueError, TypeError):
-                        continue
-                    if summary_manual and 0 <= summary_idx < r:
-                        continue  # Step 1b: 手动汇总行之下的明细不计入
-                    combined = str((rec or {}).get("cost_code") or "")
-                    if not combined:
-                        continue
-                    bare = combined
-                    if idx is not None:
-                        ent = idx.get(combined)
-                        bare = ent.code if ent is not None else combined
-                    raw_cc = str(_cell(values, f2i, r, "cost_code") or "").strip()
-                    if raw_cc:
-                        ex_tok = raw_cc.split()[0] if raw_cc.split() else ""
-                        ex = normalise_cost_code(ex_tok)
-                        cur_bare = bare
-                        cur_rolled = bool(ex) and ex != bare
-                        cur_explicit = ex
-                        is_rolled = cur_rolled
-                        row_explicit = ex
-                    else:
-                        is_rolled = cur_rolled if cur_bare == bare else False
-                        # 明细拆解行继承锚行的「写明码」(供 #2 跨围栏校验按分部/段统计移入移出)。
-                        row_explicit = cur_explicit if cur_bare == bare else ""
-                    out[bare].append(
-                        {
-                            "item": str(_cell(values, f2i, r, "item") or ""),
-                            "description": str(_cell(values, f2i, r, "description") or ""),
-                            "quantity": _cell(values, f2i, r, "quantity"),
-                            "unit": str(_cell(values, f2i, r, "unit") or ""),
-                            "unit_price": _cell(values, f2i, r, "unit_price"),
-                            "budget": _cell(values, f2i, r, "budget"),
-                            "remark": str(_cell(values, f2i, r, "remark") or ""),
-                            "project_id": str(pid),
-                            "is_breakdown": not bool(raw_cc),
-                            "is_rolled": is_rolled,
-                            "explicit": row_explicit,
-                        }
-                    )
+                versions.append(ver)
+
+            def _resolve(combined):
+                if idx is None:
+                    return combined
+                entry = idx.get(combined)
+                return entry.code if entry is not None else combined
+
+            by_project = budget_rows_by_project_and_code(
+                versions,
+                resolve_cost_code=_resolve,
+            )
+            for pid in pids:
+                for code, rows in by_project.get(pid, {}).items():
+                    out[code].extend(rows)
         except Exception as e:
             print(f"_v2_load_project_budgets_by_code warning: {e}")
         return dict(out)

@@ -1980,24 +1980,14 @@ def _commitment_incurred_by_project(
 
 def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
     """每(项目,科目码)的 own 预算 ``{pid: {code: own_budget}}`` —— 与科目视角逐码预算同口径
-    (复用 presenter._code_budget_own 的三态去重)。owner 2026-06-26 (560 报障): 成本汇总待发生改
-    Σ二级需逐码预算。服务层从项目预算工作簿版本 blob 解析(与控制器 _v2_load_project_budgets_by_code
-    **同算法的服务层副本** —— 避免改控制器/多窗口冲突; 两处口径须一致, test_cost_summary 守卫)。失败静默 {}。"""
-    import json as _json
-    from collections import defaultdict
-
-    rows_by_pid_code: dict = defaultdict(lambda: defaultdict(list))
+    (复用 project_budget_projection 的工作簿归一化与三态去重)。owner 2026-06-26 (560 报障):
+    成本汇总待发生改 Σ二级需逐码预算；服务层与桌面控制器共享同一纯业务函数。失败静默 {}。"""
     try:
         from costflow.db import ProjectBudgetVersionDAO
-        from costflow.services.cost_code_utils import normalise_cost_code
-        from costflow.services.project_budget_workbook import field_index_map
-
-        def _cell(values, f2i, r, field):
-            i = f2i.get(field)
-            if i is None or not (0 <= r < len(values)):
-                return ""
-            row = values[r]
-            return row[i] if 0 <= i < len(row) else ""
+        from costflow.services.project_budget_projection import (
+            budget_rows_by_project_and_code,
+            code_budget_amount,
+        )
 
         pids = [
             str(row["project_id"])
@@ -2008,70 +1998,25 @@ def _budget_own_by_project_code(db: Database, org_id: str, cost_codes) -> dict:
             )
         ]
         current_by_pid = ProjectBudgetVersionDAO(db).current_for_projects("local", pids)
-        for pid in pids:
-            ver = current_by_pid.get(pid)
-            if ver is None or int(ver["is_deleted"] or 0):
-                continue
-            try:
-                grid = _json.loads(ver["snapshot_json"] or "{}")
-                recognized = _json.loads(ver["recognized_json"] or "{}")
-                label_map = _json.loads(ver["column_label_map_json"] or "{}")
-            except (ValueError, TypeError):
-                continue
-            values = (grid or {}).get("values") or []
-            f2i = field_index_map(label_map)
-            summary_manual = False
-            summary_idx = -1
-            try:
-                summary_manual = bool(ver["summary_row_manual"])
-                summary_idx = int(ver["summary_row_index"])
-            except (KeyError, IndexError, TypeError, ValueError):
-                pass
-            cur_bare = None
-            cur_rolled = False
-            for r_str, rec in sorted(
-                (recognized or {}).items(),
-                key=lambda kv: int(kv[0]) if str(kv[0]).lstrip("-").isdigit() else 0,
-            ):
-                try:
-                    r = int(r_str)
-                except (ValueError, TypeError):
-                    continue
-                if summary_manual and 0 <= summary_idx < r:
-                    continue
-                combined = str((rec or {}).get("cost_code") or "")
-                if not combined:
-                    continue
-                bare = combined
-                if cost_codes is not None:
-                    ent = cost_codes.get(combined)
-                    bare = ent.code if ent is not None else combined
-                raw_cc = str(_cell(values, f2i, r, "cost_code") or "").strip()
-                if raw_cc:
-                    ex_tok = raw_cc.split()[0] if raw_cc.split() else ""
-                    ex = normalise_cost_code(ex_tok)
-                    cur_bare = bare
-                    cur_rolled = bool(ex) and ex != bare
-                    is_rolled = cur_rolled
-                else:
-                    is_rolled = cur_rolled if cur_bare == bare else False
-                rows_by_pid_code[pid][bare].append(
-                    {
-                        "item": str(_cell(values, f2i, r, "item") or ""),
-                        "quantity": _cell(values, f2i, r, "quantity"),
-                        "budget": _cell(values, f2i, r, "budget"),
-                        "is_breakdown": not bool(raw_cc),
-                        "is_rolled": is_rolled,
-                    }
-                )
+        versions = [current_by_pid[pid] for pid in pids if pid in current_by_pid]
+
+        def _resolve(combined):
+            if cost_codes is None:
+                return combined
+            entry = cost_codes.get(combined)
+            return entry.code if entry is not None else combined
+
+        rows_by_pid_code = budget_rows_by_project_and_code(
+            versions,
+            resolve_cost_code=_resolve,
+        )
     except Exception as e:  # noqa: BLE001 — 取数失败退化为无逐码预算(待发生回退总额口径), 不崩
         print(f"_budget_own_by_project_code warning: {e}")
         return {}
-    from costflow.views.presenter import _code_budget_own
 
     out: dict = {}
     for pid, code_rows in rows_by_pid_code.items():
-        out[pid] = {code: _code_budget_own(rows) for code, rows in code_rows.items()}
+        out[pid] = {code: code_budget_amount(rows) for code, rows in code_rows.items()}
     return out
 
 

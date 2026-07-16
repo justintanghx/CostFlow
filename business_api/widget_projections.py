@@ -27,7 +27,12 @@ def payment_widget_payload(
     projects = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
     dictionaries = _cost_code_dictionary(fetchall, org_id=org_id)
     names = _project_names(fetchall, org_id=org_id, project_ids=projects)
-    amounts = _budget_amounts(fetchall, org_id=org_id, project_ids=projects, dictionaries=dictionaries)
+    amounts, budget_totals = _budget_amounts(
+        fetchall,
+        org_id=org_id,
+        project_ids=projects,
+        dictionaries=dictionaries,
+    )
     events = _dynamic_events(fetchall, org_id=org_id, project_ids=projects)
     for project_id, code, _paid_at, amount in events:
         target = amounts.setdefault(project_id, {}).setdefault(
@@ -44,10 +49,6 @@ def payment_widget_payload(
         | {code for project in amounts.values() for code in project}
         | {code for _project_id, code, _paid_at, _amount in events}
     )
-    budget_totals = {
-        project_id: round(sum(float(row.get("budget") or 0.0) for row in rows.values()), 2)
-        for project_id, rows in amounts.items()
-    }
     incurred = {
         _text(row.get("project_id")): _float(row.get("incurred_total"))
         for row in fetchall(
@@ -241,26 +242,55 @@ def _budget_amounts(
     org_id: str,
     project_ids: tuple[str, ...],
     dictionaries: Mapping[str, Mapping[str, str]],
-) -> dict[str, dict[str, dict[str, Any]]]:
+) -> tuple[dict[str, dict[str, dict[str, Any]]], dict[str, float]]:
+    from costflow.services.cost_code_utils import normalise_cost_code
+    from costflow.services.project_budget_projection import (
+        budget_rows_by_project_and_code,
+        code_budget_amount,
+    )
+
     out: dict[str, dict[str, dict[str, Any]]] = {project_id: {} for project_id in project_ids}
-    rows = fetchall(
-        """select project_id,scope_cost_code as cost_code,
-                  sum(coalesce(budget_amount,0)) as budget
-           from cloud_budget_rows
-           where org_id=%s and project_id=any(%s::text[]) and coalesce(is_deleted,0)=0
-           group by project_id,scope_cost_code""",
+    totals = {project_id: 0.0 for project_id in project_ids}
+    versions = fetchall(
+        """select project_id,budget_amount,summary_row_index,summary_row_manual,
+                  snapshot_json,column_label_map_json,recognized_json
+           from cloud_project_budget_versions
+           where org_id=%s and project_id=any(%s::text[]) and is_current=1
+             and coalesce(is_deleted,0)=0
+           order by project_id,version_id""",
         (org_id, list(project_ids)),
     )
-    for row in rows:
-        project_id = _text(row.get("project_id"))
-        code = _text(row.get("cost_code"))
-        if project_id and code:
+    combined_to_code = {
+        _text(value.get("combined")): code
+        for code, value in dictionaries.items()
+        if _text(value.get("combined"))
+    }
+
+    def _resolve(combined: str) -> str:
+        text = _text(combined)
+        if text in dictionaries:
+            return text
+        if text in combined_to_code:
+            return combined_to_code[text]
+        token = normalise_cost_code(text.split()[0] if text.split() else "")
+        return token if token in dictionaries else text
+
+    by_project = budget_rows_by_project_and_code(
+        versions,
+        resolve_cost_code=_resolve,
+    )
+    for version in versions:
+        project_id = _text(version.get("project_id"))
+        if project_id:
+            totals[project_id] = _float(version.get("budget_amount"))
+    for project_id, rows_by_code in by_project.items():
+        for code, rows in rows_by_code.items():
             out.setdefault(project_id, {})[code] = {
-                "budget": _float(row.get("budget")),
+                "budget": code_budget_amount(rows),
                 "dynamic": 0.0,
                 "desc": dictionaries.get(code, {}).get("desc", ""),
             }
-    return out
+    return out, totals
 
 
 def _dynamic_events(

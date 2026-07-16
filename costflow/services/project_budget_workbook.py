@@ -32,6 +32,7 @@ from .project_budget_import import (
     _read_workbook_frames,
     detect_budget_header,
 )
+from .project_budget_projection import field_index_map as _projection_field_index_map
 
 # ---------------------------------------------------------------------------
 # value / style helpers
@@ -674,13 +675,7 @@ def _tail_markup_after_total(rows: list[tuple], l1_sum: float) -> float:
 
 def field_index_map(column_label_map: dict) -> dict[str, int]:
     """``{"0":"cost_code", ...}`` → ``{"cost_code": 0, ...}`` (last wins, bad keys skipped)."""
-    out: dict[str, int] = {}
-    for key, field in (column_label_map or {}).items():
-        try:
-            out[field] = int(key)
-        except (TypeError, ValueError):
-            continue
-    return out
+    return _projection_field_index_map(column_label_map)
 
 
 def recompute_recognition(
