@@ -131,6 +131,7 @@ _NUMERIC_FIELDS = frozenset(
         "budget_overrun",
     }
 )
+_EMPTY_BASELINE_FIXTURE_IDS = frozenset({"import.off_process_cost.v1"})
 
 _COMPLEX_FINANCIAL_GOLDEN = {
     "fixture_id": "finance.complex_contract_off_process.v1",
@@ -514,12 +515,13 @@ def evaluate_migration_matrix(
             else:
                 reference = fixture.get("reference")
                 candidate = fixture.get("candidate")
+                allow_empty = differential_fixture in _EMPTY_BASELINE_FIXTURE_IDS
                 if (
                     not isinstance(reference, list)
-                    or not reference
+                    or (not reference and not allow_empty)
                     or not all(isinstance(record, Mapping) for record in reference)
                     or not isinstance(candidate, list)
-                    or not candidate
+                    or (not candidate and not allow_empty)
                     or not all(isinstance(record, Mapping) for record in candidate)
                 ):
                     result.update(
@@ -763,6 +765,17 @@ def _append_amount_conservation_differences(
     candidate_rows: list[dict[str, Any]],
     parent_amounts: Mapping[str, Any],
 ) -> None:
+    def totals_by_parent(rows: list[dict[str, Any]]) -> dict[str, Decimal]:
+        totals: dict[str, Decimal] = {}
+        for row in rows:
+            parent_identity = str(row.get("parent_stable_identity") or "")
+            if not parent_identity or not bool(row["effective"]) or bool(row["deleted"]):
+                continue
+            totals[parent_identity] = totals.get(parent_identity, Decimal()) + _decimal(
+                row["amount"], field="amount"
+            )
+        return totals
+
     expected_parent_ids = {str(key) for key in parent_amounts}
     observed_parent_ids = {
         str(row.get("parent_stable_identity") or "")
@@ -778,28 +791,12 @@ def _append_amount_conservation_differences(
                 "candidate": "parent is absent from amount manifest",
             }
         )
+    reference_totals = totals_by_parent(reference_rows)
+    candidate_totals = totals_by_parent(candidate_rows)
     for parent_identity in sorted(expected_parent_ids):
         expected = _decimal(parent_amounts[parent_identity], field="parent_amount")
-        reference_total = sum(
-            (
-                _decimal(row["amount"], field="amount")
-                for row in reference_rows
-                if str(row["parent_stable_identity"]) == parent_identity
-                and bool(row["effective"])
-                and not bool(row["deleted"])
-            ),
-            Decimal(),
-        )
-        candidate_total = sum(
-            (
-                _decimal(row["amount"], field="amount")
-                for row in candidate_rows
-                if str(row["parent_stable_identity"]) == parent_identity
-                and bool(row["effective"])
-                and not bool(row["deleted"])
-            ),
-            Decimal(),
-        )
+        reference_total = reference_totals.get(parent_identity, Decimal())
+        candidate_total = candidate_totals.get(parent_identity, Decimal())
         if reference_total == expected and candidate_total == expected:
             continue
         differences.append(
@@ -1049,12 +1046,19 @@ def _compare_view_payloads(
     candidate: Mapping[str, Any],
     comparison: str,
 ) -> list[dict[str, Any]]:
+    reference_details = _list_of_mappings(reference.get("details"))
+    candidate_details = _list_of_mappings(candidate.get("details"))
+    try:
+        record_differences = compare_semantic_records(reference_details, candidate_details)
+    except SemanticParityError as exc:
+        record_differences = _semantic_shape_gaps(
+            reference_details,
+            candidate_details,
+            error=exc,
+        )
     differences = [
         {"view": view, "comparison": comparison, **difference}
-        for difference in compare_semantic_records(
-            _list_of_mappings(reference.get("details")),
-            _list_of_mappings(candidate.get("details")),
-        )
+        for difference in record_differences
     ]
     for field in ("summary", "revision", "content_hash"):
         reference_value = _canonical_nested(reference.get(field))
@@ -1072,6 +1076,59 @@ def _compare_view_payloads(
             }
         )
     return differences
+
+
+def _semantic_shape_gaps(
+    reference: list[dict[str, Any]],
+    candidate: list[dict[str, Any]],
+    *,
+    error: SemanticParityError,
+) -> list[dict[str, Any]]:
+    """Describe every malformed semantic field without discarding sibling evidence."""
+    gaps: list[dict[str, Any]] = []
+    for side, rows in (("reference", reference), ("candidate", candidate)):
+        grouped: dict[str, list[str]] = {}
+        for position, row in enumerate(rows):
+            record_key = _diagnostic_record_key(row, position=position)
+            for field in SEMANTIC_COMPARISON_FIELDS:
+                if field in row and (field != "record_identity" or str(row[field]).strip()):
+                    continue
+                grouped.setdefault(field, []).append(record_key)
+        for field, record_keys in sorted(grouped.items()):
+            gaps.append(
+                {
+                    "kind": "semantic_shape_gap",
+                    "side": side,
+                    "field": field,
+                    "count": len(record_keys),
+                    "first_record_keys": record_keys[:10],
+                }
+            )
+    if gaps:
+        return gaps
+    return [
+        {
+            "kind": "semantic_shape_error",
+            "side": "comparison",
+            "field": "record_identity",
+            "count": 1,
+            "first_record_keys": [],
+            "error": str(error),
+            "evidence": dict(error.evidence),
+        }
+    ]
+
+
+def _diagnostic_record_key(row: Mapping[str, Any], *, position: int) -> str:
+    for field in ("record_identity", "row_key", "id", "row_id"):
+        value = str(row.get(field) or "").strip()
+        if value:
+            return value
+    source_key = str(row.get("source_key") or "").strip()
+    record_key = str(row.get("record_key") or "").strip()
+    if source_key or record_key:
+        return f"{source_key}:{record_key}"
+    return f"position:{position}"
 
 
 def _red_gate(

@@ -112,6 +112,71 @@ def _http_json(
     return status, payload, headers
 
 
+def _collect_paginated_view_response(
+    path: str,
+    fetch_page: Any,
+) -> dict[str, Any]:
+    """Collect one revision-bound cursor chain before publishing view evidence."""
+    first = dict(fetch_page(path))
+    first_payload = _response_payload(first)
+    if not isinstance(first_payload, Mapping):
+        return first
+    aggregate = dict(first_payload)
+    list_keys = {
+        key for key, value in aggregate.items() if isinstance(value, list)
+    }
+    for key in list_keys:
+        aggregate[key] = list(aggregate[key])
+    expected_revision = _response_revision(first)
+    cursor = str(aggregate.get("next_cursor") or "").strip()
+    seen: set[str] = set()
+    while cursor:
+        if cursor in seen:
+            raise ProducerInputError("cloud_view_cursor_repeated")
+        seen.add(cursor)
+        page_path = _path_with_cursor(path, cursor)
+        page = dict(fetch_page(page_path))
+        if _response_revision(page) != expected_revision:
+            raise ProducerInputError("cloud_view_revision_changed_during_pagination")
+        page_payload = _response_payload(page)
+        if not isinstance(page_payload, Mapping):
+            raise ProducerInputError("cloud_view_page_payload_invalid")
+        for key, value in page_payload.items():
+            if isinstance(value, list):
+                aggregate.setdefault(key, [])
+                if not isinstance(aggregate[key], list):
+                    raise ProducerInputError("cloud_view_page_shape_changed")
+                aggregate[key].extend(value)
+        cursor = str(page_payload.get("next_cursor") or "").strip()
+    aggregate["next_cursor"] = ""
+    first["payload"] = aggregate
+    first["content_hash"] = canonical_hash(aggregate)
+    return first
+
+
+def _response_revision(response: Mapping[str, Any]) -> str:
+    payload = _response_payload(response)
+    payload_mapping = dict(payload) if isinstance(payload, Mapping) else {}
+    revision = str(
+        response.get("snapshot_version")
+        or payload_mapping.get("projection_revision")
+        or payload_mapping.get("revision")
+        or ""
+    ).strip()
+    if not revision:
+        raise ProducerInputError("cloud_view_revision_missing")
+    return revision
+
+
+def _path_with_cursor(path: str, cursor: str) -> str:
+    parsed = urllib.parse.urlsplit(path)
+    query = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
+    query["cursor"] = cursor
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(query), parsed.fragment)
+    )
+
+
 def _view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
     payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
     payload = dict(payload)
@@ -161,6 +226,8 @@ def _cloud_master_fixture_records(
     view_responses: Mapping[str, Mapping[str, Any]],
     project_response: Mapping[str, Any],
     vendor_response: Mapping[str, Any],
+    excluded_contract_ids: tuple[str, ...] = (),
+    excluded_off_process_ids: tuple[str, ...] = (),
 ) -> dict[str, list[dict[str, Any]]]:
     """Normalize actual HTTP readback for the eight master/view fixtures."""
     project_payload = _response_payload(project_response)
@@ -245,7 +312,8 @@ def _cloud_master_fixture_records(
         values = project_info_by_id.get(project_id)
         if values is None:
             raise ProducerInputError("cloud_project_master_info_missing")
-        row["split_result"]["is_sub_row"] = values.get("is_sub_row") or ""
+        if not row["split_result"]["is_sub_row"]:
+            row["split_result"]["is_sub_row"] = values.get("is_sub_row") or ""
 
     code_payload = _response_payload(view_responses["cost_code_dict"])
     code_rows = code_payload.get("rows") if isinstance(code_payload, Mapping) else None
@@ -254,6 +322,8 @@ def _cloud_master_fixture_records(
     code_inputs = []
     for raw in code_rows:
         row = dict(raw)
+        if str(row.get("source") or "") == "semantic_parity":
+            continue
         code = str(row.get("code") or row.get("row_key") or "")
         code_inputs.append(
             {
@@ -285,22 +355,23 @@ def _cloud_master_fixture_records(
     for raw in worker_rows:
         row = dict(raw)
         worker_id = str(row.get("id") or row.get("row_key") or "")
+        split_result = _selected(
+            row,
+            (
+                "id",
+                "worker_name",
+                "labor_trade",
+                "day_rate",
+                "hour_rate",
+                "scope_cost_code",
+            ),
+        )
+        split_result["recognized_name"] = row.get("recognized_name") or ""
         worker_inputs.append(
             {
                 "record_identity": worker_id,
                 "cost_code": str(row.get("scope_cost_code") or ""),
-                "split_result": _selected(
-                    row,
-                    (
-                        "id",
-                        "worker_name",
-                        "labor_trade",
-                        "day_rate",
-                        "hour_rate",
-                        "scope_cost_code",
-                        "recognized_name",
-                    ),
-                ),
+                "split_result": split_result,
                 "revision": row.get("revision"),
                 "deleted": False,
             }
@@ -326,9 +397,12 @@ def _cloud_master_fixture_records(
         )
         lines_by_contract.setdefault(str(line.get("contract_id") or ""), []).append(line)
     contract_inputs = []
+    excluded = {str(value) for value in excluded_contract_ids}
     for raw in contracts:
         contract = dict(raw)
         contract_id = str(contract.get("id") or contract.get("row_key") or "")
+        if contract_id in excluded:
+            continue
         contract_lines = sorted(
             lines_by_contract.get(contract_id, []), key=lambda row: str(row.get("id") or "")
         )
@@ -376,6 +450,7 @@ def _cloud_master_fixture_records(
     if not isinstance(off_process_rows, list):
         raise ProducerInputError("cloud_off_process_cost_rows_invalid")
     off_process_inputs = []
+    excluded_off_process = {str(value) for value in excluded_off_process_ids}
     for raw in off_process_rows:
         row = dict(raw)
         raw_json = row.get("raw_json")
@@ -387,6 +462,8 @@ def _cloud_master_fixture_records(
             if str(metadata.get("source_window") or "") == "semantic_parity":
                 continue
         identity = str(row.get("off_process_cost_id") or row.get("id") or "")
+        if identity in excluded_off_process:
+            continue
         off_process_inputs.append(
             {
                 "record_identity": identity,
@@ -420,6 +497,8 @@ def _cloud_master_fixture_records(
     recognition_inputs = []
     for raw in supplier_rows:
         row = dict(raw)
+        if str(row.get("group_key") or "").startswith("master:"):
+            continue
         values = row.get("values")
         if not isinstance(values, Mapping):
             raise ProducerInputError("cloud_supplier_row_invalid")
@@ -696,7 +775,7 @@ def _pg_readback(
         )
         source_count = int(cur.fetchone()["count"])
         cur.execute(
-            """select leaf.source_key,leaf.record_key,leaf.row_id,leaf.parent_row_id,
+            """select leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,leaf.parent_row_id,
             leaf.level,leaf.sort_order,leaf.is_leaf,leaf.project_name,leaf.cost_code,
             leaf.recognized_project_id,leaf.recognized_project_state,
             leaf.recognized_project_name,leaf.recognized_cost_code,
@@ -848,6 +927,21 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str
         raise ProducerInputError("cloud_leaf_contract_attribution_invalid")
     source_deleted = bool(row.get("source_is_deleted"))
     effective = _include_in_dynamic_is_effective(row)
+    raw_warning_flags = row.get("warning_flags")
+    if raw_warning_flags in (None, ""):
+        warning_flags: list[Any] = []
+    elif isinstance(raw_warning_flags, list):
+        warning_flags = list(raw_warning_flags)
+    elif isinstance(raw_warning_flags, str):
+        try:
+            parsed_warning_flags = json.loads(raw_warning_flags)
+        except json.JSONDecodeError as exc:
+            raise ProducerInputError("cloud_leaf_warning_flags_invalid") from exc
+        if not isinstance(parsed_warning_flags, list):
+            raise ProducerInputError("cloud_leaf_warning_flags_invalid")
+        warning_flags = parsed_warning_flags
+    else:
+        raise ProducerInputError("cloud_leaf_warning_flags_invalid")
     return {
         "leaf_identity": f"{row['source_key']}:{row['record_key']}:{row['row_id']}",
         "parent_stable_identity": f"{row['source_key']}:{row['record_key']}",
@@ -867,7 +961,7 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str
         "manual_override_state": {
             "is_user_modified": bool(row["is_user_modified"]),
             "split_basis": str(row.get("split_basis") or ""),
-            "warning_flags": row.get("warning_flags"),
+            "warning_flags": warning_flags,
         },
         "contract_attribution": contracts,
         "vendor_attribution": {
@@ -875,8 +969,8 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str
             "vendor_name": str(row.get("vendor_name") or ""),
         },
         "other_attribution": {
-            "output_revision": int(row["output_revision"]),
-            "level": int(row["level"]),
+            "record_id": int(row["record_id"]),
+            "source_key": str(row["source_key"]),
         },
         "deleted": source_deleted,
         "effective": effective and not source_deleted,
@@ -886,7 +980,10 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: float) -> dict[str
 
 
 def _contract_operation_records(
-    pg: Mapping[str, Any], response: Mapping[str, Any]
+    pg: Mapping[str, Any],
+    response: Mapping[str, Any],
+    *,
+    abstract_record_identity: str,
 ) -> list[dict[str, Any]]:
     target = pg.get("contract_target")
     leaves = pg.get("leaf_rows")
@@ -911,9 +1008,36 @@ def _contract_operation_records(
     revision = int(response.get("revision") or 0)
     if revision < 1:
         raise ProducerInputError("contract_authoritative_revision_missing")
+    clean_abstract_identity = str(abstract_record_identity or "").strip()
+    if not clean_abstract_identity:
+        raise ProducerInputError("contract_abstract_identity_missing")
+    required_rollup_aliases = {
+        "incurred_cost": ("summary_incurred_cost",),
+        "paid_amount": ("summary_paid_amount",),
+        "pending_cost": ("summary_pending_cost",),
+        "dynamic_cost": ("summary_dynamic_cost",),
+        "remaining_unpaid": ("summary_remaining_payment",),
+        "budget_overrun": ("summary_budget_overrun",),
+    }
+    source_field_report = _cloud_leaf_source_field_report(
+        [
+            {
+                "source_key": source_key,
+                "record_key": record_key,
+                "values": rollup,
+            }
+        ],
+        required_aliases=required_rollup_aliases,
+        value_field="values",
+    )
+    if not source_field_report["ready"]:
+        raise ProducerInputError(
+            "cloud_leaf_source_field_missing:"
+            + json.dumps(source_field_report, ensure_ascii=False, sort_keys=True)
+        )
     record = semantic_record_from_input(
         {
-            "record_identity": parent_identity,
+            "record_identity": clean_abstract_identity,
             "project": str(target.get("recognized_project_id") or ""),
             "cost_code": str(target.get("recognized_cost_code") or ""),
             "amount": target["bound_parent_amount"],
@@ -930,6 +1054,39 @@ def _contract_operation_records(
         deleted=bool(target.get("source_is_deleted")),
     )
     return [record]
+
+
+def _cloud_leaf_source_field_report(
+    rows: list[Mapping[str, Any]],
+    *,
+    required_aliases: Mapping[str, tuple[str, ...]],
+    value_field: str = "raw_json",
+) -> dict[str, Any]:
+    """Aggregate every missing canonical source field by source and stable key."""
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for row in rows:
+        source_key = str(row.get("source_key") or "").strip() or "<missing-source>"
+        record_key = str(row.get("record_key") or "").strip() or "<missing-record>"
+        raw = row.get(value_field)
+        raw_mapping = dict(raw) if isinstance(raw, Mapping) else {}
+        for field, aliases in required_aliases.items():
+            if any(alias in raw_mapping and raw_mapping[alias] is not None for alias in aliases):
+                continue
+            grouped.setdefault((str(field), source_key), []).append(record_key)
+    categories = [
+        {
+            "field": field,
+            "source_key": source_key,
+            "count": len(record_keys),
+            "first_record_keys": record_keys[:10],
+        }
+        for (field, source_key), record_keys in sorted(grouped.items())
+    ]
+    return {
+        "ready": not categories,
+        "missing_total": sum(item["count"] for item in categories),
+        "categories": categories,
+    }
 
 
 def _bind_off_process_payment_request(
@@ -1016,6 +1173,7 @@ def main(argv: list[str] | None = None) -> int:
             contract_ids=contract_ids,
         )
         operation_responses: dict[str, Any] = {}
+        off_process_parent_ids: list[str] = []
         api_trace = []
         for operation in REQUIRED_OPERATION_SEQUENCE:
             requests = build_cloud_operation_requests(
@@ -1058,6 +1216,11 @@ def main(argv: list[str] | None = None) -> int:
                     operation_responses[operation] = response
                 elif operation == "offprocess_payments" and request["phase"] == "setup":
                     _bind_off_process_payment_request(requests, response)
+                    authoritative = response.get("authoritative")
+                    if isinstance(authoritative, Mapping):
+                        parent_id = str(authoritative.get("off_process_cost_id") or "").strip()
+                        if parent_id:
+                            off_process_parent_ids.append(parent_id)
         parent_amounts = scenario.get("parent_amounts")
         if not isinstance(parent_amounts, Mapping) or not parent_amounts:
             raise ProducerInputError("parent_amounts_missing")
@@ -1076,14 +1239,24 @@ def main(argv: list[str] | None = None) -> int:
         for account, token in tokens.items():
             views = {}
             for view, path in view_paths.items():
-                _status, response, _headers = _http_json(
-                    api_url,
-                    method="GET",
-                    path=str(path),
-                    token=token,
-                    actor_session_id=sessions[account],
-                    operation_id=f"{run_id}:view:{account}:{view}",
-                )
+                def fetch_page(
+                    page_path: str,
+                    *,
+                    bound_token: str = token,
+                    bound_account: str = account,
+                    bound_view: str = view,
+                ) -> dict[str, Any]:
+                    _status, page, _headers = _http_json(
+                        api_url,
+                        method="GET",
+                        path=page_path,
+                        token=bound_token,
+                        actor_session_id=sessions[bound_account],
+                        operation_id=f"{run_id}:view:{bound_account}:{bound_view}",
+                    )
+                    return page
+
+                response = _collect_paginated_view_response(str(path), fetch_page)
                 if account == "account_a":
                     raw_account_a_views[str(view)] = response
                 views[str(view)] = (
@@ -1108,9 +1281,42 @@ def main(argv: list[str] | None = None) -> int:
             actor_session_id=sessions["account_a"],
             operation_id=f"{run_id}:fixture:vendors",
         )
+        fixture_view_responses = dict(raw_account_a_views)
+        for fixture_view, fixture_path in {
+            "contract_ledger": "/read-models/contract-ledger",
+            "supplier": "/read-models/analysis/supplier",
+            "off_process_cost": "/read-models/off-process-costs",
+        }.items():
+            def fetch_fixture_page(
+                page_path: str,
+                *,
+                bound_fixture_view: str = fixture_view,
+            ) -> dict[str, Any]:
+                _status, page, _headers = _http_json(
+                    api_url,
+                    method="GET",
+                    path=page_path,
+                    token=tokens["account_a"],
+                    actor_session_id=sessions["account_a"],
+                    operation_id=f"{run_id}:fixture:{bound_fixture_view}",
+                )
+                return page
+
+            fixture_view_responses[fixture_view] = _collect_paginated_view_response(
+                fixture_path,
+                fetch_fixture_page,
+            )
         operation_evidence = {
             key: (
-                _contract_operation_records(pg, value)
+                _contract_operation_records(
+                    pg,
+                    value,
+                    abstract_record_identity=str(
+                        operation_inputs["contract_attribution"]
+                        .get("payload", {})
+                        .get("record_identity", "")
+                    ),
+                )
                 if key == "contract_attribution"
                 else _semantic_records(value, source=f"operation:{key}")
             )
@@ -1122,9 +1328,11 @@ def main(argv: list[str] | None = None) -> int:
             "postgres": pg,
         }
         fixture_records = _cloud_master_fixture_records(
-            view_responses=raw_account_a_views,
+            view_responses=fixture_view_responses,
             project_response=project_response,
             vendor_response=vendor_response,
+            excluded_contract_ids=tuple(contract_ids),
+            excluded_off_process_ids=tuple(off_process_parent_ids),
         )
         fixtures = {
             fixture_id: (

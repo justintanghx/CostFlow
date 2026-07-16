@@ -647,7 +647,12 @@ def apply_reference_operations(
         ).strip()
         if not identity:
             raise ProducerInputError(f"operation_entity_identity_missing:{operation}")
-        current = deepcopy(state.get(identity, payload))
+        revision_identity = (
+            "ai_cost_analysis:lifecycle"
+            if operation in {"create", "edit", "delete", "restore"}
+            else f"{CLOUD_OPERATION_ADAPTERS[operation]['entity_type']}:{operation}"
+        )
+        current = deepcopy(state.get(revision_identity, payload))
         if operation in {"create", "reimport"}:
             current = deepcopy(payload)
         elif operation in {"edit", "dict_revision", "contract_attribution", "offprocess_payments"}:
@@ -658,17 +663,17 @@ def apply_reference_operations(
             current["deleted"] = False
         elif operation == "concurrent_edit":
             expected = int(raw.get("expected_revision") or 0)
-            actual = revision_by_identity.get(identity, 0)
+            actual = revision_by_identity.get(revision_identity, 0)
             if expected != actual:
-                current = deepcopy(state.get(identity, current))
+                current = deepcopy(state.get(revision_identity, current))
             else:
                 current.update(payload)
         elif operation == "job_retry":
-            current = deepcopy(state.get(identity, current))
-        revision = revision_by_identity.get(identity, 0) + (0 if operation == "job_retry" else 1)
-        revision_by_identity[identity] = revision
+            current = deepcopy(state.get(revision_identity, current))
+        revision = revision_by_identity.get(revision_identity, 0) + 1
+        revision_by_identity[revision_identity] = revision
         current["entity_id"] = identity
-        state[identity] = deepcopy(current)
+        state[revision_identity] = deepcopy(current)
         outputs[operation] = [
             semantic_record_from_input(current, revision=revision, deleted=current.get("deleted"))
         ]

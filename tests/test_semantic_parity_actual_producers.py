@@ -83,6 +83,8 @@ def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tm
                 str(database),
                 "--legacy-root",
                 str(legacy_root),
+                "--project-id",
+                "project-1",
                 "--output",
                 str(output),
             ]
@@ -94,6 +96,7 @@ def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tm
         "db_path": database,
         "output": output,
         "legacy_root": legacy_root,
+        "project_id": "project-1",
     }
 
 
@@ -255,11 +258,15 @@ def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
         },
     }
 
-    records = cloud._contract_operation_records(pg, {"revision": 9})
+    records = cloud._contract_operation_records(
+        pg,
+        {"revision": 9},
+        abstract_record_identity="semantic-parity-record",
+    )
 
     assert records == [
         {
-            "record_identity": "speed_lark:record-1",
+            "record_identity": "semantic-parity-record",
             "project": "project-1",
             "cost_code": "01-100",
             "amount": "125.00",
@@ -766,6 +773,7 @@ def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() ->
     row = {
         "source_key": "ramp",
         "record_key": "r-1",
+        "record_id": 17,
         "row_id": "leaf-1",
         "sort_order": 2,
         "recognized_project_id": "p-1",
@@ -785,7 +793,7 @@ def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() ->
         "recognized_project_state": "confirmed",
         "recognized_cost_code_state": "confirmed",
         "split_basis": "manual",
-        "warning_flags": "",
+        "warning_flags": '["manual"]',
         "output_revision": 7,
         "level": 1,
         "is_leaf": True,
@@ -800,9 +808,41 @@ def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() ->
     assert leaf["currency"] == BASE_CURRENCY == "USD"
     assert leaf["contract_attribution"] == ["c-1"]
     assert leaf["vendor_attribution"] == {"vendor_id": "v-1", "vendor_name": "Vendor 1"}
+    assert leaf["manual_override_state"]["warning_flags"] == ["manual"]
+    assert leaf["other_attribution"] == {"record_id": 17, "source_key": "ramp"}
     assert leaf["deleted"] is False
     assert leaf["effective"] is True
     assert leaf["rounding_delta"] == "0.25"
+
+
+@pytest.mark.parametrize("value", ["not-json", "{}", 1])
+def test_cloud_leaf_evidence_rejects_invalid_warning_flags(value) -> None:
+    row = {
+        "source_key": "ramp",
+        "record_key": "r-1",
+        "record_id": 17,
+        "row_id": "leaf-1",
+        "sort_order": 1,
+        "recognized_project_id": "",
+        "recognized_project_name": "",
+        "project_name": "",
+        "recognized_cost_code": "",
+        "cost_code": "",
+        "recognized_cost_code_desc": "",
+        "split_amount": 1,
+        "contract_ids_json": "[]",
+        "source_is_deleted": 0,
+        "include_in_dynamic": "yes",
+        "is_user_modified": False,
+        "recognized_project_state": "",
+        "recognized_cost_code_state": "",
+        "split_basis": "",
+        "warning_flags": value,
+        "is_leaf": True,
+    }
+
+    with pytest.raises(ProducerInputError, match="cloud_leaf_warning_flags_invalid"):
+        cloud._leaf_evidence(row, rounding_delta=0)
 
 
 @pytest.mark.parametrize("parent_amounts", [{}, {"ramp:r-1": "not-an-amount"}])
@@ -894,8 +934,297 @@ def test_fixed_operation_oracle_applies_delete_restore_and_idempotent_retry() ->
 
     assert output["delete"][0]["deleted"] is True
     assert output["restore"][0]["deleted"] is False
-    assert output["job_retry"][0]["revision"] == output["offprocess_payments"][0]["revision"]
+    assert output["create"][0]["revision"] == 1
+    assert output["edit"][0]["revision"] == 2
+    assert output["delete"][0]["revision"] == 3
+    assert output["restore"][0]["revision"] == 4
+    assert all(
+        output[operation][0]["revision"] == 1
+        for operation in (
+            "reimport",
+            "dict_revision",
+            "contract_attribution",
+            "offprocess_payments",
+            "job_retry",
+            "concurrent_edit",
+        )
+    )
     assert set(output) == set(REQUIRED_OPERATION_SEQUENCE)
+
+
+def test_cloud_view_page_collector_preserves_one_revision_and_all_rows() -> None:
+    calls = []
+    responses = {
+        "": {
+            "snapshot_version": "view-r7",
+            "payload": {"rows": [{"row_key": "a"}], "next_cursor": "cursor-1"},
+        },
+        "cursor-1": {
+            "snapshot_version": "view-r7",
+            "payload": {"rows": [{"row_key": "b"}], "next_cursor": ""},
+        },
+    }
+
+    def fetch(path: str):
+        calls.append(path)
+        cursor = "cursor-1" if "cursor=cursor-1" in path else ""
+        return responses[cursor]
+
+    response = cloud._collect_paginated_view_response(
+        "/read-models/analysis/supplier?project_ids=B001",
+        fetch,
+    )
+
+    assert [row["row_key"] for row in response["payload"]["rows"]] == ["a", "b"]
+    assert response["payload"]["next_cursor"] == ""
+    assert calls == [
+        "/read-models/analysis/supplier?project_ids=B001",
+        "/read-models/analysis/supplier?project_ids=B001&cursor=cursor-1",
+    ]
+
+
+def test_contract_operation_reports_all_missing_rollup_fields_at_once() -> None:
+    pg = {
+        "leaf_rows": [
+            {
+                "parent_stable_identity": "speed_lark:record-1",
+                "leaf_identity": "speed_lark:record-1:leaf-1",
+            }
+        ],
+        "contract_target": {
+            "source_key": "speed_lark",
+            "record_key": "record-1",
+            "recognized_project_id": "project-1",
+            "recognized_cost_code": "01-100",
+            "bound_parent_amount": "125.00",
+            "contract_ids_json": "[]",
+            "rollup_values": {"summary_incurred_cost": "125.00"},
+        },
+    }
+
+    with pytest.raises(ProducerInputError) as caught:
+        cloud._contract_operation_records(
+            pg,
+            {"revision": 1},
+            abstract_record_identity="semantic-parity-record",
+        )
+
+    message = str(caught.value)
+    assert message.startswith("cloud_leaf_source_field_missing:")
+    assert '"missing_total": 5' in message
+    for field in (
+        "budget_overrun",
+        "dynamic_cost",
+        "paid_amount",
+        "pending_cost",
+        "remaining_unpaid",
+    ):
+        assert f'"field": "{field}"' in message
+    assert '"source_key": "speed_lark"' in message
+    assert '"first_record_keys": ["record-1"]' in message
+
+
+def test_cloud_leaf_source_gap_report_collects_every_category_and_first_keys() -> None:
+    rows = [
+        {
+            "source_key": "ramp",
+            "record_key": "r-1",
+            "raw_json": {"amount": 10},
+        },
+        {
+            "source_key": "ramp",
+            "record_key": "r-2",
+            "raw_json": {"project": "P1"},
+        },
+        {
+            "source_key": "speed_lark",
+            "record_key": "s-1",
+            "raw_json": {},
+        },
+    ]
+
+    report = cloud._cloud_leaf_source_field_report(
+        rows,
+        required_aliases={
+            "amount": ("amount", "费用金额"),
+            "project": ("project", "项目"),
+        },
+    )
+
+    assert report["ready"] is False
+    assert report["missing_total"] == 4
+    assert report["categories"] == [
+        {
+            "field": "amount",
+            "source_key": "ramp",
+            "count": 1,
+            "first_record_keys": ["r-2"],
+        },
+        {
+            "field": "amount",
+            "source_key": "speed_lark",
+            "count": 1,
+            "first_record_keys": ["s-1"],
+        },
+        {
+            "field": "project",
+            "source_key": "ramp",
+            "count": 1,
+            "first_record_keys": ["r-1"],
+        },
+        {
+            "field": "project",
+            "source_key": "speed_lark",
+            "count": 1,
+            "first_record_keys": ["s-1"],
+        },
+    ]
+
+
+def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> None:
+    view_responses = {
+        "project_info": {
+            "payload": {
+                "rows": [
+                    {
+                        "row_key": "project-child",
+                        "profile_revision": 3,
+                        "values": {"project_id": "project-child", "is_sub_row": ""},
+                    }
+                ]
+            }
+        },
+        "cost_code_dict": {
+            "payload": {
+                "rows": [
+                    {"row_key": "03-10", "code": "03-10", "source": "legacy", "revision": 1},
+                    {
+                        "row_key": "semantic-code",
+                        "code": "semantic-code",
+                        "source": "semantic_parity",
+                        "revision": 1,
+                    },
+                ]
+            }
+        },
+        "worker_roster": {
+            "payload": {
+                "rows": [
+                    {
+                        "row_key": "worker-1",
+                        "id": "worker-1",
+                        "worker_name": "Worker",
+                        "scope_cost_code": "03-10",
+                        "recognized_name": None,
+                        "revision": 1,
+                    }
+                ]
+            }
+        },
+        "contract_ledger": {
+            "payload": {
+                "contracts": [
+                    {"id": "contract-1", "project_id": "project-child", "revision": 1},
+                    {"id": "semantic-contract", "project_id": "project-child", "revision": 1},
+                ],
+                "lines": [],
+            }
+        },
+        "off_process_cost": {
+            "payload": {
+                "rows": [
+                    {"off_process_cost_id": "off-1", "amount": 10, "revision": 1},
+                    {"off_process_cost_id": "semantic-off", "amount": 20, "revision": 1},
+                ]
+            }
+        },
+        "supplier": {
+            "payload": {
+                "rows": [
+                    {"group_key": "master:vendor-1", "values": {"vendor_id": "vendor-1"}},
+                    {
+                        "group_key": "recognized:vendor-1",
+                        "values": {
+                            "vendor_id": "vendor-1",
+                            "vendor_name": "Vendor",
+                            "flow_count": 2,
+                            "split_amount": 30,
+                        },
+                    },
+                ]
+            }
+        },
+    }
+
+    fixtures = cloud._cloud_master_fixture_records(
+        view_responses=view_responses,
+        project_response={
+            "payload": [
+                {
+                    "project_uid": "project-child",
+                    "project_name": "Child",
+                    "explicit_parent_uid": "project-parent",
+                    "revision": 2,
+                }
+            ]
+        },
+        vendor_response={
+            "payload": [
+                {
+                    "vendor_uid": "vendor-1",
+                    "vendor_name": "Vendor",
+                    "revision": 4,
+                }
+            ]
+        },
+        excluded_contract_ids=("semantic-contract",),
+        excluded_off_process_ids=("semantic-off",),
+    )
+
+    assert [row["record_identity"] for row in fixtures["import.cost_code_dict.v1"]] == ["03-10"]
+    assert [row["record_identity"] for row in fixtures["import.contract_ledger.v1"]] == [
+        "contract-1"
+    ]
+    assert [row["record_identity"] for row in fixtures["import.off_process_cost.v1"]] == ["off-1"]
+    assert fixtures["import.project_master.v1"][0]["split_result"]["is_sub_row"]
+    assert fixtures["import.worker_roster.v1"][0]["split_result"]["recognized_name"] == ""
+    assert len(fixtures["recognition.vendor.v1"]) == 1
+
+
+def test_legacy_view_scope_uses_only_project_bound_source_records() -> None:
+    context = types.SimpleNamespace(
+        records=[
+            types.SimpleNamespace(record_id=1),
+            types.SimpleNamespace(record_id=2),
+            types.SimpleNamespace(record_id=3),
+        ],
+        engine=types.SimpleNamespace(
+            all_rows={
+                "one": types.SimpleNamespace(
+                    record_id=1,
+                    level=0,
+                    is_off_process=False,
+                    recognized_project_id="project-1",
+                ),
+                "two": types.SimpleNamespace(
+                    record_id=2,
+                    level=0,
+                    is_off_process=False,
+                    recognized_project_id="project-2",
+                ),
+                "three": types.SimpleNamespace(
+                    record_id=3,
+                    level=3,
+                    is_off_process=True,
+                    recognized_project_id="project-1",
+                ),
+            }
+        ),
+    )
+
+    records = legacy._records_for_project(context, project_id="project-1")
+
+    assert [record.record_id for record in records] == [1]
 
 
 def test_shared_canonical_view_projector_is_fixed_fourteen_view_contract() -> None:

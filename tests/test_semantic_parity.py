@@ -185,6 +185,66 @@ def test_matrix_evaluation_requires_zero_diff_for_every_reimplemented_fixture() 
     ]
 
 
+def test_matrix_evaluation_accepts_only_the_tracked_empty_off_process_baseline() -> None:
+    matrix = load_migration_matrix()
+    record = _semantic_record("record-1")
+    fixture_ids = {
+        rule["differential_fixture"]
+        for rule in matrix["rules"]
+        if rule["classification"] == "REIMPLEMENTED" and rule.get("differential_fixture")
+    }
+    fixtures = {
+        fixture_id: {"reference": [record], "candidate": [deepcopy(record)]}
+        for fixture_id in fixture_ids
+    }
+    fixtures["import.off_process_cost.v1"] = {"reference": [], "candidate": []}
+
+    evaluated = evaluate_migration_matrix(matrix, differential_fixtures=fixtures)
+
+    assert evaluated["ready"] is True
+    fixtures["import.contract_ledger.v1"] = {"reference": [], "candidate": []}
+    red = evaluate_migration_matrix(matrix, differential_fixtures=fixtures)
+    contract = next(
+        result for result in red["results"] if result["rule_id"] == "import.contract_ledger"
+    )
+    assert contract["status"] == "RED"
+    assert contract["reason"] == "differential_fixture_malformed"
+
+
+def test_gate_collects_all_view_shape_gaps_without_discarding_green_leaf_evidence() -> None:
+    matrix = load_migration_matrix()
+    scenario = _gate_scenario()
+    legacy = _gate_evidence(matrix, execution_path="legacy_canonical_pure")
+    cloud = _gate_evidence(matrix, execution_path="cloud_api_job_postgres")
+    cloud["views"]["cost_summary"]["details"] = [
+        {"row_key": "project-1", "values": {"dynamic_cost": 10}},
+        {"id": "project-2", "values": {"dynamic_cost": 20}},
+    ]
+
+    result = run_business_semantic_parity_gate(
+        matrix=matrix,
+        scenario=scenario,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(cloud),
+    )
+
+    assert result["ready"] is False
+    assert result["leaf_multiset"]["ready"] is True
+    assert result["matrix"]["ready"] is True
+    gaps = [
+        difference
+        for difference in result["view_differences"]
+        if difference.get("kind") == "semantic_shape_gap"
+        and difference.get("view") == "cost_summary"
+        and difference.get("comparison") == "legacy_to_cloud"
+    ]
+    by_field = {gap["field"]: gap for gap in gaps}
+    assert by_field["record_identity"]["count"] == 2
+    assert by_field["record_identity"]["first_record_keys"] == ["project-1", "project-2"]
+    assert by_field["project"]["count"] == 2
+    assert "evidence.semantic_shape" not in result["uncovered"]
+
+
 def test_complex_financial_golden_is_a_fixed_independent_oracle() -> None:
     fixture = complex_financial_golden_fixture()
 
@@ -361,9 +421,7 @@ def test_gate_evidence_is_deterministic_json_with_sha256(tmp_path) -> None:
     assert first["sha256"] == second["sha256"]
     assert (tmp_path / "first.json").read_text(encoding="utf-8").endswith("\n")
     with pytest.raises(SemanticParityError, match="different bytes"):
-        write_semantic_parity_evidence(
-            tmp_path / "first.json", {**evidence, "ready": False}
-        )
+        write_semantic_parity_evidence(tmp_path / "first.json", {**evidence, "ready": False})
 
 
 def test_gate_fails_closed_for_identity_malformed_operation_and_unauthorized_change() -> None:

@@ -195,7 +195,14 @@ def _load_legacy_correctness_oracle(legacy_root: Path) -> Any:
     return module
 
 
-def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Path) -> int:
+def _worker(
+    *,
+    artifact_path: Path,
+    db_path: Path,
+    output: Path,
+    legacy_root: Path,
+    project_id: str,
+) -> int:
     oracle = _load_legacy_correctness_oracle(legacy_root)
 
     artifact = _load_json(artifact_path)
@@ -204,7 +211,10 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
         raise ProducerInputError("legacy_oracle_database_unreadable")
     try:
         leaves, source_records = _legacy_actual_rows(context, artifact)
-        snapshot = oracle.view_snapshot(context)
+        snapshot = oracle.view_snapshot(
+            context,
+            records=_records_for_project(context, project_id=project_id),
+        )
         project_budget_view = _legacy_project_budget_view(context)
         fixture_records = _legacy_fixture_records(context)
         view_amount_cells = {
@@ -236,6 +246,20 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
     finally:
         context.db.close()
     return 0
+
+
+def _records_for_project(context: Any, *, project_id: str) -> list[Any]:
+    clean_project_id = str(project_id or "").strip()
+    if not clean_project_id:
+        raise ProducerInputError("legacy_runtime_project_id_missing")
+    record_ids = {
+        int(split.record_id)
+        for split in context.engine.all_rows.values()
+        if int(split.level) in (0, 3)
+        and not bool(getattr(split, "is_off_process", False))
+        and str(getattr(split, "recognized_project_id", "") or "") == clean_project_id
+    }
+    return [record for record in context.records if int(record.record_id) in record_ids]
 
 
 def _mapping(row: Any) -> dict[str, Any]:
@@ -729,16 +753,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--legacy-db", type=Path)
     parser.add_argument("--legacy-root", type=Path)
+    parser.add_argument("--project-id")
     args = parser.parse_args(argv)
     try:
         if args.worker:
-            if not args.artifact or not args.legacy_db or not args.legacy_root:
+            if not args.artifact or not args.legacy_db or not args.legacy_root or not args.project_id:
                 raise ProducerInputError("legacy_worker_inputs_missing")
             return _worker(
                 artifact_path=args.artifact,
                 db_path=args.legacy_db,
                 output=args.output,
                 legacy_root=args.legacy_root,
+                project_id=args.project_id,
             )
         if args.scenario is None:
             raise ProducerInputError("scenario_input_missing")
@@ -758,6 +784,12 @@ def main(argv: list[str] | None = None) -> int:
         db_binding = producer.get("legacy_oracle_db")
         if not isinstance(db_binding, Mapping):
             raise ProducerInputError("legacy_oracle_database_binding_missing")
+        runtime_scope = producer.get("runtime_scope")
+        if not isinstance(runtime_scope, Mapping):
+            raise ProducerInputError("legacy_runtime_scope_missing")
+        project_id = str(runtime_scope.get("project_id") or "").strip()
+        if not project_id:
+            raise ProducerInputError("legacy_runtime_project_id_missing")
         with tempfile.TemporaryDirectory(prefix="costflow-legacy-semantic-") as temp_dir:
             db_path = copy_bound_sqlite_triplet(
                 db_binding,
@@ -775,6 +807,8 @@ def main(argv: list[str] | None = None) -> int:
                     str(db_path),
                     "--legacy-root",
                     str(legacy_root),
+                    "--project-id",
+                    project_id,
                     "--output",
                     str(worker_out),
                 ],
