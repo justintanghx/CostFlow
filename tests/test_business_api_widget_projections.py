@@ -11,7 +11,7 @@ from business_api.widget_projections import metrics_widget_payload, payment_widg
 from costflow.services.cloud_runtime import CloudScope, SnapshotEnvelope, SnapshotManifest
 from costflow.services.cloud_view_authority import (
     COMPOSITE_WIDGET_FIELDS,
-    canonical_content_hash,
+    canonical_snapshot_content_hash,
     validate_view_snapshot,
 )
 
@@ -230,7 +230,7 @@ def test_org_budget_snapshot_matches_desktop_composite_contract() -> None:
         manifest=SnapshotManifest(
             scope=scope,
             revision="budget-org:1",
-            content_hash=canonical_content_hash(payload),
+            content_hash=canonical_snapshot_content_hash(payload),
             event_sequence=1,
         ),
         payload=payload,
