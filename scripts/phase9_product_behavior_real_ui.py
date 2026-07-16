@@ -1627,20 +1627,28 @@ class _TrackedCostFlowProbe:
                 )
             }
             rows_with_links = []
-            for row in model.rows():
+            for row_index, row in enumerate(model.rows()):
                 cells = dict(getattr(row, "cells", {}) or {})
                 source_key = str(cells.get("source_key") or "").casefold()
                 url = str(cells.get("url") or cells.get("link") or "").strip()
                 if source_key in grouped and url:
                     grouped[source_key].append(url)
-                    rows_with_links.append(cells)
-            with patch(
-                "costflow.services.link_opening._qt_open",
-                side_effect=lambda url: opened.append(str(url)) or True,
-            ):
-                for row in rows_with_links:
-                    if not self.window._v2_open_authoritative_record_link(row):
-                        raise HarnessError("real authoritative row link UI entry rejected")
+                    rows_with_links.append((row_index, cells))
+            if self.context.kind == "old":
+                with patch(
+                    "webbrowser.open",
+                    side_effect=lambda url: opened.append(str(url)) or True,
+                ):
+                    for row_index, _row in rows_with_links:
+                        self.window.open_link(row_index)
+            else:
+                with patch(
+                    "costflow.services.link_opening._qt_open",
+                    side_effect=lambda url: opened.append(str(url)) or True,
+                ):
+                    for _row_index, row in rows_with_links:
+                        if not self.window._v2_open_authoritative_record_link(row):
+                            raise HarnessError("real authoritative row link UI entry rejected")
             for key in ("speed_lark", "payment_lark", "ramp"):
                 grouped[key] = sorted(set(grouped[key]))
             grouped["dispatched"] = opened
@@ -2021,6 +2029,30 @@ def _build_current_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
     )
 
 
+def _initialize_old_window(window, app) -> None:
+    """Run the confirmed 2.1.27 launcher's post-construction data sequence."""
+
+    os.environ.setdefault("PYTEST_CURRENT_TEST", "product-behavior-terminal")
+    window.ensure_db_only()
+    window.ensure_costflow()
+    window.ask_initial_lark_refresh()
+    deadline = time.monotonic() + float(
+        os.environ.get("COSTFLOW_PRODUCT_BEHAVIOR_OLD_STARTUP_TIMEOUT_SECONDS") or 600.0
+    )
+    while True:
+        app.processEvents()
+        worker = getattr(window, "_costflow_load_worker", None)
+        records = getattr(window, "all_records", []) or []
+        if records and (worker is None or not worker.isRunning()):
+            app.processEvents()
+            return
+        if worker is not None and not worker.isRunning() and not records:
+            raise HarnessError("2.1.27 read-only profile produced no loaded source records")
+        if time.monotonic() >= deadline:
+            raise HarnessError("2.1.27 read-only profile startup load timed out")
+        time.sleep(0.001)
+
+
 def _build_old_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
     profile_archive = Path(_environment_value("COSTFLOW_PRODUCT_BEHAVIOR_OLD_PROFILE_ARCHIVE"))
     profile_sha256 = _environment_value("COSTFLOW_PRODUCT_BEHAVIOR_OLD_PROFILE_SHA256")
@@ -2053,6 +2085,7 @@ def _build_old_probe(context: HarnessContext, app) -> _TrackedCostFlowProbe:
     app.processEvents()
     if not window.isVisible() or not window.isEnabled():
         raise HarnessError("real 2.1.27 MainWindow did not become interactive")
+    _initialize_old_window(window, app)
 
     def close() -> None:
         from unittest.mock import patch

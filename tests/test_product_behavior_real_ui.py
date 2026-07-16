@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +113,58 @@ def test_real_window_identity_binds_actual_costflow_class_and_source(real_main_w
     assert identity["class"] == "costflow.app.main_window.MainWindow"
     assert Path(identity["source"]) == (ROOT / "costflow/app/main_window.py").resolve()
     assert len(identity["source_sha256"]) == 64
+
+
+def test_old_reference_startup_runs_real_launcher_data_sequence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    class Window:
+        _costflow_load_worker = None
+        all_records = []
+
+        def ensure_db_only(self) -> None:
+            calls.append("ensure_db_only")
+
+        def ensure_costflow(self) -> None:
+            calls.append("ensure_costflow")
+
+        def ask_initial_lark_refresh(self) -> None:
+            calls.append("ask_initial_lark_refresh")
+            self.all_records = [{"record_key": "reference-row"}]
+
+    app = SimpleNamespace(processEvents=lambda: calls.append("processEvents"))
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+
+    harness._initialize_old_window(Window(), app)
+
+    assert calls[:3] == [
+        "ensure_db_only",
+        "ensure_costflow",
+        "ask_initial_lark_refresh",
+    ]
+    assert calls[-1] == "processEvents"
+    assert os.environ["PYTEST_CURRENT_TEST"] == "product-behavior-terminal"
+
+
+def test_old_reference_startup_fails_closed_on_empty_profile() -> None:
+    class FinishedWorker:
+        @staticmethod
+        def isRunning() -> bool:
+            return False
+
+    window = SimpleNamespace(
+        ensure_db_only=lambda: None,
+        ensure_costflow=lambda: None,
+        ask_initial_lark_refresh=lambda: None,
+        _costflow_load_worker=FinishedWorker(),
+        all_records=[],
+    )
+    app = SimpleNamespace(processEvents=lambda: None)
+
+    with pytest.raises(harness.HarnessError, match="produced no loaded source records"):
+        harness._initialize_old_window(window, app)
 
 
 def test_tracked_probe_clicks_real_costflow_view_control(real_main_window, tmp_path: Path) -> None:
@@ -1150,6 +1203,61 @@ def test_terminal_uses_cloud_row_key_when_record_id_is_local_sentinel() -> None:
     )
 
     assert harness._record_id(row) == "project:project-a"
+
+
+def test_old_reference_link_scenario_uses_the_legacy_row_entry(
+    real_main_window,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import webbrowser
+
+    context = harness.HarnessContext(
+        kind="old",
+        phase="behavior",
+        fixture={},
+        fixture_path=tmp_path / "fixture.json",
+        profile_root=tmp_path,
+        contract={"required_imports": []},
+        entry_inventory={},
+        runtime_root=ROOT,
+        runtime_binding=_git_binding(),
+    )
+    probe = harness._TrackedCostFlowProbe(
+        context=context,
+        window=real_main_window,
+        close_callback=lambda: None,
+        cleanup_callback=lambda: None,
+        backend="isolated_read_only_oracle",
+    )
+    url = "https://example.invalid/reference-row"
+    real_main_window._v2_view_mode = ViewMode.FLOW
+    real_main_window._v2_dyn_grid.apply_authoritative_rows(
+        rows=[
+            GridRow(
+                row_id="reference-row",
+                record_id=1,
+                level=0,
+                cells={"source_key": "speed_lark", "url": url},
+                raw_cells={"source_key": "speed_lark", "url": url},
+            )
+        ],
+        mode=ViewMode.FLOW,
+        flat_layout=True,
+    )
+    invoked: list[int] = []
+
+    def open_link(row: int) -> None:
+        invoked.append(row)
+        webbrowser.open(url)
+
+    monkeypatch.setattr(real_main_window, "open_link", open_link)
+
+    observed = probe.capture_scenario_state({"id": "links.dispatch"})
+
+    assert invoked == [0]
+    assert observed["speed_lark"] == [url]
+    assert observed["dispatched"] == [url]
 
 
 def test_permission_terminal_executes_visible_denied_mutation_path(
