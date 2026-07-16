@@ -388,7 +388,9 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
     for raw in supplier_view.rows:
         values = dict(raw.values)
         vendor_id = str(values.get("vendor_id") or "")
-        if not vendor_id or vendor_id not in vendor_rows:
+        if not vendor_id:
+            continue
+        if vendor_id not in vendor_rows:
             raise ProducerInputError("legacy_vendor_recognition_master_missing")
         recognition_inputs.append(
             {
@@ -500,7 +502,7 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
             "import.cost_code_dict.v1", code_inputs
         ),
         "import.off_process_cost.v1": normalize_fixture_semantic_records(
-            "import.off_process_cost.v1", off_process_inputs
+            "import.off_process_cost.v1", off_process_inputs, allow_empty=True
         ),
         "import.project_area.v1": normalize_fixture_semantic_records(
             "import.project_area.v1", project_area_inputs

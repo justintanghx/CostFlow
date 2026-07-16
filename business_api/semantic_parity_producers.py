@@ -602,6 +602,8 @@ def semantic_record_from_input(
 def normalize_fixture_semantic_records(
     fixture_id: str,
     rows: list[Mapping[str, Any]],
+    *,
+    allow_empty: bool = False,
 ) -> list[dict[str, Any]]:
     """Bind actual DAO/API rows to the fixed semantic comparison contract.
 
@@ -610,7 +612,7 @@ def normalize_fixture_semantic_records(
     or expected values: missing/duplicate identities and incomplete revisions
     fail closed before the terminal comparator runs.
     """
-    if not rows:
+    if not rows and not allow_empty:
         raise ProducerInputError(f"semantic_fixture_rows_empty:{fixture_id}")
     normalized: list[dict[str, Any]] = []
     identities: set[str] = set()

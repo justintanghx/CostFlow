@@ -175,6 +175,14 @@ def _fake_legacy_modules():
             "split_amount": 25,
         }
     )
+    unmatched_supplier_row = types.SimpleNamespace(
+        values={
+            "vendor_id": "",
+            "vendor_name": "Unmatched payee",
+            "flow_count": 1,
+            "split_amount": 5,
+        }
+    )
     return {
         "costflow.db": types.SimpleNamespace(
             CostCodeDictDAO=_CostCodeDao,
@@ -189,7 +197,9 @@ def _fake_legacy_modules():
         ),
         "costflow.services.analysis_views": types.SimpleNamespace(
             UnifiedAnalysisPresenter=lambda _db, _codes: types.SimpleNamespace(
-                _build_supplier_view_uncached=lambda: types.SimpleNamespace(rows=[supplier_row])
+                _build_supplier_view_uncached=lambda: types.SimpleNamespace(
+                    rows=[supplier_row, unmatched_supplier_row]
+                )
             )
         ),
     }
@@ -302,6 +312,15 @@ def _cloud_responses():
                             "flow_count": 2,
                             "split_amount": 25,
                         },
+                    },
+                    {
+                        "row_key": "supplier:unmatched:Unmatched payee",
+                        "values": {
+                            "vendor_id": "",
+                            "vendor_name": "Unmatched payee",
+                            "flow_count": 1,
+                            "split_amount": 5,
+                        },
                     }
                 ]
             }
@@ -353,6 +372,12 @@ def test_actual_legacy_dao_and_cloud_api_rows_share_full_semantic_contract(monke
 def test_fixture_normalizer_fails_closed_for_empty_or_duplicate_actual_rows() -> None:
     with pytest.raises(ProducerInputError, match="semantic_fixture_rows_empty"):
         normalize_fixture_semantic_records("import.project_master.v1", [])
+    assert (
+        normalize_fixture_semantic_records(
+            "import.off_process_cost.v1", [], allow_empty=True
+        )
+        == []
+    )
     row = {"record_identity": "P-1", "revision": 1}
     with pytest.raises(ProducerInputError, match="semantic_fixture_identity_duplicate"):
         normalize_fixture_semantic_records("import.project_master.v1", [row, row])
@@ -389,3 +414,43 @@ def test_cloud_fixture_adapter_does_not_coerce_missing_revision_to_zero() -> Non
                 ]
             },
         )
+
+
+def test_cloud_fixture_adapter_excludes_its_own_off_process_probe() -> None:
+    responses = _cloud_responses()
+    responses["off_process_cost"]["payload"]["rows"] = [
+        {
+            "id": "terminal-probe",
+            "off_process_cost_id": "terminal-probe",
+            "project_id": "P-1",
+            "amount": 25,
+            "revision": 1,
+            "raw_json": {"source_window": "semantic_parity"},
+        }
+    ]
+
+    candidate = cloud._cloud_master_fixture_records(
+        view_responses=responses,
+        project_response={
+            "payload": [
+                {
+                    "project_uid": "P-1",
+                    "project_name": "Project One",
+                    "explicit_parent_uid": "",
+                    "revision": 2,
+                }
+            ]
+        },
+        vendor_response={
+            "payload": [
+                {
+                    "vendor_uid": "V-1",
+                    "vendor_name": "Vendor One",
+                    "scope_of_work": "Concrete",
+                    "revision": 4,
+                }
+            ]
+        },
+    )
+
+    assert candidate["import.off_process_cost.v1"] == []

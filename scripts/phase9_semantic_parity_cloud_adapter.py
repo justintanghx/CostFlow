@@ -378,6 +378,14 @@ def _cloud_master_fixture_records(
     off_process_inputs = []
     for raw in off_process_rows:
         row = dict(raw)
+        raw_json = row.get("raw_json")
+        if raw_json is not None:
+            metadata = _json_object(
+                raw_json,
+                error_code="cloud_off_process_cost_raw_json_invalid",
+            )
+            if str(metadata.get("source_window") or "") == "semantic_parity":
+                continue
         identity = str(row.get("off_process_cost_id") or row.get("id") or "")
         off_process_inputs.append(
             {
@@ -417,7 +425,9 @@ def _cloud_master_fixture_records(
             raise ProducerInputError("cloud_supplier_row_invalid")
         values = dict(values)
         vendor_id = str(values.get("vendor_id") or "")
-        if not vendor_id or vendor_id not in vendor_revisions:
+        if not vendor_id:
+            continue
+        if vendor_id not in vendor_revisions:
             raise ProducerInputError("cloud_vendor_recognition_master_missing")
         recognition_inputs.append(
             {
@@ -442,7 +452,7 @@ def _cloud_master_fixture_records(
             "import.cost_code_dict.v1", code_inputs
         ),
         "import.off_process_cost.v1": normalize_fixture_semantic_records(
-            "import.off_process_cost.v1", off_process_inputs
+            "import.off_process_cost.v1", off_process_inputs, allow_empty=True
         ),
         "import.project_area.v1": normalize_fixture_semantic_records(
             "import.project_area.v1", project_area_inputs
