@@ -236,11 +236,20 @@ def _legacy_project_budget_view(context: Any) -> dict[str, Any]:
     dao = legacy_db.ProjectBudgetVersionDAO(context.db)
     project_id = PROJECT_BUDGET_PARITY_PROJECT_ID
     versions = [dict(row) for row in dao.history_for_project("local", project_id)]
-    tabs = [
-        dict(row)
-        for row in dao.list_tabs("local")
-        if str(row["project_id"] or "") == project_id
-    ]
+    tabs = []
+    for row in dao.list_tabs("local"):
+        if str(row["project_id"] or "") != project_id:
+            continue
+        tab = dict(row)
+        revision_row = context.db.fetchone(
+            "SELECT revision FROM cloud_project_budget_tabs "
+            "WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0",
+            ("local", project_id),
+        )
+        if revision_row is None:
+            raise ProducerInputError("project_budget_parity_tab_revision_missing")
+        tab["revision"] = revision_row["revision"]
+        tabs.append(tab)
     return normalize_project_budget_view(
         project_id=project_id,
         versions=versions,

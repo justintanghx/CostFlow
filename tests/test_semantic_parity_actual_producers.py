@@ -330,12 +330,8 @@ def test_pg_datetime_readback_is_deterministic_and_json_canonicalizable() -> Non
         "revision": 7,
     }
     assert json.loads(json.dumps(pg, sort_keys=True)) == pg
-    assert cloud.canonical_hash(pg["mutations"]) == cloud.canonical_hash(
-        pg["ai_writeback"]
-    )
-    assert cloud.canonical_hash(pg) == cloud.canonical_hash(
-        json.loads(json.dumps(pg))
-    )
+    assert cloud.canonical_hash(pg["mutations"]) == cloud.canonical_hash(pg["ai_writeback"])
+    assert cloud.canonical_hash(pg) == cloud.canonical_hash(json.loads(json.dumps(pg)))
 
 
 class _RunJobCursor:
@@ -621,6 +617,61 @@ def test_project_budget_parity_uses_same_actual_version_tab_contract() -> None:
     assert legacy_view["revision"] == "77:1"
 
 
+def test_legacy_project_budget_adapter_reads_tab_revision_omitted_by_list_tabs(
+    monkeypatch,
+) -> None:
+    version = {
+        "project_id": PROJECT_BUDGET_PARITY_PROJECT_ID,
+        "version_id": "budget-version-1",
+        "imported_at": "1781749995.924281",
+        "imported_by": "justin",
+        "budget_amount": 500,
+        "source_file_name": "Project Budget.xlsx",
+        "source_sheet_name": "Budget",
+        "header_row_number": 8,
+        "summary_row_index": 35,
+        "summary_row_manual": 0,
+        "original_columns_json": json.dumps(["Cost Code", "Amount"]),
+        "snapshot_json": json.dumps({"rows": [["03-10", 500]]}),
+        "column_label_map_json": json.dumps({"Amount": "amount"}),
+        "recognized_json": json.dumps({"0": {"cost_code": "03-10"}}),
+        "is_current": 1,
+        "revision": 77,
+    }
+
+    class _Dao:
+        def __init__(self, _db):
+            pass
+
+        def history_for_project(self, _org_id, _project_id):
+            return [version]
+
+        def list_tabs(self, _org_id):
+            return [
+                {
+                    "project_id": PROJECT_BUDGET_PARITY_PROJECT_ID,
+                    "tab_alias": "2 Lowery Drive",
+                    "tab_order": 21,
+                }
+            ]
+
+    class _Db:
+        def fetchone(self, sql, params):
+            assert "SELECT revision FROM cloud_project_budget_tabs" in sql
+            assert params == ("local", PROJECT_BUDGET_PARITY_PROJECT_ID)
+            return {"revision": 1}
+
+    monkeypatch.setattr(
+        legacy.importlib,
+        "import_module",
+        lambda name: type("LegacyDb", (), {"ProjectBudgetVersionDAO": _Dao}),
+    )
+
+    view = legacy._legacy_project_budget_view(type("Context", (), {"db": _Db()})())
+
+    assert view["revision"] == "77:1"
+
+
 @pytest.mark.parametrize(
     ("project_id", "versions", "tabs", "error"),
     [
@@ -736,9 +787,7 @@ def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() ->
     bound_amount = cloud._bound_parent_amount(
         {"ramp:r-1": "10.25"}, source_key="ramp", record_key="r-1"
     )
-    leaf = cloud._leaf_evidence(
-        row, rounding_delta=float(bound_amount) - row["split_amount"]
-    )
+    leaf = cloud._leaf_evidence(row, rounding_delta=float(bound_amount) - row["split_amount"])
 
     assert bound_amount == "10.25"
     assert leaf["currency"] == BASE_CURRENCY == "USD"
