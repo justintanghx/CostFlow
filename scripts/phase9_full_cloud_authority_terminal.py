@@ -243,7 +243,7 @@ class Scenario:
 def load_scenario(
     path: Path,
     *,
-    database_prefixes: tuple[str, ...] = ("costflow_staging",),
+    database_prefixes: tuple[str, ...] = _DISPOSABLE_DATABASE_PREFIXES,
 ) -> Scenario:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -822,7 +822,10 @@ def _job_rows_from_actual_receipts(
         or len(rows) != len(expected_jobs)
     ):
         raise TerminalExecutionError("job_receipt_matrix_invalid")
-    summary = verify_job_matrix(rows)
+    try:
+        summary = verify_job_matrix(rows)
+    except (TypeError, ValueError, OverflowError):
+        raise TerminalExecutionError("job_receipt_matrix_invalid") from None
     if payload.get("summary") != summary:
         raise TerminalExecutionError("job_receipt_summary_invalid")
 
@@ -850,14 +853,7 @@ def _job_rows_from_actual_receipts(
             and success.get("status") == "succeeded"
             and success.get("audit_verified") is True
         )
-        passed = bool(
-            row.get("passed") is True
-            and lease
-            and retry
-            and dead_letter
-            and output_revision >= 1
-            and postgres_roundtrip
-        )
+        passed = verify_job_matrix([row])["passed"] == 1
         terminal_row = {
             "job_type": row["job_type"],
             "postgres_roundtrip": postgres_roundtrip,
@@ -871,6 +867,7 @@ def _job_rows_from_actual_receipts(
             "fault_job_id": str(fault.get("job_id") or ""),
             "attempts": int(fault.get("attempts") or 0),
             "max_attempts": max_attempts,
+            "matrix_ready": summary["ready"] is True,
             "passed": passed,
             "receipt": row,
         }
@@ -1120,7 +1117,11 @@ def run_terminal(
         if forbidden:
             raise TerminalExecutionError("local_authority_trace_not_zero")
         dual_evidence, local_evidence = _validate_authority_trace(trace)
-        if any(not row.get("passed") for row in (*import_rows, *mutation_rows, *job_rows, *views)):
+        if any(
+            not row.get("passed")
+            or ("matrix_ready" in row and row.get("matrix_ready") is not True)
+            for row in (*import_rows, *mutation_rows, *job_rows, *views)
+        ):
             raise TerminalExecutionError("authority_matrix_contains_red")
     except (TerminalInputError, TerminalExecutionError) as exc:
         failures.append(str(exc))

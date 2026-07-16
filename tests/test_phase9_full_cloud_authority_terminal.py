@@ -159,6 +159,21 @@ def test_real_postgres_accepts_terminal_disposable_prefixes_and_redacts_rejectio
     assert "canary-view-dsn-secret" not in str(captured.value)
 
 
+def test_full_terminal_scenario_accepts_isolated_semantic_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, _ = _scenario(tmp_path, monkeypatch)
+    monkeypatch.setenv(
+        "AUTHORITY_TEST_DSN",
+        "postgresql://runner:canary-semantic-secret@127.0.0.1:55432/costflow_semantic_exact_h",
+    )
+
+    scenario = load_scenario(path)
+
+    assert scenario.dsn.endswith("/costflow_semantic_exact_h")
+    assert "canary-semantic-secret" not in repr(scenario.binding)
+
+
 def test_scenario_fails_closed_when_one_source_contract_identity_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -473,6 +488,7 @@ def test_terminal_consumes_all_ten_real_job_receipts_without_synthetic_unresolve
     assert {row["job_type"] for row in rows} == set(KNOWN_JOB_TYPES)
     assert all(
         row["passed"]
+        and row["matrix_ready"]
         and row["postgres_roundtrip"]
         and row["lease"]
         and row["retry_verified"]
@@ -560,9 +576,7 @@ def test_terminal_job_receipts_fail_closed_without_losing_the_complete_batch() -
     }
     payload = _actual_job_payload(binding=binding)
     failed = payload["receipts"][0]
-    failed["passed"] = False
-    failed["classification"] = "AUTHORITY_VIOLATION"
-    failed["fault_probe"]["dead_letter_verified"] = False
+    failed["fault_probe"]["attempts"] = 2
     from scripts.phase9_authority_job_receipts import verify_job_matrix
 
     payload["summary"] = verify_job_matrix(payload["receipts"])
@@ -575,9 +589,12 @@ def test_terminal_job_receipts_fail_closed_without_losing_the_complete_batch() -
 
     assert len(rows) == 10
     assert sum(row["passed"] is False for row in rows) == 1
+    assert all(row["matrix_ready"] is False for row in rows)
     red = next(row for row in rows if not row["passed"])
     assert red["classification"] == "AUTHORITY_VIOLATION"
-    assert red["dead_letter"] is False
+    assert red["dead_letter"] is True
+    assert red["attempts"] == 2
+    assert red["max_attempts"] == 3
 
 
 def test_terminal_job_receipts_reject_forged_summary_or_binding() -> None:
@@ -600,5 +617,22 @@ def test_terminal_job_receipts_reject_forged_summary_or_binding() -> None:
         _job_rows_from_actual_receipts(
             payload,
             binding={**binding, "commit": "d" * 40},
+            expected_jobs=sorted(KNOWN_JOB_TYPES),
+        )
+
+
+def test_terminal_job_receipts_reject_malformed_numeric_fields_with_stable_red() -> None:
+    binding = {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_sha256": "c" * 64,
+    }
+    payload = _actual_job_payload(binding=binding)
+    payload["receipts"][0]["fault_probe"]["max_attempts"] = {"invalid": True}
+
+    with pytest.raises(TerminalExecutionError, match="^job_receipt_matrix_invalid$"):
+        _job_rows_from_actual_receipts(
+            payload,
+            binding=binding,
             expected_jobs=sorted(KNOWN_JOB_TYPES),
         )
