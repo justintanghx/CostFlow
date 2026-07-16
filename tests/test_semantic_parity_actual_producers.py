@@ -6,6 +6,7 @@ import json
 import sys
 import types
 import urllib.error
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -291,6 +292,47 @@ def test_source_partition_hash_does_not_require_postgres_digest_extension() -> N
             "content_hash": hashlib.sha256(b"a\x1f1\x1eb\x1f2").hexdigest(),
         },
     }
+
+
+def test_pg_datetime_readback_is_deterministic_and_json_canonicalizable() -> None:
+    created_at = datetime(
+        2026,
+        7,
+        16,
+        12,
+        34,
+        56,
+        123456,
+        tzinfo=timezone(timedelta(hours=8)),
+    )
+    mutation = cloud._pg_evidence_row(
+        {
+            "operation_id": "semantic-run:ai",
+            "entity_type": "ai_cost_analysis",
+            "created_at": created_at,
+            "revision": 7,
+        }
+    )
+    pg = {
+        "mutations": [mutation],
+        "ai_writeback": [mutation],
+        "leaf_rows": [],
+        "jobs": [],
+    }
+
+    assert mutation == {
+        "operation_id": "semantic-run:ai",
+        "entity_type": "ai_cost_analysis",
+        "created_at": "2026-07-16T04:34:56.123456Z",
+        "revision": 7,
+    }
+    assert json.loads(json.dumps(pg, sort_keys=True)) == pg
+    assert cloud.canonical_hash(pg["mutations"]) == cloud.canonical_hash(
+        pg["ai_writeback"]
+    )
+    assert cloud.canonical_hash(pg) == cloud.canonical_hash(
+        json.loads(json.dumps(pg))
+    )
 
 
 class _RunJobCursor:

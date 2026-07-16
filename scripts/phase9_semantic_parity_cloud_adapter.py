@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -275,13 +276,24 @@ def _source_partition_evidence(rows: list[Mapping[str, Any]]) -> dict[str, dict[
     return evidence
 
 
+def _pg_evidence_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    normalized = dict(row)
+    for key, value in normalized.items():
+        if not isinstance(value, datetime):
+            continue
+        if value.tzinfo is not None:
+            value = value.astimezone(UTC)
+        normalized[key] = value.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return normalized
+
+
 def _read_run_jobs(cur: Any, *, run_id: str) -> list[dict[str, Any]]:
     cur.execute(
         """select job_id,operation_id,job_type,status,output_revision
         from business_compute_jobs where operation_id like %s order by created_at,job_id""",
         (f"{run_id}:%",),
     )
-    return [dict(row) for row in cur.fetchall()]
+    return [_pg_evidence_row(row) for row in cur.fetchall()]
 
 
 def _wait_for_run_jobs(
@@ -331,7 +343,7 @@ def _pg_readback(
             from business_mutations where operation_id like %s order by created_at,operation_id""",
             (f"{run_id}:%",),
         )
-        mutations = [dict(row) for row in cur.fetchall()]
+        mutations = [_pg_evidence_row(row) for row in cur.fetchall()]
         jobs = _wait_for_run_jobs(cur, run_id=run_id)
         cur.execute(
             """select count(*) as count from source_transactions
@@ -370,7 +382,7 @@ def _pg_readback(
             where leaf.org_id='local' and leaf.is_leaf=true
             order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id"""
         )
-        raw_leaves = [dict(row) for row in cur.fetchall()]
+        raw_leaves = [_pg_evidence_row(row) for row in cur.fetchall()]
         cur.execute(
             """select leaf.row_id,leaf.source_key,leaf.record_key,
             leaf.recognized_project_id,leaf.recognized_cost_code,leaf.output_revision,
@@ -390,13 +402,15 @@ def _pg_readback(
               and coalesce(source.is_deleted,0)=0""",
             (contract_row_id,),
         )
-        contract_target = dict(cur.fetchone() or {})
+        contract_target = _pg_evidence_row(cur.fetchone() or {})
         cur.execute(
             """select source_key,record_key,revision
             from source_transactions where coalesce(is_deleted,0)=0
             order by source_key,record_key"""
         )
-        source = _source_partition_evidence([dict(row) for row in cur.fetchall()])
+        source = _source_partition_evidence(
+            [_pg_evidence_row(row) for row in cur.fetchall()]
+        )
     if source_count != 30_141 or not mutations or not jobs:
         raise ProducerInputError("cloud_postgres_execution_incomplete")
     if not contract_target:
