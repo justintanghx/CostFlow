@@ -83,6 +83,18 @@ class AmountClassifierTest(unittest.TestCase):
         self.assertEqual([x.amount for x in out], [33.33, 33.33, 33.34])
         self.assertEqual(sum(x.amount for x in out), 100.0)
 
+    def test_calculated_split_assigns_cent_residual_without_changing_basis(self):
+        out = classify_and_split(
+            "",
+            "A 1 day\nB 2 days\nC 4 days",
+            "",
+            ["A", "B", "C"],
+            100.0,
+        )
+
+        self.assertEqual(round(sum(x.amount for x in out), 2), 100.0)
+        self.assertEqual([x.basis for x in out], [BASIS_CALC] * 3)
+
     def test_mixed_days_and_hours_converts_at_8h_per_day(self):
         # 真实行 0038：流程详情含"天+小时混合"(3 days 1h)。8 小时=1 工天 →
         # 3 days 1h = 3.125 天。费率 *220，工天对了即走计算拆分得精确值。

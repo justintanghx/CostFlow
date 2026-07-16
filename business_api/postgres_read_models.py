@@ -161,7 +161,7 @@ class PostgresReadModelProvider:
                 p.project_id as project_uid,
                 coalesce(nullif(p.project_number, ''), p.project_id) as project_number,
                 p.project_name,
-                '' as explicit_parent_uid,
+                p.raw_json as project_raw_json,
                 coalesce(r.revision, p.revision, 0) as revision
             from cloud_project_master p
             left join business_revisions r
@@ -176,7 +176,7 @@ class PostgresReadModelProvider:
                 "project_uid": _text(row.get("project_uid")),
                 "project_number": _text(row.get("project_number") or row.get("project_uid")),
                 "project_name": _text(row.get("project_name")),
-                "explicit_parent_uid": _text(row.get("explicit_parent_uid")),
+                "explicit_parent_uid": _project_parent_uid(row),
                 "revision": _int(row.get("revision")),
             }
             for row in rows
@@ -1830,6 +1830,15 @@ def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
         return bool(_text(raw.get("parent_id")))
     number = _text(row.get("project_number") or row.get("project_id"))
     return bool(SUB_ROW_NUMBER_RE.match(number))
+
+
+def _project_parent_uid(row: Mapping[str, Any]) -> str:
+    raw = _json_dict(row.get("project_raw_json"))
+    if "parent_id" in raw:
+        return _text(raw.get("parent_id"))
+    from costflow.project_map import derive_parent_id
+
+    return _text(derive_parent_id(_text(row.get("project_number") or row.get("project_id"))))
 
 
 def _effective_show_in_cost_summary(row: Mapping[str, Any]) -> str:

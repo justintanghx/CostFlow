@@ -57,6 +57,8 @@ class FlowLeafProjectionRow:
     recognized_cost_code_state: str
     recognized_cost_code_desc: str
     split_amount: float
+    split_basis: str
+    warning_flags: tuple[str, ...]
     is_user_modified: bool
     source_batch_id: str
     output_revision: int
@@ -120,18 +122,15 @@ async def rebuild_flow_leaf_projection(
     project_index, exact_projects = _project_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
     cost_code_index = _cost_code_index_from_rows(cost_code_rows)
-    manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
+    manual_sources: list[tuple[int, dict[str, Any]]] = []
+    manual_rows_by_index: dict[int, list[dict[str, Any]]] = {}
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
         record = _record_from_source(source)
         manual = manual_by_key.get(record.record_key) or manual_by_record_id.get(record.record_id)
         if manual:
-            manual_projection_by_index[index] = _manual_projection_rows(
-                source,
-                record_id=record.record_id,
-                manual_rows=manual,
-                output_revision=output_revision,
-            )
+            manual_sources.append((index, source))
+            manual_rows_by_index[index] = manual
         else:
             automatic_sources.append((index, source))
 
@@ -144,6 +143,33 @@ async def rebuild_flow_leaf_projection(
         output_revision=output_revision,
         sequential_engine=SplitEngine(project_index, cost_code_index),
     )
+    manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
+    if manual_sources:
+        automatic_manual_rows = dict(
+            _project_automatic_chunk(
+                (
+                    manual_sources,
+                    project_rows,
+                    cost_code_rows,
+                    mappings,
+                    exact_projects,
+                    output_revision,
+                    SplitEngine(project_index, cost_code_index),
+                )
+            )
+        )
+        for index, source in manual_sources:
+            record = _record_from_source(source)
+            manual_rows = _manual_projection_rows(
+                source,
+                record_id=record.record_id,
+                manual_rows=manual_rows_by_index[index],
+                output_revision=output_revision,
+            )
+            manual_projection_by_index[index] = _merge_manual_projection_rows(
+                automatic_manual_rows.get(index, []),
+                manual_rows,
+            )
     projection_rows_by_index = {
         **automatic_projection_by_index,
         **manual_projection_by_index,
@@ -624,7 +650,8 @@ async def _manual_rows(
         """select row_id,record_id,record_key,parent_row_id,level,sort_order,
           project_name,cost_code,split_amount,recognized_project_id,
           recognized_project_state,recognized_project_name,recognized_cost_code,
-          recognized_cost_code_state,recognized_cost_code_desc,is_user_modified
+          recognized_cost_code_state,recognized_cost_code_desc,split_basis,warning_flags,
+          is_user_modified
         from split_rows selected
         where selected.org_id=%s and coalesce(selected.is_deleted,0)=0
           and (record_key=any(%s) or record_id=any(%s))
@@ -813,6 +840,8 @@ def _automatic_projection_rows(
             recognized_cost_code_state=row.recognized_cost_code_state,
             recognized_cost_code_desc=row.recognized_cost_code_desc,
             split_amount=float(row.split_amount),
+            split_basis=_text(row.split_basis),
+            warning_flags=tuple(_text(value) for value in row.warning_flags if _text(value)),
             is_user_modified=False,
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
@@ -910,6 +939,8 @@ def _manual_projection_rows(
             recognized_cost_code_state=_text(row.get("recognized_cost_code_state")),
             recognized_cost_code_desc=_text(row.get("recognized_cost_code_desc")),
             split_amount=_float(row.get("split_amount")),
+            split_basis=_text(row.get("split_basis")),
+            warning_flags=_warning_flags(row.get("warning_flags")),
             is_user_modified=bool(_int(row.get("is_user_modified"))),
             source_batch_id=_text(source.get("source_batch_id")),
             output_revision=output_revision,
@@ -919,6 +950,24 @@ def _manual_projection_rows(
             key=lambda item: (_int(item.get("sort_order")), _text(item.get("row_id"))),
         )
     ]
+
+
+def _merge_manual_projection_rows(
+    automatic_rows: list[FlowLeafProjectionRow],
+    manual_rows: list[FlowLeafProjectionRow],
+) -> list[FlowLeafProjectionRow]:
+    """Overlay leaf-only manual edits without deleting automatic sibling leaves."""
+    manual_ids = {row.row_id for row in manual_rows}
+    automatic_ids = {row.row_id for row in automatic_rows}
+    if any(
+        row.level not in {0, 3}
+        or (row.parent_row_id is not None and row.parent_row_id in manual_ids)
+        for row in manual_rows
+    ) or not manual_ids.issubset(automatic_ids):
+        return manual_rows
+    merged = {row.row_id: row for row in automatic_rows}
+    merged.update({row.row_id: row for row in manual_rows})
+    return sorted(merged.values(), key=lambda row: (row.sort_order, row.row_id))
 
 
 async def _insert_leaf_rows(
@@ -937,9 +986,10 @@ async def _insert_leaf_rows(
           org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
           project_name,cost_code,recognized_project_id,recognized_project_state,
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,
-          recognized_cost_code_desc,split_amount,is_user_modified,source_batch_id,
+          recognized_cost_code_desc,split_amount,split_basis,warning_flags,
+          is_user_modified,source_batch_id,
           output_revision
-        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        ) values(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s)""",
         [_leaf_values(row) for row in rows],
     )
 
@@ -961,7 +1011,8 @@ async def _copy_leaf_rows(
           org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
           project_name,cost_code,recognized_project_id,recognized_project_state,
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,
-          recognized_cost_code_desc,split_amount,is_user_modified,source_batch_id,
+          recognized_cost_code_desc,split_amount,split_basis,warning_flags,
+          is_user_modified,source_batch_id,
           output_revision
         ) from stdin"""
     ) as copy:
@@ -1022,10 +1073,23 @@ def _leaf_values(row: FlowLeafProjectionRow) -> tuple[Any, ...]:
         row.recognized_cost_code_state,
         row.recognized_cost_code_desc,
         row.split_amount,
+        row.split_basis,
+        json.dumps(list(row.warning_flags), ensure_ascii=False, separators=(",", ":")),
         row.is_user_modified,
         row.source_batch_id,
         row.output_revision,
     )
+
+
+def _warning_flags(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value) if value.strip() else []
+        except json.JSONDecodeError:
+            return ()
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(_text(item) for item in value if _text(item))
 
 
 def _json_dict(value: Any) -> dict[str, Any]:

@@ -460,6 +460,27 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     assert source.index("pg = _pg_readback(") < source.index("clients: dict[str, Any] = {}")
 
 
+def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:
+    setup_source = inspect.getsource(cloud._setup_complex_financial_fixture)
+    readback_source = inspect.getsource(cloud._read_complex_financial_fixture)
+    terminal_source = inspect.getsource(cloud.main)
+
+    assert "_seed_finance_fixture_payment_leaves" in setup_source
+    assert '"contract_ledger"' in setup_source
+    assert '"contract_row_override"' in setup_source
+    assert '"off_process_cost"' in setup_source
+    assert '"off_process_payment"' in setup_source
+    assert "business_project_rollup_rows" in readback_source
+    assert "finance_fixture_records = _read_complex_financial_fixture" in terminal_source
+    assert "finance_fixture_cleanup = _cleanup_complex_financial_fixture" in terminal_source
+
+
+def test_cloud_production_leaf_readback_excludes_run_scoped_finance_fixture() -> None:
+    source = inspect.getsource(cloud._pg_readback)
+
+    assert source.count("_SEMANTIC_FIXTURE_SOURCE_PREFIX") == 3
+
+
 @pytest.mark.parametrize(
     ("status", "output_revision"),
     [("dead", None), ("failed", None), ("cancelled", None), ("succeeded", 0)],

@@ -404,7 +404,8 @@ async def _publish_changed_records(
           org_id,source_key,record_key,record_id,row_id,parent_row_id,level,sort_order,is_leaf,
           project_name,cost_code,recognized_project_id,recognized_project_state,
           recognized_project_name,recognized_cost_code,recognized_cost_code_state,
-          recognized_cost_code_desc,split_amount,is_user_modified,source_batch_id,
+          recognized_cost_code_desc,split_amount,split_basis,warning_flags,
+          is_user_modified,source_batch_id,
           output_revision,created_at,updated_at
         )
         select candidate.org_id,candidate.source_key,candidate.record_key,candidate.record_id,
@@ -413,7 +414,8 @@ async def _publish_changed_records(
           candidate.recognized_project_id,candidate.recognized_project_state,
           candidate.recognized_project_name,candidate.recognized_cost_code,
           candidate.recognized_cost_code_state,candidate.recognized_cost_code_desc,
-          candidate.split_amount,false,candidate.source_batch_id,%s,now(),now()
+          candidate.split_amount,candidate.split_basis,candidate.warning_flags,
+          false,candidate.source_batch_id,%s,now(),now()
         from costflow_cost_code_projection_candidates candidate
         join costflow_cost_code_changed_records changed using(source_key,record_key)""",
         (output_revision,),

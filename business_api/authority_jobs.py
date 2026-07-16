@@ -238,7 +238,7 @@ async def _rebuild_contract_attributions(
     """Persist the shared pure contract matcher result for authoritative reads."""
     await cur.execute(
         """select leaf.row_id,leaf.recognized_project_id,
-          coalesce(nullif(leaf.recognized_project_name,''),leaf.project_name,'') as project_name,
+          coalesce(leaf.recognized_project_name,'') as project_name,
           coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code,'') as cost_code,
           leaf.split_amount,coalesce(vendor.recognized_vendor_name,source.payee,'') as vendor_name,
           concat_ws(' ',source.desc_details,source.desc_reason) as detail
@@ -268,6 +268,7 @@ async def _rebuild_contract_attributions(
         """select c.id,c.contract_name,c.vendor_name,
           coalesce(project.project_name,c.project_id,'') as project_name,
           c.contract_amount,c.signed_date,c.contract_status,
+          c.contracting_method,
           l.scope_cost_code,l.split_amount
         from cloud_contract_ledger c
         left join cloud_project_master project
@@ -292,6 +293,7 @@ async def _rebuild_contract_attributions(
                 project=_text(row.get("project_name")),
                 amount=float(_decimal(row.get("contract_amount"))),
                 signed_date=_text(row.get("signed_date")),
+                contract_method=_text(row.get("contracting_method")),
                 award_status=_text(row.get("contract_status")),
                 lines=[],
             )

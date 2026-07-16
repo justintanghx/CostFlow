@@ -253,7 +253,7 @@ def bind_parent_amounts_to_canonical_source(
     canonical_raw_path: Path,
     declared_parent_amounts: Mapping[str, Any],
 ) -> dict[str, str]:
-    """Bind conservation amounts to explicit source splits before top-level totals."""
+    """Bind conservation amounts to the canonical source-row amount."""
     try:
         payload = json.loads(canonical_raw_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -274,21 +274,13 @@ def bind_parent_amounts_to_canonical_source(
         fields = row.get("canonical_fields")
         if not isinstance(fields, Mapping):
             raise EvidenceInputError("canonical_parent_amounts_fields_invalid")
-        explicit = [part.strip() for part in str(fields.get("flow_split_amount") or "").split("|")]
-        explicit = [part for part in explicit if part]
-        if len(explicit) >= 2:
-            try:
-                value = sum(
-                    (Decimal(part.replace(",", "").replace("$", "")) for part in explicit),
-                    Decimal(),
-                )
-            except InvalidOperation as exc:
-                raise EvidenceInputError("canonical_parent_split_amount_invalid") from exc
-        else:
-            try:
-                value = Decimal(str(declared[identity]))
-            except (InvalidOperation, TypeError, ValueError) as exc:
-                raise EvidenceInputError("declared_parent_amount_invalid") from exc
+        raw_amount = fields.get("amount")
+        if raw_amount in (None, ""):
+            raw_amount = declared[identity]
+        try:
+            value = Decimal(str(raw_amount).replace(",", "").replace("$", ""))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise EvidenceInputError("canonical_parent_amount_invalid") from exc
         if not value.is_finite():
             raise EvidenceInputError("canonical_parent_amount_nonfinite")
         bound[identity] = format(value, "f")

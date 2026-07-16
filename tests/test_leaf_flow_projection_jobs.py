@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -332,6 +333,12 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
             "recognized_cost_code_state": expected.recognized_cost_code_state,
             "recognized_cost_code_desc": expected.recognized_cost_code_desc,
             "split_amount": expected.split_amount,
+            "split_basis": expected.split_basis,
+            "warning_flags": json.dumps(
+                list(expected.warning_flags),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
             "is_user_modified": False,
             "source_batch_id": "batch-7",
             "output_revision": 5,
@@ -527,29 +534,23 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
 def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
+    automatic = _oracle_rows(source)
+    parent_ids = {row.parent_row_id for row in automatic if row.parent_row_id}
+    automatic_leaves = [row for row in automatic if row.row_id not in parent_ids]
+    edited = automatic_leaves[0]
     manual_rows = [
         {
-            "row_id": "retained-unmodified",
+            "row_id": edited.row_id,
             "record_id": record_id,
             "record_key": source["record_key"],
-            "parent_row_id": None,
-            "level": 3,
-            "sort_order": 0,
-            "project_name": "Project One",
-            "cost_code": "01-00-0010",
-            "split_amount": 60,
-            "is_user_modified": 0,
-        },
-        {
-            "row_id": "edited-leaf",
-            "record_id": record_id,
-            "record_key": source["record_key"],
-            "parent_row_id": None,
-            "level": 3,
-            "sort_order": 1,
+            "parent_row_id": edited.parent_row_id,
+            "level": edited.level,
+            "sort_order": edited.sort_order,
             "project_name": "Project Two",
             "cost_code": "01-00-0020",
             "split_amount": 40,
+            "split_basis": "人工拆分",
+            "warning_flags": "[]",
             "is_user_modified": 1,
         },
     ]
@@ -573,12 +574,12 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
     )
 
     persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
-    assert result.leaf_rows == 2
-    assert [row["row_id"] for row in persisted] == [
-        "retained-unmodified",
-        "edited-leaf",
-    ]
-    assert [row["is_user_modified"] for row in persisted] == [False, True]
+    assert result.leaf_rows == len(automatic)
+    assert {row["row_id"] for row in persisted} == {row.row_id for row in automatic}
+    edited_row = next(row for row in persisted if row["row_id"] == edited.row_id)
+    assert edited_row["is_user_modified"] is True
+    assert edited_row["split_basis"] == "人工拆分"
+    assert sum(not row["is_user_modified"] for row in persisted) == len(automatic) - 1
 
 
 def test_manual_tree_keeps_blank_record_key_siblings_of_named_modified_row() -> None:

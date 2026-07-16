@@ -106,7 +106,7 @@ def test_active_source_contract_fails_closed(tmp_path, mutation, message) -> Non
         mod.load_active_source_manifest(source)
 
 
-def test_parent_amounts_prefer_explicit_canonical_flow_splits(tmp_path) -> None:
+def test_parent_amounts_use_canonical_source_amount_not_split_detail_total(tmp_path) -> None:
     canonical = tmp_path / "canonical.json"
     canonical.write_text(
         json.dumps(
@@ -117,7 +117,7 @@ def test_parent_amounts_prefer_explicit_canonical_flow_splits(tmp_path) -> None:
                         "record_key": "payment-1",
                         "canonical_fields": {
                             "amount": "956.48",
-                            "flow_split_amount": "478.24|478.24",
+                            "flow_split_amount": "500.00|500.00",
                         },
                     },
                     {
@@ -141,7 +141,7 @@ def test_parent_amounts_prefer_explicit_canonical_flow_splits(tmp_path) -> None:
 
     assert bound == {
         "payment_lark:payment-1": "956.48",
-        "speed_lark:speed-1": "100.00",
+        "speed_lark:speed-1": "100",
     }
 
 

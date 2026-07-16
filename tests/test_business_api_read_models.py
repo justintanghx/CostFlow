@@ -680,7 +680,7 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
                     "project_uid": "project-1",
                     "project_number": "P-001",
                     "project_name": "Alpha",
-                    "explicit_parent_uid": "",
+                    "project_raw_json": {},
                     "revision": 7,
                 }
             ]
@@ -760,6 +760,25 @@ def test_postgres_read_model_provider_reads_cloud_master_and_source_rows() -> No
     assert source_rows["base_currency"] == "USD"
     assert source_rows["limit"] == 1
     assert source_rows["has_more"] is True
+
+
+def test_postgres_project_master_exposes_derived_parent_for_sub_rows() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    provider = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=lambda _query, _params: [
+            {
+                "project_uid": "S0069-01",
+                "project_number": "S0069-01",
+                "project_name": "Lot 01",
+                "project_raw_json": {},
+                "revision": 3,
+            }
+        ],
+    )
+
+    assert provider.project_master()[0]["explicit_parent_uid"] == "S0069-00"
 
 
 def test_postgres_source_transactions_use_revision_bound_keyset_pages() -> None:

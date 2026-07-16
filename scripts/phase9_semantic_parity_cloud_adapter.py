@@ -29,6 +29,7 @@ from business_api.semantic_parity import (  # noqa: E402
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
     SEMANTIC_COMPARISON_FIELDS,
+    complex_financial_golden_fixture,
 )
 from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_FIXTURE_EVIDENCE,
@@ -58,6 +59,7 @@ _RUN_JOB_WAIT_TIMEOUT_SECONDS = 120.0
 _RUN_JOB_POLL_SECONDS = 0.25
 _RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
 _EXCLUDED_STAGING_VENDOR_IDS = ("golden-222-vendor",)
+_SEMANTIC_FIXTURE_SOURCE_PREFIX = "phase9.fixture.semantic."
 
 
 def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
@@ -506,7 +508,7 @@ def _cloud_master_fixture_records(
             raise ProducerInputError("cloud_supplier_row_invalid")
         values = dict(values)
         vendor_id = str(values.get("vendor_id") or "")
-        if not vendor_id:
+        if not vendor_id or int(values.get("flow_count") or 0) <= 0:
             continue
         if vendor_id in excluded_vendors:
             continue
@@ -828,6 +830,505 @@ def _wait_for_run_jobs(
             raise ProducerInputError("cloud_postgres_execution_incomplete")
 
 
+def _commit_finance_fixture_mutation(
+    *,
+    api_url: str,
+    token: str,
+    actor_session_id: str,
+    operation_id: str,
+    operation: str,
+    entity_type: str,
+    entity_id: str,
+    payload: Mapping[str, Any],
+    api_trace: list[dict[str, Any]],
+) -> dict[str, Any]:
+    body = {
+        "operation": operation,
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+        "base_revision": 0,
+        "payload": dict(payload),
+        "client_mutation_id": operation_id,
+        "idempotency_key": operation_id,
+        "actor_session_id": actor_session_id,
+    }
+    started = time.perf_counter()
+    status, response, _headers = _http_json(
+        api_url,
+        method=CLOUD_OPERATION_METHOD,
+        path=CLOUD_OPERATION_PATH,
+        token=token,
+        actor_session_id=actor_session_id,
+        operation_id=operation_id,
+        body=body,
+    )
+    api_trace.append(
+        {
+            "method": CLOUD_OPERATION_METHOD,
+            "path": CLOUD_OPERATION_PATH,
+            "status_code": status,
+            "operation_id": operation_id,
+            "abstract_operation": "finance_complex_fixture",
+            "phase": "fixture",
+            "typed_operation": operation,
+            "entity_type": entity_type,
+            "response_hash": canonical_hash(response),
+            "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+        }
+    )
+    return response
+
+
+def _seed_finance_fixture_payment_leaves(
+    dsn: str,
+    *,
+    source_key: str,
+    project_id: str,
+    contract_payments: list[tuple[str, str, Decimal]],
+    noncontract_payments: list[Decimal],
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Seed only the source facts that the real import terminal proves separately."""
+
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    attributed: list[tuple[str, str]] = []
+    row_ids: list[str] = []
+    payments = [
+        (role, contract_id, amount)
+        for role, contract_id, amount in contract_payments
+    ] + [
+        ("", "", amount) for amount in noncontract_payments
+    ]
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            "select count(*) as count from source_transactions where source_key=%s",
+            (source_key,),
+        )
+        if int(cur.fetchone()["count"]) != 0:
+            raise ProducerInputError("cloud_finance_fixture_not_isolated")
+        for index, (role, contract_id, amount) in enumerate(payments, start=1):
+            record_key = f"payment-{index}"
+            row_id = f"{source_key}:leaf:{index}"
+            record_id = -9_700_000 - index
+            raw_json = {
+                "fixture_role": role or "non-contract",
+                "amount": str(amount),
+                "currency": BASE_CURRENCY,
+            }
+            cur.execute(
+                """insert into source_transactions(
+                  source_key,record_key,flow_type,amount,source_record_id,
+                  source_batch_id,org_id,revision,is_deleted,imported_at,updated_at,raw_json
+                ) values(%s,%s,'Payment - Project Expense (Hard Cost)',%s,%s,%s,
+                         'local',1,0,extract(epoch from now()),extract(epoch from now()),%s::jsonb)""",
+                (
+                    source_key,
+                    record_key,
+                    str(amount),
+                    str(record_id),
+                    f"{source_key}:batch",
+                    json.dumps(raw_json, sort_keys=True, separators=(",", ":")),
+                ),
+            )
+            cur.execute(
+                """insert into business_flow_projection_leaf_rows(
+                  org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+                  project_name,cost_code,recognized_project_id,recognized_project_state,
+                  recognized_project_name,recognized_cost_code,recognized_cost_code_state,
+                  recognized_cost_code_desc,split_amount,source_batch_id,output_revision,
+                  split_basis,warning_flags
+                ) values('local',%s,%s,%s,%s,3,%s,true,'Golden Project','golden-cost-code',
+                         %s,'matched','Golden Project','golden-cost-code','matched',
+                         'Golden Cost',%s,%s,1,'semantic-finance-fixture','[]'::jsonb)""",
+                (
+                    source_key,
+                    record_key,
+                    record_id,
+                    row_id,
+                    index,
+                    project_id,
+                    amount,
+                    f"{source_key}:batch",
+                ),
+            )
+            row_ids.append(row_id)
+            if contract_id:
+                attributed.append((row_id, contract_id))
+        connection.commit()
+    return attributed, row_ids
+
+
+def _setup_complex_financial_fixture(
+    *,
+    dsn: str,
+    api_url: str,
+    token: str,
+    actor_session_id: str,
+    run_id: str,
+    api_trace: list[dict[str, Any]],
+) -> dict[str, Any]:
+    fixture_input = dict(complex_financial_golden_fixture()["input"])
+    project_id = f"{run_id}-finance-project"
+    source_key = f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}{run_id}"
+    contracts = [dict(row) for row in fixture_input["contracts"]]
+    off_process = [dict(row) for row in fixture_input["off_process_costs"]]
+    if len(contracts) != 2 or len(off_process) != 1:
+        raise ProducerInputError("cloud_finance_fixture_input_invalid")
+
+    def commit(
+        suffix: str,
+        operation: str,
+        entity_type: str,
+        entity_id: str,
+        payload: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        return _commit_finance_fixture_mutation(
+            api_url=api_url,
+            token=token,
+            actor_session_id=actor_session_id,
+            operation_id=f"{run_id}:finance:{suffix}",
+            operation=operation,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            payload=payload,
+            api_trace=api_trace,
+        )
+
+    commit(
+        "project",
+        "upsert",
+        "project_master",
+        project_id,
+        {
+            "field_key": "project_info_project_name",
+            "new_value": "Golden Project",
+            "project_number": project_id,
+        },
+    )
+    commit(
+        "profile",
+        "upsert",
+        "project_profile",
+        project_id,
+        {"field_key": "cost_owner", "new_value": "Semantic Parity"},
+    )
+    contract_bindings: list[tuple[str, str, Decimal]] = []
+    contract_ids: list[str] = []
+    for index, contract in enumerate(contracts, start=1):
+        role = str(contract["contract_id"])
+        contract_id = f"{run_id}-{role}"
+        contract_ids.append(contract_id)
+        commit(
+            f"contract-{index}",
+            "upsert",
+            "contract_ledger",
+            contract_id,
+            {
+                "id": contract_id,
+                "project_id": project_id,
+                "contract_name": role,
+                "contract_amount": str(contract["contract_amount"]),
+                "raw_json": {"fixture_role": role},
+            },
+        )
+        payments = [Decimal(str(value)) for value in contract.get("payments") or ()]
+        contract_bindings.extend((role, contract_id, amount) for amount in payments)
+    attributed, row_ids = _seed_finance_fixture_payment_leaves(
+        dsn,
+        source_key=source_key,
+        project_id=project_id,
+        contract_payments=contract_bindings,
+        noncontract_payments=[
+            Decimal(str(value)) for value in fixture_input["non_contract_payments"]
+        ],
+    )
+    for index, (row_id, contract_id) in enumerate(attributed, start=1):
+        commit(
+            f"attribution-{index}",
+            "upsert",
+            "contract_row_override",
+            row_id,
+            {
+                "row_id": row_id,
+                "project_id": project_id,
+                "contract_ids": [contract_id],
+                "source_window": "semantic_parity_finance_fixture",
+            },
+        )
+    commit(
+        "budget",
+        "upsert",
+        "project_budget_version",
+        project_id,
+        {
+            "project_id": project_id,
+            "version": {
+                "version_id": f"{run_id}-budget-v1",
+                "budget_amount": str(fixture_input["budget_amount"]),
+                "tab_alias": "Semantic parity",
+                "snapshot": [],
+            },
+        },
+    )
+    parent = off_process[0]
+    parent_row_id = f"{run_id}-{parent['off_process_cost_id']}"
+    parent_response = commit(
+        "off-process-parent",
+        "upsert",
+        "off_process_cost",
+        parent_row_id,
+        {
+            "row_id": parent_row_id,
+            "project_id": project_id,
+            "project_name": "Golden Project",
+            "cost_code": "golden-cost-code",
+            "amount": str(parent["amount"]),
+            "cost_item": "Semantic parity fixture",
+            "include_in_dynamic": "yes",
+            "source_window": "semantic_parity_finance_fixture",
+        },
+    )
+    authoritative_parent = parent_response.get("authoritative")
+    if not isinstance(authoritative_parent, Mapping):
+        raise ProducerInputError("cloud_finance_fixture_parent_missing")
+    parent_id = str(authoritative_parent.get("off_process_cost_id") or "").strip()
+    if not parent_id:
+        raise ProducerInputError("cloud_finance_fixture_parent_missing")
+    from costflow.services.off_process_cost import payment_id_for
+
+    payment_ids: list[str] = []
+    for index, amount in enumerate(parent.get("payments") or (), start=1):
+        payment_key = f"{run_id}:finance:off-process-payment-{index}"
+        payment_id = payment_id_for(parent_id, payment_key)
+        payment_ids.append(payment_id)
+        commit(
+            f"off-process-payment-{index}",
+            "upsert",
+            "off_process_payment",
+            payment_id,
+            {
+                "off_process_cost_id": parent_id,
+                "amount": str(amount),
+                "paid_at": f"2026-07-{14 + index:02d}",
+                "payee": "Semantic parity fixture",
+                "idempotency_key": payment_key,
+            },
+        )
+    return {
+        "project_id": project_id,
+        "source_key": source_key,
+        "contract_ids": contract_ids,
+        "row_ids": row_ids,
+        "off_process_row_id": parent_row_id,
+        "off_process_cost_id": parent_id,
+        "payment_ids": payment_ids,
+    }
+
+
+def _number(value: Any) -> int | float:
+    parsed = _decimal_value(value, error_code="cloud_finance_fixture_value_invalid")
+    return int(parsed) if parsed == parsed.to_integral_value() else float(parsed)
+
+
+def _read_complex_financial_fixture(
+    dsn: str,
+    *,
+    fixture: Mapping[str, Any],
+    record_identity: str,
+    revision: int,
+) -> list[dict[str, Any]]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    project_id = str(fixture["project_id"])
+    source_key = str(fixture["source_key"])
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            "select values from business_project_rollup_rows where org_id='local' and project_id=%s",
+            (project_id,),
+        )
+        rollup_row = cur.fetchone()
+        if not rollup_row:
+            raise ProducerInputError("cloud_finance_fixture_rollup_missing")
+        values = _json_object(
+            rollup_row["values"], error_code="cloud_finance_fixture_rollup_invalid"
+        )
+        cur.execute(
+            """select budget_amount from cloud_project_budget_versions
+               where org_id='local' and project_id=%s and is_current=1
+                 and coalesce(is_deleted,0)=0""",
+            (project_id,),
+        )
+        budget = cur.fetchone()
+        cur.execute(
+            """select id,contract_name,contract_amount,raw_json
+               from cloud_contract_ledger where org_id='local' and project_id=%s
+                 and coalesce(is_deleted,0)=0 order by contract_name""",
+            (project_id,),
+        )
+        contracts = [dict(row) for row in cur.fetchall()]
+        contract_inputs = []
+        for contract in contracts:
+            raw = _json_object(
+                contract.get("raw_json"), error_code="cloud_finance_fixture_contract_invalid"
+            )
+            role = str(raw.get("fixture_role") or contract.get("contract_name") or "")
+            cur.execute(
+                """select leaf.split_amount from business_flow_projection_leaf_rows leaf
+                   join cloud_contract_row_overrides override
+                     on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+                    and coalesce(override.is_deleted,0)=0
+                   where leaf.org_id='local' and leaf.source_key=%s and leaf.is_leaf=true
+                     and override.contract_ids_json::jsonb ? %s
+                   order by leaf.sort_order,leaf.row_id""",
+                (source_key, str(contract["id"])),
+            )
+            contract_inputs.append(
+                {
+                    "contract_id": role,
+                    "contract_amount": _number(contract["contract_amount"]),
+                    "payments": [_number(row["split_amount"]) for row in cur.fetchall()],
+                }
+            )
+        cur.execute(
+            """select leaf.split_amount from business_flow_projection_leaf_rows leaf
+               left join cloud_contract_row_overrides override
+                 on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+                and coalesce(override.is_deleted,0)=0
+               where leaf.org_id='local' and leaf.source_key=%s and leaf.is_leaf=true
+                 and jsonb_array_length(coalesce(override.contract_ids_json,'[]')::jsonb)=0
+               order by leaf.sort_order,leaf.row_id""",
+            (source_key,),
+        )
+        noncontract = [_number(row["split_amount"]) for row in cur.fetchall()]
+        cur.execute(
+            """select parent.amount,payment.amount as payment_amount
+               from cloud_off_process_cost parent
+               left join cloud_off_process_payments payment
+                 on payment.off_process_cost_id=parent.off_process_cost_id
+                and coalesce(payment.is_deleted,0)=0
+               where parent.org_id='local' and parent.id=%s
+                 and coalesce(parent.is_deleted,0)=0
+               order by payment.paid_at,payment.payment_id""",
+            (str(fixture["off_process_row_id"]),),
+        )
+        off_rows = [dict(row) for row in cur.fetchall()]
+    if not budget or not contracts or not off_rows:
+        raise ProducerInputError("cloud_finance_fixture_readback_incomplete")
+    split_result = {
+        "budget_amount": _number(budget["budget_amount"]),
+        "contracts": contract_inputs,
+        "non_contract_payments": noncontract,
+        "off_process_costs": [
+            {
+                "off_process_cost_id": "off-process-1",
+                "amount": _number(off_rows[0]["amount"]),
+                "payments": [
+                    _number(row["payment_amount"])
+                    for row in off_rows
+                    if row.get("payment_amount") is not None
+                ],
+            }
+        ],
+    }
+    incurred = values.get("summary_incurred_cost")
+    return [
+        semantic_record_from_input(
+            {
+                "record_identity": record_identity,
+                "project": "golden-project",
+                "cost_code": "golden-cost-code",
+                "amount": incurred,
+                "contract_attribution": [row["contract_id"] for row in contract_inputs],
+                "split_result": split_result,
+                "incurred_cost": incurred,
+                "paid_amount": values.get("summary_paid_amount"),
+                "pending_cost": values.get("summary_pending_cost"),
+                "dynamic_cost": values.get("summary_dynamic_cost"),
+                "remaining_unpaid": values.get("summary_remaining_payment"),
+                "budget_overrun": values.get("summary_budget_overrun"),
+            },
+            revision=revision,
+        )
+    ]
+
+
+def _cleanup_complex_financial_fixture(dsn: str, *, fixture: Mapping[str, Any]) -> dict[str, int]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    project_id = str(fixture["project_id"])
+    source_key = str(fixture["source_key"])
+    row_ids = [str(value) for value in fixture["row_ids"]]
+    contract_ids = [str(value) for value in fixture["contract_ids"]]
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            "delete from business_contract_attribution_rows where org_id='local' and row_id=any(%s::text[])",
+            (row_ids,),
+        )
+        cur.execute(
+            "delete from cloud_contract_row_overrides where org_id='local' and row_id=any(%s::text[])",
+            (row_ids,),
+        )
+        cur.execute(
+            "delete from business_flow_projection_leaf_rows where org_id='local' and source_key=%s",
+            (source_key,),
+        )
+        cur.execute("delete from source_transactions where source_key=%s", (source_key,))
+        cur.execute(
+            "delete from cloud_off_process_payments where org_id='local' and off_process_cost_id=%s",
+            (str(fixture["off_process_cost_id"]),),
+        )
+        cur.execute(
+            "delete from cloud_off_process_cost where org_id='local' and id=%s",
+            (str(fixture["off_process_row_id"]),),
+        )
+        cur.execute(
+            "delete from cloud_contract_ledger_lines where org_id='local' and contract_id=any(%s::text[])",
+            (contract_ids,),
+        )
+        cur.execute(
+            "delete from cloud_contract_ledger where org_id='local' and id=any(%s::text[])",
+            (contract_ids,),
+        )
+        cur.execute("delete from cloud_budget_rows where org_id='local' and project_id=%s", (project_id,))
+        cur.execute(
+            "delete from cloud_project_budget_versions where org_id='local' and project_id=%s",
+            (project_id,),
+        )
+        cur.execute(
+            "delete from cloud_project_budget_tabs where org_id='local' and project_id=%s",
+            (project_id,),
+        )
+        cur.execute(
+            "delete from business_project_rollup_rows where org_id='local' and project_id=%s",
+            (project_id,),
+        )
+        cur.execute("delete from cloud_project_profile where org_id='local' and project_id=%s", (project_id,))
+        cur.execute("delete from cloud_project_master where org_id='local' and project_id=%s", (project_id,))
+        cur.execute(
+            """select
+                 (select count(*) from source_transactions where source_key=%s) as source_rows,
+                 (select count(*) from business_flow_projection_leaf_rows
+                    where org_id='local' and source_key=%s) as leaf_rows,
+                 (select count(*) from cloud_project_master
+                    where org_id='local' and project_id=%s) as project_rows""",
+            (source_key, source_key, project_id),
+        )
+        counts = {key: int(value) for key, value in dict(cur.fetchone()).items()}
+        connection.commit()
+    if any(counts.values()):
+        raise ProducerInputError("cloud_finance_fixture_cleanup_failed")
+    return counts
+
+
 def _pg_readback(
     dsn: str,
     *,
@@ -850,7 +1351,9 @@ def _pg_readback(
         jobs = _wait_for_run_jobs(cur, run_id=run_id)
         cur.execute(
             """select count(*) as count from source_transactions
-            where org_id='local' and coalesce(is_deleted,0)=0"""
+            where org_id='local' and coalesce(is_deleted,0)=0
+              and source_key not like %s""",
+            (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
         source_count = int(cur.fetchone()["count"])
         cur.execute(
@@ -861,8 +1364,8 @@ def _pg_readback(
             leaf.recognized_cost_code_state,leaf.recognized_cost_code_desc,
             leaf.split_amount,leaf.is_user_modified,leaf.output_revision,
             source.is_deleted as source_is_deleted,source.raw_json,
-            coalesce(manual.split_basis,'') as split_basis,
-            coalesce(manual.warning_flags,'') as warning_flags,
+            coalesce(nullif(leaf.split_basis,''),manual.split_basis,'') as split_basis,
+            coalesce(leaf.warning_flags,manual.warning_flags,'[]'::jsonb) as warning_flags,
             coalesce(cell.value,'') as include_in_dynamic,
             coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
               as contract_ids_json,
@@ -886,13 +1389,17 @@ def _pg_readback(
               on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
              and vendor.record_key=leaf.record_key
             where leaf.org_id='local' and leaf.is_leaf=true
-            order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id"""
+              and source.source_key not like %s
+            order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id""",
+            (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
         raw_leaves = [_pg_evidence_row(row) for row in cur.fetchall()]
         cur.execute(
             """select source_key,record_key,revision
             from source_transactions where coalesce(is_deleted,0)=0
-            order by source_key,record_key"""
+              and source_key not like %s
+            order by source_key,record_key""",
+            (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
         source = _source_partition_evidence([_pg_evidence_row(row) for row in cur.fetchall()])
     if source_count != 30_141 or not mutations or not jobs:
@@ -1344,6 +1851,14 @@ def main(argv: list[str] | None = None) -> int:
                         parent_id = str(authoritative.get("off_process_cost_id") or "").strip()
                         if parent_id:
                             off_process_parent_ids.append(parent_id)
+        finance_fixture = _setup_complex_financial_fixture(
+            dsn=dsn,
+            api_url=api_url,
+            token=tokens["account_a"],
+            actor_session_id=sessions["account_a"],
+            run_id=run_id,
+            api_trace=api_trace,
+        )
         parent_amounts = scenario.get("parent_amounts")
         if not isinstance(parent_amounts, Mapping) or not parent_amounts:
             raise ProducerInputError("parent_amounts_missing")
@@ -1358,6 +1873,20 @@ def main(argv: list[str] | None = None) -> int:
             run_id=run_id,
             contract_target=contract_primary_target,
             parent_amounts=parent_amounts,
+        )
+        offprocess_operation_records = _semantic_records(
+            operation_responses["offprocess_payments"],
+            source="operation:offprocess_payments",
+        )
+        finance_fixture_records = _read_complex_financial_fixture(
+            dsn,
+            fixture=finance_fixture,
+            record_identity=str(offprocess_operation_records[0]["record_identity"]),
+            revision=int(offprocess_operation_records[0]["revision"]),
+        )
+        finance_fixture_cleanup = _cleanup_complex_financial_fixture(
+            dsn,
+            fixture=finance_fixture,
         )
         clients: dict[str, Any] = {}
         raw_account_a_views: dict[str, Mapping[str, Any]] = {}
@@ -1398,6 +1927,21 @@ def main(argv: list[str] | None = None) -> int:
             actor_session_id=sessions["account_a"],
             operation_id=f"{run_id}:fixture:projects",
         )
+        project_payload = _response_payload(project_response)
+        if not isinstance(project_payload, list):
+            raise ProducerInputError("cloud_project_master_payload_invalid")
+        all_project_ids = sorted(
+            {
+                str(row.get("project_uid") or "").strip()
+                for row in project_payload
+                if isinstance(row, Mapping) and str(row.get("project_uid") or "").strip()
+            }
+        )
+        if not all_project_ids:
+            raise ProducerInputError("cloud_project_master_payload_empty")
+        all_project_query = urllib.parse.urlencode(
+            [("project_ids", project_id) for project_id in all_project_ids]
+        )
         _status, vendor_response, _headers = _http_json(
             api_url,
             method="GET",
@@ -1408,9 +1952,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         fixture_view_responses = dict(raw_account_a_views)
         for fixture_view, fixture_path in {
-            "contract_ledger": "/read-models/contract-ledger",
-            "supplier": "/read-models/analysis/supplier",
-            "off_process_cost": "/read-models/off-process-costs",
+            "contract_ledger": f"/read-models/contract-ledger?{all_project_query}",
+            "supplier": f"/read-models/analysis/supplier?{all_project_query}",
+            "off_process_cost": f"/read-models/off-process-costs?{all_project_query}",
         }.items():
             def fetch_fixture_page(
                 page_path: str,
@@ -1462,6 +2006,8 @@ def main(argv: list[str] | None = None) -> int:
             fixture_id: (
                 fixture_records[fixture_id]
                 if fixture_id in fixture_records
+                else finance_fixture_records
+                if fixture_id == "finance.complex_contract_off_process.v1"
                 else operation_evidence["offprocess_payments"]
                 if fixture_id == "finance.off_process_parent_child.v1"
                 else _resolve_fixed_evidence(selector, runtime_evidence)
@@ -1509,6 +2055,7 @@ def main(argv: list[str] | None = None) -> int:
                     }
                     for row in pg["jobs"]
                 ],
+                "finance_fixture_cleanup": finance_fixture_cleanup,
             },
             "postgres_readback_hash": canonical_hash(pg),
         }
