@@ -60,6 +60,11 @@ _RUN_JOB_POLL_SECONDS = 0.25
 _RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
 _EXCLUDED_STAGING_VENDOR_IDS = ("golden-222-vendor",)
 _SEMANTIC_FIXTURE_SOURCE_PREFIX = "phase9.fixture.semantic."
+_MASTER_FIXTURE_VIEW_PATHS = {
+    "contract_ledger": "/read-models/contract-ledger",
+    "supplier": "/read-models/analysis/supplier",
+    "off_process_cost": "/read-models/off-process-costs",
+}
 
 
 def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
@@ -1954,9 +1959,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not all_project_ids:
             raise ProducerInputError("cloud_project_master_payload_empty")
-        all_project_query = urllib.parse.urlencode(
-            [("project_ids", project_id) for project_id in all_project_ids]
-        )
         _status, vendor_response, _headers = _http_json(
             api_url,
             method="GET",
@@ -1966,11 +1968,11 @@ def main(argv: list[str] | None = None) -> int:
             operation_id=f"{run_id}:fixture:vendors",
         )
         fixture_view_responses = dict(raw_account_a_views)
-        for fixture_view, fixture_path in {
-            "contract_ledger": f"/read-models/contract-ledger?{all_project_query}",
-            "supplier": f"/read-models/analysis/supplier?{all_project_query}",
-            "off_process_cost": f"/read-models/off-process-costs?{all_project_query}",
-        }.items():
+        # An empty project_ids query means the authenticated user's complete
+        # authorized scope.  Do not serialize hundreds of repeated project_ids:
+        # that crosses common request-line limits before the evidence adapter
+        # reaches the actual read model.
+        for fixture_view, fixture_path in _MASTER_FIXTURE_VIEW_PATHS.items():
             def fetch_fixture_page(
                 page_path: str,
                 *,

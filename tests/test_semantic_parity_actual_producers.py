@@ -985,9 +985,7 @@ def test_legacy_rebuild_recomputes_automatic_rows_and_preserves_manual_tree() ->
             self.all_rows[row.row_id] = row
 
     engine = Engine()
-    database = types.SimpleNamespace(
-        fetchall=lambda _sql: [{"record_id": manual_record.record_id}]
-    )
+    database = types.SimpleNamespace(fetchall=lambda _sql: [{"record_id": manual_record.record_id}])
     context = types.SimpleNamespace(
         db=database,
         engine=engine,
@@ -1223,6 +1221,15 @@ def test_cloud_view_page_collector_preserves_one_revision_and_all_rows() -> None
         "/read-models/analysis/supplier?project_ids=B001",
         "/read-models/analysis/supplier?project_ids=B001&cursor=cursor-1",
     ]
+
+
+def test_cloud_master_fixture_reads_use_authenticated_scope_not_oversized_query() -> None:
+    assert cloud._MASTER_FIXTURE_VIEW_PATHS == {
+        "contract_ledger": "/read-models/contract-ledger",
+        "supplier": "/read-models/analysis/supplier",
+        "off_process_cost": "/read-models/off-process-costs",
+    }
+    assert all("?" not in path for path in cloud._MASTER_FIXTURE_VIEW_PATHS.values())
 
 
 def test_contract_operation_reports_all_missing_rollup_fields_at_once() -> None:
