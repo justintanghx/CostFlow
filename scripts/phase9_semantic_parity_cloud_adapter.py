@@ -635,6 +635,7 @@ def _producer_label(selector: tuple[str, ...]) -> str:
 
 
 def _select_contract_target(dsn: str, *, project_id: str) -> str:
+    del project_id  # abstract parity scope is not an authoritative projection identity
     try:
         import psycopg
         from psycopg.rows import dict_row
@@ -647,10 +648,9 @@ def _select_contract_target(dsn: str, *, project_id: str) -> str:
             join source_transactions source
               on source.source_key=leaf.source_key and source.record_key=leaf.record_key
             where leaf.org_id='local' and leaf.is_leaf=true
-              and leaf.recognized_project_id=%s and coalesce(source.is_deleted,0)=0
+              and coalesce(source.is_deleted,0)=0
             order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id
-            limit 1""",
-            (project_id,),
+            limit 1"""
         )
         row = cur.fetchone()
     row_id = str((row or {}).get("row_id") or "").strip()

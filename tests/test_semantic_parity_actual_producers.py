@@ -227,6 +227,48 @@ def test_contract_attribution_requires_adapter_selected_authoritative_row() -> N
         )
 
 
+def test_contract_target_uses_authoritative_leaf_outside_abstract_fixture_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    statements: list[tuple[str, object]] = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, statement, params=None) -> None:
+            statements.append((str(statement), params))
+
+        def fetchone(self):
+            return {"row_id": "authoritative-leaf-row"}
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def cursor(self):
+            return FakeCursor()
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: FakeConnection())
+
+    assert (
+        cloud._select_contract_target("redacted", project_id="abstract-B001")
+        == "authoritative-leaf-row"
+    )
+    assert len(statements) == 1
+    statement, params = statements[0]
+    assert "recognized_project_id=%s" not in statement
+    assert params is None
+
+
 def test_contract_operation_evidence_comes_from_pg_join_and_rollup() -> None:
     leaf = {
         "parent_stable_identity": "speed_lark:record-1",
