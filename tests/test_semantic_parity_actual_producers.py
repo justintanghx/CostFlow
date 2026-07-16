@@ -883,6 +883,14 @@ def test_legacy_contract_ids_read_mapping_values_not_mapping_keys() -> None:
         ]
     ) == ["contract-a"]
 
+    assert legacy._contract_ids(
+        {
+            "contract_id": "contract-b",
+            "amount": 200,
+            "cost_code": "02-200",
+        }
+    ) == ["contract-b"]
+
 
 def test_legacy_effective_override_uses_authoritative_cell_state() -> None:
     database = types.SimpleNamespace(
@@ -931,6 +939,55 @@ def test_legacy_leaf_rows_use_actual_tree_leaves_not_level_numbers() -> None:
         "level-two-leaf",
         "nested-leaf",
     ]
+
+
+def test_legacy_rebuild_recomputes_automatic_rows_and_preserves_manual_tree() -> None:
+    manual_parent = types.SimpleNamespace(row_id="manual-parent", record_id=17)
+    manual_leaf = types.SimpleNamespace(row_id="manual-leaf", record_id=17)
+    stale_automatic = types.SimpleNamespace(row_id="stale-auto", record_id=18)
+    automatic_record = types.SimpleNamespace(record_id=18)
+    manual_record = types.SimpleNamespace(record_id=17)
+
+    class Engine:
+        def __init__(self) -> None:
+            self.all_rows = {
+                row.row_id: row for row in (manual_parent, manual_leaf, stale_automatic)
+            }
+            self.auto_split_calls: list[int] = []
+
+        def auto_split(self, record) -> None:
+            self.auto_split_calls.append(record.record_id)
+            row = types.SimpleNamespace(row_id="fresh-auto", record_id=record.record_id)
+            self.all_rows[row.row_id] = row
+
+    engine = Engine()
+    database = types.SimpleNamespace(
+        fetchall=lambda _sql: [{"record_id": manual_record.record_id}]
+    )
+    context = types.SimpleNamespace(
+        db=database,
+        engine=engine,
+        records=[manual_record, automatic_record],
+        project_resolver=object(),
+        contracts_by_row={"stale": object()},
+    )
+    rebuilt_contracts = {"fresh-auto": ["contract-a"]}
+    oracle = types.SimpleNamespace(
+        _build_contracts_by_row=lambda db, records, actual_engine, resolver: (
+            rebuilt_contracts
+            if (db, records, actual_engine, resolver)
+            == (database, context.records, engine, context.project_resolver)
+            else None
+        )
+    )
+
+    legacy._rebuild_automatic_legacy_splits(context, oracle=oracle)
+
+    assert engine.auto_split_calls == [18]
+    assert list(engine.all_rows) == ["manual-parent", "manual-leaf", "fresh-auto"]
+    assert engine.all_rows["manual-parent"] is manual_parent
+    assert engine.all_rows["manual-leaf"] is manual_leaf
+    assert context.contracts_by_row == rebuilt_contracts
 
 
 def test_contract_cleanup_restores_empty_attribution_after_primary_receipt() -> None:
@@ -1360,18 +1417,24 @@ def test_legacy_view_scope_uses_only_project_bound_source_records() -> None:
         engine=types.SimpleNamespace(
             all_rows={
                 "one": types.SimpleNamespace(
+                    row_id="one",
+                    parent_row_id=None,
                     record_id=1,
                     level=0,
                     is_off_process=False,
                     recognized_project_id="project-1",
                 ),
                 "two": types.SimpleNamespace(
+                    row_id="two",
+                    parent_row_id=None,
                     record_id=2,
                     level=0,
                     is_off_process=False,
                     recognized_project_id="project-2",
                 ),
                 "three": types.SimpleNamespace(
+                    row_id="three",
+                    parent_row_id=None,
                     record_id=3,
                     level=3,
                     is_off_process=True,

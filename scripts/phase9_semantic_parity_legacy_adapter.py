@@ -211,6 +211,7 @@ def _worker(
     if context is None:
         raise ProducerInputError("legacy_oracle_database_unreadable")
     try:
+        _rebuild_automatic_legacy_splits(context, oracle=oracle)
         leaves, source_records = _legacy_actual_rows(context, artifact)
         snapshot = oracle.view_snapshot(
             context,
@@ -255,9 +256,8 @@ def _records_for_project(context: Any, *, project_id: str) -> list[Any]:
         raise ProducerInputError("legacy_runtime_project_id_missing")
     record_ids = {
         int(split.record_id)
-        for split in context.engine.all_rows.values()
-        if int(split.level) in (0, 3)
-        and not bool(getattr(split, "is_off_process", False))
+        for split in _legacy_leaf_rows(context.engine)
+        if not bool(getattr(split, "is_off_process", False))
         and str(getattr(split, "recognized_project_id", "") or "") == clean_project_id
     }
     return [record for record in context.records if int(record.record_id) in record_ids]
@@ -596,7 +596,8 @@ def _include_in_dynamic_overrides(context: Any) -> dict[int, Any]:
 
 def _contract_ids(contracts: Any) -> list[str]:
     values: list[str] = []
-    for item in contracts or ():
+    items = (contracts,) if isinstance(contracts, Mapping) else contracts or ()
+    for item in items:
         contract_id = item.get("contract_id") if isinstance(item, Mapping) else getattr(
             item, "contract_id", item
         )
@@ -612,8 +613,39 @@ def _legacy_leaf_rows(engine: Any) -> list[Any]:
         for row in engine.all_rows.values()
         if not bool(getattr(row, "is_off_process", False))
     ]
-    parent_ids = {str(row.parent_row_id) for row in rows if row.parent_row_id}
+    parent_ids = {
+        str(parent_id)
+        for row in rows
+        if (parent_id := getattr(row, "parent_row_id", None))
+    }
     return [row for row in rows if str(row.row_id) not in parent_ids]
+
+
+def _rebuild_automatic_legacy_splits(context: Any, *, oracle: Any) -> None:
+    """Run the 2.1.27 pure splitter for automatic records without losing manual trees."""
+    manual_record_ids = {
+        int(row["record_id"])
+        for row in context.db.fetchall(
+            """select distinct record_id from split_rows
+            where coalesce(is_deleted,0)=0 and coalesce(is_user_modified,0)=1"""
+        )
+    }
+    preserved = {
+        str(row_id): row
+        for row_id, row in context.engine.all_rows.items()
+        if int(row.record_id) in manual_record_ids
+    }
+    context.engine.all_rows.clear()
+    context.engine.all_rows.update(preserved)
+    for record in context.records:
+        if int(record.record_id) not in manual_record_ids:
+            context.engine.auto_split(record)
+    context.contracts_by_row = oracle._build_contracts_by_row(
+        context.db,
+        context.records,
+        context.engine,
+        context.project_resolver,
+    )
 
 
 def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list[dict], list[dict]]:

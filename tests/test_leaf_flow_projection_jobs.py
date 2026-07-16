@@ -14,6 +14,7 @@ from business_api.compute_projection_jobs import (
 )
 from business_api.flow_leaf_projection import (
     ProjectionCopyBatch,
+    _apply_source_overrides,
     _automatic_projection_rows,
     _copy_text_value,
     _cost_code_index_from_rows,
@@ -45,11 +46,13 @@ class _Cursor:
         projects: list[dict[str, Any]],
         cost_codes: list[dict[str, Any]],
         manual_rows: list[dict[str, Any]] | None = None,
+        overrides: list[dict[str, Any]] | None = None,
     ) -> None:
         self.sources = sources
         self.projects = projects
         self.cost_codes = cost_codes
         self.manual_rows = list(manual_rows or [])
+        self.overrides = list(overrides or [])
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.current_sql = ""
         self.rowcount = 1
@@ -87,6 +90,8 @@ class _Cursor:
             return self.cost_codes
         if "from split_rows" in normalized:
             return self.manual_rows
+        if "from cell_state" in normalized:
+            return self.overrides
         raise AssertionError(f"unexpected fetchall query: {self.current_sql}")
 
 
@@ -548,9 +553,46 @@ def test_manual_tree_keeps_blank_record_key_siblings_of_named_modified_row() -> 
         "automatic-sibling",
         "edited-sibling",
     ]
-    assert by_record_id == {}
+    assert [row["row_id"] for row in by_record_id[record_id]] == [
+        "automatic-sibling",
+        "edited-sibling",
+    ]
     _sql, params = cursor.calls[1]
     assert params[2] == [record_id]
+
+
+def test_manual_tree_groups_row_specific_keys_under_the_canonical_source() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    changed = {"record_key": "manual-leaf-a", "record_id": record_id}
+    rows = [
+        {
+            "row_id": "manual-leaf-a",
+            "record_id": record_id,
+            "record_key": "manual-leaf-a",
+            "is_user_modified": 1,
+        },
+        {
+            "row_id": "manual-leaf-b",
+            "record_id": record_id,
+            "record_key": "manual-leaf-b",
+            "is_user_modified": 0,
+        },
+    ]
+    cursor = _MixedRecordKeyCursor(changed, rows)
+
+    by_key, by_record_id = asyncio.run(_manual_rows(cursor, sources=[source]))
+
+    assert [row["row_id"] for row in by_key[source["record_key"]]] == [
+        "manual-leaf-a",
+        "manual-leaf-b",
+    ]
+    assert [row["row_id"] for row in by_record_id[record_id]] == [
+        "manual-leaf-a",
+        "manual-leaf-b",
+    ]
+    assert "manual-leaf-a" not in by_key
+    assert "manual-leaf-b" not in by_key
 
 
 def test_flow_projection_bounds_leaf_insert_batches() -> None:
@@ -621,16 +663,26 @@ def test_real_cursor_uses_one_copy_for_the_complete_deterministic_leaf_set() -> 
 
 
 def test_worker_source_payload_includes_business_input_and_excludes_transient_metadata() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
     cursor = _Cursor(
-        sources=[_source_row()],
+        sources=[source],
         projects=_project_rows(),
         cost_codes=_cost_code_rows(),
+        overrides=[
+            {"record_id": record_id, "column": "amount", "value": "700"},
+            {"record_id": record_id, "column": "payee", "value": "Edited Vendor"},
+            {"record_id": record_id, "column": "include_in_dynamic", "value": "no"},
+        ],
     )
 
     rows = asyncio.run(_source_rows(cursor, source_key=""))
 
-    assert rows == [_source_row()]
-    sql = cursor.calls[-1][0].lower()
+    expected = dict(source)
+    expected.update({"amount": "700", "payee": "Edited Vendor"})
+    assert rows == [expected]
+    sql = next(sql for sql, _params in cursor.calls if "from source_transactions" in sql.lower())
+    sql = sql.lower()
     assert "select *" not in sql
     for field in (
         "record_key",
@@ -661,6 +713,28 @@ def test_worker_source_payload_includes_business_input_and_excludes_transient_me
     assert "jsonb_strip_nulls" not in sql
     assert "source_artifact_path" not in sql
     assert "imported_at" not in sql
+    override_sql, override_params = cursor.calls[-1]
+    assert "from cell_state" in override_sql.lower()
+    assert override_params == ("local", [record_id])
+
+
+def test_source_overrides_ignore_non_business_projection_fields() -> None:
+    source = _source_row()
+    record_id = record_id_for_key(source["record_key"])
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        overrides=[
+            {"record_id": record_id, "column": "amount", "value": "15.25"},
+            {"record_id": record_id, "column": "recognized_vendor_id", "value": "v-1"},
+        ],
+    )
+
+    rows = asyncio.run(_apply_source_overrides(cursor, [dict(source)]))
+
+    assert rows[0]["amount"] == "15.25"
+    assert "recognized_vendor_id" not in rows[0]
 
 
 def test_copy_text_encoding_preserves_null_boolean_and_control_characters() -> None:

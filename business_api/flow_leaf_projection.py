@@ -23,7 +23,7 @@ from costflow.paths import (
     linux_cgroup_cpuset_effective_path,
 )
 from costflow.project_map import ID_CHILD_PATTERN, Project, ProjectIndex
-from costflow.schema import Record, record_id_for_key, split_multi_token
+from costflow.schema import COLUMN_KEYS, Record, record_id_for_key, split_multi_token
 from costflow.split_engine import SplitEngine, SplitRow
 
 from .job_control import checkpoint_job
@@ -560,7 +560,34 @@ async def _source_rows(
             order by source.source_key,source.record_key""",
             (source_key, source_key),
         )
-    return [dict(row) for row in await cur.fetchall()]
+    sources = [dict(row) for row in await cur.fetchall()]
+    return await _apply_source_overrides(cur, sources)
+
+
+async def _apply_source_overrides(
+    cur: Any,
+    sources: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Apply durable legacy cell edits before the shared SplitEngine boundary."""
+    source_by_record_id = {
+        record_id_for_key(_text(source.get("record_key"))): source for source in sources
+    }
+    record_ids = sorted(record_id for record_id in source_by_record_id if record_id > 0)
+    if not record_ids:
+        return sources
+    await cur.execute(
+        """select record_id,"column",value from cell_state
+        where org_id=%s and coalesce(is_deleted,0)=0 and record_id=any(%s)""",
+        (ORG_ID, record_ids),
+    )
+    editable_fields = frozenset(COLUMN_KEYS)
+    for raw in await cur.fetchall():
+        row = dict(raw)
+        field = _text(row.get("column"))
+        source = source_by_record_id.get(_int(row.get("record_id")))
+        if source is not None and field in editable_fields:
+            source[field] = row.get("value")
+    return sources
 
 
 async def _manual_rows(
@@ -606,11 +633,12 @@ async def _manual_rows(
     for raw in await cur.fetchall():
         row = dict(raw)
         record_id = _int(row.get("record_id"))
-        record_key = _text(row.get("record_key")) or source_key_by_record_id.get(record_id, "")
-        if record_key:
+        by_record_id.setdefault(record_id, []).append(row)
+        source_record_key = source_key_by_record_id.get(record_id, "")
+        if source_record_key:
+            by_key.setdefault(source_record_key, []).append(row)
+        elif record_key := _text(row.get("record_key")):
             by_key.setdefault(record_key, []).append(row)
-        else:
-            by_record_id.setdefault(record_id, []).append(row)
     return by_key, by_record_id
 
 
