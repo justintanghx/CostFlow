@@ -458,6 +458,9 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     source = inspect.getsource(cloud.main)
 
     assert source.index("pg = _pg_readback(") < source.index("clients: dict[str, Any] = {}")
+    assert source.index("_wait_for_operation_jobs(") < source.index(
+        "finance_fixture = _setup_complex_financial_fixture("
+    )
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:

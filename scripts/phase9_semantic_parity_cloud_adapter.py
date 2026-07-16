@@ -830,6 +830,16 @@ def _wait_for_run_jobs(
             raise ProducerInputError("cloud_postgres_execution_incomplete")
 
 
+def _wait_for_operation_jobs(dsn: str, *, run_id: str) -> list[dict[str, Any]]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        return _wait_for_run_jobs(cur, run_id=run_id)
+
+
 def _commit_finance_fixture_mutation(
     *,
     api_url: str,
@@ -1851,6 +1861,11 @@ def main(argv: list[str] | None = None) -> int:
                         parent_id = str(authoritative.get("off_process_cost_id") or "").strip()
                         if parent_id:
                             off_process_parent_ids.append(parent_id)
+        # A generic operation may enqueue a full split rebuild.  Fence those
+        # jobs before installing the run-scoped financial source facts so the
+        # fixture is measured by rollup jobs, not overwritten by an older
+        # whole-source projection task.
+        _wait_for_operation_jobs(dsn, run_id=run_id)
         finance_fixture = _setup_complex_financial_fixture(
             dsn=dsn,
             api_url=api_url,
