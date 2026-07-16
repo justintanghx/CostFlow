@@ -704,8 +704,11 @@ def build_reference_views(
     content_hash = canonical_hash({"details": details, "summary": summary})
     return {
         view: {
-            "details": deepcopy(details),
-            "summary": deepcopy(summary),
+            # The fixed reference is immutable evidence shared by all view
+            # contracts.  Copying the complete production payload fourteen
+            # times exhausts memory before the terminal can compare a row.
+            "details": details,
+            "summary": summary,
             "revision": str(revision),
             "content_hash": content_hash,
         }

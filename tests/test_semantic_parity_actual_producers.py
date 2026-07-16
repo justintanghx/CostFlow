@@ -1510,6 +1510,8 @@ def test_shared_canonical_view_projector_is_fixed_fourteen_view_contract() -> No
     assert set(views) == set(REQUIRED_VIEW_KEYS)
     assert all(payload["details"] == [record] for payload in views.values())
     assert all(payload["revision"] == "4" for payload in views.values())
+    assert len({id(payload["details"]) for payload in views.values()}) == 1
+    assert len({id(payload["summary"]) for payload in views.values()}) == 1
 
 
 def test_rule_oracle_sources_do_not_claim_approved_finance_is_legacy() -> None:
