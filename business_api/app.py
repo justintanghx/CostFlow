@@ -148,12 +148,16 @@ def _a8_read_model_response(
         return Response(status_code=304, headers=headers)
     for key, value in headers.items():
         response.headers[key] = value
-    return build_read_model_envelope(
+    envelope = build_read_model_envelope(
         read_model,
         scope=scope,
         payload=payload,
         generated_at=str(payload.get("generated_at") or ""),
     )
+    projection_revision = str(payload.get("projection_revision") or "").strip()
+    if projection_revision:
+        envelope.snapshot_version = projection_revision
+    return envelope
 
 
 def _ids(request: Request) -> tuple[str, str]:
@@ -2317,21 +2321,12 @@ def create_app(
                     record_keys=clean_record_keys,
                 )
             )
-            etag = f'"{str(payload.get("canonical_hash") or "")}"'
-            projection_revision = str(payload.get("projection_revision") or "")
-            cache_headers = {
-                "ETag": etag,
-                "X-Projection-Revision": projection_revision,
-            }
-            if _etag_matches(if_none_match, etag):
-                return Response(status_code=304, headers=cache_headers)
-            for key, value in cache_headers.items():
-                response.headers[key] = value
-            return build_read_model_envelope(
-                "analysis_projection",
+            return _a8_read_model_response(
+                response=response,
+                read_model="analysis_projection",
                 scope=scope,
                 payload=payload,
-                generated_at=str(payload.get("generated_at") or ""),
+                if_none_match=if_none_match,
             )
         except InvalidReadModelCursor as exc:
             raise HTTPException(

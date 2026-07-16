@@ -277,8 +277,8 @@ than synthesizing unresolved job results from success-only polling.
 CostFlow 2.2.2 server authority adds a complete `cloud_ui_snapshot.v1`
 runtime boundary for all 14 desktop views, including `__org__` snapshots that
 retain exact project identity in project-budget rows and widget payloads.
-Provider keyset pages are aggregated under one unchanged projection revision,
-hashed only after completion, and published with entity identity, editable
+Provider keyset pages and their HTTP envelopes retain one unchanged projection
+revision across the complete cursor chain, are hashed only after completion, and publish entity identity, editable
 fields, typed mutation descriptors, row actions and cloud preferences.
 An integer preference revision of zero is the authoritative empty-preference
 state; missing, blank or malformed revisions still fail before publication.

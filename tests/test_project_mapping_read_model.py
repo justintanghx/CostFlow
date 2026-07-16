@@ -236,6 +236,7 @@ def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> No
     code_payload = codes.json()["payload"]
     assert code_payload["schema_version"] == "a8_read_model.v1"
     assert code_payload["projection_revision"] == 7
+    assert codes.json()["snapshot_version"] == "7"
     assert code_payload["rows"][0]["code"] == "01-00-0010"
     assert codes.headers["etag"] == f'"{code_payload["canonical_hash"]}"'
     assert (
@@ -250,6 +251,7 @@ def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> No
     assert workers.status_code == 200
     worker_payload = workers.json()["payload"]
     assert worker_payload["projection_revision"] == 5
+    assert workers.json()["snapshot_version"] == "5"
     assert worker_payload["rows"][0]["worker_name"] == "Jane"
     assert workers.headers["x-projection-revision"] == "5"
 

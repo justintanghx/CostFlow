@@ -275,6 +275,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
     }
     assert payload["has_more"] is True
     assert payload["next_cursor"]
+    assert first.json()["snapshot_version"] == payload["projection_revision"]
     assert payload["rows"] == [
         {
             "row_key": "supplier:master:V-1",
@@ -322,6 +323,7 @@ def test_supplier_projection_is_scoped_keyset_revisioned_and_cacheable() -> None
         headers=_headers("user-1"),
     )
     assert second.status_code == 200
+    assert second.json()["snapshot_version"] == payload["projection_revision"]
     assert second.json()["payload"]["rows"] == [
         {
             "row_key": "supplier:unmatched:Mystery Payee",
