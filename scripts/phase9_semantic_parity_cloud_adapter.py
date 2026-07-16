@@ -35,10 +35,12 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_OPERATION_PATH,
     CLOUD_RULE_EVIDENCE,
     CLOUD_VIEW_PATHS,
+    PROJECT_AREA_PARITY_FIELDS,
     ProducerInputError,
     build_cloud_operation_requests,
     canonical_hash,
     is_effective_in_dynamic_cost,
+    normalize_fixture_semantic_records,
     normalize_project_budget_view,
     project_budget_parity_view_path,
     reject_caller_control,
@@ -146,14 +148,326 @@ def _view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _response_payload(response: Mapping[str, Any]) -> Any:
+    return response.get("payload") if "payload" in response else response
+
+
+def _selected(row: Mapping[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+    return {field: row.get(field) for field in fields}
+
+
+def _cloud_master_fixture_records(
+    *,
+    view_responses: Mapping[str, Mapping[str, Any]],
+    project_response: Mapping[str, Any],
+    vendor_response: Mapping[str, Any],
+) -> dict[str, list[dict[str, Any]]]:
+    """Normalize actual HTTP readback for the eight master/view fixtures."""
+    project_payload = _response_payload(project_response)
+    vendor_payload = _response_payload(vendor_response)
+    if not isinstance(project_payload, list) or not all(
+        isinstance(row, Mapping) for row in project_payload
+    ):
+        raise ProducerInputError("cloud_project_master_payload_invalid")
+    if not isinstance(vendor_payload, list) or not all(
+        isinstance(row, Mapping) for row in vendor_payload
+    ):
+        raise ProducerInputError("cloud_vendor_master_payload_invalid")
+    project_master_inputs = []
+    for raw in project_payload:
+        row = dict(raw)
+        project_id = str(row.get("project_uid") or "")
+        revision = row.get("revision")
+        project_master_inputs.append(
+            {
+                "record_identity": project_id,
+                "project": project_id,
+                "split_result": {
+                    "project_id": project_id,
+                    "project_name": row.get("project_name") or "",
+                    "is_sub_row": "" if not row.get("explicit_parent_uid") else "子行",
+                },
+                "revision": revision,
+                "deleted": False,
+            }
+        )
+
+    vendor_inputs = []
+    vendor_revisions: dict[str, Any] = {}
+    for raw in vendor_payload:
+        row = dict(raw)
+        vendor_id = str(row.get("vendor_uid") or "")
+        revision = row.get("revision")
+        vendor_revisions[vendor_id] = revision
+        vendor_inputs.append(
+            {
+                "record_identity": vendor_id,
+                "split_result": {
+                    "vendor_id": vendor_id,
+                    "vendor_name": row.get("vendor_name") or "",
+                    "scope_of_work": row.get("scope_of_work") or "",
+                },
+                "revision": revision,
+                "deleted": False,
+            }
+        )
+
+    project_info = _response_payload(view_responses["project_info"])
+    project_info_rows = project_info.get("rows") if isinstance(project_info, Mapping) else None
+    if not isinstance(project_info_rows, list):
+        raise ProducerInputError("cloud_project_info_rows_invalid")
+    project_area_inputs = []
+    for raw in project_info_rows:
+        if not isinstance(raw, Mapping) or not isinstance(raw.get("values"), Mapping):
+            raise ProducerInputError("cloud_project_info_row_invalid")
+        row = dict(raw)
+        values = dict(row["values"])
+        project_id = str(values.get("project_id") or row.get("row_key") or "")
+        project_area_inputs.append(
+            {
+                "record_identity": project_id,
+                "project": project_id,
+                "split_result": {
+                    "project_id": project_id,
+                    **_selected(values, PROJECT_AREA_PARITY_FIELDS),
+                },
+                "revision": row.get("profile_revision"),
+                "deleted": False,
+            }
+        )
+    project_info_by_id = {
+        str(row["values"].get("project_id") or row.get("row_key") or ""): dict(row["values"])
+        for row in project_info_rows
+        if isinstance(row, Mapping) and isinstance(row.get("values"), Mapping)
+    }
+    for row in project_master_inputs:
+        project_id = str(row["record_identity"])
+        values = project_info_by_id.get(project_id)
+        if values is None:
+            raise ProducerInputError("cloud_project_master_info_missing")
+        row["split_result"]["is_sub_row"] = values.get("is_sub_row") or ""
+
+    code_payload = _response_payload(view_responses["cost_code_dict"])
+    code_rows = code_payload.get("rows") if isinstance(code_payload, Mapping) else None
+    if not isinstance(code_rows, list):
+        raise ProducerInputError("cloud_cost_code_dict_rows_invalid")
+    code_inputs = []
+    for raw in code_rows:
+        row = dict(raw)
+        code = str(row.get("code") or row.get("row_key") or "")
+        code_inputs.append(
+            {
+                "record_identity": code,
+                "cost_code": code,
+                "split_result": _selected(
+                    row,
+                    (
+                        "code",
+                        "description",
+                        "desc_zh",
+                        "scope_en",
+                        "scope_zh",
+                        "level",
+                        "sort_index",
+                        "source",
+                    ),
+                ),
+                "revision": row.get("revision"),
+                "deleted": False,
+            }
+        )
+
+    worker_payload = _response_payload(view_responses["worker_roster"])
+    worker_rows = worker_payload.get("rows") if isinstance(worker_payload, Mapping) else None
+    if not isinstance(worker_rows, list):
+        raise ProducerInputError("cloud_worker_roster_rows_invalid")
+    worker_inputs = []
+    for raw in worker_rows:
+        row = dict(raw)
+        worker_id = str(row.get("id") or row.get("row_key") or "")
+        worker_inputs.append(
+            {
+                "record_identity": worker_id,
+                "cost_code": str(row.get("scope_cost_code") or ""),
+                "split_result": _selected(
+                    row,
+                    (
+                        "id",
+                        "worker_name",
+                        "labor_trade",
+                        "day_rate",
+                        "hour_rate",
+                        "scope_cost_code",
+                        "recognized_name",
+                    ),
+                ),
+                "revision": row.get("revision"),
+                "deleted": False,
+            }
+        )
+
+    contract_payload = _response_payload(view_responses["contract_ledger"])
+    contracts = contract_payload.get("contracts") if isinstance(contract_payload, Mapping) else None
+    lines = contract_payload.get("lines") if isinstance(contract_payload, Mapping) else None
+    if not isinstance(contracts, list) or not isinstance(lines, list):
+        raise ProducerInputError("cloud_contract_ledger_rows_invalid")
+    lines_by_contract: dict[str, list[dict[str, Any]]] = {}
+    for raw in lines:
+        line = _selected(
+            dict(raw),
+            (
+                "id",
+                "contract_id",
+                "project_id",
+                "scope_cost_code",
+                "split_amount",
+                "revision",
+            ),
+        )
+        lines_by_contract.setdefault(str(line.get("contract_id") or ""), []).append(line)
+    contract_inputs = []
+    for raw in contracts:
+        contract = dict(raw)
+        contract_id = str(contract.get("id") or contract.get("row_key") or "")
+        contract_lines = sorted(
+            lines_by_contract.get(contract_id, []), key=lambda row: str(row.get("id") or "")
+        )
+        contract_inputs.append(
+            {
+                "record_identity": contract_id,
+                "project": str(contract.get("project_id") or ""),
+                "cost_code": sorted(
+                    str(line.get("scope_cost_code") or "") for line in contract_lines
+                ),
+                "amount": contract.get("contract_amount") or 0,
+                "contract_attribution": [contract_id],
+                "split_result": {
+                    "contract": _selected(
+                        contract,
+                        (
+                            "id",
+                            "project_id",
+                            "contract_no",
+                            "contract_name",
+                            "vendor_id",
+                            "vendor_name",
+                            "contract_amount",
+                            "signed_date",
+                            "remark",
+                            "contract_kind",
+                            "contracting_method",
+                            "award_status",
+                            "attachment_url",
+                            "preview_url",
+                            "download_url",
+                        ),
+                    ),
+                    "lines": contract_lines,
+                },
+                "revision": contract.get("revision"),
+                "deleted": False,
+            }
+        )
+
+    off_process_payload = _response_payload(view_responses["off_process_cost"])
+    off_process_rows = (
+        off_process_payload.get("rows") if isinstance(off_process_payload, Mapping) else None
+    )
+    if not isinstance(off_process_rows, list):
+        raise ProducerInputError("cloud_off_process_cost_rows_invalid")
+    off_process_inputs = []
+    for raw in off_process_rows:
+        row = dict(raw)
+        identity = str(row.get("off_process_cost_id") or row.get("id") or "")
+        off_process_inputs.append(
+            {
+                "record_identity": identity,
+                "project": str(row.get("project_id") or row.get("project_name") or ""),
+                "cost_code": str(row.get("cost_code") or ""),
+                "amount": row.get("amount") or 0,
+                "split_result": _selected(
+                    row,
+                    (
+                        "project_name",
+                        "cost_code",
+                        "amount",
+                        "cost_item",
+                        "cost_desc",
+                        "vendor_id",
+                        "payee",
+                        "pay_date",
+                        "include_in_dynamic",
+                        "project_id",
+                    ),
+                ),
+                "revision": row.get("revision"),
+                "deleted": False,
+            }
+        )
+
+    supplier_payload = _response_payload(view_responses["supplier"])
+    supplier_rows = supplier_payload.get("rows") if isinstance(supplier_payload, Mapping) else None
+    if not isinstance(supplier_rows, list):
+        raise ProducerInputError("cloud_supplier_rows_invalid")
+    recognition_inputs = []
+    for raw in supplier_rows:
+        row = dict(raw)
+        values = row.get("values")
+        if not isinstance(values, Mapping):
+            raise ProducerInputError("cloud_supplier_row_invalid")
+        values = dict(values)
+        vendor_id = str(values.get("vendor_id") or "")
+        if not vendor_id or vendor_id not in vendor_revisions:
+            raise ProducerInputError("cloud_vendor_recognition_master_missing")
+        recognition_inputs.append(
+            {
+                "record_identity": vendor_id,
+                "amount": values.get("split_amount", 0),
+                "split_result": {
+                    "vendor_id": vendor_id,
+                    "vendor_name": values.get("vendor_name") or "",
+                    "flow_count": values.get("flow_count") or 0,
+                    "split_amount": values.get("split_amount") or 0,
+                },
+                "revision": vendor_revisions[vendor_id],
+                "deleted": False,
+            }
+        )
+
+    return {
+        "import.contract_ledger.v1": normalize_fixture_semantic_records(
+            "import.contract_ledger.v1", contract_inputs
+        ),
+        "import.cost_code_dict.v1": normalize_fixture_semantic_records(
+            "import.cost_code_dict.v1", code_inputs
+        ),
+        "import.off_process_cost.v1": normalize_fixture_semantic_records(
+            "import.off_process_cost.v1", off_process_inputs
+        ),
+        "import.project_area.v1": normalize_fixture_semantic_records(
+            "import.project_area.v1", project_area_inputs
+        ),
+        "import.project_master.v1": normalize_fixture_semantic_records(
+            "import.project_master.v1", project_master_inputs
+        ),
+        "import.vendor_master.v1": normalize_fixture_semantic_records(
+            "import.vendor_master.v1", vendor_inputs
+        ),
+        "import.worker_roster.v1": normalize_fixture_semantic_records(
+            "import.worker_roster.v1", worker_inputs
+        ),
+        "recognition.vendor.v1": normalize_fixture_semantic_records(
+            "recognition.vendor.v1", recognition_inputs
+        ),
+    }
+
+
 def _project_budget_view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
     payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
     project_id = str(payload.get("project_id") or "").strip()
     versions = payload.get("versions")
     tabs = payload.get("tabs")
-    if not isinstance(versions, list) or not all(
-        isinstance(item, Mapping) for item in versions
-    ):
+    if not isinstance(versions, list) or not all(isinstance(item, Mapping) for item in versions):
         raise ProducerInputError("cloud_project_budget_versions_invalid")
     if not isinstance(tabs, list) or not all(isinstance(item, Mapping) for item in tabs):
         raise ProducerInputError("cloud_project_budget_tabs_invalid")
@@ -178,7 +492,9 @@ def _semantic_records(response: Mapping[str, Any], *, source: str) -> list[dict[
                 records = [
                     semantic_record_from_input(
                         semantic,
-                        revision=int(response.get("revision") or authoritative.get("revision") or 0),
+                        revision=int(
+                            response.get("revision") or authoritative.get("revision") or 0
+                        ),
                         deleted=bool(authoritative.get("is_deleted", 0)),
                     )
                 ]
@@ -186,8 +502,10 @@ def _semantic_records(response: Mapping[str, Any], *, source: str) -> list[dict[
                 records = [authoritative]
         else:
             records = authoritative if isinstance(authoritative, list) else [authoritative]
-    if not isinstance(records, list) or not records or not all(
-        isinstance(item, Mapping) for item in records
+    if (
+        not isinstance(records, list)
+        or not records
+        or not all(isinstance(item, Mapping) for item in records)
     ):
         raise ProducerInputError(f"cloud_semantic_records_missing:{source}")
     normalized = [dict(item) for item in records]
@@ -270,10 +588,7 @@ def _contract_base_revisions(
             where entity_key=any(%s::text[])""",
             (keys,),
         )
-        revisions = {
-            str(row["entity_key"]): int(row["revision"])
-            for row in cur.fetchall()
-        }
+        revisions = {str(row["entity_key"]): int(row["revision"]) for row in cur.fetchall()}
     return {key: revisions.get(key, 0) for key in keys}
 
 
@@ -428,14 +743,14 @@ def _pg_readback(
             from source_transactions where coalesce(is_deleted,0)=0
             order by source_key,record_key"""
         )
-        source = _source_partition_evidence(
-            [_pg_evidence_row(row) for row in cur.fetchall()]
-        )
+        source = _source_partition_evidence([_pg_evidence_row(row) for row in cur.fetchall()])
     if source_count != 30_141 or not mutations or not jobs:
         raise ProducerInputError("cloud_postgres_execution_incomplete")
     if not contract_target:
         raise ProducerInputError("contract_authoritative_readback_missing")
-    if any(row.get("status") != "succeeded" or int(row.get("output_revision") or 0) < 1 for row in jobs):
+    if any(
+        row.get("status") != "succeeded" or int(row.get("output_revision") or 0) < 1 for row in jobs
+    ):
         raise ProducerInputError("cloud_postgres_jobs_not_terminal")
     parent_totals: dict[tuple[str, str], float] = {}
     bound_parent_amounts: dict[tuple[str, str], Any] = {}
@@ -456,17 +771,13 @@ def _pg_readback(
         _leaf_evidence(
             row,
             rounding_delta=float(
-                bound_parent_amounts[
-                    (str(row["source_key"]), str(row["record_key"]))
-                ]
+                bound_parent_amounts[(str(row["source_key"]), str(row["record_key"]))]
             )
             - parent_totals[(str(row["source_key"]), str(row["record_key"]))],
         )
         for row in raw_leaves
     ]
-    ai_writeback = [
-        row for row in mutations if str(row.get("entity_type") or "").startswith("ai_")
-    ]
+    ai_writeback = [row for row in mutations if str(row.get("entity_type") or "").startswith("ai_")]
     if not ai_writeback:
         raise ProducerInputError("cloud_ai_writeback_not_observed")
     return {
@@ -583,9 +894,7 @@ def _contract_operation_records(
         raise ProducerInputError("contract_authoritative_source_missing")
     if target.get("bound_parent_amount") is None:
         raise ProducerInputError("cloud_parent_amount_binding_missing")
-    rollup = _json_object(
-        target.get("rollup_values"), error_code="contract_project_rollup_missing"
-    )
+    rollup = _json_object(target.get("rollup_values"), error_code="contract_project_rollup_missing")
     contracts = json.loads(str(target.get("contract_ids_json") or "[]"))
     if not isinstance(contracts, list):
         raise ProducerInputError("contract_authoritative_attribution_invalid")
@@ -656,7 +965,9 @@ def main(argv: list[str] | None = None) -> int:
         operation_inputs = validate_operation_inputs(producer.get("operation_inputs"))
         view_paths = resolve_view_paths(producer.get("runtime_scope"))
         view_paths["project_budget"] = project_budget_parity_view_path()
-        api_url = _loopback_url(os.environ.get("COSTFLOW_SEMANTIC_API_URL", ""), schemes={"http", "https"})
+        api_url = _loopback_url(
+            os.environ.get("COSTFLOW_SEMANTIC_API_URL", ""), schemes={"http", "https"}
+        )
         dsn = _loopback_url(
             os.environ.get("COSTFLOW_SEMANTIC_CLOUD_DSN", ""),
             schemes={"postgres", "postgresql"},
@@ -683,9 +994,9 @@ def main(argv: list[str] | None = None) -> int:
         contract_ids = [
             str(value).strip()
             for value in (
-                operation_inputs["contract_attribution"].get("payload", {}).get(
-                    "contract_attribution", []
-                )
+                operation_inputs["contract_attribution"]
+                .get("payload", {})
+                .get("contract_attribution", [])
             )
             if str(value).strip()
         ]
@@ -751,6 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
             parent_amounts=parent_amounts,
         )
         clients: dict[str, Any] = {}
+        raw_account_a_views: dict[str, Mapping[str, Any]] = {}
         for account, token in tokens.items():
             views = {}
             for view, path in view_paths.items():
@@ -762,12 +1074,30 @@ def main(argv: list[str] | None = None) -> int:
                     actor_session_id=sessions[account],
                     operation_id=f"{run_id}:view:{account}:{view}",
                 )
+                if account == "account_a":
+                    raw_account_a_views[str(view)] = response
                 views[str(view)] = (
                     _project_budget_view_evidence(response)
                     if view == "project_budget"
                     else _view_evidence(response)
                 )
             clients[account] = {"views": views}
+        _status, project_response, _headers = _http_json(
+            api_url,
+            method="GET",
+            path="/read-models/projects",
+            token=tokens["account_a"],
+            actor_session_id=sessions["account_a"],
+            operation_id=f"{run_id}:fixture:projects",
+        )
+        _status, vendor_response, _headers = _http_json(
+            api_url,
+            method="GET",
+            path="/read-models/vendors",
+            token=tokens["account_a"],
+            actor_session_id=sessions["account_a"],
+            operation_id=f"{run_id}:fixture:vendors",
+        )
         operation_evidence = {
             key: (
                 _contract_operation_records(pg, value)
@@ -781,8 +1111,19 @@ def main(argv: list[str] | None = None) -> int:
             "view": clients["account_a"]["views"],
             "postgres": pg,
         }
+        fixture_records = _cloud_master_fixture_records(
+            view_responses=raw_account_a_views,
+            project_response=project_response,
+            vendor_response=vendor_response,
+        )
         fixtures = {
-            fixture_id: _resolve_fixed_evidence(selector, runtime_evidence)
+            fixture_id: (
+                fixture_records[fixture_id]
+                if fixture_id in fixture_records
+                else operation_evidence["offprocess_payments"]
+                if fixture_id == "finance.off_process_parent_child.v1"
+                else _resolve_fixed_evidence(selector, runtime_evidence)
+            )
             for fixture_id, selector in CLOUD_FIXTURE_EVIDENCE.items()
         }
         rule_invocations = []

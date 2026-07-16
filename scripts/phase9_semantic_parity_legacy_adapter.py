@@ -34,12 +34,14 @@ from business_api.semantic_parity import (  # noqa: E402
 from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_FIXTURE_EVIDENCE,
     CLOUD_RULE_EVIDENCE,
+    PROJECT_AREA_PARITY_FIELDS,
     PROJECT_BUDGET_PARITY_PROJECT_ID,
     ProducerInputError,
     apply_reference_operations,
     build_reference_views,
     canonical_hash,
     is_effective_in_dynamic_cost,
+    normalize_fixture_semantic_records,
     normalize_project_budget_view,
     reject_caller_control,
     semantic_record_from_input,
@@ -79,9 +81,7 @@ def _validated_sqlite_components(binding: Mapping[str, Any]) -> dict[str, Path]:
     if binding.get("schema_version") != "costflow.sqlite_wal_triplet.v1":
         raise ProducerInputError("legacy_oracle_database_binding_schema_invalid")
     components = binding.get("components")
-    if not isinstance(components, Mapping) or set(components) != set(
-        _SQLITE_COMPONENT_SUFFIXES
-    ):
+    if not isinstance(components, Mapping) or set(components) != set(_SQLITE_COMPONENT_SUFFIXES):
         raise ProducerInputError("legacy_oracle_database_components_incomplete")
     database = components.get("database")
     if not isinstance(database, Mapping):
@@ -123,8 +123,7 @@ def copy_bound_sqlite_triplet(binding: Mapping[str, Any], destination: Path) -> 
     destination.mkdir(parents=True, exist_ok=False)
     target_db = destination / source_paths["database"].name
     target_paths = {
-        name: Path(f"{target_db}{suffix}")
-        for name, suffix in _SQLITE_COMPONENT_SUFFIXES.items()
+        name: Path(f"{target_db}{suffix}") for name, suffix in _SQLITE_COMPONENT_SUFFIXES.items()
     }
     for name in _SQLITE_COMPONENT_SUFFIXES:
         shutil.copy2(source_paths[name], target_paths[name])
@@ -144,7 +143,10 @@ def load_canonical_input(path: Path, expected_sha256: str) -> dict[str, Any]:
     if _sha256(path) != str(expected_sha256 or "").lower():
         raise ProducerInputError("canonical_raw_sha256_mismatch")
     payload = _load_json(path)
-    if not isinstance(payload, dict) or payload.get("schema_version") != "costflow.canonical_raw.v1":
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema_version") != "costflow.canonical_raw.v1"
+    ):
         raise ProducerInputError("canonical_raw_schema_invalid")
     records = payload.get("records")
     if not isinstance(records, list) or len(records) != 30_141:
@@ -156,7 +158,11 @@ def load_canonical_input(path: Path, expected_sha256: str) -> dict[str, Any]:
             raise ProducerInputError("canonical_raw_record_invalid")
         source_key = str(row.get("source_key") or "")
         record_key = str(row.get("record_key") or "")
-        if source_key not in SOURCE_COUNTS or not record_key or row.get("is_deleted") not in (0, False):
+        if (
+            source_key not in SOURCE_COUNTS
+            or not record_key
+            or row.get("is_deleted") not in (0, False)
+        ):
             raise ProducerInputError("canonical_raw_identity_invalid")
         fields = row.get("canonical_fields")
         if not isinstance(fields, dict):
@@ -200,6 +206,7 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
         leaves, source_records = _legacy_actual_rows(context, artifact)
         snapshot = oracle.view_snapshot(context)
         project_budget_view = _legacy_project_budget_view(context)
+        fixture_records = _legacy_fixture_records(context)
         view_amount_cells = {
             view: [
                 {"row_id": row_id, "metric": metric, "value": value}
@@ -214,6 +221,7 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
                     "source_records": source_records,
                     "view_amount_cells": view_amount_cells,
                     "project_budget_view": project_budget_view,
+                    "fixture_records": fixture_records,
                     "invocation": {
                         "target": "costflow.services.correctness_oracle.load_headless",
                         "result_hash": canonical_hash(
@@ -228,6 +236,288 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
     finally:
         context.db.close()
     return 0
+
+
+def _mapping(row: Any) -> dict[str, Any]:
+    if isinstance(row, Mapping):
+        return dict(row)
+    return {key: row[key] for key in row.keys()}
+
+
+def _selected(row: Mapping[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+    return {field: row.get(field) for field in fields}
+
+
+def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
+    """Read each fixed master/view fixture from its 2.1.27 DAO/presenter."""
+    legacy_db = importlib.import_module("costflow.db")
+    project_views = importlib.import_module("costflow.services.project_views")
+    analysis_views = importlib.import_module("costflow.services.analysis_views")
+
+    project_presented = project_views.ProjectInfoPresenter(context.db).build_view()
+    project_rows = [
+        {"row_key": str(row.row_key), "values": dict(row.values)} for row in project_presented.rows
+    ]
+    project_revisions = {
+        str(row["project_id"]): row["revision"]
+        for row in context.db.fetchall(
+            "SELECT project_id,revision FROM cloud_project_master "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            ("local",),
+        )
+    }
+    profile_revisions = {
+        str(row["project_id"]): row["revision"]
+        for row in context.db.fetchall(
+            "SELECT project_id,revision FROM cloud_project_profile "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            ("local",),
+        )
+    }
+    project_master_inputs = []
+    project_area_inputs = []
+    for row in project_rows:
+        project_id = row["row_key"]
+        values = row["values"]
+        project_master_inputs.append(
+            {
+                "record_identity": project_id,
+                "project": project_id,
+                "split_result": {
+                    "project_id": project_id,
+                    "project_name": values.get("project_name") or "",
+                    "is_sub_row": values.get("is_sub_row") or "",
+                },
+                "revision": project_revisions.get(project_id),
+                "deleted": False,
+            }
+        )
+        project_area_inputs.append(
+            {
+                "record_identity": project_id,
+                "project": project_id,
+                "split_result": {
+                    "project_id": project_id,
+                    **_selected(values, PROJECT_AREA_PARITY_FIELDS),
+                },
+                "revision": profile_revisions.get(project_id, 0),
+                "deleted": False,
+            }
+        )
+
+    code_inputs = []
+    for raw in legacy_db.CostCodeDictDAO(context.db).list("local"):
+        row = _mapping(raw)
+        code = str(row.get("code") or "")
+        code_inputs.append(
+            {
+                "record_identity": code,
+                "cost_code": code,
+                "split_result": _selected(
+                    row,
+                    (
+                        "code",
+                        "description",
+                        "desc_zh",
+                        "scope_en",
+                        "scope_zh",
+                        "level",
+                        "sort_index",
+                        "source",
+                    ),
+                ),
+                "revision": row.get("revision"),
+                "deleted": bool(row.get("is_deleted")),
+            }
+        )
+
+    worker_inputs = []
+    worker_dao = legacy_db.WorkerRosterDAO(context.db)
+    for raw in worker_dao.list("local"):
+        row = _mapping(raw)
+        worker_id = str(row.get("id") or "")
+        worker_inputs.append(
+            {
+                "record_identity": worker_id,
+                "cost_code": str(row.get("scope_cost_code") or ""),
+                "split_result": {
+                    **_selected(
+                        row,
+                        (
+                            "id",
+                            "worker_name",
+                            "labor_trade",
+                            "day_rate",
+                            "hour_rate",
+                            "scope_cost_code",
+                        ),
+                    ),
+                    "recognized_name": worker_dao.recognized_name_of(row),
+                },
+                "revision": row.get("revision"),
+                "deleted": bool(row.get("is_deleted")),
+            }
+        )
+
+    vendor_rows = {
+        str(row["vendor_id"]): _mapping(row)
+        for row in context.db.fetchall(
+            "SELECT vendor_id,vendor_name,scope_of_work,revision,is_deleted "
+            "FROM cloud_vendor_master WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            ("local",),
+        )
+    }
+    vendor_inputs = [
+        {
+            "record_identity": vendor_id,
+            "split_result": {
+                "vendor_id": vendor_id,
+                "vendor_name": row.get("vendor_name") or "",
+                "scope_of_work": row.get("scope_of_work") or "",
+            },
+            "revision": row.get("revision"),
+            "deleted": bool(row.get("is_deleted")),
+        }
+        for vendor_id, row in sorted(vendor_rows.items())
+    ]
+
+    supplier_view = analysis_views.UnifiedAnalysisPresenter(
+        context.db, context.cost_codes
+    )._build_supplier_view_uncached()
+    recognition_inputs = []
+    for raw in supplier_view.rows:
+        values = dict(raw.values)
+        vendor_id = str(values.get("vendor_id") or "")
+        if not vendor_id or vendor_id not in vendor_rows:
+            raise ProducerInputError("legacy_vendor_recognition_master_missing")
+        recognition_inputs.append(
+            {
+                "record_identity": vendor_id,
+                "amount": values.get("split_amount", 0),
+                "split_result": {
+                    "vendor_id": vendor_id,
+                    "vendor_name": values.get("vendor_name") or "",
+                    "flow_count": values.get("flow_count") or 0,
+                    "split_amount": values.get("split_amount") or 0,
+                },
+                "revision": vendor_rows[vendor_id].get("revision"),
+                "deleted": False,
+            }
+        )
+
+    contract_inputs = []
+    contract_dao = legacy_db.ContractLedgerDAO(context.db)
+    for raw_contract, raw_lines in contract_dao.list_with_lines("local"):
+        contract = _mapping(raw_contract)
+        contract_id = str(contract.get("id") or "")
+        lines = sorted(
+            [
+                _selected(
+                    _mapping(line),
+                    (
+                        "id",
+                        "contract_id",
+                        "project_id",
+                        "scope_cost_code",
+                        "split_amount",
+                        "revision",
+                    ),
+                )
+                for line in raw_lines
+            ],
+            key=lambda row: str(row.get("id") or ""),
+        )
+        contract_inputs.append(
+            {
+                "record_identity": contract_id,
+                "project": str(contract.get("project_id") or ""),
+                "cost_code": sorted(str(line.get("scope_cost_code") or "") for line in lines),
+                "amount": contract.get("contract_amount") or 0,
+                "contract_attribution": [contract_id],
+                "split_result": {
+                    "contract": _selected(
+                        contract,
+                        (
+                            "id",
+                            "project_id",
+                            "contract_no",
+                            "contract_name",
+                            "vendor_id",
+                            "vendor_name",
+                            "contract_amount",
+                            "signed_date",
+                            "remark",
+                            "contract_kind",
+                            "contracting_method",
+                            "award_status",
+                            "attachment_url",
+                            "preview_url",
+                            "download_url",
+                        ),
+                    ),
+                    "lines": lines,
+                },
+                "revision": contract.get("revision"),
+                "deleted": bool(contract.get("is_deleted")),
+            }
+        )
+
+    off_process_inputs = []
+    for raw in legacy_db.OffProcessCostDAO(context.db).list("local"):
+        row = _mapping(raw)
+        identity = str(row.get("off_process_cost_id") or row.get("id") or "")
+        off_process_inputs.append(
+            {
+                "record_identity": identity,
+                "project": str(row.get("project_id") or row.get("project_name") or ""),
+                "cost_code": str(row.get("cost_code") or ""),
+                "amount": row.get("amount") or 0,
+                "split_result": _selected(
+                    row,
+                    (
+                        "project_name",
+                        "cost_code",
+                        "amount",
+                        "cost_item",
+                        "cost_desc",
+                        "vendor_id",
+                        "payee",
+                        "pay_date",
+                        "include_in_dynamic",
+                        "project_id",
+                    ),
+                ),
+                "revision": row.get("revision"),
+                "deleted": bool(row.get("is_deleted")),
+            }
+        )
+
+    return {
+        "import.contract_ledger.v1": normalize_fixture_semantic_records(
+            "import.contract_ledger.v1", contract_inputs
+        ),
+        "import.cost_code_dict.v1": normalize_fixture_semantic_records(
+            "import.cost_code_dict.v1", code_inputs
+        ),
+        "import.off_process_cost.v1": normalize_fixture_semantic_records(
+            "import.off_process_cost.v1", off_process_inputs
+        ),
+        "import.project_area.v1": normalize_fixture_semantic_records(
+            "import.project_area.v1", project_area_inputs
+        ),
+        "import.project_master.v1": normalize_fixture_semantic_records(
+            "import.project_master.v1", project_master_inputs
+        ),
+        "import.vendor_master.v1": normalize_fixture_semantic_records(
+            "import.vendor_master.v1", vendor_inputs
+        ),
+        "import.worker_roster.v1": normalize_fixture_semantic_records(
+            "import.worker_roster.v1", worker_inputs
+        ),
+        "recognition.vendor.v1": normalize_fixture_semantic_records(
+            "recognition.vendor.v1", recognition_inputs
+        ),
+    }
 
 
 def _legacy_project_budget_view(context: Any) -> dict[str, Any]:
@@ -289,7 +579,9 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
         source_key = _record_source(record, canonical_by_key)
         canonical = canonical_by_key[str(record.record_key)]
         revision = int(canonical.get("revision") or 0)
-        splits = sorted(children_by_record.get(record_id, []), key=lambda item: (item.sort_order, item.row_id))
+        splits = sorted(
+            children_by_record.get(record_id, []), key=lambda item: (item.sort_order, item.row_id)
+        )
         if not splits:
             raise ProducerInputError("legacy_active_record_has_no_leaf")
         parent_amount = float(record.get("amount") or 0)
@@ -390,9 +682,7 @@ def _oracle_source(rule_id: str) -> str:
     return "ORACLE_2_1_27"
 
 
-def _fixture_oracle_source(
-    selector: tuple[str, ...], view_sources: Mapping[str, str]
-) -> str:
+def _fixture_oracle_source(selector: tuple[str, ...], view_sources: Mapping[str, str]) -> str:
     if selector[0] in {"operation", "operation_pair"}:
         return "INDEPENDENT_USER_APPROVED"
     if selector[0] == "view_details":
@@ -530,20 +820,22 @@ def main(argv: list[str] | None = None) -> int:
                     source: {
                         "row_count": count,
                         "content_hash": canonical_hash(
-                            [
-                                row
-                                for row in artifact["records"]
-                                if row["source_key"] == source
-                            ]
+                            [row for row in artifact["records"] if row["source_key"] == source]
                         ),
                     }
                     for source, count in SOURCE_COUNTS.items()
                 },
             },
         }
+        fixture_records = worker["fixture_records"]
         fixtures = {
-            fixture_id: _resolve_reference(selector, runtime)
+            fixture_id: (
+                fixture_records[fixture_id]
+                if fixture_id in fixture_records
+                else _resolve_reference(selector, runtime)
+            )
             for fixture_id, selector in CLOUD_FIXTURE_EVIDENCE.items()
+            if fixture_id != "finance.off_process_parent_child.v1"
         }
         # User-approved finance/split Golden remain independent immutable oracles.
         finance = complex_financial_golden_fixture()
@@ -567,6 +859,7 @@ def main(argv: list[str] | None = None) -> int:
             revision=operations["offprocess_payments"][0]["revision"],
         )
         fixtures["finance.complex_contract_off_process.v1"] = [finance_reference]
+        fixtures["finance.off_process_parent_child.v1"] = operations["offprocess_payments"]
         view_oracle_sources = {
             view: (
                 "ORACLE_2_1_27"

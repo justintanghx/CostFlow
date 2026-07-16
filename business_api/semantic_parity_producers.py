@@ -70,6 +70,43 @@ CLOUD_VIEW_PATHS = {
 # input cannot redirect parity to the unrelated runtime project (B001).
 PROJECT_BUDGET_PARITY_PROJECT_ID = "S0014"
 
+PROJECT_AREA_PARITY_FIELDS = (
+    "project_type",
+    "project_cost_owner",
+    "project_latest_progress",
+    "area_type",
+    "house_type",
+    "floor_count",
+    "construction_type",
+    "zone",
+    "occupancy_group",
+    "plot_area",
+    "main_living_area",
+    "main_floor_1_area",
+    "main_floor_2_area",
+    "main_floor_3_area",
+    "main_garage_area",
+    "main_porch_area",
+    "main_balcony_deck_area",
+    "main_exterior_wall_area",
+    "main_roof_area",
+    "adu_living_area",
+    "adu_garage_area",
+    "adu_porch_area",
+    "adu_balcony_deck_area",
+    "adu_exterior_wall_area",
+    "adu_roof_area",
+    "show_in_cost_summary",
+    "main_building_area",
+    "adu_building_area",
+    "building_area",
+    "living_area",
+    "garage_area",
+    "porch_balcony_deck_area",
+    "exterior_wall_area",
+    "roof_area",
+)
+
 # Each rule is tied to a concrete runtime receipt.  The cloud adapter resolves
 # these selectors only from actual HTTP/PG results and hashes the selected value.
 CLOUD_RULE_EVIDENCE = {
@@ -159,9 +196,7 @@ def tracked_execution_contract() -> dict[str, Any]:
         "operation_adapters": deepcopy(CLOUD_OPERATION_ADAPTERS),
         "views": dict(CLOUD_VIEW_PATHS),
         "rule_evidence": {key: list(value) for key, value in CLOUD_RULE_EVIDENCE.items()},
-        "fixture_evidence": {
-            key: list(value) for key, value in CLOUD_FIXTURE_EVIDENCE.items()
-        },
+        "fixture_evidence": {key: list(value) for key, value in CLOUD_FIXTURE_EVIDENCE.items()},
     }
 
 
@@ -192,7 +227,11 @@ def build_cloud_operation_requests(
     setup_requests: list[dict[str, Any]] = []
 
     if typed["entity_type"] == "ai_cost_analysis":
-        entity_id = lifecycle_id if abstract_operation in {"create", "edit", "delete", "restore"} else unique_id
+        entity_id = (
+            lifecycle_id
+            if abstract_operation in {"create", "edit", "delete", "restore"}
+            else unique_id
+        )
         payload = {
             "id": entity_id,
             "project_id": project_id,
@@ -265,9 +304,7 @@ def build_cloud_operation_requests(
             "contract_ids": contract_ids,
             "source_window": "semantic_parity",
         }
-        base_revision = int(
-            base_revisions.get(f"contract_row_override:{entity_id}", 0)
-        )
+        base_revision = int(base_revisions.get(f"contract_row_override:{entity_id}", 0))
     elif typed["entity_type"] == "off_process_payment":
         from costflow.services.off_process_cost import payment_id_for
 
@@ -366,9 +403,7 @@ def resolve_view_paths(runtime_scope: Any) -> dict[str, str]:
 
 def project_budget_parity_view_path() -> str:
     """Return the tracked actual-budget endpoint used by both parity sides."""
-    return CLOUD_VIEW_PATHS["project_budget"].format(
-        project_id=PROJECT_BUDGET_PARITY_PROJECT_ID
-    )
+    return CLOUD_VIEW_PATHS["project_budget"].format(project_id=PROJECT_BUDGET_PARITY_PROJECT_ID)
 
 
 def normalize_project_budget_view(
@@ -481,9 +516,7 @@ def normalize_project_budget_view(
 
     summary = {
         "record_count": len(details),
-        "budget_amount": _decimal_text(
-            sum(Decimal(str(row["amount"])) for row in details)
-        ),
+        "budget_amount": _decimal_text(sum(Decimal(str(row["amount"])) for row in details)),
     }
     revision = f"{max(int(row['revision']) for row in details)}:{tab_revision}"
     content_hash = canonical_hash({"details": details, "summary": summary})
@@ -566,6 +599,36 @@ def semantic_record_from_input(
     return record
 
 
+def normalize_fixture_semantic_records(
+    fixture_id: str,
+    rows: list[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Bind actual DAO/API rows to the fixed semantic comparison contract.
+
+    Callers must first adapt their side-specific row shape to the canonical
+    semantic input keys.  This function intentionally does not infer identities
+    or expected values: missing/duplicate identities and incomplete revisions
+    fail closed before the terminal comparator runs.
+    """
+    if not rows:
+        raise ProducerInputError(f"semantic_fixture_rows_empty:{fixture_id}")
+    normalized: list[dict[str, Any]] = []
+    identities: set[str] = set()
+    for raw in rows:
+        row = dict(raw)
+        revision = row.pop("revision", None)
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ProducerInputError(f"semantic_fixture_revision_invalid:{fixture_id}")
+        deleted = row.pop("deleted", None)
+        record = semantic_record_from_input(row, revision=revision, deleted=deleted)
+        identity = record["record_identity"]
+        if identity in identities:
+            raise ProducerInputError(f"semantic_fixture_identity_duplicate:{fixture_id}")
+        identities.add(identity)
+        normalized.append(record)
+    return sorted(normalized, key=lambda item: item["record_identity"])
+
+
 def apply_reference_operations(
     operation_inputs: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
@@ -600,9 +663,7 @@ def apply_reference_operations(
                 current.update(payload)
         elif operation == "job_retry":
             current = deepcopy(state.get(identity, current))
-        revision = revision_by_identity.get(identity, 0) + (
-            0 if operation == "job_retry" else 1
-        )
+        revision = revision_by_identity.get(identity, 0) + (0 if operation == "job_retry" else 1)
         revision_by_identity[identity] = revision
         current["entity_id"] = identity
         state[identity] = deepcopy(current)
@@ -622,16 +683,10 @@ def build_reference_views(
     summary = {
         "record_count": len(details),
         "amount": _decimal_text(sum(Decimal(str(row["amount"])) for row in details)),
-        "incurred_cost": _decimal_text(
-            sum(Decimal(str(row["incurred_cost"])) for row in details)
-        ),
+        "incurred_cost": _decimal_text(sum(Decimal(str(row["incurred_cost"])) for row in details)),
         "paid_amount": _decimal_text(sum(Decimal(str(row["paid_amount"])) for row in details)),
-        "pending_cost": _decimal_text(
-            sum(Decimal(str(row["pending_cost"])) for row in details)
-        ),
-        "dynamic_cost": _decimal_text(
-            sum(Decimal(str(row["dynamic_cost"])) for row in details)
-        ),
+        "pending_cost": _decimal_text(sum(Decimal(str(row["pending_cost"])) for row in details)),
+        "dynamic_cost": _decimal_text(sum(Decimal(str(row["dynamic_cost"])) for row in details)),
         "remaining_unpaid": _decimal_text(
             sum(Decimal(str(row["remaining_unpaid"])) for row in details)
         ),
