@@ -427,7 +427,8 @@ def run_adapter(
     if completed.returncode != 0 or not output_path.is_file():
         raise EvidenceRuntimeError(f"{side}_adapter_failed")
     try:
-        payload = json.loads(output_path.read_text(encoding="utf-8"))
+        with output_path.open(encoding="utf-8") as stream:
+            payload = json.load(stream)
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise EvidenceRuntimeError(f"{side}_adapter_output_invalid") from exc
     if not isinstance(payload, Mapping):
@@ -701,10 +702,14 @@ def _reject_sensitive_evidence(value: Any, *, path: str = "$") -> None:
 def _write_new(path: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
     if path.exists() or not path.parent.is_dir():
         raise EvidenceInputError("output_path_not_new")
-    raw = _canonical_bytes(dict(payload))
-    with path.open("xb") as stream:
-        stream.write(raw)
-    return {"path": str(path), "bytes": len(raw), "sha256": _sha256_bytes(raw)}
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(dict(payload), stream, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        stream.write("\n")
+    return {
+        "path": str(path),
+        "bytes": path.stat().st_size,
+        "sha256": _sha256_file(path),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

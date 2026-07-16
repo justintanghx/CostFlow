@@ -2076,7 +2076,9 @@ def main(argv: list[str] | None = None) -> int:
             },
             "postgres_readback_hash": canonical_hash(pg),
         }
-        args.output.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+        with args.output.open("x", encoding="utf-8", newline="\n") as stream:
+            json.dump(evidence, stream, ensure_ascii=False, separators=(",", ":"))
+            stream.write("\n")
         return 0
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(json.dumps({"ready": False, "error_code": str(exc).split(":", 1)[0]}))

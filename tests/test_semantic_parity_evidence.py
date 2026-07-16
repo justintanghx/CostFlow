@@ -27,6 +27,27 @@ mod = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mod)
 
 
+def test_evidence_writer_streams_canonical_json_without_whole_payload_buffer(
+    tmp_path, monkeypatch
+) -> None:
+    output = tmp_path / "evidence.json"
+    monkeypatch.setattr(
+        mod,
+        "_canonical_bytes",
+        lambda _payload: (_ for _ in ()).throw(AssertionError("whole payload buffered")),
+    )
+
+    receipt = mod._write_new(output, {"z": [1, 2], "a": "值"})
+
+    raw = output.read_bytes()
+    assert raw == '{"a":"值","z":[1,2]}\n'.encode()
+    assert receipt == {
+        "path": str(output),
+        "bytes": len(raw),
+        "sha256": mod._sha256_file(output),
+    }
+
+
 def test_full_active_source_contract_binds_30141_three_sources_and_revisions(tmp_path) -> None:
     source = tmp_path / "active.json"
     records = _active_records()
