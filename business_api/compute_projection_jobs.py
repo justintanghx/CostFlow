@@ -72,6 +72,11 @@ ProjectionResult = (
 )
 ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 
+# Terminal evidence takes this advisory lock exclusively before it creates
+# receipt jobs. Shipping workers take the transaction-scoped shared form while
+# claiming, so the terminal can own exact targets without stopping a process.
+TERMINAL_JOB_RECEIPT_LOCK = 0x4346_4A52
+
 
 async def _monitor_compute_job_cancellation(
     control: JobRuntimeControl,
@@ -121,16 +126,33 @@ async def claim_compute_job(
     *,
     worker_id: str,
     lease_seconds: int = 60,
+    target_job_id: str = "",
+    bypass_terminal_gate: bool = False,
 ) -> dict[str, Any] | None:
     """Claim the next queued job of any type so unsupported work fails visibly."""
     lease_token = uuid.uuid4().hex
+    clean_target = str(target_job_id or "").strip()
+    terminal_gate = (
+        "true"
+        if bypass_terminal_gate
+        else f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})"
+    )
+    target_clause = "and job_id=%s" if clean_target else ""
+    params: tuple[Any, ...] = (
+        *((clean_target,) if clean_target else ()),
+        worker_id,
+        lease_token,
+        max(1, int(lease_seconds)),
+    )
     await cur.execute(
-        """
+        f"""
         with candidate as (
           select job_id
           from business_compute_jobs
-          where attempts < max_attempts
+          where {terminal_gate}
+            and attempts < max_attempts
             and cancel_requested_at is null
+            {target_clause}
             and (
               (status in ('queued','failed') and not_before <= now())
               or (status in ('leased','running') and lease_expires_at < now())
@@ -150,7 +172,7 @@ async def claim_compute_job(
         where job.job_id=candidate.job_id
         returning job.*
         """,
-        (worker_id, lease_token, max(1, int(lease_seconds))),
+        params,
     )
     row = await cur.fetchone()
     return dict(row) if row else None
@@ -404,6 +426,8 @@ async def run_compute_projection_jobs(
     retry_delay_seconds: int = 5,
     handlers: Mapping[str, ProjectionHandler] | None = None,
     control: JobRuntimeControl | None = None,
+    target_job_id: str = "",
+    bypass_terminal_gate: bool = False,
 ) -> ComputeJobRunResponse:
     """Run all queued types through the explicit registry; unsupported types fail."""
     bounded_limit = max(0, min(int(max_jobs), 200))
@@ -417,6 +441,8 @@ async def run_compute_projection_jobs(
                 cur,
                 worker_id=clean_worker_id,
                 lease_seconds=lease_seconds,
+                target_job_id=target_job_id,
+                bypass_terminal_gate=bypass_terminal_gate,
             )
         await connection.commit()
         if job is None:

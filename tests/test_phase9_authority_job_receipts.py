@@ -78,6 +78,8 @@ def test_collect_matrix_keeps_running_after_one_job_failure(monkeypatch) -> None
         return _passing_receipt(job_type)
 
     monkeypatch.setattr(receipts, "_execute_job", fake_execute)
+    monkeypatch.setattr(receipts, "_acquire_worker_isolation", _no_op)
+    monkeypatch.setattr(receipts, "_release_worker_isolation", _no_op)
 
     payload = asyncio.run(
         receipts.collect_job_matrix(
@@ -115,6 +117,8 @@ def test_collect_matrix_emits_progress_and_bounds_each_job(monkeypatch, capsys) 
         return _passing_receipt(str(fixture["job_type"]))
 
     monkeypatch.setattr(receipts, "_execute_job", fake_execute)
+    monkeypatch.setattr(receipts, "_acquire_worker_isolation", _no_op)
+    monkeypatch.setattr(receipts, "_release_worker_isolation", _no_op)
 
     payload = asyncio.run(
         receipts.collect_job_matrix(
@@ -146,7 +150,14 @@ def test_target_worker_defers_and_restores_other_ready_rows(monkeypatch) -> None
         events.append(("restore", rows))
 
     async def fake_run(_connection, **kwargs):
-        events.append(("run", kwargs["worker_id"]))
+        events.append(
+            (
+                "run",
+                kwargs["worker_id"],
+                kwargs["target_job_id"],
+                kwargs["bypass_terminal_gate"],
+            )
+        )
         return SimpleNamespace(
             items=[SimpleNamespace(job_id="target", job_type="rebuild_split_rows")]
         )
@@ -168,7 +179,7 @@ def test_target_worker_defers_and_restores_other_ready_rows(monkeypatch) -> None
     assert item.job_id == "target"
     assert events == [
         ("defer", "target"),
-        ("run", "worker"),
+        ("run", "worker", "target", True),
         ("restore", [("older-job", "original-time")]),
     ]
 
@@ -229,3 +240,82 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
     )
     assert json.loads(str(rows_payload)) == [{"project": "", "code": "", "amount": 10.0}]
     assert connection.commits == 1
+
+
+async def _no_op(_connection) -> None:
+    return None
+
+
+def test_vendor_fixture_is_self_contained_before_count_validation() -> None:
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, sql, params=()):
+            self.calls.append((" ".join(sql.split()), tuple(params)))
+
+        async def fetchone(self):
+            return {"row_count": 1}
+
+    class Connection:
+        def __init__(self) -> None:
+            self.cursor_value = Cursor()
+            self.commits = 0
+
+        def cursor(self):
+            return self.cursor_value
+
+        async def commit(self):
+            self.commits += 1
+
+    connection = Connection()
+    fixture = {
+        "job_type": "rebuild_vendor_resolution",
+        "request": {"job_type": "rebuild_vendor_resolution"},
+    }
+
+    prepared = asyncio.run(receipts._prepare_job_fixture(connection, fixture))
+
+    sql = "\n".join(statement.lower() for statement, _ in connection.cursor_value.calls)
+    assert "insert into cloud_project_master" in sql
+    assert "insert into source_transactions" in sql
+    assert "insert into business_flow_projection_leaf_rows" in sql
+    assert prepared["request"]["source_key"] == receipts._AUTHORITY_SOURCE_KEY
+    assert connection.commits == 1
+
+
+def test_prepare_failure_preserves_stable_tool_adapter_code(monkeypatch) -> None:
+    async def fail_prepare(_connection, _fixture):
+        raise receipts.JobTerminalError("job_vendor_source_fixture_invalid")
+
+    monkeypatch.setattr(receipts, "_prepare_job_fixture", fail_prepare)
+    fixture = {
+        "job_type": "rebuild_vendor_resolution",
+        "request": {"job_type": "rebuild_vendor_resolution"},
+    }
+
+    async def rollback() -> None:
+        return None
+
+    row = asyncio.run(
+        receipts._execute_job(
+            SimpleNamespace(),
+            object(),
+            SimpleNamespace(rollback=rollback),
+            fixture,
+            run_id="authority-test",
+        )
+    )
+
+    assert row == {
+        "job_type": "rebuild_vendor_resolution",
+        "passed": False,
+        "classification": "TOOL_ADAPTER",
+        "error": "job_vendor_source_fixture_invalid",
+    }

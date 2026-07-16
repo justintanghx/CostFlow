@@ -346,13 +346,14 @@ create table if not exists public.business_source_fingerprint_rows (
 );
 
 create table if not exists public.business_source_fingerprint_outputs (
-  output_revision bigint primary key,
-  job_id text not null unique,
+  output_revision bigint not null,
+  job_id text primary key,
   job_type text not null,
   source_key text not null default '',
   source_batch_id text not null default '',
   row_count bigint not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  unique (source_key, output_revision)
 );
 
 create table if not exists public.business_contract_rollup_rows (

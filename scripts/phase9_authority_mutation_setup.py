@@ -174,8 +174,8 @@ def _domain(cur: Any, fixture: dict[str, Any], user_id: str) -> None:
     deleted = operation == "restore"
     if entity_type == "project_mapping":
         cur.execute("delete from cloud_project_mapping where org_id=%s and source_project_token='Authority Project Token'", (ORG,))
+        _project(cur)
         if operation != "bind":
-            _project(cur)
             cur.execute("""insert into cloud_project_mapping(org_id,source_project_token,
             project_id,mapping_state,mapping_method,confidence,revision,is_deleted)
             values(%s,'Authority Project Token',%s,'manual_override','manual',1,1,0)""", (ORG, PROJECT))

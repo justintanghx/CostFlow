@@ -25,6 +25,7 @@ if str(ROOT) not in sys.path:
 
 from business_api.compute_projection_jobs import (  # noqa: E402
     PERSISTED_OUTPUT_HANDLERS,
+    TERMINAL_JOB_RECEIPT_LOCK,
     run_compute_projection_jobs,
 )
 from business_api.cost_code_projection_jobs import (  # noqa: E402
@@ -149,6 +150,7 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
         }
         return prepared
     if job_type == "rebuild_vendor_resolution":
+        await _prepare_vendor_fixture(connection)
         async with connection.cursor() as cur:
             await cur.execute(
                 """select count(distinct source.record_key) as row_count
@@ -224,6 +226,51 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
         },
     }
     return prepared
+
+
+async def _prepare_vendor_fixture(connection: Any) -> None:
+    """Own the exact disposable source/leaf dependency for the vendor receipt."""
+    async with connection.cursor() as cur:
+        await cur.execute(
+            """insert into cloud_project_master(
+              org_id,project_id,project_name,updated_at,revision,is_deleted,deleted_at
+            ) values('local','authority-project','Authority Project',now(),1,0,null)
+            on conflict(org_id,project_id) do update set
+              project_name=excluded.project_name,updated_at=now(),revision=1,
+              is_deleted=0,deleted_at=null"""
+        )
+        await cur.execute(
+            "delete from business_flow_projection_leaf_rows "
+            "where org_id='local' and source_key=%s",
+            (_AUTHORITY_SOURCE_KEY,),
+        )
+        await cur.execute(
+            "delete from source_transactions where org_id='local' and source_key=%s",
+            (_AUTHORITY_SOURCE_KEY,),
+        )
+        await cur.execute(
+            """insert into source_transactions(
+              source_key,record_key,source_record_id,source_batch_id,org_id,
+              revision,is_deleted,updated_at,raw_json
+            ) values(%s,'authority-record-920001','920001','authority-batch',
+                     'local',1,0,extract(epoch from now()),'{}'::jsonb)""",
+            (_AUTHORITY_SOURCE_KEY,),
+        )
+        await cur.execute(
+            """insert into business_flow_projection_leaf_rows(
+              org_id,source_key,record_key,record_id,row_id,level,sort_order,is_leaf,
+              project_name,cost_code,recognized_project_id,recognized_project_state,
+              recognized_project_name,recognized_cost_code,
+              recognized_cost_code_state,recognized_cost_code_desc,split_amount,
+              source_batch_id,output_revision
+            ) values('local',%s,'authority-record-920001',920001,
+                     'authority-leaf-920001',3,1,true,'Authority Project',
+                     '01-00-0010','authority-project','matched','Authority Project',
+                     '01-00-0010','matched','Authority framing',100,
+                     'authority-batch',1)""",
+            (_AUTHORITY_SOURCE_KEY,),
+        )
+    await connection.commit()
 
 
 async def _prepare_queued_job(
@@ -345,6 +392,8 @@ async def _run_target_worker(
             lease_seconds=30,
             retry_delay_seconds=0,
             handlers=handlers,
+            target_job_id=job_id,
+            bypass_terminal_gate=True,
         )
         return _one_worker_item(response, job_id=job_id, job_type=job_type)
     finally:
@@ -535,8 +584,25 @@ async def _execute_job(
     *,
     run_id: str,
 ) -> dict[str, Any]:
-    fixture = await _prepare_job_fixture(connection, fixture)
     job_type = str(fixture.get("job_type") or "").strip()
+    try:
+        fixture = await _prepare_job_fixture(connection, fixture)
+    except JobTerminalError as exc:
+        await connection.rollback()
+        return {
+            "job_type": job_type,
+            "passed": False,
+            "classification": "TOOL_ADAPTER",
+            "error": str(exc),
+        }
+    except Exception:
+        await connection.rollback()
+        return {
+            "job_type": job_type,
+            "passed": False,
+            "classification": "TOOL_ADAPTER",
+            "error": "job_fixture_prepare_unexpected_error",
+        }
     row: dict[str, Any] = {"job_type": job_type}
     errors: list[str] = []
     try:
@@ -572,52 +638,69 @@ async def collect_job_matrix(
     """Execute every manifest job and collect the complete red/green batch."""
     receipts: list[dict[str, Any]] = []
     total = len(scenario.jobs)
-    for index, fixture in enumerate(scenario.jobs, start=1):
-        job_type = str(fixture.get("job_type") or "")
-        _emit_progress(
-            job_type=job_type,
-            phase="started",
-            current=index,
-            total=total,
-        )
-        try:
-            row = await asyncio.wait_for(
-                _execute_job(
-                    scenario,
-                    http,
-                    connection,
-                    fixture,
-                    run_id=run_id,
-                ),
-                timeout=max(0.001, float(job_timeout_seconds)),
+    await _acquire_worker_isolation(connection)
+    try:
+        for index, fixture in enumerate(scenario.jobs, start=1):
+            job_type = str(fixture.get("job_type") or "")
+            _emit_progress(
+                job_type=job_type,
+                phase="started",
+                current=index,
+                total=total,
             )
-        except TimeoutError:
-            row = {
-                "job_type": job_type,
-                "passed": False,
-                "classification": "AUTHORITY_VIOLATION",
-                "error": "job_terminal_timeout",
-            }
-        except Exception:
-            row = {
-                "job_type": job_type,
-                "passed": False,
-                "classification": "AUTHORITY_VIOLATION",
-                "error": "job_terminal_execution_failed",
-            }
-        receipts.append(row)
-        _emit_progress(
-            job_type=job_type,
-            phase="passed" if row.get("passed") else "failed",
-            current=index,
-            total=total,
-        )
+            try:
+                row = await asyncio.wait_for(
+                    _execute_job(
+                        scenario,
+                        http,
+                        connection,
+                        fixture,
+                        run_id=run_id,
+                    ),
+                    timeout=max(0.001, float(job_timeout_seconds)),
+                )
+            except TimeoutError:
+                row = {
+                    "job_type": job_type,
+                    "passed": False,
+                    "classification": "AUTHORITY_VIOLATION",
+                    "error": "job_terminal_timeout",
+                }
+            except Exception:
+                row = {
+                    "job_type": job_type,
+                    "passed": False,
+                    "classification": "AUTHORITY_VIOLATION",
+                    "error": "job_terminal_execution_failed",
+                }
+            receipts.append(row)
+            _emit_progress(
+                job_type=job_type,
+                phase="passed" if row.get("passed") else "failed",
+                current=index,
+                total=total,
+            )
+    finally:
+        await _release_worker_isolation(connection)
     return {
         "schema": SCHEMA,
         "binding": dict(scenario.binding),
         "summary": verify_job_matrix(receipts),
         "receipts": receipts,
     }
+
+
+async def _acquire_worker_isolation(connection: Any) -> None:
+    async with connection.cursor() as cur:
+        await cur.execute("select pg_advisory_lock(%s)", (TERMINAL_JOB_RECEIPT_LOCK,))
+    await connection.commit()
+
+
+async def _release_worker_isolation(connection: Any) -> None:
+    await connection.rollback()
+    async with connection.cursor() as cur:
+        await cur.execute("select pg_advisory_unlock(%s)", (TERMINAL_JOB_RECEIPT_LOCK,))
+    await connection.commit()
 
 
 def _emit_progress(*, job_type: str, phase: str, current: int, total: int) -> None:

@@ -22,6 +22,8 @@ from business_api.authority_jobs import (
 )
 from business_api.compute_projection_jobs import (
     PERSISTED_OUTPUT_HANDLERS,
+    TERMINAL_JOB_RECEIPT_LOCK,
+    claim_compute_job,
     complete_compute_job,
     run_compute_projection_jobs,
 )
@@ -213,6 +215,54 @@ def test_source_fingerprint_persists_business_content_without_transient_paths() 
     assert "source_artifact_path" not in source_select
     assert "imported_at" not in source_select
     assert "updated_at" not in source_select
+
+
+def test_source_fingerprint_revisions_are_scoped_per_source() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 0}, None, {"revision": 0}],
+        fetchalls=[[], []],
+    )
+
+    first = asyncio.run(
+        fingerprint_source_rows(
+            cursor,
+            _job("fingerprint_source_rows", job_id="job-a", source_key="speed_lark"),
+        )
+    )
+    second = asyncio.run(
+        fingerprint_source_rows(
+            cursor,
+            _job("fingerprint_source_rows", job_id="job-b", source_key="ramp"),
+        )
+    )
+
+    assert first.output_revision == second.output_revision == 1
+    output_params = [
+        params
+        for sql, params in cursor.calls
+        if "insert into business_source_fingerprint_outputs" in sql.lower()
+    ]
+    assert [(params[1], params[3], params[0]) for params in output_params] == [
+        ("job-a", "speed_lark", 1),
+        ("job-b", "ramp", 1),
+    ]
+
+
+def test_shipping_claim_uses_shared_terminal_gate_and_exact_target() -> None:
+    cursor = _Cursor(fetchones=[None])
+
+    asyncio.run(
+        claim_compute_job(
+            cursor,
+            worker_id="shipping-worker",
+            target_job_id="target-job",
+        )
+    )
+
+    sql, params = cursor.calls[0]
+    assert f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})" in sql
+    assert "and job_id=%s" in sql
+    assert params[0] == "target-job"
 
 
 def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
@@ -689,3 +739,17 @@ def test_migration_036_adds_immutable_project_rollup_snapshots_and_hash() -> Non
     assert "vendor" not in sql
     assert "contract" not in sql
     assert "fingerprint" not in sql
+
+
+def test_migration_038_scopes_fingerprint_revision_identity() -> None:
+    baseline = Path("business_api/sql/031_cloud_runtime_authority.sql").read_text(
+        encoding="utf-8"
+    ).lower()
+    migration = Path(
+        "business_api/sql/038_source_fingerprint_output_identity.sql"
+    ).read_text(encoding="utf-8").lower()
+
+    assert "job_id text primary key" in baseline
+    assert "unique (source_key, output_revision)" in baseline
+    assert "primary key (job_id)" in migration
+    assert "(source_key, output_revision)" in migration

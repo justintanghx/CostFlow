@@ -265,6 +265,12 @@ UUID scalars before they are written to JSONB audit history, so the committed
 audit row remains replayable across typed project/profile and master writes.
 Phase 9A write-contract note: business API mutation commits, file imports and report-snapshot creation now require an actor session and an idempotency key. Mutation commits carry guarded revisions; source file imports use the authorization-first `/imports/files` router plus server-side import revision checks for source replacement; report snapshots are append-only, so their retry contract is duplicate prevention rather than stale-overwrite prevention. File-import retries retain the raw-file hash for audit while comparing a canonical server-parsed import fingerprint and the full request metadata, so semantically identical workbook re-serializations replay safely but changed import content or request identifiers remain conflicts. `BusinessApiClient` sends `X-CostFlow-Actor-Session-Id` and `Idempotency-Key` for `/mutations`, `/imports/files` and `/reports/generate-snapshot`, and the API stores the cleaned actor/idempotency values before repository execution. Release-sanity verifies the mounted router, its authorization-before-stream boundary, and the persisted server-side compute-projection registry rather than retired desktop worker names.
 
+Compute-job receipt evidence owns an advisory worker gate and claims only its
+exact target jobs, so a concurrently running shipping worker cannot consume a
+fault probe. Source-fingerprint outputs use `job_id` identity and a
+`(source_key, output_revision)` uniqueness boundary, allowing independent
+source projections to advance from the same revision without collision.
+
 CostFlow 2.2.2 server authority adds a complete `cloud_ui_snapshot.v1`
 runtime boundary for all 14 desktop views, including `__org__` snapshots that
 retain exact project identity in project-budget rows and widget payloads.
@@ -379,11 +385,11 @@ immutable `costflow.application_restore_gate.v1` bytes that it writes to disk;
 that gate binds the independently captured expected authority, the frozen 43
 CostFlow business `TABLE DATA public` relations from the current pre-release
 production authority dump, CostFlow
-role/RLS/permission and account UUID/MFA hashes, migration ledger 013-037, and
+role/RLS/permission and account UUID/MFA hashes, migration ledger 013-038, and
 rollback/reapply state hashes. The 43-table data comparison deliberately
 excludes the 21 later CostFlow application/history/projection relations in the
 same 64-table production dump, whose
-schema and rollback/reapply state are instead proved by the 013-037 migration
+schema and rollback/reapply state are instead proved by the 013-038 migration
 gate. Expected-authority capture remains DSN-based by default; its explicit
 `ssh_admin` mode validates the Phase 9 SSH host/port/user/key inputs, then keeps
 one `REPEATABLE READ READ ONLY` session through fixed

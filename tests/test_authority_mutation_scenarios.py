@@ -14,6 +14,7 @@ from business_api.authority_mutation_scenarios import (
 )
 from business_api.models import MutationDryRunRequest
 from business_api.postgres_mutations import MUTATION_HANDLERS
+from scripts import phase9_authority_mutation_setup as mutation_setup
 from scripts.phase9_authority_mutation_scenarios import (
     PREPARE_RECEIPT_SCHEMA,
     RealFixturePreparer,
@@ -192,6 +193,33 @@ def test_setup_manifest_fails_closed_on_dependency_drift() -> None:
             str(fixture["entity_type"]),
             ["changed:dependency"],
         )
+
+
+def test_project_mapping_bind_seeds_its_declared_project_dependency(monkeypatch) -> None:
+    projects: list[str] = []
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def execute(self, sql, _params=()) -> None:
+            self.calls.append(" ".join(sql.split()).lower())
+
+    monkeypatch.setattr(
+        mutation_setup,
+        "_project",
+        lambda _cur: projects.append("authority-project"),
+    )
+    cursor = Cursor()
+
+    mutation_setup._domain(
+        cursor,
+        {"operation": "bind", "entity_type": "project_mapping"},
+        "authority-user",
+    )
+
+    assert projects == ["authority-project"]
+    assert not any("insert into cloud_project_mapping" in sql for sql in cursor.calls)
 
 
 def test_driver_executes_every_request_and_captures_api_postgres_and_zero_local_trace() -> None:

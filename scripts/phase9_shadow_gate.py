@@ -31,11 +31,11 @@ TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 TEST_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 TEST_TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 TARGET_DATABASES = {"shadow": DEFAULT_SHADOW_DB, "staging": DEFAULT_STAGING_DB}
-MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 38))
+MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 39))
 LEGACY_LINE_ENDING_CHECKSUM_VERSIONS = frozenset(
     f"{number:03d}" for number in range(13, 36)
 )
-MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]|3[0-7]))_.+[.]sql$")
+MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]|3[0-8]))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SQLSTATE_RE = re.compile(r"^[A-Za-z0-9]{5}$")
 SAFE_BASENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
