@@ -15,17 +15,21 @@ from costflow.services.business_api_source_imports import (
     BUSINESS_FILE_IMPORT_TYPES,
     SOURCE_FILE_IMPORT_TYPES,
 )
+from scripts import phase9_full_cloud_authority_terminal as authority
 from scripts.phase9_full_cloud_authority_terminal import (
+    JOB_RECEIPT_SCHEMA,
     RECEIPT_SCHEMA,
     SCHEMA,
     RealPostgres,
     RealUiDriver,
     TerminalExecutionError,
     TerminalInputError,
+    _job_rows_from_actual_receipts,
     _scope_off_process_payload,
     _validate_authority_trace,
     _view_receipts,
     load_scenario,
+    run_terminal,
     source_contract,
     unresolved_contract,
 )
@@ -407,3 +411,194 @@ def test_view_matrix_rejects_api_revision_not_bound_to_postgres(
 
     with pytest.raises(TerminalExecutionError, match="view_revision_hash_missing"):
         _view_receipts(Http(), Postgres(), scenario)  # type: ignore[arg-type]
+
+
+def _actual_job_receipt(job_type: str) -> dict[str, object]:
+    return {
+        "job_type": job_type,
+        "passed": True,
+        "success": {
+            "job_id": f"success-{job_type}",
+            "status": "succeeded",
+            "attempts": 1,
+            "output_revision": 7,
+            "lease_verified": True,
+            "audit_verified": True,
+        },
+        "fault_probe": {
+            "job_id": f"fault-{job_type}",
+            "attempts": 3,
+            "max_attempts": 3,
+            "retry_verified": True,
+            "dead_letter_verified": True,
+            "lease_receipts": [
+                {"attempt": attempt, "status": "running", "lease_verified": True}
+                for attempt in range(1, 4)
+            ],
+            "durable_states": [
+                {"attempt": 1, "status": "failed", "last_error_verified": True},
+                {"attempt": 2, "status": "failed", "last_error_verified": True},
+                {"attempt": 3, "status": "dead", "last_error_verified": True},
+            ],
+        },
+    }
+
+
+def _actual_job_payload(*, binding: dict[str, str]) -> dict[str, object]:
+    from scripts.phase9_authority_job_receipts import verify_job_matrix
+
+    rows = [_actual_job_receipt(job_type) for job_type in sorted(KNOWN_JOB_TYPES)]
+    return {
+        "schema": JOB_RECEIPT_SCHEMA,
+        "binding": binding,
+        "summary": verify_job_matrix(rows),
+        "receipts": rows,
+    }
+
+
+def test_terminal_consumes_all_ten_real_job_receipts_without_synthetic_unresolved() -> None:
+    binding = {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_sha256": "c" * 64,
+    }
+
+    rows = _job_rows_from_actual_receipts(
+        _actual_job_payload(binding=binding),
+        binding=binding,
+        expected_jobs=sorted(KNOWN_JOB_TYPES),
+    )
+
+    assert len(rows) == 10
+    assert {row["job_type"] for row in rows} == set(KNOWN_JOB_TYPES)
+    assert all(
+        row["passed"]
+        and row["postgres_roundtrip"]
+        and row["lease"]
+        and row["retry_verified"]
+        and row["dead_letter_verified"]
+        and row["output_revision"]
+        for row in rows
+    )
+    assert "UNRESOLVED" not in json.dumps(rows, sort_keys=True)
+
+
+def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutation_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario_path, _ = _scenario(tmp_path, monkeypatch)
+    scenario = load_scenario(scenario_path)
+    job_payload = _actual_job_payload(binding=scenario.binding)
+    calls: list[str] = []
+
+    def collect(actual_scenario, _http, *, run_id):
+        assert actual_scenario is scenario
+        calls.append(run_id)
+        return job_payload
+
+    def mutation(_http, _scenario, fixture, *, run_id):
+        return {
+            "audit_id": f"audit-{fixture['operation']}-{fixture['entity_type']}",
+            "operation_id": run_id,
+            "revision": 1,
+            "content_hash": "a" * 64,
+        }
+
+    class Postgres:
+        def verify_import(self, receipt):
+            return {"revision": receipt["revision"]}
+
+        def verify_mutation(self, receipt):
+            return {"authoritative_result": {"revision": receipt["revision"]}}
+
+        def verify_job(self, _receipt):
+            raise AssertionError("success-only terminal job path must not run")
+
+    class Ui:
+        def import_file(self, row):
+            return {
+                "import_type": row["import_type"],
+                "revision": 1,
+                "second_client_revision": 1,
+            }
+
+        def authority_trace(self):
+            return _authority_trace()
+
+    monkeypatch.setattr(authority, "_collect_real_job_receipts", collect)
+    monkeypatch.setattr(authority, "_mutation_receipt", mutation)
+    monkeypatch.setattr(
+        authority,
+        "_view_receipts",
+        lambda *_args: [
+            {"view_key": view_key, "passed": True} for view_key in sorted(CLOUD_VIEW_PATHS)
+        ],
+    )
+
+    result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal",
+        http=object(),
+        postgres=Postgres(),
+        ui=Ui(),
+    )
+
+    section = result["sections"]["typed_mutations_jobs"]
+    assert result["ready"] is True
+    assert len(result["sections"]["imports"]["matrix"]) == 11
+    assert len(section["mutations"]) == 63
+    assert len(section["jobs"]) == 10
+    assert all(row["passed"] for row in section["jobs"])
+    assert len(calls) == 1
+
+
+def test_terminal_job_receipts_fail_closed_without_losing_the_complete_batch() -> None:
+    binding = {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_sha256": "c" * 64,
+    }
+    payload = _actual_job_payload(binding=binding)
+    failed = payload["receipts"][0]
+    failed["passed"] = False
+    failed["classification"] = "AUTHORITY_VIOLATION"
+    failed["fault_probe"]["dead_letter_verified"] = False
+    from scripts.phase9_authority_job_receipts import verify_job_matrix
+
+    payload["summary"] = verify_job_matrix(payload["receipts"])
+
+    rows = _job_rows_from_actual_receipts(
+        payload,
+        binding=binding,
+        expected_jobs=sorted(KNOWN_JOB_TYPES),
+    )
+
+    assert len(rows) == 10
+    assert sum(row["passed"] is False for row in rows) == 1
+    red = next(row for row in rows if not row["passed"])
+    assert red["classification"] == "AUTHORITY_VIOLATION"
+    assert red["dead_letter"] is False
+
+
+def test_terminal_job_receipts_reject_forged_summary_or_binding() -> None:
+    binding = {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_sha256": "c" * 64,
+    }
+    payload = _actual_job_payload(binding=binding)
+    payload["summary"] = {**payload["summary"], "ready": False}
+    with pytest.raises(TerminalExecutionError, match="job_receipt_summary_invalid"):
+        _job_rows_from_actual_receipts(
+            payload,
+            binding=binding,
+            expected_jobs=sorted(KNOWN_JOB_TYPES),
+        )
+
+    payload = _actual_job_payload(binding=binding)
+    with pytest.raises(TerminalExecutionError, match="job_receipt_binding_invalid"):
+        _job_rows_from_actual_receipts(
+            payload,
+            binding={**binding, "commit": "d" * 40},
+            expected_jobs=sorted(KNOWN_JOB_TYPES),
+        )

@@ -10,6 +10,7 @@ readback, and the Qt import driver event trace.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -49,6 +50,7 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
 SCHEMA = "costflow.full_cloud_authority_terminal.v1"
 MACHINE_SCHEMA = "costflow.staging_machine_evidence.v1"
 RECEIPT_SCHEMA = "costflow.authority_ui_driver_receipt.v1"
+JOB_RECEIPT_SCHEMA = "costflow.authority_job_receipts.v1"
 RELEASE_VERSION = "2.2.2"
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _DISPOSABLE_DATABASE_PREFIXES = ("costflow_staging", "costflow_semantic_")
@@ -754,51 +756,130 @@ def _mutation_receipt(
     return {**committed, "operation": operation, "entity_type": entity_type}
 
 
-def _job_receipt(
-    http: HttpPort,
+async def _collect_real_job_receipts_async(
     scenario: Scenario,
-    fixture: dict[str, Any],
+    http: HttpPort,
     *,
     run_id: str,
 ) -> dict[str, Any]:
-    job_type = str(fixture["job_type"])
-    body = dict(fixture["request"])
-    if body.get("job_type") != job_type:
-        raise TerminalInputError(f"job_request_identity_mismatch:{job_type}")
-    body["idempotency_key"] = f"{run_id}:job:{job_type}"
-    status, queued = http.request(
-        "POST",
-        "/jobs",
-        token=scenario.token_a,
-        session_id=scenario.session_a,
-        body=body,
-        idempotency_key=body["idempotency_key"],
-    )
-    if status != 200 or not str(queued.get("job_id") or ""):
-        raise TerminalExecutionError(f"job_queue_failed:{job_type}")
-    for _ in range(120):
-        run_status, _ = http.request(
-            "POST",
-            "/jobs/run-once?max_jobs=50",
-            token=scenario.token_a,
-            session_id=scenario.session_a,
+    """Run the existing real ten-job collector in the disposable terminal DB."""
+    try:
+        from psycopg import AsyncConnection
+        from psycopg.rows import dict_row
+
+        from scripts.phase9_authority_job_receipts import collect_job_matrix
+    except ImportError as exc:  # pragma: no cover - terminal environment gate
+        raise TerminalExecutionError("job_receipt_runtime_unavailable") from exc
+    try:
+        connection = await AsyncConnection.connect(scenario.dsn, row_factory=dict_row)
+    except Exception:
+        raise TerminalExecutionError("job_receipt_postgres_connection_failed") from None
+    try:
+        return await collect_job_matrix(
+            scenario,
+            http=http,
+            connection=connection,
+            run_id=f"{run_id}:jobs",
         )
-        read_status, observed = http.request(
-            "GET",
-            f"/jobs/{queued['job_id']}",
-            token=scenario.token_a,
-            session_id=scenario.session_a,
+    except TerminalExecutionError:
+        raise
+    except Exception:
+        raise TerminalExecutionError("job_receipt_collection_failed") from None
+    finally:
+        await connection.close()
+
+
+def _collect_real_job_receipts(
+    scenario: Scenario,
+    http: HttpPort,
+    *,
+    run_id: str,
+) -> dict[str, Any]:
+    if os.name == "nt":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    return asyncio.run(_collect_real_job_receipts_async(scenario, http, run_id=run_id))
+
+
+def _job_rows_from_actual_receipts(
+    payload: dict[str, Any],
+    *,
+    binding: dict[str, str],
+    expected_jobs: list[str],
+) -> list[dict[str, Any]]:
+    """Consume the real receipt matrix without trusting its declared summary."""
+    from scripts.phase9_authority_job_receipts import verify_job_matrix
+
+    if payload.get("schema") != JOB_RECEIPT_SCHEMA or payload.get("binding") != binding:
+        raise TerminalExecutionError("job_receipt_binding_invalid")
+    raw_rows = payload.get("receipts")
+    if not isinstance(raw_rows, list) or any(not isinstance(row, dict) for row in raw_rows):
+        raise TerminalExecutionError("job_receipt_matrix_invalid")
+    rows = [dict(row) for row in raw_rows]
+    identities = [str(row.get("job_type") or "").strip() for row in rows]
+    if (
+        len(identities) != len(set(identities))
+        or set(identities) != set(expected_jobs)
+        or len(rows) != len(expected_jobs)
+    ):
+        raise TerminalExecutionError("job_receipt_matrix_invalid")
+    summary = verify_job_matrix(rows)
+    if payload.get("summary") != summary:
+        raise TerminalExecutionError("job_receipt_summary_invalid")
+
+    terminal_rows: list[dict[str, Any]] = []
+    for row in sorted(rows, key=lambda item: str(item["job_type"])):
+        success = row.get("success") if isinstance(row.get("success"), dict) else {}
+        fault = row.get("fault_probe") if isinstance(row.get("fault_probe"), dict) else {}
+        leases = fault.get("lease_receipts")
+        lease_rows = leases if isinstance(leases, list) else []
+        max_attempts = int(fault.get("max_attempts") or 0)
+        lease = bool(
+            success.get("lease_verified") is True
+            and max_attempts >= 2
+            and len(lease_rows) == max_attempts
+            and all(
+                isinstance(item, dict) and item.get("lease_verified") is True
+                for item in lease_rows
+            )
         )
-        if run_status != 200 or read_status != 200:
-            raise TerminalExecutionError(f"job_runner_failed:{job_type}")
-        if str(observed.get("status") or "") in {"succeeded", "done", "dead"}:
-            break
-        time.sleep(0.25)
-    else:
-        raise TerminalExecutionError(f"job_terminal_timeout:{job_type}")
-    if str(observed.get("status") or "") not in {"succeeded", "done"}:
-        raise TerminalExecutionError(f"job_terminal_failed:{job_type}")
-    return dict(observed)
+        retry = fault.get("retry_verified") is True
+        dead_letter = fault.get("dead_letter_verified") is True
+        output_revision = int(success.get("output_revision") or 0)
+        postgres_roundtrip = bool(
+            success.get("job_id")
+            and success.get("status") == "succeeded"
+            and success.get("audit_verified") is True
+        )
+        passed = bool(
+            row.get("passed") is True
+            and lease
+            and retry
+            and dead_letter
+            and output_revision >= 1
+            and postgres_roundtrip
+        )
+        terminal_row = {
+            "job_type": row["job_type"],
+            "postgres_roundtrip": postgres_roundtrip,
+            "lease": lease,
+            "retry": retry,
+            "retry_verified": retry,
+            "dead_letter": dead_letter,
+            "dead_letter_verified": dead_letter,
+            "output_revision": output_revision >= 1,
+            "success_job_id": str(success.get("job_id") or ""),
+            "fault_job_id": str(fault.get("job_id") or ""),
+            "attempts": int(fault.get("attempts") or 0),
+            "max_attempts": max_attempts,
+            "passed": passed,
+            "receipt": row,
+        }
+        if not passed:
+            terminal_row["classification"] = str(
+                row.get("classification") or "AUTHORITY_VIOLATION"
+            )
+        terminal_rows.append(terminal_row)
+    return terminal_rows
 
 
 def _view_receipts(
@@ -1026,26 +1107,11 @@ def run_terminal(
                     "receipt": receipt,
                 }
             )
-        for fixture in scenario.jobs:
-            receipt = _job_receipt(http, scenario, fixture, run_id=run_id)
-            pg = postgres.verify_job(receipt)
-            # A successful job cannot prove retry/dead-letter behavior.  Those
-            # deterministic failure receipts remain unresolved until the
-            # staging fixture owns an actual failing handler path.
-            job_rows.append(
-                {
-                    "job_type": fixture["job_type"],
-                    "postgres_roundtrip": bool(pg),
-                    "lease": int(pg.get("attempts") or 0) >= 1 and bool(pg.get("started_at")),
-                    "retry": False,
-                    "dead_letter": False,
-                    "output_revision": int(pg.get("output_revision") or 0) >= 1,
-                    "passed": False,
-                    "classification": "UNRESOLVED",
-                    "unresolved_reason": "deterministic_retry_dead_letter_fixture_missing",
-                    "receipt": receipt,
-                }
-            )
+        job_rows = _job_rows_from_actual_receipts(
+            _collect_real_job_receipts(scenario, http, run_id=run_id),
+            binding=scenario.binding,
+            expected_jobs=contract["jobs"],
+        )
         views = _view_receipts(http, postgres, scenario)
         trace = ui.authority_trace()
         forbidden = [

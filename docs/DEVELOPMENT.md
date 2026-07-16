@@ -270,6 +270,9 @@ exact target jobs, so a concurrently running shipping worker cannot consume a
 fault probe. Source-fingerprint outputs use `job_id` identity and a
 `(source_key, output_revision)` uniqueness boundary, allowing independent
 source projections to advance from the same revision without collision.
+The full-cloud authority terminal consumes that exact ten-job receipt matrix,
+including lease, retry, dead-letter, audit and output-revision proof, rather
+than synthesizing unresolved job results from success-only polling.
 
 CostFlow 2.2.2 server authority adds a complete `cloud_ui_snapshot.v1`
 runtime boundary for all 14 desktop views, including `__org__` snapshots that
