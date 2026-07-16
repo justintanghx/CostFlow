@@ -1026,6 +1026,13 @@ def test_cloud_rounding_delta_uses_decimal_arithmetic() -> None:
     assert format(parent - parts, "f") == "-0.01"
 
 
+def test_contract_target_readback_joins_authoritative_attribution_projection() -> None:
+    source = inspect.getsource(cloud._read_contract_target)
+
+    assert "business_contract_attribution_rows attribution" in source
+    assert "attribution.contract_ids_json" in source
+
+
 @pytest.mark.parametrize("value", ["not-json", "{}", 1])
 def test_cloud_leaf_evidence_rejects_invalid_warning_flags(value) -> None:
     row = {

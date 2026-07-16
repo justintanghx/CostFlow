@@ -717,6 +717,8 @@ def _read_contract_target(dsn: str, *, contract_row_id: str) -> dict[str, Any]:
             join cloud_contract_row_overrides override
               on override.org_id=leaf.org_id and override.row_id=leaf.row_id
              and coalesce(override.is_deleted,0)=0
+            left join business_contract_attribution_rows attribution
+              on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
             join business_project_rollup_rows rollup
               on rollup.org_id=leaf.org_id
              and rollup.project_id=leaf.recognized_project_id
