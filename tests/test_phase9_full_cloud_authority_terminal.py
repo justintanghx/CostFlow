@@ -512,12 +512,24 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
         calls.append(run_id)
         return job_payload
 
-    def mutation(_http, _scenario, fixture, *, run_id):
+    def mutations(actual_scenario, _http, *, authority_trace, run_id):
+        assert actual_scenario is scenario
+        assert authority_trace == _authority_trace()
         return {
-            "audit_id": f"audit-{fixture['operation']}-{fixture['entity_type']}",
-            "operation_id": run_id,
-            "revision": 1,
-            "content_hash": "a" * 64,
+            "mutations": [
+                {
+                    "operation": fixture["operation"],
+                    "entity_type": fixture["entity_type"],
+                    "status": "passed",
+                    "receipt": {
+                        "audit_id": f"audit-{fixture['operation']}-{fixture['entity_type']}",
+                        "operation_id": run_id,
+                        "revision": 1,
+                        "content_hash": "a" * 64,
+                    },
+                }
+                for fixture in scenario.mutations
+            ]
         }
 
     class Postgres:
@@ -542,7 +554,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
             return _authority_trace()
 
     monkeypatch.setattr(authority, "_collect_real_job_receipts", collect)
-    monkeypatch.setattr(authority, "_mutation_receipt", mutation)
+    monkeypatch.setattr(authority, "_collect_real_mutation_receipts", mutations)
     monkeypatch.setattr(
         authority,
         "_view_receipts",
@@ -566,6 +578,75 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert len(section["jobs"]) == 10
     assert all(row["passed"] for row in section["jobs"])
     assert len(calls) == 1
+
+
+def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario_path, _ = _scenario(tmp_path, monkeypatch)
+    scenario = load_scenario(scenario_path)
+    job_payload = _actual_job_payload(binding=scenario.binding)
+    mutation_rows = [
+        {
+            "operation": fixture["operation"],
+            "entity_type": fixture["entity_type"],
+            "status": "passed",
+        }
+        for fixture in scenario.mutations
+    ]
+    mutation_rows[0].update(status="failed", error="first_root")
+    mutation_rows[-1].update(status="failed", error="last_root")
+
+    class Postgres:
+        def verify_import(self, receipt):
+            return {"revision": receipt["revision"]}
+
+    class Ui:
+        def import_file(self, row):
+            return {
+                "import_type": row["import_type"],
+                "revision": 1,
+                "second_client_revision": 1,
+            }
+
+        def authority_trace(self):
+            return _authority_trace()
+
+    monkeypatch.setattr(
+        authority,
+        "_collect_real_mutation_receipts",
+        lambda *_args, **_kwargs: {"mutations": mutation_rows},
+    )
+    monkeypatch.setattr(
+        authority,
+        "_collect_real_job_receipts",
+        lambda *_args, **_kwargs: job_payload,
+    )
+    monkeypatch.setattr(
+        authority,
+        "_view_receipts",
+        lambda *_args: [
+            {"view_key": view_key, "passed": True} for view_key in sorted(CLOUD_VIEW_PATHS)
+        ],
+    )
+
+    result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-red",
+        http=object(),
+        postgres=Postgres(),
+        ui=Ui(),
+    )
+
+    assert result["ready"] is False
+    assert result["sections"]["imports"]["passed"] is True
+    typed = result["sections"]["typed_mutations_jobs"]
+    assert len(typed["mutations"]) == 63
+    assert sum(not row["passed"] for row in typed["mutations"]) == 2
+    assert len(typed["jobs"]) == 10
+    assert result["sections"]["views"]["passed"] is True
+    assert any("first_root" in failure for failure in result["blocking_failures"])
+    assert any("last_root" in failure for failure in result["blocking_failures"])
 
 
 def test_terminal_job_receipts_fail_closed_without_losing_the_complete_batch() -> None:

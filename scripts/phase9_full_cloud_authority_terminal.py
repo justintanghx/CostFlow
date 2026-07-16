@@ -238,6 +238,7 @@ class Scenario:
     mutations: list[dict[str, Any]]
     jobs: list[dict[str, Any]]
     ui_driver: tuple[str, ...]
+    scenario_path: Path = Path()
 
 
 def load_scenario(
@@ -333,6 +334,7 @@ def load_scenario(
     ):
         raise TerminalInputError("runtime_scope_incomplete")
     return Scenario(
+        scenario_path=path.resolve(),
         binding=normalized,
         api_url=api_url,
         dsn=dsn,
@@ -685,75 +687,46 @@ class RealUiDriver:
         return [dict(item) for item in events]
 
 
-def _mutation_receipt(
-    http: HttpPort,
+def _collect_real_mutation_receipts(
     scenario: Scenario,
-    fixture: dict[str, Any],
+    http: HttpPort,
     *,
+    authority_trace: list[dict[str, Any]],
     run_id: str,
 ) -> dict[str, Any]:
-    operation = str(fixture["operation"])
-    entity_type = str(fixture["entity_type"])
-    body = dict(fixture["request"])
-    if body.get("operation") != operation or body.get("entity_type") != entity_type:
-        raise TerminalInputError(f"mutation_request_identity_mismatch:{operation}:{entity_type}")
-    idempotency = f"{run_id}:mutation:{operation}:{entity_type}"
-    status, _ = http.request(
-        "POST",
-        "/mutations/validate",
-        token=scenario.token_a,
-        session_id=scenario.session_a,
-        body=body,
-    )
-    denied_status, _ = http.request(
-        "POST",
-        "/mutations",
-        token=scenario.token_denied,
-        session_id=scenario.session_denied,
-        body=body,
-        idempotency_key=idempotency + ":denied",
-    )
-    commit_status, committed = http.request(
-        "POST",
-        "/mutations",
-        token=scenario.token_a,
-        session_id=scenario.session_a,
-        body=body,
-        idempotency_key=idempotency,
-    )
-    repeat_status, repeated = http.request(
-        "POST",
-        "/mutations",
-        token=scenario.token_a,
-        session_id=scenario.session_a,
-        body=body,
-        idempotency_key=idempotency,
-    )
-    stale = dict(body)
-    stale["expected_revision"] = int(body.get("expected_revision", body.get("base_revision", 0)))
-    stale["client_mutation_id"] = f"{body.get('client_mutation_id', idempotency)}:stale"
-    stale_status, _ = http.request(
-        "POST",
-        "/mutations",
-        token=scenario.token_a,
-        session_id=scenario.session_a,
-        body=stale,
-        idempotency_key=idempotency + ":stale",
-    )
-    if (
-        status != 200
-        or denied_status != 403
-        or commit_status != 200
-        or repeat_status != 200
-        or stale_status != 409
-    ):
-        raise TerminalExecutionError(f"mutation_http_contract_failed:{operation}:{entity_type}")
-    for field in ("audit_id", "operation_id", "revision", "content_hash"):
-        if committed.get(field) != repeated.get(field) or committed.get(field) in (None, ""):
-            raise TerminalExecutionError(
-                f"mutation_idempotency_failed:{operation}:{entity_type}:{field}"
+    """Run the existing complete 63-mutation staging collector."""
+    try:
+        from scripts.phase9_authority_mutation_scenarios import (
+            RealFixturePreparer,
+            RealMutationPostgres,
+            _setup_driver,
+            run_mutation_terminal,
+        )
+    except ImportError as exc:  # pragma: no cover - terminal environment gate
+        raise TerminalExecutionError("mutation_receipt_runtime_unavailable") from exc
+    try:
+        raw = json.loads(scenario.scenario_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise TerminalExecutionError("mutation_setup_scenario_invalid") from None
+    try:
+        with tempfile.TemporaryDirectory(prefix="costflow-authority-mutations-") as temp:
+            work_dir = Path(temp)
+            return run_mutation_terminal(
+                scenario,
+                http=http,
+                postgres=RealMutationPostgres(scenario.dsn),
+                preparer=RealFixturePreparer(
+                    _setup_driver(raw),
+                    scenario_path=scenario.scenario_path,
+                    work_dir=work_dir,
+                ),
+                authority_trace=authority_trace,
+                run_id=f"{run_id}:mutations",
             )
-    return {**committed, "operation": operation, "entity_type": entity_type}
+    except TerminalExecutionError:
+        raise
+    except Exception:
+        raise TerminalExecutionError("mutation_receipt_collection_failed") from None
 
 
 async def _collect_real_job_receipts_async(
@@ -1069,9 +1042,15 @@ def run_terminal(
     import_rows = []
     mutation_rows = []
     job_rows = []
+    views: list[dict[str, Any]] = []
+    trace: list[dict[str, Any]] = []
+    dual_evidence: dict[str, Any] = {}
+    local_evidence: dict[str, Any] = {}
     failures: list[str] = []
-    try:
-        for fixture in scenario.imports:
+
+    for fixture in scenario.imports:
+        identity = str(fixture["import_type"])
+        try:
             receipt = ui.import_file(fixture)
             pg = postgres.verify_import(receipt)
             import_rows.append(
@@ -1087,63 +1066,129 @@ def run_terminal(
                     "receipt": receipt,
                 }
             )
-        for fixture in scenario.mutations:
-            receipt = _mutation_receipt(http, scenario, fixture, run_id=run_id)
-            pg = postgres.verify_mutation(receipt)
-            mutation_rows.append(
-                {
-                    "operation": fixture["operation"],
-                    "entity_type": fixture["entity_type"],
-                    "postgres_roundtrip": bool(pg),
-                    "permission": True,
-                    "occ_revision": True,
-                    "idempotency": True,
-                    "audit_event": bool(receipt.get("audit_id")),
-                    "authoritative_readback": bool(pg.get("authoritative_result")),
-                    "passed": True,
-                    "receipt": receipt,
-                }
+        except (TerminalInputError, TerminalExecutionError) as exc:
+            error = str(exc)
+            failures.append(f"import:{identity}:{error}")
+            import_rows.append({"import_type": identity, "passed": False, "error": error})
+
+    try:
+        trace = ui.authority_trace()
+    except (TerminalInputError, TerminalExecutionError) as exc:
+        failures.append(f"authority_trace:{exc}")
+
+    if trace:
+        try:
+            payload = _collect_real_mutation_receipts(
+                scenario,
+                http,
+                authority_trace=trace,
+                run_id=run_id,
             )
+            for row in payload.get("mutations", []):
+                normalized = dict(row)
+                normalized["passed"] = normalized.get("status") == "passed"
+                mutation_rows.append(normalized)
+                if not normalized["passed"]:
+                    failures.append(
+                        "mutation:{}:{}:{}".format(
+                            normalized.get("operation", ""),
+                            normalized.get("entity_type", ""),
+                            normalized.get("error", "mutation_terminal_red"),
+                        )
+                    )
+        except (TerminalInputError, TerminalExecutionError) as exc:
+            failures.append(f"mutation_batch:{exc}")
+    else:
+        failures.append("mutation_batch:authority_trace_unavailable")
+
+    try:
         job_rows = _job_rows_from_actual_receipts(
             _collect_real_job_receipts(scenario, http, run_id=run_id),
             binding=scenario.binding,
             expected_jobs=contract["jobs"],
         )
-        views = _view_receipts(http, postgres, scenario)
-        trace = ui.authority_trace()
-        forbidden = [
-            event for event in trace if str(event.get("event") or "") in _FORBIDDEN_LOCAL_EVENTS
-        ]
-        if forbidden:
-            raise TerminalExecutionError("local_authority_trace_not_zero")
-        dual_evidence, local_evidence = _validate_authority_trace(trace)
-        if any(
-            not row.get("passed")
-            or ("matrix_ready" in row and row.get("matrix_ready") is not True)
-            for row in (*import_rows, *mutation_rows, *job_rows, *views)
-        ):
-            raise TerminalExecutionError("authority_matrix_contains_red")
+        for row in job_rows:
+            if not row.get("passed") or row.get("matrix_ready") is not True:
+                failures.append(f"job:{row.get('job_type', '')}:job_terminal_red")
     except (TerminalInputError, TerminalExecutionError) as exc:
-        failures.append(str(exc))
+        failures.append(f"job_batch:{exc}")
 
-    ready = not failures
+    try:
+        views = _view_receipts(http, postgres, scenario)
+        for row in views:
+            if not row.get("passed"):
+                failures.append(f"view:{row.get('view_key', '')}:view_terminal_red")
+    except (TerminalInputError, TerminalExecutionError) as exc:
+        failures.append(f"view_batch:{exc}")
+
+    if trace:
+        try:
+            forbidden = [
+                event
+                for event in trace
+                if str(event.get("event") or "") in _FORBIDDEN_LOCAL_EVENTS
+            ]
+            if forbidden:
+                raise TerminalExecutionError("local_authority_trace_not_zero")
+            dual_evidence, local_evidence = _validate_authority_trace(trace)
+        except (TerminalInputError, TerminalExecutionError) as exc:
+            failures.append(f"authority_trace_validation:{exc}")
+
+    expected_imports = set(contract["imports"])
+    imports_ready = (
+        len(import_rows) == len(expected_imports)
+        and {str(row.get("import_type") or "") for row in import_rows} == expected_imports
+        and all(row.get("passed") for row in import_rows)
+    )
+    expected_mutations = {
+        (str(row["operation"]), str(row["entity_type"])) for row in contract["mutations"]
+    }
+    mutations_ready = (
+        len(mutation_rows) == len(expected_mutations)
+        and {
+            (str(row.get("operation") or ""), str(row.get("entity_type") or ""))
+            for row in mutation_rows
+        }
+        == expected_mutations
+        and all(row.get("passed") for row in mutation_rows)
+    )
+    expected_jobs = set(contract["jobs"])
+    jobs_ready = (
+        len(job_rows) == len(expected_jobs)
+        and {str(row.get("job_type") or "") for row in job_rows} == expected_jobs
+        and all(row.get("passed") and row.get("matrix_ready") is True for row in job_rows)
+    )
+    expected_views = set(contract["views"])
+    views_ready = (
+        len(views) == len(expected_views)
+        and {str(row.get("view_key") or "") for row in views} == expected_views
+        and all(row.get("passed") for row in views)
+    )
+    dual_ready = bool(dual_evidence.get("passed"))
+    local_ready = bool(local_evidence.get("passed"))
+    ready = all(
+        (imports_ready, mutations_ready, jobs_ready, views_ready, dual_ready, local_ready)
+    ) and not failures
+
+    if not ready and not failures:
+        failures.append("authority_matrix_contains_red")
     sections = {
-        "imports": {"passed": ready, "matrix": import_rows},
+        "imports": {"passed": imports_ready, "matrix": import_rows},
         "typed_mutations_jobs": {
-            "passed": ready,
+            "passed": mutations_ready and jobs_ready,
             "expected_mutations": contract["mutations"],
             "mutations": mutation_rows,
             "expected_jobs": contract["jobs"],
             "jobs": job_rows,
         },
-        "views": {"passed": ready, "matrix": views if "views" in locals() else []},
+        "views": {"passed": views_ready, "matrix": views},
         "dual_windows": {
-            **(dual_evidence if "dual_evidence" in locals() else {}),
-            "passed": ready and "dual_evidence" in locals(),
+            **dual_evidence,
+            "passed": dual_ready,
         },
         "local_authority": {
-            **(local_evidence if "local_evidence" in locals() else {}),
-            "passed": ready and "local_evidence" in locals(),
+            **local_evidence,
+            "passed": local_ready,
         },
     }
     artifacts = {
