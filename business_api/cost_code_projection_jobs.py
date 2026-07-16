@@ -302,6 +302,11 @@ async def _changed_records(cur: Any) -> list[dict[str, Any]]:
           from business_flow_projection_leaf_rows leaf
           join safe_scope using(source_key,record_key)
           where leaf.org_id='local' and leaf.is_user_modified=false
+            and not exists (
+              select 1 from business_flow_projection_leaf_rows manual
+              where manual.org_id=leaf.org_id and manual.source_key=leaf.source_key
+                and manual.record_key=leaf.record_key and manual.is_user_modified=true
+            )
           group by leaf.source_key,leaf.record_key
         )
         select coalesce(candidate.source_key,current_rows.source_key) as source_key,

@@ -707,7 +707,8 @@ def _read_contract_target(dsn: str, *, contract_row_id: str) -> dict[str, Any]:
             """select leaf.row_id,leaf.source_key,leaf.record_key,
             leaf.recognized_project_id,leaf.recognized_cost_code,leaf.output_revision,
             source.raw_json,source.is_deleted as source_is_deleted,
-            coalesce(override.contract_ids_json,'[]') as contract_ids_json,
+            coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
+              as contract_ids_json,
             coalesce(override.revision,0) as contract_revision,
             rollup.values as rollup_values
             from business_flow_projection_leaf_rows leaf
@@ -861,7 +862,8 @@ def _pg_readback(
             coalesce(manual.split_basis,'') as split_basis,
             coalesce(manual.warning_flags,'') as warning_flags,
             coalesce(cell.value,'') as include_in_dynamic,
-            coalesce(override.contract_ids_json,'[]') as contract_ids_json,
+            coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
+              as contract_ids_json,
             coalesce(vendor.recognized_vendor_id,'') as vendor_id,
             coalesce(vendor.recognized_vendor_name,'') as vendor_name
             from business_flow_projection_leaf_rows leaf
@@ -876,6 +878,8 @@ def _pg_readback(
             left join cloud_contract_row_overrides override
               on override.org_id=leaf.org_id and override.row_id=leaf.row_id
              and coalesce(override.is_deleted,0)=0
+            left join business_contract_attribution_rows attribution
+              on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
             left join business_vendor_resolution_rows vendor
               on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
              and vendor.record_key=leaf.record_key

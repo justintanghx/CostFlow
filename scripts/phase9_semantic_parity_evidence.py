@@ -23,6 +23,7 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -246,6 +247,52 @@ def build_scenario(
     if producer_inputs is not None:
         scenario["producer_inputs"] = dict(producer_inputs)
     return scenario
+
+
+def bind_parent_amounts_to_canonical_source(
+    canonical_raw_path: Path,
+    declared_parent_amounts: Mapping[str, Any],
+) -> dict[str, str]:
+    """Bind conservation amounts to explicit source splits before top-level totals."""
+    try:
+        payload = json.loads(canonical_raw_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise EvidenceInputError("canonical_parent_amounts_unreadable") from exc
+    rows = payload.get("records") if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
+        raise EvidenceInputError("canonical_parent_amounts_records_invalid")
+    declared = {str(key): value for key, value in declared_parent_amounts.items()}
+    expected_identities = {
+        f"{str(row.get('source_key') or '').strip()}:{str(row.get('record_key') or '').strip()}"
+        for row in rows
+    }
+    if "" in expected_identities or set(declared) != expected_identities:
+        raise EvidenceInputError("canonical_parent_amounts_identity_mismatch")
+    bound: dict[str, str] = {}
+    for row in rows:
+        identity = f"{str(row.get('source_key')).strip()}:{str(row.get('record_key')).strip()}"
+        fields = row.get("canonical_fields")
+        if not isinstance(fields, Mapping):
+            raise EvidenceInputError("canonical_parent_amounts_fields_invalid")
+        explicit = [part.strip() for part in str(fields.get("flow_split_amount") or "").split("|")]
+        explicit = [part for part in explicit if part]
+        if len(explicit) >= 2:
+            try:
+                value = sum(
+                    (Decimal(part.replace(",", "").replace("$", "")) for part in explicit),
+                    Decimal(),
+                )
+            except InvalidOperation as exc:
+                raise EvidenceInputError("canonical_parent_split_amount_invalid") from exc
+        else:
+            try:
+                value = Decimal(str(declared[identity]))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise EvidenceInputError("declared_parent_amount_invalid") from exc
+        if not value.is_finite():
+            raise EvidenceInputError("canonical_parent_amount_nonfinite")
+        bound[identity] = format(value, "f")
+    return bound
 
 
 def _load_input_object(path: Path, *, error_code: str) -> dict[str, Any]:
@@ -705,6 +752,10 @@ def main(argv: list[str] | None = None) -> int:
         parent_amounts = json.loads(args.parent_amounts.read_text(encoding="utf-8"))
         if not isinstance(parent_amounts, Mapping):
             raise EvidenceInputError("parent_amounts_invalid")
+        parent_amounts = bind_parent_amounts_to_canonical_source(
+            args.canonical_raw,
+            parent_amounts,
+        )
         producer_inputs = {
             "canonical_raw": {
                 "path": str(args.canonical_raw.resolve()),

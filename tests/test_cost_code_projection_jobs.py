@@ -200,3 +200,14 @@ def test_changed_source_rows_are_revision_locked_and_stale_candidates_are_droppe
     assert "for update of source" in sql
     assert "source.revision=frozen.revision" in sql
     assert "delete from costflow_cost_code_changed_records" in sql
+
+
+def test_dictionary_scan_excludes_complete_manual_trees_from_change_detection() -> None:
+    cursor = _Cursor(fetchalls=[[]])
+
+    assert asyncio.run(jobs._changed_records(cursor)) == []
+
+    sql = cursor.calls[0][0].lower()
+    assert "not exists" in sql
+    assert "manual.is_user_modified=true" in sql
+    assert "manual.record_key=leaf.record_key" in sql

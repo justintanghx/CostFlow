@@ -21,7 +21,7 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     sql_dir = tmp_path / "business_api" / "sql"
     sql_dir.mkdir(parents=True)
     expected: list[tuple[str, str, str]] = []
-    for number in range(13, 39):
+    for number in range(13, 40):
         version = f"{number:03d}"
         name = f"{version}_gate_test.sql"
         payload = f"select '{version}' as migration_marker;\n"
@@ -256,6 +256,8 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "cloud_off_process_payments" in by_version["037"].sql
     assert by_version["038"].filename == "038_source_fingerprint_output_identity.sql"
     assert "(source_key, output_revision)" in by_version["038"].sql
+    assert by_version["039"].filename == "039_contract_attribution_projection.sql"
+    assert "business_contract_attribution_rows" in by_version["039"].sql
     for migration in migrations:
         sql = (mod.ROOT / "business_api" / "sql" / migration.filename).read_text(encoding="utf-8")
         assert (
@@ -369,9 +371,10 @@ def test_apply_accepts_historical_crlf_checksum_without_rewriting_ledger(tmp_pat
     assert connection.ledger["036"][1] == expected_by_version["036"]
     assert connection.ledger["037"][1] == expected_by_version["037"]
     assert connection.ledger["038"][1] == expected_by_version["038"]
+    assert connection.ledger["039"][1] == expected_by_version["039"]
 
 
-@pytest.mark.parametrize("version", ["036", "037", "038"])
+@pytest.mark.parametrize("version", ["036", "037", "038", "039"])
 def test_apply_rejects_noncanonical_checksum_for_current_migrations(tmp_path, capsys, version):
     root, _expected = _migration_root(tmp_path)
     migration = {item.version: item for item in mod.discover_migrations(root)}[version]

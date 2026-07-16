@@ -130,11 +130,14 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
                 on source.source_key=leaf.source_key
                and source.record_key=leaf.record_key
                and coalesce(source.is_deleted,0)=0
-              join cloud_contract_row_overrides override
+              left join cloud_contract_row_overrides override
                 on override.org_id=leaf.org_id and override.row_id=leaf.row_id
                and coalesce(override.is_deleted,0)=0
+              left join business_contract_attribution_rows attribution
+                on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
               cross join lateral jsonb_array_elements_text(
-                coalesce(nullif(override.contract_ids_json,''),'[]')::jsonb
+                coalesce(nullif(override.contract_ids_json,''),
+                         nullif(attribution.contract_ids_json,''),'[]')::jsonb
               ) as contract_ids(contract_id)
               left join cell_state cell
                 on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
@@ -156,6 +159,8 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
             left join cloud_contract_row_overrides override
               on override.org_id=leaf.org_id and override.row_id=leaf.row_id
              and coalesce(override.is_deleted,0)=0
+            left join business_contract_attribution_rows attribution
+              on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
             left join cell_state cell
               on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
              and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
@@ -163,7 +168,8 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
               and source.flow_type='Payment - Project Expense (Hard Cost)'
               and lower(coalesce(cell.value,'')) not in ('no','false','0','否')
               and jsonb_array_length(
-                coalesce(nullif(override.contract_ids_json,''),'[]')::jsonb
+                coalesce(nullif(override.contract_ids_json,''),
+                         nullif(attribution.contract_ids_json,''),'[]')::jsonb
               )=0
             group by leaf.recognized_project_id
             union all

@@ -106,6 +106,66 @@ def test_active_source_contract_fails_closed(tmp_path, mutation, message) -> Non
         mod.load_active_source_manifest(source)
 
 
+def test_parent_amounts_prefer_explicit_canonical_flow_splits(tmp_path) -> None:
+    canonical = tmp_path / "canonical.json"
+    canonical.write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "source_key": "payment_lark",
+                        "record_key": "payment-1",
+                        "canonical_fields": {
+                            "amount": "956.48",
+                            "flow_split_amount": "478.24|478.24",
+                        },
+                    },
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "speed-1",
+                        "canonical_fields": {"amount": "100", "flow_split_amount": ""},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    bound = mod.bind_parent_amounts_to_canonical_source(
+        canonical,
+        {
+            "payment_lark:payment-1": "999.00",
+            "speed_lark:speed-1": "100.00",
+        },
+    )
+
+    assert bound == {
+        "payment_lark:payment-1": "956.48",
+        "speed_lark:speed-1": "100.00",
+    }
+
+
+def test_parent_amount_binding_fails_closed_on_identity_drift(tmp_path) -> None:
+    canonical = tmp_path / "canonical.json"
+    canonical.write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "source_key": "ramp",
+                        "record_key": "ramp-1",
+                        "canonical_fields": {"amount": "10", "flow_split_amount": ""},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(mod.EvidenceInputError, match="identity_mismatch"):
+        mod.bind_parent_amounts_to_canonical_source(canonical, {"ramp:other": "10"})
+
+
 def test_adapter_execution_is_real_and_rejects_static_or_sensitive_output(tmp_path) -> None:
     scenario = tmp_path / "scenario.json"
     scenario.write_text("{}", encoding="utf-8")

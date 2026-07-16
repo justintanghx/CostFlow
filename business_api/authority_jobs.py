@@ -9,6 +9,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
+
 from .currency import BASE_CURRENCY
 from .job_control import checkpoint_job
 
@@ -159,6 +161,11 @@ async def recalculate_contract_rollups(
         (ORG_ID, list(project_ids), list(project_ids)),
     )
     rows = [dict(row) for row in await cur.fetchall()]
+    await _rebuild_contract_attributions(
+        cur,
+        project_ids=project_ids,
+        output_revision=output_revision,
+    )
     if project_ids:
         await cur.execute(
             "delete from business_contract_rollup_rows where org_id=%s and project_id=any(%s::text[])",
@@ -220,6 +227,124 @@ async def recalculate_contract_rollups(
         ),
     )
     return ContractRollupResult(output_revision=output_revision, row_count=len(rows))
+
+
+async def _rebuild_contract_attributions(
+    cur: Any,
+    *,
+    project_ids: tuple[str, ...],
+    output_revision: int,
+) -> None:
+    """Persist the shared pure contract matcher result for authoritative reads."""
+    await cur.execute(
+        """select leaf.row_id,leaf.recognized_project_id,
+          coalesce(nullif(leaf.recognized_project_name,''),leaf.project_name,'') as project_name,
+          coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code,'') as cost_code,
+          leaf.split_amount,coalesce(vendor.recognized_vendor_name,source.payee,'') as vendor_name,
+          concat_ws(' ',source.desc_details,source.desc_reason) as detail
+        from business_flow_projection_leaf_rows leaf
+        join source_transactions source using(source_key,record_key)
+        left join business_vendor_resolution_rows vendor
+          on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
+         and vendor.record_key=leaf.record_key
+        where leaf.org_id=%s and leaf.is_leaf=true and coalesce(source.is_deleted,0)=0
+          and (cardinality(%s::text[])=0 or leaf.recognized_project_id=any(%s::text[]))
+        order by leaf.row_id""",
+        (ORG_ID, list(project_ids), list(project_ids)),
+    )
+    leaf_rows = [dict(row) for row in await cur.fetchall()]
+    leaves = [
+        LeafKey(
+            row_id=_text(row.get("row_id")),
+            code=_text(row.get("cost_code")),
+            project=_text(row.get("project_name")),
+            vendor=_text(row.get("vendor_name")),
+            amount=float(_decimal(row.get("split_amount"))),
+            detail=_text(row.get("detail")),
+        )
+        for row in leaf_rows
+    ]
+    await cur.execute(
+        """select c.id,c.contract_name,c.vendor_name,
+          coalesce(project.project_name,c.project_id,'') as project_name,
+          c.contract_amount,c.signed_date,c.contract_status,
+          l.scope_cost_code,l.split_amount
+        from cloud_contract_ledger c
+        left join cloud_project_master project
+          on project.org_id=c.org_id and project.project_id=c.project_id
+         and coalesce(project.is_deleted,0)=0
+        left join cloud_contract_ledger_lines l
+          on l.org_id=c.org_id and l.contract_id=c.id and coalesce(l.is_deleted,0)=0
+        where c.org_id=%s and coalesce(c.is_deleted,0)=0
+        order by c.id,l.id""",
+        (ORG_ID,),
+    )
+    contracts_by_id: dict[str, LedgerContract] = {}
+    for row in await cur.fetchall():
+        contract_id = _text(row.get("id"))
+        contract = contracts_by_id.get(contract_id)
+        line = (_text(row.get("scope_cost_code")), float(_decimal(row.get("split_amount"))))
+        if contract is None:
+            contract = LedgerContract(
+                contract_id=contract_id,
+                name=_text(row.get("contract_name")),
+                vendor=_text(row.get("vendor_name")),
+                project=_text(row.get("project_name")),
+                amount=float(_decimal(row.get("contract_amount"))),
+                signed_date=_text(row.get("signed_date")),
+                award_status=_text(row.get("contract_status")),
+                lines=[],
+            )
+            contracts_by_id[contract_id] = contract
+        if line[0]:
+            contract.lines.append(line)
+    await cur.execute(
+        """select row_id,contract_ids_json from cloud_contract_row_overrides
+        where org_id=%s and coalesce(is_deleted,0)=0""",
+        (ORG_ID,),
+    )
+    overrides: dict[str, list[str]] = {}
+    for row in await cur.fetchall():
+        try:
+            values = json.loads(_text(row.get("contract_ids_json")) or "[]")
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("contract override JSON is invalid") from exc
+        if not isinstance(values, list):
+            raise RuntimeError("contract override JSON must be an array")
+        overrides[_text(row.get("row_id"))] = [_text(value) for value in values if _text(value)]
+    matched = match_contracts(leaves, list(contracts_by_id.values()), overrides).contracts_by_row
+    if project_ids:
+        await cur.execute(
+            """delete from business_contract_attribution_rows
+            where org_id=%s and project_id=any(%s::text[])""",
+            (ORG_ID, list(project_ids)),
+        )
+    else:
+        await cur.execute(
+            "delete from business_contract_attribution_rows where org_id=%s",
+            (ORG_ID,),
+        )
+    if matched:
+        project_by_row = {
+            _text(row.get("row_id")): _text(row.get("recognized_project_id"))
+            for row in leaf_rows
+        }
+        await cur.executemany(
+            """insert into business_contract_attribution_rows(
+              org_id,row_id,project_id,contract_ids_json,output_revision,updated_at
+            ) values(%s,%s,%s,%s,%s,now())""",
+            [
+                (
+                    ORG_ID,
+                    row_id,
+                    project_by_row.get(row_id, ""),
+                    _json([_text(contract.get("contract_id"))]),
+                    output_revision,
+                )
+                for row_id, contract in sorted(matched.items())
+                if _text(contract.get("contract_id"))
+            ],
+        )
 
 
 async def capture_cost_report_snapshot(

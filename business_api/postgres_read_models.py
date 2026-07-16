@@ -875,8 +875,10 @@ class PostgresReadModelProvider:
                        coalesce(manual.revision, leaf.output_revision, 0) as row_revision,
                        coalesce(cell.value, '') as include_in_dynamic,
                        coalesce(cell.revision, 0) as cell_state_revision,
-                       coalesce(override.contract_ids_json, '[]') as contract_ids_json,
-                       coalesce(override.revision, 0) as contract_override_revision,
+                       coalesce(override.contract_ids_json,
+                                attribution.contract_ids_json, '[]') as contract_ids_json,
+                       coalesce(override.revision, attribution.output_revision, 0)
+                         as contract_override_revision,
                        coalesce(source.payee, '') as raw_payee,
                        coalesce(vendor.recognized_vendor_id, '') as vendor_id,
                        coalesce(vendor.recognized_vendor_name, '') as vendor_name,
@@ -898,6 +900,8 @@ class PostgresReadModelProvider:
                 left join cloud_contract_row_overrides override
                   on override.org_id=leaf.org_id and override.row_id=leaf.row_id
                  and coalesce(override.is_deleted,0)=0
+                left join business_contract_attribution_rows attribution
+                  on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
                 where leaf.org_id=%s and leaf.recognized_project_id=any(%s)
                   and leaf.is_leaf=true
             """

@@ -649,8 +649,25 @@ def classify_and_split(
         return positional
 
     # 5) 平均拆分 — no per-project breakdown found; equal split + red flag.
-    even = round(total / n, 2) if total else 0.0
-    return [AmountSplit(project=project_tokens[i], amount=even, basis=BASIS_AVERAGE) for i in range(n)]
+    amounts = _conserved_rounded_amounts(total, [total / n] * n) if total else [0.0] * n
+    return [
+        AmountSplit(project=project_tokens[i], amount=amounts[i], basis=BASIS_AVERAGE)
+        for i in range(n)
+    ]
+
+
+def _conserved_rounded_amounts(total: float, raw_amounts: Sequence[float]) -> list[float]:
+    """Round allocations to cents while distributing the residual deterministically."""
+    if not raw_amounts:
+        return []
+    target_cents = int(round(round(float(total or 0.0), 2) * 100))
+    rounded_cents = [int(round(round(float(value or 0.0), 2) * 100)) for value in raw_amounts]
+    residual = target_cents - sum(rounded_cents)
+    step = 1 if residual > 0 else -1
+    for offset in range(abs(residual)):
+        index = len(rounded_cents) - 1 - (offset % len(rounded_cents))
+        rounded_cents[index] += step
+    return [value / 100 for value in rounded_cents]
 
 
 # ---------------------------------------------------------------------------

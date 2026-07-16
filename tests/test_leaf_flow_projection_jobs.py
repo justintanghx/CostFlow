@@ -388,6 +388,63 @@ def test_exact_project_master_name_overrides_ambiguous_split_token() -> None:
     assert {row["recognized_project_name"] for row in persisted} == {"Golden Cloud 2.2.2"}
 
 
+def test_exact_project_fallback_does_not_override_a_multi_leaf_split() -> None:
+    source = {
+        **_source_row(),
+        "source_key": "payment_lark",
+        "record_key": "payment_lark:request:20260715",
+        "desc_project": "Golden Cloud 2.2.2",
+        "desc_project_addr": "Project One | Project Two",
+        "sw_project_addr": "Project One | Project Two",
+        "desc_details": "Project One | Project Two",
+        "amount": "100",
+        "flow_split_amount": "40|60",
+        "sw_split_amount": "40|60",
+        "sw_cost_code": "01-00-0010",
+    }
+    projects = [
+        {
+            "project_id": "golden-222-project",
+            "project_number": "G-222",
+            "project_name": "Golden Cloud 2.2.2",
+            "raw_json": {},
+        },
+        {
+            "project_id": "project-one",
+            "project_number": "P-1",
+            "project_name": "Project One",
+            "raw_json": {},
+        },
+        {
+            "project_id": "project-two",
+            "project_number": "P-2",
+            "project_name": "Project Two",
+            "raw_json": {},
+        },
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=projects,
+        cost_codes=_cost_code_rows(),
+    )
+
+    asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-multi-project-exact-fallback",
+                "job_type": "rebuild_split_rows",
+                "source_key": "payment_lark",
+                "source_batch_id": "batch-golden",
+            },
+        )
+    )
+
+    persisted = [row for row in _inserted_rows(cursor, "business_flow_projection_leaf_rows") if row["is_leaf"]]
+    assert len(persisted) == 2
+    assert {row["recognized_project_id"] for row in persisted} == {"project-one", "project-two"}
+
+
 def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])

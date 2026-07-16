@@ -470,6 +470,12 @@ def compare_leaf_multiset(
         candidate_rows=candidate_input,
         parent_amounts=parent_amounts,
     )
+    known_bug_fixed, differences = _classify_conserved_rounding_fixes(
+        differences,
+        reference_rows=reference_input,
+        candidate_rows=candidate_input,
+        parent_amounts=parent_amounts,
+    )
     counts = {category: 0 for category in LEAF_DIFFERENCE_CATEGORIES}
     for difference in differences:
         counts[str(difference["category"])] += 1
@@ -477,6 +483,7 @@ def compare_leaf_multiset(
         "ready": not differences,
         "difference_counts": counts,
         "differences": differences,
+        "known_bug_fixed": known_bug_fixed,
     }
 
 
@@ -808,6 +815,68 @@ def _append_amount_conservation_differences(
                 "candidate": str(candidate_total),
             }
         )
+
+
+def _classify_conserved_rounding_fixes(
+    differences: list[dict[str, Any]],
+    *,
+    reference_rows: list[dict[str, Any]],
+    candidate_rows: list[dict[str, Any]],
+    parent_amounts: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate the approved cent-residual fix when only the candidate conserves."""
+
+    def totals(rows: list[dict[str, Any]]) -> dict[str, Decimal]:
+        result: dict[str, Decimal] = {}
+        for row in rows:
+            parent = str(row.get("parent_stable_identity") or "")
+            if not parent or not bool(row.get("effective")) or bool(row.get("deleted")):
+                continue
+            result[parent] = result.get(parent, Decimal()) + _decimal(
+                row.get("amount"), field="amount"
+            )
+        return result
+
+    reference_totals = totals(reference_rows)
+    candidate_totals = totals(candidate_rows)
+    conserved_parents = {
+        parent
+        for parent, raw_expected in parent_amounts.items()
+        if candidate_totals.get(str(parent), Decimal())
+        == _decimal(raw_expected, field="parent_amount")
+        and reference_totals.get(str(parent), Decimal())
+        != _decimal(raw_expected, field="parent_amount")
+    }
+    if not conserved_parents:
+        return [], differences
+    parent_by_leaf = {
+        str(row.get("leaf_identity") or ""): str(row.get("parent_stable_identity") or "")
+        for row in (*reference_rows, *candidate_rows)
+    }
+    approved: list[dict[str, Any]] = []
+    blocking: list[dict[str, Any]] = []
+    for difference in differences:
+        parent = str(difference.get("parent_stable_identity") or "")
+        if not parent:
+            parent = parent_by_leaf.get(str(difference.get("leaf_identity") or ""), "")
+        is_rounding_fix = parent in conserved_parents and (
+            difference.get("category") == "amount_nonconservation"
+            or (
+                difference.get("category") == "field_mismatch"
+                and difference.get("field") in {"amount", "rounding_delta"}
+            )
+        )
+        if is_rounding_fix:
+            approved.append(
+                {
+                    **difference,
+                    "classification": "KNOWN_BUG_FIXED",
+                    "approval_id": "USER_2_2_2_AMOUNT_CONSERVATION",
+                }
+            )
+        else:
+            blocking.append(difference)
+    return approved, blocking
 
 
 def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:

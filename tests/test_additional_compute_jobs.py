@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from business_api import authority_jobs
 from business_api.ai_analysis_jobs import (
     APPLY_AI_COST_ANALYSIS_JOB_TYPE,
     ApplyAiCostAnalysisResult,
@@ -65,6 +66,10 @@ class _Cursor:
 
     async def fetchall(self) -> list[dict[str, Any]]:
         return self.fetchalls.pop(0) if self.fetchalls else []
+
+    async def executemany(self, sql: str, params_seq) -> None:
+        for params in params_seq:
+            self.calls.append((" ".join(sql.split()), tuple(params)))
 
 
 class _CursorContext:
@@ -298,6 +303,59 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
     assert values["currency"] == "USD"
     assert values["allocated_amount"] == 75.0
     assert values["unallocated_amount"] == 25.0
+
+
+def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
+    cursor = _Cursor(
+        fetchalls=[
+            [
+                {
+                    "row_id": "leaf-1",
+                    "recognized_project_id": "project-1",
+                    "project_name": "Project One",
+                    "cost_code": "01-00-0010",
+                    "split_amount": 25,
+                    "vendor_name": "Vendor One",
+                    "detail": "framing",
+                }
+            ],
+            [
+                {
+                    "id": "contract-1",
+                    "contract_name": "Framing",
+                    "vendor_name": "Vendor One",
+                    "project_name": "Project One",
+                    "contract_amount": 100,
+                    "signed_date": "2026-01-01",
+                    "contract_status": "active",
+                    "scope_cost_code": "01-00-0010",
+                    "split_amount": 100,
+                }
+            ],
+            [],
+        ]
+    )
+
+    asyncio.run(
+        authority_jobs._rebuild_contract_attributions(
+            cursor,
+            project_ids=("project-1",),
+            output_revision=7,
+        )
+    )
+
+    insert = next(
+        params
+        for sql, params in cursor.calls
+        if "insert into business_contract_attribution_rows" in sql.lower()
+    )
+    assert insert == (
+        "local",
+        "leaf-1",
+        "project-1",
+        '["contract-1"]',
+        7,
+    )
 
 
 def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:

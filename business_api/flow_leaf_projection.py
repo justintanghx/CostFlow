@@ -351,16 +351,19 @@ def _project_automatic_chunk(
     projected: list[tuple[int, list[FlowLeafProjectionRow]]] = []
     for source_index, source in sources:
         record = _record_from_source(source)
+        split_rows = engine.auto_split(record)
         projected.append(
             (
                 source_index,
                 _automatic_projection_rows(
                     source,
-                    engine.auto_split(record),
+                    split_rows,
                     output_revision=output_revision,
-                    mapping=(
-                        _matching_mapping(source, mappings)
-                        or _matching_exact_project(source, exact_projects)
+                    mapping=_automatic_project_mapping(
+                        source,
+                        split_rows,
+                        mappings=mappings,
+                        exact_projects=exact_projects,
                     ),
                 ),
             )
@@ -404,13 +407,16 @@ def _project_automatic_copy_chunk(
     buffer = bytearray()
     for _source_index, source in sources:
         record = _record_from_source(source)
+        split_rows = engine.auto_split(record)
         rows = _automatic_projection_rows(
             source,
-            engine.auto_split(record),
+            split_rows,
             output_revision=output_revision,
-            mapping=(
-                _matching_mapping(source, mappings)
-                or _matching_exact_project(source, exact_projects)
+            mapping=_automatic_project_mapping(
+                source,
+                split_rows,
+                mappings=mappings,
+                exact_projects=exact_projects,
             ),
         )
         for row in rows:
@@ -854,6 +860,24 @@ def _matching_exact_project(
     if len(matches) == 1:
         return next(iter(matches.values()))
     return None
+
+
+def _automatic_project_mapping(
+    source: dict[str, Any],
+    split_rows: list[SplitRow],
+    *,
+    mappings: dict[str, dict[str, Any]],
+    exact_projects: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Apply exact-master fallback only when one leaf represents the source row."""
+    explicit = _matching_mapping(source, mappings)
+    if explicit is not None:
+        return explicit
+    parent_ids = {row.parent_row_id for row in split_rows if row.parent_row_id}
+    leaf_count = sum(row.row_id not in parent_ids for row in split_rows)
+    if leaf_count != 1:
+        return None
+    return _matching_exact_project(source, exact_projects)
 
 
 def _manual_projection_rows(

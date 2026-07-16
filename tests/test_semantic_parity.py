@@ -359,6 +359,35 @@ def test_split_duplicate_persistence_and_amount_nonconservation_are_red() -> Non
     assert result["difference_counts"]["amount_nonconservation"] >= 1
 
 
+def test_candidate_cent_residual_fix_is_recorded_without_restoring_old_rounding_bug() -> None:
+    fixture = golden_split_fixture()
+    reference = deepcopy(fixture["expected_leaf_rows"][:3])
+    for index, row in enumerate(reference, start=1):
+        row["leaf_identity"] = f"rounding-parent:leaf-{index}"
+        row["parent_stable_identity"] = "rounding-parent"
+        row["record_key"] = f"rounding-leaf-{index}"
+        row["occurrence"] = index
+        row["amount"] = "33.33"
+        row["rounding_delta"] = "0.01"
+    candidate = deepcopy(reference)
+    candidate[-1]["amount"] = "33.34"
+    for row in candidate:
+        row["rounding_delta"] = "0.00"
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts={"rounding-parent": "100.00"},
+    )
+
+    assert result["ready"] is True
+    assert result["differences"] == []
+    assert result["known_bug_fixed"]
+    assert {item["classification"] for item in result["known_bug_fixed"]} == {
+        "KNOWN_BUG_FIXED"
+    }
+
+
 def test_split_duplicate_composite_persistence_key_is_red_even_with_new_leaf_id() -> None:
     fixture = golden_split_fixture()
     reference = fixture["expected_leaf_rows"]

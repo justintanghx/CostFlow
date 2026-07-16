@@ -77,6 +77,12 @@ class AmountClassifierTest(unittest.TestCase):
         self.assertEqual([x.basis for x in out], [BASIS_AVERAGE, BASIS_AVERAGE])
         self.assertEqual([x.amount for x in out], [50.5, 50.5])
 
+    def test_average_split_assigns_cent_residual_without_changing_row_count(self):
+        out = classify_and_split("", "general note only", "", ["A", "B", "C"], 100.0)
+
+        self.assertEqual([x.amount for x in out], [33.33, 33.33, 33.34])
+        self.assertEqual(sum(x.amount for x in out), 100.0)
+
     def test_mixed_days_and_hours_converts_at_8h_per_day(self):
         # 真实行 0038：流程详情含"天+小时混合"(3 days 1h)。8 小时=1 工天 →
         # 3 days 1h = 3.125 天。费率 *220，工天对了即走计算拆分得精确值。
@@ -170,7 +176,8 @@ class AmountClassifierV2RealCasesTest(unittest.TestCase):
         )
         self.assertEqual(len(out), 8)
         self.assertEqual([x.basis for x in out], [BASIS_AVERAGE] * 8)
-        self.assertEqual(len({x.amount for x in out}), 1)  # all equal
+        self.assertLessEqual(round(max(x.amount for x in out) - min(x.amount for x in out), 2), 0.01)
+        self.assertEqual(round(sum(x.amount for x in out), 2), 704.28)
         self.assertAlmostEqual(sum(x.amount for x in out), 704.28, delta=0.2)
 
     def test_detail_total_ne_flow_amount_flags_mismatch_202306080002(self):
