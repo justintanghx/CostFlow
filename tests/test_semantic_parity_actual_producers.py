@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import inspect
 import json
 import sys
 import types
@@ -387,6 +388,12 @@ def test_cloud_readback_waits_only_for_current_run_jobs(monkeypatch) -> None:
     assert len(cursor.calls) == 2
     assert all("where operation_id like %s" in sql.lower() for sql, _params in cursor.calls)
     assert all(params == ("semantic-run:%",) for _sql, params in cursor.calls)
+
+
+def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
+    source = inspect.getsource(cloud.main)
+
+    assert source.index("pg = _pg_readback(") < source.index("clients: dict[str, Any] = {}")
 
 
 @pytest.mark.parametrize(

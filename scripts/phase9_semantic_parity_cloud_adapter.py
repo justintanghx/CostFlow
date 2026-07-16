@@ -737,6 +737,19 @@ def main(argv: list[str] | None = None) -> int:
                     operation_responses[operation] = response
                 elif operation == "offprocess_payments" and request["phase"] == "setup":
                     _bind_off_process_payment_request(requests, response)
+        parent_amounts = scenario.get("parent_amounts")
+        if not isinstance(parent_amounts, Mapping) or not parent_amounts:
+            raise ProducerInputError("parent_amounts_missing")
+        # Mutation responses can precede their projection jobs.  Complete the
+        # run-scoped job/readback barrier before any authoritative view read so
+        # a clean database behaves identically to a retry after the worker has
+        # caught up.
+        pg = _pg_readback(
+            dsn,
+            run_id=run_id,
+            contract_row_id=contract_row_id,
+            parent_amounts=parent_amounts,
+        )
         clients: dict[str, Any] = {}
         for account, token in tokens.items():
             views = {}
@@ -755,15 +768,6 @@ def main(argv: list[str] | None = None) -> int:
                     else _view_evidence(response)
                 )
             clients[account] = {"views": views}
-        parent_amounts = scenario.get("parent_amounts")
-        if not isinstance(parent_amounts, Mapping) or not parent_amounts:
-            raise ProducerInputError("parent_amounts_missing")
-        pg = _pg_readback(
-            dsn,
-            run_id=run_id,
-            contract_row_id=contract_row_id,
-            parent_amounts=parent_amounts,
-        )
         operation_evidence = {
             key: (
                 _contract_operation_records(pg, value)
