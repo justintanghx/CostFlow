@@ -283,6 +283,9 @@ def test_vendor_fixture_is_self_contained_before_count_validation() -> None:
     prepared = asyncio.run(receipts._prepare_job_fixture(connection, fixture))
 
     sql = "\n".join(statement.lower() for statement, _ in connection.cursor_value.calls)
+    assert connection.cursor_value.calls[0][0] == (
+        "set local session_replication_role='replica'"
+    )
     assert "insert into cloud_project_master" in sql
     assert "insert into source_transactions" in sql
     assert "insert into business_flow_projection_leaf_rows" in sql

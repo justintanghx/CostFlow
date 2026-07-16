@@ -231,6 +231,10 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
 async def _prepare_vendor_fixture(connection: Any) -> None:
     """Own the exact disposable source/leaf dependency for the vendor receipt."""
     async with connection.cursor() as cur:
+        # The disposable terminal may already contain higher revisions from a
+        # prior receipt. Reset this isolated fixture exactly without weakening
+        # the shipping stale-write triggers used by normal API mutations.
+        await cur.execute("set local session_replication_role='replica'")
         await cur.execute(
             """insert into cloud_project_master(
               org_id,project_id,project_name,updated_at,revision,is_deleted,deleted_at
