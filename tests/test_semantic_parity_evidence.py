@@ -53,7 +53,7 @@ def test_full_active_source_contract_binds_30141_three_sources_and_revisions(tmp
     }
     assert scenario["project_master_revision"] == 7
     assert scenario["project_master_manifest"] == {
-        "active_record_count": 440,
+        "active_record_count": 438,
         "max_revision": 7,
     }
     assert scenario["cost_code_dict_revision"] == 11

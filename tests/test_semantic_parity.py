@@ -447,7 +447,7 @@ def _gate_scenario() -> dict[str, object]:
             "source_archive_sha256": "c" * 64,
         },
         "project_master_revision": 4,
-        "project_master_manifest": {"active_record_count": 440, "max_revision": 4},
+        "project_master_manifest": {"active_record_count": 438, "max_revision": 4},
         "cost_code_dict_revision": 6,
         "parent_amounts": fixture["parent_amounts"],
         "operation_sequence": list(REQUIRED_OPERATION_SEQUENCE),
@@ -475,7 +475,7 @@ def _gate_evidence(matrix: dict[str, object], *, execution_path: str) -> dict[st
         "input_binding": {
             "source_content_hash": scenario["active_source_manifest"]["content_hash"],
             "project_master_revision": 4,
-            "project_master_manifest": {"active_record_count": 440, "max_revision": 4},
+            "project_master_manifest": {"active_record_count": 438, "max_revision": 4},
             "cost_code_dict_revision": 6,
             **release_identity,
         },

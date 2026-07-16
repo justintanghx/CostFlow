@@ -175,7 +175,7 @@ _GOLDEN_SPLIT_FIXTURE = {
         "amount": 2800,
         "currency": "USD",
         "project_master_revision": 5,
-        "project_master_manifest": {"active_record_count": 440, "max_revision": 5},
+        "project_master_manifest": {"active_record_count": 438, "max_revision": 5},
         "cost_code_dict_revision": 7,
     },
     "parent_amounts": {"flow-a": 2800},
@@ -871,7 +871,7 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
             uncovered.append(f"scenario.{revision_key}")
     project_manifest = scenario.get("project_master_manifest")
     if not isinstance(project_manifest, Mapping) or dict(project_manifest) != {
-        "active_record_count": 440,
+        "active_record_count": 438,
         "max_revision": scenario.get("project_master_revision"),
     }:
         uncovered.append("scenario.project_master_manifest")
