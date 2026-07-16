@@ -34,11 +34,13 @@ from business_api.semantic_parity import (  # noqa: E402
 from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_FIXTURE_EVIDENCE,
     CLOUD_RULE_EVIDENCE,
+    PROJECT_BUDGET_PARITY_PROJECT_ID,
     ProducerInputError,
     apply_reference_operations,
     build_reference_views,
     canonical_hash,
     is_effective_in_dynamic_cost,
+    normalize_project_budget_view,
     reject_caller_control,
     semantic_record_from_input,
     tracked_execution_contract,
@@ -197,6 +199,7 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
     try:
         leaves, source_records = _legacy_actual_rows(context, artifact)
         snapshot = oracle.view_snapshot(context)
+        project_budget_view = _legacy_project_budget_view(context)
         view_amount_cells = {
             view: [
                 {"row_id": row_id, "metric": metric, "value": value}
@@ -210,6 +213,7 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
                     "leaf_rows": leaves,
                     "source_records": source_records,
                     "view_amount_cells": view_amount_cells,
+                    "project_budget_view": project_budget_view,
                     "invocation": {
                         "target": "costflow.services.correctness_oracle.load_headless",
                         "result_hash": canonical_hash(
@@ -224,6 +228,24 @@ def _worker(*, artifact_path: Path, db_path: Path, output: Path, legacy_root: Pa
     finally:
         context.db.close()
     return 0
+
+
+def _legacy_project_budget_view(context: Any) -> dict[str, Any]:
+    """Read the tracked real budget through the approved 2.1.27 DAO."""
+    legacy_db = importlib.import_module("costflow.db")
+    dao = legacy_db.ProjectBudgetVersionDAO(context.db)
+    project_id = PROJECT_BUDGET_PARITY_PROJECT_ID
+    versions = [dict(row) for row in dao.history_for_project("local", project_id)]
+    tabs = [
+        dict(row)
+        for row in dao.list_tabs("local")
+        if str(row["project_id"] or "") == project_id
+    ]
+    return normalize_project_budget_view(
+        project_id=project_id,
+        versions=versions,
+        tabs=tabs,
+    )
 
 
 def _record_source(record: Any, canonical_by_key: Mapping[str, Mapping[str, Any]]) -> str:
@@ -487,6 +509,7 @@ def main(argv: list[str] | None = None) -> int:
                 "revision": str(view_revision),
                 "content_hash": canonical_hash({"details": details, "summary": summary}),
             }
+        views["project_budget"] = worker["project_budget_view"]
         runtime = {
             "operation": operations,
             "view": views,

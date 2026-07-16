@@ -24,11 +24,14 @@ from business_api.semantic_parity_producers import (
     CLOUD_OPERATION_PATH,
     CLOUD_RULE_EVIDENCE,
     CLOUD_VIEW_PATHS,
+    PROJECT_BUDGET_PARITY_PROJECT_ID,
     ProducerInputError,
     apply_reference_operations,
     build_cloud_operation_requests,
     build_reference_views,
     is_effective_in_dynamic_cost,
+    normalize_project_budget_view,
+    project_budget_parity_view_path,
     reject_caller_control,
     resolve_view_paths,
     tracked_execution_contract,
@@ -554,6 +557,87 @@ def test_view_paths_are_tracked_and_only_scope_value_is_supplied() -> None:
 
     with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
         resolve_view_paths({"project_id": "p", "view_paths": {"flow": "/forged"}})
+
+
+def test_project_budget_parity_uses_same_actual_version_tab_contract() -> None:
+    version = {
+        "project_id": PROJECT_BUDGET_PARITY_PROJECT_ID,
+        "version_id": "budget-version-1",
+        "imported_at": "1781749995.924281",
+        "imported_by": "justin",
+        "budget_amount": 500,
+        "source_file_name": "Project Budget.xlsx",
+        "source_sheet_name": "Budget",
+        "header_row_number": 8,
+        "summary_row_index": 35,
+        "summary_row_manual": 0,
+        "original_columns_json": json.dumps(["Cost Code", "Amount"]),
+        "snapshot_json": json.dumps({"rows": [["03-10", 500]]}),
+        "column_label_map_json": json.dumps({"Amount": "amount"}),
+        "recognized_json": json.dumps({"0": {"cost_code": "03-10"}}),
+        "is_current": 1,
+        "revision": 77,
+    }
+    tab = {
+        "project_id": PROJECT_BUDGET_PARITY_PROJECT_ID,
+        "tab_alias": "2 Lowery Drive",
+        "tab_order": 21,
+        "revision": 1,
+    }
+
+    legacy_view = normalize_project_budget_view(
+        project_id=PROJECT_BUDGET_PARITY_PROJECT_ID,
+        versions=[version],
+        tabs=[tab],
+    )
+    cloud_version = {
+        **version,
+        "original_columns_json": ["Cost Code", "Amount"],
+        "snapshot_json": {"rows": [["03-10", 500]]},
+        "column_label_map_json": {"Amount": "amount"},
+        "recognized_json": {"0": {"cost_code": "03-10"}},
+    }
+    cloud_version.pop("project_id")
+    cloud_tab = dict(tab)
+    cloud_tab.pop("project_id")
+    cloud_view = cloud._project_budget_view_evidence(
+        {
+            "payload": {
+                "project_id": PROJECT_BUDGET_PARITY_PROJECT_ID,
+                "versions": [cloud_version],
+                "tabs": [cloud_tab],
+            }
+        }
+    )
+
+    assert project_budget_parity_view_path() == (
+        f"/read-models/project-budgets/{PROJECT_BUDGET_PARITY_PROJECT_ID}"
+    )
+    assert legacy_view == cloud_view
+    assert legacy_view["details"][0]["record_identity"] == (
+        f"project_budget:{PROJECT_BUDGET_PARITY_PROJECT_ID}:budget-version-1"
+    )
+    assert legacy_view["details"][0]["amount"] == "500"
+    assert legacy_view["revision"] == "77:1"
+
+
+@pytest.mark.parametrize(
+    ("project_id", "versions", "tabs", "error"),
+    [
+        ("B001", [{}], [{}], "project_mismatch"),
+        (PROJECT_BUDGET_PARITY_PROJECT_ID, [], [{}], "versions_empty"),
+        (PROJECT_BUDGET_PARITY_PROJECT_ID, [{}], [], "tab_invalid"),
+    ],
+)
+def test_project_budget_parity_fails_closed_without_actual_tracked_evidence(
+    project_id, versions, tabs, error
+) -> None:
+    with pytest.raises(ProducerInputError, match=error):
+        normalize_project_budget_view(
+            project_id=project_id,
+            versions=versions,
+            tabs=tabs,
+        )
 
 
 def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> None:

@@ -39,6 +39,8 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     build_cloud_operation_requests,
     canonical_hash,
     is_effective_in_dynamic_cost,
+    normalize_project_budget_view,
+    project_budget_parity_view_path,
     reject_caller_control,
     resolve_view_paths,
     semantic_record_from_input,
@@ -142,6 +144,24 @@ def _view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
         "revision": revision,
         "content_hash": content_hash,
     }
+
+
+def _project_budget_view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
+    payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
+    project_id = str(payload.get("project_id") or "").strip()
+    versions = payload.get("versions")
+    tabs = payload.get("tabs")
+    if not isinstance(versions, list) or not all(
+        isinstance(item, Mapping) for item in versions
+    ):
+        raise ProducerInputError("cloud_project_budget_versions_invalid")
+    if not isinstance(tabs, list) or not all(isinstance(item, Mapping) for item in tabs):
+        raise ProducerInputError("cloud_project_budget_tabs_invalid")
+    return normalize_project_budget_view(
+        project_id=project_id,
+        versions=versions,
+        tabs=tabs,
+    )
 
 
 def _semantic_records(response: Mapping[str, Any], *, source: str) -> list[dict[str, Any]]:
@@ -635,6 +655,7 @@ def main(argv: list[str] | None = None) -> int:
         tracked_execution_contract()
         operation_inputs = validate_operation_inputs(producer.get("operation_inputs"))
         view_paths = resolve_view_paths(producer.get("runtime_scope"))
+        view_paths["project_budget"] = project_budget_parity_view_path()
         api_url = _loopback_url(os.environ.get("COSTFLOW_SEMANTIC_API_URL", ""), schemes={"http", "https"})
         dsn = _loopback_url(
             os.environ.get("COSTFLOW_SEMANTIC_CLOUD_DSN", ""),
@@ -728,7 +749,11 @@ def main(argv: list[str] | None = None) -> int:
                     actor_session_id=sessions[account],
                     operation_id=f"{run_id}:view:{account}:{view}",
                 )
-                views[str(view)] = _view_evidence(response)
+                views[str(view)] = (
+                    _project_budget_view_evidence(response)
+                    if view == "project_budget"
+                    else _view_evidence(response)
+                )
             clients[account] = {"views": views}
         parent_amounts = scenario.get("parent_amounts")
         if not isinstance(parent_amounts, Mapping) or not parent_amounts:

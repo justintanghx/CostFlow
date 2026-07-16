@@ -65,6 +65,11 @@ CLOUD_VIEW_PATHS = {
     "off_process_cost": "/read-models/off-process-costs?project_ids={project_id}",
 }
 
+# The bound 2.1.27 SQLite snapshot and the disposable PostgreSQL restore both
+# contain this real project-budget version/tab.  It is code-owned so scenario
+# input cannot redirect parity to the unrelated runtime project (B001).
+PROJECT_BUDGET_PARITY_PROJECT_ID = "S0014"
+
 # Each rule is tied to a concrete runtime receipt.  The cloud adapter resolves
 # these selectors only from actual HTTP/PG results and hashes the selected value.
 CLOUD_RULE_EVIDENCE = {
@@ -359,6 +364,137 @@ def resolve_view_paths(runtime_scope: Any) -> dict[str, str]:
     return {key: path.format(project_id=project_id) for key, path in CLOUD_VIEW_PATHS.items()}
 
 
+def project_budget_parity_view_path() -> str:
+    """Return the tracked actual-budget endpoint used by both parity sides."""
+    return CLOUD_VIEW_PATHS["project_budget"].format(
+        project_id=PROJECT_BUDGET_PARITY_PROJECT_ID
+    )
+
+
+def normalize_project_budget_view(
+    *,
+    project_id: str,
+    versions: list[Mapping[str, Any]],
+    tabs: list[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Normalize real budget versions/tabs into the semantic fixture contract.
+
+    SQLite stores the JSON columns as text while the PostgreSQL read model
+    returns parsed JSON.  This adapter is the only permitted difference: both
+    sides must otherwise provide the same non-empty tracked project, version
+    identities, snapshot content, tab evidence and revisions.
+    """
+    clean_project_id = str(project_id or "").strip()
+    if clean_project_id != PROJECT_BUDGET_PARITY_PROJECT_ID:
+        raise ProducerInputError("project_budget_parity_project_mismatch")
+    if not versions:
+        raise ProducerInputError("project_budget_parity_versions_empty")
+    if len(tabs) != 1:
+        raise ProducerInputError("project_budget_parity_tab_invalid")
+
+    tab = dict(tabs[0])
+    if str(tab.get("project_id") or clean_project_id).strip() != clean_project_id:
+        raise ProducerInputError("project_budget_parity_tab_project_mismatch")
+    tab_alias = str(tab.get("tab_alias") or "").strip()
+    if not tab_alias:
+        raise ProducerInputError("project_budget_parity_tab_alias_missing")
+    tab_revision = _nonnegative_int(
+        tab.get("revision"), error_code="project_budget_parity_tab_revision_invalid"
+    )
+    tab_order = _nonnegative_int(
+        tab.get("tab_order"), error_code="project_budget_parity_tab_order_invalid"
+    )
+
+    seen_versions: set[str] = set()
+    current_count = 0
+    details: list[dict[str, Any]] = []
+    for raw_version in sorted(
+        (dict(value) for value in versions),
+        key=lambda value: str(value.get("version_id") or ""),
+    ):
+        version_project_id = str(raw_version.get("project_id") or clean_project_id).strip()
+        if version_project_id != clean_project_id:
+            raise ProducerInputError("project_budget_parity_version_project_mismatch")
+        version_id = str(raw_version.get("version_id") or "").strip()
+        if not version_id or version_id in seen_versions:
+            raise ProducerInputError("project_budget_parity_version_identity_invalid")
+        seen_versions.add(version_id)
+        is_current = bool(raw_version.get("is_current"))
+        current_count += int(is_current)
+        revision = _nonnegative_int(
+            raw_version.get("revision"),
+            error_code="project_budget_parity_version_revision_invalid",
+        )
+        snapshot = {
+            "version_id": version_id,
+            "imported_at": str(raw_version.get("imported_at") or ""),
+            "imported_by": str(raw_version.get("imported_by") or ""),
+            "source_file_name": str(raw_version.get("source_file_name") or ""),
+            "source_sheet_name": str(raw_version.get("source_sheet_name") or ""),
+            "header_row_number": _nonnegative_int(
+                raw_version.get("header_row_number"),
+                error_code="project_budget_parity_header_row_invalid",
+            ),
+            "summary_row_index": _nonnegative_int(
+                raw_version.get("summary_row_index"),
+                error_code="project_budget_parity_summary_row_invalid",
+            ),
+            "summary_row_manual": bool(raw_version.get("summary_row_manual")),
+            "original_columns": _project_budget_json(
+                raw_version.get("original_columns_json"),
+                expected_type=list,
+                error_code="project_budget_parity_original_columns_invalid",
+            ),
+            "snapshot": _project_budget_json(
+                raw_version.get("snapshot_json"),
+                expected_type=(list, dict),
+                error_code="project_budget_parity_snapshot_invalid",
+            ),
+            "column_label_map": _project_budget_json(
+                raw_version.get("column_label_map_json"),
+                expected_type=dict,
+                error_code="project_budget_parity_label_map_invalid",
+            ),
+            "recognized": _project_budget_json(
+                raw_version.get("recognized_json"),
+                expected_type=dict,
+                error_code="project_budget_parity_recognized_invalid",
+            ),
+            "is_current": is_current,
+            "tab_alias": tab_alias,
+            "tab_order": tab_order,
+            "tab_revision": tab_revision,
+        }
+        details.append(
+            semantic_record_from_input(
+                {
+                    "record_identity": f"project_budget:{clean_project_id}:{version_id}",
+                    "project": clean_project_id,
+                    "amount": raw_version.get("budget_amount"),
+                    "split_result": [snapshot],
+                },
+                revision=revision,
+            )
+        )
+    if current_count != 1:
+        raise ProducerInputError("project_budget_parity_current_version_invalid")
+
+    summary = {
+        "record_count": len(details),
+        "budget_amount": _decimal_text(
+            sum(Decimal(str(row["amount"])) for row in details)
+        ),
+    }
+    revision = f"{max(int(row['revision']) for row in details)}:{tab_revision}"
+    content_hash = canonical_hash({"details": details, "summary": summary})
+    return {
+        "details": details,
+        "summary": summary,
+        "revision": revision,
+        "content_hash": content_hash,
+    }
+
+
 def verify_legacy_root(root: Path) -> dict[str, str]:
     """Require the approved detached 2.1.27 oracle and a clean worktree."""
     try:
@@ -520,3 +656,32 @@ def _decimal_text(value: Any) -> str:
         return format(Decimal(str(value or 0)), "f")
     except (ArithmeticError, ValueError) as exc:
         raise ProducerInputError("semantic_numeric_input_invalid") from exc
+
+
+def _nonnegative_int(value: Any, *, error_code: str) -> int:
+    if isinstance(value, bool):
+        raise ProducerInputError(error_code)
+    try:
+        normalized = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ProducerInputError(error_code) from exc
+    if normalized < 0:
+        raise ProducerInputError(error_code)
+    return normalized
+
+
+def _project_budget_json(
+    value: Any,
+    *,
+    expected_type: type[Any] | tuple[type[Any], ...],
+    error_code: str,
+) -> list[Any] | dict[str, Any]:
+    parsed = value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ProducerInputError(error_code) from exc
+    if not isinstance(parsed, expected_type):
+        raise ProducerInputError(error_code)
+    return deepcopy(parsed)
