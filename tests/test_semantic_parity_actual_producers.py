@@ -921,6 +921,41 @@ def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> 
         legacy.load_canonical_input(path, legacy._sha256(path))
 
 
+def test_legacy_oracle_records_are_hydrated_from_canonical_with_cell_overrides(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(legacy, "SOURCE_COUNTS", {"speed_lark": 2})
+
+    class _Record:
+        def __init__(self, record_id, record_key):
+            self.record_id = record_id
+            self.record_key = record_key
+            self.raw = {"amount": "stale"}
+            self.effective = {"amount": "stale"}
+
+    records = [_Record(1, "one"), _Record(2, "two")]
+
+    class _Db:
+        @staticmethod
+        def fetchall(_sql, params):
+            assert params == ("local", 1, 2)
+            return [{"record_id": 1, "column": "amount", "value": "manual"}]
+
+    context = types.SimpleNamespace(records=records, db=_Db())
+    artifact = {
+        "records": [
+            {"record_key": "one", "canonical_fields": {"amount": "10", "memo": "A"}},
+            {"record_key": "two", "canonical_fields": {"amount": "20", "memo": "B"}},
+        ]
+    }
+
+    legacy._hydrate_records_from_canonical(context, artifact)
+
+    assert records[0].raw == {"amount": "10", "memo": "A"}
+    assert records[0].effective == {"amount": "manual", "memo": "A"}
+    assert records[1].raw == records[1].effective == {"amount": "20", "memo": "B"}
+
+
 def test_sqlite_oracle_triplet_is_bound_copied_and_tamper_closed(tmp_path) -> None:
     db = tmp_path / "costflow.db"
     db.write_bytes(b"database-generation")
@@ -1137,7 +1172,7 @@ def test_contract_cleanup_removes_only_run_created_fixture_rows(
 
         def __init__(self) -> None:
             self.calls = []
-            self._rowcounts = iter((1, 2, 2))
+            self._rowcounts = iter((2, 1, 2, 2))
 
         def __enter__(self):
             return self
@@ -1176,15 +1211,18 @@ def test_contract_cleanup_removes_only_run_created_fixture_rows(
     )
 
     assert result == {
+        "attribution_rows": 2,
         "override_rows": 1,
         "contract_line_rows": 2,
         "contract_rows": 2,
     }
     assert connection.commits == 1
     statements = [statement for statement, _params in connection.cursor_value.calls]
-    assert all("source_window" in statement for statement in statements[:2])
-    assert "contract_name=id" in statements[2]
-    assert "raw_json" in statements[2]
+    assert "business_contract_attribution_rows" in statements[0]
+    assert all("source_window" in statement for statement in statements[1:3])
+    assert all("::jsonb" in statement for statement in statements)
+    assert "contract_name=id" in statements[3]
+    assert "raw_json" in statements[3]
 
 
 def test_cloud_source_amount_binding_fails_closed_on_contaminated_snapshot(

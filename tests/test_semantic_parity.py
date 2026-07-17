@@ -360,7 +360,7 @@ def test_split_duplicate_persistence_and_amount_nonconservation_are_red() -> Non
     assert result["difference_counts"]["amount_nonconservation"] >= 1
 
 
-def test_candidate_cent_residual_fix_is_recorded_without_restoring_old_rounding_bug() -> None:
+def test_candidate_cent_residual_change_is_blocking_semantic_drift() -> None:
     fixture = golden_split_fixture()
     reference = deepcopy(fixture["expected_leaf_rows"][:3])
     for index, row in enumerate(reference, start=1):
@@ -381,10 +381,27 @@ def test_candidate_cent_residual_fix_is_recorded_without_restoring_old_rounding_
         parent_amounts={"rounding-parent": "100.00"},
     )
 
+    assert result["ready"] is False
+    assert result["difference_counts"]["field_mismatch"] == 4
+    assert result["known_bug_fixed"] == []
+
+
+def test_identical_ineffective_leaf_amounts_do_not_create_false_nonconservation() -> None:
+    fixture = golden_split_fixture()
+    reference = deepcopy(fixture["expected_leaf_rows"][:1])
+    reference[0]["effective"] = False
+    candidate = deepcopy(reference)
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts={
+            reference[0]["parent_stable_identity"]: str(float(reference[0]["amount"]) + 1.0)
+        },
+    )
+
     assert result["ready"] is True
-    assert result["differences"] == []
-    assert result["known_bug_fixed"]
-    assert {item["classification"] for item in result["known_bug_fixed"]} == {"KNOWN_BUG_FIXED"}
+    assert result["difference_counts"]["amount_nonconservation"] == 0
 
 
 def test_project_recognition_drift_remains_blocking() -> None:
@@ -403,8 +420,7 @@ def test_project_recognition_drift_remains_blocking() -> None:
     assert result["ready"] is False
     assert result["approved_changes"] == []
     assert {
-        (item["field"], item["reference"], item["candidate"])
-        for item in result["differences"]
+        (item["field"], item["reference"], item["candidate"]) for item in result["differences"]
     } == {
         ("project_id", reference[0]["project_id"], "S0205"),
         ("project_name", reference[0]["project_name"], "399 N Capitol Ave, San Jose, CA 95133"),

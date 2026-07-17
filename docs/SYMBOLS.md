@@ -89,8 +89,8 @@ _Classify a payment row's amount split (item 1.⑭).._
 | function | `_positional_amounts `(private)`` | 539 | Legacy by-position parser, kept only for project tokens WITHOUT door |
 | function | `classify_and_split` | 587 | Compute per-project amount splits (Phase B v2). |
 | function | `_conserved_rounded_amounts `(private)`` | 659 | Round allocations to cents while distributing the residual deterministically. |
-| function | `_conserve_calculated_splits `(private)`` | 673 |  |
-| function | `_selftest `(private)`` | 690 |  |
+| function | `_conserve_calculated_splits `(private)`` | 675 |  |
+| function | `_selftest `(private)`` | 692 |  |
 
 ### `costflow/constants.py`
 
@@ -686,40 +686,40 @@ _Project sheet loader + fuzzy address-to-Name resolver.._
 | method | `ProjectIndex.__init__ `(private)`` | 345 |  |
 | method | `ProjectIndex.resolve_one` | 415 |  |
 | method | `ProjectIndex._normalized_core_hits `(private)`` | 489 |  |
-| method | `ProjectIndex._prefix_core_hits `(private)`` | 533 |  |
-| method | `ProjectIndex._fuzzy_lookup `(private)`` | 548 |  |
-| method | `ProjectIndex._wrap `(private)`` | 588 |  |
-| method | `ProjectIndex.resolve` | 600 |  |
-| method | `ProjectIndex.dropdown_options` | 605 | Strings shown in the project filter dropdown. |
-| method | `ProjectIndex.parent_projects` | 609 |  |
-| class | `ProjectResolver` | 622 | Resolve messy project tokens into Project-sheet canonical keys. |
-| method | `ProjectResolver.__init__ `(private)`` | 630 |  |
-| method | `ProjectResolver.resolve_token` | 645 |  |
-| method | `ProjectResolver.resolve_text` | 683 |  |
-| method | `ProjectResolver._from_project `(private)`` | 687 |  |
-| method | `ProjectResolver._state_for_match `(private)`` | 699 |  |
-| class | `SplitProjectRecognition` | 719 | Recognition of ONE 二级行's project token (item 1C-2). |
-| function | `recognize_split_project` | 734 | Recognize a 二级行's already-split project name against the master Project |
-| function | `_near_token_overlap `(private)`` | 776 | 近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。 |
-| function | `_vendor_profile `(private)`` | 805 |  |
-| class | `VendorIndex` | 820 |  |
-| method | `VendorIndex.__init__ `(private)`` | 821 |  |
-| method | `VendorIndex.resolve_one` | 832 |  |
-| method | `VendorIndex._profile_score `(private)`` | 864 |  |
-| method | `VendorIndex._wrap `(private)`` | 896 |  |
-| function | `_shared_vendor_resolve_memo `(private)`` | 927 | 按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回 |
-| class | `VendorResolver` | 963 |  |
-| method | `VendorResolver.__init__ `(private)`` | 964 |  |
-| method | `VendorResolver._fuzzy_blocked `(private)`` | 987 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
-| method | `VendorResolver.resolve` | 991 |  |
-| function | `_resolve_column `(private)`` | 1016 |  |
-| function | `_project_workbook_path `(private)`` | 1024 | Prefer the shared Master Data workbook for Project definitions. |
-| function | `derive_parent_id` | 1038 | The parent id implied by the id convention (``Sxxxx-NN``, NN≠00 → |
-| function | `make_project` | 1047 | Build a ``Project`` from a raw id + name (deriving door_number / street |
-| function | `make_vendor` | 1078 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
-| function | `load_projects` | 1085 | Read the Project sheet from Master Data, falling back to workbook sheet. |
-| function | `load_vendors` | 1115 | Read the Vendor sheet from Master Data. |
-| function | `resolve_record_addresses` | 1171 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
+| method | `ProjectIndex._prefix_core_hits `(private)`` | 545 |  |
+| method | `ProjectIndex._fuzzy_lookup `(private)`` | 560 |  |
+| method | `ProjectIndex._wrap `(private)`` | 610 |  |
+| method | `ProjectIndex.resolve` | 622 |  |
+| method | `ProjectIndex.dropdown_options` | 627 | Strings shown in the project filter dropdown. |
+| method | `ProjectIndex.parent_projects` | 631 |  |
+| class | `ProjectResolver` | 644 | Resolve messy project tokens into Project-sheet canonical keys. |
+| method | `ProjectResolver.__init__ `(private)`` | 652 |  |
+| method | `ProjectResolver.resolve_token` | 667 |  |
+| method | `ProjectResolver.resolve_text` | 705 |  |
+| method | `ProjectResolver._from_project `(private)`` | 709 |  |
+| method | `ProjectResolver._state_for_match `(private)`` | 721 |  |
+| class | `SplitProjectRecognition` | 741 | Recognition of ONE 二级行's project token (item 1C-2). |
+| function | `recognize_split_project` | 756 | Recognize a 二级行's already-split project name against the master Project |
+| function | `_near_token_overlap `(private)`` | 798 | 近似 token 重叠数（条11 后续·owner 2026-06-15「加强识别机制」）。 |
+| function | `_vendor_profile `(private)`` | 827 |  |
+| class | `VendorIndex` | 842 |  |
+| method | `VendorIndex.__init__ `(private)`` | 843 |  |
+| method | `VendorIndex.resolve_one` | 854 |  |
+| method | `VendorIndex._profile_score `(private)`` | 886 |  |
+| method | `VendorIndex._wrap `(private)`` | 918 |  |
+| function | `_shared_vendor_resolve_memo `(private)`` | 949 | 按 (供应商 id+名, 别名, 模糊排除 token) 内容指纹返回进程级共享 resolve memo。指纹算不出 → 退回 |
+| class | `VendorResolver` | 985 |  |
+| method | `VendorResolver.__init__ `(private)`` | 986 |  |
+| method | `VendorResolver._fuzzy_blocked `(private)`` | 1009 | raw 名(已 casefold)含任一排除标记 token → 不接受模糊命中。 |
+| method | `VendorResolver.resolve` | 1013 |  |
+| function | `_resolve_column `(private)`` | 1038 |  |
+| function | `_project_workbook_path `(private)`` | 1046 | Prefer the shared Master Data workbook for Project definitions. |
+| function | `derive_parent_id` | 1060 | The parent id implied by the id convention (``Sxxxx-NN``, NN≠00 → |
+| function | `make_project` | 1069 | Build a ``Project`` from a raw id + name (deriving door_number / street |
+| function | `make_vendor` | 1100 | Build a ``Vendor`` from a raw id + name (shared by xlsx and DB loaders). |
+| function | `load_projects` | 1107 | Read the Project sheet from Master Data, falling back to workbook sheet. |
+| function | `load_vendors` | 1137 | Read the Vendor sheet from Master Data. |
+| function | `resolve_record_addresses` | 1193 | Resolve a multi-token address field. Returns ``(matches, unmatched_tokens)``. |
 
 ### `costflow/schema.py`
 

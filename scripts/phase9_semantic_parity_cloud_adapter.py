@@ -756,16 +756,32 @@ def _cleanup_contract_operation_fixture(
         raise ProducerInputError("psycopg_unavailable") from exc
     with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
         cur.execute(
+            """delete from business_contract_attribution_rows attribution
+            where attribution.org_id='local' and exists (
+              select 1
+              from jsonb_array_elements_text(
+                coalesce(nullif(attribution.contract_ids_json,''),'[]')::jsonb
+              ) as contract_id(value)
+              where contract_id.value=any(%s::text[])
+            )""",
+            (contract_ids,),
+        )
+        attribution_rows = int(cur.rowcount)
+        cur.execute(
             """delete from cloud_contract_row_overrides
             where org_id='local' and row_id=%s
-              and coalesce(raw_json->>'source_window','')='semantic_parity'""",
+              and coalesce(
+                coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window',''
+              )='semantic_parity'""",
             (contract_row_id,),
         )
         override_rows = int(cur.rowcount)
         cur.execute(
             """delete from cloud_contract_ledger_lines
             where org_id='local' and contract_id=any(%s::text[])
-              and coalesce(raw_json->>'source_window','')='semantic_parity'""",
+              and coalesce(
+                coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window',''
+              )='semantic_parity'""",
             (contract_ids,),
         )
         line_rows = int(cur.rowcount)
@@ -773,7 +789,7 @@ def _cleanup_contract_operation_fixture(
             """delete from cloud_contract_ledger
             where org_id='local' and id=any(%s::text[])
               and contract_name=id
-              and coalesce(raw_json,'{}'::jsonb)='{}'::jsonb""",
+              and coalesce(nullif(raw_json,''),'{}')::jsonb='{}'::jsonb""",
             (contract_ids,),
         )
         contract_rows = int(cur.rowcount)
@@ -781,6 +797,7 @@ def _cleanup_contract_operation_fixture(
     if override_rows != 1 or contract_rows != len(contract_ids):
         raise ProducerInputError("contract_fixture_cleanup_incomplete")
     return {
+        "attribution_rows": attribution_rows,
         "override_rows": override_rows,
         "contract_line_rows": line_rows,
         "contract_rows": contract_rows,
@@ -1627,7 +1644,12 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: Decimal | float | 
         "cost_code_description": str(row["recognized_cost_code_desc"] or ""),
         "amount": str(row["split_amount"]),
         "currency": BASE_CURRENCY,
-        "recognition_source": "user" if row["is_user_modified"] else "automatic",
+        "recognition_source": (
+            "user"
+            if str(row["recognized_project_state"] or "") in {"user", "manual_override"}
+            or str(row["recognized_cost_code_state"] or "") == "user"
+            else "automatic"
+        ),
         "recognition_rule": {
             "project": str(row["recognized_project_state"] or ""),
             "cost_code": str(row["recognized_cost_code_state"] or ""),

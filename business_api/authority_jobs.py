@@ -145,6 +145,7 @@ async def recalculate_contract_rollups(
         )
 
     output_revision = await _next_projection_revision(cur, CONTRACT_ROLLUP_KEY)
+    await _normalize_contract_project_ids(cur)
     await cur.execute(
         """select c.id as contract_id,c.project_id,c.contract_no,c.contract_name,
                   c.vendor_id,c.vendor_name,c.contract_amount,c.contract_status,
@@ -230,6 +231,74 @@ async def recalculate_contract_rollups(
     return ContractRollupResult(output_revision=output_revision, row_count=len(rows))
 
 
+async def _normalize_contract_project_ids(cur: Any) -> int:
+    """Resolve legacy contract project text to the name-authoritative UUID."""
+
+    await cur.execute(
+        """select project_id,project_number,project_name,raw_json
+        from cloud_project_master
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by project_id""",
+        (ORG_ID,),
+    )
+    resolver, projects = _project_resolver_from_rows(await cur.fetchall())
+    project_ids = {project.project_id for project in projects}
+    await cur.execute(
+        """select id,project_id from cloud_contract_ledger
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by id""",
+        (ORG_ID,),
+    )
+    updates: list[tuple[str, str, str]] = []
+    for row in await cur.fetchall():
+        contract_id = _text(row.get("id"))
+        legacy_value = _text(row.get("project_id"))
+        if not contract_id or not legacy_value or legacy_value in project_ids:
+            continue
+        resolution = resolver.resolve_token(legacy_value)
+        if not resolution.project_id or resolution.state in {"ambiguous", "unmatched", "ignored"}:
+            continue
+        updates.append((resolution.project_id, contract_id, legacy_value))
+    if not updates:
+        return 0
+    await cur.executemany(
+        """update cloud_contract_ledger
+        set project_id=%s,updated_at=now(),revision=revision+1
+        where org_id='local' and id=%s and project_id=%s""",
+        updates,
+    )
+    await cur.executemany(
+        """update cloud_contract_ledger_lines
+        set project_id=%s,updated_at=now(),revision=revision+1
+        where org_id='local' and contract_id=%s
+          and coalesce(project_id,'') in ('',%s)""",
+        updates,
+    )
+    return len(updates)
+
+
+def _project_resolver_from_rows(rows: Any) -> tuple[ProjectResolver, list[Any]]:
+    projects = []
+    for row in rows:
+        raw = row.get("raw_json")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                raw = {}
+        metadata = dict(raw) if isinstance(raw, dict) else {}
+        project_id = _text(row.get("project_id"))
+        projects.append(
+            make_project(
+                project_id,
+                _text(row.get("project_name")),
+                metadata.get("parent_id") if "parent_id" in metadata else None,
+                project_number=_text(row.get("project_number")) or project_id,
+            )
+        )
+    return ProjectResolver(ProjectIndex(projects)), projects
+
+
 async def _rebuild_contract_attributions(
     cur: Any,
     *,
@@ -272,25 +341,7 @@ async def _rebuild_contract_attributions(
         order by project_id""",
         (ORG_ID,),
     )
-    projects = []
-    for row in await cur.fetchall():
-        raw = row.get("raw_json")
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except json.JSONDecodeError:
-                raw = {}
-        metadata = dict(raw) if isinstance(raw, dict) else {}
-        project_id = _text(row.get("project_id"))
-        projects.append(
-            make_project(
-                project_id,
-                _text(row.get("project_name")),
-                metadata.get("parent_id") if "parent_id" in metadata else None,
-                project_number=_text(row.get("project_number")) or project_id,
-            )
-        )
-    project_resolver = ProjectResolver(ProjectIndex(projects))
+    project_resolver, projects = _project_resolver_from_rows(await cur.fetchall())
     project_name_by_id = {project.project_id: project.name for project in projects}
 
     def canonical_project_name(value: Any) -> str:

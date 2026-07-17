@@ -8,10 +8,9 @@ import json
 import multiprocessing
 import os
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from costflow.amount_classifier import _conserved_rounded_amounts
 from costflow.constants import (
     FLOW_PROJECTION_COPY_BUFFER_BYTES,
     FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE,
@@ -25,9 +24,7 @@ from costflow.paths import (
 )
 from costflow.project_map import Project, ProjectIndex, make_project
 from costflow.schema import COLUMN_KEYS, Record, record_id_for_key, split_multi_token
-from costflow.services.cost_code_utils import normalise_cost_code
 from costflow.split_engine import SplitEngine, SplitRow
-from costflow.text_utils import parse_amount
 
 from .job_control import checkpoint_job
 
@@ -708,10 +705,9 @@ def _project_authority_from_rows(
             "project_name": project_name,
             "mapping_state": "confirmed",
         }
-        for value in (row.get("project_name"), row.get("project_number")):
-            token = _text(value).casefold()
-            if token:
-                exact_projects.setdefault(token, mapping)
+        token = project_name.casefold()
+        if token:
+            exact_projects.setdefault(token, mapping)
     return ProjectIndex(projects), exact_projects
 
 
@@ -767,14 +763,6 @@ def _cost_code_index_from_rows(rows: list[dict[str, Any]]) -> CostCodeIndex:
                 sort_index=_int(row.get("sort_index")),
             )
         )
-    entries.sort(
-        key=lambda entry: (
-            normalise_cost_code(entry.code),
-            entry.description.casefold(),
-            entry.desc_zh.casefold(),
-            entry.sort_index,
-        )
-    )
     return CostCodeIndex(entries)
 
 
@@ -821,17 +809,6 @@ def _automatic_projection_rows(
     mapping: dict[str, Any] | None,
 ) -> list[FlowLeafProjectionRow]:
     parent_ids = {row.parent_row_id for row in split_rows if row.parent_row_id}
-    leaf_rows = [row for row in split_rows if row.row_id not in parent_ids]
-    conserved_amounts = dict(
-        zip(
-            (row.row_id for row in leaf_rows),
-            _conserved_rounded_amounts(
-                parse_amount(source.get("amount")),
-                [row.split_amount for row in leaf_rows],
-            ),
-            strict=True,
-        )
-    )
     return [
         FlowLeafProjectionRow(
             org_id=ORG_ID,
@@ -857,7 +834,7 @@ def _automatic_projection_rows(
             recognized_cost_code=row.recognized_cost_code,
             recognized_cost_code_state=row.recognized_cost_code_state,
             recognized_cost_code_desc=row.recognized_cost_code_desc,
-            split_amount=float(conserved_amounts.get(row.row_id, row.split_amount)),
+            split_amount=float(row.split_amount),
             split_basis=_text(row.split_basis),
             warning_flags=tuple(_text(value) for value in row.warning_flags if _text(value)),
             is_user_modified=False,
@@ -983,8 +960,45 @@ def _merge_manual_projection_rows(
         for row in manual_rows
     ) or not manual_ids.issubset(automatic_ids):
         return manual_rows
-    merged = {row.row_id: row for row in automatic_rows}
-    merged.update({row.row_id: row for row in manual_rows})
+    automatic_by_id = {row.row_id: row for row in automatic_rows}
+    merged = dict(automatic_by_id)
+    for manual in manual_rows:
+        automatic = automatic_by_id[manual.row_id]
+        project_is_manual = manual.recognized_project_state in {"user", "manual_override"}
+        cost_code_is_manual = manual.recognized_cost_code_state == "user"
+        merged[manual.row_id] = replace(
+            manual,
+            recognized_project_id=(
+                manual.recognized_project_id
+                if project_is_manual
+                else automatic.recognized_project_id
+            ),
+            recognized_project_state=(
+                manual.recognized_project_state
+                if project_is_manual
+                else automatic.recognized_project_state
+            ),
+            recognized_project_name=(
+                manual.recognized_project_name
+                if project_is_manual
+                else automatic.recognized_project_name
+            ),
+            recognized_cost_code=(
+                manual.recognized_cost_code
+                if cost_code_is_manual
+                else automatic.recognized_cost_code
+            ),
+            recognized_cost_code_state=(
+                manual.recognized_cost_code_state
+                if cost_code_is_manual
+                else automatic.recognized_cost_code_state
+            ),
+            recognized_cost_code_desc=(
+                manual.recognized_cost_code_desc
+                if cost_code_is_manual
+                else automatic.recognized_cost_code_desc
+            ),
+        )
     return sorted(merged.values(), key=lambda row: (row.sort_order, row.row_id))
 
 

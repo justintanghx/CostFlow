@@ -205,13 +205,20 @@ def _worker(
     project_id: str,
 ) -> int:
     oracle = _load_legacy_correctness_oracle(legacy_root)
+    legacy_project_map = importlib.import_module("costflow.project_map")
+    if not Path(str(legacy_project_map.__file__ or "")).resolve().is_relative_to(
+        legacy_root.resolve()
+    ):
+        raise ProducerInputError("legacy_name_adapter_module_path_mismatch")
 
     artifact = _load_json(artifact_path)
     context = oracle.load_headless(str(db_path), copy_first=True)
     if context is None:
         raise ProducerInputError("legacy_oracle_database_unreadable")
     try:
+        _hydrate_records_from_canonical(context, artifact)
         _rebuild_automatic_legacy_splits(context, oracle=oracle)
+        _apply_approved_name_authority(context, legacy_project_map)
         leaves, source_records = _legacy_actual_rows(context, artifact)
         snapshot = oracle.view_snapshot(
             context,
@@ -248,6 +255,137 @@ def _worker(
     finally:
         context.db.close()
     return 0
+
+
+def _hydrate_records_from_canonical(context: Any, artifact: Mapping[str, Any]) -> None:
+    """Run the mature oracle against the exact canonical source snapshot."""
+
+    canonical_by_key = {
+        str(row["record_key"]): row
+        for row in artifact.get("records", ())
+        if isinstance(row, Mapping)
+    }
+    if len(canonical_by_key) != sum(SOURCE_COUNTS.values()):
+        raise ProducerInputError("legacy_canonical_record_key_set_mismatch")
+    record_by_id = {int(record.record_id): record for record in context.records}
+    if {str(record.record_key or "") for record in context.records} != set(canonical_by_key):
+        raise ProducerInputError("legacy_canonical_record_key_set_mismatch")
+
+    overrides_by_record: dict[int, dict[str, str]] = {}
+    record_ids = sorted(record_by_id)
+    if record_ids:
+        placeholders = ",".join("?" for _value in record_ids)
+        for raw in context.db.fetchall(
+            f"""select record_id,"column",value from cell_state
+            where org_id=? and coalesce(is_deleted,0)=0
+              and record_id in ({placeholders})""",
+            ("local", *record_ids),
+        ):
+            row = _mapping(raw)
+            overrides_by_record.setdefault(int(row["record_id"]), {})[
+                str(row["column"])
+            ] = "" if row.get("value") is None else str(row["value"])
+
+    for record_id, record in record_by_id.items():
+        canonical = canonical_by_key[str(record.record_key)]
+        fields = canonical.get("canonical_fields")
+        if not isinstance(fields, Mapping):
+            raise ProducerInputError("canonical_raw_fields_missing")
+        normalized = {
+            str(key): "" if value is None else str(value) for key, value in fields.items()
+        }
+        record.raw = dict(normalized)
+        record.effective = dict(normalized)
+        record.effective.update(overrides_by_record.get(record_id, {}))
+
+
+def _apply_approved_name_authority(context: Any, legacy_project_map: Any) -> None:
+    """Apply the approved name-only identity adapter atop the 2.1.27 resolver.
+
+    Blank adapter IDs mechanically prevent display numbers from entering exact
+    or fuzzy matching.  Object identity maps the mature resolver's result back
+    to the original stable business identity after the name/address decision.
+    """
+
+    project_identity_by_object: dict[int, str] = {}
+    project_ids_by_name: dict[str, list[str]] = {}
+    adapter_projects = []
+    for project in context.projects.all:
+        adapter = legacy_project_map.Project(
+            project_id="",
+            name=str(getattr(project, "name", "") or ""),
+            door_number=str(getattr(project, "door_number", "") or ""),
+            street_tokens=list(getattr(project, "street_tokens", ()) or ()),
+            is_parent=bool(getattr(project, "is_parent", True)),
+            parent_id=None,
+        )
+        stable_id = str(getattr(project, "project_id", "") or "")
+        project_identity_by_object[id(adapter)] = stable_id
+        project_ids_by_name.setdefault(adapter.name.casefold(), []).append(stable_id)
+        adapter_projects.append(adapter)
+    project_resolver = legacy_project_map.ProjectResolver(
+        legacy_project_map.ProjectIndex(adapter_projects)
+    )
+
+    vendor_ids_by_name: dict[str, list[str]] = {}
+    adapter_vendors = []
+    for vendor in context.vendors.all:
+        adapter = legacy_project_map.Vendor(
+            vendor_id="",
+            name=str(getattr(vendor, "name", "") or ""),
+        )
+        vendor_ids_by_name.setdefault(adapter.name.casefold(), []).append(
+            str(getattr(vendor, "vendor_id", "") or "")
+        )
+        adapter_vendors.append(adapter)
+    vendor_resolver = legacy_project_map.VendorResolver(
+        legacy_project_map.VendorIndex(adapter_vendors)
+    )
+
+    for row in _legacy_leaf_rows(context.engine):
+        if str(getattr(row, "recognized_project_state", "") or "") in {
+            "user",
+            "manual_override",
+        }:
+            continue
+        raw_name = str(getattr(row, "project_name", "") or "")
+        match = project_resolver.index.resolve_one(raw_name)
+        matched = match.matched
+        duplicate_exact_name = len(project_ids_by_name.get(raw_name.casefold(), ())) > 1
+        if duplicate_exact_name or match.ambiguous:
+            row.recognized_project_id = ""
+            row.recognized_project_name = raw_name
+            row.recognized_project_state = "ambiguous"
+        elif matched is not None:
+            row.recognized_project_id = project_identity_by_object.get(id(matched), "")
+            row.recognized_project_name = str(matched.name or raw_name)
+            row.recognized_project_state = str(
+                project_resolver._state_for_match(raw_name, match) or "unmatched"
+            )
+        else:
+            row.recognized_project_id = ""
+            row.recognized_project_name = raw_name
+            row.recognized_project_state = "unmatched"
+
+    for record in context.records:
+        derived = dict(record.derived or {})
+        if str(derived.get("recognized_vendor_state") or "") in {
+            "user",
+            "manual_override",
+        }:
+            continue
+        resolution = vendor_resolver.resolve(str(record.get("payee") or ""))
+        identities = vendor_ids_by_name.get(str(resolution.vendor_name or "").casefold(), ())
+        duplicate_name = len(identities) > 1
+        derived["recognized_vendor_id"] = (
+            identities[0] if len(identities) == 1 and not duplicate_name else ""
+        )
+        derived["recognized_vendor_name"] = str(resolution.vendor_name or "")
+        derived["recognized_vendor_state"] = (
+            "ambiguous" if duplicate_name else str(resolution.state or "unmatched")
+        )
+        derived["recognized_vendor_method"] = str(resolution.method or "")
+        record.derived = derived
 
 
 def _records_for_project(context: Any, *, project_id: str) -> list[Any]:
@@ -732,7 +870,13 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
                 "cost_code_description": str(split.recognized_cost_code_desc or ""),
                 "amount": str(split.split_amount),
                 "currency": str(currency),
-                "recognition_source": "user" if split.is_user_modified else "automatic",
+                "recognition_source": (
+                    "user"
+                    if str(split.recognized_project_state or "")
+                    in {"user", "manual_override"}
+                    or str(split.recognized_cost_code_state or "") == "user"
+                    else "automatic"
+                ),
                 "recognition_rule": {
                     "project": str(split.recognized_project_state or ""),
                     "cost_code": str(split.recognized_cost_code_state or ""),

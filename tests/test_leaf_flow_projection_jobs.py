@@ -447,7 +447,11 @@ def test_exact_project_fallback_does_not_override_a_multi_leaf_split() -> None:
         )
     )
 
-    persisted = [row for row in _inserted_rows(cursor, "business_flow_projection_leaf_rows") if row["is_leaf"]]
+    persisted = [
+        row
+        for row in _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+        if row["is_leaf"]
+    ]
     assert len(persisted) == 2
     assert {row["recognized_project_id"] for row in persisted} == {"project-one", "project-two"}
 
@@ -551,6 +555,12 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
             "split_amount": 40,
             "split_basis": "人工拆分",
             "warning_flags": "[]",
+            "recognized_project_id": "stale-project",
+            "recognized_project_state": "confirmed",
+            "recognized_project_name": "Stale Project",
+            "recognized_cost_code": "99-99-9999",
+            "recognized_cost_code_state": "confirmed",
+            "recognized_cost_code_desc": "Stale Cost Code",
             "is_user_modified": 1,
         },
     ]
@@ -579,6 +589,10 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
     edited_row = next(row for row in persisted if row["row_id"] == edited.row_id)
     assert edited_row["is_user_modified"] is True
     assert edited_row["split_basis"] == "人工拆分"
+    assert edited_row["recognized_project_id"] == edited.recognized_project_id
+    assert edited_row["recognized_project_name"] == edited.recognized_project_name
+    assert edited_row["recognized_cost_code"] == edited.recognized_cost_code
+    assert edited_row["recognized_cost_code_desc"] == edited.recognized_cost_code_desc
     assert sum(not row["is_user_modified"] for row in persisted) == len(automatic) - 1
 
 
@@ -720,7 +734,7 @@ def test_real_cursor_uses_one_copy_for_the_complete_deterministic_leaf_set() -> 
     assert [line.split("\t")[4] for line in copied] == [row.row_id for row in rows]
 
 
-def test_automatic_projection_conserves_authoritative_parent_amount_to_cents() -> None:
+def test_automatic_projection_preserves_split_engine_rounding_without_postprocessing() -> None:
     source = _source_row()
     source["amount"] = "10.00"
     split_rows = [
@@ -749,12 +763,12 @@ def test_automatic_projection_conserves_authoritative_parent_amount_to_cents() -
         mapping=None,
     )
 
-    assert [row.split_amount for row in rows] == [3.33, 6.67]
-    assert sum(row.split_amount for row in rows if row.is_leaf) == 10.0
+    assert [row.split_amount for row in rows] == [3.33, 6.66]
+    assert sum(row.split_amount for row in rows if row.is_leaf) == 9.99
 
 
 def test_cloud_project_and_cost_code_adapters_match_shared_legacy_authority() -> None:
-    project_index, _exact = _project_authority_from_rows(
+    project_index, exact = _project_authority_from_rows(
         [
             {
                 "project_id": "project-uid",
@@ -767,6 +781,8 @@ def test_cloud_project_and_cost_code_adapters_match_shared_legacy_authority() ->
     project_match = project_index.resolve_one("2 Lowery Dr Atherton")
     assert project_match.matched is not None
     assert project_match.matched.project_id == "project-uid"
+    assert exact["2 lowery drive"]["project_id"] == "project-uid"
+    assert "s0014" not in exact
 
     index = _cost_code_index_from_rows(
         [
@@ -784,7 +800,7 @@ def test_cloud_project_and_cost_code_adapters_match_shared_legacy_authority() ->
             },
         ]
     )
-    assert [entry.code for entry in index.ordered] == ["2-00-0010", "10-00-0010"]
+    assert [entry.code for entry in index.ordered] == ["10-00-0010", "2-00-0010"]
 
 
 def test_worker_source_payload_includes_business_input_and_excludes_transient_metadata() -> None:

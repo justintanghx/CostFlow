@@ -274,6 +274,8 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
         fetchalls=[
+            [],
+            [],
             [
                 {
                     "contract_id": "c1",
@@ -287,7 +289,7 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
                     "allocated_amount": 75,
                     "line_count": 2,
                 }
-            ]
+            ],
         ],
     )
 
@@ -303,6 +305,50 @@ def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
     assert values["currency"] == "USD"
     assert values["allocated_amount"] == 75.0
     assert values["unallocated_amount"] == 25.0
+
+
+def test_contract_project_text_is_normalized_to_unique_name_authority() -> None:
+    cursor = _Cursor(
+        fetchalls=[
+            [
+                {
+                    "project_id": "project-uuid",
+                    "project_number": "S0143",
+                    "project_name": "N Capitol Ave, San Jose, CA 95127",
+                    "raw_json": {},
+                }
+            ],
+            [
+                {
+                    "id": "contract-1",
+                    "project_id": "N Capitol Ave, San Jose, CA 95127",
+                },
+                {
+                    "id": "contract-2",
+                    "project_id": "S0143",
+                },
+            ],
+        ]
+    )
+
+    count = asyncio.run(authority_jobs._normalize_contract_project_ids(cursor))
+
+    assert count == 1
+    ledger_update = next(
+        params
+        for sql, params in cursor.calls
+        if "update cloud_contract_ledger set project_id" in sql.lower()
+    )
+    assert ledger_update == (
+        "project-uuid",
+        "contract-1",
+        "N Capitol Ave, San Jose, CA 95127",
+    )
+    assert not any(
+        params[1] == "contract-2"
+        for sql, params in cursor.calls
+        if "update cloud_contract_ledger set project_id" in sql.lower()
+    )
 
 
 def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
@@ -866,12 +912,14 @@ def test_migration_036_adds_immutable_project_rollup_snapshots_and_hash() -> Non
 
 
 def test_migration_038_scopes_fingerprint_revision_identity() -> None:
-    baseline = Path("business_api/sql/031_cloud_runtime_authority.sql").read_text(
-        encoding="utf-8"
-    ).lower()
-    migration = Path(
-        "business_api/sql/038_source_fingerprint_output_identity.sql"
-    ).read_text(encoding="utf-8").lower()
+    baseline = (
+        Path("business_api/sql/031_cloud_runtime_authority.sql").read_text(encoding="utf-8").lower()
+    )
+    migration = (
+        Path("business_api/sql/038_source_fingerprint_output_identity.sql")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
 
     assert "job_id text primary key" in baseline
     assert "unique (source_key, output_revision)" in baseline
