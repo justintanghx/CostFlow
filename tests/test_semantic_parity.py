@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from copy import deepcopy
 
 import pytest
@@ -383,9 +384,7 @@ def test_candidate_cent_residual_fix_is_recorded_without_restoring_old_rounding_
     assert result["ready"] is True
     assert result["differences"] == []
     assert result["known_bug_fixed"]
-    assert {item["classification"] for item in result["known_bug_fixed"]} == {
-        "KNOWN_BUG_FIXED"
-    }
+    assert {item["classification"] for item in result["known_bug_fixed"]} == {"KNOWN_BUG_FIXED"}
 
 
 def test_split_duplicate_composite_persistence_key_is_red_even_with_new_leaf_id() -> None:
@@ -451,6 +450,48 @@ def test_gate_evidence_is_deterministic_json_with_sha256(tmp_path) -> None:
     assert (tmp_path / "first.json").read_text(encoding="utf-8").endswith("\n")
     with pytest.raises(SemanticParityError, match="different bytes"):
         write_semantic_parity_evidence(tmp_path / "first.json", {**evidence, "ready": False})
+
+
+def test_gate_evidence_writer_does_not_buffer_complete_json(monkeypatch, tmp_path) -> None:
+    import business_api.semantic_parity as semantic_parity
+
+    monkeypatch.setattr(
+        semantic_parity.json,
+        "dumps",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("complete JSON string buffered")
+        ),
+    )
+    evidence = {"gate": "BUSINESS_SEMANTIC_PARITY_GATE", "ready": True}
+    output = tmp_path / "streamed.json"
+
+    first = semantic_parity.write_semantic_parity_evidence(output, evidence)
+    second = semantic_parity.write_semantic_parity_evidence(output, evidence)
+
+    raw = output.read_bytes()
+    assert raw == (b'{\n  "gate": "BUSINESS_SEMANTIC_PARITY_GATE",\n  "ready": true\n}\n')
+    assert first["sha256"] == second["sha256"] == hashlib.sha256(raw).hexdigest()
+    with pytest.raises(SemanticParityError, match="different bytes"):
+        semantic_parity.write_semantic_parity_evidence(
+            output, {"gate": "BUSINESS_SEMANTIC_PARITY_GATE", "ready": False}
+        )
+
+
+def test_gate_cli_loads_evidence_and_scenario_from_file_objects(monkeypatch, tmp_path) -> None:
+    from scripts.phase9_semantic_parity import JsonEvidenceRunner, _load_json_object
+
+    path = tmp_path / "evidence.json"
+    path.write_text('{"ready":true}', encoding="utf-8")
+    monkeypatch.setattr(
+        type(path),
+        "read_text",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("complete JSON text buffered")
+        ),
+    )
+
+    assert _load_json_object(path) == {"ready": True}
+    assert JsonEvidenceRunner(path).run({}) == {"ready": True}
 
 
 def test_gate_fails_closed_for_identity_malformed_operation_and_unauthorized_change() -> None:

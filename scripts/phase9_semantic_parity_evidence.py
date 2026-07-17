@@ -785,13 +785,14 @@ def main(argv: list[str] | None = None) -> int:
                 output_path=legacy_temp,
                 side="legacy",
             )
+            validate_adapter_evidence(legacy, side="legacy", scenario=scenario)
+            _write_new(args.legacy_out, legacy)
             cloud = run_adapter(
                 _tracked_adapter_spec(CLOUD_ADAPTER_PATH, expected_commit=identity["commit"]),
                 scenario_path=args.scenario_out,
                 output_path=cloud_temp,
                 side="cloud",
             )
-            validate_adapter_evidence(legacy, side="legacy", scenario=scenario)
             validate_adapter_evidence(cloud, side="cloud", scenario=scenario)
             dsn = load_terminal_dsn(
                 dsn_env=args.cloud_dsn_env,
@@ -803,7 +804,6 @@ def main(argv: list[str] | None = None) -> int:
                 scenario=scenario,
                 cloud_evidence=cloud,
             )
-            _write_new(args.legacy_out, legacy)
             _write_new(args.cloud_out, cloud)
         result = run_business_semantic_parity_gate(
             matrix=load_migration_matrix(),

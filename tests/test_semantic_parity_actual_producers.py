@@ -478,6 +478,53 @@ def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readbac
     assert "finance_fixture_cleanup = _cleanup_complex_financial_fixture" in terminal_source
 
 
+def test_cloud_complex_finance_fixture_failure_cleans_run_scoped_partial_state(
+    monkeypatch,
+) -> None:
+    commits: list[dict[str, object]] = []
+    cleanups: list[dict[str, object]] = []
+
+    def fail_after_project(**kwargs):
+        commits.append(dict(kwargs))
+        if len(commits) == 2:
+            raise ProducerInputError("fixture_profile_failed")
+        return {"authoritative": {}}
+
+    monkeypatch.setattr(cloud, "_commit_finance_fixture_mutation", fail_after_project)
+    monkeypatch.setattr(
+        cloud,
+        "_cleanup_complex_financial_fixture",
+        lambda _dsn, *, fixture: cleanups.append(dict(fixture)) or {},
+    )
+
+    with pytest.raises(ProducerInputError, match="fixture_profile_failed"):
+        cloud._setup_complex_financial_fixture(
+            dsn="postgresql://127.0.0.1/costflow_semantic_test",
+            api_url="http://127.0.0.1:8000",
+            token="token",
+            actor_session_id="session",
+            run_id="semantic-run",
+            api_trace=[],
+        )
+
+    assert commits[0]["payload"] == {
+        "field_key": "project_info_project_name",
+        "new_value": "Golden Project semantic-run",
+        "project_number": "semantic-run-finance-project",
+    }
+    assert cleanups == [
+        {
+            "project_id": "semantic-run-finance-project",
+            "source_key": "phase9.fixture.semantic.semantic-run",
+            "contract_ids": ["semantic-run-contract-a", "semantic-run-contract-b"],
+            "row_ids": [],
+            "off_process_row_id": "semantic-run-off-process-1",
+            "off_process_cost_id": "",
+            "payment_ids": [],
+        }
+    ]
+
+
 def test_cloud_production_leaf_readback_excludes_run_scoped_finance_fixture() -> None:
     source = inspect.getsource(cloud._pg_readback)
 
@@ -521,6 +568,34 @@ def test_cloud_readback_job_wait_is_bounded(monkeypatch) -> None:
 
     assert clock["sleeps"] == [0.25, 0.25]
     assert len(cursor.calls) == 3
+
+
+def test_cloud_readback_job_wait_uses_runtime_default_budget(monkeypatch) -> None:
+    cursor = _RunJobCursor(
+        [
+            [_job("running", output_revision=None)],
+            [_job("succeeded", output_revision=7)],
+        ]
+    )
+    clock = {"now": 0.0, "sleeps": []}
+    monkeypatch.setattr(cloud, "_RUN_JOB_WAIT_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(cloud.time, "monotonic", lambda: clock["now"])
+
+    def sleep(seconds: float) -> None:
+        clock["sleeps"].append(seconds)
+        clock["now"] += seconds
+
+    monkeypatch.setattr(cloud.time, "sleep", sleep)
+
+    jobs = cloud._wait_for_run_jobs(
+        cursor,
+        run_id="semantic-run",
+        poll_seconds=0.25,
+    )
+
+    assert jobs == [_job("succeeded", output_revision=7)]
+    assert clock["sleeps"] == [0.25]
+    assert len(cursor.calls) == 2
 
 
 def test_off_process_payment_uses_its_canonical_run_scoped_uuid() -> None:
@@ -845,6 +920,17 @@ def test_sqlite_oracle_binding_requires_both_sidecars(tmp_path) -> None:
         evidence._sqlite_triplet_binding(db)
 
 
+def test_evidence_runner_persists_legacy_before_cloud_adapter() -> None:
+    evidence = _load_script("phase9_semantic_parity_evidence.py")
+    source = inspect.getsource(evidence.main)
+
+    legacy_write = source.index("_write_new(args.legacy_out, legacy)")
+    cloud_run = source.index("cloud = run_adapter(")
+
+    assert legacy_write < cloud_run
+    assert source.count("_write_new(args.legacy_out, legacy)") == 1
+
+
 def test_cloud_rule_evidence_rejects_empty_actual_result() -> None:
     with pytest.raises(ProducerInputError, match="tracked_rule_evidence_empty"):
         cloud._resolve_fixed_evidence(("operation", "create"), {"operation": {"create": []}})
@@ -1158,6 +1244,24 @@ def test_cloud_adapter_sends_current_version_and_registered_session(monkeypatch)
     assert seen["x-costflow-actor-session-id"] == "session-actual"
 
 
+def test_cloud_adapter_preserves_only_sanitized_http_failure_status(monkeypatch) -> None:
+    def reject(request, *, timeout):
+        raise urllib.error.HTTPError(request.full_url, 409, "conflict", {}, None)
+
+    monkeypatch.setattr(cloud.urllib.request, "urlopen", reject)
+
+    with pytest.raises(ProducerInputError, match="^cloud_api_request_failed_http_409$"):
+        cloud._http_json(
+            "http://127.0.0.1:51823",
+            method="POST",
+            path="/mutations",
+            token="fake-terminal-token",
+            actor_session_id="session-actual",
+            operation_id="semantic-http-error",
+            body={"safe": True},
+        )
+
+
 def test_fixed_operation_oracle_applies_delete_restore_and_idempotent_retry() -> None:
     inputs = {
         operation: {
@@ -1230,6 +1334,12 @@ def test_cloud_master_fixture_reads_use_authenticated_scope_not_oversized_query(
         "off_process_cost": "/read-models/off-process-costs",
     }
     assert all("?" not in path for path in cloud._MASTER_FIXTURE_VIEW_PATHS.values())
+
+
+def test_cloud_pg_readback_normalizes_legacy_text_warning_flags_to_jsonb() -> None:
+    source = inspect.getsource(cloud._pg_readback).replace(" ", "").replace("\n", "")
+
+    assert "nullif(manual.warning_flags,'')::jsonb" in source
 
 
 def test_contract_operation_reports_all_missing_rollup_fields_at_once() -> None:

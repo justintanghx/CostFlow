@@ -586,24 +586,36 @@ def write_semantic_parity_evidence(
 ) -> dict[str, Any]:
     """Persist immutable machine-readable gate evidence and return its SHA-256."""
     target = Path(path)
-    payload = json.dumps(
-        dict(evidence),
-        ensure_ascii=False,
-        sort_keys=True,
-        indent=2,
-    ) + "\n"
-    encoded = payload.encode("utf-8")
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, indent=2)
+
+    def encoded_chunks():
+        for chunk in encoder.iterencode(dict(evidence)):
+            yield chunk.encode("utf-8")
+        yield b"\n"
+
+    digest = hashlib.sha256()
     if target.exists():
-        if target.read_bytes() != encoded:
-            raise SemanticParityError(
-                "semantic parity evidence path already contains different bytes",
-                evidence={"path": str(target)},
-            )
+        with target.open("rb") as existing:
+            for chunk in encoded_chunks():
+                digest.update(chunk)
+                if existing.read(len(chunk)) != chunk:
+                    raise SemanticParityError(
+                        "semantic parity evidence path already contains different bytes",
+                        evidence={"path": str(target)},
+                    )
+            if existing.read(1):
+                raise SemanticParityError(
+                    "semantic parity evidence path already contains different bytes",
+                    evidence={"path": str(target)},
+                )
     else:
-        target.write_bytes(encoded)
+        with target.open("xb") as stream:
+            for chunk in encoded_chunks():
+                digest.update(chunk)
+                stream.write(chunk)
     return {
         "path": str(target),
-        "sha256": hashlib.sha256(encoded).hexdigest(),
+        "sha256": digest.hexdigest(),
         "ready": evidence.get("ready") is True,
     }
 

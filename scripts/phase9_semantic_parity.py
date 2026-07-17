@@ -14,16 +14,21 @@ from business_api.semantic_parity import (
 )
 
 
+def _load_json_object(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8") as stream:
+        payload = json.load(stream)
+    if not isinstance(payload, dict):
+        raise ValueError(f"JSON root must be an object: {path}")
+    return payload
+
+
 class JsonEvidenceRunner:
     def __init__(self, path: Path) -> None:
         self._path = path
 
     def run(self, scenario: dict[str, Any]) -> dict[str, Any]:
         del scenario
-        payload = json.loads(self._path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError(f"runner evidence root must be an object: {self._path}")
-        return payload
+        return _load_json_object(self._path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,9 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args(argv)
 
-    scenario = json.loads(args.scenario.read_text(encoding="utf-8"))
-    if not isinstance(scenario, dict):
-        raise ValueError("scenario root must be an object")
+    scenario = _load_json_object(args.scenario)
     result = run_business_semantic_parity_gate(
         matrix=load_migration_matrix(args.matrix),
         scenario=scenario,
