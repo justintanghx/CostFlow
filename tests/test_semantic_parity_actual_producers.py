@@ -57,6 +57,35 @@ legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
 cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
 
 
+def test_legacy_project_identity_map_accepts_only_unique_exact_tokens() -> None:
+    class _Db:
+        @staticmethod
+        def fetchall(_sql, _params):
+            return [
+                {
+                    "project_id": "S0014",
+                    "project_number": "S0014",
+                    "project_name": "2 Lowery Drive",
+                },
+                {
+                    "project_id": "S9998",
+                    "project_number": "S9998",
+                    "project_name": "Duplicate Name",
+                },
+                {
+                    "project_id": "S9999",
+                    "project_number": "S9999",
+                    "project_name": "Duplicate Name",
+                },
+            ]
+
+    mapping = legacy._legacy_project_identity_by_token(types.SimpleNamespace(db=_Db()))
+
+    assert mapping["2 lowery drive"] == "S0014"
+    assert mapping["s0014"] == "S0014"
+    assert "duplicate name" not in mapping
+
+
 def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tmp_path) -> None:
     artifact = tmp_path / "canonical.json"
     database = tmp_path / "costflow.db"
@@ -1098,30 +1127,107 @@ def test_legacy_rebuild_recomputes_automatic_rows_and_preserves_manual_tree() ->
     assert context.contracts_by_row == rebuilt_contracts
 
 
-def test_contract_cleanup_restores_empty_attribution_after_primary_receipt() -> None:
-    body = cloud._contract_cleanup_body(
+def test_contract_cleanup_removes_only_run_created_fixture_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    class FakeCursor:
+        rowcount = 0
+
+        def __init__(self) -> None:
+            self.calls = []
+            self._rowcounts = iter((1, 2, 2))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, statement, params=None) -> None:
+            self.calls.append((str(statement), params))
+            self.rowcount = next(self._rowcounts)
+
+    class FakeConnection:
+        def __init__(self) -> None:
+            self.cursor_value = FakeCursor()
+            self.commits = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def cursor(self):
+            return self.cursor_value
+
+        def commit(self) -> None:
+            self.commits += 1
+
+    connection = FakeConnection()
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: connection)
+
+    result = cloud._cleanup_contract_operation_fixture(
+        "redacted",
         contract_row_id="leaf-1",
-        project_id="B001",
-        primary_response={"revision": 7},
-        actor_session_id="session-1",
-        operation_id="semantic-run:contract:cleanup",
+        contract_ids=["contract-a", "contract-b"],
     )
 
-    assert body == {
-        "operation": "upsert",
-        "entity_type": "contract_row_override",
-        "entity_id": "leaf-1",
-        "base_revision": 7,
-        "payload": {
-            "row_id": "leaf-1",
-            "project_id": "B001",
-            "contract_ids": [],
-            "source_window": "semantic_parity_cleanup",
-        },
-        "client_mutation_id": "semantic-run:contract:cleanup",
-        "idempotency_key": "semantic-run:contract:cleanup",
-        "actor_session_id": "session-1",
+    assert result == {
+        "override_rows": 1,
+        "contract_line_rows": 2,
+        "contract_rows": 2,
     }
+    assert connection.commits == 1
+    statements = [statement for statement, _params in connection.cursor_value.calls]
+    assert all("source_window" in statement for statement in statements[:2])
+    assert "contract_name=id" in statements[2]
+    assert "raw_json" in statements[2]
+
+
+def test_cloud_source_amount_binding_fails_closed_on_contaminated_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, _statement, _params=None) -> None:
+            return None
+
+        def fetchall(self):
+            return [
+                {
+                    "source_key": "payment_lark",
+                    "record_key": "request:202602130135",
+                    "amount": "0",
+                }
+            ]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def cursor(self):
+            return FakeCursor()
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: FakeConnection())
+
+    with pytest.raises(ProducerInputError, match="cloud_source_amount_binding_mismatch"):
+        cloud._validate_staging_parent_amounts(
+            "redacted",
+            parent_amounts={"payment_lark:request:202602130135": "11280.50"},
+        )
 
 
 def test_cloud_rounding_delta_uses_decimal_arithmetic() -> None:

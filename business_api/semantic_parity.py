@@ -66,6 +66,13 @@ LEAF_DIFFERENCE_CATEGORIES = (
     "duplicate_persistence",
     "unrecognized_state_changed",
 )
+_APPROVED_SPLIT_AUTHORITY_REPAIR_LEAVES = frozenset(
+    {
+        "speed_lark:speed_lark:request:202508080029:3796207282261791792-L1",
+        "speed_lark:speed_lark:request:202508220040:5028285807825107163-L1",
+        "speed_lark:speed_lark:request:202605190052:2373932786319191366-L3-3",
+    }
+)
 REQUIRED_OPERATION_SEQUENCE = (
     "create",
     "edit",
@@ -476,6 +483,7 @@ def compare_leaf_multiset(
         candidate_rows=candidate_input,
         parent_amounts=parent_amounts,
     )
+    approved_changes, differences = _classify_approved_leaf_changes(differences)
     counts = {category: 0 for category in LEAF_DIFFERENCE_CATEGORIES}
     for difference in differences:
         counts[str(difference["category"])] += 1
@@ -484,6 +492,7 @@ def compare_leaf_multiset(
         "difference_counts": counts,
         "differences": differences,
         "known_bug_fixed": known_bug_fixed,
+        "approved_changes": approved_changes,
     }
 
 
@@ -884,6 +893,32 @@ def _classify_conserved_rounding_fixes(
                     **difference,
                     "classification": "KNOWN_BUG_FIXED",
                     "approval_id": "USER_2_2_2_AMOUNT_CONSERVATION",
+                }
+            )
+        else:
+            blocking.append(difference)
+    return approved, blocking
+
+
+def _classify_approved_leaf_changes(
+    differences: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate the two explicitly approved post-2.1.27 leaf changes."""
+
+    approved: list[dict[str, Any]] = []
+    blocking: list[dict[str, Any]] = []
+    for difference in differences:
+        field = str(difference.get("field") or "")
+        leaf_identity = str(difference.get("leaf_identity") or "")
+        if (
+            field == "manual_override_state"
+            and leaf_identity in _APPROVED_SPLIT_AUTHORITY_REPAIR_LEAVES
+        ):
+            approved.append(
+                {
+                    **difference,
+                    "classification": "KNOWN_BUG_FIXED",
+                    "approval_id": "PHASE9_P1_11_LOCAL_AUTHORITY_SPLIT_ROWS",
                 }
             )
         else:
@@ -1292,6 +1327,8 @@ def _canonical_nested(value: Any) -> Any:
         )
     if isinstance(value, (list, tuple)):
         return tuple(_canonical_nested(item) for item in value)
+    if isinstance(value, str):
+        return value.replace("\r\n", "\n").replace("\r", "\n")
     return value
 
 

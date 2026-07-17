@@ -29,6 +29,38 @@ def make_index():
 
 
 class ProjectFamilyCollapseTest(unittest.TestCase):
+    def test_name_authority_prefers_exact_normalized_address_without_order_tiebreak(self):
+        projects = [
+            Project(
+                "S0205",
+                "399 N Capitol Ave, San Jose, CA 95133",
+                door_number="399",
+                is_parent=True,
+            ),
+            Project(
+                "S0143",
+                "N Capitol Ave, San Jose, CA 95127",
+                is_parent=True,
+            ),
+        ]
+        for ordered in (projects, list(reversed(projects))):
+            match = ProjectIndex(ordered).resolve_one("N Capitol Ave, San Jose")
+            self.assertIsNotNone(match.matched)
+            self.assertEqual(match.matched.project_id, "S0143")
+            self.assertEqual(match.method, "norm_core")
+
+    def test_equal_name_fuzzy_scores_fail_closed_instead_of_using_candidate_order(self):
+        first = Project("uuid-a", "Alpha Court East", is_parent=True)
+        second = Project("uuid-b", "Alpha Court West", is_parent=True)
+        index = ProjectIndex([first, second])
+
+        self.assertIsNone(
+            index._fuzzy_lookup(
+                "Alpha Court",
+                choices=[("alpha court east", first), ("alpha court west", second)],
+            )
+        )
+
     def test_parent_with_children_collapses_to_parent_not_ambiguous(self):
         # 同门牌号的 父 + -00 + 子项目 → 视为一个项目家族，识别到父项目(不标多义)。
         idx = ProjectIndex(

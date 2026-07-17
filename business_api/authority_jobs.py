@@ -9,6 +9,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from costflow.project_map import ProjectIndex, ProjectResolver, make_project
 from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
 
 from .currency import BASE_CURRENCY
@@ -265,15 +266,47 @@ async def _rebuild_contract_attributions(
         for row in leaf_rows
     ]
     await cur.execute(
+        """select project_id,project_number,project_name,raw_json
+        from cloud_project_master
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by project_id""",
+        (ORG_ID,),
+    )
+    projects = []
+    for row in await cur.fetchall():
+        raw = row.get("raw_json")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                raw = {}
+        metadata = dict(raw) if isinstance(raw, dict) else {}
+        project_id = _text(row.get("project_id"))
+        projects.append(
+            make_project(
+                project_id,
+                _text(row.get("project_name")),
+                metadata.get("parent_id") if "parent_id" in metadata else None,
+                project_number=_text(row.get("project_number")) or project_id,
+            )
+        )
+    project_resolver = ProjectResolver(ProjectIndex(projects))
+    project_name_by_id = {project.project_id: project.name for project in projects}
+
+    def canonical_project_name(value: Any) -> str:
+        token = _text(value)
+        if token in project_name_by_id:
+            return project_name_by_id[token]
+        resolution = project_resolver.resolve_token(token)
+        return _text(resolution.project_name) or token
+
+    await cur.execute(
         """select c.id,c.contract_name,c.vendor_name,
-          coalesce(project.project_name,c.project_id,'') as project_name,
+          c.project_id,
           c.contract_amount,c.signed_date,c.contract_status,
           c.contracting_method,
           l.scope_cost_code,l.split_amount
         from cloud_contract_ledger c
-        left join cloud_project_master project
-          on project.org_id=c.org_id and project.project_id=c.project_id
-         and coalesce(project.is_deleted,0)=0
         left join cloud_contract_ledger_lines l
           on l.org_id=c.org_id and l.contract_id=c.id and coalesce(l.is_deleted,0)=0
         where c.org_id=%s and coalesce(c.is_deleted,0)=0
@@ -290,7 +323,7 @@ async def _rebuild_contract_attributions(
                 contract_id=contract_id,
                 name=_text(row.get("contract_name")),
                 vendor=_text(row.get("vendor_name")),
-                project=_text(row.get("project_name")),
+                project=canonical_project_name(row.get("project_id")),
                 amount=float(_decimal(row.get("contract_amount"))),
                 signed_date=_text(row.get("signed_date")),
                 contract_method=_text(row.get("contracting_method")),

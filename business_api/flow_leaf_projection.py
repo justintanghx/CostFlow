@@ -11,6 +11,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+from costflow.amount_classifier import _conserved_rounded_amounts
 from costflow.constants import (
     FLOW_PROJECTION_COPY_BUFFER_BYTES,
     FLOW_PROJECTION_LEAF_INSERT_BATCH_SIZE,
@@ -22,9 +23,11 @@ from costflow.paths import (
     linux_cgroup_cpu_max_path,
     linux_cgroup_cpuset_effective_path,
 )
-from costflow.project_map import ID_CHILD_PATTERN, Project, ProjectIndex
+from costflow.project_map import Project, ProjectIndex, make_project
 from costflow.schema import COLUMN_KEYS, Record, record_id_for_key, split_multi_token
+from costflow.services.cost_code_utils import normalise_cost_code
 from costflow.split_engine import SplitEngine, SplitRow
+from costflow.text_utils import parse_amount
 
 from .job_control import checkpoint_job
 
@@ -764,23 +767,27 @@ def _cost_code_index_from_rows(rows: list[dict[str, Any]]) -> CostCodeIndex:
                 sort_index=_int(row.get("sort_index")),
             )
         )
+    entries.sort(
+        key=lambda entry: (
+            normalise_cost_code(entry.code),
+            entry.description.casefold(),
+            entry.desc_zh.casefold(),
+            entry.sort_index,
+        )
+    )
     return CostCodeIndex(entries)
 
 
 def _project_from_row(row: dict[str, Any]) -> Project:
     project_id = _text(row.get("project_id"))
     project_number = _text(row.get("project_number"))
-    structure_number = project_number or project_id
     raw = _json_dict(row.get("raw_json"))
-    parent_id = _text(raw.get("parent_id")) or None
-    match = ID_CHILD_PATTERN.match(structure_number)
-    is_parent = parent_id is None and (match is None or match.group(2) == "00")
-    return Project(
-        project_id=project_id,
-        project_number=project_number,
-        name=_text(row.get("project_name")),
-        is_parent=is_parent,
-        parent_id=parent_id,
+    parent_override = raw.get("parent_id") if "parent_id" in raw else None
+    return make_project(
+        project_id,
+        _text(row.get("project_name")),
+        parent_override,
+        project_number=project_number or project_id,
     )
 
 
@@ -814,6 +821,17 @@ def _automatic_projection_rows(
     mapping: dict[str, Any] | None,
 ) -> list[FlowLeafProjectionRow]:
     parent_ids = {row.parent_row_id for row in split_rows if row.parent_row_id}
+    leaf_rows = [row for row in split_rows if row.row_id not in parent_ids]
+    conserved_amounts = dict(
+        zip(
+            (row.row_id for row in leaf_rows),
+            _conserved_rounded_amounts(
+                parse_amount(source.get("amount")),
+                [row.split_amount for row in leaf_rows],
+            ),
+            strict=True,
+        )
+    )
     return [
         FlowLeafProjectionRow(
             org_id=ORG_ID,
@@ -839,7 +857,7 @@ def _automatic_projection_rows(
             recognized_cost_code=row.recognized_cost_code,
             recognized_cost_code_state=row.recognized_cost_code_state,
             recognized_cost_code_desc=row.recognized_cost_code_desc,
-            split_amount=float(row.split_amount),
+            split_amount=float(conserved_amounts.get(row.row_id, row.split_amount)),
             split_basis=_text(row.split_basis),
             warning_flags=tuple(_text(value) for value in row.warning_flags if _text(value)),
             is_user_modified=False,

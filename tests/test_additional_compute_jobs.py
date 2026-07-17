@@ -312,7 +312,7 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
                 {
                     "row_id": "leaf-1",
                     "recognized_project_id": "project-1",
-                    "project_name": "Project One",
+                    "project_name": "Project One (Legacy Address)",
                     "cost_code": "01-00-0010",
                     "split_amount": 25,
                     "vendor_name": "Vendor One",
@@ -321,10 +321,18 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
             ],
             [
                 {
+                    "project_id": "project-1",
+                    "project_number": "B001",
+                    "project_name": "Project One (Legacy Address)",
+                    "raw_json": {},
+                }
+            ],
+            [
+                {
                     "id": "contract-1",
                     "contract_name": "Framing",
                     "vendor_name": "Vendor One",
-                    "project_name": "Project One",
+                    "project_id": "Project One",
                     "contract_amount": 100,
                     "signed_date": "2026-01-01",
                     "contract_status": "active",
@@ -356,6 +364,64 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
         '["contract-1"]',
         7,
     )
+
+
+def test_contract_rollup_keeps_equal_name_candidates_ambiguous_after_canonicalization() -> None:
+    cursor = _Cursor(
+        fetchalls=[
+            [
+                {
+                    "row_id": "leaf-1",
+                    "recognized_project_id": "project-1",
+                    "project_name": "Project One (Legacy Address)",
+                    "cost_code": "01-00-0010",
+                    "split_amount": 25,
+                    "vendor_name": "Vendor One",
+                    "detail": "framing",
+                }
+            ],
+            [
+                {
+                    "project_id": "project-1",
+                    "project_number": "B001",
+                    "project_name": "Project One (Legacy Address)",
+                    "raw_json": {},
+                }
+            ],
+            [
+                {
+                    "id": contract_id,
+                    "contract_name": "Framing",
+                    "vendor_name": "Vendor One",
+                    "project_id": project_text,
+                    "contract_amount": 100,
+                    "signed_date": "2026-01-01",
+                    "contract_status": "active",
+                    "scope_cost_code": "01-00-0010",
+                    "split_amount": 100,
+                }
+                for contract_id, project_text in (
+                    ("contract-1", "Project One"),
+                    ("contract-2", "Project One (Legacy Address)"),
+                )
+            ],
+            [],
+        ]
+    )
+
+    asyncio.run(
+        authority_jobs._rebuild_contract_attributions(
+            cursor,
+            project_ids=("project-1",),
+            output_revision=7,
+        )
+    )
+
+    assert not [
+        params
+        for sql, params in cursor.calls
+        if "insert into business_contract_attribution_rows" in sql.lower()
+    ]
 
 
 def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:

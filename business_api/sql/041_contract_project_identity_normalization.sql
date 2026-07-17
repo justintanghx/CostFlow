@@ -9,8 +9,7 @@ with unique_projects as (
 )
 update public.cloud_contract_ledger contract
 set project_id=project.project_id,
-    updated_at=now(),
-    revision=contract.revision+1
+    updated_at=now()
 from unique_projects project
 where contract.org_id=project.org_id
   and contract.project_id=project.project_name
@@ -18,8 +17,7 @@ where contract.org_id=project.org_id
 
 update public.cloud_contract_ledger_lines line
 set project_id=contract.project_id,
-    updated_at=now(),
-    revision=line.revision+1
+    updated_at=now()
 from public.cloud_contract_ledger contract
 where line.org_id=contract.org_id
   and line.contract_id=contract.id

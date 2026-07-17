@@ -387,6 +387,92 @@ def test_candidate_cent_residual_fix_is_recorded_without_restoring_old_rounding_
     assert {item["classification"] for item in result["known_bug_fixed"]} == {"KNOWN_BUG_FIXED"}
 
 
+def test_project_recognition_drift_remains_blocking() -> None:
+    fixture = golden_split_fixture()
+    reference = deepcopy(fixture["expected_leaf_rows"])
+    candidate = deepcopy(reference)
+    candidate[0]["project_id"] = "S0205"
+    candidate[0]["project_name"] = "399 N Capitol Ave, San Jose, CA 95133"
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts=fixture["parent_amounts"],
+    )
+
+    assert result["ready"] is False
+    assert result["approved_changes"] == []
+    assert {
+        (item["field"], item["reference"], item["candidate"])
+        for item in result["differences"]
+    } == {
+        ("project_id", reference[0]["project_id"], "S0205"),
+        ("project_name", reference[0]["project_name"], "399 N Capitol Ave, San Jose, CA 95133"),
+    }
+
+
+def test_phase9_local_authority_manual_split_repair_is_not_blocking() -> None:
+    fixture = golden_split_fixture()
+    reference = [deepcopy(fixture["expected_leaf_rows"][0])]
+    reference[0]["leaf_identity"] = (
+        "speed_lark:speed_lark:request:202508080029:3796207282261791792-L1"
+    )
+    reference[0]["parent_stable_identity"] = "speed_lark:request:202508080029"
+    reference[0]["record_key"] = "3796207282261791792-L1"
+    reference[0]["manual_override_state"] = {
+        "is_user_modified": False,
+        "split_basis": "",
+        "warning_flags": ["unknown_cost_code"],
+    }
+    candidate = deepcopy(reference)
+    candidate[0]["manual_override_state"]["is_user_modified"] = True
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts={"speed_lark:request:202508080029": reference[0]["amount"]},
+    )
+
+    assert result["ready"] is True
+    assert result["differences"] == []
+    assert result["approved_changes"] == [
+        {
+            "category": "unrecognized_state_changed",
+            "leaf_identity": reference[0]["leaf_identity"],
+            "field": "manual_override_state",
+            "reference": reference[0]["manual_override_state"],
+            "candidate": candidate[0]["manual_override_state"],
+            "classification": "KNOWN_BUG_FIXED",
+            "approval_id": "PHASE9_P1_11_LOCAL_AUTHORITY_SPLIT_ROWS",
+        }
+    ]
+
+
+def test_manual_split_text_newlines_are_canonicalized_without_hiding_state_drift() -> None:
+    fixture = golden_split_fixture()
+    reference = deepcopy(fixture["expected_leaf_rows"])
+    candidate = deepcopy(reference)
+    reference[0]["manual_override_state"] = {
+        "is_user_modified": True,
+        "split_basis": "first\r\nsecond",
+        "warning_flags": [],
+    }
+    candidate[0]["manual_override_state"] = {
+        "is_user_modified": True,
+        "split_basis": "first\nsecond",
+        "warning_flags": [],
+    }
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts=fixture["parent_amounts"],
+    )
+
+    assert result["ready"] is True
+    assert result["differences"] == []
+
+
 def test_split_duplicate_composite_persistence_key_is_red_even_with_new_leaf_id() -> None:
     fixture = golden_split_fixture()
     reference = fixture["expected_leaf_rows"]

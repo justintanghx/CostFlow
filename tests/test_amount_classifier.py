@@ -15,6 +15,12 @@ pytestmark = pytest.mark.unit
 
 
 class AmountClassifierTest(unittest.TestCase):
+    def test_large_residual_is_distributed_in_constant_work_per_leaf(self):
+        self.assertEqual(
+            amount_classifier_module._conserved_rounded_amounts(1_000_000, [1, 2, 3]),
+            [333332.33, 333333.33, 333334.34],
+        )
+
     def test_dynamic_project_patterns_are_reused_without_changing_matches(self):
         aliases = ("1049", "1049 woodland")
         amount_classifier_module._project_amount_pattern.cache_clear()

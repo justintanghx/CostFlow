@@ -490,8 +490,6 @@ class ProjectIndex:
         core = normalize_address_core(token)
         if not core:
             return []
-        hits: List[Project] = []
-        seen: Set[str] = set()
         # 修#13: token 有门牌号 d → 只需扫「同门牌号桶 + 无门牌号桶」(其余候选必被 _doors_compatible 丢);
         # token 无门牌号 → _doors_compatible 对所有候选放行, 必须扫全量。循环体内 _doors_compatible 保留
         # (桶已保证兼容, 冗余但零风险)。fuzzy 兜底仍用全量 _norm_core_choices(不变)。
@@ -504,10 +502,24 @@ class ProjectIndex:
             )
         else:
             candidates = self._norm_core_choices
+        exact_hits: List[Project] = []
+        exact_seen: Set[str] = set()
+        for norm_name, project in candidates:
+            if core != norm_name or not _doors_compatible(core, norm_name):
+                continue
+            pid = project.project_id.upper()
+            if pid not in exact_seen:
+                exact_seen.add(pid)
+                exact_hits.append(project)
+        if exact_hits:
+            return exact_hits
+
+        hits: List[Project] = []
+        seen: Set[str] = set()
         for norm_name, project in candidates:
             if not norm_name or not _doors_compatible(core, norm_name):
                 continue
-            if core == norm_name or core in norm_name or norm_name in core:
+            if core in norm_name or norm_name in core:
                 pid = project.project_id.upper()
                 if pid not in seen:
                     seen.add(pid)
@@ -563,26 +575,36 @@ class ProjectIndex:
                 if pool is self._fuzzy_choices
                 else [choice for choice, _project in pool]
             )
-            best = _rf_process.extractOne(
+            matches = _rf_process.extract(
                 query,
                 labels,
                 scorer=fuzz.WRatio,
                 score_cutoff=threshold,
+                limit=None,
             )
-            if best is None:
+            if not matches:
                 return None
-            _, score, idx = best
-            return (pool[idx][1], float(score))
+            top_score = float(matches[0][1])
+            top_projects = {
+                pool[index][1].project_id: pool[index][1]
+                for _label, score, index in matches
+                if float(score) == top_score
+            }
+            if len(top_projects) != 1:
+                return None
+            return (next(iter(top_projects.values())), top_score)
         # Fallback: difflib
         best_score = 0.0
-        best_proj: Optional[Project] = None
+        best_projects: Dict[str, Project] = {}
         for label, proj in pool:
             s = SequenceMatcher(None, query, label).ratio() * 100.0
             if s > best_score:
                 best_score = s
-                best_proj = proj
-        if best_proj and best_score >= threshold:
-            return (best_proj, best_score)
+                best_projects = {proj.project_id: proj}
+            elif s == best_score:
+                best_projects[proj.project_id] = proj
+        if len(best_projects) == 1 and best_score >= threshold:
+            return (next(iter(best_projects.values())), best_score)
         return None
 
     def _wrap(self, token: str, project: Project, method: str, score: float) -> ProjectMatch:

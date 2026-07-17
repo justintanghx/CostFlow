@@ -664,9 +664,11 @@ def _conserved_rounded_amounts(total: float, raw_amounts: Sequence[float]) -> li
     rounded_cents = [int(round(round(float(value or 0.0), 2) * 100)) for value in raw_amounts]
     residual = target_cents - sum(rounded_cents)
     step = 1 if residual > 0 else -1
-    for offset in range(abs(residual)):
-        index = len(rounded_cents) - 1 - (offset % len(rounded_cents))
-        rounded_cents[index] += step
+    cycles, remainder = divmod(abs(residual), len(rounded_cents))
+    if cycles:
+        rounded_cents = [value + step * cycles for value in rounded_cents]
+    for offset in range(remainder):
+        rounded_cents[len(rounded_cents) - 1 - offset] += step
     return [value / 100 for value in rounded_cents]
 
 

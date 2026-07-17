@@ -30,6 +30,17 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     return tmp_path, expected
 
 
+def test_contract_identity_normalization_does_not_fabricate_business_revisions() -> None:
+    sql = (
+        ROOT / "business_api" / "sql" / "041_contract_project_identity_normalization.sql"
+    ).read_text(encoding="utf-8")
+
+    assert "project_id=project.project_id" in sql
+    assert "project_id=contract.project_id" in sql
+    assert "revision=contract.revision+1" not in sql
+    assert "revision=line.revision+1" not in sql
+
+
 class _Result:
     def __init__(self, rows=()):
         self.rows = list(rows)

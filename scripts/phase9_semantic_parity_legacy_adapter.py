@@ -273,6 +273,33 @@ def _selected(row: Mapping[str, Any], fields: tuple[str, ...]) -> dict[str, Any]
     return {field: row.get(field) for field in fields}
 
 
+def _legacy_project_identity_by_token(context: Any) -> dict[str, str]:
+    candidates: dict[str, set[str]] = {}
+    rows = context.db.fetchall(
+        "SELECT project_id,project_number,project_name FROM cloud_project_master "
+        "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+        ("local",),
+    )
+    for raw in rows:
+        row = _mapping(raw)
+        project_id = str(row.get("project_id") or "").strip()
+        if not project_id:
+            continue
+        for value in (
+            row.get("project_id"),
+            row.get("project_number"),
+            row.get("project_name"),
+        ):
+            token = str(value or "").strip().casefold()
+            if token:
+                candidates.setdefault(token, set()).add(project_id)
+    return {
+        token: next(iter(project_ids))
+        for token, project_ids in candidates.items()
+        if len(project_ids) == 1
+    }
+
+
 def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
     """Read each fixed master/view fixture from its 2.1.27 DAO/presenter."""
     legacy_db = importlib.import_module("costflow.db")
@@ -432,24 +459,32 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
             }
         )
 
+    project_identity_by_token = _legacy_project_identity_by_token(context)
     contract_inputs = []
     contract_dao = legacy_db.ContractLedgerDAO(context.db)
     for raw_contract, raw_lines in contract_dao.list_with_lines("local"):
         contract = _mapping(raw_contract)
         contract_id = str(contract.get("id") or "")
+        stable_project_id = project_identity_by_token.get(
+            str(contract.get("project_id") or "").strip().casefold(),
+            str(contract.get("project_id") or "").strip(),
+        )
         lines = sorted(
             [
-                _selected(
-                    _mapping(line),
-                    (
-                        "id",
-                        "contract_id",
-                        "project_id",
-                        "scope_cost_code",
-                        "split_amount",
-                        "revision",
+                {
+                    **_selected(
+                        _mapping(line),
+                        (
+                            "id",
+                            "contract_id",
+                            "project_id",
+                            "scope_cost_code",
+                            "split_amount",
+                            "revision",
+                        ),
                     ),
-                )
+                    "project_id": stable_project_id,
+                }
                 for line in raw_lines
             ],
             key=lambda row: str(row.get("id") or ""),
@@ -457,31 +492,34 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
         contract_inputs.append(
             {
                 "record_identity": contract_id,
-                "project": str(contract.get("project_id") or ""),
+                "project": stable_project_id,
                 "cost_code": sorted(str(line.get("scope_cost_code") or "") for line in lines),
                 "amount": contract.get("contract_amount") or 0,
                 "contract_attribution": [contract_id],
                 "split_result": {
-                    "contract": _selected(
-                        contract,
-                        (
-                            "id",
-                            "project_id",
-                            "contract_no",
-                            "contract_name",
-                            "vendor_id",
-                            "vendor_name",
-                            "contract_amount",
-                            "signed_date",
-                            "remark",
-                            "contract_kind",
-                            "contracting_method",
-                            "award_status",
-                            "attachment_url",
-                            "preview_url",
-                            "download_url",
+                    "contract": {
+                        **_selected(
+                            contract,
+                            (
+                                "id",
+                                "project_id",
+                                "contract_no",
+                                "contract_name",
+                                "vendor_id",
+                                "vendor_name",
+                                "contract_amount",
+                                "signed_date",
+                                "remark",
+                                "contract_kind",
+                                "contracting_method",
+                                "award_status",
+                                "attachment_url",
+                                "preview_url",
+                                "download_url",
+                            ),
                         ),
-                    ),
+                        "project_id": stable_project_id,
+                    },
                     "lines": lines,
                 },
                 "revision": contract.get("revision"),

@@ -720,6 +720,73 @@ def test_real_cursor_uses_one_copy_for_the_complete_deterministic_leaf_set() -> 
     assert [line.split("\t")[4] for line in copied] == [row.row_id for row in rows]
 
 
+def test_automatic_projection_conserves_authoritative_parent_amount_to_cents() -> None:
+    source = _source_row()
+    source["amount"] = "10.00"
+    split_rows = [
+        leaf_projection.SplitRow(
+            row_id="leaf-1",
+            record_id=1,
+            parent_row_id=None,
+            level=3,
+            sort_order=1,
+            split_amount=3.33,
+        ),
+        leaf_projection.SplitRow(
+            row_id="leaf-2",
+            record_id=1,
+            parent_row_id=None,
+            level=3,
+            sort_order=2,
+            split_amount=6.66,
+        ),
+    ]
+
+    rows = _automatic_projection_rows(
+        source,
+        split_rows,
+        output_revision=7,
+        mapping=None,
+    )
+
+    assert [row.split_amount for row in rows] == [3.33, 6.67]
+    assert sum(row.split_amount for row in rows if row.is_leaf) == 10.0
+
+
+def test_cloud_project_and_cost_code_adapters_match_shared_legacy_authority() -> None:
+    project_index, _exact = _project_authority_from_rows(
+        [
+            {
+                "project_id": "project-uid",
+                "project_number": "S0014",
+                "project_name": "2 Lowery Drive",
+                "raw_json": {},
+            }
+        ]
+    )
+    project_match = project_index.resolve_one("2 Lowery Dr Atherton")
+    assert project_match.matched is not None
+    assert project_match.matched.project_id == "project-uid"
+
+    index = _cost_code_index_from_rows(
+        [
+            {
+                "code": "10-00-0010",
+                "description": "Later",
+                "desc_zh": "",
+                "sort_index": 1,
+            },
+            {
+                "code": "2-00-0010",
+                "description": "Earlier",
+                "desc_zh": "",
+                "sort_index": 99,
+            },
+        ]
+    )
+    assert [entry.code for entry in index.ordered] == ["2-00-0010", "10-00-0010"]
+
+
 def test_worker_source_payload_includes_business_input_and_excludes_transient_metadata() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
