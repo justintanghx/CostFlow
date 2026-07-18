@@ -19,6 +19,7 @@ from business_api.semantic_parity import (
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
     REQUIRED_VIEW_KEYS,
+    SEMANTIC_COMPARISON_FIELDS,
 )
 from business_api.semantic_parity_producers import (
     CLOUD_OPERATION_ADAPTERS,
@@ -35,6 +36,7 @@ from business_api.semantic_parity_producers import (
     project_budget_parity_view_path,
     reject_caller_control,
     resolve_view_paths,
+    semantic_record_from_input,
     tracked_execution_contract,
     validate_operation_inputs,
 )
@@ -163,6 +165,83 @@ def test_cloud_job_barrier_rejects_duplicate_logical_job_on_retry() -> None:
             run_id="semantic-run",
             timeout_seconds=1,
             poll_seconds=0,
+        )
+
+
+def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch) -> None:
+    submitted: list[str] = []
+    waited: list[str] = []
+
+    def submit(_url, *, body, **_kwargs):
+        job_type = str(body["job_type"])
+        submitted.append(job_type)
+        return 202, {"job_id": f"job-{job_type}"}, {}
+
+    def wait(_dsn, *, run_id):
+        waited.append(run_id)
+        return [
+            {
+                "job_id": f"job-{job_type}",
+                "job_type": job_type,
+                "status": "succeeded",
+                "output_revision": index,
+            }
+            for index, job_type in enumerate(submitted, start=1)
+        ]
+
+    monkeypatch.setattr(cloud, "_http_json", submit)
+    monkeypatch.setattr(cloud, "_wait_for_operation_jobs", wait)
+    trace: list[dict[str, object]] = []
+
+    receipts = cloud._run_baseline_projection_jobs(
+        dsn="postgresql://127.0.0.1/costflow_semantic_test",
+        api_url="http://127.0.0.1:8000",
+        token="token",
+        actor_session_id="session",
+        run_id="semantic-run",
+        api_trace=trace,
+    )
+
+    assert submitted == list(cloud._BASELINE_JOB_TYPES)
+    assert len(waited) == len(cloud._BASELINE_JOB_TYPES)
+    assert [row["job_type"] for row in receipts] == list(cloud._BASELINE_JOB_TYPES)
+    assert len({row["job_id"] for row in receipts}) == len(receipts)
+    assert [row["job_type"] for row in trace] == list(cloud._BASELINE_JOB_TYPES)
+
+
+def test_cloud_fixture_scope_fails_closed_on_prior_semantic_rows(monkeypatch) -> None:
+    import psycopg
+
+    class Cursor:
+        def execute(self, _sql, _params):
+            return None
+
+        @staticmethod
+        def fetchone():
+            return {"source_rows": 0, "contract_overrides": 2, "contracts": 0}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    class Connection:
+        @staticmethod
+        def cursor():
+            return Cursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: Connection())
+
+    with pytest.raises(ProducerInputError, match="stale_semantic_fixture_contamination"):
+        cloud._assert_clean_fixture_scope(
+            "postgresql://127.0.0.1/costflow_semantic_test"
         )
 
 
@@ -597,7 +676,9 @@ def test_cloud_readback_waits_only_for_current_run_jobs(monkeypatch) -> None:
 def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     source = inspect.getsource(cloud.main)
 
-    assert source.index("pg = _pg_readback(") < source.index("clients: dict[str, Any] = {}")
+    assert source.index("pg = _pg_readback(") < source.index(
+        "raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}"
+    )
     assert source.index("_wait_for_operation_jobs(") < source.index(
         "finance_fixture = _setup_complex_financial_fixture("
     )
@@ -698,7 +779,7 @@ def test_cloud_readback_job_wait_is_bounded(monkeypatch) -> None:
 
     monkeypatch.setattr(cloud.time, "sleep", sleep)
 
-    with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
+    with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_timeout"):
         cloud._wait_for_run_jobs(
             cursor,
             run_id="semantic-run",
@@ -1880,6 +1961,101 @@ def test_shared_canonical_view_projector_is_fixed_fourteen_view_contract() -> No
     assert all(payload["revision"] == "4" for payload in views.values())
     assert len({id(payload["details"]) for payload in views.values()}) == 1
     assert len({id(payload["summary"]) for payload in views.values()}) == 1
+
+
+def test_cloud_view_oracle_installs_pg_results_without_current_resolver() -> None:
+    source = inspect.getsource(legacy._cloud_view_worker) + inspect.getsource(
+        legacy._install_cloud_projection_rows
+    )
+
+    assert "_apply_approved_name_authority" not in source
+    assert "ProjectResolver" not in source
+    assert "recognized_project_id=str(raw.get(\"recognized_project_id\")" in source
+    assert "oracle.view_snapshot" in source
+
+
+def test_cloud_semantic_view_cells_preserve_amount_metric_meaning() -> None:
+    details = cloud._semantic_view_records(
+        [
+            {"row_id": "row-1", "metric": "subject_incurred_dynamic_cost", "value": 8},
+            {"row_id": "row-1", "metric": "subject_dynamic_cost", "value": 10},
+        ],
+        revision=4,
+    )
+
+    assert details[0]["record_identity"] == "row-1:subject_incurred_dynamic_cost"
+    assert details[0]["incurred_cost"] == "8"
+    assert details[1]["dynamic_cost"] == "10"
+    assert all(set(row) == set(SEMANTIC_COMPARISON_FIELDS) for row in details)
+
+
+def test_cloud_semantic_views_bind_shared_legacy_and_finance_contracts(
+    monkeypatch,
+) -> None:
+    source_record = {
+        "record_identity": "source:row-1",
+        "project": ["project-1"],
+        "cost_code": ["03-10"],
+        "amount": "10",
+        "contract_attribution": [],
+        "split_result": [],
+        "incurred_cost": "0",
+        "paid_amount": "0",
+        "pending_cost": "0",
+        "dynamic_cost": "0",
+        "remaining_unpaid": "0",
+        "budget_overrun": "0",
+        "deleted": False,
+        "revision": 4,
+    }
+    finance_record = semantic_record_from_input(
+        {
+            "record_identity": "finance-1",
+            "incurred_cost": 17_500,
+            "paid_amount": 14_000,
+            "pending_cost": 2_500,
+            "dynamic_cost": 20_000,
+            "remaining_unpaid": 6_000,
+            "budget_overrun": 0,
+        },
+        revision=7,
+    )
+    monkeypatch.setattr(
+        cloud,
+        "_semantic_records_from_cloud_pg",
+        lambda _pg: [source_record],
+    )
+    monkeypatch.setattr(
+        cloud,
+        "_project_budget_view_evidence",
+        lambda _response: {
+            "details": [source_record],
+            "summary": {"record_count": 1},
+            "revision": "4",
+            "content_hash": "project-budget-hash",
+        },
+    )
+    oracle_cells = {
+        view: [{"row_id": f"{view}-1", "metric": "split_amount", "value": 10}]
+        for view in cloud._LEGACY_VIEW_KEYS
+    }
+
+    views = cloud._semantic_cloud_views(
+        pg={},
+        raw_views={"project_budget": {}},
+        oracle_cells=oracle_cells,
+        finance_records=[finance_record],
+    )
+
+    assert set(views) == set(REQUIRED_VIEW_KEYS)
+    assert all(
+        set(views[view]["details"][0]) == set(SEMANTIC_COMPARISON_FIELDS)
+        for view in cloud._LEGACY_VIEW_KEYS
+    )
+    assert all(
+        views[view]["details"] == [finance_record]
+        for view in cloud._FINANCE_VIEW_KEYS
+    )
 
 
 def test_rule_oracle_sources_do_not_claim_approved_finance_is_legacy() -> None:

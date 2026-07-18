@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from business_api.flow_leaf_projection import (
     _copy_text_value,
     _cost_code_index_from_rows,
     _manual_rows,
+    _merge_manual_projection_rows,
     _persist_leaf_rows,
     _project_authority_from_rows,
     _project_automatic_chunk,
@@ -594,6 +596,39 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
     assert edited_row["recognized_cost_code"] == edited.recognized_cost_code
     assert edited_row["recognized_cost_code_desc"] == edited.recognized_cost_code_desc
     assert sum(not row["is_user_modified"] for row in persisted) == len(automatic) - 1
+
+
+@pytest.mark.parametrize("source_key", ["payment_lark", "ramp"])
+def test_level_zero_manual_leaf_survives_fresh_projection_baseline(
+    source_key: str,
+) -> None:
+    source = {
+        **_source_row(),
+        "source_key": source_key,
+        "flow_split_amount": "",
+        "sw_project_addr": "Project One",
+        "sw_cost_code": "01-00-0010",
+        "desc_project": "Project One",
+        "desc_details": "Project One",
+    }
+    automatic = _automatic_projection_rows(
+        source,
+        _oracle_rows(source),
+        output_revision=7,
+        mapping=None,
+    )
+    assert len(automatic) == 1
+    assert automatic[0].level == 0
+    manual = replace(
+        automatic[0],
+        recognized_project_state="user",
+        recognized_cost_code_state="user",
+        is_user_modified=True,
+    )
+
+    merged = _merge_manual_projection_rows(automatic, [manual])
+
+    assert merged == [manual]
 
 
 def test_manual_tree_keeps_blank_record_key_siblings_of_named_modified_row() -> None:

@@ -636,53 +636,21 @@ def classify_and_split(
     # 2) ④ percentage split (the % most often lives in 流程描述PROJECT/归属列).
     pct = _percentage_amounts(reason, details, project_text, project_tokens, total)
     if pct:
-        return _conserve_calculated_splits(total, pct)
+        return pct
 
     # 3) ①②③⑤ door-number keyed 工天/工时 split.
     keyed = _keyed_amounts(reason, details, project_tokens, total)
     if keyed:
-        return _conserve_calculated_splits(total, keyed)
+        return keyed
 
     # 4) legacy by-position split (door-less synthetic tokens only).
     positional = _positional_amounts(reason, details, project_tokens, total)
     if positional:
-        return _conserve_calculated_splits(total, positional)
+        return positional
 
     # 5) 平均拆分 — no per-project breakdown found; equal split + red flag.
-    amounts = _conserved_rounded_amounts(total, [total / n] * n) if total else [0.0] * n
-    return [
-        AmountSplit(project=project_tokens[i], amount=amounts[i], basis=BASIS_AVERAGE)
-        for i in range(n)
-    ]
-
-
-def _conserved_rounded_amounts(total: float, raw_amounts: Sequence[float]) -> list[float]:
-    """Round allocations to cents while distributing the residual deterministically."""
-    if not raw_amounts:
-        return []
-    target_cents = int(round(round(float(total or 0.0), 2) * 100))
-    rounded_cents = [int(round(round(float(value or 0.0), 2) * 100)) for value in raw_amounts]
-    residual = target_cents - sum(rounded_cents)
-    step = 1 if residual > 0 else -1
-    cycles, remainder = divmod(abs(residual), len(rounded_cents))
-    if cycles:
-        rounded_cents = [value + step * cycles for value in rounded_cents]
-    for offset in range(remainder):
-        rounded_cents[len(rounded_cents) - 1 - offset] += step
-    return [value / 100 for value in rounded_cents]
-
-
-def _conserve_calculated_splits(total: float, splits: Sequence[AmountSplit]) -> list[AmountSplit]:
-    amounts = _conserved_rounded_amounts(total, [split.amount for split in splits])
-    return [
-        AmountSplit(
-            project=split.project,
-            amount=amount,
-            basis=split.basis,
-            note=split.note,
-        )
-        for split, amount in zip(splits, amounts, strict=True)
-    ]
+    even = round(total / n, 2) if total else 0.0
+    return [AmountSplit(project=project_tokens[i], amount=even, basis=BASIS_AVERAGE) for i in range(n)]
 
 
 # ---------------------------------------------------------------------------

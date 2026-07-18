@@ -257,6 +257,118 @@ def _worker(
     return 0
 
 
+def _cloud_view_worker(
+    *,
+    artifact_path: Path,
+    db_path: Path,
+    projection_path: Path,
+    output: Path,
+    legacy_root: Path,
+    project_id: str,
+) -> int:
+    """Run only the approved 2.1.27 view oracle over exact Cloud PG rows."""
+    oracle = _load_legacy_correctness_oracle(legacy_root)
+    artifact = _load_json(artifact_path)
+    projection = _load_json(projection_path)
+    rows = projection.get("rows") if isinstance(projection, Mapping) else None
+    if not isinstance(rows, list) or not rows:
+        raise ProducerInputError("cloud_view_projection_rows_missing")
+    context = oracle.load_headless(str(db_path), copy_first=True)
+    if context is None:
+        raise ProducerInputError("legacy_oracle_database_unreadable")
+    try:
+        _hydrate_records_from_canonical(context, artifact)
+        _install_cloud_projection_rows(context, rows, oracle=oracle)
+        snapshot = oracle.view_snapshot(
+            context,
+            records=_records_for_project(context, project_id=project_id),
+        )
+        view_amount_cells = {
+            view: [
+                {"row_id": row_id, "metric": metric, "value": value}
+                for (row_id, metric), value in sorted(cells.items())
+            ]
+            for view, cells in snapshot.cells.items()
+        }
+        output.write_text(
+            json.dumps({"view_amount_cells": view_amount_cells}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    finally:
+        context.db.close()
+    return 0
+
+
+def _install_cloud_projection_rows(
+    context: Any,
+    rows: list[Mapping[str, Any]],
+    *,
+    oracle: Any,
+) -> None:
+    """Replace only the in-memory split tree with exact PostgreSQL readback."""
+    split_engine = importlib.import_module("costflow.split_engine")
+    record_by_key = {str(record.record_key or ""): record for record in context.records}
+    record_by_id = {int(record.record_id): record for record in context.records}
+    rows_by_record: dict[int, list[Any]] = {}
+    all_rows: dict[str, Any] = {}
+    vendor_by_record: dict[int, tuple[str, str]] = {}
+    for raw in rows:
+        source_key = str(raw.get("source_key") or "")
+        record_key = str(raw.get("record_key") or "")
+        record = record_by_key.get(record_key)
+        if record is None or not source_key:
+            raise ProducerInputError("cloud_view_projection_record_missing")
+        record_id = int(record.record_id)
+        row = split_engine.SplitRow(
+            row_id=str(raw.get("row_id") or ""),
+            record_id=record_id,
+            parent_row_id=str(raw.get("parent_row_id") or "") or None,
+            level=int(raw.get("level") or 0),
+            sort_order=int(raw.get("sort_order") or 0),
+            project_name=str(raw.get("project_name") or ""),
+            cost_code=str(raw.get("cost_code") or ""),
+            split_amount=float(Decimal(str(raw.get("split_amount") or 0))),
+            split_basis=str(raw.get("split_basis") or ""),
+            warning_flags=list(raw.get("warning_flags") or ()),
+            is_user_modified=bool(raw.get("is_user_modified")),
+            recognized_project_id=str(raw.get("recognized_project_id") or ""),
+            recognized_project_state=str(raw.get("recognized_project_state") or ""),
+            recognized_project_name=str(raw.get("recognized_project_name") or ""),
+            recognized_cost_code=str(raw.get("recognized_cost_code") or ""),
+            recognized_cost_code_state=str(raw.get("recognized_cost_code_state") or ""),
+            recognized_cost_code_desc=str(raw.get("recognized_cost_code_desc") or ""),
+        )
+        if not row.row_id or row.row_id in all_rows:
+            raise ProducerInputError("cloud_view_projection_row_identity_invalid")
+        rows_by_record.setdefault(record_id, []).append(row)
+        all_rows[row.row_id] = row
+        if bool(raw.get("is_leaf")):
+            vendor_by_record[record_id] = (
+                str(raw.get("vendor_id") or ""),
+                str(raw.get("vendor_name") or ""),
+            )
+    if set(rows_by_record) != {int(record.record_id) for record in context.records}:
+        raise ProducerInputError("cloud_view_projection_parent_set_mismatch")
+    for record_id, record_rows in rows_by_record.items():
+        record_rows.sort(key=lambda item: (item.sort_order, item.row_id))
+        record = record_by_id[record_id]
+        vendor_id, vendor_name = vendor_by_record.get(record_id, ("", ""))
+        derived = dict(record.derived or {})
+        derived["recognized_vendor_id"] = vendor_id
+        derived["recognized_vendor_name"] = vendor_name
+        record.derived = derived
+    context.engine.rows_by_record.clear()
+    context.engine.rows_by_record.update(rows_by_record)
+    context.engine.all_rows.clear()
+    context.engine.all_rows.update(all_rows)
+    context.contracts_by_row = oracle._build_contracts_by_row(
+        context.db,
+        context.records,
+        context.engine,
+        context.project_resolver,
+    )
+
+
 def _hydrate_records_from_canonical(context: Any, artifact: Mapping[str, Any]) -> None:
     """Run the mature oracle against the exact canonical source snapshot."""
 
@@ -998,11 +1110,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--legacy-db", type=Path)
     parser.add_argument("--legacy-root", type=Path)
     parser.add_argument("--project-id")
+    parser.add_argument("--cloud-view-worker", action="store_true")
+    parser.add_argument("--projection", type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.worker:
+        if args.worker or args.cloud_view_worker:
             if not args.artifact or not args.legacy_db or not args.legacy_root or not args.project_id:
                 raise ProducerInputError("legacy_worker_inputs_missing")
+            if args.cloud_view_worker:
+                if not args.projection:
+                    raise ProducerInputError("cloud_view_projection_missing")
+                return _cloud_view_worker(
+                    artifact_path=args.artifact,
+                    db_path=args.legacy_db,
+                    projection_path=args.projection,
+                    output=args.output,
+                    legacy_root=args.legacy_root,
+                    project_id=args.project_id,
+                )
             return _worker(
                 artifact_path=args.artifact,
                 db_path=args.legacy_db,

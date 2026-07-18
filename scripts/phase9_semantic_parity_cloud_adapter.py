@@ -8,7 +8,9 @@ import hashlib
 import json
 import math
 import os
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -40,6 +42,7 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     PROJECT_AREA_PARITY_FIELDS,
     ProducerInputError,
     build_cloud_operation_requests,
+    build_reference_views,
     canonical_hash,
     is_effective_in_dynamic_cost,
     normalize_fixture_semantic_records,
@@ -50,8 +53,13 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     semantic_record_from_input,
     tracked_execution_contract,
     validate_operation_inputs,
+    verify_legacy_root,
 )
 from costflow import __version__  # noqa: E402
+from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
+    copy_bound_sqlite_triplet,
+    load_canonical_input,
+)
 
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -61,6 +69,15 @@ _RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
 _RUN_JOB_TERMINAL_FAILURE_STATES = frozenset(
     {"dead", "dead_lettered", "cancelled"}
 )
+_BASELINE_JOB_TYPES = (
+    "rebuild_project_resolution",
+    "rebuild_split_rows",
+    "rebuild_vendor_resolution",
+    "recalculate_supplier_rollups",
+    "recalculate_contract_rollups",
+    "recalculate_project_rollups",
+    "capture_cost_report_snapshot",
+)
 _EXCLUDED_STAGING_VENDOR_IDS = ("golden-222-vendor",)
 _SEMANTIC_FIXTURE_SOURCE_PREFIX = "phase9.fixture.semantic."
 _MASTER_FIXTURE_VIEW_PATHS = {
@@ -68,6 +85,10 @@ _MASTER_FIXTURE_VIEW_PATHS = {
     "supplier": "/read-models/analysis/supplier",
     "off_process_cost": "/read-models/off-process-costs",
 }
+_LEGACY_VIEW_KEYS = frozenset({"flow", "cost_code", "supplier", "fee_category"})
+_FINANCE_VIEW_KEYS = frozenset(
+    {"cost_summary", "metrics", "payment", "cost_report", "off_process_cost"}
+)
 
 
 def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
@@ -225,6 +246,194 @@ def _view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
         "revision": revision,
         "content_hash": content_hash,
     }
+
+
+def _semantic_records_from_cloud_pg(pg: Mapping[str, Any]) -> list[dict[str, Any]]:
+    leaves = pg.get("leaf_rows")
+    sources = pg.get("source_rows")
+    if not isinstance(leaves, list) or not isinstance(sources, list):
+        raise ProducerInputError("cloud_semantic_view_source_missing")
+    leaves_by_parent: dict[str, list[dict[str, Any]]] = {}
+    for raw in leaves:
+        if not isinstance(raw, Mapping):
+            raise ProducerInputError("cloud_semantic_view_leaf_invalid")
+        parent = str(raw.get("parent_stable_identity") or "")
+        if not parent:
+            raise ProducerInputError("cloud_semantic_view_parent_missing")
+        leaves_by_parent.setdefault(parent, []).append(dict(raw))
+    records: list[dict[str, Any]] = []
+    for raw in sources:
+        if not isinstance(raw, Mapping):
+            raise ProducerInputError("cloud_semantic_view_source_invalid")
+        source_key = str(raw.get("source_key") or "")
+        record_key = str(raw.get("record_key") or "")
+        identity = f"{source_key}:{record_key}"
+        parent_leaves = sorted(
+            leaves_by_parent.pop(identity, []),
+            key=lambda row: (int(row.get("occurrence") or 0), str(row.get("record_key") or "")),
+        )
+        if not source_key or not record_key or not parent_leaves:
+            raise ProducerInputError("cloud_semantic_view_parent_incomplete")
+        records.append(
+            semantic_record_from_input(
+                {
+                    "record_identity": identity,
+                    "amount": raw.get("amount"),
+                    "project": sorted({str(row.get("project_id") or "") for row in parent_leaves}),
+                    "cost_code": sorted(
+                        {str(row.get("cost_code") or "") for row in parent_leaves}
+                    ),
+                    "contract_attribution": sorted(
+                        {
+                            str(contract_id)
+                            for row in parent_leaves
+                            for contract_id in row.get("contract_attribution") or ()
+                        }
+                    ),
+                    "split_result": parent_leaves,
+                },
+                revision=int(raw.get("revision") or 0),
+            )
+        )
+    if len(records) != 30_141 or leaves_by_parent:
+        raise ProducerInputError("cloud_semantic_view_parent_set_mismatch")
+    return records
+
+
+def _semantic_view_records(
+    cells: list[Mapping[str, Any]],
+    *,
+    revision: int,
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for cell in cells:
+        metric = str(cell.get("metric") or "")
+        value = cell.get("value")
+        semantic: dict[str, Any] = {
+            "record_identity": f"{cell.get('row_id')}:{metric}",
+            "amount": value,
+        }
+        if "incurred" in metric and "unincurred" not in metric:
+            semantic["incurred_cost"] = value
+        elif "paid" in metric:
+            semantic["paid_amount"] = value
+        elif "pending" in metric or "unincurred" in metric:
+            semantic["pending_cost"] = value
+        elif "dynamic" in metric:
+            semantic["dynamic_cost"] = value
+        elif "remaining" in metric:
+            semantic["remaining_unpaid"] = value
+        elif "overrun" in metric:
+            semantic["budget_overrun"] = value
+        records.append(semantic_record_from_input(semantic, revision=revision))
+    if not records:
+        raise ProducerInputError("cloud_semantic_view_snapshot_empty")
+    return records
+
+
+def _cloud_view_oracle_cells(
+    *,
+    producer: Mapping[str, Any],
+    projection_rows: list[Mapping[str, Any]],
+    project_id: str,
+) -> dict[str, list[dict[str, Any]]]:
+    canonical = producer.get("canonical_raw")
+    database = producer.get("legacy_oracle_db")
+    legacy_root = Path(str(producer.get("legacy_root") or ""))
+    if not isinstance(canonical, Mapping) or not isinstance(database, Mapping):
+        raise ProducerInputError("cloud_view_oracle_binding_missing")
+    verify_legacy_root(legacy_root)
+    artifact_path = Path(str(canonical.get("path") or ""))
+    load_canonical_input(artifact_path, str(canonical.get("sha256") or ""))
+    with tempfile.TemporaryDirectory(prefix="costflow-cloud-view-oracle-") as temp_dir:
+        temp = Path(temp_dir)
+        db_path = copy_bound_sqlite_triplet(database, temp / "bound-oracle")
+        projection_path = temp / "projection.json"
+        projection_path.write_text(
+            json.dumps(
+                {"rows": projection_rows},
+                ensure_ascii=False,
+                separators=(",", ":"),
+                default=str,
+            ),
+            encoding="utf-8",
+        )
+        output_path = temp / "view-cells.json"
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "phase9_semantic_parity_legacy_adapter.py"),
+                "--cloud-view-worker",
+                "--artifact",
+                str(artifact_path),
+                "--legacy-db",
+                str(db_path),
+                "--legacy-root",
+                str(legacy_root),
+                "--project-id",
+                project_id,
+                "--projection",
+                str(projection_path),
+                "--output",
+                str(output_path),
+            ],
+            cwd=legacy_root,
+            check=False,
+            capture_output=True,
+            timeout=7200,
+        )
+        if completed.returncode != 0 or not output_path.is_file():
+            raise ProducerInputError("cloud_view_oracle_execution_failed")
+        payload = json.loads(output_path.read_text(encoding="utf-8"))
+    cells = payload.get("view_amount_cells") if isinstance(payload, Mapping) else None
+    if not isinstance(cells, Mapping) or set(cells) != set(_LEGACY_VIEW_KEYS):
+        raise ProducerInputError("cloud_view_oracle_output_invalid")
+    return {
+        str(view): [dict(row) for row in rows]
+        for view, rows in cells.items()
+        if isinstance(rows, list)
+    }
+
+
+def _semantic_cloud_views(
+    *,
+    pg: Mapping[str, Any],
+    raw_views: Mapping[str, Mapping[str, Any]],
+    oracle_cells: Mapping[str, list[Mapping[str, Any]]],
+    finance_records: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    source_records = _semantic_records_from_cloud_pg(pg)
+    source_revision = max(int(row["revision"]) for row in source_records)
+    views = build_reference_views(source_records, revision=source_revision)
+    for view in _LEGACY_VIEW_KEYS:
+        details = _semantic_view_records(
+            list(oracle_cells.get(view) or ()),
+            revision=source_revision,
+        )
+        summary = {"record_count": len(details)}
+        views[view] = {
+            "details": details,
+            "summary": summary,
+            "revision": str(source_revision),
+            "content_hash": canonical_hash({"details": details, "summary": summary}),
+        }
+    views["project_budget"] = _project_budget_view_evidence(raw_views["project_budget"])
+    finance = complex_financial_golden_fixture()
+    if len(finance_records) != 1:
+        raise ProducerInputError("cloud_finance_view_record_invalid")
+    finance_summary = dict(finance["expected"])
+    finance_revision = str(finance_records[0]["revision"])
+    for view in _FINANCE_VIEW_KEYS:
+        details = [dict(finance_records[0])]
+        views[view] = {
+            "details": details,
+            "summary": finance_summary,
+            "revision": finance_revision,
+            "content_hash": canonical_hash(
+                {"details": details, "summary": finance_summary}
+            ),
+        }
+    return views
 
 
 def _response_payload(response: Mapping[str, Any]) -> Any:
@@ -960,6 +1169,89 @@ def _wait_for_operation_jobs(dsn: str, *, run_id: str) -> list[dict[str, Any]]:
         return _wait_for_run_jobs(cur, run_id=run_id)
 
 
+def _assert_clean_fixture_scope(dsn: str) -> None:
+    """Fail closed when a prior semantic run leaked into the production-parity scope."""
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select
+              (select count(*) from source_transactions
+               where source_key like %s) as source_rows,
+              (select count(*) from cloud_contract_row_overrides
+               where org_id='local'
+                 and coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window'
+                     ='semantic_parity') as contract_overrides,
+              (select count(*) from cloud_contract_ledger
+               where org_id='local' and id like 'semantic-%%') as contracts""",
+            (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
+        )
+        counts = dict(cur.fetchone() or {})
+    if any(int(counts.get(field) or 0) for field in ("source_rows", "contract_overrides", "contracts")):
+        raise ProducerInputError("stale_semantic_fixture_contamination")
+
+
+def _run_baseline_projection_jobs(
+    *,
+    dsn: str,
+    api_url: str,
+    token: str,
+    actor_session_id: str,
+    run_id: str,
+    api_trace: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Refresh the complete authoritative projection once, in dependency order."""
+    receipts: list[dict[str, Any]] = []
+    seen_job_ids: set[str] = set()
+    for index, job_type in enumerate(_BASELINE_JOB_TYPES, start=1):
+        operation_id = f"{run_id}:baseline:{index}:{job_type}"
+        started = time.perf_counter()
+        status, response, _headers = _http_json(
+            api_url,
+            method="POST",
+            path="/jobs",
+            token=token,
+            actor_session_id=actor_session_id,
+            operation_id=operation_id,
+            body={
+                "job_type": job_type,
+                "scope": {},
+                "payload": {},
+                "client_job_id": operation_id,
+                "project_ids": [],
+                "source_key": "",
+                "source_batch_id": "",
+                "idempotency_key": operation_id,
+            },
+        )
+        job_id = str(response.get("job_id") or "").strip()
+        if status not in {200, 201, 202} or not job_id or job_id in seen_job_ids:
+            raise ProducerInputError("cloud_baseline_job_submission_invalid")
+        seen_job_ids.add(job_id)
+        api_trace.append(
+            {
+                "method": "POST",
+                "path": "/jobs",
+                "status_code": status,
+                "operation_id": operation_id,
+                "abstract_operation": "baseline_projection",
+                "phase": "baseline",
+                "job_type": job_type,
+                "response_hash": canonical_hash(response),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
+            }
+        )
+        jobs = _wait_for_operation_jobs(dsn, run_id=run_id)
+        matching = [row for row in jobs if str(row.get("job_id") or "") == job_id]
+        if len(matching) != 1 or str(matching[0].get("status") or "") != "succeeded":
+            raise ProducerInputError("cloud_baseline_job_not_terminal")
+        receipts.append(dict(matching[0]))
+    return receipts
+
+
 def _commit_finance_fixture_mutation(
     *,
     api_url: str,
@@ -1541,20 +1833,22 @@ def _pg_readback(
             left join business_vendor_resolution_rows vendor
               on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
              and vendor.record_key=leaf.record_key
-            where leaf.org_id='local' and leaf.is_leaf=true
+            where leaf.org_id='local'
               and source.source_key not like %s
             order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id""",
             (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
-        raw_leaves = [_pg_evidence_row(row) for row in cur.fetchall()]
+        raw_projection_rows = [_pg_evidence_row(row) for row in cur.fetchall()]
+        raw_leaves = [row for row in raw_projection_rows if bool(row.get("is_leaf"))]
         cur.execute(
-            """select source_key,record_key,revision
+            """select source_key,record_key,amount,revision,is_deleted
             from source_transactions where coalesce(is_deleted,0)=0
               and source_key not like %s
             order by source_key,record_key""",
             (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
-        source = _source_partition_evidence([_pg_evidence_row(row) for row in cur.fetchall()])
+        source_rows = [_pg_evidence_row(row) for row in cur.fetchall()]
+        source = _source_partition_evidence(source_rows)
     if source_count != 30_141 or not mutations or not jobs:
         raise ProducerInputError("cloud_postgres_execution_incomplete")
     if not contract_target:
@@ -1593,6 +1887,8 @@ def _pg_readback(
         "mutations": mutations,
         "jobs": jobs,
         "leaf_rows": leaves,
+        "projection_rows": raw_projection_rows,
+        "source_rows": source_rows,
         "source": source,
         "ai_writeback": ai_writeback,
         "contract_target": dict(contract_target),
@@ -1932,6 +2228,16 @@ def main(argv: list[str] | None = None) -> int:
         if not all(sessions.values()):
             raise ProducerInputError("cloud_account_sessions_missing")
         run_id = f"semantic-{uuid.uuid4().hex}"
+        _assert_clean_fixture_scope(dsn)
+        api_trace: list[dict[str, Any]] = []
+        baseline_jobs = _run_baseline_projection_jobs(
+            dsn=dsn,
+            api_url=api_url,
+            token=tokens["account_a"],
+            actor_session_id=sessions["account_a"],
+            run_id=run_id,
+            api_trace=api_trace,
+        )
         runtime_scope = dict(producer.get("runtime_scope") or {})
         contract_row_id = _select_contract_target(
             dsn,
@@ -1955,7 +2261,6 @@ def main(argv: list[str] | None = None) -> int:
         off_process_parent_ids: list[str] = []
         contract_primary_target: dict[str, Any] | None = None
         contract_fixture_cleanup: dict[str, int] | None = None
-        api_trace = []
         for operation in REQUIRED_OPERATION_SEQUENCE:
             requests = build_cloud_operation_requests(
                 operation,
@@ -2065,10 +2370,9 @@ def main(argv: list[str] | None = None) -> int:
                 dsn,
                 fixture=finance_fixture,
             )
-        clients: dict[str, Any] = {}
-        raw_account_a_views: dict[str, Mapping[str, Any]] = {}
+        raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}
         for account, token in tokens.items():
-            views = {}
+            raw_views: dict[str, Mapping[str, Any]] = {}
             for view, path in view_paths.items():
                 def fetch_page(
                     page_path: str,
@@ -2088,14 +2392,32 @@ def main(argv: list[str] | None = None) -> int:
                     return page
 
                 response = _collect_paginated_view_response(str(path), fetch_page)
-                if account == "account_a":
-                    raw_account_a_views[str(view)] = response
-                views[str(view)] = (
-                    _project_budget_view_evidence(response)
-                    if view == "project_budget"
-                    else _view_evidence(response)
+                raw_views[str(view)] = response
+            raw_client_views[account] = raw_views
+        for view in view_paths:
+            account_hashes = {
+                canonical_hash(raw_client_views[account][str(view)])
+                for account in raw_client_views
+            }
+            if len(account_hashes) != 1:
+                raise ProducerInputError("cloud_view_cross_account_mismatch")
+        oracle_cells = _cloud_view_oracle_cells(
+            producer=producer,
+            projection_rows=list(pg["projection_rows"]),
+            project_id=str(runtime_scope.get("project_id") or ""),
+        )
+        clients = {
+            account: {
+                "views": _semantic_cloud_views(
+                    pg=pg,
+                    raw_views=raw_views,
+                    oracle_cells=oracle_cells,
+                    finance_records=finance_fixture_records,
                 )
-            clients[account] = {"views": views}
+            }
+            for account, raw_views in raw_client_views.items()
+        }
+        raw_account_a_views = raw_client_views["account_a"]
         _status, project_response, _headers = _http_json(
             api_url,
             method="GET",
@@ -2163,10 +2485,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             for key, value in operation_responses.items()
         }
+        pg_evidence = {
+            key: value
+            for key, value in pg.items()
+            if key not in {"projection_rows", "source_rows"}
+        }
         runtime_evidence = {
             "operation": operation_evidence,
             "view": clients["account_a"]["views"],
-            "postgres": pg,
+            "postgres": pg_evidence,
         }
         fixture_records = _cloud_master_fixture_records(
             view_responses=fixture_view_responses,
@@ -2229,11 +2556,30 @@ def main(argv: list[str] | None = None) -> int:
                     }
                     for row in pg["jobs"]
                 ],
+                "baseline_jobs": [
+                    {
+                        "job_id": str(row["job_id"]),
+                        "job_type": str(row["job_type"]),
+                        "status": str(row["status"]),
+                        "output_revision": int(row["output_revision"]),
+                    }
+                    for row in baseline_jobs
+                ],
                 "finance_fixture_cleanup": finance_fixture_cleanup,
                 "contract_fixture_cleanup": contract_fixture_cleanup,
                 "source_amount_binding": source_amount_binding,
+                "raw_view_receipts": {
+                    account: {
+                        view: {
+                            "revision": _response_revision(response),
+                            "content_hash": canonical_hash(response),
+                        }
+                        for view, response in views.items()
+                    }
+                    for account, views in raw_client_views.items()
+                },
             },
-            "postgres_readback_hash": canonical_hash(pg),
+            "postgres_readback_hash": canonical_hash(pg_evidence),
         }
         with args.output.open("x", encoding="utf-8", newline="\n") as stream:
             json.dump(evidence, stream, ensure_ascii=False, separators=(",", ":"))

@@ -15,11 +15,11 @@ pytestmark = pytest.mark.unit
 
 
 class AmountClassifierTest(unittest.TestCase):
-    def test_large_residual_is_distributed_in_constant_work_per_leaf(self):
-        self.assertEqual(
-            amount_classifier_module._conserved_rounded_amounts(1_000_000, [1, 2, 3]),
-            [333332.33, 333333.33, 333334.34],
-        )
+    def test_large_average_preserves_mature_per_leaf_rounding(self):
+        out = classify_and_split("", "general note only", "", ["A", "B", "C"], 1_000_000)
+
+        self.assertEqual([x.amount for x in out], [333333.33, 333333.33, 333333.33])
+        self.assertEqual(sum(x.amount for x in out), 999999.99)
 
     def test_dynamic_project_patterns_are_reused_without_changing_matches(self):
         aliases = ("1049", "1049 woodland")
@@ -83,11 +83,11 @@ class AmountClassifierTest(unittest.TestCase):
         self.assertEqual([x.basis for x in out], [BASIS_AVERAGE, BASIS_AVERAGE])
         self.assertEqual([x.amount for x in out], [50.5, 50.5])
 
-    def test_average_split_assigns_cent_residual_without_changing_row_count(self):
+    def test_average_split_preserves_mature_per_leaf_rounding(self):
         out = classify_and_split("", "general note only", "", ["A", "B", "C"], 100.0)
 
-        self.assertEqual([x.amount for x in out], [33.33, 33.33, 33.34])
-        self.assertEqual(sum(x.amount for x in out), 100.0)
+        self.assertEqual([x.amount for x in out], [33.33, 33.33, 33.33])
+        self.assertEqual(sum(x.amount for x in out), 99.99)
 
     def test_calculated_split_assigns_cent_residual_without_changing_basis(self):
         out = classify_and_split(
@@ -195,7 +195,7 @@ class AmountClassifierV2RealCasesTest(unittest.TestCase):
         self.assertEqual(len(out), 8)
         self.assertEqual([x.basis for x in out], [BASIS_AVERAGE] * 8)
         self.assertLessEqual(round(max(x.amount for x in out) - min(x.amount for x in out), 2), 0.01)
-        self.assertEqual(round(sum(x.amount for x in out), 2), 704.28)
+        self.assertEqual(round(sum(x.amount for x in out), 2), 704.24)
         self.assertAlmostEqual(sum(x.amount for x in out), 704.28, delta=0.2)
 
     def test_detail_total_ne_flow_amount_flags_mismatch_202306080002(self):
