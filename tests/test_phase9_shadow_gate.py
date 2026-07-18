@@ -39,6 +39,25 @@ def test_contract_identity_normalization_does_not_fabricate_business_revisions()
     assert "project_id=contract.project_id" in sql
     assert "revision=contract.revision+1" not in sql
     assert "revision=line.revision+1" not in sql
+    assert (
+        sql.index(
+            "alter table public.cloud_contract_ledger\n  disable trigger cf_reject_stale_write"
+        )
+        < sql.index("update public.cloud_contract_ledger contract")
+        < sql.index(
+            "alter table public.cloud_contract_ledger\n  enable trigger cf_reject_stale_write"
+        )
+    )
+    assert (
+        sql.index(
+            "alter table public.cloud_contract_ledger_lines\n"
+            "  disable trigger cf_reject_stale_write"
+        )
+        < sql.index("update public.cloud_contract_ledger_lines line")
+        < sql.index(
+            "alter table public.cloud_contract_ledger_lines\n  enable trigger cf_reject_stale_write"
+        )
+    )
 
 
 class _Result:
