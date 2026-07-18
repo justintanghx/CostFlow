@@ -57,6 +57,115 @@ legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
 cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
 
 
+class _RetryRunJobCursor:
+    def __init__(self, snapshots):
+        self._snapshots = iter(snapshots)
+        self._current = []
+        self.statements = []
+
+    def execute(self, statement, params):
+        self.statements.append((statement, params))
+        self._current = next(self._snapshots)
+
+    def fetchall(self):
+        return self._current
+
+
+def _retry_run_job(
+    *,
+    status,
+    attempts=1,
+    max_attempts=3,
+    output_revision=0,
+    job_id="job-1",
+):
+    return {
+        "job_id": job_id,
+        "operation_id": "semantic-run:operation",
+        "job_type": "recalculate_contract_rollups",
+        "status": status,
+        "output_revision": output_revision,
+        "attempts": attempts,
+        "max_attempts": max_attempts,
+        "not_before": None,
+        "cancel_requested_at": None,
+    }
+
+
+def test_cloud_job_barrier_waits_for_retryable_failure_without_resubmit() -> None:
+    cursor = _RetryRunJobCursor(
+        [
+            [_retry_run_job(status="failed", attempts=1)],
+            [_retry_run_job(status="succeeded", attempts=2, output_revision=17)],
+        ]
+    )
+
+    jobs = cloud._wait_for_run_jobs(
+        cursor,
+        run_id="semantic-run",
+        timeout_seconds=1,
+        poll_seconds=0,
+    )
+
+    assert jobs[0]["status"] == "succeeded"
+    assert jobs[0]["attempts"] == 2
+    assert len(cursor.statements) == 2
+    assert all(
+        statement.lstrip().lower().startswith("select ")
+        for statement, _ in cursor.statements
+    )
+
+
+def test_cloud_job_barrier_rejects_exhausted_retry() -> None:
+    cursor = _RetryRunJobCursor(
+        [[_retry_run_job(status="failed", attempts=3, max_attempts=3)]]
+    )
+
+    with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
+        cloud._wait_for_run_jobs(cursor, run_id="semantic-run", poll_seconds=0)
+
+
+@pytest.mark.parametrize("status", ["dead", "dead_lettered", "cancelled"])
+def test_cloud_job_barrier_rejects_terminal_failure(status) -> None:
+    cursor = _RetryRunJobCursor([[_retry_run_job(status=status)]])
+
+    with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
+        cloud._wait_for_run_jobs(cursor, run_id="semantic-run", poll_seconds=0)
+
+
+def test_cloud_job_barrier_rejects_success_without_output_revision() -> None:
+    cursor = _RetryRunJobCursor(
+        [[_retry_run_job(status="succeeded", output_revision=0)]]
+    )
+
+    with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
+        cloud._wait_for_run_jobs(cursor, run_id="semantic-run", poll_seconds=0)
+
+
+def test_cloud_job_barrier_rejects_duplicate_logical_job_on_retry() -> None:
+    cursor = _RetryRunJobCursor(
+        [
+            [_retry_run_job(status="failed", attempts=1, job_id="job-1")],
+            [
+                _retry_run_job(
+                    status="succeeded",
+                    attempts=2,
+                    output_revision=17,
+                    job_id="job-2",
+                )
+            ],
+        ]
+    )
+
+    with pytest.raises(ProducerInputError, match="cloud_postgres_duplicate_job"):
+        cloud._wait_for_run_jobs(
+            cursor,
+            run_id="semantic-run",
+            timeout_seconds=1,
+            poll_seconds=0,
+        )
+
+
 def test_legacy_project_identity_map_accepts_only_unique_exact_tokens() -> None:
     class _Db:
         @staticmethod
@@ -297,6 +406,8 @@ def test_contract_target_uses_unmodified_authoritative_leaf_in_requested_project
     assert "recognized_project_id=%s" in statement
     assert "join business_project_rollup_rows" in statement
     assert "override.row_id is null" in statement
+    assert "left join business_revisions revision" in statement
+    assert "revision.entity_key is null" in statement
     assert params == ("abstract-B001",)
 
 
@@ -1172,7 +1283,7 @@ def test_contract_cleanup_removes_only_run_created_fixture_rows(
 
         def __init__(self) -> None:
             self.calls = []
-            self._rowcounts = iter((2, 1, 2, 2))
+            self._rowcounts = iter((2, 1, 2, 2, 3))
 
         def __enter__(self):
             return self
@@ -1215,14 +1326,17 @@ def test_contract_cleanup_removes_only_run_created_fixture_rows(
         "override_rows": 1,
         "contract_line_rows": 2,
         "contract_rows": 2,
+        "revision_rows": 3,
     }
     assert connection.commits == 1
     statements = [statement for statement, _params in connection.cursor_value.calls]
     assert "business_contract_attribution_rows" in statements[0]
     assert all("source_window" in statement for statement in statements[1:3])
-    assert all("::jsonb" in statement for statement in statements)
+    assert all("::jsonb" in statement for statement in statements[:4])
     assert "contract_name=id" in statements[3]
     assert "raw_json" in statements[3]
+    assert "business_revisions" in statements[4]
+    assert "contract_ledger:semantic-" in statements[4]
 
 
 def test_cloud_source_amount_binding_fails_closed_on_contaminated_snapshot(

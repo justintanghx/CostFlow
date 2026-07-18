@@ -58,6 +58,9 @@ _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _RUN_JOB_WAIT_TIMEOUT_SECONDS = 900.0
 _RUN_JOB_POLL_SECONDS = 0.25
 _RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
+_RUN_JOB_TERMINAL_FAILURE_STATES = frozenset(
+    {"dead", "dead_lettered", "cancelled"}
+)
 _EXCLUDED_STAGING_VENDOR_IDS = ("golden-222-vendor",)
 _SEMANTIC_FIXTURE_SOURCE_PREFIX = "phase9.fixture.semantic."
 _MASTER_FIXTURE_VIEW_PATHS = {
@@ -667,11 +670,13 @@ def _select_contract_target(dsn: str, *, project_id: str) -> str:
              and rollup.project_id=leaf.recognized_project_id
             left join cloud_contract_row_overrides override
               on override.org_id=leaf.org_id and override.row_id=leaf.row_id
-             and coalesce(override.is_deleted,0)=0
+            left join business_revisions revision
+              on revision.entity_key='contract_row_override:' || leaf.row_id
             where leaf.org_id='local' and leaf.is_leaf=true
               and coalesce(source.is_deleted,0)=0
               and leaf.recognized_project_id=%s
               and override.row_id is null
+              and revision.entity_key is null
             order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id
             limit 1""",
             (clean_project_id,),
@@ -793,14 +798,35 @@ def _cleanup_contract_operation_fixture(
             (contract_ids,),
         )
         contract_rows = int(cur.rowcount)
+        cur.execute(
+            """delete from business_revisions
+            where entity_key=any(%s::text[])
+              and (
+                entity_key=%s
+                or entity_key like 'contract_ledger:semantic-%%'
+              )""",
+            (
+                [
+                    f"contract_row_override:{contract_row_id}",
+                    *(f"contract_ledger:{contract_id}" for contract_id in contract_ids),
+                ],
+                f"contract_row_override:{contract_row_id}",
+            ),
+        )
+        revision_rows = int(cur.rowcount)
         connection.commit()
-    if override_rows != 1 or contract_rows != len(contract_ids):
+    if (
+        override_rows != 1
+        or contract_rows != len(contract_ids)
+        or revision_rows != len(contract_ids) + 1
+    ):
         raise ProducerInputError("contract_fixture_cleanup_incomplete")
     return {
         "attribution_rows": attribution_rows,
         "override_rows": override_rows,
         "contract_line_rows": line_rows,
         "contract_rows": contract_rows,
+        "revision_rows": revision_rows,
     }
 
 
@@ -836,11 +862,38 @@ def _pg_evidence_row(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _read_run_jobs(cur: Any, *, run_id: str) -> list[dict[str, Any]]:
     cur.execute(
-        """select job_id,operation_id,job_type,status,output_revision
+        """select job_id,operation_id,job_type,status,output_revision,
+        attempts,max_attempts,not_before,cancel_requested_at
         from business_compute_jobs where operation_id like %s order by created_at,job_id""",
         (f"{run_id}:%",),
     )
     return [_pg_evidence_row(row) for row in cur.fetchall()]
+
+
+def _run_job_identities(jobs: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
+    identities: dict[tuple[str, str], str] = {}
+    for row in jobs:
+        logical_key = (
+            str(row.get("operation_id") or ""),
+            str(row.get("job_type") or ""),
+        )
+        job_id = str(row.get("job_id") or "")
+        if not all((*logical_key, job_id)):
+            raise ProducerInputError("cloud_postgres_job_identity_invalid")
+        existing = identities.setdefault(logical_key, job_id)
+        if existing != job_id:
+            raise ProducerInputError("cloud_postgres_duplicate_job")
+    return identities
+
+
+def _merge_run_job_identities(
+    known: dict[tuple[str, str], str],
+    jobs: list[dict[str, Any]],
+) -> None:
+    for logical_key, job_id in _run_job_identities(jobs).items():
+        existing = known.setdefault(logical_key, job_id)
+        if existing != job_id:
+            raise ProducerInputError("cloud_postgres_duplicate_job")
 
 
 def _wait_for_run_jobs(
@@ -854,6 +907,7 @@ def _wait_for_run_jobs(
     jobs = _read_run_jobs(cur, run_id=run_id)
     if not jobs:
         return []
+    known_job_ids = _run_job_identities(jobs)
     wait_budget = (
         _RUN_JOB_WAIT_TIMEOUT_SECONDS
         if timeout_seconds is None
@@ -861,20 +915,39 @@ def _wait_for_run_jobs(
     )
     deadline = time.monotonic() + wait_budget
     while True:
-        states = {str(row.get("status") or "") for row in jobs}
-        if any(state not in {*_RUN_JOB_ACTIVE_STATES, "succeeded"} for state in states):
-            raise ProducerInputError("cloud_postgres_jobs_not_terminal")
-        if states == {"succeeded"}:
-            if any(int(row.get("output_revision") or 0) < 1 for row in jobs):
+        waiting = False
+        for row in jobs:
+            state = str(row.get("status") or "")
+            if state == "succeeded":
+                if int(row.get("output_revision") or 0) < 1:
+                    raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+                continue
+            if state in _RUN_JOB_ACTIVE_STATES:
+                waiting = True
+                continue
+            if state == "failed":
+                attempts = int(row.get("attempts") or 0)
+                max_attempts = int(row.get("max_attempts") or 0)
+                if (
+                    attempts < max_attempts
+                    and row.get("cancel_requested_at") in {None, ""}
+                ):
+                    waiting = True
+                    continue
                 raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+            if state in _RUN_JOB_TERMINAL_FAILURE_STATES:
+                raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+            raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+        if not waiting:
             return jobs
         remaining_seconds = deadline - time.monotonic()
         if remaining_seconds <= 0:
-            raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+            raise ProducerInputError("cloud_postgres_jobs_timeout")
         time.sleep(min(max(0.0, poll_seconds), remaining_seconds))
         jobs = _read_run_jobs(cur, run_id=run_id)
         if not jobs:
             raise ProducerInputError("cloud_postgres_execution_incomplete")
+        _merge_run_job_identities(known_job_ids, jobs)
 
 
 def _wait_for_operation_jobs(dsn: str, *, run_id: str) -> list[dict[str, Any]]:
