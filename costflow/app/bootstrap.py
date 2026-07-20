@@ -18,6 +18,7 @@ are needed.
 import importlib.util
 import subprocess
 import sys
+from collections.abc import Sequence
 
 
 def _is_installed(module_name: str) -> bool:
@@ -70,3 +71,19 @@ def install_requirements():
         print("正在初始化 Playwright 浏览器内核 (仅首次需要，时间较长)...")
         subprocess.check_call([sys.executable, "-m", "playwright", "install", "chromium"])
         print("环境初始化完成！")
+
+
+def dispatch_packaged_mode(argv: Sequence[str]) -> int | None:
+    """Dispatch a release-only packaged mode before normal app startup.
+
+    The import stays lazy so ordinary desktop startup does not import QtTest or
+    the signed-acceptance driver.  Returning ``None`` means that no packaged
+    mode was requested.
+    """
+
+    arguments = [str(value) for value in argv]
+    if "--signed-gui-acceptance" not in arguments:
+        return None
+    from costflow.app.signed_gui_acceptance import run_cli
+
+    return int(run_cli(arguments))

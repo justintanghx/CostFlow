@@ -1,5 +1,16 @@
 # Phase 9A Plan Compliance Repair
 
+> **SUPERSEDED — DO NOT EXECUTE FOR COSTFLOW 2.2.2**
+>
+> This long-form record documents the already completed 2.2.0 Phase 9A repair
+> train and its historical waivers/artifacts. It is not a current task list,
+> source of authority, production runbook or reusable release evidence. The
+> sole executable 2.2.2 plan is
+> [`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md).
+> In particular, do not restore the local fallback/sync architecture, replay
+> local authority into PostgreSQL, reuse its waivers, or run its production
+> commands for 2.2.2.
+
 Last updated: 2026-07-09
 
 ## Emergency Deletion Audit Rule
@@ -33,10 +44,11 @@ Current 2026-07-09 classification:
   `costflow/services/source_sync.py`,
   `costflow/services/source_change_service.py`,
   `costflow/services/data_sources.py`,
-  `costflow/services/embed_browser.py`, and
-  `costflow/views/import_help_dialog.py`. These either belong to retired
-  local-source sync / dynamic-cost concepts, or to non-import online/help entry
-  points that are not part of the cloud authority model.
+  and `costflow/services/embed_browser.py`. These belong to retired local-source
+  sync, dynamic-cost or unconnected web-shortcut concepts. The restored
+  `costflow/views/import_help_dialog.py` is a shipping cloud-import help entry
+  and must remain reachable from the Data menu; it documents the current
+  `/imports/files` contracts and the two complete-form Ramp profiles.
 - Not safe to delete yet: runtime `flow_transactions` readers in
   `costflow/loader.py`, `costflow/master_data_sync.py`,
   `costflow/services/project_views.py`,
@@ -68,7 +80,8 @@ boundary that cannot be proven from table-level migration alone. It reports:
 
 - local runtime paths that still reference `flow_transactions`,
   `FlowTransactionDAO`, or `load_flow_transactions`;
-- retired local source/dynamic-cost/online-help files that must not return;
+- retired local source/dynamic-cost and unconnected web-shortcut files that
+  must not return; the current cloud import-help dialog is explicitly excluded;
 - business API routes and their current read/write granularity;
 - implemented `/imports/files` import types;
 - client business API endpoints.

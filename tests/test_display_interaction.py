@@ -58,6 +58,76 @@ def test_d2_closeevent_does_not_block_under_pytest(main_window):
     assert ev.isAccepted()  # 未被 event.ignore() 拦下
 
 
+def test_closeevent_waits_for_blocked_cloud_worker_before_destroying_window(
+    main_window,
+    monkeypatch,
+) -> None:
+    """A timed-out cloud QThread keeps the window alive until it really stops."""
+
+    from PyQt6.QtGui import QCloseEvent
+
+    from costflow.app import main_window as main_window_module
+
+    class _BlockedCloudWorker:
+        def __init__(self) -> None:
+            self.running = True
+            self.cancelled = False
+            self.wait_calls = []
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+        def wait(self, wait_ms: int) -> bool:
+            self.wait_calls.append(int(wait_ms))
+            return not self.running
+
+        def isRunning(self) -> bool:
+            return self.running
+
+    callbacks = []
+    close_calls = []
+    worker = _BlockedCloudWorker()
+    manual_import_worker = _BlockedCloudWorker()
+    business_import_worker = _BlockedCloudWorker()
+    main_window._v2_cloud_workers = [worker]
+    main_window._manual_source_import_worker = manual_import_worker
+    main_window._v2_business_import_worker = business_import_worker
+    monkeypatch.setattr(
+        main_window_module.QTimer,
+        "singleShot",
+        staticmethod(lambda _wait_ms, callback: callbacks.append(callback)),
+    )
+    monkeypatch.setattr(main_window, "close", lambda: close_calls.append(True))
+
+    event = QCloseEvent()
+    main_window.closeEvent(event)
+
+    assert not event.isAccepted()
+    for active_worker in (
+        worker,
+        manual_import_worker,
+        business_import_worker,
+    ):
+        assert active_worker.cancelled
+        assert active_worker.wait_calls == [3000]
+    retry_callbacks = [
+        callback
+        for callback in callbacks
+        if getattr(callback, "__name__", "")
+        == "_v2_retry_close_after_workers_stop"
+    ]
+    assert len(retry_callbacks) == 1
+    assert close_calls == []
+
+    worker.running = False
+    manual_import_worker.running = False
+    business_import_worker.running = False
+    retry_callbacks.pop()()
+
+    assert close_calls == [True]
+    assert main_window._v2_close_pending_workers == ()
+
+
 @pytest.mark.parametrize(
     ("language", "expected", "answer"),
     [

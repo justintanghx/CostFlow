@@ -15,6 +15,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_restore_business_verify as mod  # noqa: E402
 
+TABLE_NAMES = mod.EXPECTED_BUSINESS_TABLES
+TABLE_COUNT = len(TABLE_NAMES)
+
 
 def _sha256_lines(lines: list[str]) -> str:
     canonical = []
@@ -36,11 +39,12 @@ def _sha256_contract(value: Any) -> str:
 
 
 def _policy_contract() -> list[dict[str, Any]]:
+    first_table = TABLE_NAMES[0]
     return [
         {
             "schema": "public",
-            "table": "business_00",
-            "name": "business_00_scope",
+            "table": first_table,
+            "name": f"{first_table}_scope",
             "permissive": "PERMISSIVE",
             "roles": ["costflow_business"],
             "command": "ALL",
@@ -52,11 +56,11 @@ def _policy_contract() -> list[dict[str, Any]]:
 
 def _manifest_payload() -> dict[str, Any]:
     tables = []
-    for index in range(43):
+    for index, table_name in enumerate(TABLE_NAMES):
         row = json.dumps({"id": index}, separators=(",", ":"))
         tables.append(
             {
-                "name": f"business_{index:02d}",
+                "name": table_name,
                 "row_count": 1,
                 "content_sha256": _sha256_lines([row]),
                 "rls_enabled": True,
@@ -67,6 +71,7 @@ def _manifest_payload() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "evidence_type": "costflow.business_restore_expected.v1",
+        "business_table_manifest": mod.EXPECTED_BUSINESS_TABLE_MANIFEST,
         "business_tables": tables,
         "roles": [
             {
@@ -90,7 +95,7 @@ def _manifest_payload() -> dict[str, Any]:
                 "role": "costflow_business",
                 "object_type": "table",
                 "schema": "public",
-                "object": "business_00",
+                "object": TABLE_NAMES[0],
                 "privilege": "SELECT",
                 "allowed": True,
             }
@@ -181,8 +186,8 @@ class _Connection:
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None):
         if "costflow:table_inventory" in sql:
-            assert params == ([f"business_{index:02d}" for index in range(43)],)
-            names = [f"business_{index:02d}" for index in range(43)]
+            assert params == (list(TABLE_NAMES),)
+            names = list(TABLE_NAMES)
             if self.inventory_identity_mismatch:
                 names[-1] = "unexpected_business_table"
             # The SQL predicate limits the inventory to the frozen expected
@@ -194,7 +199,7 @@ class _Connection:
             match = re.search(r'FROM "public"\."([a-z0-9_]+)" AS t', sql)
             assert match is not None
             table = match.group(1)
-            index = int(table.rsplit("_", 1)[1])
+            index = TABLE_NAMES.index(table)
             row_id = 999 if table == self.changed_table else index
             return _Result([(json.dumps({"id": row_id}, separators=(",", ":")),)])
         if "costflow:roles" in sql:
@@ -217,14 +222,14 @@ class _Connection:
                 return _Result([("costflow_business", "postgres", False)])
             return _Result([])
         if "costflow:row_security" in sql:
-            return _Result([(f"business_{index:02d}", True, False) for index in range(43)])
+            return _Result([(name, True, False) for name in TABLE_NAMES])
         if "costflow:policies" in sql:
             return _Result(
                 [
                     (
                         "public",
-                        "business_00",
-                        "business_00_scope",
+                        TABLE_NAMES[0],
+                        f"{TABLE_NAMES[0]}_scope",
                         "PERMISSIVE",
                         ["costflow_business"],
                         "ALL",
@@ -278,7 +283,7 @@ def test_exact_application_restore_contract_passes_without_rendering_sensitive_f
         "transport": "loopback",
         "loopback_target_verified": True,
     }
-    assert evidence["business_tables"]["actual_count"] == 43
+    assert evidence["business_tables"]["actual_count"] == TABLE_COUNT
     assert evidence["business_tables"]["counts_match"] is True
     assert evidence["business_tables"]["content_hashes_match"] is True
     assert evidence["roles"]["costflow_business_login_least_privilege"] is True
@@ -286,7 +291,11 @@ def test_exact_application_restore_contract_passes_without_rendering_sensitive_f
     assert evidence["accounts"]["account_uuid_mfa_verified"] is True
     assert evidence["permissions"]["verified"] is True
     assert evidence["summary"] == {
-        "business_table_count": 43,
+        "business_table_count": TABLE_COUNT,
+        "business_table_manifest_sha256": mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
+            "sha256"
+        ],
+        "migration_last": "042",
         "all_table_data_match": True,
         "costflow_roles_verified": True,
         "costflow_business_login_least_privilege": True,
@@ -298,7 +307,7 @@ def test_exact_application_restore_contract_passes_without_rendering_sensitive_f
     rendered = output.getvalue()
     assert "private" not in rendered
     assert "11111111-1111-1111-1111-111111111111" not in rendered
-    assert "business_00" not in rendered
+    assert TABLE_NAMES[0] not in rendered
 
 
 def test_changed_business_content_fails_closed(tmp_path: Path) -> None:
@@ -307,7 +316,7 @@ def test_changed_business_content_fails_closed(tmp_path: Path) -> None:
 
     result = mod.main(
         environ=_environ(manifest),
-        connector=lambda _dsn: _Connection(changed_table="business_17"),
+        connector=lambda _dsn: _Connection(changed_table=TABLE_NAMES[17]),
         stdout=output,
     )
 
@@ -411,13 +420,13 @@ def test_business_table_inventory_missing_one_and_adding_one_fails_closed(
 
     assert result == 5
     evidence = json.loads(output.getvalue())
-    assert evidence["business_tables"]["actual_count"] == 43
+    assert evidence["business_tables"]["actual_count"] == TABLE_COUNT
     assert evidence["business_tables"]["identity_match"] is False
     assert "business_table_identity_mismatch" in evidence["failure_codes"]
     assert "unexpected_business_table" not in output.getvalue()
 
 
-def test_unrelated_post_d043_public_tables_do_not_expand_business_restore_scope(
+def test_unrelated_public_tables_do_not_expand_migration_manifest_scope(
     tmp_path: Path,
 ) -> None:
     manifest = _write_manifest(tmp_path)
@@ -433,7 +442,7 @@ def test_unrelated_post_d043_public_tables_do_not_expand_business_restore_scope(
 
     assert result == 0
     evidence = json.loads(output.getvalue())
-    assert evidence["business_tables"]["actual_count"] == 43
+    assert evidence["business_tables"]["actual_count"] == TABLE_COUNT
     assert evidence["business_tables"]["identity_match"] is True
 
 
@@ -522,7 +531,9 @@ def test_non_loopback_dsn_fails_before_connecting(tmp_path: Path) -> None:
     assert "prod.example" not in output.getvalue()
 
 
-def test_manifest_without_exact_43_tables_fails_before_connecting(tmp_path: Path) -> None:
+def test_manifest_without_exact_dynamic_table_set_fails_before_connecting(
+    tmp_path: Path,
+) -> None:
     payload = _manifest_payload()
     payload["business_tables"].pop()
     manifest = _write_manifest(tmp_path, payload)
@@ -531,6 +542,26 @@ def test_manifest_without_exact_43_tables_fails_before_connecting(tmp_path: Path
     result = mod.main(
         environ=_environ(manifest),
         connector=lambda _dsn: (_ for _ in ()).throw(AssertionError("must not connect")),
+        stdout=output,
+    )
+
+    assert result == 2
+    assert json.loads(output.getvalue())["error_code"] == "expected_manifest_invalid"
+
+
+def test_manifest_with_drifted_migration_table_hash_fails_before_connecting(
+    tmp_path: Path,
+) -> None:
+    payload = _manifest_payload()
+    payload["business_table_manifest"]["sha256"] = "f" * 64
+    manifest = _write_manifest(tmp_path, payload)
+    output = StringIO()
+
+    result = mod.main(
+        environ=_environ(manifest),
+        connector=lambda _dsn: (_ for _ in ()).throw(
+            AssertionError("must not connect")
+        ),
         stdout=output,
     )
 

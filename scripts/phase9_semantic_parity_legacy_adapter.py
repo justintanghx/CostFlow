@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Produce fixed semantic reference evidence from the approved 2.1.27 oracle.
+"""Produce composite semantic reference evidence from exact historical oracles.
 
-The 2.1.27 database is copied by its established ``correctness_oracle`` and is
-never connected to the current runtime.  User-approved post-2.1.27 semantics
-use code-owned independent invariants/shared pure modules and are labelled as
-such; they are never presented as legacy equivalence.
+Recognition is frozen from 2.1.27 and injected into the 2.2.0 P1 calculation
+pipeline.  The bound SQLite database is copied before either worker runs.
+User-approved 2.2.2 semantics use code-owned independent invariants/shared pure
+modules and are labelled as such; they are never presented as historical
+equivalence.
 """
 
 from __future__ import annotations
@@ -28,9 +29,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from business_api.semantic_parity import (  # noqa: E402
+    REQUIRED_ORACLE_PROFILES,
     REQUIRED_RULE_IDS,
+    REQUIRED_RULE_ORACLE_PROFILES,
     complex_financial_golden_fixture,
     golden_split_fixture,
+    oracle_rule_audit_metadata,
 )
 from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_FIXTURE_EVIDENCE,
@@ -39,31 +43,57 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     PROJECT_BUDGET_PARITY_PROJECT_ID,
     ProducerInputError,
     apply_reference_operations,
-    build_reference_views,
     canonical_hash,
     is_effective_in_dynamic_cost,
     normalize_fixture_semantic_records,
     normalize_project_budget_view,
+    oracle_profile_contract_hash,
     reject_caller_control,
     semantic_record_from_input,
     tracked_execution_contract,
-    verify_legacy_root,
+    verify_oracle_root,
+)
+from costflow.constants import (  # noqa: E402
+    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
 )
 
 SCHEMA_VERSION = "costflow.semantic_parity_legacy_actual.v2"
-SOURCE_COUNTS = {"speed_lark": 24_295, "payment_lark": 2_770, "ramp": 3_076}
+SOURCE_COUNTS = dict(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS)
+SOURCE_TOTAL = sum(SOURCE_COUNTS.values())
 _SQLITE_COMPONENT_SUFFIXES = {"database": "", "wal": "-wal", "shm": "-shm"}
-
-_USER_APPROVED_RULES = frozenset(
-    {
-        "finance.six_metrics",
-        "finance.off_process",
-        "finance.summary_views",
-        "lifecycle.delete_restore",
-        "mutation.revision_idempotency",
-    }
+COMPOSITE_WIDGET_VIEW_KEYS = (
+    "project_budget",
+    "payment",
+    "metrics",
+    "cost_report",
 )
-_SHARED_CANONICAL_RULES = frozenset({"ai.result_writeback"})
+_WIDGET_BINDING_SCHEMA_VERSION = "costflow.composite_widget_oracle_binding.v2"
+_WIDGET_WORKER_SCHEMA_VERSION = "costflow.composite_widget_oracle_worker.v1"
+_COST_CODE_DISPLAY_BINDING_SCHEMA_VERSION = (
+    "costflow.cost_code_display_oracle_binding.v2"
+)
+_COST_CODE_DISPLAY_WORKER_SCHEMA_VERSION = (
+    "costflow.cost_code_display_oracle_worker.v1"
+)
+_INPUT_DESCRIPTOR_SCHEMA_VERSION = "costflow.canonical_oracle_input.v1"
+_CURRENT_CLOUD_APPROVAL_REFERENCE = (
+    "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
+)
+_COST_REPORT_CURRENT_CLOUD_ACTIONS = {
+    "capture_action": {
+        "kind": "server_job",
+        "method": "POST",
+        "path": "/jobs",
+        "job_type": "capture_cost_report_snapshot",
+        "scope_type": "project",
+    },
+    "history_action": {
+        "kind": "cloud_snapshot_history",
+        "method": "GET",
+        "path": "/runtime/snapshots",
+    },
+    "export_authority": "cloud_snapshot_payload",
+}
 
 
 def _sha256(path: Path) -> str:
@@ -72,6 +102,559 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _is_lower_hex64(value: Any) -> bool:
+    text = str(value or "")
+    return len(text) == 64 and all(char in "0123456789abcdef" for char in text)
+
+
+def _canonical_input_descriptors(
+    input_payloads: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    descriptors: dict[str, dict[str, Any]] = {}
+    for raw_key, value in sorted(input_payloads.items()):
+        key = str(raw_key).strip()
+        if not key:
+            raise ProducerInputError("calculation_oracle_input_key_invalid")
+        try:
+            payload = json.loads(
+                json.dumps(
+                    value,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+            )
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ProducerInputError(
+                f"calculation_oracle_input_not_canonical:{key}"
+            ) from exc
+        descriptors[key] = {
+            "schema_version": _INPUT_DESCRIPTOR_SCHEMA_VERSION,
+            "payload": payload,
+            "sha256": canonical_hash(payload),
+        }
+    return descriptors
+
+
+def _validate_input_descriptors(
+    *,
+    label: str,
+    input_hashes: Any,
+    input_descriptors: Any,
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    if not isinstance(input_hashes, Mapping) or not input_hashes:
+        raise ProducerInputError(f"{label}_input_hashes_missing")
+    if not isinstance(input_descriptors, Mapping) or set(input_descriptors) != set(
+        input_hashes
+    ):
+        raise ProducerInputError(f"{label}_input_descriptors_incomplete")
+    normalized_hashes: dict[str, str] = {}
+    normalized_descriptors: dict[str, dict[str, Any]] = {}
+    for raw_key, raw_hash in input_hashes.items():
+        key = str(raw_key).strip()
+        value_hash = str(raw_hash or "")
+        raw_descriptor = input_descriptors.get(raw_key)
+        if (
+            not key
+            or raw_key != key
+            or not _is_lower_hex64(value_hash)
+            or not isinstance(raw_descriptor, Mapping)
+            or set(raw_descriptor) != {"schema_version", "payload", "sha256"}
+            or raw_descriptor.get("schema_version")
+            != _INPUT_DESCRIPTOR_SCHEMA_VERSION
+            or not _is_lower_hex64(raw_descriptor.get("sha256"))
+        ):
+            raise ProducerInputError(f"{label}_input_descriptor_invalid")
+        payload_hash = canonical_hash(raw_descriptor.get("payload"))
+        if payload_hash != value_hash or raw_descriptor.get("sha256") != value_hash:
+            raise ProducerInputError(f"{label}_input_descriptor_hash_mismatch")
+        normalized_hashes[key] = value_hash
+        normalized_descriptors[key] = dict(raw_descriptor)
+    return normalized_hashes, normalized_descriptors
+
+
+def _validate_module_receipts(
+    *,
+    label: str,
+    raw_receipts: Any,
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_receipts, list) or not raw_receipts:
+        raise ProducerInputError(f"{label}_module_receipts_missing")
+    normalized_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
+    for raw_module in raw_receipts:
+        if not isinstance(raw_module, Mapping):
+            raise ProducerInputError(f"{label}_module_receipt_invalid")
+        module = dict(raw_module)
+        module_name = str(module.get("module") or "")
+        relative_path = str(module.get("relative_path") or "")
+        symbols = module.get("symbols")
+        identity = (module_name, relative_path)
+        if (
+            set(module) != {"module", "relative_path", "sha256", "symbols"}
+            or not module_name.startswith("costflow.")
+            or relative_path != f"{module_name.replace('.', '/')}.py"
+            or not _is_lower_hex64(module.get("sha256"))
+            or not isinstance(symbols, list)
+            or not symbols
+            or any(
+                not isinstance(symbol, str) or not symbol.strip()
+                for symbol in symbols
+            )
+            or len(set(symbols)) != len(symbols)
+        ):
+            raise ProducerInputError(f"{label}_module_receipt_invalid")
+        previous = normalized_by_identity.get(identity)
+        if previous is None:
+            normalized_by_identity[identity] = module
+        elif previous["sha256"] != module["sha256"]:
+            raise ProducerInputError(f"{label}_module_receipt_invalid")
+        else:
+            previous["symbols"] = sorted(
+                {*previous["symbols"], *module["symbols"]}
+            )
+    return [
+        normalized_by_identity[identity]
+        for identity in sorted(normalized_by_identity)
+    ]
+
+
+def _section_binding(
+    *,
+    oracle_profile: str,
+    payload: Any,
+) -> dict[str, Any]:
+    profile = REQUIRED_ORACLE_PROFILES.get(oracle_profile)
+    if not isinstance(profile, Mapping):
+        raise ProducerInputError("oracle_section_profile_invalid")
+    return {
+        "oracle_profile": oracle_profile,
+        "approval_reference": (
+            _CURRENT_CLOUD_APPROVAL_REFERENCE
+            if oracle_profile == "current_cloud_architecture"
+            else profile.get("approval_reference")
+        ),
+        "binding_hash": canonical_hash(payload),
+    }
+
+
+def _widget_payload_sections(
+    view_key: str,
+    payload: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    normalized = dict(payload)
+    if view_key != "cost_report":
+        return normalized, {}
+    action_fields = set(_COST_REPORT_CURRENT_CLOUD_ACTIONS)
+    if not action_fields.issubset(normalized):
+        raise ProducerInputError("calculation_cost_report_actions_missing")
+    return (
+        {key: value for key, value in normalized.items() if key not in action_fields},
+        {key: normalized[key] for key in sorted(action_fields)},
+    )
+
+
+def _bound_module_receipt(
+    module: Any,
+    *,
+    oracle_root: Path,
+    symbols: tuple[str, ...],
+) -> dict[str, Any]:
+    """Bind an executed historical callable to bytes inside the exact root."""
+
+    root = oracle_root.resolve()
+    path = Path(str(getattr(module, "__file__", "") or "")).resolve()
+    if not path.is_file() or not path.is_relative_to(root):
+        raise ProducerInputError("calculation_oracle_module_path_mismatch")
+    if any(not callable(getattr(module, symbol, None)) for symbol in symbols):
+        raise ProducerInputError("calculation_oracle_callable_missing")
+    return {
+        "module": str(getattr(module, "__name__", "") or ""),
+        "relative_path": path.relative_to(root).as_posix(),
+        "sha256": _sha256(path),
+        "symbols": list(symbols),
+    }
+
+
+def _validate_widget_worker_receipt(
+    view_key: str,
+    receipt: Any,
+) -> tuple[
+    dict[str, Any],
+    dict[str, str],
+    dict[str, dict[str, Any]],
+    list[dict[str, Any]],
+]:
+    if not isinstance(receipt, Mapping):
+        raise ProducerInputError(
+            f"calculation_widget_oracle_receipt_missing:{view_key}"
+        )
+    if receipt.get("schema_version") != _WIDGET_WORKER_SCHEMA_VERSION:
+        raise ProducerInputError(
+            f"calculation_widget_oracle_receipt_schema_invalid:{view_key}"
+        )
+    payload = receipt.get("payload")
+    if not isinstance(payload, Mapping) or not payload:
+        raise ProducerInputError(
+            f"calculation_widget_oracle_payload_missing:{view_key}"
+        )
+    normalized_hashes, normalized_descriptors = _validate_input_descriptors(
+        label=f"calculation_widget_oracle:{view_key}",
+        input_hashes=receipt.get("input_hashes"),
+        input_descriptors=receipt.get("input_descriptors"),
+    )
+    normalized_modules = _validate_module_receipts(
+        label=f"calculation_widget_oracle:{view_key}",
+        raw_receipts=receipt.get("module_receipts"),
+    )
+    return (
+        dict(payload),
+        normalized_hashes,
+        normalized_descriptors,
+        normalized_modules,
+    )
+
+
+def _bind_widget_oracles(
+    views: dict[str, dict[str, Any]],
+    worker_receipts: Any,
+    *,
+    calculation_identity: Mapping[str, Any],
+    calculation_root: Path | str,
+) -> dict[str, dict[str, Any]]:
+    """Bind exact-worker widget payloads without consulting Cloud actual data."""
+
+    if not isinstance(worker_receipts, Mapping) or set(worker_receipts) != set(
+        COMPOSITE_WIDGET_VIEW_KEYS
+    ):
+        raise ProducerInputError("calculation_widget_oracle_set_incomplete")
+    if (
+        calculation_identity.get("profile_id") != "calculation_2_2_0_p1"
+        or not str(calculation_identity.get("commit") or "")
+        or not str(calculation_identity.get("tree") or "")
+    ):
+        raise ProducerInputError("calculation_widget_oracle_identity_invalid")
+    root = Path(calculation_root).resolve(strict=False)
+    if not root.is_dir():
+        raise ProducerInputError("calculation_widget_oracle_root_invalid")
+    root_binding = {"path": str(root), **dict(calculation_identity)}
+    bindings: dict[str, dict[str, Any]] = {}
+    for view_key in COMPOSITE_WIDGET_VIEW_KEYS:
+        view = views.get(view_key)
+        if not isinstance(view, dict):
+            raise ProducerInputError(
+                f"calculation_widget_oracle_view_missing:{view_key}"
+            )
+        (
+            worker_payload,
+            input_hashes,
+            input_descriptors,
+            module_receipts,
+        ) = _validate_widget_worker_receipt(
+            view_key, worker_receipts[view_key]
+        )
+        payload = dict(worker_payload)
+        if view_key == "cost_report":
+            overlap = set(payload) & set(_COST_REPORT_CURRENT_CLOUD_ACTIONS)
+            if overlap:
+                raise ProducerInputError(
+                    "calculation_cost_report_current_action_leakage"
+                )
+            payload.update(_COST_REPORT_CURRENT_CLOUD_ACTIONS)
+        data_payload, action_payload = _widget_payload_sections(view_key, payload)
+        payload_hash = canonical_hash(payload)
+        worker_receipt_hash = canonical_hash(
+            {
+                "input_hashes": input_hashes,
+                "input_descriptors": input_descriptors,
+                "module_receipts": module_receipts,
+                "payload_hash": canonical_hash(worker_payload),
+            }
+        )
+        section_bindings = {
+            "data": _section_binding(
+                oracle_profile="calculation_2_2_0_p1",
+                payload=data_payload,
+            ),
+            "actions": _section_binding(
+                oracle_profile="current_cloud_architecture",
+                payload=action_payload,
+            ),
+        }
+        binding = {
+            "schema_version": _WIDGET_BINDING_SCHEMA_VERSION,
+            "oracle_identity": dict(calculation_identity),
+            "calculation_root": root_binding,
+            "input_hashes": input_hashes,
+            "input_descriptors": input_descriptors,
+            "module_receipts": module_receipts,
+            "payload_hash": payload_hash,
+            "worker_receipt_hash": worker_receipt_hash,
+            "section_bindings": section_bindings,
+        }
+        view["widget_oracle"] = payload
+        view["widget_oracle_binding"] = binding
+        bindings[view_key] = binding
+    return bindings
+
+
+def _widget_worker_receipt(
+    payload: Mapping[str, Any],
+    *,
+    input_payloads: Mapping[str, Any],
+    module_receipts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if not input_payloads:
+        raise ProducerInputError("calculation_widget_oracle_inputs_missing")
+    input_descriptors = _canonical_input_descriptors(input_payloads)
+    return {
+        "schema_version": _WIDGET_WORKER_SCHEMA_VERSION,
+        "payload": dict(payload),
+        "input_hashes": {
+            key: descriptor["sha256"]
+            for key, descriptor in input_descriptors.items()
+        },
+        "input_descriptors": input_descriptors,
+        "module_receipts": module_receipts,
+    }
+
+
+def _validate_cost_code_display_worker_receipt(
+    receipt: Any,
+) -> tuple[
+    dict[str, Any],
+    dict[str, str],
+    dict[str, dict[str, Any]],
+    list[dict[str, Any]],
+]:
+    if not isinstance(receipt, Mapping):
+        raise ProducerInputError("calculation_cost_code_display_receipt_missing")
+    if (
+        receipt.get("schema_version")
+        != _COST_CODE_DISPLAY_WORKER_SCHEMA_VERSION
+    ):
+        raise ProducerInputError(
+            "calculation_cost_code_display_receipt_schema_invalid"
+        )
+    payload = receipt.get("payload")
+    if not isinstance(payload, Mapping) or not payload:
+        raise ProducerInputError("calculation_cost_code_display_payload_missing")
+    normalized_hashes, normalized_descriptors = _validate_input_descriptors(
+        label="calculation_cost_code_display",
+        input_hashes=receipt.get("input_hashes"),
+        input_descriptors=receipt.get("input_descriptors"),
+    )
+    normalized_modules = _validate_module_receipts(
+        label="calculation_cost_code_display",
+        raw_receipts=receipt.get("module_receipts"),
+    )
+    return (
+        dict(payload),
+        normalized_hashes,
+        normalized_descriptors,
+        normalized_modules,
+    )
+
+
+def _bind_cost_code_display_oracle(
+    view: dict[str, Any],
+    worker_receipt: Any,
+    *,
+    calculation_identity: Mapping[str, Any],
+    calculation_root: Path | str,
+) -> dict[str, Any]:
+    if (
+        calculation_identity.get("profile_id") != "calculation_2_2_0_p1"
+        or not str(calculation_identity.get("commit") or "")
+        or not str(calculation_identity.get("tree") or "")
+    ):
+        raise ProducerInputError(
+            "calculation_cost_code_display_identity_invalid"
+        )
+    root = Path(calculation_root).resolve(strict=False)
+    if not root.is_dir():
+        raise ProducerInputError(
+            "calculation_cost_code_display_root_invalid"
+        )
+    payload, input_hashes, input_descriptors, module_receipts = (
+        _validate_cost_code_display_worker_receipt(worker_receipt)
+    )
+    payload_hash = canonical_hash(payload)
+    worker_receipt_hash = canonical_hash(
+        {
+            "input_hashes": input_hashes,
+            "input_descriptors": input_descriptors,
+            "module_receipts": module_receipts,
+            "payload_hash": payload_hash,
+        }
+    )
+    binding = {
+        "schema_version": _COST_CODE_DISPLAY_BINDING_SCHEMA_VERSION,
+        "oracle_identity": dict(calculation_identity),
+        "calculation_root": {
+            "path": str(root),
+            **dict(calculation_identity),
+        },
+        "input_hashes": input_hashes,
+        "input_descriptors": input_descriptors,
+        "module_receipts": module_receipts,
+        "payload_hash": payload_hash,
+        "worker_receipt_hash": worker_receipt_hash,
+        "section_bindings": {
+            "data": _section_binding(
+                oracle_profile="calculation_2_2_0_p1",
+                payload=payload,
+            )
+        },
+    }
+    view["display_oracle"] = payload
+    view["display_oracle_binding"] = binding
+    return binding
+
+
+def _cost_code_display_worker_receipt(
+    payload: Mapping[str, Any],
+    *,
+    input_payloads: Mapping[str, Any],
+    module_receipts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if not input_payloads:
+        raise ProducerInputError("calculation_cost_code_display_inputs_missing")
+    input_descriptors = _canonical_input_descriptors(input_payloads)
+    return {
+        "schema_version": _COST_CODE_DISPLAY_WORKER_SCHEMA_VERSION,
+        "payload": dict(payload),
+        "input_hashes": {
+            key: descriptor["sha256"]
+            for key, descriptor in input_descriptors.items()
+        },
+        "input_descriptors": input_descriptors,
+        "module_receipts": module_receipts,
+    }
+
+
+def _exercise_legacy_lifecycle(
+    context: Any,
+    *,
+    oracle_root: Path,
+) -> dict[str, Any]:
+    """Execute the exact 2.2.0 snapshot/delete/restore/idempotency path."""
+
+    split_engine = importlib.import_module("costflow.split_engine")
+    module_receipt = _bound_module_receipt(
+        split_engine,
+        oracle_root=oracle_root,
+        symbols=("SplitEngine",),
+    )
+    if not isinstance(context.engine, split_engine.SplitEngine):
+        raise ProducerInputError("calculation_lifecycle_engine_identity_mismatch")
+    methods = ("snapshot_subtree", "delete_row", "restore_rows")
+    if any(not callable(getattr(context.engine, method, None)) for method in methods):
+        raise ProducerInputError("calculation_lifecycle_callable_missing")
+    leaves = sorted(
+        _legacy_leaf_rows(context.engine),
+        key=lambda row: (int(row.record_id), int(row.sort_order), str(row.row_id)),
+    )
+    if not leaves:
+        raise ProducerInputError("calculation_lifecycle_target_missing")
+    target = leaves[0]
+    row_id = str(target.row_id)
+    snapshot = context.engine.snapshot_subtree(row_id)
+    if not snapshot:
+        raise ProducerInputError("calculation_lifecycle_snapshot_empty")
+    snapshot_hash = canonical_hash(snapshot)
+    warnings = context.engine.delete_row(row_id)
+    if row_id in context.engine.all_rows:
+        raise ProducerInputError("calculation_lifecycle_delete_failed")
+    affected = context.engine.restore_rows(snapshot)
+    restored = context.engine.snapshot_subtree(row_id)
+    if canonical_hash(restored) != snapshot_hash:
+        raise ProducerInputError("calculation_lifecycle_restore_mismatch")
+    second_restore = context.engine.restore_rows(snapshot)
+    if second_restore:
+        raise ProducerInputError("calculation_lifecycle_restore_not_idempotent")
+    return {
+        "target": (
+            "costflow.split_engine.SplitEngine."
+            "snapshot_subtree/delete_row/restore_rows"
+        ),
+        "module_receipt": module_receipt,
+        "record_id_hash": canonical_hash(int(target.record_id)),
+        "row_id_hash": canonical_hash(row_id),
+        "snapshot_row_count": len(snapshot),
+        "snapshot_hash": snapshot_hash,
+        "delete_warning_count": len(warnings or ()),
+        "restored_record_ids": sorted(int(value) for value in affected),
+        "second_restore_record_ids": [],
+        "roundtrip": "passed",
+    }
+
+
+def _exercise_legacy_ai_writeback(
+    context: Any,
+    *,
+    oracle_root: Path,
+) -> dict[str, Any]:
+    """Execute exact 2.2.0 AI writeback on a bound calculation record."""
+
+    ai_cost_analysis = importlib.import_module("costflow.services.ai_cost_analysis")
+    module_receipt = _bound_module_receipt(
+        ai_cost_analysis,
+        oracle_root=oracle_root,
+        symbols=("apply_ai_cost_split",),
+    )
+    records = {int(record.record_id): record for record in context.records}
+    leaves_by_record: dict[int, list[Any]] = {}
+    for leaf in _legacy_leaf_rows(context.engine):
+        leaves_by_record.setdefault(int(leaf.record_id), []).append(leaf)
+    selected: tuple[int, list[Any], Decimal] | None = None
+    for record_id, leaves in sorted(leaves_by_record.items()):
+        ordered = sorted(leaves, key=lambda row: (int(row.sort_order), str(row.row_id)))
+        total = sum(
+            (Decimal(str(row.split_amount or 0)) for row in ordered),
+            Decimal(),
+        )
+        if record_id in records and total > 0:
+            selected = (record_id, ordered, total)
+            break
+    if selected is None:
+        raise ProducerInputError("calculation_ai_writeback_target_missing")
+    record_id, leaves, flow_amount = selected
+    rows = [
+        {
+            "project": str(
+                leaf.recognized_project_name or leaf.project_name or ""
+            ),
+            "code": str(leaf.recognized_cost_code or leaf.cost_code or ""),
+            "amount": format(Decimal(str(leaf.split_amount or 0)), "f"),
+            "location": "",
+        }
+        for leaf in leaves
+    ]
+    result = ai_cost_analysis.apply_ai_cost_split(
+        context.engine,
+        record_id,
+        rows,
+        record=records[record_id],
+        flow_amount=flow_amount,
+    )
+    if (
+        not isinstance(result, Mapping)
+        or result.get("ok") is not True
+        or int(result.get("leaf_count") or 0) != len(rows)
+        or Decimal(str(result.get("anchored_total") or 0)) != flow_amount
+    ):
+        raise ProducerInputError("calculation_ai_writeback_result_invalid")
+    return {
+        "target": "costflow.services.ai_cost_analysis.apply_ai_cost_split",
+        "module_receipt": module_receipt,
+        "record_id_hash": canonical_hash(record_id),
+        "input_row_count": len(rows),
+        "input_multiset_hash": canonical_hash(rows),
+        "anchored_total": format(flow_amount, "f"),
+        "result": dict(result),
+    }
 
 
 def _load_json(path: Path) -> Any:
@@ -150,7 +733,7 @@ def load_canonical_input(path: Path, expected_sha256: str) -> dict[str, Any]:
     ):
         raise ProducerInputError("canonical_raw_schema_invalid")
     records = payload.get("records")
-    if not isinstance(records, list) or len(records) != 30_141:
+    if not isinstance(records, list) or len(records) != SOURCE_TOTAL:
         raise ProducerInputError("canonical_raw_record_count_mismatch")
     identities: set[tuple[str, str]] = set()
     counts: Counter[str] = Counter()
@@ -181,9 +764,9 @@ def load_canonical_input(path: Path, expected_sha256: str) -> dict[str, Any]:
     return payload
 
 
-def _load_legacy_correctness_oracle(legacy_root: Path) -> Any:
-    """Load the approved oracle without reusing current-H ``costflow`` modules."""
-    resolved_root = legacy_root.resolve()
+def _load_legacy_correctness_oracle(oracle_root: Path) -> Any:
+    """Load one exact historical oracle without reusing current-H modules."""
+    resolved_root = oracle_root.resolve()
     for name in tuple(sys.modules):
         if name == "costflow" or name.startswith("costflow."):
             sys.modules.pop(name, None)
@@ -201,13 +784,14 @@ def _worker(
     artifact_path: Path,
     db_path: Path,
     output: Path,
-    legacy_root: Path,
+    oracle_root: Path,
     project_id: str,
+    recognition_overlay_path: Path | None = None,
 ) -> int:
-    oracle = _load_legacy_correctness_oracle(legacy_root)
-    legacy_project_map = importlib.import_module("costflow.project_map")
-    if not Path(str(legacy_project_map.__file__ or "")).resolve().is_relative_to(
-        legacy_root.resolve()
+    oracle = _load_legacy_correctness_oracle(oracle_root)
+    oracle_project_map = importlib.import_module("costflow.project_map")
+    if not Path(str(oracle_project_map.__file__ or "")).resolve().is_relative_to(
+        oracle_root.resolve()
     ):
         raise ProducerInputError("legacy_name_adapter_module_path_mismatch")
 
@@ -217,44 +801,199 @@ def _worker(
         raise ProducerInputError("legacy_oracle_database_unreadable")
     try:
         _hydrate_records_from_canonical(context, artifact)
+        _attach_contract_alignment_index(context, oracle_root=oracle_root)
         _rebuild_automatic_legacy_splits(context, oracle=oracle)
-        _apply_approved_name_authority(context, legacy_project_map)
-        leaves, source_records = _legacy_actual_rows(context, artifact)
-        snapshot = oracle.view_snapshot(
-            context,
-            records=_records_for_project(context, project_id=project_id),
-        )
-        project_budget_view = _legacy_project_budget_view(context)
-        fixture_records = _legacy_fixture_records(context)
-        view_amount_cells = {
-            view: [
-                {"row_id": row_id, "metric": metric, "value": value}
-                for (row_id, metric), value in sorted(cells.items())
-            ]
-            for view, cells in snapshot.cells.items()
-        }
-        output.write_text(
-            json.dumps(
-                {
-                    "leaf_rows": leaves,
-                    "source_records": source_records,
-                    "view_amount_cells": view_amount_cells,
-                    "project_budget_view": project_budget_view,
-                    "fixture_records": fixture_records,
-                    "invocation": {
-                        "target": "costflow.services.correctness_oracle.load_headless",
-                        "result_hash": canonical_hash(
-                            {"leaf_rows": leaves, "source_records": source_records}
-                        ),
-                    },
+        if recognition_overlay_path is None:
+            _apply_approved_name_authority(context, oracle_project_map)
+            _finalize_recognition_alignment(context, oracle=oracle)
+            recognition_rows = _recognition_actual_rows(context)
+            payload = {
+                "leaf_rows": recognition_rows,
+                "invocation": {
+                    "target": "costflow.services.correctness_oracle.load_headless",
+                    "oracle_root": str(oracle_root.resolve()),
+                    "recognition_overlay_applied": False,
+                    "result_hash": canonical_hash(recognition_rows),
                 },
-                ensure_ascii=False,
-            ),
+            }
+        else:
+            overlay = _load_json(recognition_overlay_path)
+            if not isinstance(overlay, Mapping):
+                raise ProducerInputError("composite_recognition_overlay_invalid")
+            _apply_frozen_recognition(context, overlay)
+            context.contracts_by_row = oracle._build_contracts_by_row(
+                context.db,
+                context.records,
+                context.engine,
+                context.project_resolver,
+            )
+            leaves, source_records = _legacy_actual_rows(context, artifact)
+            snapshot = oracle.view_snapshot(
+                context,
+                records=_records_for_project(context, project_id=project_id),
+            )
+            project_budget_view = _legacy_project_budget_view(context)
+            widget_oracles = _legacy_widget_oracles(
+                context,
+                oracle_root=oracle_root,
+                project_id=project_id,
+            )
+            cost_code_display_oracle = _legacy_cost_code_display_oracle(
+                context,
+                oracle_root=oracle_root,
+                project_id=project_id,
+            )
+            financial_records = _legacy_cost_summary_records(
+                context,
+                project_id=project_id,
+                revision=max(
+                    int(row.get("revision") or 0)
+                    for row in artifact["records"]
+                ),
+            )
+            fixture_records = _legacy_fixture_records(context)
+            lifecycle_receipt = _exercise_legacy_lifecycle(
+                context,
+                oracle_root=oracle_root,
+            )
+            ai_writeback_receipt = _exercise_legacy_ai_writeback(
+                context,
+                oracle_root=oracle_root,
+            )
+            view_amount_cells = {
+                view: [
+                    {"row_id": row_id, "metric": metric, "value": value}
+                    for (row_id, metric), value in sorted(cells.items())
+                ]
+                for view, cells in snapshot.cells.items()
+            }
+            payload = {
+                "leaf_rows": leaves,
+                "source_records": source_records,
+                "view_amount_cells": view_amount_cells,
+                "project_budget_view": project_budget_view,
+                "widget_oracles": widget_oracles,
+                "cost_code_display_oracle": cost_code_display_oracle,
+                "financial_records": financial_records,
+                "fixture_records": fixture_records,
+                "calculation_rule_receipts": {
+                    "lifecycle.delete_restore": lifecycle_receipt,
+                    "ai.result_writeback": ai_writeback_receipt,
+                },
+                "invocation": {
+                    "target": "costflow.services.correctness_oracle.load_headless",
+                    "oracle_root": str(oracle_root.resolve()),
+                    "recognition_overlay_applied": True,
+                    "result_hash": canonical_hash(
+                        {"leaf_rows": leaves, "source_records": source_records}
+                    ),
+                },
+            }
+        output.write_text(
+            json.dumps(payload, ensure_ascii=False),
             encoding="utf-8",
         )
     finally:
         context.db.close()
     return 0
+
+
+def _attach_contract_alignment_index(context: Any, *, oracle_root: Path) -> None:
+    """Mirror the exact historical client contract-index attachment."""
+    project_map = importlib.import_module("costflow.project_map")
+    contract_index = importlib.import_module("costflow.services.contract_index")
+    resolved_root = oracle_root.resolve()
+    for module in (project_map, contract_index):
+        module_path = Path(str(module.__file__ or "")).resolve()
+        if not module_path.is_relative_to(resolved_root):
+            raise ProducerInputError("contract_alignment_module_path_mismatch")
+    setter = getattr(context.engine, "set_contract_index", None)
+    if not callable(setter):
+        raise ProducerInputError("contract_alignment_engine_unsupported")
+    project_resolver = context.project_resolver
+
+    def canonical_project(token: Any) -> str:
+        raw = str(token or "")
+        try:
+            return project_resolver.resolve_token(raw).project_name or raw
+        except Exception:
+            return raw
+
+    vendor_resolver = project_map.VendorResolver(context.vendors)
+    index = contract_index.build_contract_index(
+        context.db,
+        "local",
+        context.cost_codes,
+        vendor_resolver,
+        canonical_project,
+    )
+    if index is None:
+        raise ProducerInputError("contract_alignment_index_missing")
+    setter(index)
+    context.engine._commitment_vendor_resolver = vendor_resolver
+
+
+def _finalize_recognition_alignment(context: Any, *, oracle: Any) -> None:
+    """Re-run 2.1.27 cost-code recognition after approved name/vendor authority."""
+    records_by_id: dict[int, Any] = {}
+    for record in context.records:
+        record_id = int(record.record_id)
+        if record_id in records_by_id:
+            raise ProducerInputError("recognition_record_identity_duplicate")
+        records_by_id[record_id] = record
+    realign = getattr(context.engine, "re_recognize_flows", None)
+    if not callable(realign):
+        raise ProducerInputError("contract_alignment_recompute_unsupported")
+    realign(records_by_id)
+    context.contracts_by_row = oracle._build_contracts_by_row(
+        context.db,
+        context.records,
+        context.engine,
+        context.project_resolver,
+    )
+
+
+def _recognition_actual_rows(context: Any) -> list[dict[str, Any]]:
+    """Serialize only the three frozen recognition outputs from 2.1.27."""
+    records = {int(record.record_id): record for record in context.records}
+    if len(records) != len(context.records):
+        raise ProducerInputError("recognition_record_identity_duplicate")
+    rows: list[dict[str, Any]] = []
+    for split in sorted(
+        _legacy_leaf_rows(context.engine),
+        key=lambda item: (int(item.record_id), int(item.sort_order), str(item.row_id)),
+    ):
+        record_id = int(split.record_id)
+        record = records.get(record_id)
+        if record is None:
+            raise ProducerInputError("recognition_record_identity_missing")
+        derived = dict(record.derived or {})
+        rows.append(
+            {
+                "record_key": str(split.row_id),
+                "project_id": str(split.recognized_project_id or ""),
+                "project_name": str(
+                    split.recognized_project_name or split.project_name or ""
+                ),
+                "cost_code": str(split.recognized_cost_code or split.cost_code or ""),
+                "cost_code_description": str(
+                    split.recognized_cost_code_desc or ""
+                ),
+                "recognition_rule": {
+                    "project": str(split.recognized_project_state or ""),
+                    "cost_code": str(split.recognized_cost_code_state or ""),
+                },
+                "vendor_attribution": {
+                    "vendor_id": str(derived.get("recognized_vendor_id") or ""),
+                    "vendor_name": str(derived.get("recognized_vendor_name") or ""),
+                    "vendor_state": str(derived.get("recognized_vendor_state") or ""),
+                },
+                "other_attribution": {"record_id": record_id},
+            }
+        )
+    if not rows:
+        raise ProducerInputError("recognition_output_empty")
+    return rows
 
 
 def _cloud_view_worker(
@@ -263,11 +1002,11 @@ def _cloud_view_worker(
     db_path: Path,
     projection_path: Path,
     output: Path,
-    legacy_root: Path,
+    oracle_root: Path,
     project_id: str,
 ) -> int:
-    """Run only the approved 2.1.27 view oracle over exact Cloud PG rows."""
-    oracle = _load_legacy_correctness_oracle(legacy_root)
+    """Run the exact 2.2.0 calculation view oracle over exact Cloud PG rows."""
+    oracle = _load_legacy_correctness_oracle(oracle_root)
     artifact = _load_json(artifact_path)
     projection = _load_json(projection_path)
     rows = projection.get("rows") if isinstance(projection, Mapping) else None
@@ -500,6 +1239,104 @@ def _apply_approved_name_authority(context: Any, legacy_project_map: Any) -> Non
         record.derived = derived
 
 
+def _freeze_recognition_output(
+    leaves: list[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Freeze only approved 2.1.27 recognition fields by stable split-row ID."""
+    overlay: dict[str, dict[str, Any]] = {}
+    for raw_leaf in leaves:
+        leaf = dict(raw_leaf)
+        row_id = str(leaf.get("record_key") or "").strip()
+        other = leaf.get("other_attribution")
+        rules = leaf.get("recognition_rule")
+        vendor = leaf.get("vendor_attribution")
+        if (
+            not row_id
+            or row_id in overlay
+            or not isinstance(other, Mapping)
+            or not isinstance(rules, Mapping)
+            or not isinstance(vendor, Mapping)
+        ):
+            raise ProducerInputError("composite_recognition_overlay_invalid")
+        record_id = other.get("record_id")
+        if isinstance(record_id, bool) or not isinstance(record_id, int):
+            raise ProducerInputError("composite_recognition_overlay_invalid")
+        overlay[row_id] = {
+            "record_id": record_id,
+            "project_id": str(leaf.get("project_id") or ""),
+            "project_name": str(leaf.get("project_name") or ""),
+            "project_state": str(rules.get("project") or ""),
+            "cost_code": str(leaf.get("cost_code") or ""),
+            "cost_code_description": str(leaf.get("cost_code_description") or ""),
+            "cost_code_state": str(rules.get("cost_code") or ""),
+            "vendor_id": str(vendor.get("vendor_id") or ""),
+            "vendor_name": str(vendor.get("vendor_name") or ""),
+            "vendor_state": str(vendor.get("vendor_state") or ""),
+        }
+    if not overlay:
+        raise ProducerInputError("composite_recognition_overlay_empty")
+    return overlay
+
+
+def _apply_frozen_recognition(
+    context: Any,
+    overlay: Mapping[str, Any],
+) -> None:
+    """Apply frozen recognition to 2.2.0 rows; ambiguity fails closed."""
+    rows = {str(row.row_id): row for row in _legacy_leaf_rows(context.engine)}
+    overlay_ids = {str(row_id) for row_id in overlay}
+    if set(rows) != overlay_ids:
+        raise ProducerInputError("composite_recognition_identity_mismatch")
+    records = {int(record.record_id): record for record in context.records}
+    vendors_by_record: dict[int, dict[str, str]] = {}
+    for row_id in sorted(rows):
+        frozen = overlay.get(row_id)
+        if not isinstance(frozen, Mapping):
+            raise ProducerInputError("composite_recognition_overlay_invalid")
+        record_id = frozen.get("record_id")
+        if (
+            isinstance(record_id, bool)
+            or not isinstance(record_id, int)
+            or record_id not in records
+            or int(rows[row_id].record_id) != record_id
+        ):
+            raise ProducerInputError("composite_recognition_identity_mismatch")
+        row = rows[row_id]
+        if str(getattr(row, "recognized_project_state", "") or "") not in {
+            "user",
+            "manual_override",
+        }:
+            row.recognized_project_id = str(frozen.get("project_id") or "")
+            row.recognized_project_name = str(frozen.get("project_name") or "")
+            row.recognized_project_state = str(frozen.get("project_state") or "")
+        if str(getattr(row, "recognized_cost_code_state", "") or "") not in {
+            "user",
+            "manual_override",
+        }:
+            row.recognized_cost_code = str(frozen.get("cost_code") or "")
+            row.recognized_cost_code_desc = str(
+                frozen.get("cost_code_description") or ""
+            )
+            row.recognized_cost_code_state = str(frozen.get("cost_code_state") or "")
+        vendor = {
+            "recognized_vendor_id": str(frozen.get("vendor_id") or ""),
+            "recognized_vendor_name": str(frozen.get("vendor_name") or ""),
+            "recognized_vendor_state": str(frozen.get("vendor_state") or ""),
+        }
+        previous = vendors_by_record.setdefault(record_id, vendor)
+        if previous != vendor:
+            raise ProducerInputError("composite_vendor_recognition_ambiguous")
+    for record_id, vendor in vendors_by_record.items():
+        record = records[record_id]
+        derived = dict(record.derived or {})
+        if str(derived.get("recognized_vendor_state") or "") not in {
+            "user",
+            "manual_override",
+        }:
+            derived.update(vendor)
+            record.derived = derived
+
+
 def _records_for_project(context: Any, *, project_id: str) -> list[Any]:
     clean_project_id = str(project_id or "").strip()
     if not clean_project_id:
@@ -551,7 +1388,7 @@ def _legacy_project_identity_by_token(context: Any) -> dict[str, str]:
 
 
 def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
-    """Read each fixed master/view fixture from its 2.1.27 DAO/presenter."""
+    """Read each fixed fixture from the bound 2.2.0 DAO/presenter."""
     legacy_db = importlib.import_module("costflow.db")
     project_views = importlib.import_module("costflow.services.project_views")
     analysis_views = importlib.import_module("costflow.services.analysis_views")
@@ -777,6 +1614,20 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
             }
         )
 
+    off_process_paid_by_parent: dict[str, Decimal] = {}
+    for raw_payment in context.db.fetchall(
+        "SELECT off_process_cost_id,amount FROM cloud_off_process_payments "
+        "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+        ("local",),
+    ):
+        payment = _mapping(raw_payment)
+        parent_id = str(payment.get("off_process_cost_id") or "")
+        if not parent_id:
+            raise ProducerInputError("legacy_off_process_payment_parent_missing")
+        off_process_paid_by_parent[parent_id] = (
+            off_process_paid_by_parent.get(parent_id, Decimal())
+            + Decimal(str(payment.get("amount") or 0))
+        )
     off_process_inputs = []
     for raw in legacy_db.OffProcessCostDAO(context.db).list("local"):
         row = _mapping(raw)
@@ -787,6 +1638,7 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
                 "project": str(row.get("project_id") or row.get("project_name") or ""),
                 "cost_code": str(row.get("cost_code") or ""),
                 "amount": row.get("amount") or 0,
+                "paid_amount": off_process_paid_by_parent.get(identity, Decimal()),
                 "split_result": _selected(
                     row,
                     (
@@ -835,8 +1687,11 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def _legacy_project_budget_view(context: Any) -> dict[str, Any]:
-    """Read the tracked real budget through the approved 2.1.27 DAO."""
+def _legacy_project_budget_source(
+    context: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Read the tracked real budget bytes through the bound 2.2.0 DAO."""
+
     legacy_db = importlib.import_module("costflow.db")
     dao = legacy_db.ProjectBudgetVersionDAO(context.db)
     project_id = PROJECT_BUDGET_PARITY_PROJECT_ID
@@ -855,11 +1710,1891 @@ def _legacy_project_budget_view(context: Any) -> dict[str, Any]:
             raise ProducerInputError("project_budget_parity_tab_revision_missing")
         tab["revision"] = revision_row["revision"]
         tabs.append(tab)
+    if not versions:
+        raise ProducerInputError("project_budget_parity_versions_empty")
+    if len(tabs) != 1:
+        raise ProducerInputError("project_budget_parity_tab_invalid")
+    return versions, tabs
+
+
+def _legacy_project_budget_view(context: Any) -> dict[str, Any]:
+    """Read the tracked real budget through the bound 2.2.0 DAO."""
+
+    versions, tabs = _legacy_project_budget_source(context)
     return normalize_project_budget_view(
-        project_id=project_id,
+        project_id=PROJECT_BUDGET_PARITY_PROJECT_ID,
         versions=versions,
         tabs=tabs,
     )
+
+
+def _required_keys(
+    value: Mapping[str, Any],
+    fields: tuple[str, ...],
+    *,
+    error_code: str,
+) -> None:
+    if any(field not in value for field in fields):
+        raise ProducerInputError(error_code)
+
+
+def _legacy_project_budget_widget_oracle(
+    context: Any,
+    *,
+    oracle_root: Path,
+) -> dict[str, Any]:
+    legacy_db = importlib.import_module("costflow.db")
+    budget_sheet = importlib.import_module("costflow.views.budget_sheet")
+    versions, tabs = _legacy_project_budget_source(context)
+    parsed_versions: list[dict[str, Any]] = []
+    for raw in versions:
+        _required_keys(
+            raw,
+            (
+                "project_id",
+                "version_id",
+                "imported_at",
+                "imported_by",
+                "budget_amount",
+                "source_file_name",
+                "source_sheet_name",
+                "is_current",
+                "revision",
+            ),
+            error_code="calculation_project_budget_widget_input_missing",
+        )
+        parsed = budget_sheet.parse_version_row(raw)
+        if not isinstance(parsed, Mapping) or not str(
+            parsed.get("version_id") or ""
+        ).strip():
+            raise ProducerInputError(
+                "calculation_project_budget_widget_version_invalid"
+            )
+        parsed_versions.append(
+            {
+                **dict(parsed),
+                "source_file_name": str(raw["source_file_name"] or ""),
+                "source_sheet_name": str(raw["source_sheet_name"] or ""),
+                "revision": int(raw["revision"]),
+            }
+        )
+    current = [row for row in parsed_versions if bool(row.get("is_current"))]
+    if len(current) != 1:
+        raise ProducerInputError(
+            "calculation_project_budget_widget_current_invalid"
+        )
+    current_version = current[0]
+    clean_tabs = [dict(row) for row in tabs]
+    payload = {
+        "schema_version": "project_budget_widget.v1",
+        "project_id": PROJECT_BUDGET_PARITY_PROJECT_ID,
+        "project_ids": [PROJECT_BUDGET_PARITY_PROJECT_ID],
+        "versions": parsed_versions,
+        "tabs": clean_tabs,
+        "current_version_id": str(current_version["version_id"]),
+        "current_version": current_version,
+        "summary": {
+            "budget_amount": current_version["budget_amount"],
+            "source_file_name": current_version["source_file_name"],
+            "source_sheet_name": current_version["source_sheet_name"],
+            "imported_at": current_version["imported_at"],
+            "imported_by": current_version["imported_by"],
+        },
+    }
+    return _widget_worker_receipt(
+        payload,
+        input_payloads={
+            "project_budget_versions": versions,
+            "project_budget_tabs": tabs,
+        },
+        module_receipts=[
+            _bound_module_receipt(
+                legacy_db,
+                oracle_root=oracle_root,
+                symbols=("ProjectBudgetVersionDAO",),
+            ),
+            _bound_module_receipt(
+                budget_sheet,
+                oracle_root=oracle_root,
+                symbols=("parse_version_row",),
+            ),
+        ],
+    )
+
+
+def _serialize_timeline(timeline: Any) -> dict[str, Any]:
+    for field in ("project_id", "months", "by_code", "code_total"):
+        if not hasattr(timeline, field):
+            raise ProducerInputError("calculation_payment_timeline_contract_invalid")
+    months = timeline.months
+    by_code = timeline.by_code
+    code_total = timeline.code_total
+    if (
+        not isinstance(months, list)
+        or not isinstance(by_code, Mapping)
+        or not isinstance(code_total, Mapping)
+    ):
+        raise ProducerInputError("calculation_payment_timeline_contract_invalid")
+    return {
+        "project_id": str(timeline.project_id or ""),
+        "months": list(months),
+        "by_code": {
+            str(code): dict(values)
+            for code, values in sorted(by_code.items(), key=lambda item: str(item[0]))
+        },
+        "code_total": {
+            str(code): value
+            for code, value in sorted(
+                code_total.items(), key=lambda item: str(item[0])
+            )
+        },
+    }
+
+
+def _serialize_metric_column(column: Any) -> dict[str, Any]:
+    fields = (
+        "key",
+        "label",
+        "group_id",
+        "editable",
+        "width",
+        "align",
+        "dropdown",
+        "multi_select",
+        "is_amount",
+        "is_percent",
+        "no_footer_sum",
+        "description",
+        "field_key",
+    )
+    if any(not hasattr(column, field) for field in fields):
+        raise ProducerInputError("calculation_metrics_column_contract_invalid")
+    return {field: getattr(column, field) for field in fields}
+
+
+def _serialize_metric_row(row: Any) -> dict[str, Any]:
+    scalar_fields = (
+        "row_id",
+        "record_id",
+        "level",
+        "is_group",
+        "background",
+        "merge_group",
+        "cost_code_level",
+        "default_collapsed",
+    )
+    mapping_fields = (
+        "cells",
+        "raw_cells",
+        "cell_backgrounds",
+        "cell_fg",
+        "tooltips",
+        "span_overrides",
+    )
+    set_fields = (
+        "editable_override",
+        "readonly_override",
+        "cell_bold",
+        "shared_columns",
+    )
+    if any(
+        not hasattr(row, field)
+        for field in (*scalar_fields, *mapping_fields, *set_fields)
+    ):
+        raise ProducerInputError("calculation_metrics_row_contract_invalid")
+    return {
+        **{field: getattr(row, field) for field in scalar_fields},
+        **{field: dict(getattr(row, field)) for field in mapping_fields},
+        **{field: sorted(getattr(row, field)) for field in set_fields},
+    }
+
+
+def _serialize_metric_table(table: Any) -> dict[str, Any]:
+    for field in ("columns", "rows", "group_labels", "mid_labels", "project_meta"):
+        if not hasattr(table, field):
+            raise ProducerInputError("calculation_metrics_table_contract_invalid")
+    return {
+        "columns": [_serialize_metric_column(column) for column in table.columns],
+        "rows": [_serialize_metric_row(row) for row in table.rows],
+        "group_labels": dict(table.group_labels),
+        "mid_labels": {
+            str(key): list(value) for key, value in table.mid_labels.items()
+        },
+        "project_meta": {
+            str(key): dict(value) for key, value in table.project_meta.items()
+        },
+    }
+
+
+def _display_text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _display_contract_lines(
+    *,
+    scope_text: str,
+    amount_text: str,
+) -> dict[str, Any]:
+    scope_lines = scope_text.splitlines() if scope_text else []
+    amount_lines = amount_text.splitlines() if amount_text else []
+    if len(scope_lines) != len(amount_lines):
+        raise ProducerInputError(
+            "calculation_cost_code_contract_display_alignment_invalid"
+        )
+    parsed_amounts: list[dict[str, Any]] = []
+    for ordinal, line in enumerate(amount_lines, start=1):
+        contract_amount, separator, paid_amount = line.partition("/")
+        if not separator:
+            raise ProducerInputError(
+                "calculation_cost_code_contract_display_invalid"
+            )
+        parsed_amounts.append(
+            {
+                "ordinal": ordinal,
+                "contract_amount": contract_amount.strip(),
+                "paid_amount": paid_amount.strip(),
+                "display": line,
+            }
+        )
+    return {
+        "scope_text": scope_text,
+        "amount_text": amount_text,
+        "scope_lines": scope_lines,
+        "amount_lines": parsed_amounts,
+    }
+
+
+def _display_merge_identity(value: Any) -> str:
+    text = str(value or "")
+    return f"scope:{text[3:]}" if text.startswith("cc-") else text
+
+
+def _cost_code_display_row_identity(row: Any) -> str:
+    row_id = str(row.row_id or "")
+    raw_cells = dict(row.raw_cells or {})
+    if bool(row.is_group):
+        code = str(raw_cells.get("cc_code") or "")
+        if not code and row_id.startswith("cc-"):
+            code = row_id[3:]
+        if not code:
+            raise ProducerInputError(
+                "calculation_cost_code_display_identity_missing"
+            )
+        return f"scope:{code}"
+    if not row_id:
+        raise ProducerInputError(
+            "calculation_cost_code_display_identity_missing"
+        )
+    return f"detail:{row_id}"
+
+
+def _cost_code_display_numeric_footer(
+    footer: Any,
+    columns: list[Any],
+) -> dict[str, str]:
+    cells = dict(footer.cells or {})
+    out: dict[str, str] = {}
+    for column in columns:
+        if (
+            not bool(column.is_amount)
+            or bool(column.is_percent)
+            or bool(column.no_footer_sum)
+        ):
+            continue
+        value = _display_text(cells.get(column.key, "")).strip()
+        if not value:
+            continue
+        if "/" in value:
+            raise ProducerInputError(
+                "calculation_cost_code_footer_numeric_invalid"
+            )
+        try:
+            amount = Decimal(value.replace(",", ""))
+        except (ArithmeticError, ValueError) as exc:
+            raise ProducerInputError(
+                "calculation_cost_code_footer_numeric_invalid"
+            ) from exc
+        out[str(column.key)] = format(amount, "f")
+    if "subject_contract_amount" not in out:
+        raise ProducerInputError(
+            "calculation_cost_code_contract_footer_missing"
+        )
+    return out
+
+
+def _serialize_cost_code_display(
+    rows: list[Any],
+    columns: list[Any],
+    footer: Any,
+) -> dict[str, Any]:
+    if not rows or not columns or footer is None:
+        raise ProducerInputError("calculation_cost_code_display_empty")
+    column_payload = [_serialize_metric_column(column) for column in columns]
+    column_keys = [str(column.key) for column in columns]
+    if len(column_keys) != len(set(column_keys)):
+        raise ProducerInputError(
+            "calculation_cost_code_display_column_duplicate"
+        )
+    group_stack: dict[int, str] = {}
+    serialized_rows: list[dict[str, Any]] = []
+    for ordinal, row in enumerate(rows):
+        if any(
+            not hasattr(row, field)
+            for field in (
+                "row_id",
+                "record_id",
+                "level",
+                "is_group",
+                "merge_group",
+                "cost_code_level",
+                "default_collapsed",
+                "cells",
+                "raw_cells",
+                "shared_columns",
+                "span_overrides",
+            )
+        ):
+            raise ProducerInputError(
+                "calculation_cost_code_display_row_contract_invalid"
+            )
+        identity = _cost_code_display_row_identity(row)
+        level = int(row.cost_code_level or 0)
+        if bool(row.is_group):
+            lower_levels = [
+                known_level
+                for known_level in group_stack
+                if known_level < level
+            ]
+            parent_identity = (
+                group_stack[max(lower_levels)] if lower_levels else ""
+            )
+            group_stack = {
+                known_level: known_identity
+                for known_level, known_identity in group_stack.items()
+                if known_level < level
+            }
+            if level:
+                group_stack[level] = identity
+        else:
+            parent_identity = _display_merge_identity(row.merge_group)
+        cells = {
+            key: _display_text(dict(row.cells or {}).get(key, ""))
+            for key in column_keys
+        }
+        serialized_rows.append(
+            {
+                "display_ordinal": ordinal,
+                "identity": identity,
+                "parent_identity": parent_identity,
+                "source_row_id": str(row.row_id or ""),
+                "record_id": int(row.record_id),
+                "level": int(row.level),
+                "is_group": bool(row.is_group),
+                "merge_identity": _display_merge_identity(row.merge_group),
+                "cost_code_level": level,
+                "default_collapsed": bool(row.default_collapsed),
+                "shared_columns": sorted(
+                    str(key)
+                    for key in set(row.shared_columns or ())
+                    if str(key) in column_keys
+                ),
+                "span_overrides": {
+                    str(key): str(value)
+                    for key, value in sorted(
+                        dict(row.span_overrides or {}).items()
+                    )
+                    if str(key) in column_keys
+                },
+                "cells": cells,
+                "contract_display": _display_contract_lines(
+                    scope_text=cells["subject_contract_names"],
+                    amount_text=cells["subject_contract_amount"],
+                ),
+            }
+        )
+    footer_cells = {
+        key: _display_text(dict(footer.cells or {}).get(key, ""))
+        for key in column_keys
+    }
+    nonnumeric_fields = [
+        str(column.key) for column in columns if not bool(column.is_amount)
+    ]
+    return {
+        "schema_version": "costflow.cost_code_display_oracle.v1",
+        "columns": column_payload,
+        "column_keys": column_keys,
+        "rows": serialized_rows,
+        "footer": {
+            "identity": "__totals__",
+            "cells": footer_cells,
+            "numeric_cells": _cost_code_display_numeric_footer(
+                footer,
+                columns,
+            ),
+        },
+        "legacy_numeric_oracle_omissions": {
+            "nonnumeric_display_fields": nonnumeric_fields,
+            "structured_display_fields": ["subject_contract_amount"],
+            "hierarchy_fields": [
+                "display_ordinal",
+                "identity",
+                "parent_identity",
+                "source_row_id",
+                "record_id",
+                "level",
+                "is_group",
+                "merge_identity",
+                "cost_code_level",
+                "default_collapsed",
+                "shared_columns",
+                "span_overrides",
+            ],
+        },
+    }
+
+
+def _legacy_cost_code_display_oracle(
+    context: Any,
+    *,
+    oracle_root: Path,
+    project_id: str,
+) -> dict[str, Any]:
+    """Capture the full rows that exact 2.2.0 built before numeric filtering."""
+
+    grid_columns = importlib.import_module("costflow.views.grid_columns")
+    presenter = importlib.import_module("costflow.views.presenter")
+    records = _records_for_project(context, project_id=project_id)
+    rows = presenter.build_rows(
+        records,
+        context.engine,
+        context.cost_codes,
+        view_mode=grid_columns.ViewMode.COST_CODE,
+        contracts_by_row=context.contracts_by_row,
+        project_resolver=context.project_resolver,
+    )
+    columns = grid_columns.visible_columns(grid_columns.ViewMode.COST_CODE)
+    footer = presenter.build_footer_row(
+        rows,
+        columns,
+        grid_columns.ViewMode.COST_CODE,
+    )
+    payload = _serialize_cost_code_display(rows, columns, footer)
+    split_inputs = [
+        {
+            "row_id": str(row.row_id or ""),
+            "record_id": int(row.record_id),
+            "level": int(row.level),
+            "sort_order": int(row.sort_order),
+            "recognized_project_id": str(
+                getattr(row, "recognized_project_id", "") or ""
+            ),
+            "recognized_cost_code": str(
+                getattr(row, "recognized_cost_code", "") or ""
+            ),
+            "split_amount": str(getattr(row, "split_amount", "") or ""),
+        }
+        for row in sorted(
+            context.engine.all_rows.values(),
+            key=lambda item: (
+                int(item.record_id),
+                int(item.sort_order),
+                str(item.row_id),
+            ),
+        )
+    ]
+    cost_code_inputs = [
+        {
+            "code": str(entry.code or ""),
+            "description": str(entry.description or ""),
+            "desc_zh": str(entry.desc_zh or ""),
+            "level": int(entry.level or 0),
+        }
+        for entry in context.cost_codes.ordered
+    ]
+    return _cost_code_display_worker_receipt(
+        payload,
+        input_payloads={
+            "project_id": project_id,
+            "record_keys": [
+                str(record.record_key or "")
+                for record in sorted(
+                    records,
+                    key=lambda item: (
+                        int(item.record_id),
+                        str(item.record_key or ""),
+                    ),
+                )
+            ],
+            "split_rows": split_inputs,
+            "contracts_by_row": {
+                str(key): dict(value)
+                for key, value in sorted(context.contracts_by_row.items())
+            },
+            "cost_codes": cost_code_inputs,
+        },
+        module_receipts=[
+            _bound_module_receipt(
+                grid_columns,
+                oracle_root=oracle_root,
+                symbols=("ViewMode", "visible_columns"),
+            ),
+            _bound_module_receipt(
+                presenter,
+                oracle_root=oracle_root,
+                symbols=("build_rows", "build_footer_row"),
+            ),
+        ],
+    )
+
+
+def _legacy_project_row(context: Any, project_id: str) -> dict[str, Any]:
+    rows = context.db.fetchall(
+        "SELECT project_id,project_name FROM cloud_project_master "
+        "WHERE org_id=? AND project_id=? AND COALESCE(is_deleted,0)=0",
+        ("local", project_id),
+    )
+    if len(rows) != 1:
+        raise ProducerInputError("calculation_widget_project_input_missing")
+    row = _mapping(rows[0])
+    _required_keys(
+        row,
+        ("project_id", "project_name"),
+        error_code="calculation_widget_project_input_missing",
+    )
+    if str(row["project_id"] or "") != project_id:
+        raise ProducerInputError("calculation_widget_project_identity_mismatch")
+    return row
+
+
+def _legacy_project_budgets_by_code(
+    context: Any,
+    *,
+    project_id: str,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+    """Adapt the exact 2.2.0 budget-workbook bytes for its pure presenter."""
+
+    legacy_db = importlib.import_module("costflow.db")
+    workbook = importlib.import_module("costflow.services.project_budget_workbook")
+    code_utils = importlib.import_module("costflow.services.cost_code_utils")
+    version = legacy_db.ProjectBudgetVersionDAO(context.db).current_for_project(
+        "local",
+        project_id,
+    )
+    if version is None:
+        raise ProducerInputError("calculation_widget_current_budget_missing")
+    raw_version = _mapping(version)
+    _required_keys(
+        raw_version,
+        (
+            "version_id",
+            "snapshot_json",
+            "recognized_json",
+            "column_label_map_json",
+            "summary_row_manual",
+            "summary_row_index",
+            "budget_amount",
+        ),
+        error_code="calculation_widget_current_budget_input_incomplete",
+    )
+    try:
+        grid = json.loads(raw_version["snapshot_json"] or "{}")
+        recognized = json.loads(raw_version["recognized_json"] or "{}")
+        label_map = json.loads(raw_version["column_label_map_json"] or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ProducerInputError(
+            "calculation_widget_current_budget_json_invalid"
+        ) from exc
+    if (
+        not isinstance(grid, Mapping)
+        or not isinstance(recognized, Mapping)
+        or not isinstance(label_map, Mapping)
+    ):
+        raise ProducerInputError("calculation_widget_current_budget_json_invalid")
+    values = grid.get("values")
+    if not isinstance(values, list) or not values or not recognized:
+        raise ProducerInputError("calculation_widget_current_budget_rows_missing")
+    field_indexes = workbook.field_index_map(dict(label_map))
+    if not isinstance(field_indexes, Mapping) or not field_indexes:
+        raise ProducerInputError(
+            "calculation_widget_current_budget_field_map_missing"
+        )
+
+    def cell(row_index: int, field: str) -> Any:
+        column_index = field_indexes.get(field)
+        if column_index is None or not 0 <= row_index < len(values):
+            return ""
+        row = values[row_index]
+        if not isinstance(row, list) or not 0 <= int(column_index) < len(row):
+            return ""
+        return row[int(column_index)]
+
+    summary_manual = bool(raw_version["summary_row_manual"])
+    try:
+        summary_index = int(raw_version["summary_row_index"])
+    except (TypeError, ValueError) as exc:
+        raise ProducerInputError(
+            "calculation_widget_current_budget_summary_invalid"
+        ) from exc
+    out: dict[str, list[dict[str, Any]]] = {}
+    current_bare = ""
+    current_rolled = False
+    current_explicit = ""
+    for raw_index, raw_recognition in sorted(
+        recognized.items(),
+        key=lambda item: (
+            int(item[0]) if str(item[0]).lstrip("-").isdigit() else -1
+        ),
+    ):
+        if not str(raw_index).lstrip("-").isdigit():
+            raise ProducerInputError(
+                "calculation_widget_budget_recognition_row_invalid"
+            )
+        row_index = int(raw_index)
+        if summary_manual and 0 <= summary_index < row_index:
+            continue
+        if not isinstance(raw_recognition, Mapping):
+            raise ProducerInputError(
+                "calculation_widget_budget_recognition_invalid"
+            )
+        combined = str(raw_recognition.get("cost_code") or "")
+        if not combined:
+            continue
+        entity = context.cost_codes.get(combined)
+        bare = str(entity.code if entity is not None else combined)
+        raw_code = str(cell(row_index, "cost_code") or "").strip()
+        if raw_code:
+            token = raw_code.split()[0] if raw_code.split() else ""
+            explicit = code_utils.normalise_cost_code(token)
+            current_bare = bare
+            current_rolled = bool(explicit) and explicit != bare
+            current_explicit = explicit
+            is_rolled = current_rolled
+            row_explicit = explicit
+        else:
+            is_rolled = current_rolled if current_bare == bare else False
+            row_explicit = current_explicit if current_bare == bare else ""
+        out.setdefault(bare, []).append(
+            {
+                "item": str(cell(row_index, "item") or ""),
+                "description": str(cell(row_index, "description") or ""),
+                "quantity": cell(row_index, "quantity"),
+                "unit": str(cell(row_index, "unit") or ""),
+                "unit_price": cell(row_index, "unit_price"),
+                "budget": cell(row_index, "budget"),
+                "remark": str(cell(row_index, "remark") or ""),
+                "project_id": project_id,
+                "is_breakdown": not bool(raw_code),
+                "is_rolled": is_rolled,
+                "explicit": row_explicit,
+            }
+        )
+    if not out:
+        raise ProducerInputError("calculation_widget_project_budget_codes_missing")
+    return out, {
+        "version": raw_version,
+        "parsed_snapshot": dict(grid),
+        "parsed_recognition": dict(recognized),
+        "parsed_label_map": dict(label_map),
+    }
+
+
+def _legacy_analysis_overrides(
+    context: Any,
+    *,
+    project_id: str,
+) -> tuple[dict[str, dict[str, str]], dict[str, Any]]:
+    legacy_db = importlib.import_module("costflow.db")
+    override_service = importlib.import_module(
+        "costflow.services.cost_code_override_service"
+    )
+    raw_legacy = legacy_db.SettingsDAO(context.db).get("analysis_overrides")
+    try:
+        legacy_values = json.loads(raw_legacy) if raw_legacy else {}
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ProducerInputError(
+            "calculation_widget_analysis_overrides_invalid"
+        ) from exc
+    if not isinstance(legacy_values, Mapping):
+        raise ProducerInputError("calculation_widget_analysis_overrides_invalid")
+    merged = {
+        str(key): {
+            str(field): str(value or "")
+            for field, value in raw_value.items()
+        }
+        for key, raw_value in legacy_values.items()
+        if isinstance(raw_value, Mapping)
+    }
+    field_map = getattr(override_service, "_LEGACY_FIELD_MAP", None)
+    if not isinstance(field_map, Mapping) or not field_map:
+        raise ProducerInputError(
+            "calculation_widget_override_field_map_missing"
+        )
+    reverse_map = {str(value): str(key) for key, value in field_map.items()}
+    current = legacy_db.CostCodeOverrideDAO(context.db).by_code(
+        "local",
+        project_id,
+    )
+    if not isinstance(current, Mapping):
+        raise ProducerInputError("calculation_widget_override_rows_invalid")
+    for code, fields in current.items():
+        if not isinstance(fields, Mapping):
+            raise ProducerInputError("calculation_widget_override_rows_invalid")
+        target = merged.setdefault(f"cc-{code}", {})
+        for field_key, value in fields.items():
+            target[reverse_map.get(str(field_key), str(field_key))] = str(
+                value or ""
+            )
+    return merged, {
+        "legacy_blob": raw_legacy or "",
+        "current_rows": dict(current),
+        "field_map": dict(field_map),
+    }
+
+
+def _legacy_subject_amounts(
+    context: Any,
+    *,
+    oracle_root: Path,
+    project_id: str,
+    project_row: Mapping[str, Any],
+) -> tuple[
+    dict[str, dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, Any],
+    list[dict[str, Any]],
+    list[tuple[Any, Any]],
+]:
+    dynamic_cost = importlib.import_module("costflow.dynamic_cost")
+    legacy_db = importlib.import_module("costflow.db")
+    off_process = importlib.import_module("costflow.services.off_process_cost")
+    presenter = importlib.import_module("costflow.views.presenter")
+    workbook = importlib.import_module("costflow.services.project_budget_workbook")
+    code_utils = importlib.import_module("costflow.services.cost_code_utils")
+    override_service = importlib.import_module(
+        "costflow.services.cost_code_override_service"
+    )
+
+    records = _records_for_project(context, project_id=project_id)
+    if not records:
+        raise ProducerInputError("calculation_widget_project_records_missing")
+    flat: list[tuple[Any, Any]] = []
+    for record in records:
+        if not dynamic_cost.record_in_dynamic(record):
+            continue
+        rows = context.engine.rows_by_record.get(int(record.record_id))
+        if rows is None:
+            rows = context.engine.auto_split(record)
+        for split in rows:
+            if (
+                str(getattr(split, "recognized_project_id", "") or "")
+                == project_id
+            ):
+                flat.append((record, split))
+
+    off_rows = [
+        _mapping(row)
+        for row in legacy_db.OffProcessCostDAO(context.db).list("local")
+    ]
+    active_off_rows = [
+        row
+        for row in off_rows
+        if str(row.get("project_id") or "") == project_id
+        and off_process.normalised_in_dynamic(row.get("include_in_dynamic"))
+        == "是"
+    ]
+    off_records, off_splits = off_process.build_off_process_synthetics(
+        active_off_rows
+    )
+    flat.extend(zip(off_records, off_splits, strict=True))
+    if not flat:
+        raise ProducerInputError("calculation_widget_project_leaf_rows_missing")
+    row_ids = {
+        str(getattr(split, "row_id", "") or "") for _record, split in flat
+    }
+    contracts = {
+        str(row_id): dict(contract)
+        for row_id, contract in context.contracts_by_row.items()
+        if str(row_id) in row_ids and isinstance(contract, Mapping)
+    }
+    project_budgets, project_budget_inputs = _legacy_project_budgets_by_code(
+        context,
+        project_id=project_id,
+    )
+    budget_rows = context.db.fetchall("SELECT * FROM budgets")
+    budgets = {
+        (str(row["project_key"] or "*"), str(row["cost_code"] or "")): _mapping(
+            row
+        )
+        for row in budget_rows
+        if row["cost_code"]
+    }
+    overrides, override_inputs = _legacy_analysis_overrides(
+        context,
+        project_id=project_id,
+    )
+    contract_index = getattr(context.engine, "contract_index", None)
+    if contract_index is None or not callable(
+        getattr(contract_index, "commitment_for_project", None)
+    ):
+        raise ProducerInputError("calculation_widget_contract_index_missing")
+    project_name = str(project_row.get("project_name") or "").strip()
+    if not project_name:
+        raise ProducerInputError("calculation_widget_project_name_missing")
+    commitment = contract_index.commitment_for_project(project_name)
+    if not isinstance(commitment, Mapping):
+        raise ProducerInputError("calculation_widget_commitment_input_invalid")
+    presenter.set_contract_match_context(
+        {},
+        set(),
+        {},
+        commitment_by_code=dict(commitment),
+        dicts_by_code={},
+    )
+    try:
+        amounts = presenter.subject_amounts_by_code(
+            flat,
+            context.cost_codes,
+            contracts,
+            project_budgets,
+            budgets,
+            overrides,
+        )
+    finally:
+        presenter.set_contract_match_context()
+    if not isinstance(amounts, Mapping) or not amounts:
+        raise ProducerInputError("calculation_widget_subject_amounts_missing")
+    normalized_amounts = {
+        str(code): dict(value)
+        for code, value in amounts.items()
+        if isinstance(value, Mapping)
+    }
+    if len(normalized_amounts) != len(amounts):
+        raise ProducerInputError("calculation_widget_subject_amounts_invalid")
+    inputs = {
+        "project_records": [
+            {
+                "record_key": str(record.record_key or ""),
+                "record_id": int(record.record_id),
+            }
+            for record in records
+        ],
+        "project_splits": [
+            {
+                "row_id": str(getattr(split, "row_id", "") or ""),
+                "record_id": int(split.record_id),
+                "cost_code": str(
+                    getattr(split, "recognized_cost_code", "")
+                    or getattr(split, "cost_code", "")
+                    or ""
+                ),
+                "amount": str(getattr(split, "split_amount", "")),
+            }
+            for _record, split in flat
+        ],
+        "off_process_rows": active_off_rows,
+        "contracts_by_row": contracts,
+        "project_budgets": project_budget_inputs,
+        "legacy_budgets": [_mapping(row) for row in budget_rows],
+        "analysis_overrides": override_inputs,
+        "commitment_by_code": dict(commitment),
+    }
+    module_receipts = [
+        _bound_module_receipt(
+            dynamic_cost,
+            oracle_root=oracle_root,
+            symbols=("record_in_dynamic",),
+        ),
+        _bound_module_receipt(
+            legacy_db,
+            oracle_root=oracle_root,
+            symbols=(
+                "OffProcessCostDAO",
+                "ProjectBudgetVersionDAO",
+                "SettingsDAO",
+                "CostCodeOverrideDAO",
+            ),
+        ),
+        _bound_module_receipt(
+            off_process,
+            oracle_root=oracle_root,
+            symbols=(
+                "normalised_in_dynamic",
+                "build_off_process_synthetics",
+            ),
+        ),
+        _bound_module_receipt(
+            presenter,
+            oracle_root=oracle_root,
+            symbols=("set_contract_match_context", "subject_amounts_by_code"),
+        ),
+        _bound_module_receipt(
+            workbook,
+            oracle_root=oracle_root,
+            symbols=("field_index_map",),
+        ),
+        _bound_module_receipt(
+            code_utils,
+            oracle_root=oracle_root,
+            symbols=("normalise_cost_code",),
+        ),
+        _bound_module_receipt(
+            override_service,
+            oracle_root=oracle_root,
+            symbols=("CostCodeOverrideService",),
+        ),
+    ]
+    return (
+        normalized_amounts,
+        active_off_rows,
+        inputs,
+        module_receipts,
+        flat,
+    )
+
+
+def _legacy_timelines(
+    context: Any,
+    *,
+    oracle_root: Path,
+    project_id: str,
+    off_process_rows: list[Mapping[str, Any]],
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Execute the exact 2.2.0 payment timeline builder over bound inputs."""
+
+    timeline_module = importlib.import_module(
+        "costflow.services.payment_timeline"
+    )
+    record_keys_by_id = {
+        int(record.record_id): str(record.record_key or "")
+        for record in context.records
+    }
+    split_rows = [
+        {
+            "row_id": str(row.row_id or ""),
+            "parent_row_id": str(row.parent_row_id or "") or None,
+            "recognized_cost_code": str(
+                getattr(row, "recognized_cost_code", "")
+                or getattr(row, "cost_code", "")
+                or ""
+            ),
+            "recognized_project_id": str(
+                getattr(row, "recognized_project_id", "") or ""
+            ),
+            "split_amount": float(getattr(row, "split_amount", 0.0) or 0.0),
+            "record_key": record_keys_by_id.get(int(row.record_id), ""),
+        }
+        for row in sorted(
+            context.engine.all_rows.values(),
+            key=lambda item: (
+                int(item.record_id),
+                int(item.sort_order),
+                str(item.row_id),
+            ),
+        )
+        if not bool(getattr(row, "is_off_process", False))
+    ]
+    if not split_rows or any(not row["record_key"] for row in split_rows):
+        raise ProducerInputError("calculation_payment_timeline_leaves_missing")
+
+    class _TimelineDatabaseAdapter:
+        def __init__(self, base: Any, rows: list[dict[str, Any]]) -> None:
+            self._base = base
+            self._rows = rows
+
+        def fetchall(self, sql: str, params: Any = ()) -> Any:
+            normalized = " ".join(str(sql).lower().split())
+            if (
+                normalized.startswith(
+                    "select row_id, parent_row_id, recognized_cost_code, "
+                    "recognized_project_id, split_amount, record_key from split_rows"
+                )
+                and "coalesce(is_deleted,0)=0" in normalized
+            ):
+                if params:
+                    raise ProducerInputError(
+                        "calculation_payment_timeline_split_query_invalid"
+                    )
+                return [dict(row) for row in self._rows]
+            return self._base.fetchall(sql, params)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._base, name)
+
+    off_process_inputs = [
+        {
+            "pid": str(row.get("project_id") or ""),
+            "code": str(row.get("cost_code") or ""),
+            "amount": row.get("amount"),
+            "pay_date": str(row.get("pay_date") or ""),
+        }
+        for row in off_process_rows
+    ]
+    timeline_db = _TimelineDatabaseAdapter(context.db, split_rows)
+    timelines: dict[str, dict[str, Any]] = {}
+    for granularity in ("month", "week", "half_month", "quarter"):
+        built = timeline_module.aggregate_monthly_payments(
+            timeline_db,
+            project_ids={project_id},
+            granularity=granularity,
+            off_process_rows=off_process_inputs,
+        )
+        if set(built) != {project_id}:
+            raise ProducerInputError(
+                "calculation_payment_timeline_project_missing"
+            )
+        timelines[granularity] = _serialize_timeline(built[project_id])
+    return timelines, {
+        "split_rows": split_rows,
+        "off_process_rows": off_process_inputs,
+        "module_receipts": [
+            _bound_module_receipt(
+                timeline_module,
+                oracle_root=oracle_root,
+                symbols=(
+                    "MonthlyPaymentTimeline",
+                    "aggregate_monthly_payments",
+                ),
+            ),
+        ],
+    }
+
+
+def _legacy_cost_summary_values(
+    context: Any,
+    *,
+    project_id: str,
+) -> dict[str, Any]:
+    project_views = importlib.import_module("costflow.services.project_views")
+    view = project_views.CostSummaryPresenter(context.db)._build_view_uncached(
+        project_views.CostSummaryFilter(project_ids=frozenset({project_id})),
+        user_id="local",
+        include_unconfirmed=False,
+    )
+    rows = [
+        row
+        for row in getattr(view, "confirmed_rows", ())
+        if str(getattr(row, "row_key", "") or "") == project_id
+    ]
+    if len(rows) != 1:
+        raise ProducerInputError(
+            "calculation_widget_cost_summary_project_missing"
+        )
+    values = dict(getattr(rows[0], "values", {}) or {})
+    _required_keys(
+        values,
+        (
+            "summary_project_id",
+            "summary_incurred_cost",
+            "summary_budget_amount",
+        ),
+        error_code="calculation_widget_cost_summary_input_incomplete",
+    )
+    return values
+
+
+def _legacy_payment_widget_oracle(
+    context: Any,
+    *,
+    oracle_root: Path,
+    project_id: str,
+    project_row: Mapping[str, Any],
+    subject_amounts: Mapping[str, Mapping[str, Any]],
+    subject_inputs: Mapping[str, Any],
+    subject_modules: list[dict[str, Any]],
+    off_process_rows: list[Mapping[str, Any]],
+) -> dict[str, Any]:
+    legacy_db = importlib.import_module("costflow.db")
+    project_views = importlib.import_module("costflow.services.project_views")
+    timelines, timeline_receipt = _legacy_timelines(
+        context,
+        oracle_root=oracle_root,
+        project_id=project_id,
+        off_process_rows=off_process_rows,
+    )
+    entries = list(getattr(context.cost_codes, "ordered", ()) or ())
+    if not entries:
+        raise ProducerInputError("calculation_widget_cost_code_dict_missing")
+    all_codes: list[str] = []
+    desc_by_code: dict[str, str] = {}
+    combined_by_code: dict[str, str] = {}
+    for entry in entries:
+        code = str(getattr(entry, "code", "") or "")
+        if not code:
+            continue
+        all_codes.append(code)
+        desc_by_code[code] = str(
+            getattr(entry, "desc_zh", "")
+            or getattr(entry, "description", "")
+            or ""
+        )
+        combined_by_code[code] = str(
+            getattr(entry, "combined", "") or code
+        )
+    if not all_codes:
+        raise ProducerInputError("calculation_widget_cost_code_dict_missing")
+    current_budget = legacy_db.ProjectBudgetVersionDAO(
+        context.db
+    ).current_for_project("local", project_id)
+    if current_budget is None or "budget_amount" not in current_budget.keys():
+        raise ProducerInputError("calculation_widget_current_budget_missing")
+    budget_amount = current_budget["budget_amount"]
+    if budget_amount is None:
+        raise ProducerInputError("calculation_widget_current_budget_amount_missing")
+    cost_summary = _legacy_cost_summary_values(
+        context,
+        project_id=project_id,
+    )
+    incurred = cost_summary["summary_incurred_cost"]
+    if incurred is None:
+        raise ProducerInputError("calculation_widget_incurred_total_missing")
+    payload = {
+        "schema_version": "payment_widget.v1",
+        "granularity": "month",
+        "timelines": timelines["month"],
+        "timelines_by_granularity": timelines,
+        "desc_by_code": desc_by_code,
+        "project_names": {
+            project_id: str(project_row["project_name"] or project_id)
+        },
+        "amounts_by_project": {
+            project_id: {
+                str(code): dict(value)
+                for code, value in subject_amounts.items()
+            }
+        },
+        "combined_by_code": combined_by_code,
+        "all_codes": all_codes,
+        "budget_total_by_project": {
+            project_id: round(float(budget_amount), 2)
+        },
+        "incurred_total_by_project": {
+            project_id: round(float(incurred), 2)
+        },
+    }
+    return _widget_worker_receipt(
+        payload,
+        input_payloads={
+            **dict(subject_inputs),
+            "payment_timeline_split_rows": timeline_receipt["split_rows"],
+            "payment_timeline_off_process_rows": timeline_receipt[
+                "off_process_rows"
+            ],
+            "cost_code_dictionary": [
+                {
+                    "code": code,
+                    "desc": desc_by_code[code],
+                    "combined": combined_by_code[code],
+                }
+                for code in all_codes
+            ],
+            "project_master": dict(project_row),
+            "cost_summary": cost_summary,
+            "current_budget": _mapping(current_budget),
+        },
+        module_receipts=[
+            *subject_modules,
+            *timeline_receipt["module_receipts"],
+            _bound_module_receipt(
+                legacy_db,
+                oracle_root=oracle_root,
+                symbols=("ProjectBudgetVersionDAO",),
+            ),
+            _bound_module_receipt(
+                project_views,
+                oracle_root=oracle_root,
+                symbols=("CostSummaryPresenter", "CostSummaryFilter"),
+            ),
+        ],
+    )
+
+
+def _legacy_project_info(
+    context: Any,
+    *,
+    project_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    project_views = importlib.import_module("costflow.services.project_views")
+    view = project_views.ProjectInfoPresenter(context.db).build_view()
+    rows = [
+        row
+        for row in getattr(view, "rows", ())
+        if str(getattr(row, "row_key", "") or "") == project_id
+    ]
+    if len(rows) != 1:
+        raise ProducerInputError("calculation_metrics_project_info_missing")
+    values = dict(getattr(rows[0], "values", {}) or {})
+    _required_keys(
+        values,
+        (
+            "project_id",
+            "project_name",
+            "project_type",
+            "project_cost_owner",
+            "building_area",
+            "living_area",
+            "garage_area",
+            "exterior_wall_area",
+            "roof_area",
+        ),
+        error_code="calculation_metrics_project_info_incomplete",
+    )
+    return values, {
+        "presented_row_key": str(rows[0].row_key),
+        "values": values,
+    }
+
+
+def _contract_value(row: Any, key: str, default: Any = "") -> Any:
+    try:
+        return row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+
+
+def _legacy_metric_contract_inputs(
+    context: Any,
+    *,
+    project_id: str,
+    names_by_project: Mapping[str, str],
+) -> list[dict[str, Any]]:
+    legacy_db = importlib.import_module("costflow.db")
+    indicator_views = importlib.import_module(
+        "costflow.services.indicator_views"
+    )
+    presenter = importlib.import_module("costflow.views.presenter")
+    name_to_pid: dict[str, str] = {}
+    for pid, name in names_by_project.items():
+        normalized = indicator_views._norm_name(name)
+        if normalized:
+            name_to_pid.setdefault(normalized, pid)
+    known_project_ids = set(names_by_project)
+
+    def resolve(value: Any) -> str:
+        return indicator_views.resolve_project_key(
+            value,
+            name_to_pid,
+            known_project_ids,
+        )
+
+    contracts: list[dict[str, Any]] = []
+    for contract, lines in legacy_db.ContractLedgerDAO(
+        context.db
+    ).list_with_lines("local"):
+        project_ids = [
+            resolve(value) for value in presenter.contract_project_ids(contract)
+        ]
+        fallback = project_ids[0] if project_ids else ""
+        adjusted_lines = [
+            {
+                "code": str(
+                    _contract_value(line, "scope_cost_code") or ""
+                ),
+                "amount": _contract_value(line, "split_amount", None),
+                "project_id": (
+                    resolve(_contract_value(line, "project_id") or "")
+                    or fallback
+                ),
+            }
+            for line in lines
+        ]
+        item = {
+            "id": str(contract["id"]),
+            "name": str(
+                _contract_value(contract, "contract_name") or ""
+            ),
+            "vendor_name": str(
+                _contract_value(contract, "vendor_name") or ""
+            ),
+            "signed_date": str(
+                _contract_value(contract, "signed_date") or ""
+            ),
+            "remark": str(_contract_value(contract, "remark") or ""),
+            "amount": _contract_value(contract, "contract_amount", None),
+            "fallback_project_id": fallback,
+            "lines": adjusted_lines,
+        }
+        if fallback == project_id or any(
+            str(line.get("project_id") or "") == project_id
+            for line in adjusted_lines
+        ):
+            contracts.append(item)
+    return contracts
+
+
+def _legacy_metrics_widget_oracle(
+    context: Any,
+    *,
+    oracle_root: Path,
+    project_id: str,
+    project_row: Mapping[str, Any],
+    subject_amounts: Mapping[str, Mapping[str, Any]],
+    subject_inputs: Mapping[str, Any],
+    subject_modules: list[dict[str, Any]],
+) -> dict[str, Any]:
+    cost_logic = importlib.import_module("costflow.cost_logic")
+    indicator_views = importlib.import_module(
+        "costflow.services.indicator_views"
+    )
+    metrics_view = importlib.import_module("costflow.views.metrics_view")
+    legacy_db = importlib.import_module("costflow.db")
+    presenter = importlib.import_module("costflow.views.presenter")
+    project_views = importlib.import_module("costflow.services.project_views")
+
+    info, project_info_input = _legacy_project_info(
+        context,
+        project_id=project_id,
+    )
+    project_name = str(project_row["project_name"] or project_id)
+    names = {project_id: project_name}
+    areas = {project_id: info}
+    desc_by_code: dict[str, str] = {}
+    combined_by_code: dict[str, str] = {}
+    code_list: list[tuple[str, int]] = []
+    for entry in getattr(context.cost_codes, "ordered", ()) or ():
+        code = str(getattr(entry, "code", "") or "")
+        if not code:
+            continue
+        desc_by_code[code] = str(
+            getattr(entry, "desc_zh", "")
+            or getattr(entry, "description", "")
+            or ""
+        )
+        combined_by_code[code] = str(
+            getattr(entry, "combined", "") or code
+        )
+        code_list.append((code, int(getattr(entry, "level", 3) or 3)))
+    if not code_list:
+        raise ProducerInputError("calculation_metrics_cost_codes_missing")
+    rolled = indicator_views.rollup_subject_amounts(
+        dict(subject_amounts),
+        desc_by_code,
+    )
+    per_project_amounts = {project_id: rolled}
+    building_rates = {
+        project_id: indicator_views.area_unit_rates_for_project(
+            rolled,
+            info,
+        )
+    }
+    project_meta = {
+        project_id: {
+            "project_type": str(info["project_type"] or ""),
+            "cost_owner": str(info["project_cost_owner"] or ""),
+        }
+    }
+    building = metrics_view.build_building_matrix(
+        building_rates,
+        [project_id],
+        names,
+        desc_by_code,
+        code_list=code_list,
+        areas_by_project=areas,
+        combined_by_code=combined_by_code,
+        project_meta=project_meta,
+    )
+    benchmark = metrics_view.build_benchmark_matrix(
+        per_project_amounts,
+        areas,
+        [project_id],
+        benchmark_by_code={},
+        names_by_project=names,
+        desc_by_code=desc_by_code,
+        code_list=code_list,
+        combined_by_code=combined_by_code,
+        project_meta=project_meta,
+    )
+    contract_inputs = _legacy_metric_contract_inputs(
+        context,
+        project_id=project_id,
+        names_by_project=names,
+    )
+    contract_rows = indicator_views.contract_unit_rates(
+        contract_inputs,
+        areas,
+        names,
+        desc_by_code,
+        {},
+        combined_by_code=combined_by_code,
+    )
+    contract = metrics_view.build_contract_table(contract_rows)
+    payload = {
+        "schema_version": "metrics_widget.v1",
+        "building": _serialize_metric_table(building),
+        "benchmark": _serialize_metric_table(benchmark),
+        "contract": _serialize_metric_table(contract),
+        "available_benchmarks": cost_logic.available_area_types(
+            [info]
+        ),
+    }
+    return _widget_worker_receipt(
+        payload,
+        input_payloads={
+            **dict(subject_inputs),
+            "project_info": project_info_input,
+            "cost_code_dictionary": [
+                {
+                    "code": code,
+                    "level": level,
+                    "desc": desc_by_code[code],
+                    "combined": combined_by_code[code],
+                }
+                for code, level in code_list
+            ],
+            "contract_inputs": contract_inputs,
+            "benchmark_by_code": {},
+            "benchmark_by_contract": {},
+        },
+        module_receipts=[
+            *subject_modules,
+            _bound_module_receipt(
+                cost_logic,
+                oracle_root=oracle_root,
+                symbols=("available_area_types",),
+            ),
+            _bound_module_receipt(
+                indicator_views,
+                oracle_root=oracle_root,
+                symbols=(
+                    "rollup_subject_amounts",
+                    "area_unit_rates_for_project",
+                    "contract_unit_rates",
+                    "resolve_project_key",
+                ),
+            ),
+            _bound_module_receipt(
+                metrics_view,
+                oracle_root=oracle_root,
+                symbols=(
+                    "build_building_matrix",
+                    "build_benchmark_matrix",
+                    "build_contract_table",
+                ),
+            ),
+            _bound_module_receipt(
+                legacy_db,
+                oracle_root=oracle_root,
+                symbols=("ContractLedgerDAO",),
+            ),
+            _bound_module_receipt(
+                presenter,
+                oracle_root=oracle_root,
+                symbols=("contract_project_ids",),
+            ),
+            _bound_module_receipt(
+                project_views,
+                oracle_root=oracle_root,
+                symbols=("ProjectInfoPresenter",),
+            ),
+        ],
+    )
+
+
+def _legacy_cost_report_widget_oracle(
+    context: Any,
+    *,
+    oracle_root: Path,
+    project_id: str,
+    project_row: Mapping[str, Any],
+) -> dict[str, Any]:
+    legacy_db = importlib.import_module("costflow.db")
+    report_widget = importlib.import_module(
+        "costflow.views.cost_report_widget"
+    )
+    grid_controller = importlib.import_module(
+        "costflow.app.controllers.grid_controller"
+    )
+    signal_names = (
+        "snapshot_requested",
+        "snapshot_selected",
+        "snapshot_delete_requested",
+        "report_requested",
+        "export_requested",
+        "history_requested",
+    )
+    controller_methods = (
+        "_v2_load_cost_report_view",
+        "_v2_on_cost_report_capture",
+        "_v2_on_cost_report_delete_snapshot",
+        "_v2_on_cost_report_snapshot_selected",
+        "_v2_on_cost_report_generate",
+        "_v2_on_cost_report_export",
+        "_v2_on_cost_report_history",
+    )
+    widget_type = getattr(report_widget, "CostReportWidget", None)
+    controller_type = getattr(grid_controller, "GridMixin", None)
+    if (
+        not isinstance(widget_type, type)
+        or not isinstance(controller_type, type)
+        or any(name not in widget_type.__dict__ for name in signal_names)
+        or any(
+            not callable(getattr(controller_type, name, None))
+            for name in controller_methods
+        )
+    ):
+        raise ProducerInputError(
+            "calculation_cost_report_ui_action_contract_missing"
+        )
+    rows = legacy_db.CostSnapshotDAO(context.db).list_snapshots(
+        "local",
+        project_id=project_id,
+    )
+    if not rows:
+        raise ProducerInputError("calculation_cost_report_snapshots_missing")
+    snapshots: list[dict[str, Any]] = []
+    for raw in rows:
+        row = _mapping(raw)
+        _required_keys(
+            row,
+            (
+                "id",
+                "project_id",
+                "label",
+                "snapshot_json",
+                "budget_version_id",
+                "author",
+                "total_budget",
+                "total_dynamic",
+                "created_at",
+                "updated_at",
+                "revision",
+            ),
+            error_code="calculation_cost_report_snapshot_input_incomplete",
+        )
+        if str(row["project_id"] or "") != project_id:
+            raise ProducerInputError(
+                "calculation_cost_report_snapshot_scope_mismatch"
+            )
+        snapshots.append(
+            {
+                "row_key": str(row["id"]),
+                "id": str(row["id"]),
+                "project_id": str(row["project_id"]),
+                "label": str(row["label"] or ""),
+                "snapshot_json": str(row["snapshot_json"] or ""),
+                "budget_version_id": str(row["budget_version_id"] or ""),
+                "author": str(row["author"] or ""),
+                "total_budget": row["total_budget"],
+                "total_dynamic": row["total_dynamic"],
+                "created_at": str(row["created_at"] or ""),
+                "updated_at": str(row["updated_at"] or ""),
+                "revision": int(row["revision"]),
+                "project_name": str(
+                    project_row["project_name"] or project_id
+                ),
+            }
+        )
+    payload = {
+        "schema_version": "cost_report_widget.v1",
+        "snapshots": snapshots,
+    }
+    return _widget_worker_receipt(
+        payload,
+        input_payloads={
+            "cost_snapshot_rows": [_mapping(row) for row in rows],
+            "project_master": dict(project_row),
+            "exact_2_2_0_ui_action_contract": {
+                "widget_signals": list(signal_names),
+                "controller_methods": list(controller_methods),
+            },
+        },
+        module_receipts=[
+            _bound_module_receipt(
+                legacy_db,
+                oracle_root=oracle_root,
+                symbols=("CostSnapshotDAO",),
+            ),
+            _bound_module_receipt(
+                report_widget,
+                oracle_root=oracle_root,
+                symbols=("CostReportWidget",),
+            ),
+            _bound_module_receipt(
+                grid_controller,
+                oracle_root=oracle_root,
+                symbols=("GridMixin",),
+            ),
+        ],
+    )
+
+
+def _runtime_float(value: Any) -> float:
+    if value in (None, ""):
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise ProducerInputError("calculation_runtime_row_numeric_invalid") from exc
+
+
+def _runtime_optional_float(value: Any) -> float | None:
+    if value in (None, ""):
+        return None
+    return _runtime_float(value)
+
+
+def _legacy_cost_report_runtime_semantics(
+    widget_worker: Mapping[str, Any],
+    *,
+    project_id: str,
+) -> list[dict[str, Any]]:
+    """Normalize exact 2.2.0 cost-report snapshot rows without cost-summary reuse."""
+
+    payload = widget_worker.get("payload")
+    snapshots = payload.get("snapshots") if isinstance(payload, Mapping) else None
+    if not isinstance(snapshots, list) or not snapshots:
+        raise ProducerInputError("calculation_cost_report_runtime_rows_missing")
+    rows: list[dict[str, Any]] = []
+    required = (
+        "id",
+        "project_id",
+        "label",
+        "snapshot_json",
+        "budget_version_id",
+        "author",
+        "total_budget",
+        "total_dynamic",
+        "created_at",
+        "updated_at",
+        "revision",
+        "project_name",
+    )
+    for raw in snapshots:
+        if not isinstance(raw, Mapping):
+            raise ProducerInputError("calculation_cost_report_runtime_row_invalid")
+        snapshot = dict(raw)
+        _required_keys(
+            snapshot,
+            required,
+            error_code="calculation_cost_report_runtime_row_incomplete",
+        )
+        snapshot_id = str(snapshot["id"] or "").strip()
+        if (
+            not snapshot_id
+            or str(snapshot["project_id"] or "") != project_id
+        ):
+            raise ProducerInputError("calculation_cost_report_runtime_identity_invalid")
+        rows.append(
+            {
+                "record_identity": f"cost_report:{snapshot_id}",
+                "project": project_id,
+                "amount": snapshot["total_dynamic"],
+                "dynamic_cost": snapshot["total_dynamic"],
+                "split_result": _selected(snapshot, required),
+            }
+        )
+    return rows
+
+
+def _legacy_payment_runtime_semantics(
+    widget_receipt: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    payload = widget_receipt.get("payload")
+    if not isinstance(payload, Mapping):
+        raise ProducerInputError("calculation_payment_runtime_widget_missing")
+    timelines = payload.get("timelines")
+    if not isinstance(timelines, Mapping):
+        raise ProducerInputError("calculation_payment_runtime_timeline_missing")
+    amounts_by_project = payload.get("amounts_by_project")
+    project_names = payload.get("project_names")
+    descriptions = payload.get("desc_by_code")
+    combined = payload.get("combined_by_code")
+    incurred = payload.get("incurred_total_by_project")
+    if not all(
+        isinstance(value, Mapping)
+        for value in (
+            amounts_by_project,
+            project_names,
+            descriptions,
+            combined,
+            incurred,
+        )
+    ):
+        raise ProducerInputError("calculation_payment_runtime_widget_incomplete")
+    rows: list[dict[str, Any]] = []
+    for raw_project_id, raw_timeline in sorted(timelines.items()):
+        project_id = str(raw_project_id or "").strip()
+        timeline = dict(raw_timeline) if isinstance(raw_timeline, Mapping) else {}
+        periods = timeline.get("months")
+        by_code = timeline.get("by_code")
+        project_amounts = amounts_by_project.get(project_id)
+        if (
+            not project_id
+            or not isinstance(periods, list)
+            or not isinstance(by_code, Mapping)
+            or not isinstance(project_amounts, Mapping)
+        ):
+            raise ProducerInputError("calculation_payment_runtime_timeline_invalid")
+        for raw_code, raw_periods in sorted(by_code.items()):
+            code = str(raw_code or "").strip()
+            period_amounts = (
+                dict(raw_periods) if isinstance(raw_periods, Mapping) else {}
+            )
+            code_amounts = project_amounts.get(code)
+            if (
+                not code
+                or not isinstance(code_amounts, Mapping)
+                or set(period_amounts) != set(periods)
+            ):
+                raise ProducerInputError("calculation_payment_runtime_code_invalid")
+            combined_text = str(combined.get(code) or code).strip()
+            english_description = combined_text
+            if combined_text.startswith(code):
+                english_description = combined_text[len(code) :].strip()
+            for raw_period in periods:
+                period = str(raw_period or "").strip()
+                prefix, separator, month_text = period.partition("M")
+                if (
+                    separator != "M"
+                    or len(prefix) != 2
+                    or not prefix.isdigit()
+                    or not month_text.isdigit()
+                    or int(month_text) not in range(1, 13)
+                ):
+                    raise ProducerInputError(
+                        "calculation_payment_runtime_period_invalid"
+                    )
+                period_start = f"20{prefix}-{int(month_text):02d}-01"
+                row_key = (
+                    f"payment:{project_id}\x1f{code}\x1f{period_start}"
+                )
+                values = {
+                    "project_id": project_id,
+                    "project_name": str(project_names.get(project_id) or project_id),
+                    "cost_code": code,
+                    "cost_code_description": english_description,
+                    "cost_code_description_zh": str(descriptions.get(code) or ""),
+                    "budget_amount": _runtime_float(code_amounts.get("budget")),
+                    "dynamic_cost": _runtime_float(code_amounts.get("dynamic")),
+                    "incurred_cost": _runtime_float(incurred.get(project_id)),
+                    "period_start": period_start,
+                    "period_label": period,
+                    "payment_amount": _runtime_float(period_amounts.get(period)),
+                }
+                rows.append(
+                    {
+                        "record_identity": row_key,
+                        "project": project_id,
+                        "cost_code": code,
+                        "amount": values["payment_amount"],
+                        "paid_amount": values["payment_amount"],
+                        "incurred_cost": values["incurred_cost"],
+                        "dynamic_cost": values["dynamic_cost"],
+                        "split_result": values,
+                    }
+                )
+    return rows
+
+
+def _legacy_metrics_runtime_semantics(
+    context: Any,
+    *,
+    project_id: str,
+    project_row: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    values = _legacy_cost_summary_values(context, project_id=project_id)
+    required = (
+        "summary_area",
+        "summary_budget_amount",
+        "summary_dynamic_cost",
+        "summary_budget_unit_metric",
+        "summary_dynamic_unit_metric",
+    )
+    _required_keys(
+        values,
+        required,
+        error_code="calculation_metrics_runtime_input_incomplete",
+    )
+    runtime_values = {
+        "project_id": project_id,
+        "project_name": str(project_row.get("project_name") or project_id),
+        "area": _runtime_float(values["summary_area"]),
+        "budget_amount": _runtime_float(values["summary_budget_amount"]),
+        "dynamic_cost": _runtime_float(values["summary_dynamic_cost"]),
+        "budget_unit_metric": _runtime_optional_float(
+            values["summary_budget_unit_metric"]
+        ),
+        "dynamic_unit_metric": _runtime_optional_float(
+            values["summary_dynamic_unit_metric"]
+        ),
+    }
+    return [
+        {
+            "record_identity": f"metrics:{project_id}",
+            "project": project_id,
+            "amount": runtime_values["dynamic_cost"],
+            "dynamic_cost": runtime_values["dynamic_cost"],
+            "split_result": runtime_values,
+        }
+    ]
+
+
+def _legacy_widget_oracles(
+    context: Any,
+    *,
+    oracle_root: Path,
+    project_id: str,
+) -> dict[str, dict[str, Any]]:
+    """Build four widgets solely from the bound exact 2.2.0 calculation root."""
+
+    project_row = _legacy_project_row(context, project_id)
+    (
+        subject_amounts,
+        off_process_rows,
+        subject_inputs,
+        subject_modules,
+        _flat,
+    ) = _legacy_subject_amounts(
+        context,
+        oracle_root=oracle_root,
+        project_id=project_id,
+        project_row=project_row,
+    )
+    widget_oracles = {
+        "project_budget": _legacy_project_budget_widget_oracle(
+            context,
+            oracle_root=oracle_root,
+        ),
+        "payment": _legacy_payment_widget_oracle(
+            context,
+            oracle_root=oracle_root,
+            project_id=project_id,
+            project_row=project_row,
+            subject_amounts=subject_amounts,
+            subject_inputs=subject_inputs,
+            subject_modules=subject_modules,
+            off_process_rows=off_process_rows,
+        ),
+        "metrics": _legacy_metrics_widget_oracle(
+            context,
+            oracle_root=oracle_root,
+            project_id=project_id,
+            project_row=project_row,
+            subject_amounts=subject_amounts,
+            subject_inputs=subject_inputs,
+            subject_modules=subject_modules,
+        ),
+        "cost_report": _legacy_cost_report_widget_oracle(
+            context,
+            oracle_root=oracle_root,
+            project_id=project_id,
+            project_row=project_row,
+        ),
+    }
+    widget_oracles["payment"]["runtime_rows"] = _legacy_payment_runtime_semantics(
+        widget_oracles["payment"]
+    )
+    widget_oracles["metrics"]["runtime_rows"] = _legacy_metrics_runtime_semantics(
+        context,
+        project_id=project_id,
+        project_row=project_row,
+    )
+    widget_oracles["cost_report"]["runtime_rows"] = (
+        _legacy_cost_report_runtime_semantics(
+            widget_oracles["cost_report"],
+            project_id=project_id,
+        )
+    )
+    return widget_oracles
 
 
 def _record_source(record: Any, canonical_by_key: Mapping[str, Mapping[str, Any]]) -> str:
@@ -910,7 +3645,7 @@ def _legacy_leaf_rows(engine: Any) -> list[Any]:
 
 
 def _rebuild_automatic_legacy_splits(context: Any, *, oracle: Any) -> None:
-    """Run the 2.1.27 pure splitter for automatic records without losing manual trees."""
+    """Run the bound historical splitter without losing manual trees."""
     manual_record_ids = {
         int(row["record_id"])
         for row in context.db.fetchall(
@@ -1002,6 +3737,7 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
                 "vendor_attribution": {
                     "vendor_id": str(derived.get("recognized_vendor_id") or ""),
                     "vendor_name": str(derived.get("recognized_vendor_name") or ""),
+                    "vendor_state": str(derived.get("recognized_vendor_state") or ""),
                 },
                 "other_attribution": {"record_id": record_id, "source_key": source_key},
                 "deleted": bool(canonical.get("is_deleted")),
@@ -1028,9 +3764,90 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
             "split_result": source_leaf_rows,
         }
         source_records.append(semantic_record_from_input(semantic_input, revision=revision))
-    if len(source_records) != 30_141:
+    if len(source_records) != SOURCE_TOTAL:
         raise ProducerInputError("legacy_source_record_count_mismatch")
     return leaves, source_records
+
+
+def _legacy_cost_summary_records(
+    context: Any,
+    *,
+    project_id: str,
+    revision: int,
+) -> list[dict[str, Any]]:
+    """Read the unmodified 2.2.0 P1 cost-summary presenter output."""
+
+    project_views = importlib.import_module("costflow.services.project_views")
+    presenter = project_views.CostSummaryPresenter(context.db)
+    view = presenter._build_view_uncached(
+        project_views.CostSummaryFilter(project_ids=frozenset({project_id})),
+        user_id="local",
+        include_unconfirmed=False,
+    )
+    rows = list(getattr(view, "confirmed_rows", ()) or ())
+    if not rows:
+        raise ProducerInputError("calculation_cost_summary_empty")
+    records: list[dict[str, Any]] = []
+    for row in rows:
+        values = dict(getattr(row, "values", {}) or {})
+        identity = str(
+            values.get("summary_project_id")
+            or getattr(row, "row_key", "")
+            or ""
+        ).strip()
+        if not identity:
+            raise ProducerInputError("calculation_cost_summary_identity_missing")
+        dynamic = Decimal(str(values.get("summary_dynamic_cost") or 0))
+        records.append(
+            semantic_record_from_input(
+                {
+                    "record_identity": f"cost_summary:{identity}",
+                    "project": identity,
+                    "amount": dynamic,
+                    "incurred_cost": values.get("summary_incurred_cost"),
+                    "paid_amount": values.get("summary_paid_amount"),
+                    "pending_cost": values.get("summary_pending_cost"),
+                    "dynamic_cost": dynamic,
+                    "remaining_unpaid": values.get("summary_remaining_payment"),
+                    "budget_overrun": values.get("summary_budget_overrun"),
+                },
+                revision=revision,
+            )
+        )
+    return records
+
+
+def _apply_approved_finance_overrides(
+    records: list[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Apply approved 2.2.2 finance deltas after the exact 2.2.0 base."""
+
+    base = [dict(record) for record in records]
+    overridden: list[dict[str, Any]] = []
+    changed = 0
+    for raw in base:
+        record = dict(raw)
+        expected = max(
+            Decimal(str(record.get("dynamic_cost") or 0))
+            - Decimal(str(record.get("paid_amount") or 0)),
+            Decimal("0"),
+        )
+        normalized = format(expected, "f")
+        if str(record.get("remaining_unpaid") or "0") != normalized:
+            changed += 1
+        record["remaining_unpaid"] = normalized
+        overridden.append(record)
+    receipt = {
+        "target": "approved_2_2_2_override.remaining_unpaid_nonnegative",
+        "approval_reference": REQUIRED_ORACLE_PROFILES[
+            "approved_2_2_2_override"
+        ]["approval_reference"],
+        "input_hash": canonical_hash(base),
+        "output_hash": canonical_hash(overridden),
+        "record_count": len(overridden),
+        "changed_record_count": changed,
+    }
+    return overridden, receipt
 
 
 def _resolve_reference(selector: tuple[str, ...], runtime: Mapping[str, Any]) -> Any:
@@ -1044,8 +3861,8 @@ def _resolve_reference(selector: tuple[str, ...], runtime: Mapping[str, Any]) ->
     elif kind == "operation_pair":
         value = [runtime["operation"][selector[1]], runtime["operation"][selector[2]]]
     elif kind == "postgres":
-        # Reference producer has no PostgreSQL.  These fixed selectors bind to
-        # the corresponding actual 2.1.27 source/leaf/mutation oracle output.
+        # Reference producer has no PostgreSQL. These selectors bind to the
+        # corresponding composite source/leaf/mutation oracle output.
         value = runtime["legacy"][selector[1]]
         if len(selector) == 3:
             value = value[selector[2]]
@@ -1057,25 +3874,80 @@ def _resolve_reference(selector: tuple[str, ...], runtime: Mapping[str, Any]) ->
 
 
 def _oracle_source(rule_id: str) -> str:
-    if rule_id in _USER_APPROVED_RULES:
-        return "INDEPENDENT_USER_APPROVED"
-    if rule_id in _SHARED_CANONICAL_RULES:
-        return "SHARED_CANONICAL"
-    return "ORACLE_2_1_27"
+    profile = REQUIRED_RULE_ORACLE_PROFILES.get(rule_id)
+    if not profile:
+        raise ProducerInputError("tracked_rule_oracle_profile_missing")
+    return profile
 
 
-def _fixture_oracle_source(selector: tuple[str, ...], view_sources: Mapping[str, str]) -> str:
-    if selector[0] in {"operation", "operation_pair"}:
-        return "INDEPENDENT_USER_APPROVED"
+def _fixture_oracle_source(
+    fixture_id: str,
+    selector: tuple[str, ...],
+    view_sources: Mapping[str, Mapping[str, Any]],
+) -> str:
+    if fixture_id == "recognition.vendor.v1":
+        return "recognition_2_1_27"
+    if fixture_id.startswith("finance."):
+        return "approved_2_2_2_override"
+    if selector[0] in {"operation", "operation_pair", "postgres"}:
+        return "calculation_2_2_0_p1"
     if selector[0] == "view_details":
-        return view_sources[selector[1]]
-    if selector[0] == "postgres":
-        return "SHARED_CANONICAL"
+        source = view_sources[selector[1]].get("details")
+        if not isinstance(source, Mapping):
+            raise ProducerInputError("tracked_view_oracle_source_invalid")
+        return str(source.get("oracle_profile") or "")
     raise ProducerInputError("tracked_reference_selector_invalid")
 
 
-def _legacy_view_records(cells: list[Mapping[str, Any]], *, revision: int) -> list[dict[str, Any]]:
-    records = []
+def _view_oracle_section_sources(
+    views: Mapping[str, Mapping[str, Any]],
+    widget_bindings: Mapping[str, Mapping[str, Any]],
+    *,
+    approved_finance_views: set[str],
+) -> dict[str, dict[str, Any]]:
+    sources: dict[str, dict[str, Any]] = {}
+    for view_key, view in views.items():
+        profile = (
+            "approved_2_2_2_override"
+            if view_key in approved_finance_views
+            else "calculation_2_2_0_p1"
+        )
+        section_sources = {
+            section: _section_binding(
+                oracle_profile=profile,
+                payload=view[section],
+            )
+            for section in ("details", "footer", "summary")
+        }
+        if view_key in COMPOSITE_WIDGET_VIEW_KEYS:
+            binding = widget_bindings.get(view_key)
+            widget_sections = (
+                binding.get("section_bindings")
+                if isinstance(binding, Mapping)
+                else None
+            )
+            if (
+                not isinstance(widget_sections, Mapping)
+                or set(widget_sections) != {"data", "actions"}
+            ):
+                raise ProducerInputError(
+                    f"tracked_widget_section_source_missing:{view_key}"
+                )
+            section_sources["widget.data"] = dict(widget_sections["data"])
+            section_sources["widget.actions"] = dict(
+                widget_sections["actions"]
+            )
+        sources[view_key] = section_sources
+    return sources
+
+
+def _legacy_view_records(
+    cells: list[Mapping[str, Any]],
+    *,
+    revision: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    details = []
+    footer = []
     for cell in cells:
         metric = str(cell.get("metric") or "")
         value = cell.get("value")
@@ -1095,10 +3967,225 @@ def _legacy_view_records(cells: list[Mapping[str, Any]], *, revision: int) -> li
             semantic["remaining_unpaid"] = value
         elif "overrun" in metric:
             semantic["budget_overrun"] = value
-        records.append(semantic_record_from_input(semantic, revision=revision))
-    if not records:
+        record = semantic_record_from_input(semantic, revision=revision)
+        if str(cell.get("row_id") or "") == "__totals__":
+            footer.append(record)
+        else:
+            details.append(record)
+    if not details and not footer:
         raise ProducerInputError("legacy_view_snapshot_empty")
-    return records
+    return details, footer
+
+
+def _view_payload(
+    details: list[dict[str, Any]],
+    *,
+    footer: Mapping[str, Any] | list[Any],
+    summary: Mapping[str, Any],
+    revision: int | str,
+) -> dict[str, Any]:
+    surface = {
+        "details": details,
+        "footer": dict(footer) if isinstance(footer, Mapping) else list(footer),
+        "summary": dict(summary),
+    }
+    return {
+        **surface,
+        "revision": str(revision),
+        "content_hash": canonical_hash(surface),
+    }
+
+
+def _financial_summary(records: list[Mapping[str, Any]]) -> dict[str, Any]:
+    fields = (
+        "incurred_cost",
+        "paid_amount",
+        "pending_cost",
+        "dynamic_cost",
+        "remaining_unpaid",
+        "budget_overrun",
+    )
+    return {
+        "record_count": len(records),
+        **{
+            field: format(
+                sum(
+                    (Decimal(str(record.get(field) or 0)) for record in records),
+                    Decimal(),
+                ),
+                "f",
+            )
+            for field in fields
+        },
+    }
+
+
+def _semantic_records_view(
+    records: list[Mapping[str, Any]],
+    *,
+    revision: int | str,
+    amount_footer: bool,
+) -> dict[str, Any]:
+    details = [dict(record) for record in records]
+    summary: dict[str, Any] = {"record_count": len(details)}
+    footer: dict[str, Any] | list[Any] = []
+    if amount_footer and details:
+        amount = format(
+            sum(
+                (Decimal(str(record.get("amount") or 0)) for record in details),
+                Decimal(),
+            ),
+            "f",
+        )
+        summary["amount"] = amount
+        footer = {"amount": amount}
+    return _view_payload(
+        details,
+        footer=footer,
+        summary=summary,
+        revision=revision,
+    )
+
+
+def _off_process_view_payload(
+    records: list[Mapping[str, Any]],
+    *,
+    revision: int | str,
+) -> dict[str, Any]:
+    details = [dict(record) for record in records]
+    amount = format(
+        sum(
+            (Decimal(str(record.get("amount") or 0)) for record in details),
+            Decimal(),
+        ),
+        "f",
+    )
+    paid_amount = format(
+        sum(
+            (Decimal(str(record.get("paid_amount") or 0)) for record in details),
+            Decimal(),
+        ),
+        "f",
+    )
+    footer = {"amount": amount, "paid_amount": paid_amount}
+    return _view_payload(
+        details,
+        footer=footer,
+        summary={"record_count": len(details), **footer},
+        revision=revision,
+    )
+
+
+def _bound_oracle_root(
+    producer: Mapping[str, Any],
+    *,
+    binding_key: str,
+    profile_id: str,
+) -> tuple[Path, dict[str, str]]:
+    binding = producer.get(binding_key)
+    if not isinstance(binding, Mapping):
+        raise ProducerInputError(f"{binding_key}_binding_missing")
+    root = Path(str(binding.get("path") or "")).resolve(strict=False)
+    identity = verify_oracle_root(root, profile_id=profile_id)
+    expected = {"path": str(root), **identity}
+    if dict(binding) != expected:
+        raise ProducerInputError(f"{binding_key}_binding_mismatch")
+    return root, identity
+
+
+def _validate_oracle_profile_hash(
+    producer: Mapping[str, Any],
+    scenario: Mapping[str, Any],
+) -> str:
+    expected = oracle_profile_contract_hash()
+    release = scenario.get("release_identity")
+    if (
+        producer.get("oracle_profile_hash") != expected
+        or not isinstance(release, Mapping)
+        or release.get("oracle_profile_hash") != expected
+    ):
+        raise ProducerInputError("oracle_profile_hash_mismatch")
+    return expected
+
+
+def _run_composite_oracle_workers(
+    *,
+    artifact_path: Path,
+    db_binding: Mapping[str, Any],
+    recognition_root: Path,
+    calculation_root: Path,
+    project_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run recognition first, then inject its frozen output into calculation."""
+    with tempfile.TemporaryDirectory(prefix="costflow-legacy-semantic-") as temp_dir:
+        temp = Path(temp_dir)
+        recognition_db = copy_bound_sqlite_triplet(
+            db_binding,
+            temp / "bound-recognition-oracle",
+        )
+        calculation_db = copy_bound_sqlite_triplet(
+            db_binding,
+            temp / "bound-calculation-oracle",
+        )
+        recognition_out = temp / "recognition.json"
+        recognition_completed = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--worker",
+                "--artifact",
+                str(artifact_path),
+                "--legacy-db",
+                str(recognition_db),
+                "--oracle-root",
+                str(recognition_root),
+                "--project-id",
+                project_id,
+                "--output",
+                str(recognition_out),
+            ],
+            cwd=recognition_root,
+            check=False,
+            capture_output=True,
+            timeout=7200,
+        )
+        if recognition_completed.returncode != 0 or not recognition_out.is_file():
+            raise ProducerInputError("recognition_oracle_execution_failed")
+        recognition_worker = _load_json(recognition_out)
+        overlay = _freeze_recognition_output(recognition_worker["leaf_rows"])
+        overlay_path = temp / "recognition-overlay.json"
+        overlay_path.write_text(
+            json.dumps(overlay, ensure_ascii=False, sort_keys=True),
+            encoding="utf-8",
+        )
+        calculation_out = temp / "calculation.json"
+        calculation_completed = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--worker",
+                "--artifact",
+                str(artifact_path),
+                "--legacy-db",
+                str(calculation_db),
+                "--oracle-root",
+                str(calculation_root),
+                "--recognition-overlay",
+                str(overlay_path),
+                "--project-id",
+                project_id,
+                "--output",
+                str(calculation_out),
+            ],
+            cwd=calculation_root,
+            check=False,
+            capture_output=True,
+            timeout=7200,
+        )
+        if calculation_completed.returncode != 0 or not calculation_out.is_file():
+            raise ProducerInputError("calculation_oracle_execution_failed")
+        calculation_worker = _load_json(calculation_out)
+    return recognition_worker, calculation_worker
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1108,14 +4195,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--legacy-db", type=Path)
-    parser.add_argument("--legacy-root", type=Path)
+    parser.add_argument("--oracle-root", type=Path)
+    parser.add_argument("--recognition-overlay", type=Path)
     parser.add_argument("--project-id")
     parser.add_argument("--cloud-view-worker", action="store_true")
     parser.add_argument("--projection", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.worker or args.cloud_view_worker:
-            if not args.artifact or not args.legacy_db or not args.legacy_root or not args.project_id:
+            if not args.artifact or not args.legacy_db or not args.oracle_root or not args.project_id:
                 raise ProducerInputError("legacy_worker_inputs_missing")
             if args.cloud_view_worker:
                 if not args.projection:
@@ -1125,15 +4213,16 @@ def main(argv: list[str] | None = None) -> int:
                     db_path=args.legacy_db,
                     projection_path=args.projection,
                     output=args.output,
-                    legacy_root=args.legacy_root,
+                    oracle_root=args.oracle_root,
                     project_id=args.project_id,
                 )
             return _worker(
                 artifact_path=args.artifact,
                 db_path=args.legacy_db,
                 output=args.output,
-                legacy_root=args.legacy_root,
+                oracle_root=args.oracle_root,
                 project_id=args.project_id,
+                recognition_overlay_path=args.recognition_overlay,
             )
         if args.scenario is None:
             raise ProducerInputError("scenario_input_missing")
@@ -1143,8 +4232,17 @@ def main(argv: list[str] | None = None) -> int:
             raise ProducerInputError("producer_inputs_missing")
         reject_caller_control(producer)
         tracked_execution_contract()
-        legacy_root = Path(str(producer.get("legacy_root") or ""))
-        legacy_identity = verify_legacy_root(legacy_root)
+        profile_hash = _validate_oracle_profile_hash(producer, scenario)
+        recognition_root, recognition_identity = _bound_oracle_root(
+            producer,
+            binding_key="recognition_root",
+            profile_id="recognition_2_1_27",
+        )
+        calculation_root, calculation_identity = _bound_oracle_root(
+            producer,
+            binding_key="calculation_root",
+            profile_id="calculation_2_2_0_p1",
+        )
         canonical = producer.get("canonical_raw")
         if not isinstance(canonical, dict):
             raise ProducerInputError("canonical_raw_binding_missing")
@@ -1159,42 +4257,25 @@ def main(argv: list[str] | None = None) -> int:
         project_id = str(runtime_scope.get("project_id") or "").strip()
         if not project_id:
             raise ProducerInputError("legacy_runtime_project_id_missing")
-        with tempfile.TemporaryDirectory(prefix="costflow-legacy-semantic-") as temp_dir:
-            db_path = copy_bound_sqlite_triplet(
-                db_binding,
-                Path(temp_dir) / "bound-oracle",
-            )
-            worker_out = Path(temp_dir) / "worker.json"
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    "--worker",
-                    "--artifact",
-                    str(artifact_path),
-                    "--legacy-db",
-                    str(db_path),
-                    "--legacy-root",
-                    str(legacy_root),
-                    "--project-id",
-                    project_id,
-                    "--output",
-                    str(worker_out),
-                ],
-                cwd=legacy_root,
-                check=False,
-                capture_output=True,
-                timeout=7200,
-            )
-            if completed.returncode != 0 or not worker_out.is_file():
-                raise ProducerInputError("legacy_isolated_execution_failed")
-            worker = _load_json(worker_out)
-        operations = apply_reference_operations(producer.get("operation_inputs"))
-        views = build_reference_views(
-            worker["source_records"],
-            revision=max(int(row.get("revision") or 0) for row in artifact["records"]),
+        recognition_worker, worker = _run_composite_oracle_workers(
+            artifact_path=artifact_path,
+            db_binding=db_binding,
+            recognition_root=recognition_root,
+            calculation_root=calculation_root,
+            project_id=project_id,
         )
+        operations = apply_reference_operations(producer.get("operation_inputs"))
         view_revision = max(int(row.get("revision") or 0) for row in artifact["records"])
+        fixture_records = worker.get("fixture_records")
+        if not isinstance(fixture_records, Mapping):
+            raise ProducerInputError("calculation_fixture_records_missing")
+        base_financial_records = worker.get("financial_records")
+        if not isinstance(base_financial_records, list) or not base_financial_records:
+            raise ProducerInputError("calculation_cost_summary_missing")
+        financial_records, finance_override_receipt = _apply_approved_finance_overrides(
+            base_financial_records
+        )
+        views: dict[str, dict[str, Any]] = {}
         legacy_view_map = {
             "flow": "flow",
             "cost_code": "cost_code",
@@ -1202,25 +4283,122 @@ def main(argv: list[str] | None = None) -> int:
             "fee_category": "fee_category",
         }
         for target_view, oracle_view in legacy_view_map.items():
-            details = _legacy_view_records(
+            details, footer = _legacy_view_records(
                 worker["view_amount_cells"].get(oracle_view, []),
                 revision=view_revision,
             )
-            summary = {"record_count": len(details)}
-            views[target_view] = {
-                "details": details,
-                "summary": summary,
-                "revision": str(view_revision),
-                "content_hash": canonical_hash({"details": details, "summary": summary}),
-            }
+            views[target_view] = _view_payload(
+                details,
+                footer=footer,
+                summary={"record_count": len(details)},
+                revision=view_revision,
+            )
+        fixture_view_map = {
+            "project_info": ("import.project_master.v1", False),
+            "cost_code_dict": ("import.cost_code_dict.v1", False),
+            "contract_ledger": ("import.contract_ledger.v1", True),
+            "worker_roster": ("import.worker_roster.v1", False),
+        }
+        for view_key, (fixture_id, amount_footer) in fixture_view_map.items():
+            records = fixture_records.get(fixture_id)
+            if not isinstance(records, list):
+                raise ProducerInputError("calculation_view_fixture_missing")
+            views[view_key] = _semantic_records_view(
+                records,
+                revision=view_revision,
+                amount_footer=amount_footer,
+            )
+        off_process_records = fixture_records.get("import.off_process_cost.v1")
+        if not isinstance(off_process_records, list):
+            raise ProducerInputError("calculation_view_fixture_missing")
+        views["off_process_cost"] = _off_process_view_payload(
+            off_process_records,
+            revision=view_revision,
+        )
         views["project_budget"] = worker["project_budget_view"]
+        financial_summary = _financial_summary(financial_records)
+        financial_footer = {
+            key: value for key, value in financial_summary.items() if key != "record_count"
+        }
+        views["cost_summary"] = _view_payload(
+            [dict(record) for record in financial_records],
+            footer=financial_footer,
+            summary=financial_summary,
+            revision=view_revision,
+        )
+        widget_workers = worker.get("widget_oracles")
+        if not isinstance(widget_workers, Mapping):
+            raise ProducerInputError("calculation_widget_oracle_set_incomplete")
+        for view_key in ("payment", "metrics", "cost_report"):
+            widget_worker = widget_workers.get(view_key)
+            runtime_rows = (
+                widget_worker.get("runtime_rows")
+                if isinstance(widget_worker, Mapping)
+                else None
+            )
+            if not isinstance(runtime_rows, list):
+                raise ProducerInputError(
+                    f"calculation_runtime_row_oracle_missing:{view_key}"
+                )
+            details = [
+                semantic_record_from_input(row, revision=view_revision)
+                for row in runtime_rows
+                if isinstance(row, Mapping)
+            ]
+            if len(details) != len(runtime_rows):
+                raise ProducerInputError(
+                    f"calculation_runtime_row_oracle_invalid:{view_key}"
+                )
+            views[view_key] = _view_payload(
+                details,
+                footer=financial_footer,
+                summary={**financial_summary, "record_count": len(details)},
+                revision=view_revision,
+            )
+        if set(views) != {
+            "cost_summary",
+            "project_info",
+            "cost_code",
+            "flow",
+            "supplier",
+            "metrics",
+            "fee_category",
+            "cost_code_dict",
+            "project_budget",
+            "contract_ledger",
+            "worker_roster",
+            "payment",
+            "cost_report",
+            "off_process_cost",
+        }:
+            raise ProducerInputError("calculation_view_set_incomplete")
+        widget_oracle_bindings = _bind_widget_oracles(
+            views,
+            worker.get("widget_oracles"),
+            calculation_identity=calculation_identity,
+            calculation_root=calculation_root,
+        )
+        cost_code_display_binding = _bind_cost_code_display_oracle(
+            views["cost_code"],
+            worker.get("cost_code_display_oracle"),
+            calculation_identity=calculation_identity,
+            calculation_root=calculation_root,
+        )
+        calculation_rule_receipts = worker.get("calculation_rule_receipts")
+        if (
+            not isinstance(calculation_rule_receipts, Mapping)
+            or set(calculation_rule_receipts)
+            != {"lifecycle.delete_restore", "ai.result_writeback"}
+        ):
+            raise ProducerInputError("calculation_rule_receipts_incomplete")
         runtime = {
             "operation": operations,
             "view": views,
             "legacy": {
                 "leaf_rows": worker["leaf_rows"],
                 "mutations": operations,
-                "ai_writeback": operations["edit"],
+                "ai_writeback": calculation_rule_receipts["ai.result_writeback"],
+                "lifecycle": calculation_rule_receipts["lifecycle.delete_restore"],
                 "source": {
                     source: {
                         "row_count": count,
@@ -1232,7 +4410,6 @@ def main(argv: list[str] | None = None) -> int:
                 },
             },
         }
-        fixture_records = worker["fixture_records"]
         fixtures = {
             fixture_id: (
                 fixture_records[fixture_id]
@@ -1242,7 +4419,8 @@ def main(argv: list[str] | None = None) -> int:
             for fixture_id, selector in CLOUD_FIXTURE_EVIDENCE.items()
             if fixture_id != "finance.off_process_parent_child.v1"
         }
-        # User-approved finance/split Golden remain independent immutable oracles.
+        # Golden fixtures remain independent invariants, but they do not replace
+        # the full 2.2.0 P1 cost-summary result used by formal view parity.
         finance = complex_financial_golden_fixture()
         split = golden_split_fixture()
         finance_identity = operations["offprocess_payments"][0]["record_identity"]
@@ -1265,38 +4443,42 @@ def main(argv: list[str] | None = None) -> int:
         )
         fixtures["finance.complex_contract_off_process.v1"] = [finance_reference]
         fixtures["finance.off_process_parent_child.v1"] = operations["offprocess_payments"]
-        view_oracle_sources = {
-            view: (
-                "ORACLE_2_1_27"
-                if view in {"flow", "cost_code", "supplier", "fee_category"}
-                else "INDEPENDENT_USER_APPROVED"
-                if view in {"cost_summary", "metrics", "payment", "cost_report", "off_process_cost"}
-                else "SHARED_CANONICAL"
-            )
-            for view in views
+        approved_finance_views = {
+            "cost_summary",
+            "metrics",
+            "payment",
+            "cost_report",
+            "off_process_cost",
         }
-        for view, source in view_oracle_sources.items():
-            if source != "INDEPENDENT_USER_APPROVED":
-                continue
-            details = [finance_reference]
-            summary = dict(finance["expected"])
-            views[view] = {
-                "details": details,
-                "summary": summary,
-                "revision": str(finance_reference["revision"]),
-                "content_hash": canonical_hash({"details": details, "summary": summary}),
-            }
+        view_oracle_sources = _view_oracle_section_sources(
+            views,
+            widget_oracle_bindings,
+            approved_finance_views=approved_finance_views,
+        )
         rule_invocations = []
         for rule_id in sorted(REQUIRED_RULE_IDS):
-            selected = _resolve_reference(CLOUD_RULE_EVIDENCE[rule_id], runtime)
+            if rule_id == "lifecycle.delete_restore":
+                selected = calculation_rule_receipts[rule_id]
+            elif rule_id == "finance.six_metrics":
+                selected = {
+                    "view": views["cost_summary"],
+                    "approved_override": finance_override_receipt,
+                }
+            else:
+                selected = _resolve_reference(CLOUD_RULE_EVIDENCE[rule_id], runtime)
+            profile_id = _oracle_source(rule_id)
             rule_invocations.append(
                 {
                     "rule_id": rule_id,
                     "status": "passed",
-                    "oracle_source": _oracle_source(rule_id),
+                    **oracle_rule_audit_metadata(rule_id),
                     "target": (
-                        worker["invocation"]["target"]
-                        if _oracle_source(rule_id) == "ORACLE_2_1_27"
+                        recognition_worker["invocation"]["target"]
+                        if profile_id == "recognition_2_1_27"
+                        else calculation_rule_receipts[rule_id]["target"]
+                        if rule_id in calculation_rule_receipts
+                        else worker["invocation"]["target"]
+                        if profile_id == "calculation_2_2_0_p1"
                         else "business_api.semantic_parity_producers"
                     ),
                     "result_hash": canonical_hash(selected),
@@ -1313,8 +4495,16 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": SCHEMA_VERSION,
             "execution_path": "legacy_canonical_pure",
             "input_binding": binding,
-            "legacy_oracle": {
-                **legacy_identity,
+            "oracle_profile_hash": profile_hash,
+            "composite_oracle": {
+                "recognition": recognition_identity,
+                "calculation": calculation_identity,
+                "calculation_execution_receipts": dict(
+                    calculation_rule_receipts
+                ),
+                "widget_oracles": widget_oracle_bindings,
+                "cost_code_display_oracle": cost_code_display_binding,
+                "approved_override_receipt": finance_override_receipt,
                 "database_binding_sha256": db_binding["binding_sha256"],
                 "database_components": {
                     name: {
@@ -1329,14 +4519,17 @@ def main(argv: list[str] | None = None) -> int:
             "differential_fixtures": fixtures,
             "leaf_rows": worker["leaf_rows"],
             "operations": operations,
-            "operation_oracle_sources": {
-                operation: "INDEPENDENT_USER_APPROVED" for operation in operations
+            "operation_transport_profiles": {
+                operation: "current_cloud_architecture"
+                for operation in operations
             },
             "views": views,
             "view_oracle_sources": view_oracle_sources,
             "fixture_oracle_sources": {
                 fixture_id: _fixture_oracle_source(
-                    CLOUD_FIXTURE_EVIDENCE[fixture_id], view_oracle_sources
+                    fixture_id,
+                    CLOUD_FIXTURE_EVIDENCE[fixture_id],
+                    view_oracle_sources,
                 )
                 for fixture_id in fixtures
             },

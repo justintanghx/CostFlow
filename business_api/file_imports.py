@@ -17,13 +17,17 @@ from dataclasses import field as dataclass_field
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
 
-from costflow.constants import SOURCE_PAYMENT_LARK, SOURCE_RAMP, SOURCE_SPEED_LARK
-
 from .currency import validate_explicit_currency_mapping
 from .models import ImpactRule, QueuedJob, UserContext
+from .source_identity import (
+    SOURCE_PAYMENT_LARK,
+    SOURCE_RAMP,
+    SOURCE_SPEED_LARK,
+    validate_source_import_contract,
+)
 
 MAX_IMPORT_FILE_BYTES = 50 * 1024 * 1024
-PARSER_VERSION = "2026-07-11.1"
+PARSER_VERSION = "2026-07-19.1"
 ORG_ID = "local"
 
 _PRODUCTION_SOURCE_IMPORT_TYPES = {
@@ -76,6 +80,9 @@ class ParsedImportFile:
     rows: list[dict[str, Any]] = dataclass_field(default_factory=list)
     rows_skipped: int = 0
     warnings: list[str] = dataclass_field(default_factory=list)
+    form_key: str = ""
+    snapshot_mode: str = ""
+    identity_version: str = ""
 
 
 def parse_import_file(
@@ -84,6 +91,10 @@ def parse_import_file(
     filename: str,
     stream: BinaryIO,
     max_bytes: int = MAX_IMPORT_FILE_BYTES,
+    form_key: str = "",
+    snapshot_mode: str = "",
+    identity_version: str = "",
+    import_mode: str = "incremental",
 ) -> ParsedImportFile:
     clean_type = str(import_type or "").strip()
     safe_name = os.path.basename(str(filename or "upload.bin").strip()) or "upload.bin"
@@ -92,16 +103,46 @@ def parse_import_file(
         upload_path = os.path.join(tmp_dir, f"upload{suffix}")
         _write_upload(stream, upload_path, max_bytes=max_bytes)
         return parse_import_path(
-            import_type=clean_type, filename=safe_name, upload_path=upload_path
+            import_type=clean_type,
+            filename=safe_name,
+            upload_path=upload_path,
+            form_key=form_key,
+            snapshot_mode=snapshot_mode,
+            identity_version=identity_version,
+            import_mode=import_mode,
         )
 
 
-def parse_import_path(*, import_type: str, filename: str, upload_path: str) -> ParsedImportFile:
+def parse_import_path(
+    *,
+    import_type: str,
+    filename: str,
+    upload_path: str,
+    form_key: str = "",
+    snapshot_mode: str = "",
+    identity_version: str = "",
+    import_mode: str = "incremental",
+) -> ParsedImportFile:
     """Parse an already-authorized, staged upload without rereading its source stream."""
     clean_type = str(import_type or "").strip()
     safe_name = os.path.basename(str(filename or "upload.bin").strip()) or "upload.bin"
     if clean_type in configured_source_import_types():
-        return _parse_source_import(clean_type, safe_name, upload_path)
+        return _parse_source_import(
+            clean_type,
+            safe_name,
+            upload_path,
+            form_key=form_key,
+            snapshot_mode=snapshot_mode,
+            identity_version=identity_version,
+            import_mode=import_mode,
+        )
+    validate_source_import_contract(
+        import_type=clean_type,
+        import_mode=import_mode,
+        form_key=form_key,
+        snapshot_mode=snapshot_mode,
+        identity_version=identity_version,
+    )
     if clean_type not in BUSINESS_IMPORT_ENTITY_TYPES:
         raise ValueError(f"unsupported import_type for server-side file import: {clean_type}")
     return _parse_business_import(clean_type, safe_name, upload_path)
@@ -120,7 +161,16 @@ def _write_upload(stream: BinaryIO, upload_path: str, *, max_bytes: int) -> None
             target.write(chunk)
 
 
-def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> ParsedImportFile:
+def _parse_source_import(
+    import_type: str,
+    safe_name: str,
+    upload_path: str,
+    *,
+    form_key: str,
+    snapshot_mode: str,
+    identity_version: str,
+    import_mode: str,
+) -> ParsedImportFile:
     source_key = configured_source_import_types()[import_type]
     from costflow.integrations.source_ingestion import (
         find_suspicious_amounts,
@@ -129,11 +179,27 @@ def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> 
     )
 
     parser_source_key = _PHASE9_FIXTURE_PARSER_SOURCE_KEYS.get(import_type, source_key)
+    (
+        _normalized_import_mode,
+        normalized_form_key,
+        normalized_snapshot_mode,
+        normalized_identity_version,
+    ) = validate_source_import_contract(
+        import_type=import_type,
+        import_mode=import_mode,
+        form_key=form_key,
+        snapshot_mode=snapshot_mode,
+        identity_version=identity_version,
+        ramp_parser=parser_source_key == SOURCE_RAMP,
+    )
     source_columns: list[str] = []
     matched_columns: dict[str, str] = {}
     warnings: list[str] = []
     if parser_source_key == SOURCE_RAMP:
-        parsed_rows, ramp_report = transform_ramp_artifact_to_flow_rows(upload_path)
+        parsed_rows, ramp_report = transform_ramp_artifact_to_flow_rows(
+            upload_path,
+            form_key=normalized_form_key,
+        )
         source_columns = list(ramp_report.source_columns)
         matched_columns = dict(ramp_report.matched_columns)
         if ramp_report.unknown_columns:
@@ -164,6 +230,9 @@ def _parse_source_import(import_type: str, safe_name: str, upload_path: str) -> 
         matched_columns=matched_columns,
         rows=rows,
         warnings=warnings,
+        form_key=normalized_form_key,
+        snapshot_mode=normalized_snapshot_mode,
+        identity_version=normalized_identity_version,
     )
 
 

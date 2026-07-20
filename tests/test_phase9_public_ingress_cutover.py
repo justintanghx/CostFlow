@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,9 +38,17 @@ def _write_json(path: Path, payload: object) -> Path:
 
 def _binding() -> dict[str, str]:
     return {
+        "release_version": "2.2.2",
         "commit": COMMIT,
         "tree": TREE,
+        "source_archive_path": "C:/immutable/source.tar",
         "source_archive_sha256": ARCHIVE_SHA256,
+        "migration_ledger_hash": "c" * 64,
+        "canonical_snapshot_sha256": "d" * 64,
+        "fixture_manifest_sha256": "e" * 64,
+        "runtime_manifest_sha256": "1" * 64,
+        "oracle_profile_hash": "2" * 64,
+        "database_fingerprint": "3" * 64,
     }
 
 
@@ -129,8 +138,8 @@ def _write_snapshots(tmp_path: Path, *, changed_internal: bool = False) -> tuple
         tmp_path / "ingress-after.json",
         {
             **shared,
-            "phase": "after",
-            "captured_at": "2026-07-13T02:04:30Z",
+            "phase": "final_closed",
+            "captured_at": "2026-07-13T02:08:00Z",
             "public_ingress_rules": [
                 {
                     "rule_identity": "public-https",
@@ -153,9 +162,15 @@ def _write_snapshots(tmp_path: Path, *, changed_internal: bool = False) -> tuple
     return before, after
 
 
-def _write_probe_runner_attestation(tmp_path: Path, *, egress_ip: str = "8.8.8.8") -> Path:
+def _write_probe_runner_attestation(
+    tmp_path: Path,
+    *,
+    egress_ip: str = "8.8.8.8",
+    stem: str = "probe-runner",
+    observed_at: str = "2026-07-13T02:04:55Z",
+) -> Path:
     return _write_json(
-        tmp_path / "probe-runner.json",
+        tmp_path / f"{stem}.json",
         {
             "schema": "costflow.public_probe_runner.v1",
             "terminal_status": "passed",
@@ -165,20 +180,33 @@ def _write_probe_runner_attestation(tmp_path: Path, *, egress_ip: str = "8.8.8.8
             "server_machine_id_sha256": "b" * 64,
             "egress_ip": egress_ip,
             "egress_ip_sha256": hashlib.sha256(egress_ip.encode("utf-8")).hexdigest(),
-            "observed_at": "2026-07-13T02:04:55Z",
+            "observed_at": observed_at,
         },
     )
 
 
-def _write_post_close_probe(tmp_path: Path, *, egress_ip: str = "8.8.8.8") -> Path:
-    runner = _write_probe_runner_attestation(tmp_path, egress_ip=egress_ip)
+def _write_post_close_probe(
+    tmp_path: Path,
+    *,
+    egress_ip: str = "8.8.8.8",
+    stem: str = "post-close-probe",
+    reachable: bool = False,
+    observed_at: str = "2026-07-13T02:09:00Z",
+    runner_observed_at: str = "2026-07-13T02:08:55Z",
+) -> Path:
+    runner = _write_probe_runner_attestation(
+        tmp_path,
+        egress_ip=egress_ip,
+        stem=f"{stem}-runner",
+        observed_at=runner_observed_at,
+    )
     return _write_json(
-        tmp_path / "post-close-probe.json",
+        tmp_path / f"{stem}.json",
         {
             "schema": "costflow.public_ingress_probe.v1",
             "terminal_status": "passed",
             "ready": True,
-            "observed_at": "2026-07-13T02:05:00Z",
+            "observed_at": observed_at,
             "network_origin": "external",
             "origin_machine_id_sha256": "c" * 64,
             "runner_attestation": {
@@ -188,7 +216,7 @@ def _write_post_close_probe(tmp_path: Path, *, egress_ip: str = "8.8.8.8") -> Pa
             "legacy_tcp": {
                 "host": "124.223.205.189",
                 "port": 8443,
-                "reachable": False,
+                "reachable": reachable,
             },
             "domain_https": _full_entry_smoke(),
         },
@@ -341,6 +369,36 @@ def _write_rollback_plan(tmp_path: Path) -> Path:
     )
 
 
+def _provider_describe_stdout(*, open_8443: bool, request: int) -> str:
+    rules = [
+        {
+            "Protocol": "TCP",
+            "Port": "443",
+            "CidrBlock": "0.0.0.0/0",
+            "Action": "ACCEPT",
+            "FirewallRuleDescription": "public-https",
+        }
+    ]
+    if open_8443:
+        rules.append(
+            {
+                "Protocol": "TCP",
+                "Port": "8443",
+                "CidrBlock": "0.0.0.0/0",
+                "Action": "ACCEPT",
+                "FirewallRuleDescription": "legacy-public-https",
+            }
+        )
+    return json.dumps(
+        {
+            "Response": {
+                "FirewallRuleSet": rules,
+                "RequestId": f"request-{request}",
+            }
+        }
+    )
+
+
 def _write_failure_reopen(
     tmp_path: Path,
     *,
@@ -356,7 +414,7 @@ def _write_failure_reopen(
             "terminal_status": "passed",
             "ready": True,
             "scope": "public_8443_only",
-            "completed_at": "2026-07-13T02:05:30Z",
+            "completed_at": "2026-07-13T02:10:00Z",
             "triggered_by_post_close_probe_sha256": _sha256(post_close_probe),
             "rollback_plan_sha256": _sha256(rollback_plan),
             "public_rule_identities": ["legacy-public-https"],
@@ -412,18 +470,107 @@ def _write_failure_reopen(
     )
 
 
+def _write_sequence_inputs(
+    tmp_path: Path,
+    *,
+    module,
+    before: Path,
+    final_closed: Path,
+    rollback: Path,
+) -> dict[str, Path]:
+    initial_payload = json.loads(final_closed.read_text(encoding="utf-8"))
+    initial_payload.update(
+        {
+            "phase": "initial_closed",
+            "captured_at": "2026-07-13T02:04:30Z",
+        }
+    )
+    initial_closed = _write_json(
+        tmp_path / "ingress-initial-closed.json",
+        initial_payload,
+    )
+    reopened_payload = json.loads(before.read_text(encoding="utf-8"))
+    reopened_payload.update(
+        {
+            "phase": "reopened",
+            "captured_at": "2026-07-13T02:06:00Z",
+        }
+    )
+    reopened = _write_json(tmp_path / "ingress-reopened.json", reopened_payload)
+    initial_probe = _write_post_close_probe(
+        tmp_path,
+        stem="initial-close-probe",
+        observed_at="2026-07-13T02:05:00Z",
+        runner_observed_at="2026-07-13T02:04:55Z",
+    )
+    reopened_probe = _write_post_close_probe(
+        tmp_path,
+        stem="reopened-probe",
+        reachable=True,
+        observed_at="2026-07-13T02:07:00Z",
+        runner_observed_at="2026-07-13T02:06:55Z",
+    )
+
+    commands: list[list[str]] = []
+    describes = 0
+
+    def fake_run(argv: list[str]):
+        nonlocal describes
+        commands.append(list(argv))
+        stdout = json.dumps({"Response": {"RequestId": f"request-{len(commands)}"}})
+        if argv[2] == "DescribeFirewallRules":
+            describes += 1
+            stdout = _provider_describe_stdout(
+                open_8443=describes in {1, 3},
+                request=describes,
+            )
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout=stdout,
+            stderr="",
+        )
+
+    provider_payload = module.execute_provider_sequence(
+        rollback_plan_path=rollback,
+        operator_identity="release-operator",
+        artifact_dir=tmp_path / "provider-sequence-artifacts",
+        command_runner=fake_run,
+    )
+    provider_sequence = _write_json(
+        tmp_path / "provider-sequence.json",
+        provider_payload,
+    )
+    return {
+        "provider_sequence_path": provider_sequence,
+        "initial_closed_snapshot_path": initial_closed,
+        "initial_closed_probe_path": initial_probe,
+        "reopened_snapshot_path": reopened,
+        "reopened_probe_path": reopened_probe,
+    }
+
+
 def _collect(tmp_path: Path, *, changed_internal: bool = False):
     module = _load_module()
     before, after = _write_snapshots(tmp_path, changed_internal=changed_internal)
+    rollback = _write_rollback_plan(tmp_path)
+    final_probe = _write_post_close_probe(tmp_path)
     return module.collect_public_ingress_cutover_evidence(
         production_smoke_path=_write_production_smoke(tmp_path),
         before_snapshot_path=before,
         after_snapshot_path=after,
-        post_close_probe_path=_write_post_close_probe(tmp_path),
-        rollback_plan_path=_write_rollback_plan(tmp_path),
+        post_close_probe_path=final_probe,
+        rollback_plan_path=rollback,
         expected_commit=COMMIT,
         expected_tree=TREE,
         expected_source_archive_sha256=ARCHIVE_SHA256,
+        **_write_sequence_inputs(
+            tmp_path,
+            module=module,
+            before=before,
+            final_closed=after,
+            rollback=rollback,
+        ),
     )
 
 
@@ -445,8 +592,146 @@ def test_cutover_evidence_binds_smoke_and_proves_public_only_8443_closure(
     assert gate["legacy_public_endpoint_reachable"] is False
     assert gate["new_domain_full_entry_healthy"] is True
     assert gate["reopen_plan_preserved"] is True
+    assert gate["provider_sequence_completed"] is True
+    assert gate["initial_close_unreachable"] is True
+    assert gate["reopen_reachable"] is True
+    assert gate["final_close_unreachable"] is True
+    assert gate["reopened_snapshot_matches_before"] is True
+    assert gate["final_closed_snapshot_matches_initial"] is True
     assert gate["legacy_2_2_1_transition_retained"] is False
-    assert len(payload["artifacts"]) == 6
+    assert {item["label"] for item in payload["artifacts"]} == {
+        "production_smoke",
+        "before_snapshot",
+        "initial_closed_snapshot",
+        "initial_closed_probe",
+        "reopened_snapshot",
+        "reopened_probe",
+        "final_closed_snapshot",
+        "final_closed_probe",
+        "rollback_plan",
+        "rollback_validation",
+        "provider_sequence",
+    }
+
+
+def test_cutover_evidence_rejects_unreachable_reopen_probe(tmp_path: Path) -> None:
+    module = _load_module()
+    before, final_closed = _write_snapshots(tmp_path)
+    rollback = _write_rollback_plan(tmp_path)
+    final_probe = _write_post_close_probe(tmp_path)
+    sequence_inputs = _write_sequence_inputs(
+        tmp_path,
+        module=module,
+        before=before,
+        final_closed=final_closed,
+        rollback=rollback,
+    )
+    reopened_probe = sequence_inputs["reopened_probe_path"]
+    probe_payload = json.loads(reopened_probe.read_text(encoding="utf-8"))
+    probe_payload["legacy_tcp"]["reachable"] = False
+    _write_json(reopened_probe, probe_payload)
+
+    payload = module.collect_public_ingress_cutover_evidence(
+        production_smoke_path=_write_production_smoke(tmp_path),
+        before_snapshot_path=before,
+        after_snapshot_path=final_closed,
+        post_close_probe_path=final_probe,
+        rollback_plan_path=rollback,
+        expected_commit=COMMIT,
+        expected_tree=TREE,
+        expected_source_archive_sha256=ARCHIVE_SHA256,
+        **sequence_inputs,
+    )
+
+    assert payload["ready"] is False
+    assert payload["public_ingress_cutover"]["reopen_reachable"] is False
+    assert any(
+        "reopened public 8443 endpoint is not reachable" in item
+        for item in payload["blocking_failures"]
+    )
+
+
+def test_cutover_evidence_rehashes_provider_sequence_raw_outputs(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    before, final_closed = _write_snapshots(tmp_path)
+    rollback = _write_rollback_plan(tmp_path)
+    final_probe = _write_post_close_probe(tmp_path)
+    sequence_inputs = _write_sequence_inputs(
+        tmp_path,
+        module=module,
+        before=before,
+        final_closed=final_closed,
+        rollback=rollback,
+    )
+    provider = json.loads(
+        sequence_inputs["provider_sequence_path"].read_text(encoding="utf-8")
+    )
+    Path(provider["command_receipts"][0]["stdout_artifact"]["path"]).write_text(
+        "tampered",
+        encoding="utf-8",
+    )
+
+    payload = module.collect_public_ingress_cutover_evidence(
+        production_smoke_path=_write_production_smoke(tmp_path),
+        before_snapshot_path=before,
+        after_snapshot_path=final_closed,
+        post_close_probe_path=final_probe,
+        rollback_plan_path=rollback,
+        expected_commit=COMMIT,
+        expected_tree=TREE,
+        expected_source_archive_sha256=ARCHIVE_SHA256,
+        **sequence_inputs,
+    )
+
+    assert payload["ready"] is False
+    assert any(
+        "provider sequence command receipt[0] stdout_artifact SHA-256 mismatch"
+        in item
+        for item in payload["blocking_failures"]
+    )
+
+
+def test_cutover_evidence_rejects_forged_provider_snapshot_even_with_new_hash(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    before, final_closed = _write_snapshots(tmp_path)
+    rollback = _write_rollback_plan(tmp_path)
+    final_probe = _write_post_close_probe(tmp_path)
+    sequence_inputs = _write_sequence_inputs(
+        tmp_path,
+        module=module,
+        before=before,
+        final_closed=final_closed,
+        rollback=rollback,
+    )
+    provider_path = sequence_inputs["provider_sequence_path"]
+    provider = json.loads(provider_path.read_text(encoding="utf-8"))
+    descriptor = provider["provider_snapshots"][0]
+    snapshot_path = Path(descriptor["path"])
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    snapshot["public_8443_open"] = False
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    descriptor["size"] = snapshot_path.stat().st_size
+    descriptor["sha256"] = _sha256(snapshot_path)
+    provider_path.write_text(json.dumps(provider), encoding="utf-8")
+
+    payload = module.collect_public_ingress_cutover_evidence(
+        production_smoke_path=_write_production_smoke(tmp_path),
+        before_snapshot_path=before,
+        after_snapshot_path=final_closed,
+        post_close_probe_path=final_probe,
+        rollback_plan_path=rollback,
+        expected_commit=COMMIT,
+        expected_tree=TREE,
+        expected_source_archive_sha256=ARCHIVE_SHA256,
+        **sequence_inputs,
+    )
+
+    assert payload["ready"] is False
+    assert any("not stdout-derived" in item for item in payload["blocking_failures"])
 
 
 def test_cutover_evidence_rejects_nonterminal_external_probe(tmp_path: Path) -> None:
@@ -456,16 +741,24 @@ def test_cutover_evidence_rejects_nonterminal_external_probe(tmp_path: Path) -> 
     probe_payload = json.loads(probe.read_text(encoding="utf-8"))
     probe_payload.update({"terminal_status": "failed", "ready": False})
     _write_json(probe, probe_payload)
+    rollback = _write_rollback_plan(tmp_path)
 
     payload = module.collect_public_ingress_cutover_evidence(
         production_smoke_path=_write_production_smoke(tmp_path),
         before_snapshot_path=before,
         after_snapshot_path=after,
         post_close_probe_path=probe,
-        rollback_plan_path=_write_rollback_plan(tmp_path),
+        rollback_plan_path=rollback,
         expected_commit=COMMIT,
         expected_tree=TREE,
         expected_source_archive_sha256=ARCHIVE_SHA256,
+        **_write_sequence_inputs(
+            tmp_path,
+            module=module,
+            before=before,
+            final_closed=after,
+            rollback=rollback,
+        ),
     )
 
     assert payload["ready"] is False
@@ -501,6 +794,13 @@ def test_cutover_failure_binds_actual_reopen_proof_to_failed_probe_and_plan(
         expected_commit=COMMIT,
         expected_tree=TREE,
         expected_source_archive_sha256=ARCHIVE_SHA256,
+        **_write_sequence_inputs(
+            tmp_path,
+            module=module,
+            before=before,
+            final_closed=after,
+            rollback=rollback,
+        ),
     )
 
     assert payload["ready"] is False
@@ -553,15 +853,23 @@ def test_cutover_evidence_treats_restricted_external_cidr_as_public(tmp_path: Pa
     after_payload["public_ingress_rules"][1]["enabled"] = True
     _write_json(after, after_payload)
 
+    rollback = _write_rollback_plan(tmp_path)
     payload = module.collect_public_ingress_cutover_evidence(
         production_smoke_path=_write_production_smoke(tmp_path),
         before_snapshot_path=before,
         after_snapshot_path=after,
         post_close_probe_path=_write_post_close_probe(tmp_path),
-        rollback_plan_path=_write_rollback_plan(tmp_path),
+        rollback_plan_path=rollback,
         expected_commit=COMMIT,
         expected_tree=TREE,
         expected_source_archive_sha256=ARCHIVE_SHA256,
+        **_write_sequence_inputs(
+            tmp_path,
+            module=module,
+            before=before,
+            final_closed=after,
+            rollback=rollback,
+        ),
     )
 
     assert payload["ready"] is False
@@ -809,3 +1117,153 @@ def test_live_probe_fails_closed_on_server_machine(tmp_path: Path, monkeypatch) 
 
     assert payload["ready"] is False
     assert payload["network_origin"] == "server_machine"
+
+
+def test_provider_sequence_records_fixed_order_without_claiming_provider_state(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    rollback = _write_rollback_plan(tmp_path)
+    artifact_dir = tmp_path / "provider-sequence"
+    commands: list[list[str]] = []
+    describes = 0
+
+    def fake_run(argv: list[str]):
+        nonlocal describes
+        commands.append(list(argv))
+        stdout = json.dumps({"Response": {"RequestId": f"request-{len(commands)}"}})
+        if argv[2] == "DescribeFirewallRules":
+            describes += 1
+            stdout = _provider_describe_stdout(
+                open_8443=describes in {1, 3},
+                request=describes,
+            )
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout=stdout,
+            stderr="",
+        )
+
+    payload = module.execute_provider_sequence(
+        rollback_plan_path=rollback,
+        operator_identity="release-operator",
+        artifact_dir=artifact_dir,
+        command_runner=fake_run,
+    )
+
+    assert [argv[2] for argv in commands] == [
+        "DescribeFirewallRules",
+        "DeleteFirewallRules",
+        "DescribeFirewallRules",
+        "CreateFirewallRules",
+        "DescribeFirewallRules",
+        "DeleteFirewallRules",
+        "DescribeFirewallRules",
+    ]
+    assert payload["sequence_completed"] is True
+    assert payload["provider_state_interpreted"] is True
+    assert payload["provider_state_claim"] == {
+        "before_open": True,
+        "initial_closed": True,
+        "reopened_exact": True,
+        "final_closed": True,
+        "other_rules_unchanged": True,
+    }
+    assert payload["requires_snapshot_probe_verifier"] is False
+    assert [item["stage"] for item in payload["provider_snapshots"]] == [
+        "snapshot_before",
+        "readback_closed",
+        "readback_reopened",
+        "readback_final_closed",
+    ]
+    assert [item["stage"] for item in payload["command_receipts"]] == [
+        "snapshot_before",
+        "close_initial",
+        "readback_closed",
+        "reopen",
+        "readback_reopened",
+        "close_final",
+        "readback_final_closed",
+    ]
+    for receipt in payload["command_receipts"]:
+        stdout = Path(receipt["stdout_artifact"]["path"])
+        stderr = Path(receipt["stderr_artifact"]["path"])
+        assert stdout.is_file()
+        assert stderr.is_file()
+        assert _sha256(stdout) == receipt["stdout_artifact"]["sha256"]
+        assert _sha256(stderr) == receipt["stderr_artifact"]["sha256"]
+
+
+def test_provider_sequence_stops_on_first_nonzero_command_without_state_claim(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    rollback = _write_rollback_plan(tmp_path)
+    commands: list[list[str]] = []
+    describes = 0
+
+    def fake_run(argv: list[str]):
+        nonlocal describes
+        commands.append(list(argv))
+        exit_code = 17 if argv[2] == "CreateFirewallRules" else 0
+        stdout = ""
+        if argv[2] == "DescribeFirewallRules":
+            describes += 1
+            stdout = _provider_describe_stdout(
+                open_8443=describes == 1,
+                request=describes,
+            )
+        return subprocess.CompletedProcess(
+            argv,
+            exit_code,
+            stdout=stdout,
+            stderr="provider output is stored only as a hashed artifact",
+        )
+
+    payload = module.execute_provider_sequence(
+        rollback_plan_path=rollback,
+        operator_identity="release-operator",
+        artifact_dir=tmp_path / "provider-sequence",
+        command_runner=fake_run,
+    )
+
+    assert [argv[2] for argv in commands] == [
+        "DescribeFirewallRules",
+        "DeleteFirewallRules",
+        "DescribeFirewallRules",
+        "CreateFirewallRules",
+    ]
+    assert payload["sequence_completed"] is False
+    assert payload["provider_state_interpreted"] is True
+    assert payload["provider_state_claim"] is None
+    assert payload["blocking_failures"] == ["provider command failed at reopen with exit code 17"]
+
+
+def test_provider_sequence_rejects_existing_artifact_directory_before_command(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    rollback = _write_rollback_plan(tmp_path)
+    artifact_dir = tmp_path / "provider-sequence"
+    artifact_dir.mkdir()
+    called = False
+
+    def forbidden(_argv: list[str]):
+        nonlocal called
+        called = True
+        raise AssertionError("provider command must not run")
+
+    try:
+        module.execute_provider_sequence(
+            rollback_plan_path=rollback,
+            operator_identity="release-operator",
+            artifact_dir=artifact_dir,
+            command_runner=forbidden,
+        )
+    except ValueError as exc:
+        assert "artifact directory" in str(exc)
+    else:
+        raise AssertionError("existing artifact directory was not rejected")
+
+    assert called is False

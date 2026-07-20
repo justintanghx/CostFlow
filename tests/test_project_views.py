@@ -533,6 +533,55 @@ class ProjectViewsTest(unittest.TestCase):
             )
         )
         self.assertEqual(SyncQueueDAO(self.db).pending(limit=10), [])
+        self.assertIsNone(service.audit)
+        self.assertIsNone(service.sync_queue)
+        self.assertIsNone(service.business_edits)
+
+    def test_project_mapping_cloud_authority_binds_previously_unmatched_token(self):
+        class ApiClient:
+            def __init__(self):
+                self.commits = []
+
+            def is_available(self):
+                return True
+
+            def read_project_mapping(self, token):
+                return ConditionalReadResult(
+                    {
+                        "payload": {
+                            "mapping": {
+                                "source_project_token": token,
+                                "project_id": "",
+                                "mapping_state": "unmatched",
+                                "revision": 0,
+                            }
+                        }
+                    },
+                    200,
+                    "mapping-v0",
+                    False,
+                )
+
+            def commit_mutation(self, payload):
+                self.commits.append(payload)
+                return {
+                    "authoritative": {
+                        "mapping": {
+                            "source_project_token": payload["entity_id"],
+                            "project_id": payload["payload"]["project_id"],
+                            "revision": 1,
+                        }
+                    }
+                }
+
+        client = ApiClient()
+        service = ProjectMappingService(self.db, business_api_client=client)
+
+        service.add_token_to_project("New Token", "P2", user_id="tester")
+
+        self.assertEqual(client.commits[0]["operation"], "bind")
+        self.assertEqual(client.commits[0]["base_revision"], 0)
+        self.assertEqual(client.commits[0]["payload"], {"project_id": "P2"})
 
     def test_project_info_area_formulas_and_cost_summary_area_type_metrics(self):
         info_row = ProjectInfoPresenter(self.db).build_view().confirmed_rows[0]

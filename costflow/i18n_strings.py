@@ -845,6 +845,23 @@ SHELL: dict[str, dict[str, str]] = {
     "menu.data": {"zh": "数据", "en": "Data"},
     "menu.auto_update": {"zh": "自动更新数据源", "en": "Auto-update Sources"},
     "menu.refresh_source": {"zh": "从 Lark/Ramp 更新数据源", "en": "Refresh from Lark/Ramp"},
+    "menu.import_help": {"zh": "导入格式说明…", "en": "Import format help…"},
+    "dlg.import_help.title": {
+        "zh": "云端导入格式说明",
+        "en": "Cloud import format help",
+    },
+    "dlg.import_help.intro": {
+        "zh": "当前软件共有 11 类正式云端文件导入。请从左侧选择类型，核对文件、表头、别名和确认规则。",
+        "en": "The current app has 11 formal cloud file imports. Select a type to review its file, header, alias, and confirmation contract.",
+    },
+    "dlg.import_help.open_failed_title": {
+        "zh": "导入格式说明",
+        "en": "Import format help",
+    },
+    "dlg.import_help.open_failed": {
+        "zh": "无法打开导入格式说明：\n{error}",
+        "en": "Could not open import format help:\n{error}",
+    },
     "menu.export": {"zh": "导出", "en": "Export"},
     "menu.export.cur_xlsx": {"zh": "导出当前显示页 (Excel)", "en": "Export Current Page (Excel)"},
     "menu.export.cur_csv": {"zh": "导出当前显示页 (CSV)", "en": "Export Current Page (CSV)"},
@@ -1746,6 +1763,30 @@ EXTENDED_STRINGS: dict[str, dict[str, str]] = {
         "en": "Import Worker Roster",
     },
     "dlg.permission_customize.import_budget": {"zh": "导入预算", "en": "Import Budget"},
+    "dlg.permission_customize.loading": {
+        "zh": "正在从云端加载权限…",
+        "en": "Loading permissions from the cloud…",
+    },
+    "dlg.permission_customize.ready": {
+        "zh": "云端权限已加载。",
+        "en": "Cloud permissions loaded.",
+    },
+    "dlg.permission_customize.load_failed": {
+        "zh": "加载权限失败：{error}",
+        "en": "Failed to load permissions: {error}",
+    },
+    "dlg.permission_customize.saving": {
+        "zh": "正在保存云端权限…",
+        "en": "Saving cloud permissions…",
+    },
+    "dlg.permission_customize.saved": {
+        "zh": "云端权限已保存。",
+        "en": "Cloud permissions saved.",
+    },
+    "dlg.permission_customize.session_changed": {
+        "zh": "登录会话已变化，请关闭后重新打开权限窗口。",
+        "en": "The login session changed. Close and reopen the permissions window.",
+    },
     "dlg.permission_customize.save_failed": {
         "zh": "保存失败：{error}",
         "en": "Save failed: {error}",

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from costflow.services import cloud_diagnostics
+from costflow.workers import cloud_runtime_worker
 
 
 class _FailingClient:
@@ -71,6 +76,48 @@ def test_cloud_diagnostics_queues_failed_upload_and_flushes(monkeypatch, tmp_pat
     assert client.payloads[0]["component"] == "desktop.test"
 
 
+@pytest.mark.parametrize("existing_count", [0, 400, 4000])
+def test_cloud_diagnostics_appends_without_rewriting_bounded_spool(
+    monkeypatch, tmp_path, existing_count
+) -> None:
+    queue = tmp_path / "queue.jsonl"
+    monkeypatch.setattr(cloud_diagnostics, "_queue_path", lambda: str(queue))
+    monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", lambda value: value)
+    monkeypatch.setattr(cloud_diagnostics, "_UNPROTECTOR", lambda value: value)
+
+    baseline = {
+        "queued_at": datetime.now(UTC).isoformat(),
+        "payload": {
+            "severity": "info",
+            "component": "desktop.test",
+            "message": "existing",
+        },
+    }
+    if existing_count:
+        encoded = cloud_diagnostics._encode_spool_line(baseline) + "\n"
+        queue.write_text(encoded * existing_count, encoding="utf-8")
+    monkeypatch.setattr(
+        cloud_diagnostics,
+        "_read_queue",
+        lambda _path: (_ for _ in ()).throw(
+            AssertionError("bounded append decoded the complete diagnostics spool")
+        ),
+    )
+
+    cloud_diagnostics.queue_local_event(
+        severity="info",
+        component="desktop.test",
+        message="second",
+    )
+
+    events = [
+        cloud_diagnostics._decode_spool_line(line)
+        for line in queue.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(events) == existing_count + 1
+    assert events[-1]["payload"]["message"] == "second"
+
+
 def test_cloud_diagnostics_prunes_expired_and_capacity_events(monkeypatch) -> None:
     monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", lambda value: value)
     monkeypatch.setattr(cloud_diagnostics, "_UNPROTECTOR", lambda value: value)
@@ -117,3 +164,41 @@ def test_perf_log_uses_encrypted_diagnostics_spool_without_active_client(monkeyp
 
     assert queued[0]["component"] == "desktop.performance"
     assert queued[0]["context"]["event_type"] == "performance"
+
+
+def test_snapshot_publication_precedes_slow_diagnostics(monkeypatch, qapp) -> None:
+    loaded = threading.Event()
+    diagnostics_started = threading.Event()
+    release_diagnostics = threading.Event()
+
+    class _State:
+        @staticmethod
+        def load(runtime, scope, *, generation):
+            del runtime, scope, generation
+            return type("Snapshot", (), {"revision": "r1", "rows": ()})()
+
+    def _blocking_mark(*_args, **_kwargs):
+        diagnostics_started.set()
+        assert release_diagnostics.wait(2.0)
+
+    monkeypatch.setattr(cloud_runtime_worker, "_mark_perf", _blocking_mark)
+    worker = cloud_runtime_worker.CloudSnapshotWorker(
+        state=_State(),
+        runtime=object(),
+        scope=object(),
+        generation=1,
+    )
+    worker.loaded.connect(lambda *_args: loaded.set())
+
+    worker.start()
+    try:
+        deadline = time.monotonic() + 0.5
+        while not loaded.is_set() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert loaded.is_set()
+        assert diagnostics_started.wait(0.5)
+        assert worker.isRunning()
+    finally:
+        release_diagnostics.set()
+        assert worker.wait(2000)

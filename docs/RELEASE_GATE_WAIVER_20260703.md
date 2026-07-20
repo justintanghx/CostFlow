@@ -1,5 +1,15 @@
 # Release Gate Waiver - 2026-07-03
 
+> **SUPERSEDED — NO COSTFLOW 2.2.2 WAIVER**
+>
+> This waiver applied only to the historical recovery handoff below. It cannot
+> waive, satisfy or replace any 2.2.2 gate. Do not execute its local-authority,
+> production-repair or release instructions. CostFlow 2.2.2 follows
+> [`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md):
+> focused checks during Phase 2, then one real full quality gate on the
+> release-final H in Phase 8. A RED or missing gate cannot be converted to
+> GREEN by waiver.
+
 ## Decision
 
 Full local quality gate is **waived** for this CostFlow cloud-ready sync recovery

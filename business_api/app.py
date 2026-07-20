@@ -51,6 +51,7 @@ from .models import (
     MutationDryRunRequest,
     MutationDryRunResponse,
     PasswordChangeRequest,
+    ProjectMappingsBatchRequest,
     QueueStatus,
     ReadModelEnvelope,
     ReportSnapshotCreateRequest,
@@ -65,7 +66,14 @@ from .models import (
     UserContext,
     VersionInfo,
 )
-from .permissions import ACTION_IMPORT_SOURCE_DATA, check_business_permission, mutation_action
+from .permissions import (
+    ACTION_EDIT_BUSINESS,
+    ACTION_GENERATE_REPORTS,
+    ACTION_IMPORT_SOURCE_DATA,
+    RULE_OVERRIDABLE_ACTIONS,
+    check_business_permission,
+    mutation_action,
+)
 from .postgres_pool import AsyncPostgresPool
 from .postgres_read_models import PostgresReadModelProvider
 from .read_models import (
@@ -196,49 +204,19 @@ def _require_project_access(project_ids: list[str], user: UserContext) -> None:
 
 
 def _read_model_project_scope(project_ids: list[str], user: UserContext) -> tuple[str, ...]:
+    del user
     requested = tuple(sorted({str(value or "").strip() for value in project_ids if str(value or "").strip()}))
-    if requested:
-        _require_project_access(list(requested), user)
-        return requested
-    return tuple(sorted({str(value or "").strip() for value in user.project_ids if str(value or "").strip()}))
+    return requested
 
 
 def _scope_project_payload(payload: Any, user: UserContext) -> Any:
-    """Fail closed when returning project-bearing rows to a scoped user."""
-    if str(user.role or "").strip() in {"super_admin", "admin"}:
-        return payload
-    allowed = {str(item or "").strip() for item in user.project_ids if str(item or "").strip()}
+    """Return non-hidden business rows to every authenticated active user.
 
-    def row_allowed(row: Any) -> bool:
-        if not isinstance(row, dict):
-            return False
-        values = row.get("values") if isinstance(row.get("values"), dict) else row
-        project_id = str(
-            values.get("project_id")
-            or values.get("project_uid")
-            or values.get("summary_project_id")
-            or row.get("row_key")
-            or ""
-        ).strip()
-        return bool(project_id and project_id in allowed)
-
-    if isinstance(payload, list):
-        return [row for row in payload if row_allowed(row)]
-    if not isinstance(payload, dict):
-        return payload
-    scoped = dict(payload)
-    for key in ("rows", "confirmed_rows", "unconfirmed_rows"):
-        rows = scoped.get(key)
-        if isinstance(rows, list):
-            scoped[key] = [row for row in rows if row_allowed(row)]
-    revisions = scoped.get("entity_revisions")
-    if isinstance(revisions, dict):
-        scoped["entity_revisions"] = {
-            key: value
-            for key, value in revisions.items()
-            if any(part in allowed for part in str(key).split(":"))
-        }
-    return scoped
+    ``user.project_ids`` is edit-scope compatibility metadata, not a read
+    filter.  Mutation authorization remains server-side and operation-specific.
+    """
+    del user
+    return payload
 
 
 def _require_admin_access(user: UserContext, *, feature: str) -> None:
@@ -720,9 +698,8 @@ def _default_session_checker(
 
 
 def _require_runtime_scope_access(scope_key: str, user: UserContext) -> str:
+    del user
     scope = normalize_scope_key(scope_key)
-    if scope != ORG_SCOPE_KEY:
-        _require_project_access([scope], user)
     return scope
 
 
@@ -859,11 +836,13 @@ async def _runtime_project_ids(
 ) -> tuple[str, ...]:
     if scope_key != ORG_SCOPE_KEY:
         return (scope_key,)
-    if user.project_ids:
-        return tuple(dict.fromkeys(str(value) for value in user.project_ids if str(value)))
-    if user.role not in {"super_admin", "admin"}:
-        return ()
-    projects = await run_in_threadpool(provider.project_master)
+    del user
+    try:
+        projects = await run_in_threadpool(provider.project_master)
+    except ReadModelUnavailable:
+        raise
+    except Exception as exc:
+        raise ReadModelUnavailable("project master is unavailable") from exc
     return tuple(
         dict.fromkeys(
             str(row.get("project_uid") or row.get("project_id") or "").strip()
@@ -873,16 +852,53 @@ async def _runtime_project_ids(
     )
 
 
+async def _runtime_requested_project_ids(
+    provider: ReadModelProvider,
+    *,
+    scope_key: str,
+    user: UserContext,
+    requested_project_ids: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Resolve an explicit verified UI scope without broadening it silently."""
+    requested = tuple(
+        dict.fromkeys(
+            str(project_id or "").strip()
+            for project_id in requested_project_ids
+            if str(project_id or "").strip()
+        )
+    )
+    if requested != tuple(requested_project_ids):
+        raise ValueError("runtime project_ids must be non-empty, unique and canonical")
+    if not requested:
+        return await _runtime_project_ids(provider, scope_key=scope_key, user=user)
+    if scope_key != ORG_SCOPE_KEY:
+        if requested != (scope_key,):
+            raise ValueError("runtime project_ids do not match the single-project scope")
+        return requested
+    available = set(
+        await _runtime_project_ids(provider, scope_key=ORG_SCOPE_KEY, user=user)
+    )
+    if not set(requested).issubset(available):
+        raise ValueError("runtime project_ids contain an unknown project")
+    return requested
+
+
 async def _runtime_event_scope_keys(
     provider: ReadModelProvider,
     *,
     scope_key: str,
     user: UserContext,
+    project_ids: tuple[str, ...] = (),
 ) -> tuple[str, ...]:
     if scope_key != ORG_SCOPE_KEY:
-        return (scope_key,)
-    project_ids = await _runtime_project_ids(provider, scope_key=scope_key, user=user)
-    return tuple(dict.fromkeys((ORG_SCOPE_KEY, *project_ids)))
+        return (scope_key, ORG_SCOPE_KEY)
+    del project_ids
+    selected = await _runtime_project_ids(
+        provider,
+        scope_key=scope_key,
+        user=user,
+    )
+    return tuple(dict.fromkeys((ORG_SCOPE_KEY, *selected)))
 
 
 async def _runtime_org_project_budget_payload(
@@ -899,6 +915,7 @@ async def _runtime_org_project_budget_payload(
     for project_id in project_ids:
         pages: list[dict[str, Any]] = []
         page_cursor = ""
+        seen_cursors = {page_cursor}
         for _page_index in range(10_000):
             page = await run_in_threadpool(
                 lambda project_id=project_id, page_cursor=page_cursor: provider.project_budget(
@@ -913,8 +930,9 @@ async def _runtime_org_project_budget_payload(
             if not bool(page.get("has_more")):
                 break
             next_cursor = str(page.get("next_cursor") or "").strip()
-            if not next_cursor or next_cursor == page_cursor:
+            if not next_cursor or next_cursor in seen_cursors:
                 raise ReadModelUnavailable("project budget pagination did not advance")
+            seen_cursors.add(next_cursor)
             page_cursor = next_cursor
         else:
             raise ReadModelUnavailable("project budget snapshot exceeded the maximum page count")
@@ -957,13 +975,22 @@ async def _runtime_complete_snapshot_payload(
     cursor: str = "",
     limit: int = 1000,
     source_keys: tuple[str, ...] = (),
+    project_ids: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Aggregate every revision-bound provider page before publishing a UI snapshot."""
     if str(cursor or "").strip():
         raise ValueError("runtime snapshots are complete and do not accept a page cursor")
-    project_ids = await _runtime_project_ids(provider, scope_key=scope_key, user=user)
+    requested_project_ids = tuple(project_ids)
+    project_ids = await _runtime_requested_project_ids(
+        provider,
+        scope_key=scope_key,
+        user=user,
+        requested_project_ids=requested_project_ids,
+    )
+    implicit_org_scope = scope_key == ORG_SCOPE_KEY and not requested_project_ids
     pages: list[Any] = []
     page_cursor = ""
+    seen_cursors = {page_cursor}
     for _page_index in range(10_000):
         page = await _runtime_snapshot_payload(
             provider,
@@ -979,8 +1006,9 @@ async def _runtime_complete_snapshot_payload(
         if not isinstance(page, dict) or not bool(page.get("has_more")):
             break
         next_cursor = str(page.get("next_cursor") or "").strip()
-        if not next_cursor or next_cursor == page_cursor:
+        if not next_cursor or next_cursor in seen_cursors:
             raise ReadModelUnavailable("runtime snapshot pagination did not advance")
+        seen_cursors.add(next_cursor)
         page_cursor = next_cursor
     else:
         raise ReadModelUnavailable("runtime snapshot exceeded the maximum page count")
@@ -995,7 +1023,7 @@ async def _runtime_complete_snapshot_payload(
         merged["project_id"] = scope_key
     financial = await run_in_threadpool(
         lambda: provider.financial_summary(
-            project_ids=project_ids,
+            project_ids=() if implicit_org_scope else project_ids,
             scope_key=scope_key,
         )
     )
@@ -1004,6 +1032,7 @@ async def _runtime_complete_snapshot_payload(
         financial,
         scope_key=scope_key,
         project_ids=project_ids,
+        allow_financial_project_subset=implicit_org_scope,
     )
     preference_reader = getattr(provider, "user_column_preferences", None)
     if callable(preference_reader):
@@ -1497,11 +1526,26 @@ def create_app(
         cursor: str = "",
         limit: int = Query(default=1000, ge=1, le=1000),
         source_keys: list[str] = Query(default_factory=list),
+        project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotManifest:
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
+            event_store: ChangeEventStore = app.state.change_event_store
+            event_scope_keys = await _runtime_event_scope_keys(
+                provider,
+                scope_key=scope,
+                user=user,
+                project_ids=tuple(project_ids),
+            )
+            # Capture the durable cursor before reading the projection.  If a
+            # projection event commits during the read, SSE will replay it
+            # after this older cursor instead of silently skipping it.
+            event_sequence = await event_store.latest_event_sequence(
+                scope_key=scope,
+                scope_keys=event_scope_keys,
+            )
             payload = await _runtime_complete_snapshot_payload(
                 provider,
                 view_key=view_key,
@@ -1510,6 +1554,7 @@ def create_app(
                 cursor=cursor,
                 limit=limit,
                 source_keys=tuple(source_keys),
+                project_ids=tuple(project_ids),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1521,12 +1566,6 @@ def create_app(
                 status_code=400,
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
-        event_store: ChangeEventStore = app.state.change_event_store
-        event_scope_keys = await _runtime_event_scope_keys(provider, scope_key=scope, user=user)
-        event_sequence = await event_store.latest_event_sequence(
-            scope_key=scope,
-            scope_keys=event_scope_keys,
-        )
         content_hash = canonical_snapshot_content_hash(payload)
         projection_revision = str(
             payload.get("projection_revision")
@@ -1557,11 +1596,25 @@ def create_app(
         cursor: str = "",
         limit: int = Query(default=1000, ge=1, le=1000),
         source_keys: list[str] = Query(default_factory=list),
+        project_ids: list[str] = Query(default_factory=list),
         user: UserContext = Depends(_require_user),
     ) -> RuntimeSnapshotEnvelope:
         scope = _require_runtime_scope_access(scope_key, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
+            event_store: ChangeEventStore = app.state.change_event_store
+            event_scope_keys = await _runtime_event_scope_keys(
+                provider,
+                scope_key=scope,
+                user=user,
+                project_ids=tuple(project_ids),
+            )
+            # Use a cursor taken before the payload read.  A concurrent event
+            # can cause one harmless replay/reload, but can never be skipped.
+            event_sequence = await event_store.latest_event_sequence(
+                scope_key=scope,
+                scope_keys=event_scope_keys,
+            )
             payload = await _runtime_complete_snapshot_payload(
                 provider,
                 view_key=view_key,
@@ -1570,6 +1623,7 @@ def create_app(
                 cursor=cursor,
                 limit=limit,
                 source_keys=tuple(source_keys),
+                project_ids=tuple(project_ids),
             )
         except (ReadModelUnavailable, InvalidReadModelCursor) as exc:
             raise HTTPException(
@@ -1581,12 +1635,6 @@ def create_app(
                 status_code=400,
                 detail={"code": "invalid_runtime_snapshot", "message": str(exc)},
             ) from exc
-        event_store: ChangeEventStore = app.state.change_event_store
-        event_scope_keys = await _runtime_event_scope_keys(provider, scope_key=scope, user=user)
-        event_sequence = await event_store.latest_event_sequence(
-            scope_key=scope,
-            scope_keys=event_scope_keys,
-        )
         content_hash = canonical_snapshot_content_hash(payload)
         revision = str(
             payload.get("projection_revision")
@@ -1833,10 +1881,27 @@ def create_app(
         user: UserContext = Depends(_require_user),
     ) -> ReadModelEnvelope:
         provider: ReadModelProvider = app.state.read_model_provider
+        repository: BusinessRepository = app.state.repository
         try:
             payload = await run_in_threadpool(
                 lambda: provider.permission_self(user=user, project_uid=project_uid)
             )
+            payload = dict(payload)
+            project_scope = [str(project_uid).strip()] if str(project_uid).strip() else []
+            actions: dict[str, dict[str, Any]] = {}
+            for action in sorted(RULE_OVERRIDABLE_ACTIONS):
+                decision = await check_business_permission(
+                    repository,
+                    user,
+                    action=action,
+                    project_ids=project_scope,
+                )
+                actions[action] = {
+                    "allowed": bool(decision.allowed),
+                    "reason": str(decision.reason or ""),
+                }
+            actions["edit_business"] = dict(actions[ACTION_EDIT_BUSINESS])
+            payload["actions"] = actions
             return build_read_model_envelope(
                 "permission_self",
                 scope={"project_uid": project_uid},
@@ -1854,9 +1919,7 @@ def create_app(
         try:
             return build_read_model_envelope(
                 "project_info",
-                payload=_scope_project_payload(
-                    await run_in_threadpool(provider.project_info), user
-                ),
+                payload=await run_in_threadpool(provider.project_info),
             )
         except ReadModelUnavailable as exc:
             raise HTTPException(
@@ -1892,7 +1955,6 @@ def create_app(
                     cached_only=cached_only,
                 )
             )
-            payload = _scope_project_payload(payload, user)
             return build_read_model_envelope(
                 "cost_summary",
                 scope=scope,
@@ -1921,8 +1983,6 @@ def create_app(
                     for row in payload.get("rows", [])
                     if str(row.get("project_id") or "").strip() in allowed
                 ]
-            else:
-                payload = _scope_project_payload(payload, user)
             return build_read_model_envelope(
                 "off_process_costs",
                 scope={"project_ids": list(effective)},
@@ -2061,6 +2121,44 @@ def create_app(
                 detail={"code": "read_model_unavailable", "message": str(exc)},
             ) from exc
 
+    @app.post("/read-models/project-mappings/batch", response_model=ReadModelEnvelope)
+    async def read_project_mappings(
+        request: ProjectMappingsBatchRequest,
+        response: Response,
+        user: UserContext = Depends(_require_user),
+    ) -> ReadModelEnvelope | Response:
+        del user
+        tokens = tuple(str(token or "").strip() for token in request.source_project_tokens)
+        if (
+            any(not token or ":" in token for token in tokens)
+            or len(set(tokens)) != len(tokens)
+            or len({token.casefold() for token in tokens}) != len(tokens)
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "invalid_project_mapping_tokens",
+                    "message": "mapping token scope is invalid or duplicated",
+                },
+            )
+        provider: ReadModelProvider = app.state.read_model_provider
+        try:
+            payload = await run_in_threadpool(
+                lambda: provider.project_mappings(source_project_tokens=tokens)
+            )
+            return _a8_read_model_response(
+                response=response,
+                read_model="project_mappings",
+                scope={"source_project_tokens": list(tokens)},
+                payload=payload,
+                if_none_match="",
+            )
+        except ReadModelUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "read_model_unavailable", "message": str(exc)},
+            ) from exc
+
     @app.get("/read-models/project-mappings/{source_project_token}", response_model=ReadModelEnvelope)
     async def read_project_mapping(
         source_project_token: str,
@@ -2080,11 +2178,13 @@ def create_app(
                 lambda: provider.project_mapping(source_project_token=token)
             )
             mapping = payload.get("mapping") or {}
-            project_id = str(mapping.get("project_id") or "").strip()
-            if user.role not in {"super_admin", "admin"}:
-                if not project_id:
-                    raise HTTPException(status_code=404, detail={"code": "mapping_not_found"})
-                _require_project_access([project_id], user)
+            if (
+                not isinstance(mapping, dict)
+                or str(mapping.get("source_project_token") or "").strip() != token
+            ):
+                raise ReadModelUnavailable(
+                    "project mapping identity is unavailable for the requested token"
+                )
             envelope = build_read_model_envelope(
                 "project_mapping",
                 scope={"source_project_token": token},
@@ -2121,26 +2221,18 @@ def create_app(
                 }
             )
         )
-        if requested:
-            _require_project_access(list(requested), user)
-            effective = requested
-        else:
-            effective = tuple(
-                sorted(
-                    {
-                        str(project_id or "").strip()
-                        for project_id in user.project_ids
-                        if str(project_id or "").strip()
-                    }
-                )
-            )
         provider: ReadModelProvider = app.state.read_model_provider
-        scope = {
-            "project_ids": list(effective),
-            "limit": limit,
-            "cursor": str(cursor or ""),
-        }
         try:
+            effective = requested or await _runtime_project_ids(
+                provider,
+                scope_key=ORG_SCOPE_KEY,
+                user=user,
+            )
+            scope = {
+                "project_ids": list(effective),
+                "limit": limit,
+                "cursor": str(cursor or ""),
+            }
             payload = await run_in_threadpool(
                 lambda: provider.flow_projection(
                     project_ids=effective,
@@ -2178,7 +2270,6 @@ def create_app(
         clean_project_id = str(project_id or "").strip()
         if not clean_project_id:
             raise HTTPException(status_code=400, detail={"code": "invalid_project_id"})
-        _require_project_access([clean_project_id], user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
             payload = await run_in_threadpool(
@@ -2207,9 +2298,16 @@ def create_app(
         cursor: str = Query(default=""),
         if_none_match: str = Header(default="", alias="If-None-Match"),
     ) -> ReadModelEnvelope | Response:
-        effective = _read_model_project_scope(project_ids, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
+            effective = _read_model_project_scope(
+                project_ids,
+                user,
+            ) or await _runtime_project_ids(
+                provider,
+                scope_key=ORG_SCOPE_KEY,
+                user=user,
+            )
             payload = await run_in_threadpool(
                 lambda: provider.contract_ledger(
                     project_ids=effective, limit=limit, cursor=cursor
@@ -2236,9 +2334,16 @@ def create_app(
         cursor: str = Query(default=""),
         if_none_match: str = Header(default="", alias="If-None-Match"),
     ) -> ReadModelEnvelope | Response:
-        effective = _read_model_project_scope(project_ids, user)
         provider: ReadModelProvider = app.state.read_model_provider
         try:
+            effective = _read_model_project_scope(
+                project_ids,
+                user,
+            ) or await _runtime_project_ids(
+                provider,
+                scope_key=ORG_SCOPE_KEY,
+                user=user,
+            )
             payload = await run_in_threadpool(
                 lambda: provider.cost_report(
                     project_ids=effective, limit=limit, cursor=cursor
@@ -2285,32 +2390,24 @@ def create_app(
                 }
             )
         )
-        if requested:
-            _require_project_access(list(requested), user)
-            effective = requested
-        else:
-            effective = tuple(
-                sorted(
-                    {
-                        str(project_id or "").strip()
-                        for project_id in user.project_ids
-                        if str(project_id or "").strip()
-                    }
-                )
-            )
         provider: ReadModelProvider = app.state.read_model_provider
         clean_record_keys = tuple(sorted({str(key or "").strip() for key in record_keys if str(key or "").strip()}))
         if len(clean_record_keys) > 250:
             raise HTTPException(status_code=400, detail={"code": "invalid_record_keys", "message": "record_keys exceeds 250"})
-        scope = {
-            "view_key": view_key,
-            "project_ids": list(effective),
-            "limit": limit,
-            "cursor": str(cursor or ""),
-            "granularity": granularity if view_key == "payment" else "",
-            "record_keys": list(clean_record_keys) if view_key == "payment" else [],
-        }
         try:
+            effective = requested or await _runtime_project_ids(
+                provider,
+                scope_key=ORG_SCOPE_KEY,
+                user=user,
+            )
+            scope = {
+                "view_key": view_key,
+                "project_ids": list(effective),
+                "limit": limit,
+                "cursor": str(cursor or ""),
+                "granularity": granularity if view_key == "payment" else "",
+                "record_keys": list(clean_record_keys) if view_key == "payment" else [],
+            }
             payload = await run_in_threadpool(
                 lambda: provider.analysis_projection(
                     view_key=view_key,
@@ -2411,10 +2508,31 @@ def create_app(
     async def run_compute_jobs_once(
         user: UserContext = Depends(_require_user),
         max_jobs: int = Query(default=50, ge=1, le=200),
+        job_ids: list[str] | None = Query(default=None),
     ) -> ComputeJobRunResponse:
         _require_admin_access(user, feature="compute job runner")
+        clean_job_ids = tuple(
+            str(job_id or "").strip() for job_id in (job_ids or ())
+        )
+        if clean_job_ids and (
+            any(not job_id for job_id in clean_job_ids)
+            or len(set(clean_job_ids)) != len(clean_job_ids)
+            or len(clean_job_ids) > max_jobs
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "compute_job_target_set_invalid",
+                    "message": (
+                        "job_ids must be unique, non-empty and within max_jobs"
+                    ),
+                },
+            )
         repository: BusinessRepository = app.state.repository
-        return await repository.run_queued_compute_jobs(max_jobs=max_jobs)
+        return await repository.run_queued_compute_jobs(
+            max_jobs=max_jobs,
+            target_job_ids=clean_job_ids,
+        )
 
     @app.get("/jobs/{job_id}", response_model=ComputeJobResponse)
     async def read_compute_job(
@@ -2522,6 +2640,12 @@ def create_app(
                 rows=parsed.rows,
                 rows_skipped=parsed.rows_skipped,
                 import_mode=request.import_mode,
+                form_key=request.form_key,
+                snapshot_mode=request.snapshot_mode,
+                identity_version=request.identity_version,
+                file_sha256=run.file_hash,
+                reconciliation_plan_hash=run.reconciliation_plan_hash,
+                ramp_resolutions=list(run.ramp_resolutions),
             )
             _apply_source_import_write_contract(
                 body,
@@ -2580,6 +2704,7 @@ def create_app(
                 user=user,
                 org_id=ORG_ID,
                 apply=effective_secure_import_apply,
+                ramp_resolutions=body.get("ramp_resolutions"),
             )
         except KeyError as exc:
             raise HTTPException(
@@ -2617,6 +2742,12 @@ def create_app(
     ) -> ReportSnapshotResponse:
         repository: BusinessRepository = app.state.repository
         _require_project_access(body.project_ids, user)
+        await _require_business_permission(
+            repository,
+            user,
+            action=ACTION_GENERATE_REPORTS,
+            project_ids=body.project_ids,
+        )
         operation_id, diagnostics_id = _ids(request)
         _apply_report_snapshot_write_contract(
             body,
@@ -2641,7 +2772,6 @@ def create_app(
         offset: int = Query(default=0, ge=0),
     ) -> ReportSnapshotListResponse:
         repository: BusinessRepository = app.state.repository
-        _require_project_access(project_ids, user)
         return await repository.list_report_snapshots(
             user=user,
             report_type=report_type,
@@ -2665,7 +2795,6 @@ def create_app(
                 status_code=404,
                 detail={"code": "report_snapshot_not_found", "message": str(exc)},
             ) from exc
-        _require_project_access(response.project_ids, user)
         return response
 
     return app

@@ -1,9 +1,9 @@
-"""Local unsynced-data rescue workflow.
+"""Retired local unsynced-data rescue workflow.
 
-The rescue lane is deliberately separate from normal sync.  A user can package
-project-scoped local state into a rescue request; an admin must approve that
-request before the rows are applied to the admin client and re-enqueued through
-the normal ChangeEnvelope-backed sync queue.
+This module remains for migration, rollback, and historical tests only.  It is
+not reachable from the CostFlow 2.2.2 shipping cloud runtime, where PostgreSQL
+is the sole shared-business authority and no local rescue request may re-enqueue
+business state through ``sync_queue``.
 """
 
 from __future__ import annotations

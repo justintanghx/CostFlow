@@ -10,10 +10,9 @@ from __future__ import annotations
 import base64
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
-
-from costflow.schema import record_id_for_key
 
 from .ai_analysis_jobs import (
     APPLY_AI_COST_ANALYSIS_JOB_TYPE,
@@ -55,7 +54,15 @@ from .models import (
 from .permissions import PermissionRule
 from .postgres_mutations import apply_typed_mutation, read_authoritative_mutation
 from .postgres_pool import AsyncPostgresPool
+from .ramp_reconciliation import (
+    RampReconciliationError,
+    build_ramp_authoritative_readback,
+    scale_manual_leaf_amounts,
+    verify_ramp_reconciliation_plan,
+)
 from .repository import (
+    RAMP_RECEIPT_APPLIED,
+    RAMP_RECEIPT_AUDIT_ONLY,
     ComputeJobNotFound,
     MutationRejected,
     ReportSnapshotNotFound,
@@ -67,6 +74,8 @@ from .repository import (
     _expected_revisions,
     _job_project_ids,
     _job_source_scope,
+    _ramp_preview_payload,
+    _ramp_repository_plan,
     _report_generated_at,
     _report_snapshot_version,
     _report_summary,
@@ -76,6 +85,11 @@ from .repository import (
     _user_can_access_report,
     _user_can_cancel_compute_job,
     _user_can_observe_compute_job,
+)
+from .source_identity import (
+    RAMP_IDENTITY_VERSION,
+    SOURCE_RAMP,
+    record_id_for_key,
 )
 
 FLOW_TRANSACTION_COLUMNS = (
@@ -143,6 +157,538 @@ def _authoritative_content_hash(value: object) -> str:
     import hashlib
 
     return hashlib.sha256(_authoritative_json_dump(value).encode("utf-8")).hexdigest()
+
+
+def _source_snapshot_content_hash(rows: object) -> str:
+    """Hash stable source identity/content, excluding import receipt metadata."""
+
+    if not isinstance(rows, (list, tuple)):
+        raise TypeError("source snapshot rows must be a sequence")
+    identity: list[dict[str, str]] = []
+    for raw in rows:
+        if not isinstance(raw, dict):
+            raise TypeError("source snapshot row must be a mapping")
+        record_key = str(raw.get("record_key") or "").strip()
+        content_hash = str(raw.get("canonical_content_hash") or "").strip()
+        if not record_key or not content_hash:
+            raise ValueError("source snapshot identity/content hash is required")
+        identity.append(
+            {
+                "record_key": record_key,
+                "canonical_content_hash": content_hash,
+            }
+        )
+    identity.sort(key=lambda row: row["record_key"])
+    return _authoritative_content_hash(identity)
+
+
+def _json_mapping(value: object) -> dict[str, object]:
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        if isinstance(parsed, dict):
+            return dict(parsed)
+    return {}
+
+
+def _ramp_canonical_fields(row: dict[str, object]) -> dict[str, object]:
+    raw_json = _json_mapping(row.get("raw_json"))
+    for candidate in (
+        row.get("canonical_fields"),
+        raw_json.get("canonical_fields"),
+        raw_json.get("canonical"),
+    ):
+        if isinstance(candidate, dict):
+            return dict(candidate)
+    return {
+        key: row.get(key)
+        for key in (
+            "amount",
+            "desc_project",
+            "desc_reason",
+            "desc_details",
+            "desc_cost_code",
+            "sw_cost_code",
+            "payer",
+            "payee",
+            "url",
+        )
+    }
+
+
+def _ramp_plan_receipt(plan: dict[str, object]) -> dict[str, object]:
+    return {
+        "identity_version": str(plan.get("identity_version") or ""),
+        "form_key": str(plan.get("form_key") or ""),
+        "input_row_count": int(plan.get("input_row_count") or 0),
+        "confirm_allowed": bool(plan.get("confirm_allowed")),
+        "business_changed": bool(plan.get("business_changed")),
+        "counts": dict(plan.get("counts") or {}),
+        "ambiguous_matches": list(plan.get("ambiguous_matches") or []),
+        "resolved_ambiguities": list(
+            plan.get("resolved_ambiguities") or []
+        ),
+        "duplicate_multiset": list(plan.get("duplicate_multiset") or []),
+        "manual_overlay_impacts": list(
+            plan.get("manual_overlay_impacts") or []
+        ),
+        "raw_multiset_hash": str(plan.get("raw_multiset_hash") or ""),
+        "canonical_multiset_hash": str(
+            plan.get("canonical_multiset_hash") or ""
+        ),
+        "legacy_migration": bool(plan.get("legacy_migration")),
+        "source_revision": int(plan.get("source_revision") or 0),
+        "affected_record_keys": list(
+            plan.get("affected_record_keys") or []
+        ),
+        "manual_overlay_hashes": list(
+            plan.get("manual_overlay_hashes") or []
+        ),
+        "reconciliation_plan_hash": str(
+            plan.get("reconciliation_plan_hash") or ""
+        ),
+        "preview_reconciliation_plan_hash": str(
+            plan.get("preview_reconciliation_plan_hash") or ""
+        ),
+    }
+
+
+def _ramp_file_sha256(body: SourceImportRequest) -> str:
+    direct = str(getattr(body, "file_sha256", "") or "").strip()
+    if direct:
+        return direct
+    extra = getattr(body, "model_extra", None)
+    if isinstance(extra, dict):
+        return str(extra.get("file_sha256") or "").strip()
+    return ""
+
+
+async def _load_ramp_repository_rows(
+    cur,
+    *,
+    lock_manual_rows: bool = False,
+) -> list[dict[str, object]]:
+    source_row_lock = " for update" if lock_manual_rows else ""
+    await cur.execute(
+        """
+        select source_key,record_key,source_form_key,identity_version,
+          transaction_parent_hash,canonical_fingerprint,occurrence_ordinal,
+          raw_row_hash,canonical_content_hash,retirement_reason,amount,url,
+          desc_project,desc_reason,desc_details,desc_cost_code,sw_cost_code,
+          payer,payee,source_record_id,raw_json,is_deleted
+        from source_transactions
+        where source_key=%s
+        order by record_key"""
+        + source_row_lock,
+        (SOURCE_RAMP,),
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    if not rows:
+        return []
+
+    record_keys = [
+        str(row.get("record_key") or "").strip()
+        for row in rows
+        if str(row.get("record_key") or "").strip()
+    ]
+    record_id_by_key = {
+        record_key: record_id_for_key(record_key) for record_key in record_keys
+    }
+    key_by_record_id = {
+        record_id: record_key for record_key, record_id in record_id_by_key.items()
+    }
+    record_ids = sorted(key_by_record_id)
+
+    manual_row_lock = " for update" if lock_manual_rows else ""
+    await cur.execute(
+        """select row_id,record_id,record_key,parent_row_id,sort_order,
+          split_amount,is_user_modified
+        from split_rows
+        where org_id='local' and coalesce(is_deleted,0)=0
+          and (record_key=any(%s::text[]) or record_id=any(%s::bigint[]))
+        order by record_id,sort_order,row_id"""
+        + manual_row_lock,
+        (record_keys, record_ids),
+    )
+    split_by_key: dict[str, list[dict[str, object]]] = {}
+    manual_split_keys: set[str] = set()
+    for raw in await cur.fetchall():
+        item = dict(raw)
+        record_key = str(item.get("record_key") or "").strip()
+        if not record_key:
+            record_key = key_by_record_id.get(
+                int(item.get("record_id") or 0), ""
+            )
+        if not record_key:
+            continue
+        split_by_key.setdefault(record_key, []).append(item)
+        if bool(item.get("is_user_modified")):
+            manual_split_keys.add(record_key)
+
+    cell_state_row_lock = " for update" if lock_manual_rows else ""
+    await cur.execute(
+        """select record_id,"column",value,source,updated_at,is_user_modified
+        from cell_state
+        where org_id='local' and coalesce(is_deleted,0)=0
+          and coalesce(is_user_modified,0)=1
+          and record_id=any(%s::bigint[])
+        order by record_id,"column" """
+        + cell_state_row_lock,
+        (record_ids,),
+    )
+    cell_by_key: dict[str, list[dict[str, object]]] = {}
+    for raw in await cur.fetchall():
+        item = dict(raw)
+        record_key = key_by_record_id.get(
+            int(item.get("record_id") or 0), ""
+        )
+        if record_key:
+            cell_by_key.setdefault(record_key, []).append(item)
+
+    await cur.execute(
+        """select 'audit' as history_kind,source_key,reference_key,payload,
+          key_amount,migrated_at
+        from business_audit_history
+        where reference_key=any(%s::text[])
+        union all
+        select 'adjustment' as history_kind,source_key,reference_key,payload,
+          key_amount,migrated_at
+        from business_adjustment_history
+        where reference_key=any(%s::text[])
+        union all
+        select 'conflict' as history_kind,source_key,reference_key,payload,
+          key_amount,migrated_at
+        from business_conflict_history
+        where reference_key=any(%s::text[])
+        order by reference_key,history_kind,source_key""",
+        (record_keys, record_keys, record_keys),
+    )
+    history_by_key: dict[str, list[dict[str, object]]] = {}
+    for raw in await cur.fetchall():
+        item = dict(raw)
+        record_key = str(item.get("reference_key") or "").strip()
+        if record_key:
+            history_by_key.setdefault(record_key, []).append(item)
+
+    for row in rows:
+        record_key = str(row.get("record_key") or "").strip()
+        manual_rows = (
+            split_by_key.get(record_key, [])
+            if record_key in manual_split_keys
+            else []
+        )
+        cell_rows = cell_by_key.get(record_key, [])
+        history_rows = history_by_key.get(record_key, [])
+        overlay = {
+            "split_rows": manual_rows,
+            "cell_state": cell_rows,
+            "adjustment_history": history_rows,
+        }
+        has_overlay = bool(manual_rows or cell_rows or history_rows)
+        row["canonical_fields"] = _ramp_canonical_fields(row)
+        row["has_manual_overlay"] = has_overlay
+        row["manual_rows"] = manual_rows
+        row["manual_leaves"] = _ramp_manual_leaves(row)
+        row["has_manual_amount_tree"] = bool(row["manual_leaves"])
+        row["manual_overlay_hash"] = (
+            _authoritative_content_hash(overlay) if has_overlay else ""
+        )
+    return rows
+
+
+def _ramp_manual_leaves(
+    row: dict[str, object],
+) -> list[dict[str, object]]:
+    manual_rows = [
+        dict(item) for item in list(row.get("manual_rows") or [])
+    ]
+    parent_ids = {
+        str(item.get("parent_row_id") or "").strip()
+        for item in manual_rows
+        if str(item.get("parent_row_id") or "").strip()
+    }
+    return [
+        {
+            "row_id": str(item.get("row_id") or ""),
+            "sort_order": int(item.get("sort_order") or 0),
+            "amount": item.get("split_amount"),
+        }
+        for item in manual_rows
+        if str(item.get("row_id") or "") not in parent_ids
+    ]
+
+
+def _ramp_authoritative_raw_json(
+    *,
+    import_row: dict[str, object],
+    record_key: str,
+    occurrence_ordinal: int,
+    form_key: str,
+) -> dict[str, object]:
+    raw_json = _flow_raw_json_payload(
+        import_row.get("raw_json"), import_row
+    )
+    raw_json.update(
+        {
+            "canonical_fields": dict(
+                import_row.get("canonical_fields") or {}
+            ),
+            "form_key": form_key,
+            "source_form_key": form_key,
+            "identity_version": RAMP_IDENTITY_VERSION,
+            "transaction_parent_hash": str(
+                import_row.get("transaction_parent_hash") or ""
+            ),
+            "canonical_fingerprint": str(
+                import_row.get("canonical_fingerprint") or ""
+            ),
+            "occurrence_ordinal": int(occurrence_ordinal),
+            "record_key": record_key,
+            "record_key_provisional": False,
+            "identity_authority": "postgresql_reconciliation",
+            "raw_row_hash": str(import_row.get("raw_row_hash") or ""),
+            "canonical_content_hash": str(
+                import_row.get("canonical_content_hash") or ""
+            ),
+        }
+    )
+    return raw_json
+
+
+async def _update_ramp_raw_audit(
+    cur,
+    *,
+    import_row: dict[str, object],
+    record_key: str,
+    occurrence_ordinal: int,
+    form_key: str,
+) -> None:
+    from psycopg.types.json import Jsonb
+
+    raw_json = _ramp_authoritative_raw_json(
+        import_row=import_row,
+        record_key=record_key,
+        occurrence_ordinal=occurrence_ordinal,
+        form_key=form_key,
+    )
+    await cur.execute(
+        """update source_transactions set raw_json=%s,raw_row_hash=%s
+        where source_key=%s and record_key=%s""",
+        (
+            Jsonb(raw_json),
+            str(import_row.get("raw_row_hash") or ""),
+            SOURCE_RAMP,
+            record_key,
+        ),
+    )
+
+
+async def _upsert_ramp_source_row(
+    cur,
+    *,
+    import_row: dict[str, object],
+    record_key: str,
+    occurrence_ordinal: int,
+    form_key: str,
+    source_batch_id: str,
+    revision: int,
+    current_ts: float,
+) -> None:
+    from psycopg.types.json import Jsonb
+
+    normalized = {
+        name: import_row.get(name) for name in FLOW_TRANSACTION_COLUMNS
+    }
+    normalized["record_key"] = record_key
+    normalized["source_key"] = SOURCE_RAMP
+    normalized["updated_at"] = normalized.get("updated_at") or current_ts
+    normalized["imported_at"] = normalized.get("imported_at") or current_ts
+    raw_json = _ramp_authoritative_raw_json(
+        import_row={
+            **import_row,
+            "raw_json": normalized.get("raw_json"),
+        },
+        record_key=record_key,
+        occurrence_ordinal=occurrence_ordinal,
+        form_key=form_key,
+    )
+    await cur.execute(
+        """
+        insert into source_transactions(
+          source_key,record_key,flow_type,request_no,status,desc_project,
+          has_attachment,url,attachment_count,desc_reason,desc_details,
+          desc_cost_code,sw_cost_code,payer,payee,amount,flow_split_amount,
+          sw_split_amount,d_door_numbers,fg_door_numbers,desc_project_addr,
+          sw_project_addr,split_row_type,split_basis,remark,
+          source_artifact_path,source_sheet,source_row,source_record_id,
+          imported_at,updated_at,raw_json,source_batch_id,revision,
+          source_form_key,identity_version,transaction_parent_hash,
+          canonical_fingerprint,occurrence_ordinal,raw_row_hash,
+          canonical_content_hash,retirement_reason,is_deleted,deleted_at
+        ) values (
+          %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+          %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+          %s,%s,%s,%s,%s,'',0,null
+        )
+        on conflict(source_key,record_key) do update set
+          flow_type=excluded.flow_type,request_no=excluded.request_no,
+          status=excluded.status,desc_project=excluded.desc_project,
+          has_attachment=excluded.has_attachment,url=excluded.url,
+          attachment_count=excluded.attachment_count,
+          desc_reason=excluded.desc_reason,desc_details=excluded.desc_details,
+          desc_cost_code=excluded.desc_cost_code,
+          sw_cost_code=excluded.sw_cost_code,payer=excluded.payer,
+          payee=excluded.payee,amount=excluded.amount,
+          flow_split_amount=excluded.flow_split_amount,
+          sw_split_amount=excluded.sw_split_amount,
+          d_door_numbers=excluded.d_door_numbers,
+          fg_door_numbers=excluded.fg_door_numbers,
+          desc_project_addr=excluded.desc_project_addr,
+          sw_project_addr=excluded.sw_project_addr,
+          split_row_type=excluded.split_row_type,
+          split_basis=excluded.split_basis,remark=excluded.remark,
+          source_artifact_path=excluded.source_artifact_path,
+          source_sheet=excluded.source_sheet,source_row=excluded.source_row,
+          source_record_id=excluded.source_record_id,
+          imported_at=excluded.imported_at,updated_at=excluded.updated_at,
+          raw_json=excluded.raw_json,source_batch_id=excluded.source_batch_id,
+          revision=excluded.revision,
+          source_form_key=excluded.source_form_key,
+          identity_version=excluded.identity_version,
+          transaction_parent_hash=excluded.transaction_parent_hash,
+          canonical_fingerprint=excluded.canonical_fingerprint,
+          occurrence_ordinal=excluded.occurrence_ordinal,
+          raw_row_hash=excluded.raw_row_hash,
+          canonical_content_hash=excluded.canonical_content_hash,
+          retirement_reason='',is_deleted=0,deleted_at=null
+        """,
+        (
+            SOURCE_RAMP,
+            record_key,
+            _flow_text(normalized.get("flow_type")),
+            _flow_text(normalized.get("request_no")),
+            _flow_text(normalized.get("status")),
+            _flow_text(normalized.get("desc_project")),
+            _flow_text(normalized.get("has_attachment")),
+            _flow_text(normalized.get("url")),
+            _flow_text(normalized.get("attachment_count")),
+            _flow_text(normalized.get("desc_reason")),
+            _flow_text(normalized.get("desc_details")),
+            _flow_text(normalized.get("desc_cost_code")),
+            _flow_text(normalized.get("sw_cost_code")),
+            _flow_text(normalized.get("payer")),
+            _flow_text(normalized.get("payee")),
+            _flow_text(normalized.get("amount")),
+            _flow_text(normalized.get("flow_split_amount")),
+            _flow_text(normalized.get("sw_split_amount")),
+            _flow_text(normalized.get("d_door_numbers")),
+            _flow_text(normalized.get("fg_door_numbers")),
+            _flow_text(normalized.get("desc_project_addr")),
+            _flow_text(normalized.get("sw_project_addr")),
+            _flow_text(normalized.get("split_row_type")),
+            _flow_text(normalized.get("split_basis")),
+            _flow_text(normalized.get("remark")),
+            _flow_text(normalized.get("source_artifact_path")),
+            _flow_text(normalized.get("source_sheet")),
+            _flow_int(normalized.get("source_row")),
+            str(record_id_for_key(record_key)),
+            _flow_float(normalized.get("imported_at"), current_ts),
+            _flow_float(normalized.get("updated_at"), current_ts),
+            Jsonb(raw_json),
+            source_batch_id,
+            revision,
+            form_key,
+            RAMP_IDENTITY_VERSION,
+            str(import_row.get("transaction_parent_hash") or ""),
+            str(import_row.get("canonical_fingerprint") or ""),
+            int(occurrence_ordinal),
+            str(import_row.get("raw_row_hash") or ""),
+            str(import_row.get("canonical_content_hash") or ""),
+        ),
+    )
+
+
+async def _migrate_ramp_record_identity(
+    cur,
+    *,
+    old_record_key: str,
+    new_record_key: str,
+) -> None:
+    old_record_id = record_id_for_key(old_record_key)
+    new_record_id = record_id_for_key(new_record_key)
+    await cur.execute(
+        """update source_transactions set record_key=%s
+        where source_key=%s and record_key=%s""",
+        (new_record_key, SOURCE_RAMP, old_record_key),
+    )
+    await cur.execute(
+        """update split_rows
+        set record_key=%s,record_id=%s,revision=revision+1,
+          updated_at=extract(epoch from now())
+        where org_id='local'
+          and (record_key=%s or record_id=%s)""",
+        (new_record_key, new_record_id, old_record_key, old_record_id),
+    )
+    await cur.execute(
+        """update cell_state
+        set record_id=%s,revision=revision+1,updated_at=extract(epoch from now())
+        where org_id='local' and record_id=%s""",
+        (new_record_id, old_record_id),
+    )
+    for history_table in (
+        "business_audit_history",
+        "business_adjustment_history",
+        "business_conflict_history",
+    ):
+        await cur.execute(
+            f"""update {history_table} set reference_key=%s
+            where reference_key=%s""",
+            (new_record_key, old_record_key),
+        )
+
+
+async def _apply_manual_amount_rebase(
+    cur,
+    *,
+    existing_row: dict[str, object],
+    incoming_row: dict[str, object],
+    record_key: str,
+    expected_plan: dict[str, object],
+) -> dict[str, object]:
+    result = scale_manual_leaf_amounts(
+        old_amount=existing_row.get("amount"),
+        new_amount=incoming_row.get("amount"),
+        leaves=_ramp_manual_leaves(existing_row),
+    )
+    if result != expected_plan:
+        raise RampReconciliationError(
+            "ramp_reconciliation_stale_preview"
+        )
+    record_id = record_id_for_key(record_key)
+    for leaf in list(result["leaves"]):
+        item = dict(leaf)
+        await cur.execute(
+            """update split_rows set split_amount=%s,
+              updated_at=extract(epoch from now()),revision=revision+1
+            where org_id='local' and row_id=%s
+              and (record_key=%s or record_id=%s)
+              and coalesce(is_deleted,0)=0""",
+            (
+                Decimal(str(item["new_amount"])),
+                str(item["row_id"]),
+                record_key,
+                record_id,
+            ),
+        )
+        if int(getattr(cur, "rowcount", -1)) != 1:
+            raise RampReconciliationError(
+                "ramp_manual_amount_rebase_row_missing"
+            )
+    return {"record_key": record_key, **result}
 
 
 def _event_scope_key(body: MutationDryRunRequest) -> str:
@@ -670,6 +1216,12 @@ class PostgresBusinessRepository:
         source_kind = str(row["entity_type"] or "")
         source_key = str(row["entity_id"] or "")
         source_batch_id = str(payload.get("source_batch_id") or "")
+        ramp_reconciliation = dict(
+            payload.get("ramp_reconciliation") or {}
+        )
+        authoritative_readback = dict(
+            ramp_reconciliation.get("authoritative_readback") or {}
+        )
         await cur.execute(
             """
             select
@@ -694,7 +1246,7 @@ class PostgresBusinessRepository:
             (audit_id,),
         )
         job_rows = await cur.fetchall()
-        rows_imported = 0
+        rows_imported = max(0, int(payload.get("rows_imported") or 0))
         rows_skipped = max(0, int(payload.get("rows_skipped") or 0))
         if job_rows:
             rows_imported = max(int(job["rows_imported"] or 0) for job in job_rows)
@@ -752,6 +1304,12 @@ class PostgresBusinessRepository:
                 )
                 for job in job_rows
             ],
+            business_changed=bool(payload.get("business_changed", True)),
+            receipt_status=str(
+                payload.get("receipt_status") or RAMP_RECEIPT_APPLIED
+            ),
+            ramp_reconciliation=ramp_reconciliation,
+            authoritative_readback=authoritative_readback,
         )
 
     async def record_client_diagnostic(
@@ -862,6 +1420,607 @@ class PostgresBusinessRepository:
             has_more=len(rows) > limit,
         )
 
+    async def _import_ramp_source(
+        self,
+        body: SourceImportRequest,
+        *,
+        user: UserContext,
+        impact: ImpactRule,
+        operation_id: str,
+        diagnostics_id: str,
+    ) -> SourceImportResponse:
+        from psycopg.types.json import Jsonb
+
+        source_kind = "source_rows"
+        entity_key = f"{source_kind}:{SOURCE_RAMP}"
+        idempotency_key = str(
+            body.idempotency_key or body.client_import_id or ""
+        ).strip()
+        current_ts = datetime.now(UTC).timestamp()
+        conn = await self._pool.acquire()
+        async with conn:
+            async with conn.cursor() as cur:
+                existing_mutation = await self._mutation_by_idempotency_key(
+                    cur, idempotency_key
+                )
+                if existing_mutation is not None:
+                    return await self._source_import_response_from_row(
+                        cur, existing_mutation
+                    )
+                await cur.execute(
+                    """insert into business_revisions(entity_key,revision)
+                    values(%s,0) on conflict(entity_key) do nothing""",
+                    (entity_key,),
+                )
+                await cur.execute(
+                    """select revision from business_revisions
+                    where entity_key=%s for update""",
+                    (entity_key,),
+                )
+                revision_row = await cur.fetchone()
+                current_revision = (
+                    int(revision_row["revision"]) if revision_row else 0
+                )
+                if int(body.base_revision) != current_revision:
+                    raise RevisionConflict(
+                        current_revision,
+                        entity_key=entity_key,
+                        expected_revision=int(body.base_revision),
+                    )
+
+                existing_rows = await _load_ramp_repository_rows(
+                    cur,
+                    lock_manual_rows=True,
+                )
+                incoming_rows = [dict(row) for row in body.rows]
+                preview_plan = _ramp_repository_plan(
+                    existing_rows=existing_rows,
+                    incoming_rows=incoming_rows,
+                    form_key=str(body.form_key or ""),
+                    resolutions=[
+                        dict(item)
+                        for item in list(
+                            getattr(body, "ramp_resolutions", ()) or ()
+                        )
+                    ],
+                )
+                preview_plan = verify_ramp_reconciliation_plan(
+                    expected_plan_hash=str(
+                        body.reconciliation_plan_hash or ""
+                    ),
+                    plan=preview_plan,
+                    source_revision=current_revision,
+                )
+                plan = preview_plan
+                plan["preview_reconciliation_plan_hash"] = str(
+                    preview_plan["reconciliation_plan_hash"]
+                )
+                if not bool(plan.get("confirm_allowed")):
+                    raise RampReconciliationError(
+                        "ramp_reconciliation_ambiguous:"
+                        + json.dumps(
+                            list(plan.get("ambiguous_matches") or []),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
+                    )
+
+                existing_by_key = {
+                    str(row.get("record_key") or ""): row
+                    for row in existing_rows
+                    if str(row.get("record_key") or "")
+                }
+                actions = [
+                    dict(action) for action in list(plan.get("actions") or [])
+                ]
+                for action in actions:
+                    if not bool(action.get("manual_rebase_required")):
+                        continue
+                    record_key = str(action.get("record_key") or "")
+                    old = existing_by_key[record_key]
+                    if not list(old.get("manual_rows") or []):
+                        action["manual_rebase_required"] = False
+                        continue
+                    incoming = incoming_rows[int(action["input_index"])]
+                    recomputed_rebase = scale_manual_leaf_amounts(
+                        old_amount=old.get("amount"),
+                        new_amount=incoming.get("amount"),
+                        leaves=_ramp_manual_leaves(old),
+                    )
+                    if recomputed_rebase != dict(
+                        action.get("manual_rebase_plan") or {}
+                    ):
+                        raise RampReconciliationError(
+                            "ramp_reconciliation_stale_preview"
+                        )
+                plan["actions"] = actions
+
+                business_changed = bool(plan.get("business_changed"))
+                receipt_status = (
+                    RAMP_RECEIPT_APPLIED
+                    if business_changed
+                    else RAMP_RECEIPT_AUDIT_ONLY
+                )
+                next_revision = current_revision + (
+                    1 if business_changed else 0
+                )
+                source_batch_id = uuid.uuid4().hex
+                audit_id = uuid.uuid4().hex
+                rows_imported = sum(
+                    1
+                    for action in actions
+                    if str(action.get("kind") or "")
+                    in {
+                        "new",
+                        "migrate_legacy",
+                        "amount_only_change",
+                        "content_change",
+                        "reactivate",
+                    }
+                )
+                receipt = _ramp_plan_receipt(plan)
+                receipt.update(
+                    {
+                        "receipt_version": "ramp.import-receipt.v2",
+                        "receipt_status": receipt_status,
+                        "source_key": SOURCE_RAMP,
+                        "source_batch_id": source_batch_id,
+                        "file_sha256": _ramp_file_sha256(body),
+                        "base_revision": current_revision,
+                        "result_revision": next_revision,
+                        "operation_id": operation_id,
+                        "diagnostics_id": diagnostics_id,
+                    }
+                )
+                payload = body.model_dump(mode="python")
+                payload.update(
+                    {
+                        "source_batch_id": source_batch_id,
+                        "rows_imported": rows_imported,
+                        "business_changed": business_changed,
+                        "receipt_status": receipt_status,
+                        "ramp_reconciliation": receipt,
+                    }
+                )
+                if business_changed:
+                    await cur.execute(
+                        """update business_revisions set revision=%s,
+                        updated_at=now() where entity_key=%s""",
+                        (next_revision, entity_key),
+                    )
+                await cur.execute(
+                    """
+                    insert into business_mutations(
+                      audit_id,operation_id,diagnostics_id,user_id,entity_key,
+                      client_mutation_id,actor_session_id,idempotency_key,
+                      operation,entity_type,entity_id,base_revision,revision,
+                      payload,impact,expected_revision,revision_scope,field_key
+                    ) values (
+                      %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                    )
+                    """,
+                    (
+                        audit_id,
+                        operation_id,
+                        diagnostics_id,
+                        user.user_id,
+                        entity_key,
+                        str(body.client_import_id or idempotency_key).strip(),
+                        str(body.actor_session_id or "").strip(),
+                        idempotency_key,
+                        "import",
+                        source_kind,
+                        SOURCE_RAMP,
+                        int(body.base_revision),
+                        next_revision,
+                        Jsonb(payload),
+                        Jsonb(impact.model_dump()),
+                        int(body.base_revision),
+                        "collection",
+                        "",
+                    ),
+                )
+
+                affected_record_keys: list[str] = []
+                raw_audit_record_keys: list[str] = []
+                manual_rebases: list[dict[str, object]] = []
+                for action in actions:
+                    kind = str(action.get("kind") or "")
+                    if kind == "exact_existing":
+                        if bool(action.get("raw_audit_changed")):
+                            record_key = str(
+                                action.get("record_key") or ""
+                            )
+                            await _update_ramp_raw_audit(
+                                cur,
+                                import_row=incoming_rows[
+                                    int(action["input_index"])
+                                ],
+                                record_key=record_key,
+                                occurrence_ordinal=int(
+                                    action["occurrence_ordinal"]
+                                ),
+                                form_key=str(body.form_key or ""),
+                            )
+                            raw_audit_record_keys.append(record_key)
+                        continue
+                    if kind == "migrate_legacy":
+                        old_record_key = str(
+                            action.get("legacy_record_key") or ""
+                        )
+                        record_key = str(action.get("record_key") or "")
+                        await _migrate_ramp_record_identity(
+                            cur,
+                            old_record_key=old_record_key,
+                            new_record_key=record_key,
+                        )
+                        await _upsert_ramp_source_row(
+                            cur,
+                            import_row=incoming_rows[
+                                int(action["input_index"])
+                            ],
+                            record_key=record_key,
+                            occurrence_ordinal=int(
+                                action["occurrence_ordinal"]
+                            ),
+                            form_key=str(body.form_key or ""),
+                            source_batch_id=source_batch_id,
+                            revision=next_revision,
+                            current_ts=current_ts,
+                        )
+                        affected_record_keys.extend(
+                            (old_record_key, record_key)
+                        )
+                        continue
+                    if kind in {
+                        "new",
+                        "amount_only_change",
+                        "content_change",
+                        "reactivate",
+                    }:
+                        record_key = str(action.get("record_key") or "")
+                        incoming = incoming_rows[int(action["input_index"])]
+                        if bool(action.get("manual_rebase_required")):
+                            manual_rebases.append(
+                                await _apply_manual_amount_rebase(
+                                    cur,
+                                    existing_row=existing_by_key[record_key],
+                                    incoming_row=incoming,
+                                    record_key=record_key,
+                                    expected_plan=dict(
+                                        action.get(
+                                            "manual_rebase_plan"
+                                        )
+                                        or {}
+                                    ),
+                                )
+                            )
+                        await _upsert_ramp_source_row(
+                            cur,
+                            import_row=incoming,
+                            record_key=record_key,
+                            occurrence_ordinal=int(
+                                action["occurrence_ordinal"]
+                            ),
+                            form_key=str(body.form_key or ""),
+                            source_batch_id=source_batch_id,
+                            revision=next_revision,
+                            current_ts=current_ts,
+                        )
+                        affected_record_keys.append(record_key)
+                        continue
+                    if kind in {"retire", "retire_legacy"}:
+                        record_key = str(
+                            action.get("record_key")
+                            or action.get("legacy_record_key")
+                            or ""
+                        )
+                        await cur.execute(
+                            """update source_transactions
+                            set revision=%s,is_deleted=1,deleted_at=now(),
+                              retirement_reason='complete_form_omission'
+                            where source_key=%s and record_key=%s
+                              and coalesce(is_deleted,0)=0""",
+                            (next_revision, SOURCE_RAMP, record_key),
+                        )
+                        affected_record_keys.append(record_key)
+
+                receipt["manual_amount_rebases"] = manual_rebases
+                receipt["raw_audit_record_keys"] = sorted(
+                    set(raw_audit_record_keys)
+                )
+                readback_rows = await _load_ramp_repository_rows(cur)
+                authoritative_readback = (
+                    build_ramp_authoritative_readback(
+                        before_rows=existing_rows,
+                        after_rows=readback_rows,
+                        actions=actions,
+                    )
+                )
+                receipt["authoritative_readback"] = authoritative_readback
+                payload["ramp_reconciliation"] = receipt
+                await cur.execute(
+                    """update business_mutations set payload=%s
+                    where audit_id=%s""",
+                    (Jsonb(payload), audit_id),
+                )
+                await cur.execute(
+                    """
+                    insert into source_import_batches(
+                      source_batch_id,source_key,source_kind,source_detail,
+                      rows_imported,rows_skipped,imported_at,raw_json,revision,
+                      source_form_key,file_sha256,raw_multiset_hash,
+                      canonical_multiset_hash,business_changed,receipt_status
+                    ) values (
+                      %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                    )
+                    """,
+                    (
+                        source_batch_id,
+                        SOURCE_RAMP,
+                        source_kind,
+                        str(body.source_detail or "").strip(),
+                        rows_imported,
+                        max(0, int(body.rows_skipped or 0)),
+                        current_ts,
+                        Jsonb(
+                            {
+                                "operation_id": operation_id,
+                                "diagnostics_id": diagnostics_id,
+                                "receipt": receipt,
+                            }
+                        ),
+                        next_revision,
+                        str(body.form_key or ""),
+                        _ramp_file_sha256(body),
+                        str(plan.get("raw_multiset_hash") or ""),
+                        str(plan.get("canonical_multiset_hash") or ""),
+                        business_changed,
+                        receipt_status,
+                    ),
+                )
+
+                if business_changed:
+                    source_meta = SourceMetaRecord(
+                        source_key=SOURCE_RAMP,
+                        updated_at=current_ts,
+                        status="success",
+                        detail=(
+                            f"applied {rows_imported} Ramp source row changes "
+                            f"from {int(plan.get('input_row_count') or 0)} rows"
+                        ),
+                        excel_path=str(body.source_detail or "").strip(),
+                    )
+                    await cur.execute(
+                        """
+                        insert into business_source_metadata(
+                          source_key,updated_at,status,detail,excel_path
+                        ) values (%s,%s,%s,%s,%s)
+                        on conflict(source_key) do update set
+                          updated_at=excluded.updated_at,
+                          status=excluded.status,detail=excluded.detail,
+                          excel_path=excluded.excel_path,
+                          revision=business_source_metadata.revision+1,
+                          is_deleted=0,deleted_at=null
+                        """,
+                        (
+                            source_meta.source_key,
+                            float(source_meta.updated_at),
+                            source_meta.status,
+                            source_meta.detail,
+                            source_meta.excel_path,
+                        ),
+                    )
+                else:
+                    await cur.execute(
+                        """select source_key,updated_at,status,detail,excel_path
+                        from business_source_metadata where source_key=%s""",
+                        (SOURCE_RAMP,),
+                    )
+                    source_meta_row = await cur.fetchone()
+                    source_meta = (
+                        SourceMetaRecord(
+                            source_key=str(
+                                source_meta_row["source_key"] or ""
+                            ),
+                            updated_at=float(
+                                source_meta_row["updated_at"] or 0
+                            ),
+                            status=str(source_meta_row["status"] or ""),
+                            detail=str(source_meta_row["detail"] or ""),
+                            excel_path=str(
+                                source_meta_row["excel_path"] or ""
+                            ),
+                        )
+                        if source_meta_row is not None
+                        else _source_meta_record(
+                            source_key=SOURCE_RAMP,
+                            source_detail=str(body.source_detail or ""),
+                            rows_imported=0,
+                            updated_at=current_ts,
+                            source_kind=source_kind,
+                        )
+                    )
+
+                client_id = str(
+                    body.client_import_id or idempotency_key
+                ).strip()
+                await cur.execute(
+                    """insert into cloud_source_import_versions(
+                      org_id,source_key,version_id,client_id,imported_at,
+                      affected_record_keys,rollback_payload_ref,created_at,
+                      updated_at,revision,is_deleted,deleted_at,raw_json
+                    ) values(
+                      'local',%s,%s,%s,%s,%s,'',now()::text,now()::text,
+                      1,0,null,%s
+                    )""",
+                    (
+                        SOURCE_RAMP,
+                        source_batch_id,
+                        client_id,
+                        datetime.now(UTC).isoformat(),
+                        json.dumps(
+                            sorted(set(affected_record_keys)),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                        json.dumps(
+                            {
+                                "operation_id": operation_id,
+                                "diagnostics_id": diagnostics_id,
+                                "rows_imported": rows_imported,
+                                "business_changed": business_changed,
+                                "receipt_status": receipt_status,
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                    ),
+                )
+
+                queued_jobs: list[QueuedJob] = []
+                if business_changed:
+                    await cur.execute(
+                        """select record_key,canonical_content_hash
+                        from source_transactions
+                        where source_key=%s and coalesce(is_deleted,0)=0
+                        order by record_key""",
+                        (SOURCE_RAMP,),
+                    )
+                    authoritative_rows = [
+                        dict(item) for item in await cur.fetchall()
+                    ]
+                    source_content_hash = _source_snapshot_content_hash(
+                        authoritative_rows
+                    )
+                    await cur.execute(
+                        """insert into business_source_snapshot_manifests(
+                          source_key,revision,content_hash,row_count,
+                          source_batch_id,generated_at
+                        ) values(%s,%s,%s,%s,%s,now())
+                        on conflict(source_key) do update set
+                          revision=excluded.revision,
+                          content_hash=excluded.content_hash,
+                          row_count=excluded.row_count,
+                          source_batch_id=excluded.source_batch_id,
+                          generated_at=excluded.generated_at""",
+                        (
+                            SOURCE_RAMP,
+                            next_revision,
+                            source_content_hash,
+                            len(authoritative_rows),
+                            source_batch_id,
+                        ),
+                    )
+                    authoritative = {
+                        "source_key": SOURCE_RAMP,
+                        "source_batch_id": source_batch_id,
+                        "row_count": len(authoritative_rows),
+                        "content_hash": source_content_hash,
+                        "business_changed": True,
+                        "receipt_status": receipt_status,
+                    }
+                    await cur.execute(
+                        """update business_revisions
+                        set revision_scope='collection',entity_type=%s,
+                          entity_id=%s,field_key='',current_value=%s,
+                          modified_by=%s,modified_at=now(),content_hash=%s
+                        where entity_key=%s""",
+                        (
+                            source_kind,
+                            SOURCE_RAMP,
+                            Jsonb(authoritative),
+                            str(user.display_name or user.user_id),
+                            source_content_hash,
+                            entity_key,
+                        ),
+                    )
+                    await _append_change_event(
+                        cur,
+                        body=MutationDryRunRequest(
+                            operation="import",
+                            entity_type=source_kind,
+                            entity_id=SOURCE_RAMP,
+                            base_revision=int(body.base_revision),
+                            expected_revision=int(body.base_revision),
+                            revision_scope="collection",
+                            payload={
+                                "source_key": SOURCE_RAMP,
+                                "source_batch_id": source_batch_id,
+                            },
+                            client_mutation_id=str(
+                                body.client_import_id or idempotency_key
+                            ),
+                            actor_session_id=str(
+                                body.actor_session_id or ""
+                            ),
+                            idempotency_key=idempotency_key,
+                        ),
+                        user=user,
+                        audit_id=audit_id,
+                        operation_id=operation_id,
+                        diagnostics_id=diagnostics_id,
+                        revision=next_revision,
+                        authoritative=authoritative,
+                        content_hash=source_content_hash,
+                    )
+                    for job_type in impact.compute_jobs:
+                        job = QueuedJob(
+                            job_id=uuid.uuid4().hex,
+                            job_type=job_type,
+                            cache_scopes=list(impact.cache_scopes),
+                            project_ids=[],
+                            source_key=SOURCE_RAMP,
+                            source_batch_id=source_batch_id,
+                        )
+                        queued_jobs.append(job)
+                        await cur.execute(
+                            """
+                            insert into business_compute_jobs(
+                              job_id,audit_id,operation_id,diagnostics_id,
+                              job_type,cache_scopes,project_ids,source_key,
+                              source_batch_id,source_detail,rows_imported,
+                              rows_skipped,status
+                            ) values (
+                              %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                            )
+                            """,
+                            (
+                                job.job_id,
+                                audit_id,
+                                operation_id,
+                                diagnostics_id,
+                                job.job_type,
+                                Jsonb(job.cache_scopes),
+                                Jsonb(job.project_ids),
+                                job.source_key,
+                                job.source_batch_id,
+                                str(body.source_detail or "").strip(),
+                                rows_imported,
+                                max(0, int(body.rows_skipped or 0)),
+                                job.status,
+                            ),
+                        )
+        return SourceImportResponse(
+            revision=next_revision,
+            source_kind=body.source_kind,
+            source_key=SOURCE_RAMP,
+            source_batch_id=source_batch_id,
+            rows_imported=rows_imported,
+            rows_skipped=body.rows_skipped,
+            source_meta=source_meta,
+            operation_id=operation_id,
+            diagnostics_id=diagnostics_id,
+            impacted=impact,
+            queued_jobs=queued_jobs,
+            business_changed=business_changed,
+            receipt_status=receipt_status,
+            ramp_reconciliation=receipt,
+            authoritative_readback=authoritative_readback,
+        )
+
     async def import_source(
         self,
         body: SourceImportRequest,
@@ -881,6 +2040,14 @@ class PostgresBusinessRepository:
         source_kind = str(body.source_kind or "").strip()
         if source_kind != "source_rows":
             raise UnknownImpact
+        if source_key == SOURCE_RAMP:
+            return await self._import_ramp_source(
+                body,
+                user=user,
+                impact=impact,
+                operation_id=operation_id,
+                diagnostics_id=diagnostics_id,
+            )
         entity_key = f"{source_kind}:{source_key}"
         idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
         source_batch_id = uuid.uuid4().hex
@@ -1374,10 +2541,48 @@ class PostgresBusinessRepository:
         self,
         *,
         source_key: str,
-        incoming_record_keys: tuple[str, ...],
         import_mode: str,
+        incoming_record_keys: tuple[str, ...] = (),
+        incoming_rows: tuple[dict[str, object], ...] = (),
+        form_key: str = "",
+        ramp_resolutions: tuple[dict[str, object], ...] = (),
+        file_sha256: str = "",
+        staging_contract: Mapping[str, object] | None = None,
     ) -> dict[str, object]:
         """Report identity preservation and unsafe snapshot omissions, read-only."""
+        if str(source_key) == SOURCE_RAMP:
+            conn = await self._pool.acquire()
+            async with conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        """select revision from business_revisions
+                        where entity_key=%s for share""",
+                        ("source_rows:ramp",),
+                    )
+                    revision_row = await cur.fetchone()
+                    current_revision = (
+                        int(revision_row["revision"])
+                        if revision_row is not None
+                        else 0
+                    )
+                    existing_rows = await _load_ramp_repository_rows(cur)
+                    plan = _ramp_repository_plan(
+                        existing_rows=existing_rows,
+                        incoming_rows=[
+                            dict(row) for row in incoming_rows
+                        ],
+                        form_key=form_key,
+                        resolutions=[
+                            dict(item) for item in ramp_resolutions
+                        ],
+                        file_sha256=file_sha256,
+                        staging_contract=staging_contract,
+                    )
+            return _ramp_preview_payload(
+                plan=plan,
+                existing_rows=existing_rows,
+                current_revision=current_revision,
+            )
         incoming = {str(key) for key in incoming_record_keys if str(key)}
         conn = await self._pool.acquire()
         async with conn:
@@ -1848,8 +3053,12 @@ class PostgresBusinessRepository:
             has_more=len(window) > bounded_limit,
         )
 
-    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
-
+    async def run_queued_compute_jobs(
+        self,
+        *,
+        max_jobs: int = 50,
+        target_job_ids: tuple[str, ...] = (),
+    ) -> ComputeJobRunResponse:
         bounded_limit = max(1, min(int(max_jobs or 50), 200))
         conn = await self._pool.acquire()
         async with conn:
@@ -1858,6 +3067,7 @@ class PostgresBusinessRepository:
                 max_jobs=bounded_limit,
                 worker_id=f"api-worker-{uuid.uuid4().hex}",
                 control=PostgresJobRuntimeControl(self._pool),
+                target_job_ids=target_job_ids,
             )
 
     async def _report_by_idempotency_key(self, cur, idempotency_key: str):

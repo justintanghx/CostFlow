@@ -1,130 +1,162 @@
-# Source Versioning and Incremental Import
+# Source Versioning and Authoritative Import
 
-This document defines Speed Lark, Payment Lark and Ramp version records,
-client-side automatic download, row-level differences, overwrite prompts and
-rollback.
+This document defines the CostFlow 2.2.2 source-version contract. PostgreSQL is
+the sole shared-business authority. Clients upload source artifacts through
+`/imports/files`; they do not create authoritative local source rows, download
+another client’s source independently, or synchronize source facts through
+SQLite.
 
-## Design Goal
+The Phase 0–9 master plan in
+`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md` is the only execution authority.
 
-When user A refreshes a source, user B should learn that a newer source version
-exists. B should then automatically download from the original Lark/Ramp website
-in the background instead of downloading full source rows from Supabase.
+## Shared Import Contract
 
-This reduces Supabase storage and bandwidth costs.
+Every preview binds:
 
-## Cloud Cost Decision
+- source/import type and parser profile;
+- file SHA-256 and input row count;
+- current source collection revision;
+- canonical snapshot/multiset hash;
+- impacted source keys and manual-overlay state; and
+- a single-use preview token.
 
-Default:
+Confirm locks and revalidates the bound state. A stale revision, changed file,
+changed overlay or unresolved ambiguity produces zero business writes.
+Successful business changes atomically append audit/change events, advance the
+authoritative revision and enqueue only the required server compute jobs.
 
-- Sync source version metadata.
-- Sync row fingerprints and difference summary.
-- Sync user edits, mappings, audit and conflicts.
-- Do not sync full source rows or full exported workbooks.
+An identical retransmission may append an import-attempt/audit receipt, but it
+must not add source rows, change canonical content/snapshot hashes, advance the
+business revision or enqueue projection work.
 
-Optional future mode:
+## Speed and Payment Sources
 
-- Admin can enable cloud source storage if website rate limits or user access
-  problems make client downloads unreliable.
+Speed and Payment keep their existing approved source identity and import modes.
+They use the same server preview/confirm, revision, idempotency, audit and
+PostgreSQL-authority boundary. This document does not silently convert those
+sources to Ramp identity v2 or change their established overwrite/lifecycle
+rules.
 
-## Version Creation
+## Ramp Is Always `complete_form`
 
-After source refresh or manual import:
+The user selects one form and uploads the complete file:
 
-1. Normalize each analyzed row.
-2. Build `record_key`.
-3. Compute `row_hash`.
-4. Compute artifact hash.
-5. Compare to previous local version.
-6. Write `source_version_records`.
-7. Write `source_row_fingerprints`.
-8. Write `source_import_versions`.
-9. Sync version metadata to Supabase.
+- `other_ramp`
+- `construction_ramp`
 
-## Version Identifier
+Each file is validated by its own header adapter, then normalized to
+`CanonicalRampRow`. Both forms are one logical Ramp collection. `form_key` is
+used only for header selection, provenance and the retirement scope:
 
-`version_id` should be deterministic when possible:
+- missing prior rows from the uploaded form may be tombstoned;
+- rows from the other form are not retired by that upload;
+- occurrence allocation and record identity are coordinated globally across
+  both forms.
 
-`{source_key}:{artifact_hash_prefix}:{yyyyMMddHHmmss}`
+Ramp has no user-facing incremental/snapshot choice.
 
-If a source website exposes an export timestamp, include it in
-`source_updated_at`.
+## Ramp Identity v2
 
-## Row Difference Rules
+`Receipts Link` is required and supplies the payment-parent boundary:
 
-- New `record_key`: insert.
-- Existing `record_key` with different `row_hash`: update candidate.
-- Old `record_key` missing from new version: missing candidate, not deletion.
-- Same `record_key` and same `row_hash`: no-op.
+```text
+transaction_parent_hash = SHA-256(trim(Receipts Link))
+```
 
-## Incremental Import
+The complete URL is never placed in `record_key`. A different Link can never
+automatically match the old row. The same Link does not prove row identity
+because a single payment may contain several fee rows. `Transaction Link` is
+optional; when supplied it must exactly equal `Receipts Link`.
 
-Only insert new rows and update changed rows.
+Within the Link parent:
 
-For changed rows:
+```text
+canonical_fingerprint = SHA-256(approved nine stable canonical fields)
 
-1. Compare field by field.
-2. If target field was not manually edited, apply source change.
-3. If target field was manually edited, create overwrite prompt.
-4. Record old value for rollback.
+record_key =
+  ramp:txn:<transaction_parent_hash>
+  :line:<canonical_fingerprint>
+  :occ:<persistent_ordinal>
+```
 
-## Manual Edit Overwrite Prompt
+The fingerprint excludes amount, External ID, Link, file name, row number,
+column position and unknown columns. Persistent ordinals preserve duplicate
+multisets: an existing ordinal is never renumbered, reused or reassigned.
 
-When source data changes a user-edited field:
+## Three Hashes, Three Responsibilities
 
-Options:
+| Hash | Input | Responsibility |
+| --- | --- | --- |
+| `raw_row_hash` | Original header order and all values, including unknown columns | Audit and byte/logical-row retransmission evidence |
+| `canonical_content_hash` | Versioned canonical business content, including amount and visible business fields | Business revision, idempotency and parity |
+| `canonical_fingerprint` | Approved stable identity fields only | Match grouping before persistent occurrence assignment |
 
-- Keep local user edit.
-- Accept source value.
-- Save source value as a new version/alternative note.
+Unknown-column-only change updates raw audit evidence without creating a
+business revision or compute job.
 
-Prompt displays:
+## Ramp Reconciliation
 
-- Source field.
-- Previous source value.
-- New source value.
-- Current local edited value.
-- Editor.
-- Edit timestamp.
-- Source version id.
+Matching occurs within the same Link parent:
 
-## Rollback
+1. Match exact `canonical_content_hash` multisets to existing occurrences.
+2. Group remaining rows by `canonical_fingerprint`.
+3. Permit a content-change match only when it is mechanically one-to-one and
+   Link evidence does not conflict.
+4. Send one-to-many, many-to-one, many-to-many and duplicate ambiguity to
+   preview resolution.
+5. Allow the user to pair rows explicitly, treat an incoming row as new, or
+   cancel.
+6. Block confirm until every ambiguity is resolved.
+7. Allocate a new maximum ordinal only for a truly new row.
 
-Rollback can target:
+## Manual Overlays and Retirement
 
-- One source version.
-- One source key.
-- One import batch.
-- One record key.
+Imports never overwrite or physically delete user-authored overlays, splits,
+recognition corrections, adjustments, audit, revision or recovery history.
 
-Rollback writes a new audit entry. It does not delete historical version rows.
+Amount-only proportional rebasing is offered only when all of these hold:
 
-## Client Detection Flow
+- same Link parent and fingerprint;
+- mechanically unique one-to-one match;
+- amount is the only canonical business change;
+- old amount is non-zero;
+- active manual leaf amounts exactly conserve the old amount;
+- no duplicate ambiguity; and
+- the user confirms the preview.
 
-On app startup or sync:
+The server applies the mature 2.2.0 Decimal rounding and residual-allocation
+rule and audits every old/new leaf amount. All other cases fail closed; manual
+state is not silently migrated.
 
-1. Pull latest `source_version_records`.
-2. Compare with local imported versions.
-3. If newer version exists, start background download.
-4. If login/session is missing, prompt user to login.
-5. Download source file.
-6. Analyze with unchanged legacy transformer.
-7. Run incremental import.
-8. Prompt on manual edit conflicts.
-9. Refresh views.
+A row absent from a confirmed complete form may be tombstoned and leave active
+projections/totals. Its overlay becomes
+`inactive_due_to_source_retirement` and remains recoverable. Exact original
+identity reappearance may reactivate the same row and overlay.
 
-## Safety
+One boundary remains deliberately fail-closed: when an absent legacy row has an
+active manual overlay and no incoming row to pair, confirmation does not retire
+it until the product owner approves an explicit retire-resolution UI. The
+backend must preserve the history either way; no current client may infer that
+choice.
 
-- Missing rows are not deleted automatically.
-- Source full rows are not uploaded to Supabase by default.
-- Sensitive credentials are never stored in Supabase.
-- Fingerprints cannot reconstruct full source text.
+## Client Read and Refresh
 
-## Tests Required
+The client validates online at session-ready, reconnect, SSE gap or revision
+change. Switching views, filtering, sorting and formatting within the same
+verified revision uses the already validated snapshot without another manifest
+request. If the revision cannot be verified, the manifest/hash is invalid or
+the client is offline, it does not display stale shared-business data and
+disables business edits/import confirmation.
 
-- Insert-only version.
-- Update-only version.
-- Mixed insert/update/missing version.
-- Manual edit overwrite prompt.
-- Rollback one version.
-- B-client detects A-client version metadata.
-- B-client download failure leaves local data unchanged.
+## Required Verification
+
+- header validation for each Ramp form;
+- required/mismatched Link rejection;
+- duplicate multiset and persistent occurrence stability;
+- unchanged retransmission as audit-only;
+- form-scoped retirement and exact reactivation;
+- raw-only versus canonical-content change;
+- amount-only overlay rebase and ambiguity refusal;
+- OCC/stale-preview refusal with zero writes;
+- Qt → preview → confirm → API → PostgreSQL → job → revision/SSE repaint; and
+- second-client count/revision/hash equality.

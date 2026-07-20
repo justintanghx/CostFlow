@@ -31,6 +31,12 @@ from phase9_restore_business_verify import (  # noqa: E402
 )
 from phase9_restore_business_verify import main as _business_main  # noqa: E402
 
+from business_api.performance_evidence_binding import (  # noqa: E402
+    RELEASE_IDENTITY_FIELDS,
+    BusinessPerformanceBindingError,
+    load_business_performance_binding,
+)
+
 EVIDENCE_TYPE = "costflow.application_restore_gate.v1"
 DSN_ENV = "COSTFLOW_RESTORE_DSN"
 EXPECTED_MANIFEST_ENV = "COSTFLOW_RESTORE_EXPECTED_MANIFEST"
@@ -78,6 +84,7 @@ _MIGRATION_KEYS = frozenset(
 
 BusinessRunner = Callable[..., int]
 MigrationRunner = Callable[..., int]
+BusinessBindingLoader = Callable[[Path, Path], dict[str, Any]]
 
 
 class GateInputError(ValueError):
@@ -90,8 +97,7 @@ class GateInputError(ValueError):
 
 def _canonical_bytes(payload: Mapping[str, Any]) -> bytes:
     return (
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        + "\n"
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     ).encode("utf-8")
 
 
@@ -99,7 +105,11 @@ def _sha256_bytes(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _binding(commit: str, tree: str, source_archive_sha256: str) -> dict[str, str]:
+def _expected_source_binding(
+    commit: str,
+    tree: str,
+    source_archive_sha256: str,
+) -> dict[str, str]:
     normalized = {
         "commit": str(commit or "").strip().lower(),
         "tree": str(tree or "").strip().lower(),
@@ -112,6 +122,50 @@ def _binding(commit: str, tree: str, source_archive_sha256: str) -> dict[str, st
     if _HEX64_RE.fullmatch(normalized["source_archive_sha256"]) is None:
         raise GateInputError("binding_source_archive_invalid")
     return normalized
+
+
+def _formal_business_binding(
+    value: Any,
+    *,
+    expected_source: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, Any], dict[str, Any]]:
+    if not isinstance(value, Mapping):
+        raise GateInputError("formal_business_binding_invalid")
+    raw_binding = value.get("binding")
+    if not isinstance(raw_binding, Mapping) or set(raw_binding) != set(RELEASE_IDENTITY_FIELDS):
+        raise GateInputError("formal_business_binding_invalid")
+    binding = {
+        field: str(raw_binding.get(field) or "").strip() for field in RELEASE_IDENTITY_FIELDS
+    }
+    binding["commit"] = binding["commit"].lower()
+    binding["tree"] = binding["tree"].lower()
+    for field in RELEASE_IDENTITY_FIELDS[4:]:
+        binding[field] = binding[field].lower()
+    if (
+        binding["release_version"] != "2.2.2"
+        or _HEX40_RE.fullmatch(binding["commit"]) is None
+        or _HEX40_RE.fullmatch(binding["tree"]) is None
+        or not binding["source_archive_path"]
+        or any(_HEX64_RE.fullmatch(binding[field]) is None for field in RELEASE_IDENTITY_FIELDS[4:])
+    ):
+        raise GateInputError("formal_business_binding_invalid")
+    if {field: binding[field] for field in expected_source} != dict(expected_source):
+        raise GateInputError("formal_business_source_mismatch")
+
+    business_evidence = value.get("business_evidence")
+    host_validation = value.get("host_validation")
+    if (
+        not isinstance(business_evidence, Mapping)
+        or set(business_evidence) != {"scenario", "gate", "producer_inputs"}
+        or not all(
+            isinstance(business_evidence.get(key), Mapping)
+            for key in ("scenario", "gate", "producer_inputs")
+        )
+        or not isinstance(host_validation, Mapping)
+        or not host_validation
+    ):
+        raise GateInputError("formal_business_binding_invalid")
+    return binding, dict(business_evidence), dict(host_validation)
 
 
 def _target(dsn: str, expected_database: str) -> dict[str, Any]:
@@ -197,8 +251,10 @@ def _business_passed(payload: Mapping[str, Any], returncode: int) -> bool:
     summary = payload.get("summary")
     summary = summary if isinstance(summary, Mapping) else {}
     expected_manifest = payload.get("expected_manifest")
-    expected_manifest = (
-        expected_manifest if isinstance(expected_manifest, Mapping) else {}
+    expected_manifest = expected_manifest if isinstance(expected_manifest, Mapping) else {}
+    expected_table_count = expected_manifest.get("business_table_count")
+    table_manifest_sha256 = str(
+        expected_manifest.get("business_table_manifest_sha256") or ""
     )
     required_summary = (
         "all_table_data_match",
@@ -217,11 +273,16 @@ def _business_passed(payload: Mapping[str, Any], returncode: int) -> bool:
         and payload.get("failure_codes") == []
         and target.get("transport") == "loopback"
         and target.get("loopback_target_verified") is True
-        and expected_manifest.get("evidence_type")
-        == "costflow.business_restore_expected.v1"
-        and _HEX64_RE.fullmatch(str(expected_manifest.get("sha256") or ""))
-        is not None
-        and summary.get("business_table_count") == 43
+        and expected_manifest.get("evidence_type") == "costflow.business_restore_expected.v1"
+        and _HEX64_RE.fullmatch(str(expected_manifest.get("sha256") or "")) is not None
+        and type(expected_table_count) is int
+        and expected_table_count > 0
+        and summary.get("business_table_count") == expected_table_count
+        and expected_manifest.get("migration_last") == "042"
+        and _HEX64_RE.fullmatch(table_manifest_sha256) is not None
+        and summary.get("business_table_manifest_sha256")
+        == table_manifest_sha256
+        and summary.get("migration_last") == "042"
         and all(summary.get(key) is True for key in required_summary)
     )
 
@@ -238,9 +299,7 @@ def _migration_checks(
     hashes = payload.get("contract_sha256")
     hashes = hashes if isinstance(hashes, Mapping) else {}
     keys = ("pre_apply", "pre_rollback", "post_rollback", "post_reapply")
-    hashes_valid = all(
-        _HEX64_RE.fullmatch(str(hashes.get(key) or "")) is not None for key in keys
-    )
+    hashes_valid = all(_HEX64_RE.fullmatch(str(hashes.get(key) or "")) is not None for key in keys)
     pairs_equal = (
         hashes_valid
         and hashes.get("pre_apply") == hashes.get("post_rollback")
@@ -260,8 +319,7 @@ def _migration_checks(
     return {
         "migration_rollback_succeeded": exact_contract
         and payload.get("rollback_succeeded") is True,
-        "migration_reapply_succeeded": exact_contract
-        and payload.get("reapply_succeeded") is True,
+        "migration_reapply_succeeded": exact_contract and payload.get("reapply_succeeded") is True,
         "migration_contract_pairs_equal": exact_contract and pairs_equal,
     }
 
@@ -295,6 +353,7 @@ def main(
     stdout: TextIO | None = None,
     business_runner: BusinessRunner = _business_main,
     migration_runner: MigrationRunner = _migration_main,
+    business_binding_loader: BusinessBindingLoader = load_business_performance_binding,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
@@ -303,6 +362,8 @@ def main(
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
     parser.add_argument("--expected-source-archive-sha256", required=True)
+    parser.add_argument("--business-scenario", type=Path, required=True)
+    parser.add_argument("--business-gate", type=Path, required=True)
     parser.add_argument("--business-evidence-out", type=Path, required=True)
     parser.add_argument("--migration-evidence-out", type=Path, required=True)
     parser.add_argument("--json-out", type=Path, required=True)
@@ -314,7 +375,7 @@ def main(
     try:
         if not args.apply:
             raise GateInputError("apply_confirmation_required")
-        binding = _binding(
+        expected_source = _expected_source_binding(
             args.expected_commit,
             args.expected_tree,
             args.expected_source_archive_sha256,
@@ -330,6 +391,17 @@ def main(
         if not expected_manifest.is_file():
             raise GateInputError("expected_manifest_invalid")
         business_path, migration_path, combined_path = _output_paths(args)
+        try:
+            formal = business_binding_loader(
+                args.business_scenario,
+                args.business_gate,
+            )
+        except BusinessPerformanceBindingError as exc:
+            raise GateInputError(f"formal_business_binding_invalid:{exc}") from None
+        binding, business_evidence, business_host_validation = _formal_business_binding(
+            formal,
+            expected_source=expected_source,
+        )
     except GateInputError as failure:
         minimal = _render_failure(failure.error_code)
         try:
@@ -362,13 +434,13 @@ def main(
             environ=child_environment,
             stdout=business_output,
         )
-        business_payload = _parse_child(
-            business_output.getvalue(), allowed_keys=_BUSINESS_KEYS
-        )
+        business_payload = _parse_child(business_output.getvalue(), allowed_keys=_BUSINESS_KEYS)
     except Exception:
         evidence = {
             **_render_failure("business_verify_execution_failed"),
             "binding": binding,
+            "business_evidence": business_evidence,
+            "business_host_validation": business_host_validation,
             "target": target,
             "artifacts": artifacts,
             "checks": checks,
@@ -385,6 +457,8 @@ def main(
         evidence = {
             **_render_failure("business_verify_failed"),
             "binding": binding,
+            "business_evidence": business_evidence,
+            "business_host_validation": business_host_validation,
             "target": target,
             "artifacts": artifacts,
             "checks": checks,
@@ -400,11 +474,11 @@ def main(
         "--expected-database",
         target["database"],
         "--expected-commit",
-        binding["commit"],
+        expected_source["commit"],
         "--expected-tree",
-        binding["tree"],
+        expected_source["tree"],
         "--expected-source-archive-sha256",
-        binding["source_archive_sha256"],
+        expected_source["source_archive_sha256"],
     ]
     try:
         migration_returncode = migration_runner(
@@ -412,13 +486,13 @@ def main(
             environ=child_environment,
             stdout=migration_output,
         )
-        migration_payload = _parse_child(
-            migration_output.getvalue(), allowed_keys=_MIGRATION_KEYS
-        )
+        migration_payload = _parse_child(migration_output.getvalue(), allowed_keys=_MIGRATION_KEYS)
     except Exception:
         evidence = {
             **_render_failure("migration_execution_failed"),
             "binding": binding,
+            "business_evidence": business_evidence,
+            "business_host_validation": business_host_validation,
             "target": target,
             "artifacts": artifacts,
             "checks": checks,
@@ -428,14 +502,12 @@ def main(
 
     migration_raw = _canonical_bytes(migration_payload)
     _write_new(migration_path, migration_raw)
-    artifacts["migration_rollback_reapply"] = _artifact(
-        migration_path, migration_raw
-    )
+    artifacts["migration_rollback_reapply"] = _artifact(migration_path, migration_raw)
     checks.update(
         _migration_checks(
             migration_payload,
             returncode=migration_returncode,
-            binding=binding,
+            binding=expected_source,
             database=target["database"],
         )
     )
@@ -456,6 +528,8 @@ def main(
         evidence = {
             **_render_failure(error_code),
             "binding": binding,
+            "business_evidence": business_evidence,
+            "business_host_validation": business_host_validation,
             "target": target,
             "artifacts": artifacts,
             "checks": checks,
@@ -469,6 +543,8 @@ def main(
         "status": "passed",
         "ready": True,
         "binding": binding,
+        "business_evidence": business_evidence,
+        "business_host_validation": business_host_validation,
         "target": target,
         "artifacts": artifacts,
         "checks": checks,

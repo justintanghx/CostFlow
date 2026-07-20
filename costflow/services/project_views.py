@@ -1247,10 +1247,15 @@ class ProjectMappingService:
         self.db = db
         self.org_id = org_id
         self.recognition_service = recognition_service
-        self.audit = AuditLogDAO(db)
-        self.sync_queue = SyncQueueDAO(db)
-        self.business_edits = BusinessEditService(db, org_id=org_id)
         self.business_api_client = business_api_client
+        if business_api_client is None:
+            self.audit = AuditLogDAO(db)
+            self.sync_queue = SyncQueueDAO(db)
+            self.business_edits = BusinessEditService(db, org_id=org_id)
+        else:
+            self.audit = None
+            self.sync_queue = None
+            self.business_edits = None
 
     def add_token_to_project(
         self,
@@ -1311,6 +1316,11 @@ class ProjectMappingService:
             raise RuntimeError("Business API did not provide the current project mapping revision")
         payload = before.envelope.get("payload")
         mapping = payload.get("mapping") if isinstance(payload, dict) else None
+        if (
+            not isinstance(mapping, dict)
+            or str(mapping.get("source_project_token") or "").strip() != token
+        ):
+            raise RuntimeError("Business API did not provide the requested project mapping identity")
         base_revision = int(mapping.get("revision") or 0) if isinstance(mapping, dict) else 0
         mutation_payload: dict[str, Any] = {}
         if operation == "bind":
@@ -1330,13 +1340,21 @@ class ProjectMappingService:
         )
         authoritative = committed.get("authoritative") if isinstance(committed, dict) else None
         canonical = authoritative.get("mapping") if isinstance(authoritative, dict) else None
-        if not isinstance(canonical, dict) or int(canonical.get("revision") or 0) <= base_revision:
+
+        def _is_refreshed_mapping(candidate: Any) -> bool:
+            return (
+                isinstance(candidate, dict)
+                and str(candidate.get("source_project_token") or "").strip() == token
+                and int(candidate.get("revision") or 0) > base_revision
+            )
+
+        if not _is_refreshed_mapping(canonical):
             refreshed = client.read_project_mapping(token)
             refreshed_payload = refreshed.envelope.get("payload") if refreshed.envelope else None
             canonical = (
                 refreshed_payload.get("mapping") if isinstance(refreshed_payload, dict) else None
             )
-        if not isinstance(canonical, dict) or int(canonical.get("revision") or 0) <= base_revision:
+        if not _is_refreshed_mapping(canonical):
             raise RuntimeError("Business API mutation did not return a refreshed project mapping")
         from .business_api_read_models import invalidate_all_read_model_caches
 

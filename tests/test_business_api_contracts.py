@@ -577,6 +577,57 @@ def test_business_api_compute_job_run_once_marks_known_jobs_done_only_with_outpu
     assert job.json()["status"] == "failed"
 
 
+def test_business_api_compute_job_run_once_fences_exact_target_ids() -> None:
+    client = _client()
+    job_ids: list[str] = []
+    for index in (1, 2):
+        created = client.post(
+            "/mutations",
+            headers=_admin_headers(),
+            json={
+                "operation": "upsert",
+                "entity_type": "project_profile",
+                "entity_id": f"project-{index}",
+                "base_revision": 0,
+                "payload": {"latest_progress": f"phase-{index}"},
+                "client_mutation_id": f"client-target-job-{index}",
+            },
+        )
+        assert created.status_code == 200
+        job_ids.append(created.json()["queued_jobs"][0]["job_id"])
+
+    run = client.post(
+        (
+            "/jobs/run-once?max_jobs=1"
+            f"&job_ids={job_ids[0]}"
+        ),
+        headers=_admin_headers(),
+    )
+    listed = client.get("/jobs?limit=10", headers=_admin_headers())
+
+    assert run.status_code == 200
+    assert run.json()["attempted"] == 1
+    assert {row["job_id"] for row in run.json()["items"]} == {job_ids[0]}
+    statuses = {
+        row["job_id"]: row["status"] for row in listed.json()["items"]
+    }
+    assert statuses[job_ids[0]] == "failed"
+    assert statuses[job_ids[1]] == "queued"
+
+    duplicate = client.post(
+        (
+            "/jobs/run-once?max_jobs=2"
+            f"&job_ids={job_ids[1]}&job_ids={job_ids[1]}"
+        ),
+        headers=_admin_headers(),
+    )
+    assert duplicate.status_code == 400
+    assert (
+        duplicate.json()["code"]
+        == "compute_job_target_set_invalid"
+    )
+
+
 def test_business_api_commit_mutation_requires_actor_session_id() -> None:
     client = _client()
     headers = dict(_admin_headers())
@@ -2731,13 +2782,13 @@ def test_business_api_report_snapshot_list_supports_filters_and_paging() -> None
     assert body["has_more"] is False
 
 
-def test_business_api_report_snapshot_list_rejects_forbidden_project_filter() -> None:
+def test_business_api_report_snapshot_list_allows_non_hidden_cross_project_read() -> None:
     client = _client()
 
     response = client.get("/reports?project_ids=project-2", headers=_headers())
 
-    assert response.status_code == 403
-    assert response.json()["code"] == "project_access_denied"
+    assert response.status_code == 200
+    assert response.json()["items"] == []
 
 
 def test_business_api_report_snapshot_enforces_project_access() -> None:

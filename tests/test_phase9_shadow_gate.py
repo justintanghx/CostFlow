@@ -21,7 +21,7 @@ def _migration_root(tmp_path: Path) -> tuple[Path, list[tuple[str, str, str]]]:
     sql_dir = tmp_path / "business_api" / "sql"
     sql_dir.mkdir(parents=True)
     expected: list[tuple[str, str, str]] = []
-    for number in range(13, 42):
+    for number in range(13, 43):
         version = f"{number:03d}"
         name = f"{version}_gate_test.sql"
         payload = f"select '{version}' as migration_marker;\n"
@@ -292,6 +292,10 @@ def test_repository_catalog_keeps_pg15_plpgsql_syntax_and_ordered_hashes():
     assert "warning_flags" in by_version["040"].sql
     assert by_version["041"].filename == "041_contract_project_identity_normalization.sql"
     assert "unique_projects" in by_version["041"].sql
+    assert by_version["042"].filename == "042_ramp_identity_v2.sql"
+    assert "canonical_fingerprint" in by_version["042"].sql
+    assert "canonical_content_hash" in by_version["042"].sql
+    assert "source_form_key" in by_version["042"].sql
     for migration in migrations:
         sql = (mod.ROOT / "business_api" / "sql" / migration.filename).read_text(encoding="utf-8")
         assert (
@@ -313,6 +317,107 @@ def test_catalog_normalizes_sql_line_endings_but_rejects_content_change(tmp_path
     migration_path.write_text(lf_payload + "select 'changed';\n", encoding="utf-8")
     changed = {item.version: item.sha256 for item in mod.discover_migrations(root)}
     assert changed["018"] != baseline["018"]
+
+
+def test_deployed_compatibility_allowlist_is_exact_and_does_not_rewrite_ledger():
+    migrations = {
+        migration.filename: migration for migration in mod.discover_migrations()
+    }
+    selected = tuple(
+        migrations[filename]
+        for filename in sorted(mod.DEPLOYED_COMPATIBLE_SHA256)
+    )
+    ledger = {
+        migration.version: (
+            migration.filename,
+            next(iter(mod.DEPLOYED_COMPATIBLE_SHA256[migration.filename])),
+        )
+        for migration in selected
+    }
+    original = dict(ledger)
+    connection = _Connection(ledger=ledger)
+
+    result = mod._apply_migrations(connection, selected)
+
+    assert result == {
+        "applied": [],
+        "already_applied": [migration.version for migration in selected],
+    }
+    assert connection.ledger == original
+    for migration in selected:
+        deployed = mod.DEPLOYED_COMPATIBLE_SHA256[migration.filename]
+        assert deployed.issubset(migration.compatible_sha256)
+        assert all(migration.accepts_checksum(value) for value in deployed)
+        assert not migration.accepts_checksum("0" * 64)
+
+
+def test_deployed_compatibility_allowlist_is_bound_to_exact_filename(tmp_path):
+    root, _expected = _migration_root(tmp_path)
+    migrations = {migration.version: migration for migration in mod.discover_migrations(root)}
+
+    for filename, checksums in mod.DEPLOYED_COMPATIBLE_SHA256.items():
+        migration = migrations[filename[:3]]
+        assert migration.filename != filename
+        assert not any(migration.accepts_checksum(value) for value in checksums)
+
+
+def test_lf_source_catalog_accepts_exact_mixed_041_deployed_checksum(tmp_path):
+    sql_dir = tmp_path / "business_api" / "sql"
+    sql_dir.mkdir(parents=True)
+    for migration in mod.discover_migrations():
+        (sql_dir / migration.filename).write_text(
+            migration.sql,
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    migrations = {migration.version: migration for migration in mod.discover_migrations(tmp_path)}
+    migration_041 = migrations["041"]
+    deployed_041 = next(
+        iter(
+            mod.DEPLOYED_COMPATIBLE_SHA256[
+                "041_contract_project_identity_normalization.sql"
+            ]
+        )
+    )
+
+    assert hashlib.sha256(migration_041.sql.encode("utf-8")).hexdigest() != deployed_041
+    assert migration_041.accepts_checksum(deployed_041)
+
+
+def test_042_remains_canonical_only():
+    migration = {item.version: item for item in mod.discover_migrations()}["042"]
+    crlf_sha256 = hashlib.sha256(
+        migration.sql.replace("\n", "\r\n").encode("utf-8")
+    ).hexdigest()
+
+    assert migration.compatible_sha256 == ()
+    assert crlf_sha256 != migration.sha256
+    assert not migration.accepts_checksum(crlf_sha256)
+
+
+def test_historical_031_shape_has_code_owned_038_forward_convergence():
+    migration_038 = {item.version: item for item in mod.discover_migrations()}["038"]
+    normalized = " ".join(migration_038.sql.casefold().split())
+
+    assert (
+        "drop constraint if exists business_source_fingerprint_outputs_pkey"
+        in normalized
+    )
+    assert (
+        "drop constraint if exists business_source_fingerprint_outputs_job_id_key"
+        in normalized
+    )
+    assert (
+        "add constraint business_source_fingerprint_outputs_pkey primary key (job_id)"
+        in normalized
+    )
+    assert (
+        "create unique index if not exists "
+        "idx_business_source_fingerprint_scope_revision on "
+        "public.business_source_fingerprint_outputs(source_key, output_revision)"
+        in normalized
+    )
 
 
 def test_catalog_fails_closed_when_required_035_is_missing(tmp_path):
@@ -408,7 +513,7 @@ def test_apply_accepts_historical_crlf_checksum_without_rewriting_ledger(tmp_pat
     assert connection.ledger["039"][1] == expected_by_version["039"]
 
 
-@pytest.mark.parametrize("version", ["036", "037", "038", "039", "040", "041"])
+@pytest.mark.parametrize("version", ["036", "037", "038", "039", "040", "041", "042"])
 def test_apply_rejects_noncanonical_checksum_for_current_migrations(tmp_path, capsys, version):
     root, _expected = _migration_root(tmp_path)
     migration = {item.version: item for item in mod.discover_migrations(root)}[version]

@@ -285,10 +285,6 @@ async def apply_project_mapping_mutation(
             (ORG_ID, token, project_id),
         )
         return
-    existing_project_id = str(existing.get("project_id") or "").strip()
-    if user.role not in {"super_admin", "admin"}:
-        if not existing_project_id or existing_project_id not in set(user.project_ids):
-            raise MutationRejected(403, "project_access_denied", "user cannot edit this mapping")
     if not existing:
         raise MutationRejected(404, "entity_not_found", "project mapping no longer exists")
     if operation == "unbind":
@@ -317,10 +313,6 @@ async def apply_project_profile_mutation(
     project_id = str(body.entity_id or "").strip()
     if not project_id:
         raise MutationRejected(400, "entity_id_required", "project_id is required")
-    if user.role not in {"super_admin", "admin"} and project_id not in set(user.project_ids):
-        raise MutationRejected(
-            403, "project_access_denied", "user cannot edit the requested project"
-        )
     await cur.execute(
         """
         select 1 from cloud_project_master
@@ -349,10 +341,6 @@ async def apply_project_master_mutation(
     project_id = str(body.entity_id or "").strip()
     if not project_id:
         raise MutationRejected(400, "entity_id_required", "project_id is required")
-    if user.role not in {"super_admin", "admin"} and project_id not in set(user.project_ids):
-        raise MutationRejected(
-            403, "project_access_denied", "user cannot edit the requested project"
-        )
     field = str(body.payload.get("field_key") or "").strip()
     value = str(body.payload.get("new_value") or "").strip()
     await cur.execute(
@@ -443,8 +431,6 @@ async def apply_project_master_mutation(
 
 
 async def apply_vendor_master_mutation(cur, body: MutationDryRunRequest, user: UserContext) -> None:
-    if user.role not in {"super_admin", "admin"}:
-        raise MutationRejected(403, "vendor_access_denied", "user cannot edit supplier master data")
     vendor_id = str(body.entity_id or "").strip()
     if not vendor_id:
         raise MutationRejected(400, "entity_id_required", "vendor_id is required")
@@ -583,10 +569,6 @@ async def apply_project_cost_override_mutation(
 
 
 async def apply_custom_column_mutation(cur, body: MutationDryRunRequest, user: UserContext) -> None:
-    if user.role not in {"super_admin", "admin"}:
-        raise MutationRejected(
-            403, "custom_column_access_denied", "user cannot manage custom column definitions"
-        )
     view_key, column_key = _canonical_entity_parts(body, "view_key", "column_key")
     if view_key not in {"project_info", "cost_summary"} or not column_key.startswith("custom_"):
         raise MutationRejected(400, "unsupported_field", "invalid custom column payload")
@@ -1190,12 +1172,6 @@ async def apply_split_row_mutation(
     ).strip()
     if project_id:
         await _require_project(cur, project_id, user)
-    elif user.role not in {"super_admin", "admin"}:
-        raise MutationRejected(
-            403,
-            "project_access_denied",
-            "split row must resolve to an authorized project",
-        )
     if body.operation == "delete":
         if not existing or bool(existing.get("is_deleted", 0)):
             raise MutationRejected(404, "entity_not_found", "split row no longer exists")
@@ -1490,8 +1466,6 @@ async def apply_contract_ledger_line_mutation(
 async def apply_worker_master_mutation(
     cur: Any, body: MutationDryRunRequest, user: UserContext
 ) -> None:
-    if user.role not in {"super_admin", "admin"}:
-        raise MutationRejected(403, "worker_access_denied", "user cannot edit worker master data")
     worker_id = str(body.entity_id or "").strip()
     if not worker_id or str(body.payload.get("id") or worker_id).strip() != worker_id:
         raise MutationRejected(400, "invalid_entity_id", "worker id is not canonical")
@@ -2117,12 +2091,9 @@ async def apply_budget_mutation(cur, body: MutationDryRunRequest, user: UserCont
 
 
 async def _require_project(cur, project_id: str, user: UserContext) -> None:
+    del user
     if not project_id:
         raise MutationRejected(400, "project_id_required", "project_id is required")
-    if user.role not in {"super_admin", "admin"} and project_id not in set(user.project_ids):
-        raise MutationRejected(
-            403, "project_access_denied", "user cannot edit the requested project"
-        )
     await cur.execute(
         "select 1 from cloud_project_master where org_id=%s and project_id=%s and coalesce(is_deleted,0)=0 for update",
         (ORG_ID, project_id),
@@ -2225,8 +2196,11 @@ def _required_int(value: Any, *, field: str) -> int:
 
 
 def _require_global_editor(user: UserContext) -> None:
-    if user.role not in {"super_admin", "admin", "editor"}:
-        raise MutationRejected(403, "write_access_denied", "user cannot edit shared business data")
+    # The app/repository permission boundary has already evaluated the exact
+    # operation, edit scope, and per-user allow/deny rules.  Rechecking only the
+    # coarse JWT role here would incorrectly reject an explicitly authorized
+    # guest and would bypass project-type/cost-owner edit scopes.
+    del user
 
 
 def _decode_optional_base64(value: Any, *, field: str) -> bytes | None:

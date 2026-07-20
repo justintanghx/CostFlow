@@ -65,6 +65,89 @@ def test_business_import_lifecycle_ignores_stale_worker_terminal_signal(loaded_w
     assert window._v2_business_import_result[1].args == ("pending",)
 
 
+def test_close_cancelled_business_import_signals_stop_without_dialogs(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    from PyQt6.QtWidgets import QMessageBox
+
+    class Worker:
+        close_cancel_requested = True
+        failure = None
+
+    worker = Worker()
+    window = loaded_window
+    window._v2_business_import_worker = worker
+    window._v2_business_import_terminal = False
+    window._v2_business_import_result = ("failed", RuntimeError("pending"))
+
+    def forbid_dialog(*_args, **_kwargs):
+        raise AssertionError("close-cancelled import must not publish a UI dialog")
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(forbid_dialog))
+    window._v2_on_business_import_preview(worker, {"report": {}})
+    window._v2_on_business_import_confirmed(worker, {})
+    window._v2_on_business_import_cancelled(worker, {})
+    window._v2_on_business_import_failed(worker, RuntimeError("cancelled"))
+    window._v2_on_business_import_worker_finished(worker)
+
+    assert window._v2_business_import_terminal is True
+    assert window._v2_business_import_result == ("close_cancelled", None)
+
+
+def test_close_cancelled_business_import_batch_stops_before_next_file(
+    loaded_window,
+    monkeypatch,
+    tmp_path,
+) -> None:
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    from costflow.services import business_api_source_imports as imports
+
+    first = tmp_path / "first.csv"
+    second = tmp_path / "second.csv"
+    first.write_text("a\n", encoding="utf-8")
+    second.write_text("b\n", encoding="utf-8")
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileNames",
+        staticmethod(lambda *_args, **_kwargs: ([str(first), str(second)], "")),
+    )
+    monkeypatch.setattr(
+        imports,
+        "BusinessApiFileImportAdapter",
+        lambda *_args, **_kwargs: object(),
+    )
+    calls = []
+    monkeypatch.setattr(
+        loaded_window,
+        "_v2_run_business_import_file_lifecycle",
+        lambda **kwargs: calls.append(kwargs) or ("close_cancelled", None),
+    )
+
+    def forbid_dialog(*_args, **_kwargs):
+        raise AssertionError("close-cancelled batch must not publish a UI dialog")
+
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(forbid_dialog))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(forbid_dialog))
+    monkeypatch.setattr(
+        loaded_window,
+        "_v2_refresh_after_business_import",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("close-cancelled batch must not refresh")
+        ),
+    )
+
+    loaded_window._v2_upload_import_file_to_cloud(
+        import_type="worker_roster",
+        title="Import workers",
+        allow_multiple=True,
+    )
+
+    assert [item["file_path"] for item in calls] == [str(first)]
+    assert loaded_window._v2_business_import_batch_active is False
+
+
 def test_project_info_toolbar_import_preserves_project_and_area_choice(
     loaded_window, qapp, monkeypatch
 ) -> None:

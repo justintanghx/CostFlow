@@ -1,10 +1,10 @@
-"""Execute and validate one structured PRODUCT_BEHAVIOR_PARITY UI harness run.
+"""Execute and validate one fixed PRODUCT_BEHAVIOR_PARITY real-UI driver run.
 
 This collector deliberately does not invent the deterministic business fixture
 or pretend that an unbound historical package came from a particular commit.
-It launches a caller-supplied real-UI harness, passes the exact fixture through
-environment variables, and emits runner evidence only after every contract
-scenario contains complete structured state and real UI-entry metadata.
+It launches the tracked real-UI driver from this exact checkout and emits
+runner evidence only after the checkout, source archive, driver bytes, runtime
+binding, and every structured UI observation agree.
 """
 
 from __future__ import annotations
@@ -41,10 +41,37 @@ except ModuleNotFoundError:  # direct ``python scripts/...`` execution
     )
 
 RUNNER_SCHEMA = "costflow.product_behavior_runner.v1"
+CANDIDATE_BEHAVIOR_RUNNER_SCHEMA = "costflow.product_candidate_behavior.runner.v1"
+OPERATION_PERFORMANCE_RUNNER_SCHEMA = "costflow.product_operation_performance.runner.v1"
 OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 FIXTURE_SCHEMA = "costflow.product_behavior_fixture.v1"
 CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
+RELEASE_VERSION = "2.2.2"
+ROOT = Path(__file__).resolve().parents[1]
+REAL_UI_DRIVER_MODULE = "scripts.phase9_product_behavior_real_ui"
+REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_product_behavior_real_ui.py"
+
+_FORMAL_RELEASE_FIELDS = (
+    "release_version",
+    "commit",
+    "tree",
+    "source_archive_path",
+    "source_archive_sha256",
+    "migration_ledger_hash",
+    "canonical_snapshot_sha256",
+    "fixture_manifest_sha256",
+    "runtime_manifest_sha256",
+    "oracle_profile_hash",
+    "database_fingerprint",
+)
+_FORMAL_PRODUCER_INPUTS = {
+    "source_archive": "source_archive_sha256",
+    "canonical_snapshot": "canonical_snapshot_sha256",
+    "migration_ledger": "migration_ledger_hash",
+    "fixture_manifest": "fixture_manifest_sha256",
+    "runtime_manifest": "runtime_manifest_sha256",
+}
 
 _PERFORMANCE_NUMERIC_FIELDS = (
     "feedback_ms",
@@ -91,6 +118,60 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _checkout_binding(root: Path) -> dict[str, str]:
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            text=True,
+            stderr=subprocess.STDOUT,
+        ).strip()
+        tree = subprocess.check_output(
+            ["git", "rev-parse", "HEAD^{tree}"],
+            cwd=root,
+            text=True,
+            stderr=subprocess.STDOUT,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise EvidenceError("PRODUCT checkout identity is not mechanically readable") from exc
+    return {
+        "commit": _hex(commit, 40, label="PRODUCT checkout commit"),
+        "tree": _hex(tree, 40, label="PRODUCT checkout tree"),
+    }
+
+
+def _real_ui_driver_path() -> Path:
+    return REAL_UI_DRIVER_PATH.resolve()
+
+
+def _fixed_real_ui_command(args: argparse.Namespace, raw_path: Path) -> list[str]:
+    command = [
+        sys.executable,
+        "-m",
+        REAL_UI_DRIVER_MODULE,
+        "--kind",
+        "current",
+        "--contract",
+        str(args.contract.resolve()),
+        "--entry-inventory",
+        str(args.entry_inventory.resolve()),
+        "--runtime-root",
+        str(ROOT),
+        "--fixture",
+        str(args.fixture.resolve()),
+        "--output",
+        str(raw_path.resolve()),
+    ]
+    if args.runtime_required_manifest is not None:
+        command.extend(
+            [
+                "--runtime-required-manifest",
+                str(args.runtime_required_manifest.resolve()),
+            ]
+        )
+    return command
+
+
 def _json_object(path: Path, *, label: str) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -117,6 +198,162 @@ def _descriptor(path: Path) -> dict[str, Any]:
         "size": resolved.stat().st_size,
         "sha256": _sha256(resolved),
     }
+
+
+def _canonical_sha256(value: Any) -> str:
+    raw = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _formal_file_descriptor(path: Path, *, label: str) -> dict[str, Any]:
+    resolved = path.resolve()
+    if not resolved.is_file():
+        raise EvidenceError(f"{label} is missing: {resolved}")
+    before = resolved.stat()
+    digest = _sha256(resolved)
+    after = resolved.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise EvidenceError(f"{label} changed while it was being bound")
+    return {
+        "path": str(resolved),
+        "bytes": after.st_size,
+        "sha256": digest,
+    }
+
+
+def _formal_json_descriptor(
+    path: Path,
+    *,
+    label: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    resolved = path.resolve()
+    if not resolved.is_file():
+        raise EvidenceError(f"{label} is missing: {resolved}")
+    before = resolved.stat()
+    try:
+        raw = resolved.read_bytes()
+        payload = json.loads(raw.decode("utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise EvidenceError(f"{label} is not readable JSON: {resolved}") from exc
+    after = resolved.stat()
+    if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+        raise EvidenceError(f"{label} changed while it was being bound")
+    if not isinstance(payload, dict):
+        raise EvidenceError(f"{label} must be a JSON object")
+    return payload, {
+        "path": str(resolved),
+        "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def bind_formal_business_evidence(
+    scenario_path: Path,
+    gate_path: Path,
+    *,
+    expected_source: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Recompute the formal BUSINESS input descriptors and release identity."""
+
+    scenario, scenario_descriptor = _formal_json_descriptor(
+        scenario_path,
+        label="formal BUSINESS scenario",
+    )
+    gate, gate_descriptor = _formal_json_descriptor(
+        gate_path,
+        label="formal BUSINESS Gate",
+    )
+    raw_identity = scenario.get("release_identity")
+    if not isinstance(raw_identity, Mapping) or set(raw_identity) != set(
+        _FORMAL_RELEASE_FIELDS
+    ):
+        raise EvidenceError("formal BUSINESS scenario release_identity is incomplete")
+    identity = {field: str(raw_identity.get(field) or "").strip() for field in _FORMAL_RELEASE_FIELDS}
+    if identity["release_version"] != RELEASE_VERSION:
+        raise EvidenceError(f"formal BUSINESS release_version must equal {RELEASE_VERSION}")
+    identity["commit"] = _hex(identity["commit"], 40, label="formal BUSINESS commit")
+    identity["tree"] = _hex(identity["tree"], 40, label="formal BUSINESS tree")
+    for field in _FORMAL_RELEASE_FIELDS[4:]:
+        identity[field] = _hex(identity[field], 64, label=f"formal BUSINESS {field}")
+    if {
+        "commit": identity["commit"],
+        "tree": identity["tree"],
+    } != dict(expected_source):
+        raise EvidenceError("formal BUSINESS release identity does not match runner source")
+
+    producer_inputs = scenario.get("producer_inputs")
+    if not isinstance(producer_inputs, Mapping):
+        raise EvidenceError("formal BUSINESS scenario producer_inputs are missing")
+    verified_inputs: dict[str, dict[str, Any]] = {}
+    for input_name, identity_field in _FORMAL_PRODUCER_INPUTS.items():
+        declared = producer_inputs.get(input_name)
+        if not isinstance(declared, Mapping):
+            raise EvidenceError(f"formal BUSINESS producer input is missing: {input_name}")
+        actual = _formal_file_descriptor(
+            Path(str(declared.get("path") or "")),
+            label=f"formal BUSINESS {input_name}",
+        )
+        try:
+            declared_bytes = int(declared.get("bytes"))
+        except (TypeError, ValueError):
+            raise EvidenceError(
+                f"formal BUSINESS producer input bytes are invalid: {input_name}"
+            ) from None
+        if (
+            Path(str(declared.get("path") or "")).resolve() != Path(actual["path"])
+            or declared_bytes != actual["bytes"]
+            or str(declared.get("sha256") or "").strip().lower() != actual["sha256"]
+            or identity[identity_field] != actual["sha256"]
+        ):
+            raise EvidenceError(
+                f"formal BUSINESS producer input descriptor mismatched: {input_name}"
+            )
+        verified_inputs[input_name] = actual
+    if (
+        Path(identity["source_archive_path"]).resolve()
+        != Path(verified_inputs["source_archive"]["path"])
+    ):
+        raise EvidenceError("formal BUSINESS source_archive_path mismatched")
+    if producer_inputs.get("oracle_profile_hash") != identity["oracle_profile_hash"]:
+        raise EvidenceError("formal BUSINESS oracle_profile_hash mismatched")
+
+    if (
+        gate.get("gate") != "BUSINESS_SEMANTIC_PARITY_GATE"
+        or gate.get("ready") is not True
+        or gate.get("release_identity") != dict(identity)
+    ):
+        raise EvidenceError("formal BUSINESS Gate is not GREEN for the same release identity")
+    evidence = {
+        "scenario": scenario_descriptor,
+        "gate": gate_descriptor,
+        "producer_inputs": verified_inputs,
+    }
+    return identity, evidence
+
+
+def validate_formal_business_evidence(
+    *,
+    release_binding: Mapping[str, Any],
+    business_evidence: Mapping[str, Any],
+    expected_source: Mapping[str, str],
+) -> dict[str, str]:
+    scenario = business_evidence.get("scenario")
+    gate = business_evidence.get("gate")
+    if not isinstance(scenario, Mapping) or not isinstance(gate, Mapping):
+        raise EvidenceError("formal BUSINESS scenario/Gate descriptors are missing")
+    identity, actual = bind_formal_business_evidence(
+        Path(str(scenario.get("path") or "")),
+        Path(str(gate.get("path") or "")),
+        expected_source=expected_source,
+    )
+    if dict(release_binding) != identity or dict(business_evidence) != actual:
+        raise EvidenceError("formal BUSINESS evidence was not emitted from actual input bytes")
+    return identity
 
 
 def _fixture_descriptor(path: Path) -> dict[str, Any]:
@@ -169,6 +406,8 @@ def _validated_observations(
     contract: Mapping[str, Any],
     entry_inventory: Mapping[str, Any],
     phase: str,
+    expected_runtime_binding: Mapping[str, str],
+    expected_driver: Mapping[str, Any],
     required_operation_ids: set[str] | None = None,
     required_scenario_ids: set[str] | None = None,
     runtime_manifest_descriptor: Mapping[str, Any] | None = None,
@@ -177,8 +416,21 @@ def _validated_observations(
         raise EvidenceError(f"harness schema must equal {OBSERVATIONS_SCHEMA}")
     if str(payload.get("fixture_sha256") or "").lower() != fixture_sha256:
         raise EvidenceError("harness fixture SHA-256 does not match collector fixture")
-    if phase == "behavior" and payload.get("evidence_phase") not in (None, "behavior"):
-        raise EvidenceError("behavior runner received non-behavior observations")
+    if payload.get("runtime_binding") != dict(expected_runtime_binding):
+        raise EvidenceError("real-UI runtime_binding does not match the actual checkout")
+    if payload.get("driver") != dict(expected_driver):
+        raise EvidenceError("real-UI driver identity does not match tracked driver bytes")
+    expected_evidence_phase = {
+        "behavior": "behavior",
+        "candidate_behavior": "candidate_behavior",
+        "product_operation_performance": "product_operation_performance",
+    }.get(phase)
+    if expected_evidence_phase is not None and payload.get(
+        "evidence_phase"
+    ) != expected_evidence_phase:
+        raise EvidenceError(
+            f"{expected_evidence_phase} runner received mismatched observations"
+        )
     isolation = payload.get("isolation")
     if not isinstance(isolation, dict) or any(
         isolation.get(field) is not expected
@@ -263,6 +515,8 @@ def _validated_observations(
         "runtime_required_manifest": (
             dict(runtime_manifest_descriptor) if runtime_manifest_descriptor is not None else None
         ),
+        "runtime_binding": dict(expected_runtime_binding),
+        "driver": dict(expected_driver),
     }
 
 
@@ -298,9 +552,13 @@ def validate_entry_operations(
     if set(observed) != set(expected):
         raise EvidenceError("observed operation_ids do not exactly match entry inventory")
 
+    performance_phase = phase in {"product_operation_performance", "terminal"}
     performance = contract.get("performance_contract")
-    if kind == "current" and phase == "terminal" and not isinstance(performance, Mapping):
-        raise EvidenceError("performance_contract is required for current runner")
+    if kind == "current" and performance_phase:
+        if not isinstance(performance, Mapping):
+            raise EvidenceError("performance_contract is required for current runner")
+    else:
+        performance = {}
     performance = performance if isinstance(performance, Mapping) else {}
     dimensions = {
         (str(dataset), str(network))
@@ -323,7 +581,7 @@ def validate_entry_operations(
         if not str(row.get("semantic_control_id") or "").strip():
             raise EvidenceError(f"entry operation {operation_id} lacks semantic_control_id")
         measurements = row.get("measurements")
-        if kind == "old" or phase == "behavior":
+        if kind == "old" or phase == "candidate_behavior":
             if measurements not in (None, []):
                 raise EvidenceError("behavior/reference runner must not report performance metrics")
             validated.append(row)
@@ -351,16 +609,24 @@ def validate_entry_operations(
         slowest.append({"operation_id": operation_id, "stable_ms": max_stable})
     top_n = int(performance.get("top_n") or 20) if isinstance(performance, Mapping) else 0
     slowest.sort(key=lambda item: (-float(item["stable_ms"]), str(item["operation_id"])))
-    return validated, {
+    summary = {
         "expected_count": len(expected),
         "observed_count": len(observed),
         "green_count": len(observed),
         "red_count": 0,
+    }
+    if phase == "candidate_behavior":
+        summary["coverage_percent"] = (
+            100 if len(observed) == len(expected) else 0
+        )
+        return validated, summary
+    return validated, {
+        **summary,
         "slowest_top_n": slowest[:top_n],
         "performance_target": (
             "2.2.2_exact_h"
-            if kind == "current" and phase == "terminal"
-            else ("PENDING_FINAL_H" if kind == "current" else "REFERENCE_ONLY_NOT_MEASURED")
+            if kind == "current" and performance_phase
+            else "REFERENCE_ONLY_NOT_MEASURED"
         ),
         "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
     }
@@ -582,7 +848,11 @@ def _current_runtime_asset(
 
 
 def _current_source_asset(
-    path: Path, *, commit: str, tree: str
+    path: Path,
+    *,
+    commit: str,
+    tree: str,
+    usage: str = "SOURCE_CANDIDATE_REAL_UI",
 ) -> tuple[dict[str, Any], dict[str, str]]:
     source = {
         "commit": _hex(commit, 40, label="source commit"),
@@ -591,10 +861,9 @@ def _current_source_asset(
     return (
         {
             "source_commit_binding": "BOUND",
-            "usage": "SOURCE_CANDIDATE_REAL_UI",
+            "usage": usage,
             **source,
             "executable": _descriptor(path),
-            "signature": {"status": "NOT_APPLICABLE_PRE_FREEZE", "thumbprint": ""},
         },
         source,
     )
@@ -611,11 +880,16 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             raise EvidenceError("old collection requires --oracle-identity")
         runtime_asset, source = _old_runtime_asset(args.runtime_asset, args.oracle_identity)
         source_key = "oracle_source"
-    elif phase == "behavior":
+    elif phase in {"candidate_behavior", "product_operation_performance"}:
         runtime_asset, source = _current_source_asset(
             args.runtime_asset,
             commit=args.source_commit,
             tree=args.source_tree,
+            usage=(
+                "SOURCE_CANDIDATE_REAL_UI"
+                if phase == "candidate_behavior"
+                else "SOURCE_OPERATION_PERFORMANCE"
+            ),
         )
         source_key = "binding"
     else:
@@ -626,6 +900,23 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             signer_thumbprint=args.signer_thumbprint,
         )
         source_key = "binding"
+    formal_phase = phase in {
+        "candidate_behavior",
+        "product_operation_performance",
+    }
+    if formal_phase:
+        if args.business_scenario is None or args.business_gate is None:
+            raise EvidenceError(
+                "candidate/performance collection requires formal BUSINESS scenario and Gate"
+            )
+        release_binding, business_evidence = bind_formal_business_evidence(
+            args.business_scenario,
+            args.business_gate,
+            expected_source=source,
+        )
+    else:
+        release_binding = {}
+        business_evidence = {}
     entry_inventory = _json_object(args.entry_inventory, label="entry inventory")
     if (
         entry_inventory.get("schema") != ENTRY_INVENTORY_SCHEMA
@@ -656,25 +947,27 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         required_operation_ids = None
         required_scenario_ids = None
 
-    try:
-        command = json.loads(args.harness_command_json)
-    except json.JSONDecodeError as exc:
-        raise EvidenceError("harness command must be a JSON string array") from exc
-    if (
-        not isinstance(command, list)
-        or not command
-        or any(not isinstance(item, str) or not item for item in command)
-    ):
-        raise EvidenceError("harness command must be a non-empty JSON string array")
+    checkout_binding = _checkout_binding(ROOT)
+    if checkout_binding != source:
+        raise EvidenceError("PRODUCT source binding does not match the actual checkout")
+    driver_path = _real_ui_driver_path()
+    driver_descriptor = _descriptor(driver_path)
+    expected_driver = {
+        "kind": "tracked_costflow_source_runtime",
+        "path": driver_descriptor["path"],
+        "sha256": driver_descriptor["sha256"],
+    }
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="costflow-product-behavior-") as temp_dir:
         raw_path = Path(temp_dir) / "observations.json"
+        command = _fixed_real_ui_command(args, raw_path)
         env = os.environ.copy()
         env.update(
             {
                 "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE": str(args.fixture.resolve()),
                 "COSTFLOW_PRODUCT_BEHAVIOR_FIXTURE_SHA256": str(fixture["sha256"]),
+                "COSTFLOW_PRODUCT_BEHAVIOR_EVIDENCE_PHASE": phase,
                 "COSTFLOW_PRODUCT_BEHAVIOR_RAW_OUTPUT": str(raw_path),
                 **(
                     {
@@ -689,7 +982,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         )
         completed = subprocess.run(
             command,
-            cwd=args.harness_cwd,
+            cwd=ROOT,
             env=env,
             check=False,
             capture_output=True,
@@ -704,6 +997,8 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             contract=contract,
             entry_inventory=entry_inventory,
             phase=phase,
+            expected_runtime_binding=source,
+            expected_driver=expected_driver,
             required_operation_ids=required_operation_ids,
             required_scenario_ids=required_scenario_ids,
             runtime_manifest_descriptor=runtime_manifest_descriptor,
@@ -712,41 +1007,79 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
     command_sha256 = hashlib.sha256(
         json.dumps(command, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    return {
-        "schema": RUNNER_SCHEMA,
+    payload = {
+        "schema": {
+            "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
+            "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
+        }.get(phase, RUNNER_SCHEMA),
         "runner_kind": args.kind,
         "runner_phase": phase,
         source_key: source,
-        "runtime_asset": runtime_asset,
         "fixture": fixture,
         "entry_inventory": {**_descriptor(args.entry_inventory), "binding": source},
         "runtime_required_manifest": runtime_manifest_descriptor,
         "harness": {
+            "module": REAL_UI_DRIVER_MODULE,
+            "path": driver_descriptor["path"],
+            "bytes": driver_descriptor["size"],
+            "sha256": driver_descriptor["sha256"],
+            "cwd": str(ROOT),
             "command_sha256": command_sha256,
             "exit_code": 0,
             "structured_real_ui": True,
         },
         **observations,
     }
+    if phase == "candidate_behavior":
+        payload["evidence_type"] = "candidate_behavior"
+        payload["source_asset"] = runtime_asset
+        payload["release_version"] = RELEASE_VERSION
+        payload["release_binding"] = release_binding
+        payload["business_evidence"] = business_evidence
+    elif phase == "product_operation_performance":
+        performance_contract = contract.get("performance_contract")
+        if not isinstance(performance_contract, Mapping):
+            raise EvidenceError("performance_contract is required for performance evidence")
+        payload["evidence_type"] = "product_operation_performance"
+        payload["source_asset"] = runtime_asset
+        payload["release_version"] = RELEASE_VERSION
+        payload["release_binding"] = release_binding
+        payload["business_evidence"] = business_evidence
+        payload["performance_contract"] = dict(performance_contract)
+        payload["performance_contract_sha256"] = _canonical_sha256(performance_contract)
+    else:
+        payload["runtime_asset"] = runtime_asset
+    return payload
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     collect_parser = subparsers.add_parser("collect")
-    collect_parser.add_argument("--kind", choices=("old", "current"), required=True)
-    collect_parser.add_argument("--phase", choices=("behavior", "terminal"), default="terminal")
+    # The 2.2.0 feature baseline and 2.1.27 recognition observations are
+    # immutable reference-only inputs.  This formal collector may execute only
+    # the current exact-H application.
+    collect_parser.add_argument("--kind", choices=("current",), required=True)
+    collect_parser.add_argument(
+        "--phase",
+        choices=(
+            "candidate_behavior",
+            "product_operation_performance",
+            "terminal",
+        ),
+        default="terminal",
+    )
     collect_parser.add_argument("--contract", type=Path, required=True)
     collect_parser.add_argument("--fixture", type=Path, required=True)
     collect_parser.add_argument("--entry-inventory", type=Path, required=True)
     collect_parser.add_argument("--runtime-required-manifest", type=Path)
+    collect_parser.add_argument("--business-scenario", type=Path)
+    collect_parser.add_argument("--business-gate", type=Path)
     collect_parser.add_argument("--runtime-asset", type=Path, required=True)
     collect_parser.add_argument("--oracle-identity", type=Path)
     collect_parser.add_argument("--source-commit", default="")
     collect_parser.add_argument("--source-tree", default="")
     collect_parser.add_argument("--signer-thumbprint", default="")
-    collect_parser.add_argument("--harness-command-json", required=True)
-    collect_parser.add_argument("--harness-cwd", type=Path)
     collect_parser.add_argument("--timeout-seconds", type=int, default=3600)
     collect_parser.add_argument("--output", type=Path, required=True)
     return parser

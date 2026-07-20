@@ -48,9 +48,14 @@ def _run_velopack_lifecycle_hook(argv: list[str]) -> int:
 if __name__ == "__main__" and _is_velopack_lifecycle_hook(sys.argv[1:]):
     raise SystemExit(_run_velopack_lifecycle_hook(sys.argv[1:]))
 
-from costflow.app.bootstrap import install_requirements  # noqa: E402
+from costflow.app.bootstrap import dispatch_packaged_mode, install_requirements  # noqa: E402
 
 install_requirements()
+
+if __name__ == "__main__":
+    _packaged_mode_exit = dispatch_packaged_mode(sys.argv[1:])
+    if _packaged_mode_exit is not None:
+        raise SystemExit(_packaged_mode_exit)
 
 
 def _run_single_instance_preflight() -> None:

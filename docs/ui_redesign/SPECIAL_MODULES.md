@@ -141,8 +141,10 @@ Supplier maintenance shows:
 - Split amount total.
 - Last updated by.
 
-Editing a supplier mapping writes `vendor_mapping`, updates
-`flow_transactions.recognized_vendor_*` local cache columns and writes audit log.
+Editing a supplier mapping writes the authoritative PostgreSQL
+`vendor_mapping`, appends audit/change events and queues the server recognition
+and projection jobs. It never updates a local `flow_transactions` business
+cache.
 
 ## Shared Right-Click Actions
 

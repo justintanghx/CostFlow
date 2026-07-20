@@ -73,21 +73,25 @@ class TopToolbar(QWidget):
             layout.addWidget(btn)
 
         self.btn_master_add_row = QToolButton(self)
+        self.btn_master_add_row.setProperty("costflow_action_id", "master.add_row")
         self.btn_master_add_row.clicked.connect(lambda: self.triggered.emit("master.add_row", {}))
         self.btn_master_add_row.setVisible(False)
         layout.addWidget(self.btn_master_add_row)
 
         self.btn_master_del_row = QToolButton(self)
+        self.btn_master_del_row.setProperty("costflow_action_id", "master.del_row")
         self.btn_master_del_row.clicked.connect(lambda: self.triggered.emit("master.del_row", {}))
         self.btn_master_del_row.setVisible(False)
         layout.addWidget(self.btn_master_del_row)
 
         self.btn_master_import = QToolButton(self)
+        self.btn_master_import.setProperty("costflow_action_id", "master.import")
         self.btn_master_import.clicked.connect(lambda: self.triggered.emit("master.import", {}))
         self.btn_master_import.setVisible(False)
         layout.addWidget(self.btn_master_import)
 
         self.btn_master_changelog = QToolButton(self)
+        self.btn_master_changelog.setProperty("costflow_action_id", "master.changelog")
         self.btn_master_changelog.clicked.connect(
             lambda: self.triggered.emit("master.changelog", {})
         )
@@ -97,21 +101,25 @@ class TopToolbar(QWidget):
         layout.addWidget(self._vline())
 
         self.btn_undo = QToolButton(self)
+        self.btn_undo.setProperty("costflow_action_id", "edit.undo")
         self.btn_undo.clicked.connect(lambda: self.triggered.emit("edit.undo", {}))
         self.btn_undo.setVisible(False)
         layout.addWidget(self.btn_undo)
 
         self.btn_redo = QToolButton(self)
+        self.btn_redo.setProperty("costflow_action_id", "edit.redo")
         self.btn_redo.clicked.connect(lambda: self.triggered.emit("edit.redo", {}))
         self.btn_redo.setVisible(False)
         layout.addWidget(self.btn_redo)
 
         self.btn_columns = QToolButton(self)
+        self.btn_columns.setProperty("costflow_action_id", "columns.toggle")
         self.btn_columns.clicked.connect(lambda: self.triggered.emit("columns.toggle", {}))
         self.btn_columns.setVisible(False)
         layout.addWidget(self.btn_columns)
 
         self.btn_hide_splits = QToolButton(self)
+        self.btn_hide_splits.setProperty("costflow_action_id", "splits.menu")
         self.btn_hide_splits.setCheckable(True)
         self.btn_hide_splits.setChecked(False)
         split_menu = QMenu(self.btn_hide_splits)
@@ -154,6 +162,7 @@ class TopToolbar(QWidget):
 
     def _view_button(self, text_key: str, mode: str) -> QToolButton:
         btn = QToolButton(self)
+        btn.setProperty("costflow_action_id", f"view.{mode}")
         btn.setCheckable(True)
         btn.setAutoExclusive(True)
         btn.clicked.connect(lambda: self.triggered.emit(f"view.{mode}", {}))
@@ -172,6 +181,7 @@ class TopToolbar(QWidget):
             action_id, label = entry[0], entry[1]
             key = entry[2] if len(entry) > 2 else None
             action = QAction(label, btn)
+            action.setProperty("costflow_action_id", action_id)
             action.triggered.connect(lambda _, aid=action_id: self.triggered.emit(aid, {}))
             menu.addAction(action)
             if key:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 
 from costflow.services.raw_file_import_client import RawImportFailed
 
@@ -34,14 +35,14 @@ class _Lifecycle:
         self.calls.append(("cancel", threading.get_ident()))
         return {"run_id": "run-1", "status": "cancelled"}
 
-    def cancel(self) -> None:
+    def request_cancel(self) -> None:
         self.calls.append(("cancel_upload", threading.get_ident()))
 
 
 class _Adapter:
     def __init__(self, lifecycle: _Lifecycle) -> None:
         self.lifecycle = lifecycle
-        self.calls: list[tuple[str, str, str]] = []
+        self.calls: list[tuple[str, str, str, str]] = []
 
     def begin_import(
         self,
@@ -50,9 +51,422 @@ class _Adapter:
         file_path: str,
         source_detail: str = "",
         import_mode: str = "incremental",
+        form_key: str = "",
     ):
-        self.calls.append((source_key, file_path, import_mode))
+        self.calls.append((source_key, file_path, import_mode, form_key))
         return self.lifecycle
+
+
+def test_source_import_worker_requires_second_confirmation_for_resolved_ramp(
+    qapp,
+) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    resolution = {
+        "ambiguity_id": "a" * 64,
+        "pairs": [
+            {"existing_record_key": "old", "incoming_index": 0}
+        ],
+        "as_new_incoming_indexes": [],
+        "retire_existing_record_keys": [],
+    }
+
+    class Lifecycle:
+        def __init__(self) -> None:
+            self.confirm_calls: list[list[dict]] = []
+
+        def preview(self, *, progress=None):
+            del progress
+            return {
+                "run_id": "run-1",
+                "preview_token": "token-1",
+                "status": "awaiting_confirmation",
+                "report": {
+                    "identity_reconciliation": {
+                        "confirm_allowed": False,
+                        "ambiguous_matches": [
+                            {"ambiguity_id": "a" * 64}
+                        ],
+                    }
+                },
+            }
+
+        def confirm(self, *, ramp_resolutions=None):
+            submitted = list(ramp_resolutions or [])
+            self.confirm_calls.append(submitted)
+            if submitted:
+                return {
+                    "run_id": "run-1",
+                    "preview_token": "token-2",
+                    "status": "awaiting_confirmation",
+                    "report": {
+                        "identity_reconciliation": {
+                            "confirm_allowed": True,
+                            "ambiguous_matches": [],
+                            "manual_overlay_impacts": [
+                                {
+                                    "record_key": "old",
+                                    "manual_rebase_plan": {
+                                        "old_amount": "10.00",
+                                        "new_amount": "20.00",
+                                        "ratio": "2",
+                                        "residual": "0.00",
+                                        "residual_row_id": "leaf",
+                                        "leaves": [
+                                            {
+                                                "row_id": "leaf",
+                                                "old_amount": "10.00",
+                                                "new_amount": "20.00",
+                                            }
+                                        ],
+                                    },
+                                }
+                            ],
+                        }
+                    },
+                }
+            return {"status": "succeeded", "revision": 8}
+
+        def cancel_preview(self):
+            raise AssertionError("two-step confirm must not cancel")
+
+        def cancel(self):
+            raise AssertionError("two-step confirm must not cancel")
+
+    lifecycle = Lifecycle()
+    worker = BusinessApiSourceImportWorker(lifecycle)
+    previews: list[dict] = []
+    confirmed: list[dict] = []
+
+    def on_preview(preview):
+        previews.append(dict(preview))
+        if len(previews) == 1:
+            worker.confirm_preview([resolution])
+            worker.confirm_preview(
+                [
+                    {
+                        **resolution,
+                        "ambiguity_id": "f" * 64,
+                    }
+                ]
+            )
+        else:
+            reconciliation = preview["report"][
+                "identity_reconciliation"
+            ]
+            assert reconciliation["confirm_allowed"] is True
+            assert reconciliation["manual_overlay_impacts"][0][
+                "manual_rebase_plan"
+            ]["ratio"] == "2"
+            worker.confirm_preview()
+
+    worker.preview_ready.connect(on_preview)
+    worker.confirmed.connect(lambda response: confirmed.append(dict(response)))
+    worker.start()
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert len(previews) == 2
+    assert lifecycle.confirm_calls == [[resolution], []]
+    assert confirmed == [{"status": "succeeded", "revision": 8}]
+
+
+def test_source_import_worker_cancel_only_posts_nonblocking_cancel_request(
+    qapp,
+) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    class Lifecycle:
+        def __init__(self) -> None:
+            self.cancel_requested = False
+
+        def request_cancel(self) -> None:
+            self.cancel_requested = True
+
+        def cancel(self) -> None:
+            raise AssertionError("Qt close must not call an arbitrary synchronous cancel")
+
+    lifecycle = Lifecycle()
+    worker = BusinessApiSourceImportWorker(lifecycle)
+
+    worker.cancel()
+
+    assert lifecycle.cancel_requested is True
+    assert worker._decisions.get_nowait() == "cancel"
+    worker.deleteLater()
+    qapp.processEvents()
+
+
+def test_source_import_worker_close_cancel_unblocks_inflight_preview(
+    qapp,
+) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    main_thread = threading.get_ident()
+
+    class Lifecycle:
+        def __init__(self) -> None:
+            self.preview_started = threading.Event()
+            self.preview_release = threading.Event()
+            self.calls: list[tuple[str, int]] = []
+
+        def preview(self, *, progress=None):
+            del progress
+            self.calls.append(("preview", threading.get_ident()))
+            self.preview_started.set()
+            assert self.preview_release.wait(2)
+            return {
+                "run_id": "run-close",
+                "preview_token": "preview-close",
+                "status": "awaiting_confirmation",
+            }
+
+        def request_cancel(self) -> None:
+            self.calls.append(("request_cancel", threading.get_ident()))
+            self.preview_release.set()
+
+        def cancel_preview(self):
+            self.calls.append(("cancel_preview", threading.get_ident()))
+            return {"run_id": "run-close", "status": "cancelled"}
+
+    lifecycle = Lifecycle()
+    worker = BusinessApiSourceImportWorker(lifecycle)
+    previews = []
+    cancelled = []
+    failures = []
+    worker.preview_ready.connect(lambda result: previews.append(dict(result)))
+    worker.cancelled.connect(lambda result: cancelled.append(dict(result)))
+    worker.failed.connect(lambda error: failures.append(error))
+    worker.start()
+    assert lifecycle.preview_started.wait(1)
+
+    started = time.monotonic()
+    worker.cancel()
+    assert time.monotonic() - started < 0.2
+
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert previews == []
+    assert cancelled == []
+    assert failures == []
+    assert ("request_cancel", main_thread) in lifecycle.calls
+    cancel_thread = next(
+        thread_id
+        for name, thread_id in lifecycle.calls
+        if name == "cancel_preview"
+    )
+    assert cancel_thread != main_thread
+
+
+def test_source_import_worker_close_cancel_releases_preview_decision_wait(
+    qapp,
+) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    class Lifecycle(_Lifecycle):
+        def __init__(self) -> None:
+            super().__init__()
+            self.preview_published = threading.Event()
+
+        def preview(self, *, progress=None):
+            result = super().preview(progress=progress)
+            self.preview_published.set()
+            return result
+
+    lifecycle = Lifecycle()
+    worker = BusinessApiSourceImportWorker(lifecycle)
+    previews = []
+    cancelled = []
+    failures = []
+    worker.preview_ready.connect(lambda result: previews.append(dict(result)))
+    worker.cancelled.connect(lambda result: cancelled.append(dict(result)))
+    worker.failed.connect(lambda error: failures.append(error))
+    worker.start()
+    assert lifecycle.preview_published.wait(1)
+
+    worker.cancel()
+
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert len(previews) <= 1
+    assert cancelled == []
+    assert failures == []
+    assert [name for name, _thread_id in lifecycle.calls] == [
+        "preview",
+        "cancel_upload",
+        "cancel",
+    ]
+
+
+def test_source_import_worker_close_cancel_suppresses_preview_cancel_exception(
+    qapp,
+) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    class Lifecycle:
+        def __init__(self) -> None:
+            self.preview_started = threading.Event()
+            self.preview_release = threading.Event()
+
+        def preview(self, *, progress=None):
+            del progress
+            self.preview_started.set()
+            assert self.preview_release.wait(2)
+            raise RuntimeError("upload cancelled")
+
+        def request_cancel(self) -> None:
+            self.preview_release.set()
+
+        def cancel_preview(self):
+            raise AssertionError("no preview token was produced")
+
+    lifecycle = Lifecycle()
+    worker = BusinessApiSourceImportWorker(lifecycle)
+    previews = []
+    confirmed = []
+    cancelled = []
+    failures = []
+    worker.preview_ready.connect(previews.append)
+    worker.confirmed.connect(confirmed.append)
+    worker.cancelled.connect(cancelled.append)
+    worker.failed.connect(failures.append)
+    worker.start()
+    assert lifecycle.preview_started.wait(1)
+
+    worker.cancel()
+
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert previews == []
+    assert confirmed == []
+    assert cancelled == []
+    assert failures == []
+    assert worker.failure is None
+
+
+def test_source_import_worker_close_cancel_at_second_preview_handoff(
+    qapp,
+) -> None:
+    from costflow.workers.business_api_source_import_worker import (
+        BusinessApiSourceImportWorker,
+    )
+
+    class Lifecycle:
+        def __init__(self) -> None:
+            self.cancel_count = 0
+
+        def preview(self, *, progress=None):
+            del progress
+            return {
+                "run_id": "run-handoff",
+                "preview_token": "token-1",
+                "status": "awaiting_confirmation",
+            }
+
+        def confirm(self):
+            return {
+                "run_id": "run-handoff",
+                "preview_token": "token-2",
+                "status": "awaiting_confirmation",
+            }
+
+        def request_cancel(self) -> None:
+            return None
+
+        def cancel_preview(self):
+            self.cancel_count += 1
+            return {"run_id": "run-handoff", "status": "cancelled"}
+
+    class HandoffWorker(BusinessApiSourceImportWorker):
+        def _prepare_next_decision(self) -> None:
+            self.cancel()
+            super()._prepare_next_decision()
+
+    lifecycle = Lifecycle()
+    worker = HandoffWorker(lifecycle)
+    previews = []
+    terminal = []
+
+    def confirm_first_preview(preview):
+        previews.append(dict(preview))
+        worker.confirm_preview()
+
+    worker.preview_ready.connect(confirm_first_preview)
+    worker.confirmed.connect(terminal.append)
+    worker.cancelled.connect(terminal.append)
+    worker.failed.connect(terminal.append)
+    worker.start()
+
+    deadline = time.monotonic() + 3
+    while worker.isRunning() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    worker.wait(1000)
+    qapp.processEvents()
+
+    assert len(previews) == 1
+    assert terminal == []
+    assert lifecycle.cancel_count == 1
+    assert not worker.isRunning()
+
+
+def test_close_cancelled_source_import_signals_do_not_open_dialogs(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    from PyQt6.QtWidgets import QMessageBox
+
+    class Worker:
+        close_cancel_requested = True
+
+    worker = Worker()
+    loaded_window._manual_source_import_worker = worker
+    loaded_window._manual_source_import_terminal = False
+    loaded_window._manual_source_import_result = None
+
+    def forbid_dialog(*_args, **_kwargs):
+        raise AssertionError("close-cancelled import must not publish a UI dialog")
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(forbid_dialog))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(forbid_dialog))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(forbid_dialog))
+
+    loaded_window._on_manual_source_import_preview(worker, {"report": {}})
+    loaded_window._on_manual_source_import_confirmed(worker, {"revision": 1})
+    loaded_window._on_manual_source_import_cancelled(worker, {})
+    loaded_window._on_manual_source_import_failed(worker, RuntimeError("cancelled"))
+
+    assert loaded_window._manual_source_import_terminal is False
+    assert loaded_window._manual_source_import_result is None
 
 
 def _forbid_local_authority(monkeypatch) -> None:
@@ -80,6 +494,432 @@ def _install_adapter(window, monkeypatch, adapter: _Adapter) -> None:
         "_build_flow_source_import_adapter",
         lambda: (True, adapter, None),
     )
+
+
+def test_ramp_form_uses_one_dropdown_and_returns_fixed_form_key(
+    loaded_window, monkeypatch
+) -> None:
+    from PyQt6.QtWidgets import QInputDialog
+
+    captured = {}
+
+    def choose(_parent, title, prompt, options, current, editable):
+        captured.update(
+            {
+                "title": title,
+                "prompt": prompt,
+                "options": tuple(options),
+                "current": current,
+                "editable": editable,
+            }
+        )
+        return "Construction Ramp", True
+
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(choose))
+
+    assert loaded_window._choose_ramp_form() == "construction_ramp"
+    assert captured["options"] == ("Other Ramp", "Construction Ramp")
+    assert captured["editable"] is False
+
+
+def test_ambiguous_ramp_preview_is_cancelled_without_confirm_prompt(
+    loaded_window, monkeypatch
+) -> None:
+    from PyQt6.QtWidgets import QMessageBox
+
+    class Worker:
+        cancelled = 0
+
+        def cancel_preview(self):
+            self.cancelled += 1
+
+    worker = Worker()
+    loaded_window._manual_source_import_worker = worker
+    loaded_window._manual_source_import_label = "Ramp"
+    monkeypatch.setattr(
+        loaded_window,
+        "_choose_ramp_ambiguity_resolutions",
+        lambda *_args, **_kwargs: None,
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(
+            lambda _parent, title, text, *_args, **_kwargs: warnings.append(
+                (title, text)
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("blocked Ramp preview must not offer confirm")
+            )
+        ),
+    )
+
+    loaded_window._on_manual_source_import_preview(
+        worker,
+        {
+            "run_id": "run-ambiguous",
+            "report": {
+                "rows": 2,
+                "form_key": "other_ramp",
+                "identity_reconciliation": {
+                    "confirm_allowed": False,
+                    "counts": {"ambiguous": 1},
+                    "ambiguous_matches": [{"reason": "duplicate_content_change"}],
+                    "manual_overlay_impacts": [{"record_key": "ramp:manual"}],
+                },
+            },
+        },
+    )
+
+    assert worker.cancelled == 1
+    assert warnings and warnings[0][0] == "Ramp Import Blocked"
+    assert "Ambiguous groups: 1" in warnings[0][1]
+    assert "Manual-overlay impacts: 1" in warnings[0][1]
+
+
+def test_ramp_ambiguity_dialog_supports_pair_and_treat_as_new(
+    loaded_window, monkeypatch
+) -> None:
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    choices = iter(
+        [
+            ("Pair with existing: old-a", True),
+            ("Treat as a new source row", True),
+        ]
+    )
+    monkeypatch.setattr(
+        QInputDialog,
+        "getItem",
+        staticmethod(lambda *_args, **_kwargs: next(choices)),
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(
+            lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes
+        ),
+    )
+
+    resolutions = loaded_window._choose_ramp_ambiguity_resolutions(
+        {
+            "ambiguous_matches": [
+                {
+                    "ambiguity_id": "a" * 64,
+                    "existing_record_keys": ["old-a", "old-b"],
+                    "incoming_indexes": [3, 7],
+                }
+            ]
+        },
+        preview_text="Ramp preview",
+    )
+
+    assert resolutions == [
+        {
+            "ambiguity_id": "a" * 64,
+            "pairs": [
+                {
+                    "existing_record_key": "old-a",
+                    "incoming_index": 3,
+                }
+            ],
+            "as_new_incoming_indexes": [7],
+            "retire_existing_record_keys": ["old-b"],
+        }
+    ]
+
+
+def test_ramp_ambiguity_dialog_hides_forbidden_pair_and_shows_summaries(
+    loaded_window, monkeypatch
+) -> None:
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    prompts = []
+    options_seen = []
+
+    def choose(_parent, _title, prompt, options, *_args):
+        prompts.append(prompt)
+        options_seen.append(tuple(options))
+        return "Treat as a new source row", True
+
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(choose))
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        staticmethod(
+            lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes
+        ),
+    )
+
+    resolutions = loaded_window._choose_ramp_ambiguity_resolutions(
+        {
+            "ambiguous_matches": [
+                {
+                    "ambiguity_id": "c" * 64,
+                    "reason": "manual_overlay_non_amount_change",
+                    "existing_record_keys": ["old-manual"],
+                    "incoming_indexes": [4],
+                    "forbidden_pairs": [
+                        {
+                            "existing_record_key": "old-manual",
+                            "incoming_index": 4,
+                            "reason": (
+                                "manual_amount_tree_non_amount_change"
+                            ),
+                        }
+                    ],
+                    "existing_summaries": [
+                        {
+                            "record_key": "old-manual",
+                            "project": "Old Project",
+                            "memo": "Old memo",
+                            "amount": "10.00",
+                        }
+                    ],
+                    "incoming_summaries": [
+                        {
+                            "incoming_index": 4,
+                            "project": "New Project",
+                            "memo": "New memo",
+                            "amount": "20.00",
+                        }
+                    ],
+                }
+            ]
+        },
+        preview_text="Ramp preview",
+    )
+
+    assert options_seen == [("Treat as a new source row",)]
+    assert "Old Project" in prompts[0]
+    assert "New Project" in prompts[0]
+    assert resolutions == [
+        {
+            "ambiguity_id": "c" * 64,
+            "pairs": [],
+            "as_new_incoming_indexes": [4],
+            "retire_existing_record_keys": ["old-manual"],
+        }
+    ]
+
+
+def test_ramp_preview_displays_manual_rebase_plan() -> None:
+    from costflow.app.controllers.refresh import format_source_import_preview
+
+    text = format_source_import_preview(
+        "Ramp",
+        {
+            "run_id": "run-rebase",
+            "report": {
+                "rows": 1,
+                "form_key": "other_ramp",
+                "identity_reconciliation": {
+                    "confirm_allowed": True,
+                    "counts": {"amount_only_change": 1},
+                    "manual_overlay_impacts": [
+                        {
+                            "record_key": "ramp:stable",
+                            "manual_rebase_plan": {
+                                "old_amount": "10.00",
+                                "new_amount": "20.00",
+                                "ratio": "2",
+                                "residual": "0.01",
+                                "residual_row_id": "leaf-b",
+                                "leaves": [
+                                    {
+                                        "row_id": "leaf-a",
+                                        "old_amount": "4.00",
+                                        "new_amount": "8.00",
+                                    },
+                                    {
+                                        "row_id": "leaf-b",
+                                        "old_amount": "6.00",
+                                        "new_amount": "12.00",
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+    )
+
+    assert "ramp:stable: 10.00 → 20.00 (ratio 2)" in text
+    assert "leaf-a: 4.00 → 8.00" in text
+    assert "leaf-b: 6.00 → 12.00" in text
+    assert "Residual 0.01 assigned to leaf-b" in text
+
+
+def test_ramp_preview_itemizes_retirements_and_all_manual_impacts() -> None:
+    from costflow.app.controllers.refresh import format_source_import_preview
+
+    text = format_source_import_preview(
+        "Ramp",
+        {
+            "run_id": "run-retire",
+            "report": {
+                "rows": 1,
+                "form_key": "other_ramp",
+                "identity_reconciliation": {
+                    "confirm_allowed": True,
+                    "counts": {"retire": 2},
+                    "missing_record_keys": [
+                        "ramp:retired-manual",
+                        "ramp:retired-plain",
+                    ],
+                    "manual_overlay_impacts": [
+                        {
+                            "kind": "retire",
+                            "record_key": "ramp:retired-manual",
+                            "manual_overlay_hash": "a" * 64,
+                            "manual_overlay_becomes_inactive": True,
+                        },
+                        {
+                            "kind": "amount_only_change",
+                            "record_key": "ramp:rebased",
+                            "manual_overlay_hash": "b" * 64,
+                            "manual_rebase_required": True,
+                        },
+                    ],
+                },
+            },
+        },
+    )
+
+    assert "Rows retired in this form: 2" in text
+    assert "ramp:retired-manual" in text
+    assert "ramp:retired-plain" in text
+    assert "kind=retire" in text
+    assert "manual overlay becomes inactive=yes" in text
+    assert "ramp:rebased" in text
+    assert "manual rebase required=yes" in text
+
+
+def test_ramp_retire_only_preview_uses_one_total_confirmation(
+    loaded_window,
+    monkeypatch,
+) -> None:
+    from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+    class Worker:
+        confirmed = 0
+        cancelled = 0
+
+        def confirm_preview(self):
+            self.confirmed += 1
+
+        def cancel_preview(self):
+            self.cancelled += 1
+
+    worker = Worker()
+    loaded_window._manual_source_import_worker = worker
+    loaded_window._manual_source_import_label = "Ramp"
+    questions = []
+    monkeypatch.setattr(
+        QInputDialog,
+        "getItem",
+        staticmethod(
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("retire-only resolution has no row pairing dialog")
+            )
+        ),
+    )
+
+    def question(_parent, title, prompt, *_args, **_kwargs):
+        questions.append((title, prompt))
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(question))
+
+    loaded_window._on_manual_source_import_preview(
+        worker,
+        {
+            "run_id": "run-retire-only",
+            "report": {
+                "rows": 1,
+                "form_key": "other_ramp",
+                "identity_reconciliation": {
+                    "confirm_allowed": True,
+                    "counts": {"retire": 1},
+                    "missing_record_keys": ["legacy-manual"],
+                    "manual_overlay_impacts": [
+                        {
+                            "kind": "retire_legacy",
+                            "record_key": "legacy-manual",
+                            "manual_overlay_hash": "a" * 64,
+                            "manual_overlay_becomes_inactive": True,
+                        }
+                    ],
+                },
+            },
+        },
+    )
+
+    assert worker.confirmed == 1
+    assert worker.cancelled == 0
+    assert len(questions) == 1
+    assert questions[0][0] == "Confirm Data Source Import"
+    assert "legacy-manual" in questions[0][1]
+
+
+def test_resolved_ramp_preview_submits_bound_resolution_to_worker(
+    loaded_window, monkeypatch
+) -> None:
+    resolution = {
+        "ambiguity_id": "b" * 64,
+        "pairs": [{"existing_record_key": "old", "incoming_index": 0}],
+        "as_new_incoming_indexes": [],
+        "retire_existing_record_keys": [],
+    }
+
+    class Worker:
+        confirmed = None
+
+        def confirm_preview(self, resolutions):
+            self.confirmed = list(resolutions)
+
+        def cancel_preview(self):
+            raise AssertionError("resolved preview must not be cancelled")
+
+    worker = Worker()
+    loaded_window._manual_source_import_worker = worker
+    loaded_window._manual_source_import_label = "Ramp"
+    monkeypatch.setattr(
+        loaded_window,
+        "_choose_ramp_ambiguity_resolutions",
+        lambda *_args, **_kwargs: [resolution],
+    )
+
+    loaded_window._on_manual_source_import_preview(
+        worker,
+        {
+            "run_id": "run-resolved",
+            "report": {
+                "rows": 1,
+                "form_key": "other_ramp",
+                "identity_reconciliation": {
+                    "confirm_allowed": False,
+                    "ambiguous_matches": [
+                        {
+                            "ambiguity_id": "b" * 64,
+                            "existing_record_keys": ["old"],
+                            "incoming_indexes": [0],
+                        }
+                    ],
+                },
+            },
+        },
+    )
+
+    assert worker.confirmed == [resolution]
 
 
 def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
@@ -139,7 +979,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     import_buttons[0].click()
     qapp.processEvents()
 
-    assert adapter.calls == [(SOURCE_SPEED_LARK, str(path), "incremental")]
+    assert adapter.calls == [(SOURCE_SPEED_LARK, str(path), "incremental", "")]
     assert [name for name, _thread in lifecycle.calls] == ["preview", "confirm"]
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert prompts and prompts[0][0] == ui_thread
@@ -153,7 +993,7 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
     lifecycle = _Lifecycle()
     ramp_adapter = _Adapter(lifecycle)
     _install_adapter(window, monkeypatch, ramp_adapter)
-    monkeypatch.setattr(window, "_choose_ramp_import_mode", lambda: "snapshot")
+    monkeypatch.setattr(window, "_choose_ramp_form", lambda: "other_ramp")
     monkeypatch.setattr(
         QMessageBox,
         "question",
@@ -169,7 +1009,9 @@ def test_manual_source_button_runs_preview_confirm_off_ui_thread_then_refreshes(
 
     assert window._import_source_artifact_manual(SOURCE_RAMP) is False
 
-    assert ramp_adapter.calls == [(SOURCE_RAMP, str(path), "snapshot")]
+    assert ramp_adapter.calls == [
+        (SOURCE_RAMP, str(path), "snapshot", "other_ramp")
+    ]
     assert [name for name, _thread in lifecycle.calls] == ["preview", "cancel"]
     assert all(thread_id != ui_thread for _name, thread_id in lifecycle.calls)
     assert window._manual_import_done is False
@@ -291,7 +1133,11 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, m
     assert events == []
     assert lifecycle.preview()["status"] == "awaiting_confirmation"
     assert events == ["preview"]
-    assert lifecycle.confirm() == {"ok": True, "revision": 4}
+    assert lifecycle.confirm() == {
+        "ok": True,
+        "revision": 4,
+        "status": "succeeded",
+    }
     assert events == [
         "preview",
         "confirm",
@@ -304,6 +1150,50 @@ def test_flow_source_lifecycle_invalidates_caches_only_after_confirm(tmp_path, m
     assert request.actor_session_id == "session-1"
     assert request.idempotency_key.startswith("source_speed_lark-")
     assert request.base_revision == 3
+
+
+def test_flow_source_lifecycle_does_not_invalidate_for_resolution_preview() -> None:
+    from costflow.services.business_api_source_imports import (
+        BusinessApiSourceImportLifecycle,
+    )
+
+    events: list[str] = []
+
+    class Worker:
+        def confirm(self, *, ramp_resolutions=None):
+            events.append(
+                "resolve" if ramp_resolutions else "confirm"
+            )
+            if ramp_resolutions:
+                return {
+                    "run_id": "run-1",
+                    "preview_token": "token-2",
+                    "status": "awaiting_confirmation",
+                    "report": {
+                        "identity_reconciliation": {
+                            "confirm_allowed": True
+                        }
+                    },
+                }
+            return {"status": "succeeded", "revision": 8}
+
+    lifecycle = BusinessApiSourceImportLifecycle(
+        Worker(),
+        invalidate_caches=lambda: events.append("invalidate"),
+    )
+    resolution = {
+        "ambiguity_id": "a" * 64,
+        "pairs": [{"existing_record_key": "old", "incoming_index": 0}],
+        "as_new_incoming_indexes": [],
+        "retire_existing_record_keys": [],
+    }
+
+    assert lifecycle.confirm(ramp_resolutions=[resolution])["status"] == (
+        "awaiting_confirmation"
+    )
+    assert events == ["resolve"]
+    assert lifecycle.confirm() == {"status": "succeeded", "revision": 8}
+    assert events == ["resolve", "confirm", "invalidate"]
 
 
 def test_flow_source_lifecycle_cancel_never_invalidates(tmp_path, monkeypatch) -> None:
@@ -330,7 +1220,7 @@ def test_flow_source_lifecycle_cancel_never_invalidates(tmp_path, monkeypatch) -
 
     monkeypatch.setattr(
         "costflow.services.business_api_source_imports.build_raw_file_import_client_from_cloud",
-        lambda _db, _cloud: FakeRawClient(),
+        lambda _db, _cloud, **_kwargs: FakeRawClient(),
     )
     monkeypatch.setattr(
         "costflow.services.business_api_source_imports.build_business_api_client_from_cloud",
@@ -356,6 +1246,7 @@ def test_flow_source_lifecycle_cancel_never_invalidates(tmp_path, monkeypatch) -
     lifecycle = BusinessApiFlowSourceImportAdapter(object(), cloud).begin_import(
         source_key="ramp",
         file_path=str(path),
+        form_key="other_ramp",
     )
 
     lifecycle.preview()

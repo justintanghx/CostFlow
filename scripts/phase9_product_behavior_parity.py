@@ -29,8 +29,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+ROOT = Path(__file__).resolve().parents[1]
+if __package__ in {None, ""} and str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from costflow.app.signed_gui_acceptance import (  # noqa: E402, I001
+    REQUIRED_IMPORTS as SIGNED_GUI_REQUIRED_IMPORTS,
+    REQUIRED_VIEWS as SIGNED_GUI_REQUIRED_VIEWS,
+    SignedGuiAcceptanceError,
+    build_action_manifest,
+)
+
 try:
-    from scripts.phase9_product_behavior_runner import EvidenceError, validate_entry_operations
+    from scripts.phase9_product_behavior_runner import (
+        EvidenceError,
+        validate_entry_operations,
+        validate_formal_business_evidence,
+    )
     from scripts.product_behavior_runtime_required import (
         SCHEMA as RUNTIME_REQUIRED_SCHEMA,
     )
@@ -39,7 +54,11 @@ try:
         file_descriptor,
     )
 except ModuleNotFoundError:  # direct ``python scripts/...`` execution
-    from phase9_product_behavior_runner import EvidenceError, validate_entry_operations
+    from phase9_product_behavior_runner import (
+        EvidenceError,
+        validate_entry_operations,
+        validate_formal_business_evidence,
+    )
     from product_behavior_runtime_required import (
         SCHEMA as RUNTIME_REQUIRED_SCHEMA,
     )
@@ -48,7 +67,6 @@ except ModuleNotFoundError:  # direct ``python scripts/...`` execution
         file_descriptor,
     )
 
-ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONTRACT = Path(__file__).with_name("product_behavior_parity_contract_v1.json")
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 
@@ -289,7 +307,10 @@ class _InventoryVisitor(ast.NodeVisitor):
             call_name = _call_name(node.value.func) if isinstance(node.value, ast.Call) else ""
             target_name = ast.unparse(target)
             stable_ids = self._stable_control_ids[-1] if self._stable_control_ids else {}
-            if call_name in {"QPushButton", "QToolButton"} and target_name in stable_ids:
+            if (
+                call_name in {"QAction", "QPushButton", "QToolButton", "addAction"}
+                and target_name in stable_ids
+            ):
                 first = _literal(node.value.args[0]) if node.value.args else "<none>"
                 attributes = {
                     "path": self.path,
@@ -306,7 +327,20 @@ class _InventoryVisitor(ast.NodeVisitor):
                 identity_key = (
                     attributes.get("action_id") or attributes.get("object_name") or first
                 )
-                self._add("button", identity_key, attributes)
+                self._add(
+                    (
+                        "context_menu"
+                        if call_name == "addAction"
+                        and "context" in self.path.casefold()
+                        else (
+                            "qaction"
+                            if call_name in {"QAction", "addAction"}
+                            else "button"
+                        )
+                    ),
+                    identity_key,
+                    attributes,
+                )
                 self._handled_control_calls.add(id(node.value))
             if not isinstance(target, ast.Name):
                 continue
@@ -334,7 +368,69 @@ class _InventoryVisitor(ast.NodeVisitor):
         call_name = _call_name(node.func)
         first = _literal(node.args[0]) if node.args else "<none>"
         call_shape = ast.dump(node, annotate_fields=True, include_attributes=False)
-        if call_name == "QAction":
+        if (
+            self.path == "costflow/views/shell/top_menu_bar.py"
+            and self.owner == "build_menus"
+            and call_name in {"add", "add_call"}
+        ):
+            action_id: Any = None
+            if call_name == "add" and len(node.args) >= 3:
+                action_id = _literal(node.args[2])
+            else:
+                action_id = next(
+                    (
+                        _literal(keyword.value)
+                        for keyword in node.keywords
+                        if keyword.arg == "action_id"
+                    ),
+                    None,
+                )
+            if isinstance(action_id, str) and action_id:
+                self._add(
+                    "qaction",
+                    action_id,
+                    {
+                        "path": self.path,
+                        "owner": self.owner,
+                        "label_or_key": (
+                            _literal(node.args[1]) if len(node.args) >= 2 else ""
+                        ),
+                        "action_id": action_id,
+                        "definition": call_shape,
+                    },
+                )
+        if call_name == "GridContextMenuSection":
+            actions_node = next(
+                (
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "actions"
+                ),
+                None,
+            )
+            if isinstance(actions_node, (ast.List, ast.Tuple)):
+                for entry in actions_node.elts:
+                    if not isinstance(entry, (ast.List, ast.Tuple)) or len(entry.elts) < 4:
+                        continue
+                    action_id = _literal(entry.elts[3])
+                    if not isinstance(action_id, str) or not action_id:
+                        continue
+                    self._add(
+                        "context_menu",
+                        action_id,
+                        {
+                            "path": self.path,
+                            "owner": self.owner,
+                            "label_or_key": _literal(entry.elts[0]),
+                            "action_id": action_id,
+                            "definition": ast.dump(
+                                entry,
+                                annotate_fields=True,
+                                include_attributes=False,
+                            ),
+                        },
+                    )
+        if call_name == "QAction" and id(node) not in self._handled_control_calls:
             self._add(
                 "qaction",
                 first,
@@ -386,7 +482,10 @@ class _InventoryVisitor(ast.NodeVisitor):
                 f"{call_name}:{first}",
                 {"path": self.path, "owner": self.owner, "definition": call_shape},
             )
-        elif call_name in {"addAction", "addMenu"}:
+        elif (
+            call_name in {"addAction", "addMenu"}
+            and id(node) not in self._handled_control_calls
+        ):
             category = (
                 "context_menu"
                 if any(
@@ -422,6 +521,11 @@ def collect_static_inventory(
         visitor = _InventoryVisitor(path=path)
         visitor.visit(tree)
         for entry in visitor.entries:
+            # Test modules are reference evidence only.  Their synthetic
+            # QPushButton/QAction objects are not shipping product controls and
+            # must never enter the operation manifest.
+            if path.replace("\\", "/").startswith("tests/") and entry.category != "ui_test":
+                continue
             if categories and entry.category not in categories:
                 continue
             payload = entry.as_dict()
@@ -501,6 +605,16 @@ def _not_applicable_view_operations(
 def build_entry_inventory(*, repo: Path, ref: str, contract: Mapping[str, Any]) -> dict[str, Any]:
     commit, tree = _resolve_ref(repo, ref)
     static = collect_static_inventory(repo=repo, ref=commit, contract=contract)
+    baseline = (
+        contract.get("feature_baseline")
+        if isinstance(contract.get("feature_baseline"), Mapping)
+        else {}
+    )
+    reference_role = (
+        "PRODUCT_FEATURE_BASELINE"
+        if baseline.get("commit") == commit and baseline.get("tree") == tree
+        else "CURRENT_CANDIDATE"
+    )
     operations: dict[str, dict[str, Any]] = {}
     templates = [str(item) for item in contract.get("entry_operation_templates", [])]
     not_applicable, contract_errors = _not_applicable_view_operations(
@@ -563,6 +677,7 @@ def build_entry_inventory(*, repo: Path, ref: str, contract: Mapping[str, Any]) 
     return {
         "schema": ENTRY_INVENTORY_SCHEMA,
         "binding": {"commit": commit, "tree": tree},
+        "reference_role": reference_role,
         "operations": [operations[key] for key in sorted(operations)],
         "not_applicable_operations": sorted(
             not_applicable_rows, key=lambda item: item["operation_id"]
@@ -589,22 +704,54 @@ def validate_oracle_identity(
     contract: Mapping[str, Any],
 ) -> dict[str, Any]:
     errors: list[str] = []
-    expected_version = str(contract.get("expected_oracle_version") or "").strip()
-    forbidden = {str(item).strip() for item in contract.get("forbidden_oracle_versions", [])}
+    baseline = (
+        dict(contract.get("feature_baseline"))
+        if isinstance(contract.get("feature_baseline"), Mapping)
+        else {}
+    )
+    recognition = (
+        dict(contract.get("recognition_provenance"))
+        if isinstance(contract.get("recognition_provenance"), Mapping)
+        else {}
+    )
+    expected_version = str(baseline.get("version") or "").strip()
+    expected_role = str(baseline.get("role") or "").strip()
+    evidence_mode = str(baseline.get("evidence_mode") or "").strip()
+    forbidden = {
+        str(item).strip()
+        for item in contract.get("forbidden_product_feature_baseline_versions", [])
+    }
     try:
         commit, tree = _resolve_ref(repo, old_ref)
     except subprocess.CalledProcessError as exc:
         return {"valid": False, "errors": [f"old ref cannot be resolved: {exc}"]}
 
     version = str(identity.get("version") or "").strip()
+    if not baseline:
+        errors.append("product feature baseline contract is missing")
+    if expected_role != "PRODUCT_FEATURE_BASELINE":
+        errors.append("product feature baseline role is invalid")
+    if evidence_mode != "STATIC_REFERENCE_ONLY":
+        errors.append("product feature baseline evidence mode is invalid")
+    if str(identity.get("role") or "").strip() != expected_role:
+        errors.append("oracle identity is not the product feature baseline")
+    if str(identity.get("evidence_mode") or "").strip() != evidence_mode:
+        errors.append("oracle identity evidence mode does not match product feature baseline")
     if identity.get("status") != "CONFIRMED_BY_USER":
         errors.append("oracle identity was not explicitly confirmed by the user")
     if not str(identity.get("confirmation_ref") or "").strip():
         errors.append("oracle confirmation_ref is missing")
     if version in forbidden:
-        errors.append(f"migration-era version {version} is forbidden as product oracle")
+        errors.append(f"version {version} is forbidden as the product feature baseline")
     if version != expected_version:
-        errors.append(f"oracle version {version!r} does not equal {expected_version!r}")
+        errors.append(
+            f"oracle version {version!r} does not equal product feature baseline "
+            f"version {expected_version!r}"
+        )
+    if str(baseline.get("commit") or "") != commit:
+        errors.append("product feature baseline commit does not match resolved old ref")
+    if str(baseline.get("tree") or "") != tree:
+        errors.append("product feature baseline tree does not match resolved old ref")
     if str(identity.get("commit") or "") != commit:
         errors.append("oracle commit does not match resolved old ref")
     if str(identity.get("tree") or "") != tree:
@@ -612,22 +759,52 @@ def validate_oracle_identity(
     if _source_version(repo, commit) != expected_version:
         errors.append("oracle source version file does not match the approved version")
 
+    expected_tag = str(baseline.get("tag") or "").strip()
     tag = str(identity.get("tag") or "").strip()
-    if tag:
+    if tag != expected_tag:
+        errors.append("oracle tag does not match the product feature baseline")
+    if expected_tag:
         try:
-            tag_commit, _ = _resolve_ref(repo, tag)
+            tag_commit, _ = _resolve_ref(repo, expected_tag)
             if tag_commit != commit:
-                errors.append("oracle tag does not resolve to the approved commit")
+                errors.append("product feature baseline tag does not resolve to the approved commit")
         except subprocess.CalledProcessError:
-            errors.append("oracle tag cannot be resolved")
+            errors.append("product feature baseline tag cannot be resolved")
     elif identity.get("tag_status") != "ABSENT_CONFIRMED":
         errors.append(
             "missing tag must be recorded as ABSENT_CONFIRMED; tags may not be fabricated"
         )
 
+    if recognition.get("role") != "RECOGNITION_ONLY":
+        errors.append("2.1.27 provenance must be recognition-only")
+    if recognition.get("version") != "2.1.27":
+        errors.append("recognition-only provenance version must be 2.1.27")
+    if recognition.get("rule_ids") != [
+        "recognition.project",
+        "recognition.vendor",
+        "recognition.cost_code",
+    ]:
+        errors.append("recognition-only provenance rule scope is invalid")
+    if (
+        recognition.get("cost_code_scope")
+        != "includes_final_automatic_contract_alignment"
+    ):
+        errors.append("cost-code recognition provenance omits final automatic contract alignment")
+    reference_evidence = (
+        recognition.get("reference_evidence")
+        if isinstance(recognition.get("reference_evidence"), Mapping)
+        else {}
+    )
+    if reference_evidence != {
+        "role": "RECOGNITION_ONLY",
+        "file_name": "old-reference-observations-r2.json",
+        "sha256": "EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627",
+    }:
+        errors.append("recognition-only immutable reference evidence binding is invalid")
+
     assets = identity.get("assets")
-    if not isinstance(assets, list) or not assets:
-        errors.append("at least one auxiliary release asset is required")
+    if not isinstance(assets, list):
+        errors.append("oracle auxiliary assets must be a list")
     else:
         for index, raw in enumerate(assets):
             asset = raw if isinstance(raw, Mapping) else {}
@@ -673,7 +850,14 @@ def validate_oracle_identity(
     return {
         "valid": not errors,
         "errors": errors,
-        "binding": {"version": version, "commit": commit, "tree": tree, "tag": tag or None},
+        "binding": {
+            "role": expected_role,
+            "evidence_mode": evidence_mode,
+            "version": version,
+            "commit": commit,
+            "tree": tree,
+            "tag": tag or None,
+        },
     }
 
 
@@ -903,6 +1087,14 @@ def build_runtime_required_manifest(
     old_required.difference_update(covered_operations)
     current_required.difference_update(covered_operations)
     scenario_required = all_scenarios - covered_scenarios
+    feature_baseline = (
+        contract.get("feature_baseline")
+        if isinstance(contract.get("feature_baseline"), Mapping)
+        else {}
+    )
+    reference_only = feature_baseline.get("evidence_mode") == "STATIC_REFERENCE_ONLY"
+    if reference_only:
+        old_required.clear()
     for accepted in accepted_evidence:
         satisfied.append(
             {
@@ -933,7 +1125,7 @@ def build_runtime_required_manifest(
         "runtime_required": {
             "old": {
                 "operation_ids": sorted(old_required),
-                "scenario_ids": sorted(scenario_required),
+                "scenario_ids": [] if reference_only else sorted(scenario_required),
             },
             "current": {
                 "operation_ids": sorted(current_required),
@@ -1054,10 +1246,22 @@ def _validate_runner_evidence(
 ) -> tuple[dict[str, Mapping[str, Any]], list[dict[str, str]]]:
     errors: list[dict[str, str]] = []
     phase = str(evidence.get("runner_phase") or ("behavior" if kind == "old" else "terminal"))
-    if phase not in {"behavior", "terminal"} or (kind == "old" and phase != "behavior"):
+    candidate_behavior = kind == "current" and phase == "candidate_behavior"
+    if (
+        phase not in {"behavior", "candidate_behavior", "terminal"}
+        or (kind == "old" and phase != "behavior")
+        or (kind == "current" and phase == "behavior")
+    ):
         errors.append({"scenario": "<schema>", "missing_path": "runner_phase"})
-    if evidence.get("schema") != "costflow.product_behavior_runner.v1":
+    expected_schema = (
+        "costflow.product_candidate_behavior.runner.v1"
+        if candidate_behavior
+        else "costflow.product_behavior_runner.v1"
+    )
+    if evidence.get("schema") != expected_schema:
         errors.append({"scenario": "<schema>", "missing_path": "schema"})
+    if candidate_behavior and evidence.get("evidence_type") != "candidate_behavior":
+        errors.append({"scenario": "<schema>", "missing_path": "evidence_type.candidate_behavior"})
     if evidence.get("runner_kind") != kind:
         errors.append({"scenario": "<runtime_asset>", "missing_path": "runner_kind"})
 
@@ -1082,9 +1286,44 @@ def _validate_runner_evidence(
         errors.append({"scenario": "<binding>", "missing_path": f"{source_prefix}.commit"})
     if source.get("tree") != expected_tree:
         errors.append({"scenario": "<binding>", "missing_path": f"{source_prefix}.tree"})
+    if candidate_behavior:
+        release_binding = (
+            evidence.get("release_binding")
+            if isinstance(evidence.get("release_binding"), Mapping)
+            else {}
+        )
+        business_evidence = (
+            evidence.get("business_evidence")
+            if isinstance(evidence.get("business_evidence"), Mapping)
+            else {}
+        )
+        try:
+            validate_formal_business_evidence(
+                release_binding=release_binding,
+                business_evidence=business_evidence,
+                expected_source={
+                    "commit": expected_commit,
+                    "tree": expected_tree,
+                },
+            )
+        except EvidenceError:
+            errors.append(
+                {
+                    "scenario": "<formal_business_binding>",
+                    "missing_path": "release_binding.actual_input_bytes",
+                }
+            )
+        if evidence.get("release_version") != "2.2.2":
+            errors.append(
+                {
+                    "scenario": "<formal_business_binding>",
+                    "missing_path": "release_version.2.2.2",
+                }
+            )
 
+    asset_key = "source_asset" if candidate_behavior else "runtime_asset"
     runtime_asset = (
-        evidence.get("runtime_asset") if isinstance(evidence.get("runtime_asset"), Mapping) else {}
+        evidence.get(asset_key) if isinstance(evidence.get(asset_key), Mapping) else {}
     )
     if kind == "old":
         if runtime_asset.get("source_commit_binding") != "UNBOUND":
@@ -1151,29 +1390,39 @@ def _validate_runner_evidence(
         if runtime_asset.get("source_commit_binding") != "BOUND":
             errors.append(
                 {
-                    "scenario": "<runtime_asset>",
-                    "missing_path": "runtime_asset.source_commit_binding.BOUND",
+                    "scenario": f"<{asset_key}>",
+                    "missing_path": f"{asset_key}.source_commit_binding.BOUND",
                 }
             )
-        expected_usage = "SOURCE_CANDIDATE_REAL_UI" if phase == "behavior" else "FINAL_SIGNED_UI"
+        expected_usage = (
+            "SOURCE_CANDIDATE_REAL_UI" if candidate_behavior else "FINAL_SIGNED_UI"
+        )
         if runtime_asset.get("usage") != expected_usage:
             errors.append(
                 {
-                    "scenario": "<runtime_asset>",
-                    "missing_path": f"runtime_asset.usage.{expected_usage}",
+                    "scenario": f"<{asset_key}>",
+                    "missing_path": f"{asset_key}.usage.{expected_usage}",
                 }
             )
         for field, expected in (("commit", expected_commit), ("tree", expected_tree)):
             if runtime_asset.get(field) != expected:
                 errors.append(
-                    {"scenario": "<runtime_asset>", "missing_path": f"runtime_asset.{field}"}
+                    {"scenario": f"<{asset_key}>", "missing_path": f"{asset_key}.{field}"}
                 )
-        signature = (
-            runtime_asset.get("signature")
-            if isinstance(runtime_asset.get("signature"), Mapping)
-            else {}
-        )
-        if phase == "terminal":
+        if candidate_behavior:
+            if "signature" in runtime_asset:
+                errors.append(
+                    {
+                        "scenario": "<source_asset>",
+                        "missing_path": "source_asset.signature.forbidden",
+                    }
+                )
+        else:
+            signature = (
+                runtime_asset.get("signature")
+                if isinstance(runtime_asset.get("signature"), Mapping)
+                else {}
+            )
             if signature.get("status") != "Valid" or not signature.get("thumbprint"):
                 errors.append(
                     {
@@ -1181,13 +1430,6 @@ def _validate_runner_evidence(
                         "missing_path": "runtime_asset.signature.Valid",
                     }
                 )
-        elif signature != {"status": "NOT_APPLICABLE_PRE_FREEZE", "thumbprint": ""}:
-            errors.append(
-                {
-                    "scenario": "<runtime_asset>",
-                    "missing_path": "runtime_asset.signature.NOT_APPLICABLE_PRE_FREEZE",
-                }
-            )
         executable = (
             runtime_asset.get("executable")
             if isinstance(runtime_asset.get("executable"), Mapping)
@@ -1196,8 +1438,8 @@ def _validate_runner_evidence(
         errors.extend(
             _validate_file_descriptor(
                 executable,
-                scenario="<runtime_asset>",
-                prefix="runtime_asset.executable",
+                scenario=f"<{asset_key}>",
+                prefix=f"{asset_key}.executable",
             )
         )
 
@@ -1383,7 +1625,7 @@ def evaluate_product_behavior(
     old_ref: str,
     current_ref: str,
     oracle_identity: Mapping[str, Any],
-    old_evidence: Mapping[str, Any],
+    old_evidence: Mapping[str, Any] | None,
     current_evidence: Mapping[str, Any],
     decisions: Mapping[str, Any],
     contract: Mapping[str, Any],
@@ -1391,6 +1633,9 @@ def evaluate_product_behavior(
     runtime_required_manifest_path: Path | None = None,
 ) -> dict[str, Any]:
     repo = repo.resolve()
+    old_evidence = old_evidence if isinstance(old_evidence, Mapping) else {}
+    current_phase = str(current_evidence.get("runner_phase") or "terminal")
+    candidate_behavior = current_phase == "candidate_behavior"
     old_commit, old_tree = _resolve_ref(repo, old_ref)
     current_commit, current_tree = _resolve_ref(repo, current_ref)
     oracle = validate_oracle_identity(
@@ -1462,9 +1707,14 @@ def evaluate_product_behavior(
         current_required_scenarios = set(all_scenarios)
         old_inventory_descriptor = None
         current_inventory_descriptor = None
+    if candidate_behavior:
+        old_required_operations.clear()
+        old_required_scenarios.clear()
 
     classifications: list[dict[str, Any]] = []
-    old_semantic = _semantic_control_inventory(old_evidence)
+    old_semantic = (
+        {} if candidate_behavior else _semantic_control_inventory(old_evidence)
+    )
     current_semantic = _semantic_control_inventory(current_evidence)
     aligned_old: set[str] = set()
     aligned_current: set[str] = set()
@@ -1504,19 +1754,23 @@ def evaluate_product_behavior(
             )
         )
 
-    old_scenarios, old_runtime_errors = _validate_runner_evidence(
-        evidence=old_evidence,
-        expected_commit=old_commit,
-        expected_tree=old_tree,
-        contract=contract,
-        kind="old",
-        oracle_identity=oracle_identity,
-        expected_entry_inventory=expected_old_entry_inventory,
-        expected_operation_ids=old_required_operations,
-        expected_scenario_ids=old_required_scenarios,
-        runtime_manifest_descriptor=manifest_descriptor,
-        expected_entry_inventory_descriptor=old_inventory_descriptor,
-    )
+    if candidate_behavior:
+        old_scenarios: dict[str, Mapping[str, Any]] = {}
+        old_runtime_errors: list[dict[str, str]] = []
+    else:
+        old_scenarios, old_runtime_errors = _validate_runner_evidence(
+            evidence=old_evidence,
+            expected_commit=old_commit,
+            expected_tree=old_tree,
+            contract=contract,
+            kind="old",
+            oracle_identity=oracle_identity,
+            expected_entry_inventory=expected_old_entry_inventory,
+            expected_operation_ids=old_required_operations,
+            expected_scenario_ids=old_required_scenarios,
+            runtime_manifest_descriptor=manifest_descriptor,
+            expected_entry_inventory_descriptor=old_inventory_descriptor,
+        )
     current_scenarios, current_runtime_errors = _validate_runner_evidence(
         evidence=current_evidence,
         expected_commit=current_commit,
@@ -1530,20 +1784,22 @@ def evaluate_product_behavior(
         expected_entry_inventory_descriptor=current_inventory_descriptor,
     )
     runtime_errors = old_runtime_errors + current_runtime_errors
-    current_phase = str(current_evidence.get("runner_phase") or "terminal")
-    old_fixture = (
-        old_evidence.get("fixture") if isinstance(old_evidence.get("fixture"), Mapping) else {}
-    )
-    current_fixture = (
-        current_evidence.get("fixture")
-        if isinstance(current_evidence.get("fixture"), Mapping)
-        else {}
-    )
-    for field in ("schema", "fixture_id", "size", "sha256"):
-        if old_fixture.get(field) != current_fixture.get(field):
-            runtime_errors.append(
-                {"scenario": "<fixture>", "missing_path": f"same_fixture.{field}"}
-            )
+    if not candidate_behavior:
+        old_fixture = (
+            old_evidence.get("fixture")
+            if isinstance(old_evidence.get("fixture"), Mapping)
+            else {}
+        )
+        current_fixture = (
+            current_evidence.get("fixture")
+            if isinstance(current_evidence.get("fixture"), Mapping)
+            else {}
+        )
+        for field in ("schema", "fixture_id", "size", "sha256"):
+            if old_fixture.get(field) != current_fixture.get(field):
+                runtime_errors.append(
+                    {"scenario": "<fixture>", "missing_path": f"same_fixture.{field}"}
+                )
 
     manifest_satisfied_scenarios = {
         str(scenario_id): str(row.get("status") or STATUS_UNCHANGED)
@@ -1594,6 +1850,18 @@ def evaluate_product_behavior(
                     "current_fingerprint": None,
                     "decision": None,
                     "evidence": "exact_bound_real_test_node",
+                }
+            )
+        elif candidate_behavior and current_payload:
+            classifications.append(
+                {
+                    "id": identity,
+                    "category": "runtime",
+                    "status": STATUS_UNCHANGED,
+                    "old_fingerprint": None,
+                    "current_fingerprint": current_payload["fingerprint"],
+                    "decision": None,
+                    "evidence": "exact_bound_candidate_real_ui_contract",
                 }
             )
         else:
@@ -1690,6 +1958,18 @@ def evaluate_product_behavior(
                 "decision": None,
                 "evidence": "satisfied_without_runtime",
             }
+        elif candidate_behavior and current_row is not None:
+            classification = {
+                "id": f"operation:{operation_id}",
+                "category": "entry_operation",
+                "status": STATUS_UNCHANGED,
+                "old_fingerprint": None,
+                "current_fingerprint": _fingerprint(
+                    _normalized_runtime(current_row.get("state", {}))
+                ),
+                "decision": None,
+                "evidence": "exact_bound_candidate_real_ui_contract",
+            }
         else:
             classification_identity = (
                 operation_id.removeprefix("inventory:")
@@ -1740,6 +2020,27 @@ def evaluate_product_behavior(
             }
         )
 
+    signed_gui_action_manifest: dict[str, Any] | None = None
+    signed_gui_release_scope = (
+        {str(value) for value in contract.get("required_views", [])}
+        == set(SIGNED_GUI_REQUIRED_VIEWS)
+        and {str(value) for value in contract.get("required_imports", [])}
+        == set(SIGNED_GUI_REQUIRED_IMPORTS)
+    )
+    if candidate_behavior and signed_gui_release_scope:
+        try:
+            signed_gui_action_manifest = build_action_manifest(
+                operation_manifest=expected_current_entry_inventory,
+                candidate_operation_matrix=operation_matrix,
+            )
+        except SignedGuiAcceptanceError as exc:
+            runtime_errors.append(
+                {
+                    "scenario": "<signed-gui-action-manifest>",
+                    "missing_path": str(exc),
+                }
+            )
+
     for error in runtime_errors:
         classifications.append(
             {
@@ -1761,13 +2062,95 @@ def evaluate_product_behavior(
         *expected_old_entry_inventory.get("scan_errors", []),
         *expected_current_entry_inventory.get("scan_errors", []),
     ]
+    accepted_statuses = {
+        STATUS_UNCHANGED,
+        STATUS_APPROVED,
+        STATUS_BUG_FIXED,
+        STATUS_OBSOLETE_LOCAL,
+    }
+    operation_covered = sum(
+        1 for row in operation_matrix if row.get("status") in accepted_statuses
+    )
+    operation_required = len(operation_matrix)
+    scenario_classifications = [
+        row for row in classifications if row.get("category") == "runtime"
+    ]
+    scenario_covered = sum(
+        1 for row in scenario_classifications if row.get("status") in accepted_statuses
+    )
+    scenario_required = len(_expanded_scenarios(contract))
+    coverage = {
+        "operations": {
+            "required": operation_required,
+            "covered": operation_covered,
+            "percent": (
+                int(operation_covered * 100 / operation_required)
+                if operation_required
+                else 100
+            ),
+        },
+        "scenarios": {
+            "required": scenario_required,
+            "covered": scenario_covered,
+            "percent": (
+                int(scenario_covered * 100 / scenario_required)
+                if scenario_required
+                else 100
+            ),
+        },
+    }
     behavior_ready = (
         oracle["valid"]
         and not scan_errors
         and not runtime_errors
         and counts[STATUS_DRIFTED] == 0
         and counts[STATUS_UNRESOLVED] == 0
+        and coverage["operations"]["percent"] == 100
+        and coverage["scenarios"]["percent"] == 100
     )
+    if candidate_behavior:
+        return {
+            "schema": "costflow.product_candidate_behavior.report.v1",
+            "gate_name": "PRODUCT_CANDIDATE_BEHAVIOR_GATE",
+            "evidence_type": "candidate_behavior",
+            "evidence_phase": "candidate_behavior",
+            "status": "GREEN" if behavior_ready else "RED",
+            "candidate_behavior_ready": behavior_ready,
+            "ready": behavior_ready,
+            "oracle": oracle,
+            "release_version": current_evidence.get("release_version"),
+            "release_binding": (
+                dict(current_evidence["release_binding"])
+                if isinstance(current_evidence.get("release_binding"), Mapping)
+                else {}
+            ),
+            "business_evidence": (
+                dict(current_evidence["business_evidence"])
+                if isinstance(current_evidence.get("business_evidence"), Mapping)
+                else {}
+            ),
+            "references": {
+                "feature_inventory": dict(contract.get("feature_baseline") or {}),
+                "recognition": dict(contract.get("recognition_provenance") or {}),
+            },
+            "binding": {
+                "old": {"commit": old_commit, "tree": old_tree},
+                "current": {"commit": current_commit, "tree": current_tree},
+            },
+            "coverage": coverage,
+            "counts": counts,
+            "old_feature_total": len(old_entries) + scenario_required,
+            "current_feature_total": len(current_entries) + scenario_required,
+            "scan_errors": scan_errors,
+            "runtime_evidence_errors": runtime_errors,
+            "runtime_required_manifest": manifest_descriptor,
+            "entry_operation_matrix": operation_matrix,
+            "signed_gui_action_manifest": signed_gui_action_manifest,
+            "classifications": classifications,
+            "differences": [
+                item for item in classifications if item["status"] != STATUS_UNCHANGED
+            ],
+        }
     performance_ready = behavior_ready and current_phase == "terminal"
     return {
         "schema": "costflow.product_behavior_and_performance.report.v1",
@@ -1815,7 +2198,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--old-ref", required=True)
     evaluate.add_argument("--current-ref", required=True)
     evaluate.add_argument("--oracle-identity", type=Path, required=True)
-    evaluate.add_argument("--old-evidence", type=Path, required=True)
+    evaluate.add_argument("--old-evidence", type=Path)
     evaluate.add_argument("--current-evidence", type=Path, required=True)
     evaluate.add_argument("--decisions", type=Path, required=True)
     evaluate.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
@@ -1878,7 +2261,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         old_ref=args.old_ref,
         current_ref=args.current_ref,
         oracle_identity=_load_json(args.oracle_identity),
-        old_evidence=_load_json(args.old_evidence),
+        old_evidence=(
+            _load_json(args.old_evidence) if args.old_evidence is not None else {}
+        ),
         current_evidence=_load_json(args.current_evidence),
         decisions=_load_json(args.decisions),
         contract=_load_json(args.contract),

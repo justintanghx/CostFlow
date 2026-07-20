@@ -1510,7 +1510,8 @@ def test_startup_login_exception_fails_closed_before_main_window_show(monkeypatc
     reports = []
 
     class _Window:
-        def ensure_db_only(self):
+        def ensure_db_only(self, *, device_settings_only=False):
+            assert device_settings_only is True
             raise RuntimeError("database unavailable")
 
     admitted = main_window_module._run_startup_login_gate(
@@ -1548,7 +1549,8 @@ def test_cloud_startup_macro_arms_authority_before_show_and_close_fails_closed()
             self._v2_cloud_runtime = None
             self.first_read = first_read
 
-        def ensure_db_only(self):
+        def ensure_db_only(self, *, device_settings_only=False):
+            assert device_settings_only is True
             startup_events.append("ensure_db_only")
             return self._costflow_db
 

@@ -44,13 +44,9 @@ _PERMISSION_DENIAL_CODES = frozenset(
 
 
 def _setup_driver(raw: dict[str, Any]) -> tuple[str, ...]:
-    """Use a configured executable driver, otherwise the tracked exact-H driver."""
-    configured = raw.get("mutation_setup_driver")
-    if isinstance(configured, list) and configured:
-        command = tuple(str(item) for item in configured)
-        executable = Path(command[1] if len(command) > 1 else command[0])
-        if executable.is_file():
-            return command
+    """Return only the tracked exact-H fixture setup driver."""
+    if "mutation_setup_driver" in raw:
+        raise TerminalInputError("caller_mutation_setup_driver_forbidden")
     tracked = ROOT / "scripts" / "phase9_authority_mutation_setup.py"
     if not tracked.is_file():
         raise TerminalInputError("mutation_setup_driver_missing")
@@ -342,7 +338,7 @@ def run_mutation_terminal(
     fixtures = mutation_scenarios()
     if any(row.get("classification") != "RESOLVED" for row in fixtures):
         raise TerminalInputError("mutation_scenario_unresolved")
-    _, local = _validate_authority_trace(authority_trace)
+    _, local, _ = _validate_authority_trace(authority_trace)
     rows: list[dict[str, Any]] = []
     for fixture in fixtures:
         operation = str(fixture["operation"])
@@ -421,7 +417,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         with tempfile.TemporaryDirectory(prefix="costflow-authority-mutations-") as temp:
             work_dir = Path(temp)
-            ui = RealUiDriver(scenario.ui_driver, scenario_path=args.scenario, work_dir=work_dir)
+            ui = RealUiDriver(
+                scenario_path=args.scenario,
+                work_dir=work_dir,
+                binding=scenario.binding,
+            )
             result = run_mutation_terminal(
                 scenario,
                 http=RealHttp(scenario.api_url),

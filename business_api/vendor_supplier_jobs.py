@@ -144,10 +144,6 @@ async def rebuild_vendor_resolution(
     )
     source_rows = await _projected_source_rows(cur, source_key=source_key)
     record_ids = [record_id_for_key(_text(row.get("record_key"))) for row in source_rows]
-    previous = await _previous_vendor_resolutions(
-        cur,
-        source_key=source_key,
-    )
     overrides = await _vendor_overrides(cur, record_ids=record_ids)
 
     if source_key:
@@ -169,7 +165,6 @@ async def rebuild_vendor_resolution(
                 row,
                 resolver=resolver,
                 master_by_id=master_by_id,
-                previous=previous,
                 overrides=overrides,
             )
         )
@@ -430,29 +425,6 @@ async def _vendor_overrides(
     return values
 
 
-async def _previous_vendor_resolutions(
-    cur: Any,
-    *,
-    source_key: str,
-) -> dict[int, dict[str, Any]]:
-    await cur.execute(
-        """
-        select record_id,recognized_vendor_id,vendor_number,
-               recognized_vendor_name,recognized_vendor_state,
-               recognized_vendor_method,recognized_vendor_score,is_user_override
-        from business_vendor_resolution_rows
-        where org_id=%s and (%s='' or source_key=%s)
-        order by record_id
-        """,
-        (ORG_ID, source_key, source_key),
-    )
-    return {
-        int(row.get("record_id") or 0): dict(row)
-        for row in await cur.fetchall()
-        if int(row.get("record_id") or 0) > 0
-    }
-
-
 async def _resolved_leaf_rows(
     cur: Any,
     *,
@@ -569,7 +541,6 @@ def _resolve_row(
     *,
     resolver: VendorResolver,
     master_by_id: dict[str, dict[str, Any]],
-    previous: dict[int, dict[str, Any]],
     overrides: dict[int, dict[str, str]],
 ) -> _ResolvedVendor:
     record_key = _text(row.get("record_key"))
@@ -577,10 +548,12 @@ def _resolve_row(
     raw_payee = _text(row.get("payee"))
     user_values = overrides.get(record_id, {})
     user_vendor_id = _text(user_values.get("recognized_vendor_id"))
-    master = master_by_id.get(user_vendor_id)
-    if master is not None:
-        vendor_name = _text(user_values.get("recognized_vendor_name")) or _text(
-            master.get("vendor_name")
+    if user_values:
+        master = master_by_id.get(user_vendor_id, {})
+        vendor_name = (
+            _text(user_values.get("recognized_vendor_name"))
+            if "recognized_vendor_name" in user_values
+            else _text(master.get("vendor_name"))
         )
         return _ResolvedVendor(
             source_key=_text(row.get("source_key")),
@@ -594,27 +567,6 @@ def _resolve_row(
             method="user",
             score=1.0,
             is_user_override=True,
-            source_batch_id=_text(row.get("source_batch_id")),
-            flow_output_revision=int(row.get("flow_output_revision") or 0),
-        )
-
-    prior = previous.get(record_id, {}) if not user_values else {}
-    prior_vendor_id = _text(prior.get("recognized_vendor_id"))
-    prior_master = master_by_id.get(prior_vendor_id)
-    if prior_master is not None:
-        return _ResolvedVendor(
-            source_key=_text(row.get("source_key")),
-            record_key=record_key,
-            record_id=record_id,
-            raw_payee=raw_payee,
-            vendor_id=prior_vendor_id,
-            vendor_number=_text(prior_master.get("vendor_number")),
-            vendor_name=_text(prior.get("recognized_vendor_name"))
-            or _text(prior_master.get("vendor_name")),
-            state=_text(prior.get("recognized_vendor_state")) or "confirmed",
-            method=_text(prior.get("recognized_vendor_method")),
-            score=float(prior.get("recognized_vendor_score") or 0.0),
-            is_user_override=bool(prior.get("is_user_override")),
             source_batch_id=_text(row.get("source_batch_id")),
             flow_output_revision=int(row.get("flow_output_revision") or 0),
         )

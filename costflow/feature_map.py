@@ -45,9 +45,17 @@ FEATURE_ROUTES: tuple[FeatureRoute, ...] = (
         module="costflow.app.controllers.refresh",
         symbol="RefreshMixin._import_source_artifact_manual",
         primary_service="costflow.services.business_api_source_imports.BusinessApiFlowSourceImportAdapter",
-        persistence="business_api source_transactions, local read-only display cache",
-        tests=("tests/test_source_ingestion.py", "tests/test_source_import_buttons.py"),
-        notes="Desktop uploads source files to business_api; local source-row writes are retired.",
+        persistence="business_api/PostgreSQL source transactions and import receipts only",
+        tests=(
+            "tests/test_source_ingestion.py",
+            "tests/test_source_import_buttons.py",
+            "tests/test_ramp_reconciliation.py",
+            "tests/test_import_help_dialog.py",
+        ),
+        notes=(
+            "Desktop uploads full source files to business_api; the Data-menu help "
+            "documents both Ramp complete-form profiles; local source-row writes are retired."
+        ),
     ),
     FeatureRoute(
         feature_id="navigation_scope",

@@ -10,6 +10,7 @@ from business_api.financial_consistency import (
     compare_financial_contracts,
 )
 from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.read_models import ReadModelUnavailable
 from business_api.runtime_snapshots import (
     attach_financial_contract,
     merge_runtime_pages,
@@ -28,7 +29,9 @@ def _rollup(
     overrun: float,
     surplus: float,
     unpaid: float,
+    paid: float | None = None,
 ) -> dict[str, object]:
+    paid_amount = dynamic - unpaid if paid is None else paid
     return {
         "project_id": project_id,
         "output_revision": revision,
@@ -38,6 +41,7 @@ def _rollup(
             "summary_dynamic_cost": dynamic,
             "summary_incurred_cost": incurred,
             "summary_pending_cost": pending,
+            "summary_paid_amount": paid_amount,
             "summary_budget_overrun": overrun,
             "summary_budget_surplus": surplus,
             "summary_remaining_payment": unpaid,
@@ -80,6 +84,7 @@ def test_financial_contract_counts_each_project_budget_once_and_is_order_stable(
         "budget_amount": 1500.0,
         "dynamic_cost": 1350.0,
         "incurred_cost": 900.0,
+        "paid_amount": 900.0,
         "pending_cost": 600.0,
         "budget_overrun": 0.0,
         "budget_surplus": 600.0,
@@ -227,8 +232,8 @@ def test_postgres_provider_reads_one_persisted_rollup_contract_for_the_scope() -
     assert params == ("org-1",)
 
 
-def test_postgres_provider_binds_requested_project_missing_from_latest_rollup_as_zero() -> None:
-    """A real project without a rollup row still has an authoritative zero contract."""
+def test_postgres_provider_fails_closed_when_requested_project_is_missing() -> None:
+    """A missing persisted rollup is unavailable, never a fabricated zero project."""
 
     snapshot_rows = [
         {
@@ -258,26 +263,18 @@ def test_postgres_provider_binds_requested_project_missing_from_latest_rollup_as
             }
         ]
 
-    contract = PostgresReadModelProvider(
-        "postgresql://example",
-        org_id="org-1",
-        query_runner=runner,
-    ).financial_summary(project_ids=("P-NO-ROLLUP",), scope_key="P-NO-ROLLUP")
-
-    assert contract["scope"] == {
-        "scope_key": "P-NO-ROLLUP",
-        "project_ids": ["P-NO-ROLLUP"],
-    }
-    assert contract["project_revisions"] == {"P-NO-ROLLUP": 19}
-    assert contract["metrics"] == {
-        "budget_amount": 0.0,
-        "dynamic_cost": 0.0,
-        "incurred_cost": 0.0,
-        "pending_cost": 0.0,
-        "budget_overrun": 0.0,
-        "budget_surplus": 0.0,
-        "remaining_unpaid": 0.0,
-    }
+    with pytest.raises(
+        ReadModelUnavailable,
+        match="incomplete for requested projects: P-NO-ROLLUP",
+    ):
+        PostgresReadModelProvider(
+            "postgresql://example",
+            org_id="org-1",
+            query_runner=runner,
+        ).financial_summary(
+            project_ids=("P-NO-ROLLUP",),
+            scope_key="P-NO-ROLLUP",
+        )
 
 
 @pytest.mark.parametrize(
@@ -355,6 +352,43 @@ def test_runtime_rejects_financial_contract_from_another_project_scope() -> None
             contract,
             scope_key="P-1",
             project_ids=("P-1",),
+        )
+
+
+def test_runtime_org_scope_accepts_financial_project_subset_only_when_declared() -> None:
+    contract = build_financial_contract(
+        [
+            _rollup(
+                "P-1",
+                revision=17,
+                budget=1000,
+                dynamic=900,
+                incurred=600,
+                pending=400,
+                overrun=0,
+                surplus=400,
+                unpaid=300,
+            )
+        ],
+        scope_key="__org__",
+    )
+
+    attached = attach_financial_contract(
+        {"rows": []},
+        contract,
+        scope_key="__org__",
+        project_ids=("P-1", "P-2"),
+        allow_financial_project_subset=True,
+    )
+    assert attached["financial_contract"] == contract
+
+    with pytest.raises(ValueError, match="financial contract scope mismatch"):
+        attach_financial_contract(
+            {"rows": []},
+            contract,
+            scope_key="__org__",
+            project_ids=("P-2",),
+            allow_financial_project_subset=True,
         )
 
 

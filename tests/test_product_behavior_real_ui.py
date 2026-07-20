@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -89,13 +90,23 @@ def real_main_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     from costflow.app.main_window import MainWindow
 
     window = MainWindow()
-    yield window
-    with patch.object(
-        QMessageBox,
-        "question",
-        return_value=QMessageBox.StandardButton.Yes,
-    ):
-        window.close()
+    try:
+        yield window
+    finally:
+        with patch.object(
+            QMessageBox,
+            "question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            window.close()
+        app.processEvents()
+        db = getattr(window, "_costflow_db", None)
+        if db is not None:
+            db.close()
+            window._costflow_db = None
+        window.deleteLater()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
 
 
 def test_real_window_identity_rejects_generic_qmainwindow() -> None:
@@ -513,6 +524,16 @@ def test_harness_has_no_arbitrary_adapter_cli() -> None:
                 str(ROOT),
                 "--adapter",
                 "fake.py",
+            ]
+        )
+
+
+def test_formal_harness_cli_rejects_historical_client_execution() -> None:
+    with pytest.raises(SystemExit):
+        harness.build_parser().parse_args(
+            [
+                "--kind",
+                "old",
             ]
         )
 

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from types import SimpleNamespace
 
 
 def _select(window, projects):
@@ -20,6 +21,26 @@ def _enter_recovery_mode(window) -> None:
     from costflow.services.business_api_read_models import SETTING_BUSINESS_API_READ_MODELS
 
     SettingsDAO(window._costflow_db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
+
+
+def _enter_verified_online_authority(window, monkeypatch) -> None:
+    from costflow.services.ports import PermissionCheck
+
+    window._costflow_cloud = SimpleNamespace(
+        is_configured=True,
+        is_logged_in=True,
+        session_id=lambda: "master-edit-test-session",
+    )
+    monkeypatch.setattr(window, "_current_user_id", lambda: "master-edit-test-user")
+    monkeypatch.setattr(window, "_v2_business_api_mode", lambda: True)
+    monkeypatch.setattr(
+        window,
+        "_v2_permission_decision",
+        lambda *_args, **_kwargs: PermissionCheck(
+            True,
+            "verified online test permission",
+        ),
+    )
 
 
 def _seed_cost_summary_project(window, *, project_id: str = "project-uid"):
@@ -402,6 +423,7 @@ def test_project_master_edit_uses_business_api_authority_when_flag_enabled(
     dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    _enter_verified_online_authority(window, monkeypatch)
 
     commits = []
     authoritative = {
@@ -498,6 +520,7 @@ def test_project_master_edit_does_not_fallback_to_local_write_when_api_is_unavai
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    _enter_verified_online_authority(window, monkeypatch)
 
     class _OfflineClient:
         def is_available(self) -> bool:
@@ -536,6 +559,7 @@ def test_project_master_api_permission_stale_and_network_errors_are_visible(
     dao = MasterDataMirrorDAO(db)
     dao.upsert_project(LOCAL_ORG_ID, "project-uid", "Original Name", "", project_number="S0500")
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    _enter_verified_online_authority(window, monkeypatch)
     current_error = ["permission denied"]
 
     class _Client:
@@ -3458,6 +3482,7 @@ def test_vendor_master_edit_uses_business_api_authority_when_flag_enabled(
     )
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    _enter_verified_online_authority(window, monkeypatch)
 
     commits = []
     authoritative = {
@@ -3548,6 +3573,7 @@ def test_vendor_master_blank_create_uses_business_api_authority_when_flag_enable
     window._costflow_vendors = VendorIndex([])
     window._v2_on_view_mode_changed(ViewMode.SUPPLIER)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    _enter_verified_online_authority(window, monkeypatch)
 
     commits = []
     authoritative = []

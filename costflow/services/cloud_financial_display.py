@@ -191,10 +191,21 @@ def _sum_authoritative_column(
         for row in rows
         if str(getattr(row, "row_id", "") or "") != "__totals__"
         and not _row_is_deleted(row)
-        and _has_numeric_value(row, key)
+        and (key in _footer_own(row) or _has_numeric_value(row, key))
     ]
     if not candidates:
         return Decimal()
+
+    authoritative_own = [
+        (row, own[key])
+        for row in candidates
+        if key in (own := _footer_own(row))
+    ]
+    if authoritative_own:
+        return sum(
+            (_decimal(value) for _row, value in authoritative_own),
+            Decimal(),
+        ).quantize(Decimal("0.01"))
 
     if key == "split_amount":
         parent_ids = _split_parent_ids(candidates)
@@ -204,12 +215,25 @@ def _sum_authoritative_column(
             if not bool(getattr(row, "is_group", False))
             and str(getattr(row, "row_id", "") or "") not in parent_ids
         ]
-    elif key == "flow_amount" and str(view_key or "") != "supplier":
+    elif key == "flow_amount":
+        candidates = [row for row in candidates if not bool(getattr(row, "is_group", False))]
+        if any(not all(_flow_identity(row)) for row in candidates):
+            raise CloudFinancialDisplayError(
+                "flow amount source_key/record_key identity is missing"
+            )
         candidates = _unique_rows(
             candidates,
-            identity=lambda row: getattr(row, "record_id", -1)
-            if int(getattr(row, "record_id", -1) or -1) >= 0
-            else str(getattr(row, "row_id", "") or ""),
+            identity=_flow_identity,
+        )
+    elif key == "wk_applied_amount":
+        candidates = [row for row in candidates if not bool(getattr(row, "is_group", False))]
+        if any(not _worker_match_identity(row) for row in candidates):
+            raise CloudFinancialDisplayError(
+                "worker applied amount _wk_match_key identity is missing"
+            )
+        candidates = _unique_rows(
+            candidates,
+            identity=_worker_match_identity,
         )
     elif key.startswith(("subject_", "bg_", "fee_")):
         group_rows = [row for row in candidates if bool(getattr(row, "is_group", False))]
@@ -268,6 +292,28 @@ def _merge_identity(row: Any, key: str) -> str:
     if key in shared:
         return str(getattr(row, "merge_group", "") or "")
     return str((getattr(row, "span_overrides", {}) or {}).get(key) or "")
+
+
+def _footer_own(row: Any) -> dict[str, Any]:
+    own = getattr(row, "footer_own", None)
+    if isinstance(own, Mapping):
+        return dict(own)
+    raw = getattr(row, "raw_cells", {}) or {}
+    own = raw.get("__footer_own")
+    return dict(own) if isinstance(own, Mapping) else {}
+
+
+def _flow_identity(row: Any) -> tuple[str, str]:
+    raw = getattr(row, "raw_cells", {}) or {}
+    return (
+        str(getattr(row, "source_key", "") or raw.get("source_key") or "").strip(),
+        str(getattr(row, "record_key", "") or raw.get("record_key") or "").strip(),
+    )
+
+
+def _worker_match_identity(row: Any) -> str:
+    raw = getattr(row, "raw_cells", {}) or {}
+    return str(raw.get("_wk_match_key") or "").strip()
 
 
 def _has_numeric_value(row: Any, key: str) -> bool:

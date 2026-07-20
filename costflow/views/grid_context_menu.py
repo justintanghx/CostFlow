@@ -37,7 +37,10 @@ STANDARD_ACTION_ORDER = (ACTION_TRANSLATE,)
 class GridContextMenuSection:
     """A block of custom menu entries inserted after the standard service block."""
 
-    actions: list[tuple[str, Callable[[], None], bool]] = field(default_factory=list)
+    actions: list[
+        tuple[str, Callable[[], None], bool]
+        | tuple[str, Callable[[], None], bool, str]
+    ] = field(default_factory=list)
     separator_before: bool = True
 
 
@@ -68,6 +71,7 @@ def populate_standard_grid_context_menu(menu: QMenu, request: GridContextMenuReq
             continue
         label = _ml(ACTION_LABELS_ZH.get(action_id, action.label))
         act = menu.addAction(label)
+        act.setProperty("costflow_action_id", action_id)
         act.setEnabled(action.allowed)
         if not action.allowed and action.reason:
             act.setToolTip(action.reason)
@@ -79,12 +83,15 @@ def populate_standard_grid_context_menu(menu: QMenu, request: GridContextMenuReq
 
     if request.copy_fn is not None:
         act_copy = menu.addAction(_ml("复制单元格 (Ctrl+C)"))
+        act_copy.setProperty("costflow_action_id", "clipboard.copy_cell")
         act_copy.triggered.connect(request.copy_fn)
     if request.paste_fn is not None:
         act_paste = menu.addAction(_ml("粘贴 (Ctrl+V)"))
+        act_paste.setProperty("costflow_action_id", "clipboard.paste")
         act_paste.triggered.connect(request.paste_fn)
     if request.hide_columns_fn is not None:
         act_hide = menu.addAction(_ml("隐藏所选列"))
+        act_hide.setProperty("costflow_action_id", "columns.hide_selected")
         act_hide.triggered.connect(request.hide_columns_fn)
 
     clipboard_block = any(
@@ -95,8 +102,11 @@ def populate_standard_grid_context_menu(menu: QMenu, request: GridContextMenuReq
             continue
         if section.separator_before and (has_standard or clipboard_block or menu.actions()):
             menu.addSeparator()
-        for label, handler, enabled in section.actions:
+        for entry in section.actions:
+            label, handler, enabled = entry[:3]
             act = menu.addAction(_ml(label))
+            if len(entry) == 4 and str(entry[3] or "").strip():
+                act.setProperty("costflow_action_id", str(entry[3]).strip())
             act.setEnabled(enabled)
             act.triggered.connect(lambda _checked=False, h=handler: h())
 

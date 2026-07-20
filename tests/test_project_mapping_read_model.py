@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from business_api import create_app
 from business_api.config import Settings
-from business_api.models import TokenResponse, UserContext
+from business_api.models import ProjectMappingsBatchRequest, TokenResponse, UserContext
 from business_api.postgres_read_models import PostgresReadModelProvider
+from business_api.read_models import ReadModelUnavailable
 
 
 class _Auth:
@@ -23,6 +25,16 @@ class _Auth:
 class _Runner:
     def __call__(self, query: str, params: tuple[object, ...]):
         normalized = " ".join(query.lower().split())
+        if "p.raw_json as project_raw_json" in normalized:
+            return [
+                {
+                    "project_uid": "project-allowed",
+                    "project_number": "P-1",
+                    "project_name": "Project One",
+                    "project_raw_json": {},
+                    "revision": 1,
+                }
+            ]
         if "from cloud_cost_code_dict" in normalized:
             if "max(revision)" in normalized:
                 return [{"revision": 7, "generated_at": "2026-07-11T12:00:00+00:00"}]
@@ -42,6 +54,15 @@ class _Runner:
                 }
             ]
         if "from cloud_worker_master" in normalized:
+            if "max(worker.revision)" in normalized:
+                return [
+                    {
+                        "worker_revision": 5,
+                        "worker_generated_at": "2026-07-11T12:00:00+00:00",
+                        "flow_revision": 9,
+                        "flow_generated_at": "2026-07-11T12:01:00+00:00",
+                    }
+                ]
             if "max(revision)" in normalized:
                 return [{"revision": 5, "generated_at": "2026-07-11T12:00:00+00:00"}]
             return [
@@ -56,6 +77,34 @@ class _Runner:
                     "revision": 5,
                     "updated_at": "2026-07-11T12:00:00+00:00",
                 }
+            ]
+        if "from business_flow_projection_leaf_rows leaf" in normalized:
+            return []
+        if "with requested(source_project_token, ordinal)" in normalized:
+            assert params == (["Project Two", "Unmapped"], "local")
+            return [
+                {
+                    "source_project_token": "Project Two",
+                    "project_id": "project-allowed",
+                    "mapping_state": "manual_override",
+                    "mapping_method": "manual",
+                    "confidence": 1,
+                    "flow_count": 1,
+                    "split_amount_total": 20,
+                    "revision": 4,
+                    "updated_at": "2026-07-11T12:00:00+00:00",
+                },
+                {
+                    "source_project_token": "Unmapped",
+                    "project_id": "",
+                    "mapping_state": "unmatched",
+                    "mapping_method": "system",
+                    "confidence": 0,
+                    "flow_count": 0,
+                    "split_amount_total": 0,
+                    "revision": 0,
+                    "updated_at": "",
+                },
             ]
         if "from cloud_project_mapping" in normalized:
             return [
@@ -224,8 +273,115 @@ def test_project_mapping_read_model_is_scoped_revisioned_and_cacheable() -> None
         ).status_code
         == 304
     )
-    denied = client.get("/read-models/project-mappings/Project%20Two", headers=_headers("denied"))
-    assert denied.status_code == 403
+    cross_project = client.get(
+        "/read-models/project-mappings/Project%20Two",
+        headers=_headers("denied"),
+    )
+    assert cross_project.status_code == 200
+
+
+def test_project_mapping_batch_is_complete_revisioned_and_hash_bound() -> None:
+    client = _client()
+
+    response = client.post(
+        "/read-models/project-mappings/batch",
+        headers=_headers("allowed"),
+        json={"source_project_tokens": ["Project Two", "Unmapped"]},
+    )
+
+    assert response.status_code == 200
+    envelope = response.json()
+    assert envelope["read_model"] == "project_mappings"
+    assert envelope["scope"] == {
+        "source_project_tokens": ["Project Two", "Unmapped"]
+    }
+    payload = envelope["payload"]
+    assert payload["schema_version"] == "project_mappings.v1"
+    assert [row["source_project_token"] for row in payload["mappings"]] == [
+        "Project Two",
+        "Unmapped",
+    ]
+    assert payload["mappings"][1]["mapping_state"] == "unmatched"
+    assert envelope["snapshot_version"] == payload["projection_revision"]
+    assert response.headers["etag"] == f'"{payload["canonical_hash"]}"'
+    assert len(payload["canonical_hash"]) == 64
+
+
+def test_project_mapping_batch_rejects_duplicate_request_identity() -> None:
+    response = _client().post(
+        "/read-models/project-mappings/batch",
+        headers=_headers("allowed"),
+        json={"source_project_tokens": ["Project Two", "Project Two"]},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_project_mapping_tokens"
+
+
+def test_project_mapping_batch_contract_covers_complete_snapshot_capacity() -> None:
+    tokens = [f"Project Token {index}" for index in range(30_685)]
+
+    request = ProjectMappingsBatchRequest(source_project_tokens=tokens)
+
+    assert len(request.source_project_tokens) == 30_685
+
+
+def test_unmatched_project_mapping_read_returns_authoritative_revision_zero() -> None:
+    class _MissingMappingRunner(_Runner):
+        def __call__(self, query: str, params: tuple[object, ...]):
+            normalized = " ".join(query.lower().split())
+            if "from cloud_project_mapping" in normalized:
+                return []
+            return super().__call__(query, params)
+
+    app = create_app(
+        Settings(
+            api_version="0.1.0",
+            min_client_version="2.2.0",
+            supabase_url="x",
+            supabase_anon_key="x",
+        ),
+        auth_backend=_Auth(),
+        read_model_provider=PostgresReadModelProvider(
+            "postgresql://offline",
+            query_runner=_MissingMappingRunner(),
+        ),
+    )
+
+    response = TestClient(app).get(
+        "/read-models/project-mappings/New%20Token",
+        headers=_headers("allowed"),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["payload"]["mapping"] == {
+        "source_project_token": "New Token",
+        "project_id": "",
+        "mapping_state": "unmatched",
+        "mapping_method": "system",
+        "confidence": 0,
+        "flow_count": 0,
+        "split_amount_total": 0,
+        "revision": 0,
+        "is_deleted": 0,
+        "updated_at": "1970-01-01T00:00:00+00:00",
+    }
+
+
+def test_postgres_project_mapping_batch_rejects_incomplete_provider_identity() -> None:
+    provider = PostgresReadModelProvider(
+        "postgresql://offline",
+        query_runner=lambda _query, _params: [
+            {
+                "source_project_token": "Project Two",
+                "mapping_state": "unmatched",
+                "revision": 0,
+            }
+        ],
+    )
+
+    with pytest.raises(ReadModelUnavailable, match="missing, duplicated, or reordered"):
+        provider.project_mappings(source_project_tokens=("Project Two", "Unmapped"))
 
 
 def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> None:
@@ -250,10 +406,11 @@ def test_a8_global_read_models_are_revisioned_keyset_ready_and_cacheable() -> No
     workers = client.get("/read-models/worker-roster", headers=_headers("denied"))
     assert workers.status_code == 200
     worker_payload = workers.json()["payload"]
-    assert worker_payload["projection_revision"] == 5
-    assert workers.json()["snapshot_version"] == "5"
+    assert worker_payload["projection_revision"]
+    assert worker_payload["component_revisions"] == {"worker": 5, "flow": 9}
+    assert workers.json()["snapshot_version"] == worker_payload["projection_revision"]
     assert worker_payload["rows"][0]["worker_name"] == "Jane"
-    assert workers.headers["x-projection-revision"] == "5"
+    assert workers.headers["x-projection-revision"] == worker_payload["projection_revision"]
 
 
 def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() -> None:
@@ -272,12 +429,10 @@ def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() ->
         ).status_code
         == 304
     )
-    assert (
-        client.get(
-            "/read-models/project-budgets/project-other", headers=_headers("allowed")
-        ).status_code
-        == 403
-    )
+    assert client.get(
+        "/read-models/project-budgets/project-other",
+        headers=_headers("allowed"),
+    ).status_code == 200
 
     ledger = client.get("/read-models/contract-ledger", headers=_headers("allowed"))
     assert ledger.status_code == 200
@@ -299,12 +454,10 @@ def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() ->
     assert report.status_code == 200
     report_payload = report.json()["payload"]
     assert report_payload["snapshots"][0]["snapshot_json"] == {"codes": []}
-    assert (
-        client.get(
-            "/read-models/cost-report?project_ids=project-other", headers=_headers("allowed")
-        ).status_code
-        == 403
-    )
+    assert client.get(
+        "/read-models/cost-report?project_ids=project-other",
+        headers=_headers("allowed"),
+    ).status_code == 200
 
 
 def test_a8_child_revision_changes_budget_etag() -> None:

@@ -44,6 +44,10 @@ def test_source_import_and_typed_mutation_reject_non_usd_before_database_io() ->
         source_kind="source_rows",
         source_key="ramp",
         base_revision=0,
+        import_mode="snapshot",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
         rows=[{"record_key": "ramp:1", "amount": "10"}],
     )
     assert inherited.rows[0]["currency"] == "USD"
@@ -58,6 +62,10 @@ def test_source_import_and_typed_mutation_reject_non_usd_before_database_io() ->
             source_kind="source_rows",
             source_key="ramp",
             base_revision=0,
+            import_mode="snapshot",
+            form_key="other_ramp",
+            snapshot_mode="complete_form",
+            identity_version="ramp.identity.v2",
             rows=[{"record_key": "ramp:3", "amount": "30", "currency": "EUR"}],
         )
     with pytest.raises(ValidationError, match="unsupported_currency.*CAD"):

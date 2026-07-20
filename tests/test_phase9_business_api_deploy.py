@@ -26,6 +26,63 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _write_business_scenario(
+    tmp_path: Path,
+    *,
+    archive: Path,
+    commit: str,
+    tree: str,
+) -> tuple[Path, dict[str, str]]:
+    binding = {
+        "release_version": "2.2.2",
+        "commit": commit,
+        "tree": tree,
+        "source_archive_path": str(archive.resolve()),
+        "source_archive_sha256": _sha256(archive),
+        "migration_ledger_hash": "c" * 64,
+        "canonical_snapshot_sha256": "d" * 64,
+        "fixture_manifest_sha256": "e" * 64,
+        "runtime_manifest_sha256": "f" * 64,
+        "oracle_profile_hash": "1" * 64,
+        "database_fingerprint": "2" * 64,
+    }
+    path = tmp_path / "business-scenario.json"
+    path.write_text(json.dumps({"release_identity": binding}), encoding="utf-8")
+    return path, binding
+
+
+def _write_production_backup_evidence(
+    tmp_path: Path,
+    *,
+    binding: dict[str, str],
+) -> Path:
+    path = tmp_path / "production-prewrite-backup.json"
+    backups = {
+        name: {
+            "reference": f"immutable://costflow/{name}",
+            "bytes": index + 1,
+            "sha256": f"{index + 3:x}" * 64,
+            "readback_verified": True,
+        }
+        for index, name in enumerate(sorted(deploy._PRODUCTION_BACKUP_COMPONENTS))
+    }
+    path.write_text(
+        json.dumps(
+            {
+                "schema": deploy.PRODUCTION_PREWRITE_BACKUP_SCHEMA,
+                "release_version": "2.2.2",
+                "binding": binding,
+                "backups": backups,
+                "production_identity_sha256": "a" * 64,
+                "captured_at": "2026-07-14T01:30:00+00:00",
+                "ready": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
 def _write_public_reopen_evidence(tmp_path: Path) -> Path:
     validation = tmp_path / "public-8443-reopen-validation.json"
     operations = {
@@ -276,6 +333,514 @@ def test_mask_sensitive_diff_hides_dsn_values():
     assert "MIN_CLIENT_VERSION=2.2.0" in masked
 
 
+def test_default_dry_run_is_offline_and_never_inspects_remote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_path = tmp_path / "phase9.env"
+    env_path.write_text(
+        "\n".join(
+            [
+                "PHASE9_SERVER_SUPABASE_DIR=/srv/supabase/docker",
+                "PHASE9_SERVER_COMPOSE_FILE=docker-compose.yml",
+                "PHASE9_KONG_YML_PATH=volumes/api/kong.yml",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    report_path = tmp_path / "deploy-plan.json"
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("dry-run must not inspect or mutate a remote host")
+
+    monkeypatch.setattr(deploy, "_ssh", forbidden)
+    monkeypatch.setattr(deploy, "_read_remote_text", forbidden)
+    monkeypatch.setattr(deploy, "build_plan", forbidden)
+
+    assert (
+        deploy.main(
+            [
+                "--path",
+                str(env_path),
+                "--json-out",
+                str(report_path),
+            ]
+        )
+        == 0
+    )
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["mode"] == "dry-run"
+    assert report["target"] == "prod"
+    assert report["plan"]["schema"] == "costflow.business_api_deploy_plan.v2"
+    assert report["plan"]["remote_inspection_performed"] is False
+    assert report["plan"]["remote_mutation_performed"] is False
+
+
+def test_min_client_floor_dry_run_is_local_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_path = tmp_path / "phase9.env"
+    env_path.write_text("", encoding="utf-8")
+    prepared_path = tmp_path / "prepared.json"
+    feed_path = tmp_path / "feed-readback.json"
+    prepared_path.write_text("{}", encoding="utf-8")
+    feed_path.write_text("{}", encoding="utf-8")
+    output = tmp_path / "floor-plan.json"
+    binding = {"commit": "a" * 40}
+
+    monkeypatch.setattr(
+        deploy,
+        "_load_feed_promotion_binding",
+        lambda **_kwargs: (
+            {"binding": binding},
+            {
+                "feed_readback": {
+                    "release_version": "2.2.2",
+                    "sha256": "b" * 64,
+                    "cache_bypassed": True,
+                    "download_ready": True,
+                }
+            },
+        ),
+    )
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("MIN_CLIENT_VERSION dry-run must not inspect production")
+
+    monkeypatch.setattr(deploy, "_ssh", forbidden)
+    monkeypatch.setattr(deploy, "_read_remote_text", forbidden)
+
+    assert (
+        deploy.main(
+            [
+                "--path",
+                str(env_path),
+                "--promote-min-client-floor",
+                "--prepared-manifest",
+                str(prepared_path),
+                "--feed-promotion-readback",
+                str(feed_path),
+                "--json-out",
+                str(output),
+            ]
+        )
+        == 0
+    )
+
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["schema"] == "costflow.min_client_floor_plan.v1"
+    assert report["production_untouched"] is True
+    assert report["requested"] == {
+        "before": "2.2.1",
+        "after": "2.2.2",
+        "restart_service": "business_api",
+    }
+
+
+def test_min_client_floor_apply_changes_only_after_feed_and_reads_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared_path = tmp_path / "prepared.json"
+    feed_path = tmp_path / "feed-readback.json"
+    prepared_path.write_text("{}", encoding="utf-8")
+    feed_path.write_text('{"feed":"ready"}', encoding="utf-8")
+    binding = {"release_version": "2.2.2", "commit": "a" * 40}
+    feed = {
+        "feed_readback": {
+            "release_version": "2.2.2",
+            "sha256": "b" * 64,
+            "cache_bypassed": True,
+            "download_ready": True,
+            "verified_at": "2026-07-19T01:00:00+00:00",
+        }
+    }
+    monkeypatch.setattr(
+        deploy,
+        "_load_feed_promotion_binding",
+        lambda **_kwargs: ({"binding": binding}, feed),
+    )
+    remote_state = {
+        "env": "ANON_KEY=secret\nMIN_CLIENT_VERSION=2.2.1\n",
+    }
+    events: list[str] = []
+
+    def read_remote(_values, _path):
+        events.append("read-env")
+        return remote_state["env"]
+
+    def copy_remote(_values, _source, _destination):
+        events.append("backup-env")
+
+    def upload_remote(_values, text, _path):
+        events.append("upload-env")
+        remote_state["env"] = text
+
+    def run_ssh(_values, command, *, timeout):
+        events.append("restart" if "force-recreate" in command else "container-readback")
+        stdout = "2.2.2\n" if "printenv MIN_CLIENT_VERSION" in command else ""
+        return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    report = deploy.promote_min_client_floor(
+        {
+            "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+            "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+        },
+        prepared_manifest_path=prepared_path,
+        feed_promotion_readback_path=feed_path,
+        operator_identity="release-operator",
+        business_api_base_url="https://api.costflowx.com/business-api",
+        read_remote=read_remote,
+        copy_remote=copy_remote,
+        upload_remote=upload_remote,
+        run_ssh=run_ssh,
+        public_readback=lambda _url: "2.2.2",
+    )
+
+    assert events[:3] == ["read-env", "backup-env", "upload-env"]
+    assert report["schema"] == "costflow.min_client_floor_promotion.v1"
+    assert report["ready"] is True
+    assert report["binding"] == binding
+    assert report["min_client_floor"] == {
+        "before": "2.2.1",
+        "requested": "2.2.2",
+        "remote_env_readback": "2.2.2",
+        "business_api_readback": "2.2.2",
+        "changed_after_feed_readback": True,
+        "service_restart_readback": True,
+    }
+    assert "secret" not in json.dumps(report)
+
+
+def test_min_client_floor_failure_restores_prior_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared_path = tmp_path / "prepared.json"
+    feed_path = tmp_path / "feed-readback.json"
+    prepared_path.write_text("{}", encoding="utf-8")
+    feed_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        deploy,
+        "_load_feed_promotion_binding",
+        lambda **_kwargs: (
+            {"binding": {"release_version": "2.2.2"}},
+            {
+                "feed_readback": {
+                    "release_version": "2.2.2",
+                    "verified_at": "2026-07-19T01:00:00+00:00",
+                }
+            },
+        ),
+    )
+    original = "MIN_CLIENT_VERSION=2.2.1\nPRIVATE_VALUE=must-not-leak\n"
+    remote_state = {"env": original}
+    uploads: list[str] = []
+    restarts = 0
+
+    def upload_remote(_values, text, _path):
+        uploads.append(text)
+        remote_state["env"] = text
+
+    def run_ssh(_values, command, *, timeout):
+        nonlocal restarts
+        if "force-recreate" in command:
+            restarts += 1
+        stdout = "2.2.2\n" if "printenv MIN_CLIENT_VERSION" in command else ""
+        return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    with pytest.raises(RuntimeError, match="readback mismatch"):
+        deploy.promote_min_client_floor(
+            {
+                "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
+                "PHASE9_SERVER_COMPOSE_FILE": "docker-compose.yml",
+            },
+            prepared_manifest_path=prepared_path,
+            feed_promotion_readback_path=feed_path,
+            operator_identity="release-operator",
+            business_api_base_url="https://api.costflowx.com/business-api",
+            read_remote=lambda _values, _path: remote_state["env"],
+            copy_remote=lambda _values, _source, _destination: None,
+            upload_remote=upload_remote,
+            run_ssh=run_ssh,
+            public_readback=lambda _url: "2.2.1",
+        )
+
+    assert uploads[-1] == original
+    assert remote_state["env"] == original
+    assert restarts == 2
+
+
+def test_apply_rejects_non_production_target_before_remote_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_path = tmp_path / "phase9.env"
+    env_path.write_text("PHASE9_STAGING_DB_DSN=postgresql://staging\n", encoding="utf-8")
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("non-production apply must fail before remote inspection")
+
+    monkeypatch.setattr(deploy, "build_plan", forbidden)
+
+    with pytest.raises(SystemExit, match="only supports --target prod"):
+        deploy.main(
+            [
+                "--path",
+                str(env_path),
+                "--target",
+                "staging",
+                "--apply",
+            ]
+        )
+
+
+def test_release_source_binding_requires_clean_exact_checkout_and_archive(
+    tmp_path: Path,
+) -> None:
+    archive = tmp_path / "source.zip"
+    archive.write_bytes(b"release source")
+    commit = "a" * 40
+    tree = "b" * 40
+    business_scenario, expected_binding = _write_business_scenario(
+        tmp_path,
+        archive=archive,
+        commit=commit,
+        tree=tree,
+    )
+
+    def clean_git_output(args: list[str]) -> str:
+        return {
+            ("rev-parse", "HEAD"): commit,
+            ("rev-parse", "HEAD^{tree}"): tree,
+            ("status", "--porcelain"): "",
+        }[tuple(args)]
+
+    binding = deploy._validate_release_source_binding(
+        expected_commit=commit,
+        expected_tree=tree,
+        source_archive=archive,
+        expected_source_archive_sha256=_sha256(archive),
+        business_scenario=business_scenario,
+        git_output=clean_git_output,
+    )
+
+    assert binding == expected_binding
+
+    def dirty_git_output(args: list[str]) -> str:
+        if args == ["status", "--porcelain"]:
+            return " M tracked.py"
+        return clean_git_output(args)
+
+    with pytest.raises(ValueError, match="clean exact-H checkout"):
+        deploy._validate_release_source_binding(
+            expected_commit=commit,
+            expected_tree=tree,
+            source_archive=archive,
+            expected_source_archive_sha256=_sha256(archive),
+            business_scenario=business_scenario,
+            git_output=dirty_git_output,
+        )
+
+
+def test_deploy_build_restart_and_readback_are_all_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binding = {
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_path": str(tmp_path / "source.zip"),
+        "source_archive_sha256": "c" * 64,
+        "source_archive_bytes": 123,
+    }
+    plan = {
+        "server_dir": "/srv/supabase/docker",
+        "compose_path": "/srv/supabase/docker/docker-compose.yml",
+    }
+    commands: list[str] = []
+    migration_contract = deploy._migration_042_contract()
+    schema_tokens = "\n".join(
+        [
+            "index.idx_source_import_batches_ramp_form_receipts",
+            "index.idx_source_transactions_ramp_form_retirement",
+            "index.uq_source_transactions_ramp_identity_v2",
+            "source_import_batches.business_changed",
+            "source_import_batches.canonical_multiset_hash",
+            "source_import_batches.file_sha256",
+            "source_import_batches.raw_multiset_hash",
+            "source_import_batches.receipt_status",
+            "source_import_batches.source_form_key",
+            "source_transactions.canonical_content_hash",
+            "source_transactions.canonical_fingerprint",
+            "source_transactions.identity_version",
+            "source_transactions.occurrence_ordinal",
+            "source_transactions.raw_row_hash",
+            "source_transactions.retirement_reason",
+            "source_transactions.source_form_key",
+            "source_transactions.transaction_parent_hash",
+        ]
+    )
+
+    def fake_ssh(_values, command: str, *, timeout: int = 60):
+        commands.append(command)
+        if "config --services" in command:
+            stdout = "business_api\ndiagnostics_retention\nkong\n"
+        elif "select migration_version" in command:
+            stdout = (
+                "042|"
+                f"{migration_contract['filename']}|"
+                f"{migration_contract['ledger_sha256']}\n"
+            )
+        elif "information_schema.columns" in command:
+            stdout = schema_tokens + "\n"
+        elif (
+            f"cat /srv/supabase/docker/business_api/{deploy._RELEASE_BINDING_REMOTE_NAME}"
+            in command
+        ):
+            stdout = json.dumps(binding)
+        elif "docker inspect" in command:
+            stdout = "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "Id": "container-business",
+                            "Image": "sha256:image-business",
+                            "Config": {
+                                "Labels": {
+                                    "com.docker.compose.service": "business_api",
+                                }
+                            },
+                            "State": {"Running": True},
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "Id": "container-retention",
+                            "Image": "sha256:image-retention",
+                            "Config": {
+                                "Labels": {
+                                    "com.docker.compose.service": "diagnostics_retention",
+                                }
+                            },
+                            "State": {"Running": True},
+                        }
+                    ),
+                ]
+            )
+        else:
+            stdout = ""
+        return subprocess.CompletedProcess(["ssh"], 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(deploy, "_ssh", fake_ssh)
+
+    steps, readback = deploy._deploy_build_restart_readback(
+        {},
+        plan,
+        release_source_binding=binding,
+    )
+
+    assert [step.name for step in steps] == [
+        "verify:compose",
+        "migration:apply-042",
+        "migration:readback",
+        "deploy:build",
+        "deploy:restart",
+        "readback:release-binding",
+        "readback:containers",
+    ]
+    assert any(" build --pull business_api diagnostics_retention" in item for item in commands)
+    assert any(" up -d --no-deps business_api diagnostics_retention" in item for item in commands)
+    assert any(" restart kong" in item for item in commands)
+    assert readback["release_source"] == binding
+    assert readback["migration"]["verified"] is True
+    assert readback["migration"]["schema_identity_count"] == 17
+    assert set(readback["services"]) == {"business_api", "diagnostics_retention"}
+    assert all(item["running"] is True for item in readback["services"].values())
+
+
+def test_deploy_failure_reports_stage_and_hashes_without_remote_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    migration_contract = deploy._migration_042_contract()
+    schema_tokens = "\n".join(
+        [
+            "index.idx_source_import_batches_ramp_form_receipts",
+            "index.idx_source_transactions_ramp_form_retirement",
+            "index.uq_source_transactions_ramp_identity_v2",
+            "source_import_batches.business_changed",
+            "source_import_batches.canonical_multiset_hash",
+            "source_import_batches.file_sha256",
+            "source_import_batches.raw_multiset_hash",
+            "source_import_batches.receipt_status",
+            "source_import_batches.source_form_key",
+            "source_transactions.canonical_content_hash",
+            "source_transactions.canonical_fingerprint",
+            "source_transactions.identity_version",
+            "source_transactions.occurrence_ordinal",
+            "source_transactions.raw_row_hash",
+            "source_transactions.retirement_reason",
+            "source_transactions.source_form_key",
+            "source_transactions.transaction_parent_hash",
+        ]
+    )
+
+    def fake_ssh(_values, command: str, *, timeout: int = 60):
+        if "config --services" in command:
+            return subprocess.CompletedProcess(
+                ["ssh"],
+                0,
+                stdout="business_api\ndiagnostics_retention\n",
+                stderr="",
+            )
+        if "select migration_version" in command:
+            return subprocess.CompletedProcess(
+                ["ssh"],
+                0,
+                stdout=(
+                    "042|"
+                    f"{migration_contract['filename']}|"
+                    f"{migration_contract['ledger_sha256']}\n"
+                ),
+                stderr="",
+            )
+        if "information_schema.columns" in command:
+            return subprocess.CompletedProcess(
+                ["ssh"],
+                0,
+                stdout=schema_tokens + "\n",
+                stderr="",
+            )
+        if "base64 -d" in command:
+            return subprocess.CompletedProcess(["ssh"], 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(
+            ["ssh"],
+            23,
+            stdout="remote output with sensitive detail",
+            stderr="remote stderr with sensitive detail",
+        )
+
+    monkeypatch.setattr(deploy, "_ssh", fake_ssh)
+
+    with pytest.raises(RuntimeError) as captured:
+        deploy._deploy_build_restart_readback(
+            {},
+            {
+                "server_dir": "/srv/supabase/docker",
+                "compose_path": "/srv/supabase/docker/docker-compose.yml",
+            },
+            release_source_binding={
+                "commit": "a" * 40,
+                "tree": "b" * 40,
+                "source_archive_sha256": "c" * 64,
+            },
+        )
+
+    message = str(captured.value)
+    assert "deploy:build" in message
+    assert "rc=23" in message
+    assert "stdout_sha256=" in message
+    assert "stderr_sha256=" in message
+    assert "sensitive detail" not in message
+
+
 def test_apply_requires_complete_rollback_binding_before_remote_inspection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -353,6 +918,8 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
     rollback_out = tmp_path / "business-api-rollback.json"
     events: list[str] = []
     source_archive_sha256 = "a" * 64
+    source_archive = tmp_path / "source.zip"
+    source_archive.write_bytes(b"source")
 
     def fake_ssh(_values, command: str, *, timeout: int = 60):
         events.append(f"ssh:{command}")
@@ -375,6 +942,20 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
         "_upload_text",
         lambda _values, _text, path: events.append(f"upload:{path}"),
     )
+    monkeypatch.setattr(
+        deploy,
+        "_deploy_build_restart_readback",
+        lambda _values, _plan, *, release_source_binding: (
+            [deploy._step("deploy:mock", "pass", "mocked")],
+            {
+                "release_source": release_source_binding,
+                "services": {
+                    "business_api": {"running": True},
+                    "diagnostics_retention": {"running": True},
+                },
+            },
+        ),
+    )
     values = {
         "PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker",
         "PHASE9_SSH_HOST": "server.example",
@@ -394,13 +975,32 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
         "kong_new": "_format_version: '2.1'\n",
     }
 
-    steps, rollback = deploy.apply_plan(
+    release_binding: dict[str, str] = {
+        "release_version": "2.2.2",
+        "commit": "b" * 40,
+        "tree": "c" * 40,
+        "source_archive_path": str(source_archive.resolve()),
+        "source_archive_sha256": _sha256(source_archive),
+        "migration_ledger_hash": "d" * 64,
+        "canonical_snapshot_sha256": "e" * 64,
+        "fixture_manifest_sha256": "f" * 64,
+        "runtime_manifest_sha256": "1" * 64,
+        "oracle_profile_hash": "2" * 64,
+        "database_fingerprint": "3" * 64,
+    }
+    production_backup = _write_production_backup_evidence(
+        tmp_path,
+        binding=release_binding,
+    )
+    steps, rollback, deployment_readback = deploy.apply_plan(
         values,
         plan,
         cutover_run_id="cutover-2.2.2-001",
         operator_identity="release-operator",
         public_8443_reopen_evidence=reopen,
+        production_backup_evidence=production_backup,
         rollback_evidence_out=rollback_out,
+        release_source_binding=release_binding,
         generated_at=datetime(2026, 7, 14, 2, 0, tzinfo=UTC),
     )
 
@@ -417,6 +1017,10 @@ def test_apply_preserves_hash_bound_source_and_exact_rollback_commands(
     assert "business_api" in rollback["commands"]["restore_remote_shell"]
     assert "docker compose" in rollback["commands"]["restart_remote_shell"]
     assert "phase9_business_api_smoke.py" in " ".join(rollback["commands"]["smoke_local"])
+    assert deployment_readback["release_source"] == release_binding
+    assert (
+        f"upload:/srv/supabase/docker/business_api/{deploy._RELEASE_BINDING_REMOTE_NAME}" in events
+    )
     assert events.index("sync:business_api") > next(
         index for index, item in enumerate(events) if "sha256sum" in item
     )
@@ -431,6 +1035,25 @@ def test_apply_rejects_existing_rollback_evidence_before_remote_mutation(
     reopen = _write_public_reopen_evidence(tmp_path)
     rollback_out = tmp_path / "business-api-rollback.json"
     rollback_out.write_text("immutable", encoding="utf-8")
+    source_archive = tmp_path / "source.zip"
+    source_archive.write_bytes(b"source")
+    release_binding: dict[str, str] = {
+        "release_version": "2.2.2",
+        "commit": "b" * 40,
+        "tree": "c" * 40,
+        "source_archive_path": str(source_archive.resolve()),
+        "source_archive_sha256": _sha256(source_archive),
+        "migration_ledger_hash": "d" * 64,
+        "canonical_snapshot_sha256": "e" * 64,
+        "fixture_manifest_sha256": "f" * 64,
+        "runtime_manifest_sha256": "1" * 64,
+        "oracle_profile_hash": "2" * 64,
+        "database_fingerprint": "3" * 64,
+    }
+    production_backup = _write_production_backup_evidence(
+        tmp_path,
+        binding=release_binding,
+    )
     mutated = False
 
     def forbidden(*_args, **_kwargs):
@@ -458,7 +1081,71 @@ def test_apply_rejects_existing_rollback_evidence_before_remote_mutation(
             cutover_run_id="cutover-2.2.2-001",
             operator_identity="release-operator",
             public_8443_reopen_evidence=reopen,
+            production_backup_evidence=production_backup,
             rollback_evidence_out=rollback_out,
+            release_source_binding=release_binding,
+        )
+
+    assert mutated is False
+
+
+def test_apply_rejects_incomplete_production_backup_before_remote_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reopen = _write_public_reopen_evidence(tmp_path)
+    rollback_out = tmp_path / "business-api-rollback.json"
+    source_archive = tmp_path / "source.zip"
+    source_archive.write_bytes(b"source")
+    release_binding: dict[str, str] = {
+        "release_version": "2.2.2",
+        "commit": "b" * 40,
+        "tree": "c" * 40,
+        "source_archive_path": str(source_archive.resolve()),
+        "source_archive_sha256": _sha256(source_archive),
+        "migration_ledger_hash": "d" * 64,
+        "canonical_snapshot_sha256": "e" * 64,
+        "fixture_manifest_sha256": "f" * 64,
+        "runtime_manifest_sha256": "1" * 64,
+        "oracle_profile_hash": "2" * 64,
+        "database_fingerprint": "3" * 64,
+    }
+    production_backup = _write_production_backup_evidence(
+        tmp_path,
+        binding=release_binding,
+    )
+    payload = json.loads(production_backup.read_text(encoding="utf-8"))
+    payload["backups"].pop("database")
+    production_backup.write_text(json.dumps(payload), encoding="utf-8")
+    mutated = False
+
+    def forbidden(*_args, **_kwargs):
+        nonlocal mutated
+        mutated = True
+        raise AssertionError("remote mutation must not start")
+
+    monkeypatch.setattr(deploy, "_ssh", forbidden)
+
+    with pytest.raises(ValueError, match="must exactly cover"):
+        deploy.apply_plan(
+            {"PHASE9_SERVER_SUPABASE_DIR": "/srv/supabase/docker"},
+            {
+                "server_dir": "/srv/supabase/docker",
+                "env_path": "/srv/supabase/docker/.env",
+                "compose_path": "/srv/supabase/docker/docker-compose.yml",
+                "kong_path": "/srv/supabase/docker/kong.yml",
+                "env_changed": False,
+                "compose_changed": False,
+                "kong_changed": False,
+                "env_new": "",
+                "compose_new": "",
+                "kong_new": "",
+            },
+            cutover_run_id="cutover-2.2.2-001",
+            operator_identity="release-operator",
+            public_8443_reopen_evidence=reopen,
+            production_backup_evidence=production_backup,
+            rollback_evidence_out=rollback_out,
+            release_source_binding=release_binding,
         )
 
     assert mutated is False

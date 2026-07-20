@@ -90,8 +90,10 @@ def _app(
     async def revision(_request):
         return current_revision
 
+    repository = InMemoryBusinessRepository()
+    repository.revisions["source_rows:ramp"] = current_revision
     service = SecureImportService(
-        repository=InMemoryBusinessRepository(),
+        repository=repository,
         org_id="org-1",
         current_revision=revision,
     )
@@ -168,6 +170,75 @@ def test_invalid_base_revision_is_400_without_reading_body() -> None:
     assert status == 400
     assert payload["detail"]["code"] == "invalid_import_file"
     assert reads == 0
+
+
+def test_ramp_contract_is_validated_before_body_and_reaches_parser(monkeypatch) -> None:
+    async def user(_request: Request) -> UserContext:
+        return UserContext(user_id="u1", role="admin")
+
+    app, _ = _app(resolve_user=user, current_revision=3)
+    base_headers = _headers(
+        **{
+            "X-CostFlow-Import-Type": "source_ramp",
+            "X-CostFlow-Filename": "ramp.csv",
+            "X-CostFlow-Import-Mode": "snapshot",
+        }
+    )
+    status, payload, reads = asyncio.run(
+        _request(app, headers=base_headers, body=b"ramp")
+    )
+    assert status == 400
+    assert payload["detail"]["code"] == "invalid_import_file"
+    assert reads == 0
+
+    seen = {}
+
+    def parse(**kwargs):
+        seen.update(kwargs)
+        return ParsedImportFile(
+            import_type="source_ramp",
+            entity_type="source_rows",
+            source_kind="source_rows",
+            source_key="ramp",
+            form_key="other_ramp",
+            snapshot_mode="complete_form",
+            identity_version="ramp.identity.v2",
+            rows=[
+                {
+                    "record_key": "ramp:provisional:one",
+                    "record_key_provisional": True,
+                    "transaction_parent_hash": "a" * 64,
+                    "canonical_fingerprint": "b" * 64,
+                    "canonical_content_hash": "c" * 64,
+                    "raw_row_hash": "d" * 64,
+                    "canonical_fields": {"amount": "1.00", "memo": "fixture"},
+                    "amount": "1.00",
+                }
+            ],
+        )
+
+    monkeypatch.setattr("business_api.secure_file_imports.parse_import_path", parse)
+    status, payload, reads = asyncio.run(
+        _request(
+            app,
+            headers={
+                **base_headers,
+                "X-CostFlow-Form-Key": "other_ramp",
+                "X-CostFlow-Snapshot-Mode": "complete_form",
+                "X-CostFlow-Identity-Version": "ramp.identity.v2",
+            },
+            body=b"ramp",
+        )
+    )
+
+    assert status == 200
+    assert reads == 1
+    assert seen["form_key"] == "other_ramp"
+    assert seen["snapshot_mode"] == "complete_form"
+    assert seen["identity_version"] == "ramp.identity.v2"
+    assert payload["report"]["form_key"] == "other_ramp"
+    assert payload["report"]["snapshot_mode"] == "complete_form"
+    assert payload["report"]["identity_version"] == "ramp.identity.v2"
 
 
 def test_secure_router_exposes_only_raw_body_import_path() -> None:

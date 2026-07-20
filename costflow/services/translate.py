@@ -140,7 +140,16 @@ class Translator:
     def __init__(
         self, db: Optional[Database] = None, src: str = "auto", dst: str = "zh", timeout: int = 15
     ):
-        self.cache = TranslationCacheDAO(db) if db is not None else None
+        # A cloud-authority session may translate a currently displayed value,
+        # but shared business text must never enter the local SQLite cache.
+        cloud_authority = bool(
+            db is not None and getattr(db, "cloud_authority_guard_active", False)
+        )
+        self.cache = (
+            TranslationCacheDAO(db)
+            if db is not None and not cloud_authority
+            else None
+        )
         self.db = db
         self.src = src
         self.dst = dst

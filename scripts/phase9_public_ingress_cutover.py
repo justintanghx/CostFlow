@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Prove the pre-release retirement of the public legacy 8443 ingress.
+"""Prove and explicitly execute the retirement of the public legacy 8443 ingress.
 
-The verifier is deliberately mechanism-neutral: it never changes a firewall,
-security group, Nginx, or a container.  It binds machine snapshots produced by
-the deployment lane to the exact 2.2.2 source identity and fails closed unless
-the public-only closure, post-close public probes and
-an immutable reopen command set all agree.
+The ``verify`` and ``probe`` paths are deliberately mechanism-neutral.  The
+separate ``provider-sequence`` path is an explicit production mutation gate: it
+executes only a pre-validated Describe/close/Describe/reopen/Describe/close/
+Describe sequence, records immutable raw-output hashes, and derives canonical
+provider snapshots from every Describe response.  The existing machine and
+public-probe evidence remains an independent state gate.
 """
 
 from __future__ import annotations
@@ -15,11 +16,14 @@ import hashlib
 import ipaddress
 import json
 import platform
+import re
 import socket
 import ssl
+import subprocess
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -32,12 +36,27 @@ PROBE_RUNNER_SCHEMA = "costflow.public_probe_runner.v1"
 ROLLBACK_SCHEMA = "costflow.public_8443_reopen_plan.v1"
 ROLLBACK_VALIDATION_SCHEMA = "costflow.public_8443_reopen_validation.v1"
 FAILURE_REOPEN_SCHEMA = "costflow.public_8443_failure_reopen.v1"
+PROVIDER_SEQUENCE_SCHEMA = "costflow.public_8443_provider_sequence.v1"
+PROVIDER_SNAPSHOT_SCHEMA = "costflow.public_8443_provider_snapshot.v1"
 DOMAIN_HEALTH_URLS = {
     "supabase_auth": "https://api.costflowx.com/auth/v1/health",
     "business_api": "https://api.costflowx.com/business-api/health",
     "admin_api": "https://api.costflowx.com/admin-api/health",
     "ai_gateway": "https://api.costflowx.com/ai/health",
 }
+RELEASE_BINDING_FIELDS = (
+    "release_version",
+    "commit",
+    "tree",
+    "source_archive_path",
+    "source_archive_sha256",
+    "migration_ledger_hash",
+    "canonical_snapshot_sha256",
+    "fixture_manifest_sha256",
+    "runtime_manifest_sha256",
+    "oracle_profile_hash",
+    "database_fingerprint",
+)
 _INTERNAL_NETWORKS = tuple(
     ipaddress.ip_network(value)
     for value in (
@@ -155,9 +174,7 @@ def _canonical_sha256(value: object) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
-def _validate_full_entry_smoke(
-    raw: object, *, prefix: str, failures: list[str]
-) -> datetime | None:
+def _validate_full_entry_smoke(raw: object, *, prefix: str, failures: list[str]) -> datetime | None:
     smoke = raw if isinstance(raw, dict) else {}
     if smoke.get("urls") != DOMAIN_HEALTH_URLS:
         failures.append(f"{prefix} URLs do not exactly cover api.costflowx.com entries")
@@ -393,6 +410,233 @@ def _validate_snapshots(
     }
 
 
+def _validate_sequence_snapshots(
+    before: dict[str, Any],
+    initial_closed: dict[str, Any],
+    reopened: dict[str, Any],
+    final_closed: dict[str, Any],
+    *,
+    failures: list[str],
+) -> dict[str, Any]:
+    scope = _validate_snapshots(before, initial_closed, failures=failures)
+    state_fields = (
+        "public_ingress_rules",
+        "internal_container_network",
+        "internal_health",
+        "legacy_public_endpoint",
+        "server_machine_id_sha256",
+    )
+    before_state = {field: before.get(field) for field in state_fields}
+    initial_closed_state = {
+        field: initial_closed.get(field) for field in state_fields
+    }
+    reopened_state = {field: reopened.get(field) for field in state_fields}
+    final_closed_state = {field: final_closed.get(field) for field in state_fields}
+    reopened_matches_before = _canonical(reopened_state) == _canonical(before_state)
+    if not reopened_matches_before:
+        failures.append(
+            "reopened snapshot does not exactly restore the original public rule and network state"
+        )
+    final_matches_initial = _canonical(final_closed_state) == _canonical(
+        initial_closed_state
+    )
+    if not final_matches_initial:
+        failures.append(
+            "final-closed snapshot does not exactly reproduce the initial closed state"
+        )
+    return {
+        **scope,
+        "reopened_snapshot_matches_before": reopened_matches_before,
+        "final_closed_snapshot_matches_initial": final_matches_initial,
+    }
+
+
+def _validate_provider_sequence_receipt(
+    path: Path,
+    *,
+    rollback_plan_path: Path,
+    failures: list[str],
+) -> datetime | None:
+    try:
+        payload = _load_json_object(path)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        failures.append(f"provider sequence receipt is unreadable: {exc}")
+        return None
+    expected_sequence = [
+        {"stage": stage, "operation": operation}
+        for stage, operation in (
+            ("snapshot_before", "verify_reopened"),
+            ("close_initial", "close"),
+            ("readback_closed", "verify_reopened"),
+            ("reopen", "reopen"),
+            ("readback_reopened", "verify_reopened"),
+            ("close_final", "close"),
+            ("readback_final_closed", "verify_reopened"),
+        )
+    ]
+    if payload.get("schema") != PROVIDER_SEQUENCE_SCHEMA:
+        failures.append(f"provider sequence schema must equal {PROVIDER_SEQUENCE_SCHEMA}")
+    if (
+        payload.get("sequence") != expected_sequence
+        or payload.get("sequence_completed") is not True
+        or payload.get("blocking_failures") != []
+        or payload.get("provider_state_interpreted") is not True
+        or payload.get("provider_state_claim")
+        != {
+            "before_open": True,
+            "initial_closed": True,
+            "reopened_exact": True,
+            "final_closed": True,
+            "other_rules_unchanged": True,
+        }
+        or payload.get("requires_snapshot_probe_verifier") is not False
+        or not str(payload.get("operator_identity") or "").strip()
+    ):
+        failures.append("provider sequence receipt is incomplete or not terminal")
+    rollback_descriptor = payload.get("rollback_plan")
+    rollback_resolved, rollback_sha = _resolve_artifact(
+        rollback_descriptor,
+        parent=path.parent,
+        label="provider sequence rollback plan",
+        failures=failures,
+    )
+    expected_rollback = rollback_plan_path.resolve()
+    if rollback_resolved != expected_rollback or (
+        expected_rollback.is_file() and rollback_sha != _sha256(expected_rollback)
+    ):
+        failures.append("provider sequence does not bind the exact rollback plan")
+
+    try:
+        plan = _load_json_object(expected_rollback)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        failures.append(f"provider sequence rollback plan is unreadable: {exc}")
+        plan = {}
+    operations = plan.get("operations")
+    operations = operations if isinstance(operations, dict) else {}
+    expected_receipts: list[tuple[str, str, dict[str, Any]]] = []
+    for item in expected_sequence:
+        raw_operations = operations.get(item["operation"])
+        raw_operations = raw_operations if isinstance(raw_operations, list) else []
+        for operation in raw_operations:
+            if isinstance(operation, dict):
+                expected_receipts.append(
+                    (item["stage"], item["operation"], operation)
+                )
+    receipts = payload.get("command_receipts")
+    receipts = receipts if isinstance(receipts, list) else []
+    receipt_by_stage: dict[str, dict[str, Any]] = {}
+    if len(receipts) != len(expected_receipts):
+        failures.append("provider sequence command receipt count is not exact")
+    for index, expected in enumerate(expected_receipts):
+        if index >= len(receipts):
+            break
+        stage, operation_name, operation = expected
+        receipt = receipts[index]
+        if not isinstance(receipt, dict):
+            failures.append(f"provider sequence command receipt[{index}] is invalid")
+            continue
+        receipt_by_stage[stage] = receipt
+        executed_argv = receipt.get("argv")
+        planned_argv = operation.get("argv")
+        if (
+            receipt.get("stage") != stage
+            or receipt.get("operation") != operation_name
+            or receipt.get("rule_identity") != operation.get("rule_identity")
+            or receipt.get("exit_code") != 0
+            or not isinstance(executed_argv, list)
+            or not isinstance(planned_argv, list)
+            or len(executed_argv) != len(planned_argv)
+            or executed_argv[1:] != planned_argv[1:]
+            or receipt.get("planned_argv_sha256")
+            != _canonical_sha256(planned_argv)
+            or receipt.get("executed_argv_sha256")
+            != _canonical_sha256(executed_argv)
+        ):
+            failures.append(
+                f"provider sequence command receipt[{index}] does not match the fixed plan"
+            )
+        for stream in ("stdout_artifact", "stderr_artifact"):
+            _resolve_artifact(
+                receipt.get(stream),
+                parent=path.parent,
+                label=f"provider sequence command receipt[{index}] {stream}",
+                failures=failures,
+            )
+    raw_snapshots = payload.get("provider_snapshots")
+    raw_snapshots = raw_snapshots if isinstance(raw_snapshots, list) else []
+    expected_snapshot_stages = (
+        "snapshot_before",
+        "readback_closed",
+        "readback_reopened",
+        "readback_final_closed",
+    )
+    snapshots: dict[str, dict[str, Any]] = {}
+    if [str(item.get("stage") or "") for item in raw_snapshots if isinstance(item, dict)] != list(
+        expected_snapshot_stages
+    ):
+        failures.append("provider sequence canonical snapshot descriptor set is not exact")
+    for index, raw_snapshot in enumerate(raw_snapshots):
+        if not isinstance(raw_snapshot, dict):
+            failures.append(f"provider sequence snapshot[{index}] is invalid")
+            continue
+        stage = str(raw_snapshot.get("stage") or "")
+        snapshot_path, _ = _resolve_artifact(
+            raw_snapshot,
+            parent=path.parent,
+            label=f"provider sequence snapshot[{index}]",
+            failures=failures,
+        )
+        if not snapshot_path.is_file():
+            continue
+        try:
+            snapshot = _load_json_object(snapshot_path)
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            failures.append(f"provider sequence snapshot[{index}] is unreadable: {exc}")
+            continue
+        if snapshot.get("schema") != PROVIDER_SNAPSHOT_SCHEMA or snapshot.get("stage") != stage:
+            failures.append(f"provider sequence snapshot[{index}] identity mismatch")
+            continue
+        receipt = receipt_by_stage.get(stage)
+        stdout_descriptor = receipt.get("stdout_artifact") if isinstance(receipt, dict) else None
+        if snapshot.get("source_stdout_artifact") != stdout_descriptor:
+            failures.append(f"provider sequence snapshot[{index}] stdout binding mismatch")
+            continue
+        stdout_path, _ = _resolve_artifact(
+            stdout_descriptor,
+            parent=path.parent,
+            label=f"provider sequence snapshot[{index}] source stdout",
+            failures=failures,
+        )
+        if not stdout_path.is_file():
+            continue
+        try:
+            regenerated = _parse_provider_snapshot(
+                stage=stage,
+                stdout=stdout_path.read_text(encoding="utf-8"),
+                stdout_artifact=dict(stdout_descriptor),
+                public_rule_identities=list(plan.get("public_rule_identities") or []),
+            )
+        except (OSError, UnicodeError, ValueError) as exc:
+            failures.append(f"provider sequence snapshot[{index}] cannot be regenerated: {exc}")
+            continue
+        if regenerated != snapshot:
+            failures.append(f"provider sequence snapshot[{index}] is not stdout-derived")
+            continue
+        snapshots[stage] = snapshot
+    failures.extend(_validate_provider_snapshot_sequence(snapshots))
+    try:
+        generated_at = _parse_time(
+            payload.get("generated_at"),
+            field="provider_sequence.generated_at",
+        )
+        if generated_at > datetime.now(UTC):
+            failures.append("provider sequence receipt contains a future timestamp")
+    except ValueError as exc:
+        failures.append(str(exc))
+        generated_at = None
+    return generated_at
+
+
 def _validate_probe_runner_attestation(
     path: Path,
     *,
@@ -445,14 +689,10 @@ def _validate_probe_runner_attestation(
     else:
         if not egress_ip.is_global:
             failures.append("public probe runner egress IP is not globally routable")
-    if payload.get("egress_ip_sha256") != hashlib.sha256(
-        raw_egress_ip.encode("utf-8")
-    ).hexdigest():
+    if payload.get("egress_ip_sha256") != hashlib.sha256(raw_egress_ip.encode("utf-8")).hexdigest():
         failures.append("public probe runner egress IP hash mismatch")
     try:
-        observed_at = _parse_time(
-            payload.get("observed_at"), field="probe_runner.observed_at"
-        )
+        observed_at = _parse_time(payload.get("observed_at"), field="probe_runner.observed_at")
         if observed_at > datetime.now(UTC):
             failures.append("public probe runner attestation contains a future timestamp")
     except ValueError as exc:
@@ -467,29 +707,31 @@ def _validate_probe(
     expected_endpoint: dict[str, Any],
     server_machine_id_sha256: str,
     failures: list[str],
+    expected_reachable: bool = False,
+    label: str = "post-close",
 ) -> tuple[datetime | None, bool, bool]:
     try:
         payload = _load_json_object(path)
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
-        failures.append(f"post-close external probe is unreadable: {exc}")
+        failures.append(f"{label} external probe is unreadable: {exc}")
         return None, False, False
     if payload.get("schema") != PROBE_SCHEMA:
-        failures.append(f"post-close external probe schema must equal {PROBE_SCHEMA}")
+        failures.append(f"{label} external probe schema must equal {PROBE_SCHEMA}")
     if payload.get("terminal_status") != "passed" or payload.get("ready") is not True:
-        failures.append("post-close external probe is not terminal passed")
+        failures.append(f"{label} external probe is not terminal passed")
     if payload.get("network_origin") != "external":
-        failures.append("post-close probe must run from an external network origin")
+        failures.append(f"{label} probe must run from an external network origin")
     try:
         origin_machine_id = _clean_hex(
             payload.get("origin_machine_id_sha256"),
             length=64,
-            field="post_close_probe.origin_machine_id_sha256",
+            field=f"{label}_probe.origin_machine_id_sha256",
         )
     except ValueError as exc:
         failures.append(str(exc))
         origin_machine_id = ""
     if not server_machine_id_sha256 or origin_machine_id == server_machine_id_sha256:
-        failures.append("post-close probe did not prove a distinct external machine origin")
+        failures.append(f"{label} probe did not prove a distinct external machine origin")
     runner_path, _ = _resolve_artifact(
         payload.get("runner_attestation"),
         parent=path.parent,
@@ -512,14 +754,25 @@ def _validate_probe(
         "port": legacy.get("port"),
     }
     if observed_endpoint != expected_endpoint:
-        failures.append("post-close legacy TCP probe does not target the exact before-snapshot endpoint")
-    if legacy.get("reachable") is not False:
-        failures.append("old public 8443 endpoint remains reachable")
+        failures.append(
+            f"{label} legacy TCP probe does not target the exact before-snapshot endpoint"
+        )
+    if legacy.get("reachable") is not expected_reachable:
+        if label == "post-close" and not expected_reachable:
+            failures.append("old public 8443 endpoint remains reachable")
+        else:
+            expected_state = "reachable" if expected_reachable else "unreachable"
+            failures.append(f"{label} public 8443 endpoint is not {expected_state}")
     _validate_full_entry_smoke(
-        payload.get("domain_https"), prefix="post-close full-entry smoke", failures=failures
+        payload.get("domain_https"),
+        prefix=f"{label} full-entry smoke",
+        failures=failures,
     )
     try:
-        observed_at = _parse_time(payload.get("observed_at"), field="post_close_probe.observed_at")
+        observed_at = _parse_time(
+            payload.get("observed_at"),
+            field=f"{label}_probe.observed_at",
+        )
     except ValueError as exc:
         failures.append(str(exc))
         observed_at = None
@@ -528,9 +781,13 @@ def _validate_probe(
         and runner_observed_at is not None
         and runner_observed_at > observed_at
     ):
-        failures.append("public probe runner attestation was recorded after the probe")
+        failures.append(f"{label} public probe runner attestation was recorded after the probe")
         public_runner_proven = False
-    return observed_at, legacy.get("reachable") is False, public_runner_proven
+    return (
+        observed_at,
+        legacy.get("reachable") is expected_reachable,
+        public_runner_proven,
+    )
 
 
 def _local_machine_id_sha256() -> str:
@@ -565,13 +822,13 @@ def _operation_set(
             continue
         seen.add(identity)
         if str(operation.get("protocol") or "").lower() != "tcp" or operation.get("port") != 8443:
-            failures.append(
-                f"reopen plan operations.{field}[{index}] must bind TCP/8443"
-            )
+            failures.append(f"reopen plan operations.{field}[{index}] must bind TCP/8443")
             continue
         argv = operation.get("argv")
-        if not isinstance(argv, list) or not argv or any(
-            not isinstance(argument, str) or not argument.strip() for argument in argv
+        if (
+            not isinstance(argv, list)
+            or not argv
+            or any(not isinstance(argument, str) or not argument.strip() for argument in argv)
         ):
             failures.append(
                 f"reopen plan operations.{field}[{index}].argv is not a non-empty argv array"
@@ -683,7 +940,9 @@ def _validate_rollback(
     if validation.get("mode") != "provider_read_only" or validation.get("exit_code") != 0:
         failures.append("rollback validation did not pass in provider_read_only mode")
     if validation.get("public_rule_identities") != expected_rule_identities:
-        failures.append("rollback validation rule identities do not match the closed snapshot rules")
+        failures.append(
+            "rollback validation rule identities do not match the closed snapshot rules"
+        )
     if validation.get("protocol") != "tcp" or validation.get("port") != 8443:
         failures.append("rollback validation does not bind TCP/8443")
     if validation.get("command_set_sha256") != _canonical_sha256(operations):
@@ -760,13 +1019,14 @@ def _validate_rollback(
                 readback.get("provider") != "tencentcloud_lighthouse"
                 or readback.get("action") != "DescribeFirewallRules"
                 or readback.get("public_rule_identities") != expected_rule_identities
-                or readback.get("original_public_rules_sha256")
-                != original_public_rules_sha256
+                or readback.get("original_public_rules_sha256") != original_public_rules_sha256
                 or not isinstance(readback.get("firewall_version"), int)
                 or isinstance(readback.get("firewall_version"), bool)
                 or readback.get("firewall_version") <= 0
             ):
-                failures.append("rollback provider firewall readback does not bind the original rules")
+                failures.append(
+                    "rollback provider firewall readback does not bind the original rules"
+                )
             try:
                 _clean_hex(
                     readback.get("request_id_sha256"),
@@ -828,9 +1088,7 @@ def _validate_failure_reopen(
         rollback = {}
     operations = rollback.get("operations")
     operations = operations if isinstance(operations, dict) else {}
-    if payload.get("reopen_command_set_sha256") != _canonical_sha256(
-        operations.get("reopen")
-    ):
+    if payload.get("reopen_command_set_sha256") != _canonical_sha256(operations.get("reopen")):
         failures.append("failure reopen proof does not bind the exact reopen command set")
     if payload.get("exit_code") != 0:
         failures.append("failure reopen command did not exit zero")
@@ -847,9 +1105,7 @@ def _validate_failure_reopen(
     ):
         failures.append("failure reopen readback does not preserve internal container networking")
     try:
-        completed_at = _parse_time(
-            payload.get("completed_at"), field="failure_reopen.completed_at"
-        )
+        completed_at = _parse_time(payload.get("completed_at"), field="failure_reopen.completed_at")
         if closed_at is not None and completed_at < closed_at:
             failures.append("failure reopen completed before the public 8443 closure")
         if completed_at > datetime.now(UTC):
@@ -870,6 +1126,11 @@ def collect_public_ingress_cutover_evidence(
     expected_commit: str,
     expected_tree: str,
     expected_source_archive_sha256: str,
+    provider_sequence_path: Path | None = None,
+    initial_closed_snapshot_path: Path | None = None,
+    initial_closed_probe_path: Path | None = None,
+    reopened_snapshot_path: Path | None = None,
+    reopened_probe_path: Path | None = None,
 ) -> dict[str, Any]:
     """Validate raw machine artifacts and return prepared-release evidence."""
 
@@ -888,26 +1149,47 @@ def collect_public_ingress_cutover_evidence(
         tree = str(expected_tree or "").strip().lower()
         archive = str(expected_source_archive_sha256 or "").strip().lower()
 
-    paths = {
+    paths: dict[str, Path] = {
         "production_smoke": Path(production_smoke_path).resolve(),
         "before_snapshot": Path(before_snapshot_path).resolve(),
-        "after_snapshot": Path(after_snapshot_path).resolve(),
-        "post_close_probe": Path(post_close_probe_path).resolve(),
+        "final_closed_snapshot": Path(after_snapshot_path).resolve(),
+        "final_closed_probe": Path(post_close_probe_path).resolve(),
         "rollback_plan": Path(rollback_plan_path).resolve(),
     }
+    for label, value in (
+        ("provider_sequence", provider_sequence_path),
+        ("initial_closed_snapshot", initial_closed_snapshot_path),
+        ("initial_closed_probe", initial_closed_probe_path),
+        ("reopened_snapshot", reopened_snapshot_path),
+        ("reopened_probe", reopened_probe_path),
+    ):
+        if value is None:
+            failures.append(f"{label} evidence path is required")
+        else:
+            paths[label] = Path(value).resolve()
     for label, path in paths.items():
         if not path.is_file():
             failures.append(f"{label} evidence file is missing: {path}")
 
     pre_smoke_at = None
+    production_binding: dict[str, str] = {}
     rollback_validation_path = None
     before: dict[str, Any] = {}
-    after: dict[str, Any] = {}
+    initial_closed: dict[str, Any] = {}
+    reopened: dict[str, Any] = {}
+    final_closed: dict[str, Any] = {}
     before_at = None
-    after_at = None
-    post_probe_at = None
-    legacy_unreachable = False
-    public_runner_proven = False
+    initial_closed_at = None
+    initial_probe_at = None
+    reopened_at = None
+    reopened_probe_at = None
+    final_closed_at = None
+    final_probe_at = None
+    initial_close_unreachable = False
+    reopen_reachable = False
+    final_close_unreachable = False
+    probe_runner_proofs: list[bool] = []
+    provider_sequence_at = None
     reopen_preserved = False
     failure_reopen_proven = False
     if paths["production_smoke"].is_file():
@@ -918,22 +1200,86 @@ def collect_public_ingress_cutover_evidence(
             expected_archive=archive,
             failures=failures,
         )
+        try:
+            smoke_payload = json.loads(paths["production_smoke"].read_text(encoding="utf-8"))
+            raw_binding = smoke_payload.get("binding") if isinstance(smoke_payload, dict) else {}
+            raw_binding = raw_binding if isinstance(raw_binding, dict) else {}
+            production_binding = {
+                field: str(raw_binding.get(field) or "").strip() for field in RELEASE_BINDING_FIELDS
+            }
+            production_binding["commit"] = production_binding["commit"].lower()
+            production_binding["tree"] = production_binding["tree"].lower()
+            for field in RELEASE_BINDING_FIELDS[4:]:
+                production_binding[field] = production_binding[field].lower()
+            if production_binding["release_version"] != "2.2.2":
+                raise ValueError("production_smoke binding release_version must equal 2.2.2")
+            if not production_binding["source_archive_path"]:
+                raise ValueError("production_smoke binding source_archive_path is missing")
+            _clean_hex(production_binding["commit"], length=40, field="binding.commit")
+            _clean_hex(production_binding["tree"], length=40, field="binding.tree")
+            for field in RELEASE_BINDING_FIELDS[4:]:
+                _clean_hex(production_binding[field], length=64, field=f"binding.{field}")
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+            failures.append(str(exc))
     if paths["before_snapshot"].is_file():
         before, before_at = _load_snapshot(
             paths["before_snapshot"], expected_phase="before", failures=failures
         )
-    if paths["after_snapshot"].is_file():
-        after, after_at = _load_snapshot(
-            paths["after_snapshot"], expected_phase="after", failures=failures
+    if paths.get("initial_closed_snapshot", Path()).is_file():
+        initial_closed, initial_closed_at = _load_snapshot(
+            paths["initial_closed_snapshot"],
+            expected_phase="initial_closed",
+            failures=failures,
         )
-    scope = _validate_snapshots(before, after, failures=failures)
-    if paths["post_close_probe"].is_file():
-        post_probe_at, legacy_unreachable, public_runner_proven = _validate_probe(
-            paths["post_close_probe"],
+    if paths.get("reopened_snapshot", Path()).is_file():
+        reopened, reopened_at = _load_snapshot(
+            paths["reopened_snapshot"],
+            expected_phase="reopened",
+            failures=failures,
+        )
+    if paths["final_closed_snapshot"].is_file():
+        final_closed, final_closed_at = _load_snapshot(
+            paths["final_closed_snapshot"],
+            expected_phase="final_closed",
+            failures=failures,
+        )
+    scope = _validate_sequence_snapshots(
+        before,
+        initial_closed,
+        reopened,
+        final_closed,
+        failures=failures,
+    )
+    if paths.get("initial_closed_probe", Path()).is_file():
+        initial_probe_at, initial_close_unreachable, runner_proven = _validate_probe(
+            paths["initial_closed_probe"],
             expected_endpoint=scope["legacy_public_endpoint"],
             server_machine_id_sha256=scope["server_machine_id_sha256"],
             failures=failures,
+            expected_reachable=False,
+            label="initial-close",
         )
+        probe_runner_proofs.append(runner_proven)
+    if paths.get("reopened_probe", Path()).is_file():
+        reopened_probe_at, reopen_reachable, runner_proven = _validate_probe(
+            paths["reopened_probe"],
+            expected_endpoint=scope["legacy_public_endpoint"],
+            server_machine_id_sha256=scope["server_machine_id_sha256"],
+            failures=failures,
+            expected_reachable=True,
+            label="reopened",
+        )
+        probe_runner_proofs.append(runner_proven)
+    if paths["final_closed_probe"].is_file():
+        final_probe_at, final_close_unreachable, runner_proven = _validate_probe(
+            paths["final_closed_probe"],
+            expected_endpoint=scope["legacy_public_endpoint"],
+            server_machine_id_sha256=scope["server_machine_id_sha256"],
+            failures=failures,
+            expected_reachable=False,
+            label="final-close",
+        )
+        probe_runner_proofs.append(runner_proven)
     if paths["rollback_plan"].is_file():
         reopen_preserved, rollback_validation_path = _validate_rollback(
             paths["rollback_plan"],
@@ -941,15 +1287,49 @@ def collect_public_ingress_cutover_evidence(
             original_public_rules_sha256=scope["original_public_rules_sha256"],
             failures=failures,
         )
+    if paths.get("provider_sequence", Path()).is_file():
+        provider_sequence_at = _validate_provider_sequence_receipt(
+            paths["provider_sequence"],
+            rollback_plan_path=paths["rollback_plan"],
+            failures=failures,
+        )
 
     if pre_smoke_at is None:
         failures.append("pre-close full-entry smoke has no observed_at timestamp")
-    timestamps = (pre_smoke_at, before_at, after_at, post_probe_at)
+    timestamps = (
+        pre_smoke_at,
+        before_at,
+        initial_closed_at,
+        initial_probe_at,
+        reopened_at,
+        reopened_probe_at,
+        final_closed_at,
+        final_probe_at,
+    )
     if all(item is not None for item in timestamps):
-        assert pre_smoke_at and before_at and after_at and post_probe_at
-        if not (pre_smoke_at <= before_at < after_at <= post_probe_at):
+        (
+            checked_pre_smoke_at,
+            checked_before_at,
+            checked_initial_closed_at,
+            checked_initial_probe_at,
+            checked_reopened_at,
+            checked_reopened_probe_at,
+            checked_final_closed_at,
+            checked_final_probe_at,
+        ) = timestamps
+        assert all(item is not None for item in timestamps)
+        if not (
+            checked_pre_smoke_at
+            <= checked_before_at
+            < checked_initial_closed_at
+            <= checked_initial_probe_at
+            < checked_reopened_at
+            <= checked_reopened_probe_at
+            < checked_final_closed_at
+            <= checked_final_probe_at
+        ):
             failures.append(
-                "evidence chronology must prove smoke before closure and probes after closure"
+                "evidence chronology must prove close/probe/reopen/probe/close/probe order"
             )
         if any(item > datetime.now(UTC) for item in timestamps if item is not None):
             failures.append("public ingress cutover evidence contains a future timestamp")
@@ -965,26 +1345,20 @@ def collect_public_ingress_cutover_evidence(
         else:
             failure_reopen_resolved = Path(failure_reopen_path).resolve()
             if not failure_reopen_resolved.is_file():
-                failures.append(
-                    f"failure reopen proof is missing: {failure_reopen_resolved}"
-                )
-            elif paths["rollback_plan"].is_file() and paths["post_close_probe"].is_file():
+                failures.append(f"failure reopen proof is missing: {failure_reopen_resolved}")
+            elif paths["rollback_plan"].is_file() and paths["final_closed_probe"].is_file():
                 failure_reopen_proven = _validate_failure_reopen(
                     failure_reopen_resolved,
                     rollback_plan_path=paths["rollback_plan"],
-                    post_close_probe_path=paths["post_close_probe"],
+                    post_close_probe_path=paths["final_closed_probe"],
                     expected_rule_identities=scope["public_rule_identities"],
                     original_public_rules_sha256=scope["original_public_rules_sha256"],
                     internal_container_network=before.get("internal_container_network"),
-                    closed_at=after_at,
+                    closed_at=final_closed_at,
                     failures=failures,
                 )
 
-    artifacts = [
-        _artifact(path, label=label)
-        for label, path in paths.items()
-        if path.is_file()
-    ]
+    artifacts = [_artifact(path, label=label) for label, path in paths.items() if path.is_file()]
     if rollback_validation_path is not None and rollback_validation_path.is_file():
         artifacts.append(_artifact(rollback_validation_path, label="rollback_validation"))
     if failure_reopen_resolved is not None and failure_reopen_resolved.is_file():
@@ -1001,13 +1375,21 @@ def collect_public_ingress_cutover_evidence(
         "public_8443_open_before": scope["public_8443_open_before"],
         "public_8443_open_after": scope["public_8443_open_after"],
         "other_public_ingress_unchanged": scope["other_public_ingress_unchanged"],
-        "internal_container_network_unchanged": scope[
-            "internal_container_network_unchanged"
+        "internal_container_network_unchanged": scope["internal_container_network_unchanged"],
+        "reopened_snapshot_matches_before": scope["reopened_snapshot_matches_before"],
+        "final_closed_snapshot_matches_initial": scope[
+            "final_closed_snapshot_matches_initial"
         ],
-        "legacy_public_endpoint_reachable": not legacy_unreachable,
-        "external_probe_distinct_machine": public_runner_proven,
+        "provider_sequence_completed": provider_sequence_at is not None,
+        "initial_close_unreachable": initial_close_unreachable,
+        "reopen_reachable": reopen_reachable,
+        "final_close_unreachable": final_close_unreachable,
+        "legacy_public_endpoint_reachable": not final_close_unreachable,
+        "external_probe_distinct_machine": (
+            len(probe_runner_proofs) == 3 and all(probe_runner_proofs)
+        ),
         "new_domain_full_entry_healthy": not any(
-            "post-close full-entry smoke" in item for item in failures
+            "full-entry smoke" in item for item in failures
         ),
         "reopen_plan_preserved": reopen_preserved,
         "failure_reopen_required": failure_reopen_required,
@@ -1018,11 +1400,7 @@ def collect_public_ingress_cutover_evidence(
         "schema": RELEASE_EVIDENCE_SCHEMA,
         "evidence_type": EVIDENCE_TYPE,
         "release_version": "2.2.2",
-        "binding": {
-            "commit": commit,
-            "tree": tree,
-            "source_archive_sha256": archive,
-        },
+        "binding": production_binding,
         "terminal_status": "passed" if ready else "failed",
         "ready": ready,
         "generated_at": datetime.now(UTC).isoformat(),
@@ -1084,9 +1462,7 @@ def collect_live_probe(
             status_code = None
         results[name] = {"url": url, "status_code": status_code, "passed": status_code == 200}
     ready = (
-        external_origin
-        and not reachable
-        and all(result["passed"] for result in results.values())
+        external_origin and not reachable and all(result["passed"] for result in results.values())
     )
     return {
         "schema": PROBE_SCHEMA,
@@ -1110,6 +1486,338 @@ def collect_live_probe(
     }
 
 
+def _run_provider_command(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv,
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+
+
+def _validated_provider_sequence_plan(
+    rollback_plan_path: Path,
+) -> tuple[dict[str, Any], Path]:
+    path = Path(rollback_plan_path).resolve()
+    payload = _load_json_object(path)
+    identities = payload.get("public_rule_identities")
+    if (
+        not isinstance(identities, list)
+        or not identities
+        or any(not isinstance(value, str) or not value.strip() for value in identities)
+        or identities != sorted(identities)
+    ):
+        raise ValueError("provider sequence requires sorted public rule identities")
+    descriptor = payload.get("validation_artifact")
+    descriptor = descriptor if isinstance(descriptor, dict) else {}
+    raw_validation_path = Path(str(descriptor.get("path") or ""))
+    validation_path = (
+        raw_validation_path
+        if raw_validation_path.is_absolute()
+        else path.parent / raw_validation_path
+    ).resolve()
+    validation_sha256 = _clean_hex(
+        descriptor.get("sha256"),
+        length=64,
+        field="rollback validation SHA-256",
+    )
+    if not validation_path.is_file() or _sha256(validation_path) != validation_sha256:
+        raise ValueError("provider sequence rollback validation artifact is missing or changed")
+    validation = _load_json_object(validation_path)
+    original_public_rules_sha256 = _clean_hex(
+        validation.get("original_public_rules_sha256"),
+        length=64,
+        field="original public rules SHA-256",
+    )
+    failures: list[str] = []
+    ready, _ = _validate_rollback(
+        path,
+        expected_rule_identities=identities,
+        original_public_rules_sha256=original_public_rules_sha256,
+        failures=failures,
+    )
+    if not ready:
+        raise ValueError(
+            "provider sequence rollback plan failed validation: " + "; ".join(failures)
+        )
+    tool = validation.get("tool")
+    tool = tool if isinstance(tool, dict) else {}
+    resolved_tool = Path(str(tool.get("resolved_path") or "")).resolve()
+    if not resolved_tool.is_file():
+        raise ValueError("provider sequence validated tccli executable is unavailable")
+    return payload, resolved_tool
+
+
+def _write_raw_output(path: Path, value: str | bytes) -> dict[str, Any]:
+    data = value if isinstance(value, bytes) else value.encode("utf-8")
+    with path.open("xb") as handle:
+        handle.write(data)
+    return {
+        "path": str(path.resolve()),
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
+def _provider_response(payload: dict[str, Any]) -> dict[str, Any]:
+    response = payload.get("Response")
+    return response if isinstance(response, dict) else payload
+
+
+def _provider_rule_covers_port(rule: dict[str, Any], port: int) -> bool:
+    raw = rule.get("Port")
+    if isinstance(raw, int):
+        return raw == port
+    text = str(raw or "").strip()
+    for part in text.split(","):
+        clean = part.strip()
+        if re.fullmatch(r"[0-9]+", clean) and int(clean) == port:
+            return True
+        range_match = re.fullmatch(r"([0-9]+)-([0-9]+)", clean)
+        if range_match and int(range_match.group(1)) <= port <= int(range_match.group(2)):
+            return True
+    return False
+
+
+def _provider_rule_is_public_8443(rule: dict[str, Any]) -> bool:
+    protocol = str(rule.get("Protocol") or "").strip().casefold()
+    action = str(rule.get("Action") or "ACCEPT").strip().casefold()
+    cidr = str(
+        rule.get("CidrBlock")
+        or rule.get("Ipv6CidrBlock")
+        or rule.get("CIDR")
+        or ""
+    ).strip()
+    return (
+        protocol in {"tcp", "all"}
+        and _provider_rule_covers_port(rule, 8443)
+        and action in {"accept", "allow"}
+        and cidr in {"0.0.0.0/0", "::/0"}
+    )
+
+
+def _parse_provider_snapshot(
+    *,
+    stage: str,
+    stdout: str,
+    stdout_artifact: dict[str, Any],
+    public_rule_identities: list[str],
+) -> dict[str, Any]:
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{stage} provider DescribeFirewallRules stdout is not JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"{stage} provider DescribeFirewallRules stdout is not an object")
+    response = _provider_response(payload)
+    raw_rules = response.get("FirewallRuleSet")
+    if raw_rules is None:
+        raw_rules = response.get("FirewallRules")
+    if not isinstance(raw_rules, list) or any(not isinstance(item, dict) for item in raw_rules):
+        raise ValueError(f"{stage} provider DescribeFirewallRules has no rule set")
+    rules = sorted((dict(item) for item in raw_rules), key=_canonical_sha256)
+    target_rules = [item for item in rules if _provider_rule_is_public_8443(item)]
+    non_target_rules = [item for item in rules if not _provider_rule_is_public_8443(item)]
+    request_id = str(
+        response.get("RequestId") or payload.get("RequestId") or ""
+    ).strip()
+    if not request_id:
+        raise ValueError(f"{stage} provider DescribeFirewallRules request identity is missing")
+    return {
+        "schema": PROVIDER_SNAPSHOT_SCHEMA,
+        "stage": stage,
+        "source_stdout_artifact": dict(stdout_artifact),
+        "request_id_sha256": hashlib.sha256(request_id.encode("utf-8")).hexdigest(),
+        "public_rule_identities": list(public_rule_identities),
+        "provider_rules": rules,
+        "provider_rule_set_sha256": _canonical_sha256(rules),
+        "public_8443_rules": target_rules,
+        "public_8443_rules_sha256": _canonical_sha256(target_rules),
+        "non_target_rules_sha256": _canonical_sha256(non_target_rules),
+        "public_8443_open": bool(target_rules),
+    }
+
+
+def _validate_provider_snapshot_sequence(
+    snapshots: dict[str, dict[str, Any]],
+) -> list[str]:
+    failures: list[str] = []
+    expected_stages = {
+        "snapshot_before",
+        "readback_closed",
+        "readback_reopened",
+        "readback_final_closed",
+    }
+    if set(snapshots) != expected_stages:
+        return ["provider DescribeFirewallRules snapshot set is incomplete"]
+    before = snapshots["snapshot_before"]
+    closed = snapshots["readback_closed"]
+    reopened = snapshots["readback_reopened"]
+    final_closed = snapshots["readback_final_closed"]
+    if before.get("public_8443_open") is not True:
+        failures.append("provider snapshot_before does not prove public TCP/8443 open")
+    if closed.get("public_8443_open") is not False:
+        failures.append("provider readback_closed still exposes public TCP/8443")
+    if reopened.get("public_8443_open") is not True:
+        failures.append("provider readback_reopened does not prove public TCP/8443 restored")
+    if final_closed.get("public_8443_open") is not False:
+        failures.append("provider readback_final_closed still exposes public TCP/8443")
+    if (
+        before.get("public_8443_rules_sha256")
+        != reopened.get("public_8443_rules_sha256")
+    ):
+        failures.append("provider reopened public TCP/8443 rules differ from original")
+    if (
+        closed.get("provider_rule_set_sha256")
+        != final_closed.get("provider_rule_set_sha256")
+    ):
+        failures.append("provider final closed rule set differs from initial closed rule set")
+    non_target_hashes = {
+        str(item.get("non_target_rules_sha256") or "")
+        for item in snapshots.values()
+    }
+    if len(non_target_hashes) != 1:
+        failures.append("provider rule scope changed outside public TCP/8443")
+    return failures
+
+
+def execute_provider_sequence(
+    *,
+    rollback_plan_path: Path,
+    operator_identity: str,
+    artifact_dir: Path,
+    command_runner: Callable[[list[str]], subprocess.CompletedProcess[str]] = _run_provider_command,
+) -> dict[str, Any]:
+    """Execute the fixed provider command sequence and bind Describe readbacks."""
+
+    operator = str(operator_identity or "").strip()
+    if not operator:
+        raise ValueError("provider sequence requires an operator identity")
+    output_dir = Path(artifact_dir).resolve()
+    if output_dir.exists():
+        raise ValueError(f"refusing to reuse provider sequence artifact directory: {output_dir}")
+    rollback_path = Path(rollback_plan_path).resolve()
+    plan, resolved_tool = _validated_provider_sequence_plan(rollback_path)
+    operations = plan["operations"]
+    if len(operations.get("verify_reopened") or []) != 1:
+        raise ValueError(
+            "provider sequence requires exactly one canonical DescribeFirewallRules readback"
+        )
+    sequence = (
+        ("snapshot_before", "verify_reopened"),
+        ("close_initial", "close"),
+        ("readback_closed", "verify_reopened"),
+        ("reopen", "reopen"),
+        ("readback_reopened", "verify_reopened"),
+        ("close_final", "close"),
+        ("readback_final_closed", "verify_reopened"),
+    )
+    output_dir.mkdir(parents=True, exist_ok=False)
+    receipts: list[dict[str, Any]] = []
+    snapshots: dict[str, dict[str, Any]] = {}
+    snapshot_artifacts: list[dict[str, Any]] = []
+    failures: list[str] = []
+    stop = False
+    for stage, operation_name in sequence:
+        for index, operation in enumerate(operations[operation_name], start=1):
+            planned_argv = list(operation["argv"])
+            executed_argv = [str(resolved_tool), *planned_argv[1:]]
+            completed = command_runner(executed_argv)
+            stdout_artifact = _write_raw_output(
+                output_dir / f"{stage}-{index:02d}.stdout",
+                completed.stdout or "",
+            )
+            stderr_artifact = _write_raw_output(
+                output_dir / f"{stage}-{index:02d}.stderr",
+                completed.stderr or "",
+            )
+            receipts.append(
+                {
+                    "stage": stage,
+                    "operation": operation_name,
+                    "rule_identity": operation["rule_identity"],
+                    "argv": executed_argv,
+                    "planned_argv_sha256": _canonical_sha256(planned_argv),
+                    "executed_argv_sha256": _canonical_sha256(executed_argv),
+                    "exit_code": completed.returncode,
+                    "stdout_artifact": stdout_artifact,
+                    "stderr_artifact": stderr_artifact,
+                }
+            )
+            if completed.returncode != 0:
+                failures.append(
+                    f"provider command failed at {stage} with exit code {completed.returncode}"
+                )
+                stop = True
+                break
+            if operation_name == "verify_reopened":
+                try:
+                    snapshot = _parse_provider_snapshot(
+                        stage=stage,
+                        stdout=completed.stdout or "",
+                        stdout_artifact=stdout_artifact,
+                        public_rule_identities=list(plan["public_rule_identities"]),
+                    )
+                except ValueError as exc:
+                    failures.append(str(exc))
+                    if stage in {"snapshot_before", "readback_closed"}:
+                        stop = True
+                        break
+                else:
+                    snapshot_artifact = _write_raw_output(
+                        output_dir / f"{stage}-provider-snapshot.json",
+                        json.dumps(
+                            snapshot,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
+                        + "\n",
+                    )
+                    snapshots[stage] = snapshot
+                    snapshot_artifacts.append(
+                        {
+                            "stage": stage,
+                            **snapshot_artifact,
+                        }
+                    )
+        if stop:
+            break
+    if not stop:
+        failures.extend(_validate_provider_snapshot_sequence(snapshots))
+    sequence_completed = not failures and len({receipt["stage"] for receipt in receipts}) == len(
+        sequence
+    )
+    provider_state_claim = (
+        {
+            "before_open": True,
+            "initial_closed": True,
+            "reopened_exact": True,
+            "final_closed": True,
+            "other_rules_unchanged": True,
+        }
+        if sequence_completed
+        else None
+    )
+    return {
+        "schema": PROVIDER_SEQUENCE_SCHEMA,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "operator_identity": operator,
+        "rollback_plan": _artifact(rollback_path, label="public_8443_reopen_plan"),
+        "sequence": [{"stage": stage, "operation": operation} for stage, operation in sequence],
+        "sequence_completed": sequence_completed,
+        "command_receipts": receipts,
+        "provider_snapshots": snapshot_artifacts,
+        "provider_state_interpreted": bool(snapshots),
+        "provider_state_claim": provider_state_claim,
+        "requires_snapshot_probe_verifier": False,
+        "blocking_failures": failures,
+    }
+
+
 def _write_immutable(path: Path, payload: dict[str, Any]) -> None:
     resolved = path.resolve()
     if resolved.exists():
@@ -1130,15 +1838,28 @@ def main(argv: list[str] | None = None) -> int:
 
     verify = subparsers.add_parser("verify")
     verify.add_argument("--production-smoke", type=Path, required=True)
+    verify.add_argument("--provider-sequence", type=Path, required=True)
     verify.add_argument("--before-snapshot", type=Path, required=True)
-    verify.add_argument("--after-snapshot", type=Path, required=True)
-    verify.add_argument("--post-close-probe", type=Path, required=True)
+    verify.add_argument("--initial-closed-snapshot", type=Path, required=True)
+    verify.add_argument("--initial-closed-probe", type=Path, required=True)
+    verify.add_argument("--reopened-snapshot", type=Path, required=True)
+    verify.add_argument("--reopened-probe", type=Path, required=True)
+    verify.add_argument("--final-closed-snapshot", type=Path, required=True)
+    verify.add_argument("--final-closed-probe", type=Path, required=True)
     verify.add_argument("--rollback-plan", type=Path, required=True)
     verify.add_argument("--failure-reopen", type=Path)
     verify.add_argument("--expected-commit", required=True)
     verify.add_argument("--expected-tree", required=True)
     verify.add_argument("--expected-source-archive-sha256", required=True)
     verify.add_argument("--json-out", type=Path, required=True)
+
+    provider_sequence = subparsers.add_parser("provider-sequence")
+    provider_sequence.add_argument("--rollback-plan", type=Path, required=True)
+    provider_sequence.add_argument("--operator-identity", required=True)
+    provider_sequence.add_argument("--artifact-dir", type=Path, required=True)
+    provider_sequence.add_argument("--json-out", type=Path, required=True)
+    provider_sequence.add_argument("--apply", action="store_true")
+    provider_sequence.add_argument("--i-understand-production", action="store_true")
 
     args = parser.parse_args(argv)
     if args.command == "probe":
@@ -1147,19 +1868,36 @@ def main(argv: list[str] | None = None) -> int:
             runner_attestation_path=args.runner_attestation,
             timeout=args.timeout,
         )
-    else:
+    elif args.command == "verify":
         payload = collect_public_ingress_cutover_evidence(
             production_smoke_path=args.production_smoke,
             before_snapshot_path=args.before_snapshot,
-            after_snapshot_path=args.after_snapshot,
-            post_close_probe_path=args.post_close_probe,
+            after_snapshot_path=args.final_closed_snapshot,
+            post_close_probe_path=args.final_closed_probe,
             rollback_plan_path=args.rollback_plan,
             failure_reopen_path=args.failure_reopen,
             expected_commit=args.expected_commit,
             expected_tree=args.expected_tree,
             expected_source_archive_sha256=args.expected_source_archive_sha256,
+            provider_sequence_path=args.provider_sequence,
+            initial_closed_snapshot_path=args.initial_closed_snapshot,
+            initial_closed_probe_path=args.initial_closed_probe,
+            reopened_snapshot_path=args.reopened_snapshot,
+            reopened_probe_path=args.reopened_probe,
+        )
+    else:
+        if not args.apply or not args.i_understand_production:
+            raise SystemExit("provider-sequence requires --apply and --i-understand-production")
+        if args.json_out.resolve().exists():
+            raise ValueError(f"refusing to overwrite immutable evidence: {args.json_out.resolve()}")
+        payload = execute_provider_sequence(
+            rollback_plan_path=args.rollback_plan,
+            operator_identity=args.operator_identity,
+            artifact_dir=args.artifact_dir,
         )
     _write_immutable(args.json_out, payload)
+    if args.command == "provider-sequence":
+        return 0 if payload.get("sequence_completed") is True else 1
     return 0 if payload.get("ready", True) is True else 1
 
 

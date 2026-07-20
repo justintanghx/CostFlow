@@ -1,6 +1,9 @@
-"""本地 SQLite「发件箱」触发器生成器(同步根治 第1层 —— 事务性 outbox / CDC)。
+"""已退休的本地 SQLite outbox/CDC 生成器，仅供迁移和历史测试。
 
-# 大白话
+CostFlow 2.2.2 shipping runtime 不得安装或触发这些业务 outbox：
+``sync_queue`` 与共享业务 SQLite 的运行时计数必须为零。以下内容描述旧架构。
+
+# 旧架构说明
 以前每个写镜像表(`cloud_*` / `split_rows`)的地方都得**手动**再调一句 `_v2_enqueue_sync(...)`
 把改动排进 `sync_queue` 等同步——漏调一处 = 这条改动永远不上云、静默丢(dual-write 反模式)。
 本模块由**单一注册表** `MIRROR_ENTITIES` 自动生成 SQLite `AFTER INSERT/UPDATE` 触发器:

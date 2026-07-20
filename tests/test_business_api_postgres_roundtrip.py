@@ -152,14 +152,53 @@ def test_postgres_source_import_and_readback_inherit_usd(postgres_dsn: str) -> N
 async def _assert_postgres_usd_source_import(postgres_dsn: str):
     repository = PostgresBusinessRepository(postgres_dsn)
     try:
+        request = SourceImportRequest(
+            source_kind="source_rows",
+            source_key="ramp",
+            base_revision=0,
+            client_import_id="usd-authority-real-pg",
+            import_mode="snapshot",
+            form_key="other_ramp",
+            snapshot_mode="complete_form",
+            identity_version="ramp.identity.v2",
+            rows=[
+                {
+                    "record_key": "ramp:provisional:must-not-be-trusted",
+                    "amount": "12.50",
+                    "transaction_parent_hash": "a" * 64,
+                    "canonical_fingerprint": "b" * 64,
+                    "canonical_content_hash": "c" * 64,
+                    "raw_row_hash": "d" * 64,
+                    "canonical_fields": {
+                        "transaction_date": "2026-07-19",
+                        "project": "Project",
+                        "merchant_name": "Vendor",
+                        "user": "User",
+                        "card_last_4": "1234",
+                        "memo": "Memo",
+                        "category": "Category",
+                        "cost_code_id": "cc-id",
+                        "cost_code": "01-100",
+                        "amount": "12.50",
+                    },
+                }
+            ],
+        )
+        preview = await repository.preview_source_import(
+            source_key="ramp",
+            import_mode="snapshot",
+            incoming_rows=tuple(dict(row) for row in request.rows),
+            form_key="other_ramp",
+        )
+        request = request.model_copy(
+            update={
+                "reconciliation_plan_hash": preview[
+                    "reconciliation_plan_hash"
+                ]
+            }
+        )
         response = await repository.import_source(
-            SourceImportRequest(
-                source_kind="source_rows",
-                source_key="ramp",
-                base_revision=0,
-                client_import_id="usd-authority-real-pg",
-                rows=[{"record_key": "ramp:usd-1", "amount": "12.50"}],
-            ),
+            request,
             user=UserContext(user_id="user-1", org_id="local"),
             impact=ImpactGraph().resolve("import", "source_rows"),
             operation_id="usd-authority-op",
@@ -171,7 +210,12 @@ async def _assert_postgres_usd_source_import(postgres_dsn: str):
         async with await AsyncConnection.connect(postgres_dsn, row_factory=dict_row) as conn:
             async with conn.cursor() as cur:
                 await cur.execute(
-                    "select raw_json from source_transactions where source_key='ramp' and record_key='ramp:usd-1'"
+                    "select raw_json from source_transactions "
+                    "where source_key='ramp' and record_key=%s",
+                    (
+                        f"ramp:txn:{'a' * 64}:line:"
+                        f"{'b' * 64}:occ:1",
+                    ),
                 )
                 assert (await cur.fetchone())["raw_json"]["currency"] == "USD"
         return response

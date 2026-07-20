@@ -13,7 +13,16 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlsplit
 
-EXPECTED_BUSINESS_TABLE_COUNT = 43
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from phase9_capture_business_restore_expected import (  # noqa: E402
+    EXPECTED_BUSINESS_TABLE_MANIFEST,
+    EXPECTED_BUSINESS_TABLES,
+)
+
 EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
 EVIDENCE_TYPE = "costflow.business_restore_verify.v2"
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
@@ -140,8 +149,48 @@ def _exact_keys(value: Mapping[str, Any], expected: set[str]) -> None:
         raise ExpectedManifestError("fields_invalid")
 
 
-def _normalize_business_tables(raw: Any) -> list[dict[str, Any]]:
-    if not isinstance(raw, list) or len(raw) != EXPECTED_BUSINESS_TABLE_COUNT:
+def _normalize_business_table_manifest(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise ExpectedManifestError("business_table_manifest_invalid")
+    expected_keys = {
+        "migration_last",
+        "migration_catalog_sha256",
+        "business_table_count",
+        "table_names_sha256",
+        "sha256",
+    }
+    _exact_keys(raw, expected_keys)
+    contract = {
+        "migration_last": str(raw.get("migration_last") or ""),
+        "migration_catalog_sha256": _require_sha256(
+            raw.get("migration_catalog_sha256")
+        ),
+        "business_table_count": _require_nonnegative_int(
+            raw.get("business_table_count")
+        ),
+        "table_names_sha256": _require_sha256(raw.get("table_names_sha256")),
+    }
+    normalized = {
+        **contract,
+        "sha256": _require_sha256(raw.get("sha256")),
+    }
+    if (
+        normalized != EXPECTED_BUSINESS_TABLE_MANIFEST
+        or normalized["sha256"] != _contract_sha256(contract)
+    ):
+        raise ExpectedManifestError("business_table_manifest_invalid")
+    return normalized
+
+
+def _normalize_business_tables(
+    raw: Any,
+    *,
+    table_manifest: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    if (
+        not isinstance(raw, list)
+        or len(raw) != table_manifest["business_table_count"]
+    ):
         raise ExpectedManifestError("business_tables_invalid")
     normalized = []
     names: set[str] = set()
@@ -169,7 +218,14 @@ def _normalize_business_tables(raw: Any) -> list[dict[str, Any]]:
                 "rls_forced": _require_bool(item.get("rls_forced")),
             }
         )
-    return sorted(normalized, key=lambda item: item["name"])
+    normalized.sort(key=lambda item: item["name"])
+    names = [item["name"] for item in normalized]
+    if (
+        tuple(names) != EXPECTED_BUSINESS_TABLES
+        or _contract_sha256(names) != table_manifest["table_names_sha256"]
+    ):
+        raise ExpectedManifestError("business_table_manifest_invalid")
+    return normalized
 
 
 def _normalize_roles(raw: Any) -> list[dict[str, Any]]:
@@ -339,6 +395,7 @@ def _load_expected_manifest(path_text: str) -> tuple[dict[str, Any], str]:
         {
             "schema_version",
             "evidence_type",
+            "business_table_manifest",
             "business_tables",
             "roles",
             "role_memberships",
@@ -349,8 +406,15 @@ def _load_expected_manifest(path_text: str) -> tuple[dict[str, Any], str]:
     )
     if payload.get("schema_version") != 1 or payload.get("evidence_type") != EXPECTED_MANIFEST_TYPE:
         raise ExpectedManifestError("expected_manifest_invalid")
+    table_manifest = _normalize_business_table_manifest(
+        payload.get("business_table_manifest")
+    )
     normalized = {
-        "business_tables": _normalize_business_tables(payload.get("business_tables")),
+        "business_table_manifest": table_manifest,
+        "business_tables": _normalize_business_tables(
+            payload.get("business_tables"),
+            table_manifest=table_manifest,
+        ),
         "roles": _normalize_roles(payload.get("roles")),
         "role_memberships": _normalize_memberships(payload.get("role_memberships")),
         "policies": _normalize_policies(payload.get("policies")),
@@ -431,7 +495,8 @@ def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[
         for actual, frozen in zip(actual_facts, expected_facts, strict=True)
     )
     failures = []
-    if len(actual_names) != EXPECTED_BUSINESS_TABLE_COUNT:
+    expected_count = len(expected_names)
+    if len(actual_names) != expected_count:
         failures.append("business_table_count_mismatch")
     if not identity_match:
         failures.append("business_table_identity_mismatch")
@@ -441,7 +506,7 @@ def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[
         failures.append("business_table_content_mismatch")
     return (
         {
-            "expected_count": EXPECTED_BUSINESS_TABLE_COUNT,
+            "expected_count": expected_count,
             "actual_count": len(actual_names),
             "expected_identity_sha256": _contract_sha256(expected_names),
             "actual_identity_sha256": _contract_sha256(actual_names),
@@ -740,6 +805,10 @@ def _verify(connection: Any, expected: dict[str, Any], manifest_sha256: str) -> 
     )
     summary = {
         "business_table_count": tables["actual_count"],
+        "business_table_manifest_sha256": expected["business_table_manifest"][
+            "sha256"
+        ],
+        "migration_last": expected["business_table_manifest"]["migration_last"],
         "all_table_data_match": (
             tables["identity_match"]
             and tables["counts_match"]
@@ -762,6 +831,15 @@ def _verify(connection: Any, expected: dict[str, Any], manifest_sha256: str) -> 
         "expected_manifest": {
             "evidence_type": EXPECTED_MANIFEST_TYPE,
             "sha256": manifest_sha256,
+            "business_table_count": expected["business_table_manifest"][
+                "business_table_count"
+            ],
+            "business_table_manifest_sha256": expected[
+                "business_table_manifest"
+            ]["sha256"],
+            "migration_last": expected["business_table_manifest"][
+                "migration_last"
+            ],
         },
         "business_tables": tables,
         "roles": roles,

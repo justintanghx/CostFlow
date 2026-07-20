@@ -558,17 +558,19 @@ def test_desktop_harness_close_confirms_only_its_automation_exit(monkeypatch):
 
     harness.close()
 
-    assert observed == [QMessageBox.StandardButton.Yes, "deleted", "cleaned"]
+    assert observed == [QMessageBox.StandardButton.Yes, "deleted"]
     assert QMessageBox.question is would_block
 
 
-def test_live_measure_persists_the_desktop_close_boundary():
+def test_live_measure_delegates_the_persisted_desktop_close_boundary():
     mod = _module()
-    source = inspect.getsource(mod._live_measure)
+    live_source = inspect.getsource(mod._live_measure)
+    teardown_source = inspect.getsource(mod._teardown_live_measure)
 
-    start = source.index('stages.mark("desktop_close_start")')
-    close = source.index("desktop.close()", start)
-    end = source.index('stages.mark("desktop_close_end")')
+    assert "_teardown_live_measure(" in live_source
+    start = teardown_source.index('stages.mark("desktop_close_start")')
+    close = teardown_source.index("desktop.close()", start)
+    end = teardown_source.index('stages.mark("desktop_close_end")')
 
     assert start < close < end
 

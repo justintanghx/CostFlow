@@ -29,6 +29,7 @@ from costflow.text_utils import parse_int
 
 from . import legacy_lark_ramp_transformer
 from .ramp_canonical import (
+    RAMP_IDENTITY_VERSION,
     RAMP_TRANSFORMER_HEADERS,
     RampParseReport,
     parse_ramp_artifact,
@@ -221,9 +222,17 @@ def ingest_source_artifact_for_root(
     )
 
 
-def transform_artifact_to_flow_rows(source_key: str, artifact_path: str) -> list[dict[str, object]]:
+def transform_artifact_to_flow_rows(
+    source_key: str,
+    artifact_path: str,
+    *,
+    form_key: str = "",
+) -> list[dict[str, object]]:
     if source_key == SOURCE_RAMP:
-        rows, _report = transform_ramp_artifact_to_flow_rows(artifact_path)
+        rows, _report = transform_ramp_artifact_to_flow_rows(
+            artifact_path,
+            form_key=form_key,
+        )
         return rows
     with tempfile.TemporaryDirectory(prefix="costflow_ingest_") as tmp:
         analysis_path = prepare_analysis_input_path(source_key, artifact_path, tmp)
@@ -233,11 +242,29 @@ def transform_artifact_to_flow_rows(source_key: str, artifact_path: str) -> list
 
 def transform_ramp_artifact_to_flow_rows(
     artifact_path: str,
+    *,
+    form_key: str,
 ) -> tuple[list[dict[str, object]], RampParseReport]:
     """Normalize every Ramp table independently, then run frozen recognition."""
 
     with tempfile.TemporaryDirectory(prefix="costflow_ramp_ingest_") as tmp:
-        canonical_rows, report = parse_ramp_artifact(artifact_path, extract_dir=tmp)
+        canonical_rows, report = parse_ramp_artifact(
+            artifact_path,
+            extract_dir=tmp,
+            form_key=form_key,
+        )
+        provisional_counts: dict[tuple[str, str], int] = {}
+        for canonical_row in canonical_rows:
+            identity_group = (
+                canonical_row.transaction_parent_hash,
+                canonical_row.canonical_fingerprint,
+            )
+            provisional_counts[identity_group] = (
+                provisional_counts.get(identity_group, 0) + 1
+            )
+            canonical_row.provisional_occurrence_ordinal = provisional_counts[
+                identity_group
+            ]
         analysis_path = os.path.join(tmp, "canonical_ramp.xlsx")
         workbook = Workbook()
         worksheet = workbook.active
@@ -261,13 +288,25 @@ def transform_ramp_artifact_to_flow_rows(
                 f"canonical={len(canonical_rows)} mapped={len(rows)}"
             )
         for row, canonical_row in zip(rows, canonical_rows, strict=True):
-            row["record_key"] = canonical_row.record_key
+            row["record_key"] = canonical_row.provisional_record_key
+            row["record_key_provisional"] = True
+            row["identity_authority"] = "parser_provisional"
             row["source_record_id"] = canonical_row.transaction_id
             row["source_sheet"] = canonical_row.sheet_name
             row["source_row"] = canonical_row.logical_row + 1
-            row["source_content_hash"] = canonical_row.content_hash
-            row["line_fingerprint"] = canonical_row.line_fingerprint
-            row["occurrence_ordinal"] = canonical_row.occurrence_ordinal
+            row["source_content_hash"] = canonical_row.canonical_content_hash
+            row["canonical_content_hash"] = canonical_row.canonical_content_hash
+            row["raw_row_hash"] = canonical_row.raw_row_hash
+            row["transaction_parent_hash"] = canonical_row.transaction_parent_hash
+            row["canonical_fingerprint"] = canonical_row.canonical_fingerprint
+            row["line_fingerprint"] = canonical_row.canonical_fingerprint
+            row["identity_version"] = RAMP_IDENTITY_VERSION
+            row["form_key"] = canonical_row.form_key
+            row["canonical_fields"] = dict(canonical_row.canonical)
+            row["occurrence_ordinal"] = 0
+            row["provisional_occurrence_ordinal"] = (
+                canonical_row.provisional_occurrence_ordinal
+            )
             row["raw_json"] = json.dumps(
                 canonical_row.provenance_payload(),
                 ensure_ascii=False,

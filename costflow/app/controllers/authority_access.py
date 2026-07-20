@@ -1,0 +1,1243 @@
+"""Qt-thread-safe orchestration for online permissions and scoped authority reads."""
+
+from __future__ import annotations
+
+import time
+
+from PyQt6.QtWidgets import QMessageBox
+
+
+class AuthorityAccessMixin:
+    """Keep permission network reads off the Qt thread and fail closed."""
+
+    _V2_PERMISSION_SNAPSHOT_LEASE_SECONDS = 30.0
+
+    def _v2_permission_request_identity(
+        self,
+        user_id: str,
+        project_uids: tuple[str, ...],
+    ) -> tuple[str, tuple[str, ...], int, str]:
+        return (
+            str(user_id or ""),
+            tuple(project_uids),
+            int(self.__dict__.get("_v2_cloud_transport_epoch") or 0),
+            self._v2_scoped_cloud_session_id(),
+        )
+
+    def _v2_permission_snapshot_is_current(
+        self,
+        snapshot,
+        *,
+        user_id: str,
+        project_uids: tuple[str, ...],
+    ) -> bool:
+        """Require exact online identity plus a short fail-closed freshness lease."""
+        binding = self.__dict__.get("_v2_permission_snapshot_binding")
+        if not isinstance(binding, dict):
+            return False
+        expected_identity = self._v2_permission_request_identity(
+            user_id,
+            project_uids,
+        )
+        versions = dict(getattr(snapshot, "snapshot_versions", {}) or {})
+        expected_scopes = {"", *project_uids}
+        return bool(
+            snapshot is not None
+            and str(getattr(snapshot, "source", "")) == "api_live"
+            and str(getattr(snapshot, "user_id", "")) == str(user_id or "")
+            and tuple(getattr(snapshot, "project_uids", ()) or ())
+            == tuple(project_uids)
+            and tuple(binding.get("request_identity") or ()) == expected_identity
+            and set(versions) == expected_scopes
+            and all(str(value or "").strip() for value in versions.values())
+            and tuple(binding.get("permission_revision") or ())
+            == tuple(sorted((str(key), str(value)) for key, value in versions.items()))
+            and time.monotonic() < float(binding.get("expires_at") or 0.0)
+        )
+
+    def _v2_business_api_mode(self) -> bool:
+        """Return cloud authority mode without allowing exceptions to opt into local."""
+        cloud_active = False
+        authority_active = getattr(self, "_v2_cloud_authority_active", None)
+        if callable(authority_active):
+            try:
+                cloud_active = bool(authority_active())
+            except Exception:
+                cloud_active = True
+        cloud = self.__dict__.get("_costflow_cloud")
+        cloud_configured = bool(
+            cloud is not None
+            and (
+                getattr(cloud, "is_configured", False)
+                or getattr(cloud, "is_logged_in", False)
+            )
+        )
+        if cloud_active or cloud_configured:
+            return True
+        db = self.__dict__.get("_costflow_db")
+        if db is None:
+            return False
+        # No configured cloud runtime/client plus the explicit local identity is
+        # the supported development/recovery seam.  A mere default setting does
+        # not turn that isolated seam into an online authority session.
+        if self._current_user_id() == "local":
+            return False
+        try:
+            from costflow.services.business_api_read_models import (
+                business_api_read_models_enabled,
+            )
+
+            return bool(business_api_read_models_enabled(db))
+        except Exception:
+            # An initialized database with an unreadable authority setting is not
+            # an explicit local/recovery seam, so it remains fail-closed cloud mode.
+            return True
+
+    def _v2_prefetch_business_permissions(
+        self,
+        project_uids=(),
+        *,
+        force: bool = False,
+    ) -> bool:
+        """Start one complete permission-snapshot load outside the Qt thread."""
+        if not self._v2_business_api_mode():
+            return False
+        db = self.__dict__.get("_costflow_db")
+        user_id = self._current_user_id()
+        if db is None or not user_id or user_id == "local":
+            self._v2_set_permission_snapshot_unavailable(
+                "online user identity is unavailable"
+            )
+            return False
+        clean_projects = {
+            str(project_uid or "").strip()
+            for project_uid in project_uids
+            if str(project_uid or "").strip()
+        }
+        current = self.__dict__.get("_v2_permission_snapshot")
+        if current is not None and str(getattr(current, "user_id", "")) == user_id:
+            clean_projects.update(tuple(getattr(current, "project_uids", ()) or ()))
+        requested = tuple(sorted(clean_projects))
+        request_identity = self._v2_permission_request_identity(user_id, requested)
+        if (
+            not force
+            and self._v2_permission_snapshot_is_current(
+                current,
+                user_id=user_id,
+                project_uids=requested,
+            )
+        ):
+            return True
+        if (
+            not force
+            and self.__dict__.get("_v2_permission_snapshot_state") == "loading"
+            and self.__dict__.get("_v2_permission_snapshot_request")
+            == request_identity
+        ):
+            return True
+        if (
+            not force
+            and self.__dict__.get("_v2_permission_snapshot_state") == "unavailable"
+            and self.__dict__.get("_v2_permission_snapshot_request")
+            == request_identity
+        ):
+            return False
+
+        from costflow.services.business_api_read_models import (
+            load_business_permission_snapshot_for_desktop,
+        )
+        from costflow.workers.business_api_read_worker import (
+            FlowProjectionReadWorker,
+            ReadGenerationGuard,
+        )
+
+        guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        if guard is None:
+            guard = ReadGenerationGuard()
+            self._v2_permission_snapshot_guard = guard
+        previous = self.__dict__.get("_v2_permission_snapshot_worker")
+        if previous is not None:
+            cancel = getattr(previous, "cancel", None)
+            if callable(cancel):
+                cancel()
+        generation = guard.begin()
+        cloud = self.__dict__.get("_costflow_cloud")
+        self._v2_permission_snapshot = None
+        self._v2_permission_snapshot_binding = None
+        self._v2_permission_snapshot_state = "loading"
+        self._v2_permission_snapshot_error = ""
+        self._v2_permission_snapshot_request = request_identity
+        self._v2_publish_permission_status(
+            "正在验证云端权限，编辑暂时禁用。",
+            error=False,
+        )
+        worker = FlowProjectionReadWorker(
+            generation=generation,
+            guard=guard,
+            load=lambda: load_business_permission_snapshot_for_desktop(
+                db,
+                cloud,
+                user_id=user_id,
+                project_uids=requested,
+            ),
+            parent=self,
+        )
+        worker.loaded.connect(self._v2_on_permission_snapshot_loaded)
+        worker.failed.connect(self._v2_on_permission_snapshot_failed)
+        self._v2_permission_snapshot_worker = worker
+        retain = getattr(self, "_v2_retain_cloud_worker", None)
+        if callable(retain):
+            retain(worker)
+        worker.start()
+        return True
+
+    def _v2_on_permission_snapshot_loaded(self, generation: int, result) -> None:
+        guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        if guard is None or not guard.is_current(generation):
+            return
+        request = self.__dict__.get("_v2_permission_snapshot_request")
+        if not isinstance(request, tuple) or len(request) != 4:
+            self._v2_set_permission_snapshot_unavailable(
+                "online permission snapshot request identity is invalid"
+            )
+            return
+        user_id, project_uids, _transport_epoch, _session_id = request
+        versions = dict(getattr(result, "snapshot_versions", {}) or {})
+        if (
+            str(getattr(result, "source", "")) != "api_live"
+            or str(getattr(result, "user_id", "")) != user_id
+            or tuple(getattr(result, "project_uids", ()) or ()) != tuple(project_uids)
+            or request
+            != self._v2_permission_request_identity(user_id, tuple(project_uids))
+            or set(versions) != {"", *project_uids}
+            or not all(str(value or "").strip() for value in versions.values())
+        ):
+            self._v2_set_permission_snapshot_unavailable(
+                str(getattr(result, "diagnostic", ""))
+                or "online permission snapshot identity is invalid"
+            )
+            return
+        loaded_at = time.monotonic()
+        self._v2_permission_snapshot = result
+        self._v2_permission_snapshot_binding = {
+            "request_identity": request,
+            "permission_revision": tuple(
+                sorted((str(key), str(value)) for key, value in versions.items())
+            ),
+            "loaded_at": loaded_at,
+            "expires_at": loaded_at
+            + float(self._V2_PERMISSION_SNAPSHOT_LEASE_SECONDS),
+        }
+        self._v2_permission_snapshot_state = "ready"
+        self._v2_permission_snapshot_error = ""
+        self._v2_publish_permission_status("", error=False)
+        refresh = getattr(self, "_v2_refresh_grid", None)
+        if callable(refresh):
+            refresh()
+
+    def _v2_on_permission_snapshot_failed(self, generation: int, error) -> None:
+        guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        if guard is None or not guard.is_current(generation):
+            return
+        if self._v2_scoped_auth_failure(error):
+            self._v2_on_cloud_session_lost(str(error))
+            return
+        self._v2_set_permission_snapshot_unavailable(str(error))
+
+    def _v2_set_permission_snapshot_unavailable(self, error: str) -> None:
+        previous_state = str(
+            self.__dict__.get("_v2_permission_snapshot_state") or ""
+        )
+        self._v2_permission_snapshot = None
+        self._v2_permission_snapshot_binding = None
+        self._v2_permission_snapshot_state = "unavailable"
+        self._v2_permission_snapshot_error = str(
+            error or "online permission snapshot is unavailable"
+        )
+        self._v2_publish_permission_status(
+            f"云端权限验证失败，编辑保持禁用：{self._v2_permission_snapshot_error}",
+            error=True,
+        )
+        refresh = getattr(self, "_v2_refresh_grid", None)
+        if previous_state == "loading" and callable(refresh):
+            refresh()
+
+    def _v2_clear_permission_snapshot(self) -> None:
+        worker = self.__dict__.get("_v2_permission_snapshot_worker")
+        if worker is not None:
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                cancel()
+        guard = self.__dict__.get("_v2_permission_snapshot_guard")
+        if guard is not None:
+            guard.begin()
+        self._v2_permission_snapshot = None
+        self._v2_permission_snapshot_binding = None
+        self._v2_permission_snapshot_state = "unavailable"
+        self._v2_permission_snapshot_error = "online permission snapshot is unavailable"
+        self._v2_permission_snapshot_request = None
+
+    def _v2_publish_permission_status(self, text: str, *, error: bool) -> None:
+        label = self.__dict__.get("lbl_table_hint")
+        if label is None:
+            return
+        if text:
+            label.setText(text)
+            label.setToolTip(text)
+            label.setStyleSheet(
+                "color: #d93025; font-weight: bold;"
+                if error
+                else "color: #b06000; font-weight: bold;"
+            )
+        elif "权限" in str(label.text() or ""):
+            label.setText("")
+            label.setToolTip("")
+            label.setStyleSheet("")
+
+    def _v2_permission_decision(self, action: str, *, scope=None):
+        """Resolve a permission from a validated in-memory online snapshot."""
+        from costflow.services.ports import PermissionCheck
+
+        clean_action = str(action or "").strip()
+        project_uid = str((scope or {}).get("project_id") or "").strip()
+        user_id = self._current_user_id()
+        if self._v2_business_api_mode():
+            if user_id == "local":
+                return PermissionCheck(False, "online user identity is unavailable")
+            snapshot = self.__dict__.get("_v2_permission_snapshot")
+            state = str(self.__dict__.get("_v2_permission_snapshot_state") or "")
+            request = self.__dict__.get("_v2_permission_snapshot_request")
+            request_user = str(request[0]) if request else ""
+            requested_projects = tuple(request[1]) if request else ()
+            if (
+                state == "ready"
+                and self._v2_permission_snapshot_is_current(
+                    snapshot,
+                    user_id=user_id,
+                    project_uids=requested_projects,
+                )
+            ):
+                decision = getattr(snapshot, "decisions", {}).get(
+                    (project_uid, clean_action)
+                )
+                if decision is not None:
+                    return PermissionCheck(
+                        bool(decision.allowed),
+                        str(decision.reason or ""),
+                    )
+            if state == "ready":
+                self._v2_prefetch_business_permissions(
+                    tuple(
+                        dict.fromkeys(
+                            (*requested_projects, project_uid)
+                        )
+                    ),
+                    force=True,
+                )
+            elif state not in {"loading", "unavailable"} or request_user != user_id:
+                self._v2_prefetch_business_permissions((project_uid,))
+            elif project_uid and project_uid not in set(requested_projects):
+                self._v2_prefetch_business_permissions(
+                    (*requested_projects, project_uid)
+                )
+            if self.__dict__.get("_v2_permission_snapshot_state") == "loading":
+                return PermissionCheck(False, "云端权限正在验证，请稍后重试")
+            return PermissionCheck(
+                False,
+                str(self.__dict__.get("_v2_permission_snapshot_error") or "")
+                or "云端权限验证不可用",
+            )
+
+        if user_id == "local":
+            return PermissionCheck(True, "explicit local development authority")
+        db = self.__dict__.get("_costflow_db")
+        if db is None:
+            return PermissionCheck(False, "business authority is unavailable")
+        from costflow.services.permissions import PermissionService
+
+        decision = PermissionService(db).check(
+            user_id,
+            clean_action,
+            scope={"project_id": project_uid},
+        )
+        return PermissionCheck(bool(decision.allowed), str(decision.reason or ""))
+
+    def _v2_guard_edit(self, title: str, *, scope=None) -> bool:
+        ro = self.__dict__.get("_costflow_readonly_reason")
+        if ro:
+            QMessageBox.warning(
+                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再编辑。"
+            )
+            return False
+        session_ro = self.__dict__.get("_costflow_session_readonly_reason")
+        if session_ro:
+            QMessageBox.warning(
+                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再编辑。"
+            )
+            return False
+        try:
+            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
+
+            decision = self._v2_permission_decision(
+                ACTION_EDIT_BUSINESS,
+                scope=scope or {},
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, title, f"权限检查失败：\n{exc}")
+            return False
+        if not decision.allowed:
+            QMessageBox.warning(self, title, f"当前用户无编辑权限：\n{decision.reason}")
+            return False
+        return True
+
+    def _v2_guard_import(self, action: str, title: str = "导入") -> bool:
+        ro = self.__dict__.get("_costflow_readonly_reason")
+        if ro:
+            QMessageBox.warning(
+                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再导入。"
+            )
+            return False
+        session_ro = self.__dict__.get("_costflow_session_readonly_reason")
+        if session_ro:
+            QMessageBox.warning(
+                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再导入。"
+            )
+            return False
+        try:
+            decision = self._v2_permission_decision(action)
+        except Exception as exc:
+            QMessageBox.warning(self, title, f"权限检查失败：\n{exc}")
+            return False
+        if not decision.allowed:
+            QMessageBox.warning(self, title, f"当前用户无该项导入权限：\n{decision.reason}")
+            return False
+        return True
+
+    def _v2_is_admin_user(self) -> bool:
+        if self.__dict__.get("_costflow_session_readonly_reason"):
+            return False
+        if self._current_user_id() == "local":
+            return not self._v2_business_api_mode()
+        try:
+            from costflow.services.permission_contract import ADMIN_ROLES
+
+            session = self.__dict__.get("session")
+            roles = {
+                str(role or "").strip()
+                for role in tuple(getattr(session, "roles", ()) or ())
+                if str(role or "").strip()
+            }
+            if not roles:
+                cloud = self.__dict__.get("_costflow_cloud")
+                current_role = getattr(cloud, "current_role", None)
+                role = str(
+                    current_role() if callable(current_role) else ""
+                ).strip()
+                if role:
+                    roles.add(role)
+            return bool(roles & ADMIN_ROLES)
+        except Exception:
+            return False
+
+    def _v2_apply_cost_summary_ui_permissions(self, rows) -> None:
+        editable_keys = {
+            "summary_project_type",
+            "summary_cost_owner",
+            "summary_latest_progress",
+            "summary_area_type",
+            "summary_pending_cost",
+            "summary_pending_cost_note",
+        }
+        self._v2_apply_row_permission_snapshot(
+            rows,
+            editable_keys=editable_keys,
+            project_id=lambda row: str(
+                row.raw_cells.get("project_id")
+                or row.raw_cells.get("summary_project_id")
+                or ""
+            ),
+            tooltip_key="summary_project_name",
+        )
+
+    def _v2_apply_project_info_ui_permissions(self, rows) -> None:
+        editable_keys = {
+            "project_info_project_id",
+            "project_info_project_name",
+            "project_info_is_sub_row",
+            "project_info_project_type",
+            "project_info_cost_owner",
+            "project_info_latest_progress",
+            "project_info_area_type",
+            "project_info_house_type",
+            "project_info_floor_count",
+            "project_info_plot_area",
+            "project_info_main_living_area",
+            "project_info_main_floor_1_area",
+            "project_info_main_floor_2_area",
+            "project_info_main_floor_3_area",
+            "project_info_main_garage_area",
+            "project_info_main_porch_area",
+            "project_info_main_balcony_deck_area",
+            "project_info_main_exterior_wall_area",
+            "project_info_main_roof_area",
+            "project_info_adu_living_area",
+            "project_info_adu_garage_area",
+            "project_info_adu_porch_area",
+            "project_info_adu_balcony_deck_area",
+            "project_info_adu_exterior_wall_area",
+            "project_info_adu_roof_area",
+            "project_info_show_in_cost_summary",
+        }
+        editable_rows = [
+            row for row in rows if not row.raw_cells.get("is_project_info_draft")
+        ]
+        self._v2_apply_row_permission_snapshot(
+            editable_rows,
+            editable_keys=editable_keys,
+            project_id=lambda row: str(row.raw_cells.get("project_id") or ""),
+            tooltip_key="project_info_project_name",
+        )
+
+    def _v2_apply_row_permission_snapshot(
+        self,
+        rows,
+        *,
+        editable_keys: set[str],
+        project_id,
+        tooltip_key: str,
+    ) -> None:
+        from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
+
+        project_ids = {
+            str(project_id(row) or "").strip()
+            for row in rows
+            if str(project_id(row) or "").strip()
+        }
+        if self._v2_business_api_mode() and project_ids:
+            self._v2_prefetch_business_permissions(project_ids)
+        for row in rows:
+            clean_project_id = str(project_id(row) or "").strip()
+            decision = self._v2_permission_decision(
+                ACTION_EDIT_BUSINESS,
+                scope={"project_id": clean_project_id},
+            )
+            if decision.allowed:
+                continue
+            row.editable_override.difference_update(editable_keys)
+            row.editable_override.difference_update(
+                key for key in list(row.editable_override) if key.startswith("custom_")
+            )
+            row.tooltips[tooltip_key] = f"当前用户无编辑权限：{decision.reason}"
+
+    def _v2_open_scoped_project_window(self, row_id: str):
+        """Open one project scope from the currently presented authoritative row."""
+        values = self._v2_grid_row_values_for_context(row_id)
+        project_id = str(
+            values.get("summary_project_id")
+            or values.get("project_info_project_id")
+            or values.get("project_id")
+            or ""
+        ).strip()
+        if not project_id and str(row_id).startswith("summary-"):
+            project_id = str(row_id)[len("summary-") :].strip()
+        if not project_id:
+            QMessageBox.information(
+                self,
+                "独立项目窗口",
+                "当前行没有可用 Project ID。",
+            )
+            return None
+        return self._v2_open_scoped_cost_summary_window("project_id", project_id)
+
+    def _v2_scoped_summary_rows(
+        self,
+        scope_type: str,
+        scope_key: str,
+        scope_keys=None,
+    ):
+        """Build local/recovery scoped rows without weakening cloud authority."""
+        from costflow.services.project_views import CostSummaryFilter
+        from costflow.services.scoped_views import Scope, ScopedViewService
+        from costflow.views.grid import GridRow
+        from costflow.views.presenter import build_cost_summary_rows
+        from costflow.views.scoped_workbench_dialog import (
+            _scoped_confirmed_summary_rows,
+        )
+
+        if self._costflow_db is None:
+            return []
+        keys = tuple(
+            str(value).strip()
+            for value in (scope_keys or (scope_key,))
+            if str(value).strip()
+        )
+        scope = Scope(
+            scope_type,
+            keys[0] if keys else str(scope_key or ""),
+            keys,
+        )
+        if not scope.keys():
+            if scope_type == "project_id":
+                return self._v2_main_grid_cost_summary_rows_for_scope(
+                    scope,
+                    scope_key_fallback=str(scope_key or ""),
+                )
+            return []
+        try:
+            filters = CostSummaryFilter(
+                cost_owners=(
+                    frozenset(scope.keys())
+                    if scope.scope_type == "cost_owner"
+                    else frozenset()
+                ),
+                project_types=(
+                    frozenset(scope.keys())
+                    if scope.scope_type == "project_type"
+                    else frozenset()
+                ),
+                project_ids=(
+                    frozenset(scope.keys())
+                    if scope.scope_type == "project_id"
+                    else frozenset()
+                ),
+            )
+            api_view = self._v2_scoped_cost_summary_api_view(
+                scope,
+                filters=filters,
+            )
+            if api_view is not None:
+                rows = _scoped_confirmed_summary_rows(
+                    build_cost_summary_rows(
+                        self._costflow_db,
+                        filters=filters,
+                        user_id=self._current_user_id(),
+                        include_unconfirmed=False,
+                        presented_view=api_view,
+                    )
+                )
+                if rows:
+                    return rows
+        except Exception as exc:
+            print(f"_v2_scoped_summary_rows api warning: {exc}")
+        if self._v2_cloud_authority_active():
+            return self._v2_main_grid_cost_summary_rows_for_scope(
+                scope,
+                scope_key_fallback=str(scope_key or ""),
+            )
+        view = ScopedViewService(self._costflow_db).cost_summary(scope)
+        rows = []
+        for row in view.rows:
+            cells = {
+                key: "" if value is None else str(value)
+                for key, value in row.values.items()
+            }
+            rows.append(
+                GridRow(
+                    row_id=f"summary-{row.row_key}",
+                    record_id=-1,
+                    level=0,
+                    cells=cells,
+                    raw_cells=dict(row.values),
+                )
+            )
+        if rows:
+            return rows
+        return self._v2_main_grid_cost_summary_rows_for_scope(
+            scope,
+            scope_key_fallback=str(scope_key or ""),
+        )
+
+    def _v2_scoped_cost_summary_api_view(self, scope, *, filters=None):
+        if self._v2_cloud_authority_active():
+            raise RuntimeError(
+                "synchronous scoped Business API reads are disabled in cloud authority mode"
+            )
+        from costflow.services.business_api_read_models import (
+            load_cost_summary_view_for_desktop,
+        )
+        from costflow.services.project_views import CostSummaryFilter
+
+        if self._costflow_db is None:
+            return None
+        filters = filters or CostSummaryFilter(
+            cost_owners=(
+                frozenset(scope.keys())
+                if scope.scope_type == "cost_owner"
+                else frozenset()
+            ),
+            project_types=(
+                frozenset(scope.keys())
+                if scope.scope_type == "project_type"
+                else frozenset()
+            ),
+            project_ids=(
+                frozenset(scope.keys())
+                if scope.scope_type == "project_id"
+                else frozenset()
+            ),
+        )
+        return load_cost_summary_view_for_desktop(
+            self._costflow_db,
+            getattr(self, "_costflow_cloud", None),
+            filters=filters,
+            user_id=self._current_user_id(),
+            include_unconfirmed=False,
+        ).view
+
+    def _v2_scoped_project_ids_from_authority(self, scope) -> set[str]:
+        if self._v2_cloud_authority_active():
+            resolver = getattr(self, "_nav_resolve_project_ids", None)
+            if not callable(resolver):
+                return set()
+            return {
+                str(value or "").strip()
+                for value in resolver(scope)
+                if str(value or "").strip()
+            }
+        if scope.scope_type == "project_id":
+            return {
+                str(value or "").strip()
+                for value in scope.keys()
+                if str(value or "").strip()
+            }
+        view = self._v2_scoped_cost_summary_api_view(scope)
+        if view is None:
+            return set()
+        return {
+            str(
+                row.values.get("summary_project_id")
+                or row.values.get("project_id")
+                or row.row_key
+                or ""
+            ).strip()
+            for row in view.rows
+            if str(
+                row.values.get("summary_project_id")
+                or row.values.get("project_id")
+                or row.row_key
+                or ""
+            ).strip()
+        }
+
+    def _v2_scoped_project_info_rows(self, scope) -> list:
+        from costflow.services.scoped_views import ScopedViewService
+        from costflow.views.presenter import build_project_info_rows
+
+        if self._costflow_db is None:
+            return []
+        cloud_mode = self._v2_cloud_authority_active()
+        project_ids = (
+            self._v2_scoped_project_ids_from_authority(scope)
+            if cloud_mode
+            else ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
+        )
+        if not project_ids:
+            return []
+        try:
+            from costflow.services.business_api_read_models import (
+                load_project_info_view_for_desktop,
+            )
+
+            api_view = load_project_info_view_for_desktop(
+                self._costflow_db,
+                getattr(self, "_costflow_cloud", None),
+            ).view
+            rows = build_project_info_rows(
+                self._costflow_db,
+                presented_view=api_view,
+            )
+        except Exception as exc:
+            print(f"_v2_scoped_project_info_rows api warning: {exc}")
+            rows = [] if cloud_mode else build_project_info_rows(self._costflow_db)
+        return [
+            row
+            for row in rows
+            if str(row.raw_cells.get("project_id") or "") in project_ids
+        ]
+
+    def _v2_scoped_metrics_rows(self, scope) -> list:
+        from costflow.services.analysis_views import (
+            UnifiedAnalysisPresenter,
+            build_cost_metrics_analysis_view,
+        )
+        from costflow.services.scoped_views import ScopedViewService
+        from costflow.views.grid_columns import ViewMode
+        from costflow.views.scoped_workbench_dialog import (
+            _analysis_to_grid_row,
+            _flatten_analysis_rows,
+        )
+
+        if self._costflow_db is None:
+            return []
+        try:
+            api_view = self._v2_scoped_cost_summary_api_view(scope)
+            if api_view is not None:
+                view = build_cost_metrics_analysis_view(api_view)
+                return [
+                    _analysis_to_grid_row(row, ViewMode.METRICS)
+                    for row in _flatten_analysis_rows(view.rows)
+                ]
+        except Exception as exc:
+            print(f"_v2_scoped_metrics_rows api warning: {exc}")
+        if self._v2_cloud_authority_active():
+            return []
+        presenter = UnifiedAnalysisPresenter(
+            self._costflow_db,
+            self._costflow_cost_codes,
+        )
+        view = ScopedViewService(self._costflow_db).analysis_view(
+            scope,
+            presenter,
+            "build_cost_metrics_view",
+        )
+        return [
+            _analysis_to_grid_row(row, ViewMode.METRICS)
+            for row in _flatten_analysis_rows(view.rows)
+        ]
+
+    def _v2_request_scoped_workbench_bundle(self, dialog) -> bool:
+        """Load every scoped tab from one server-backed, session-bound scope."""
+        if not self._v2_cloud_authority_active():
+            return False
+        runtime = getattr(self, "_v2_cloud_runtime_instance", lambda: None)()
+        if runtime is None:
+            dialog.set_authority_unavailable(
+                "Cloud session is unavailable; scoped business data is hidden."
+            )
+            return False
+
+        project_ids = tuple(
+            sorted(
+                {
+                    str(value or "").strip()
+                    for value in (
+                        getattr(dialog, "_project_ids", None)
+                        or self._v2_scoped_project_ids_from_verified_catalog(dialog.scope)
+                    )
+                    if str(value or "").strip()
+                }
+            )
+        )
+        if not project_ids:
+            dialog.set_authority_unavailable(
+                "Verified cloud project scope is empty; local fallback is disabled."
+            )
+            return False
+
+        from costflow.services.cloud_runtime import CloudScope
+        from costflow.views.scoped_workbench_dialog import VIEW_BUTTONS
+        from costflow.workers.cloud_runtime_worker import CloudScopeBundleWorker
+
+        account_id = str(self.__dict__.get("_v2_cloud_account_id") or "")
+        org_id = str(self.__dict__.get("_v2_cloud_org_id") or "")
+        scope_project_id = project_ids[0] if len(project_ids) == 1 else "__org__"
+        scopes = tuple(
+            CloudScope(
+                account_id=account_id,
+                org_id=org_id,
+                project_id=scope_project_id,
+                view_key=mode.value,
+                project_ids=project_ids if len(project_ids) > 1 else (),
+            )
+            for mode, _label_key in VIEW_BUTTONS
+        )
+        generation = int(
+            self.__dict__.get("_v2_scoped_bundle_generation") or 0
+        ) + 1
+        self._v2_scoped_bundle_generation = generation
+        dialog_id = id(dialog)
+        previous = dict(
+            self.__dict__.get("_v2_scoped_bundle_workers") or {}
+        ).get(dialog_id)
+        if previous is not None:
+            cancel = getattr(previous, "cancel", None)
+            if callable(cancel):
+                cancel()
+        identity = (
+            dialog_id,
+            self._current_user_id(),
+            org_id,
+            project_ids,
+            str(dialog.scope.scope_type or ""),
+            tuple(dialog.scope.keys()),
+            id(runtime),
+            int(self.__dict__.get("_v2_cloud_transport_epoch") or 0),
+            self._v2_scoped_cloud_session_id(),
+        )
+        requests = self.__dict__.setdefault("_v2_scoped_bundle_requests", {})
+        workers = self.__dict__.setdefault("_v2_scoped_bundle_workers", {})
+        requests[dialog_id] = (generation, identity, dialog)
+        dialog.set_authority_loading(
+            "Loading verified cloud scope snapshots; stale rows are hidden."
+        )
+        worker = CloudScopeBundleWorker(
+            runtime=runtime,
+            scopes=scopes,
+            generation=generation,
+            request_identity=identity,
+            parent=self,
+        )
+        worker.loaded.connect(self._v2_on_scoped_workbench_bundle_loaded)
+        worker.failed.connect(self._v2_on_scoped_workbench_bundle_failed)
+        workers[dialog_id] = worker
+        retain = getattr(self, "_v2_retain_cloud_worker", None)
+        if callable(retain):
+            retain(worker)
+        worker.start()
+        return True
+
+    def _v2_scoped_project_ids_from_verified_catalog(self, scope) -> tuple[str, ...]:
+        """Resolve a picker scope only from the current verified project catalog."""
+        catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+        revision = str(
+            getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+        ).strip()
+        resolver = getattr(self, "_nav_resolve_project_ids", None)
+        if catalog and revision and callable(resolver):
+            project_ids = tuple(
+                sorted(
+                    {
+                        str(value or "").strip()
+                        for value in resolver(scope)
+                        if str(value or "").strip()
+                    }
+                )
+            )
+            if project_ids and set(project_ids).issubset(catalog):
+                return project_ids
+
+        current_project_id = str(
+            self.__dict__.get("_v2_cloud_project_id") or ""
+        ).strip()
+        requested_keys = {
+            str(value or "").strip()
+            for value in scope.keys()
+            if str(value or "").strip()
+        }
+        if (
+            current_project_id
+            and current_project_id != "__org__"
+            and str(scope.scope_type or "") == "project_id"
+            and requested_keys == {current_project_id}
+        ):
+            snapshot = self.__dict__.get("_v2_cloud_snapshot")
+            manifest = getattr(snapshot, "manifest", snapshot)
+            verified_scope = getattr(manifest, "scope", None)
+            if (
+                str(getattr(verified_scope, "account_id", "") or "")
+                == str(self.__dict__.get("_v2_cloud_account_id") or "")
+                and str(getattr(verified_scope, "org_id", "") or "")
+                == str(self.__dict__.get("_v2_cloud_org_id") or "")
+                and str(getattr(verified_scope, "project_id", "") or "")
+                == current_project_id
+                and str(getattr(manifest, "revision", "") or "").strip()
+                and str(getattr(manifest, "content_hash", "") or "").strip()
+            ):
+                return (current_project_id,)
+        return ()
+
+    def _v2_on_scoped_workbench_bundle_loaded(
+        self,
+        generation: int,
+        identity,
+        result,
+    ) -> None:
+        request = self._v2_take_scoped_bundle_request(generation, identity)
+        if request is None:
+            return
+        dialog, project_ids = request
+        current_identity = (
+            id(dialog),
+            self._current_user_id(),
+            str(self.__dict__.get("_v2_cloud_org_id") or ""),
+            project_ids,
+            str(dialog.scope.scope_type or ""),
+            tuple(dialog.scope.keys()),
+            id(getattr(self, "_v2_cloud_runtime_instance", lambda: None)()),
+            int(self.__dict__.get("_v2_cloud_transport_epoch") or 0),
+            self._v2_scoped_cloud_session_id(),
+        )
+        if tuple(identity) != current_identity:
+            dialog.set_authority_unavailable(
+                "Cloud session or scope changed; stale scoped rows remain hidden."
+            )
+            return
+        session_identity = tuple(dict(result or {}).get("session_identity") or ())
+        if (
+            len(session_identity) != 2
+            or str(session_identity[0] or "") != self._current_user_id()
+            or (
+                current_identity[-1]
+                and str(session_identity[1] or "") != current_identity[-1]
+            )
+        ):
+            dialog.set_authority_unavailable(
+                "Cloud session identity changed; scoped business data is hidden."
+            )
+            return
+
+        from costflow.services.cloud_runtime import canonical_content_hash
+        from costflow.views.grid_columns import ViewMode, visible_columns
+
+        snapshots = tuple(dict(result or {}).get("snapshots") or ())
+        expected_modes = (
+            ViewMode.COST_SUMMARY,
+            ViewMode.PROJECT_INFO,
+            ViewMode.FLOW,
+            ViewMode.COST_CODE,
+            ViewMode.SUPPLIER,
+            ViewMode.METRICS,
+            ViewMode.FEE_CATEGORY,
+        )
+        if len(snapshots) != len(expected_modes):
+            dialog.set_authority_unavailable(
+                "Cloud scoped authority bundle is incomplete."
+            )
+            return
+        rows_by_mode = {}
+        columns_by_mode = {}
+        context_by_mode = {}
+        binding = []
+        try:
+            for mode, snapshot in zip(expected_modes, snapshots, strict=True):
+                if str(getattr(getattr(snapshot, "scope", None), "view_key", "")) != mode.value:
+                    raise ValueError("scoped snapshot view identity mismatch")
+                rows, flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(
+                    snapshot,
+                    mode,
+                    hidden_keys=set(),
+                )
+                rows_by_mode[mode] = rows
+                columns_by_mode[mode] = visible_columns(mode, set())
+                context_by_mode[mode] = {
+                    "snapshot": snapshot,
+                    "row_metadata": metadata,
+                    "flat_layout": bool(flat_layout),
+                }
+                binding.append(
+                    {
+                        "view_key": mode.value,
+                        "revision": str(getattr(snapshot, "revision", "") or ""),
+                        "content_hash": str(
+                            getattr(snapshot, "content_hash", "") or ""
+                        ),
+                    }
+                )
+            revision = f"scoped:{canonical_content_hash({'project_ids': project_ids, 'views': binding})[:24]}"
+            dialog.set_authoritative_bundle(
+                rows_by_mode=rows_by_mode,
+                columns_by_mode=columns_by_mode,
+                context_by_mode=context_by_mode,
+                project_ids=project_ids,
+                revision=revision,
+            )
+        except Exception as exc:
+            dialog.set_authority_unavailable(
+                f"Cloud scoped authority validation failed: {exc}"
+            )
+
+    def _v2_on_scoped_workbench_bundle_failed(
+        self,
+        generation: int,
+        identity,
+        error,
+    ) -> None:
+        request = self._v2_take_scoped_bundle_request(generation, identity)
+        if request is None:
+            return
+        dialog, _project_ids = request
+        if self._v2_scoped_auth_failure(error):
+            self._v2_on_cloud_session_lost(str(error))
+            return
+        dialog.set_authority_unavailable(
+            f"Cloud scoped authority is unavailable; local fallback is disabled: {error}"
+        )
+
+    def _v2_take_scoped_bundle_request(self, generation: int, identity):
+        dialog_id = int(tuple(identity)[0]) if tuple(identity) else 0
+        requests = self.__dict__.setdefault("_v2_scoped_bundle_requests", {})
+        stored = requests.get(dialog_id)
+        if (
+            stored is None
+            or int(stored[0]) != int(generation)
+            or tuple(stored[1]) != tuple(identity)
+        ):
+            return None
+        _stored_generation, _stored_identity, dialog = requests.pop(dialog_id)
+        self.__dict__.setdefault("_v2_scoped_bundle_workers", {}).pop(
+            dialog_id,
+            None,
+        )
+        return dialog, tuple(identity[3])
+
+    def _v2_clear_scoped_workbench_authority(self, reason: str) -> None:
+        """Cancel every scoped generation and hide all previously verified rows."""
+        self._v2_scoped_bundle_generation = int(
+            self.__dict__.get("_v2_scoped_bundle_generation") or 0
+        ) + 1
+        for worker in tuple(
+            dict(self.__dict__.get("_v2_scoped_bundle_workers") or {}).values()
+        ):
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                cancel()
+        self._v2_scoped_bundle_workers = {}
+        self._v2_scoped_bundle_requests = {}
+        self._nav_cloud_project_catalog = {}
+        self._nav_cloud_project_catalog_revision = ""
+        for dialog in tuple(getattr(self, "_v2_scoped_dialogs", ()) or ()):
+            try:
+                dialog.set_authority_unavailable(str(reason or "Cloud authority is unavailable."))
+            except RuntimeError:
+                continue
+
+    def _v2_refresh_scoped_workbench_authority(self) -> None:
+        """Revalidate every open scope after a revision or reconnect boundary."""
+        for dialog in tuple(getattr(self, "_v2_scoped_dialogs", ()) or ()):
+            try:
+                self._v2_request_scoped_workbench_bundle(dialog)
+            except RuntimeError:
+                continue
+
+    def _v2_open_scoped_cost_summary_window(
+        self,
+        scope_type: str,
+        scope_key: str,
+        scope_keys=None,
+    ):
+        """Construct and wire one scoped workbench through the authority controller."""
+        from costflow.services.scoped_views import Scope
+        from costflow.views.scoped_workbench_dialog import ScopedWorkbenchDialog
+
+        if not self._v2_scoped_workbench_authority_available():
+            return None
+        keys = tuple(
+            str(value).strip()
+            for value in (scope_keys or (scope_key,))
+            if str(value).strip()
+        )
+        if not keys:
+            QMessageBox.information(
+                self,
+                "独立作用域窗口",
+                "请先选择至少一个作用域。",
+            )
+            return None
+        scope = Scope(scope_type, keys[0], keys)
+        cloud_mode = self._v2_cloud_authority_active()
+        if not cloud_mode:
+            self._v2_prepare_scoped_workbench_data(scope)
+
+        def module_action(action_id: str) -> None:
+            view_mode = {
+                "modules.contract_ledger": "contract_ledger",
+                "modules.labor_analysis": "flow",
+                "modules.worker_maintenance": "worker_roster",
+                "modules.supplier_maintenance": "supplier",
+            }.get(str(action_id or ""))
+            if view_mode is None:
+                QMessageBox.information(
+                    self,
+                    "独立作用域窗口",
+                    f"未注册的模块操作：{action_id}",
+                )
+                return
+            self._nav_apply_scoped(scope, view_mode)
+
+        dialog_kwargs = {
+            "cost_codes": self._costflow_cost_codes,
+            "dropdown_provider": getattr(self, "_dropdown_options", None),
+            "on_module_action": module_action,
+            "parent": self,
+        }
+        if cloud_mode:
+            project_ids = self._v2_scoped_project_ids_from_verified_catalog(scope)
+            if not project_ids:
+                QMessageBox.warning(
+                    self,
+                    "Cloud scope unavailable",
+                    "Verified cloud project scope is empty; local fallback is disabled.",
+                )
+                return None
+            dialog_kwargs.update(
+                cloud_authority=True,
+                authoritative_project_ids=project_ids,
+            )
+        else:
+            dialog_kwargs.update(
+                summary_rows_provider=lambda active_scope: self._v2_scoped_summary_rows(
+                    active_scope.scope_type,
+                    active_scope.scope_key,
+                    active_scope.keys(),
+                ),
+                project_info_rows_provider=self._v2_scoped_project_info_rows,
+                metrics_rows_provider=self._v2_scoped_metrics_rows,
+                fallback_summary_rows=lambda active_scope: self._v2_scoped_summary_rows(
+                    active_scope.scope_type,
+                    active_scope.scope_key,
+                    active_scope.keys(),
+                ),
+                on_cell_edited=self._v2_on_cell_edited,
+            )
+        dialog = ScopedWorkbenchDialog(
+            self._costflow_db,
+            scope,
+            **dialog_kwargs,
+        )
+        if cloud_mode:
+            dialog._on_cell_edited = (
+                lambda row_id, col_key, old, new: self._v2_submit_scoped_authoritative_cell_edit(
+                    dialog,
+                    row_id,
+                    col_key,
+                    old,
+                    new,
+                )
+            )
+            dialog._on_authority_refresh = (
+                lambda: self._v2_request_scoped_workbench_bundle(dialog)
+            )
+
+        dialog._on_context_request = (
+            lambda row_id, col_key, pos: self._v2_scoped_grid_context_stub(
+                dialog,
+                row_id,
+                col_key,
+                pos,
+            )
+        )
+        dialog._on_header_menu_request = (
+            lambda col_key, global_pos: self._v2_show_grid_header_menu(
+                col_key,
+                global_pos,
+                grid=dialog.grid,
+                state_owner=dialog,
+            )
+        )
+        scoped_dialogs = getattr(self, "_v2_scoped_dialogs", [])
+        scoped_dialogs.append(dialog)
+        self._v2_scoped_dialogs = scoped_dialogs
+        dialog.show()
+        if cloud_mode:
+            self._v2_request_scoped_workbench_bundle(dialog)
+        return dialog
+
+    def _v2_scoped_cloud_session_id(self) -> str:
+        provider = getattr(
+            getattr(self, "_costflow_cloud", None),
+            "session_id",
+            None,
+        )
+        if not callable(provider):
+            return ""
+        try:
+            return str(provider() or "")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _v2_scoped_auth_failure(error) -> bool:
+        from costflow.services.business_api_client import BusinessApiAuthError
+        from costflow.services.cloud_runtime import CloudRuntimeAuthError
+
+        return isinstance(error, (BusinessApiAuthError, CloudRuntimeAuthError))

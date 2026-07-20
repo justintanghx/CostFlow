@@ -269,24 +269,13 @@ def _require_org_access(provider: PostgresSourceDataProvider, user: UserContext)
 
 
 def _require_project_access(project_id: str, user: UserContext) -> None:
-    clean_project = str(project_id or "").strip()
-    if str(user.role or "").strip() in {"super_admin", "admin"}:
-        return
-    if clean_project not in {str(item or "").strip() for item in user.project_ids}:
-        raise HTTPException(status_code=403, detail={"code": "project_access_denied"})
+    # Project grants limit edits, not reads of authoritative source rows.
+    del project_id, user
 
 
 def _require_row_access(payload: Mapping[str, Any], user: UserContext) -> None:
-    if str(user.role or "").strip() in {"super_admin", "admin"}:
-        return
-    recognized = {
-        str(item or "").strip() for item in payload.get("recognized_project_ids") or () if item
-    }
-    if not recognized:
-        return
-    allowed = {str(item or "").strip() for item in user.project_ids if item}
-    if not recognized.intersection(allowed):
-        raise HTTPException(status_code=403, detail={"code": "project_access_denied"})
+    # Authentication and organization identity are checked by the router.
+    del payload, user
 
 
 def _source_data_row(row: Mapping[str, Any], *, projection_revision: int) -> dict[str, Any]:

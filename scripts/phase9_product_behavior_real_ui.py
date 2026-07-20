@@ -1,9 +1,9 @@
 """Drive fail-closed PRODUCT behavior observations through real Qt objects.
 
-The historical 2.1.27 run is feature/semantic reference only.  This harness
-never samples elapsed time and never emits performance measurements.  The
-current-candidate run is likewise a pre-freeze behavior pass; formal 2.2.2
-performance evidence remains the separate final-H signed-byte runner phase.
+The historical baseline is reference-only.  This harness never samples elapsed
+time and never emits performance measurements.  The current-side run produces
+only ``candidate_behavior`` evidence from the exact source candidate; signed
+GUI acceptance and performance use separate evidence contracts.
 
 The driver is intentionally built in.  Arbitrary ``build_probe`` modules are
 not accepted because a synthetic ``QMainWindow`` can otherwise masquerade as
@@ -2129,6 +2129,7 @@ def run_harness(
 ) -> dict[str, Any]:
     if kind not in {"old", "current"}:
         raise HarnessError("kind must be old or current")
+    evidence_phase = "behavior" if kind == "old" else "candidate_behavior"
     contract = _json_object(contract_path, "contract")
     fixture = _json_object(fixture_path, "fixture")
     inventory = _json_object(entry_inventory_path, "entry inventory")
@@ -2180,7 +2181,7 @@ def run_harness(
         with _isolated_environment(profile_root):
             context = HarnessContext(
                 kind=kind,
-                phase="behavior",
+                phase=evidence_phase,
                 fixture=fixture,
                 fixture_path=fixture_path.resolve(),
                 profile_root=profile_root,
@@ -2418,13 +2419,10 @@ def run_harness(
             finally:
                 app.processEvents()
 
-    performance_target = "REFERENCE_ONLY_NOT_MEASURED" if kind == "old" else "PENDING_FINAL_H"
     payload = {
         "schema": OBSERVATIONS_SCHEMA,
-        "evidence_phase": "behavior",
+        "evidence_phase": evidence_phase,
         "fixture_sha256": fixture_sha256,
-        "performance_target": performance_target,
-        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
         "isolation": {
             "disposable_profile": True,
             "host_business_data_access": False,
@@ -2461,7 +2459,10 @@ def run_harness(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=("old", "current"), required=True)
+    # Formal 2.2.2 evidence never launches a historical client.  Historical
+    # helper code remains importable for focused unit tests only; the executable
+    # evidence entry accepts the exact-H current candidate exclusively.
+    parser.add_argument("--kind", choices=("current",), required=True)
     parser.add_argument("--contract", type=Path, required=True)
     parser.add_argument("--entry-inventory", type=Path, required=True)
     parser.add_argument("--runtime-required-manifest", type=Path)
@@ -2500,7 +2501,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 json.dump(
                     {
                         "schema": OBSERVATIONS_SCHEMA,
-                        "evidence_phase": "behavior",
+                        "evidence_phase": (
+                            "behavior" if args.kind == "old" else "candidate_behavior"
+                        ),
                         "ready": False,
                         "kind": args.kind,
                         "error": str(exc),

@@ -10,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from costflow.db import OffProcessCostDAO, SettingsDAO
@@ -34,6 +36,7 @@ from costflow.services.project_views import (
 
 from .business_api_client import (
     ANALYSIS_PROJECTION_VIEW_KEYS,
+    BusinessApiAuthError,
     BusinessApiError,
     ConditionalReadResult,
     build_business_api_client_from_cloud,
@@ -57,12 +60,66 @@ MASTER_DATA_AFFECTED_READ_MODELS = (
     "permissions_self",
 )
 _READ_CACHES: dict[str, BusinessApiReadCache] = {}
-ANALYSIS_PROJECTION_SCHEMA_VERSION = "analysis_projection.v1"
+ANALYSIS_PROJECTION_SCHEMA_VERSION = "analysis_projection.v2"
 ANALYSIS_PROJECTION_VALUE_FIELDS = {
     "cost_code": frozenset(
-        {"scope_cost_code", "flow_count", "split_amount", "flow_cost_codes"}
+        {
+            "row_kind",
+            "parent_row_key",
+            "cost_code_level",
+            "is_group",
+            "merge_group",
+            "scope_cost_code",
+            "cost_code_description",
+            "cost_code_description_zh",
+            "bg_amount",
+            "subject_dynamic_cost",
+            "subject_incurred_dynamic_cost",
+            "subject_unincurred_dynamic_cost",
+            "subject_budget_overrun",
+            "subject_budget_surplus",
+            "subject_contract_names",
+            "subject_contract_amount",
+            "subject_contract_commitment",
+            "footer_own",
+            "flow_count",
+            "flow_amount",
+            "split_amount",
+            "source_key",
+            "record_key",
+            "row_id",
+            "record_id",
+            "project_id",
+            "project_name",
+            "request_no",
+            "flow_type",
+            "flow_status",
+            "vendor_name",
+            "flow_reason",
+            "flow_details",
+            "flow_cost_code",
+            "contract_ids",
+        }
     ),
-    "fee_category": frozenset({"fee_category", "flow_count", "split_amount"}),
+    "fee_category": frozenset(
+        {
+            "row_kind",
+            "parent_row_key",
+            "cost_code_level",
+            "is_group",
+            "merge_group",
+            "fee_category",
+            "scope_cost_code",
+            "cost_code_description",
+            "cost_code_description_zh",
+            "fee_budget_amount",
+            "fee_incurred_dynamic_cost",
+            "fee_unincurred_dynamic_cost",
+            "fee_dynamic_cost",
+            "fee_budget_overrun",
+            "fee_budget_surplus",
+        }
+    ),
     "metrics": frozenset(
         {
             "project_id",
@@ -108,10 +165,31 @@ class EditBusinessPermissionResult:
 
 
 @dataclass(frozen=True)
+class BusinessPermissionSnapshotReadResult:
+    """One complete, immutable online permission snapshot for requested scopes."""
+
+    user_id: str
+    project_uids: tuple[str, ...]
+    decisions: Mapping[tuple[str, str], EditBusinessPermissionResult]
+    source: str
+    snapshot_versions: Mapping[str, str] = field(default_factory=dict)
+    diagnostic: str = ""
+
+
+@dataclass(frozen=True)
 class OffProcessCostReadResult:
     rows: list[dict[str, Any]]
     source: str
     snapshot_version: str = ""
+
+
+@dataclass(frozen=True)
+class ProjectMappingSnapshotReadResult:
+    metadata: Mapping[str, Mapping[str, Any]]
+    source: str
+    snapshot_version: str = ""
+    canonical_hash: str = ""
+    diagnostic: str = ""
 
 
 @dataclass(frozen=True)
@@ -219,6 +297,8 @@ def analysis_projection_cache_key_for_desktop(
 
 
 def business_api_read_models_enabled(db) -> bool:
+    if bool(getattr(db, "cloud_authority_guard_active", False)):
+        return True
     raw = str(os.environ.get(ENV_BUSINESS_API_READ_MODELS, "") or "").strip()
     if raw:
         return raw.casefold() in {"1", "true", "yes", "on"}
@@ -230,6 +310,8 @@ def business_api_read_models_enabled(db) -> bool:
 
 
 def business_api_local_fallback_allowed(db) -> bool:
+    if bool(getattr(db, "cloud_authority_guard_active", False)):
+        return False
     raw = str(os.environ.get(ENV_BUSINESS_API_ALLOW_LOCAL_FALLBACK, "") or "").strip()
     if raw:
         return raw.casefold() in {"1", "true", "yes", "on"}
@@ -347,23 +429,12 @@ def load_master_indexes_for_desktop(
                     "vendors": str(vendor_envelope.get("snapshot_version") or ""),
                 },
             )
+    except BusinessApiAuthError:
+        raise
     except BusinessApiError as exc:
         print(f"business api master-index read warning: {exc}")
     except Exception as exc:
         print(f"business api master-index unexpected warning: {exc}")
-
-    project_envelope = load_cached_read_model_envelope(db, "projects", account_id=account_id)
-    vendor_envelope = load_cached_read_model_envelope(db, "vendors", account_id=account_id)
-    if project_envelope and vendor_envelope:
-        return MasterIndexReadResult(
-            projects=_projects_from_envelope(project_envelope),
-            vendors=_vendors_from_envelope(vendor_envelope),
-            source="api_cache",
-            snapshot_versions={
-                "projects": str(project_envelope.get("snapshot_version") or ""),
-                "vendors": str(vendor_envelope.get("snapshot_version") or ""),
-            },
-        )
 
     if not business_api_local_fallback_allowed(db):
         return MasterIndexReadResult(
@@ -403,18 +474,13 @@ def load_project_info_view_for_desktop(
                 source="api_live",
                 snapshot_version=str(envelope.get("snapshot_version") or ""),
             )
+    except BusinessApiAuthError:
+        raise
     except BusinessApiError as exc:
         print(f"business api project-info read warning: {exc}")
     except Exception as exc:
         print(f"business api project-info unexpected warning: {exc}")
 
-    cached = load_cached_read_model_envelope(db, "project_info", account_id=account_id)
-    if cached:
-        return ReadModelViewResult(
-            view=_presented_view_from_envelope(cached),
-            source="api_cache",
-            snapshot_version=str(cached.get("snapshot_version") or ""),
-        )
     if not local_fallback_allowed:
         return ReadModelViewResult(
             view=_empty_presented_view("project_info"),
@@ -485,34 +551,130 @@ def load_cost_summary_view_for_desktop(
                 source="api_live",
                 snapshot_version=str(envelope.get("snapshot_version") or ""),
             )
+    except BusinessApiAuthError:
+        raise
     except BusinessApiError as exc:
         print(f"business api cost-summary read warning: {exc}")
     except Exception as exc:
         print(f"business api cost-summary unexpected warning: {exc}")
 
-    cached = load_cached_read_model_envelope(
-        db, "cost_summary", scope=scope, account_id=account_id
-    )
-    if cached:
-        view = _presented_view_from_envelope(cached)
-        if view is not None:
-            return ReadModelViewResult(
-                view=view,
-                source="api_cache",
-                snapshot_version=str(cached.get("snapshot_version") or ""),
-            )
-        if cached_only:
-            return ReadModelViewResult(
-                view=None,
-                source="api_cache",
-                snapshot_version=str(cached.get("snapshot_version") or ""),
-            )
     if not local_fallback_allowed:
         return ReadModelViewResult(
             view=_empty_presented_view("cost_summary"),
             source=API_UNAVAILABLE_SOURCE,
         )
     return ReadModelViewResult(view=local_view, source="local_db")
+
+
+def load_business_permission_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    user_id: str,
+    project_uid: str,
+    action: str,
+) -> EditBusinessPermissionResult:
+    enabled = business_api_read_models_enabled(db)
+    if not enabled:
+        return _local_business_permission(
+            db,
+            user_id=user_id,
+            project_uid=project_uid,
+            action=action,
+        )
+
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if client.is_available():
+            envelope = client.read_self_permissions(project_uid=project_uid)
+            parsed = _business_permission_from_envelope(
+                envelope,
+                source="api_live",
+                action=action,
+            )
+            if parsed is not None:
+                return parsed
+    except BusinessApiAuthError:
+        raise
+    except BusinessApiError as exc:
+        print(f"business api permission read warning: {exc}")
+    except Exception as exc:
+        print(f"business api permission unexpected warning: {exc}")
+
+    return EditBusinessPermissionResult(
+        allowed=False,
+        reason="business API permission read is unavailable",
+        source=API_UNAVAILABLE_SOURCE,
+    )
+
+
+def load_business_permission_snapshot_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    user_id: str,
+    project_uids: tuple[str, ...] = (),
+) -> BusinessPermissionSnapshotReadResult:
+    """Load all effective actions for global plus requested project scopes.
+
+    The desktop calls this only from a worker.  A partially loaded or malformed
+    set is never published: every requested scope must bind to the same user and
+    contain the complete server-side action contract.
+    """
+    clean_user_id = str(user_id or "").strip()
+    clean_projects = tuple(
+        sorted(
+            {
+                str(project_uid or "").strip()
+                for project_uid in project_uids
+                if str(project_uid or "").strip()
+            }
+        )
+    )
+    if not clean_user_id:
+        return _unavailable_business_permission_snapshot(
+            clean_user_id,
+            clean_projects,
+            "permission snapshot user identity is missing",
+        )
+    try:
+        # This loader is the online permission authority itself, not an optional
+        # business-view feature.  A stale device setting must not disable it
+        # after a CloudRuntime session has been configured.
+        client = build_business_api_client_from_cloud(db, cloud)
+        if not client.is_available():
+            raise BusinessApiError("business api is unavailable")
+        decisions: dict[tuple[str, str], EditBusinessPermissionResult] = {}
+        snapshot_versions: dict[str, str] = {}
+        for project_uid in ("", *clean_projects):
+            envelope = client.read_self_permissions(project_uid=project_uid)
+            parsed, snapshot_version = _business_permission_snapshot_from_envelope(
+                envelope,
+                expected_user_id=clean_user_id,
+                expected_project_uid=project_uid,
+            )
+            decisions.update(parsed)
+            snapshot_versions[project_uid] = snapshot_version
+        return BusinessPermissionSnapshotReadResult(
+            user_id=clean_user_id,
+            project_uids=clean_projects,
+            decisions=MappingProxyType(decisions),
+            source="api_live",
+            snapshot_versions=MappingProxyType(snapshot_versions),
+        )
+    except BusinessApiAuthError:
+        raise
+    except BusinessApiError as exc:
+        diagnostic = str(exc) or type(exc).__name__
+        print(f"business api permission snapshot warning: {diagnostic}")
+    except Exception as exc:  # noqa: BLE001 - complete snapshot is fail-closed
+        diagnostic = str(exc) or type(exc).__name__
+        print(f"business api permission snapshot unexpected warning: {diagnostic}")
+    return _unavailable_business_permission_snapshot(
+        clean_user_id,
+        clean_projects,
+        diagnostic,
+    )
 
 
 def load_edit_business_permission_for_desktop(
@@ -522,58 +684,15 @@ def load_edit_business_permission_for_desktop(
     user_id: str,
     project_uid: str,
 ) -> EditBusinessPermissionResult:
-    enabled = business_api_read_models_enabled(db)
-    local_fallback_allowed = business_api_local_fallback_allowed(db)
-    account_id = _cloud_account_id(cloud)
-    if not enabled:
-        fallback = _local_edit_business_permission(
-            db,
-            user_id=user_id,
-            project_uid=project_uid,
-        )
-        return fallback
+    from .permission_contract import ACTION_EDIT_BUSINESS
 
-    scope = {"user_id": str(user_id or ""), "project_uid": str(project_uid or "")}
-    try:
-        client = build_business_api_client_from_cloud(db, cloud)
-        if client.is_available():
-            envelope = client.read_self_permissions(project_uid=project_uid)
-            cache_read_model_envelope(
-                db, "permissions_self", envelope, scope=scope, account_id=account_id
-            )
-            parsed = _edit_business_permission_from_envelope(
-                envelope,
-                source="api_live",
-            )
-            if parsed is not None:
-                return parsed
-    except BusinessApiError as exc:
-        print(f"business api permission read warning: {exc}")
-    except Exception as exc:
-        print(f"business api permission unexpected warning: {exc}")
-
-    cached = load_cached_read_model_envelope(
-        db, "permissions_self", scope=scope, account_id=account_id
-    )
-    if cached:
-        parsed = _edit_business_permission_from_envelope(
-            cached,
-            source="api_cache",
-        )
-        if parsed is not None:
-            return parsed
-    if not local_fallback_allowed:
-        return EditBusinessPermissionResult(
-            allowed=False,
-            reason="business API permission read is unavailable",
-            source=API_UNAVAILABLE_SOURCE,
-        )
-    fallback = _local_edit_business_permission(
+    return load_business_permission_for_desktop(
         db,
+        cloud,
         user_id=user_id,
         project_uid=project_uid,
+        action=ACTION_EDIT_BUSINESS,
     )
-    return fallback
 
 
 def load_off_process_costs_for_desktop(
@@ -601,19 +720,12 @@ def load_off_process_costs_for_desktop(
             )
             if parsed is not None:
                 return parsed
+    except BusinessApiAuthError:
+        raise
     except BusinessApiError as exc:
         print(f"business api off-process read warning: {exc}")
     except Exception as exc:
         print(f"business api off-process unexpected warning: {exc}")
-
-    cached = load_cached_read_model_envelope(db, "off_process_costs", account_id=account_id)
-    if cached:
-        parsed = _off_process_costs_from_envelope(
-            cached,
-            source="api_cache",
-        )
-        if parsed is not None:
-            return parsed
 
     if not local_fallback_allowed:
         return OffProcessCostReadResult(
@@ -625,6 +737,40 @@ def load_off_process_costs_for_desktop(
         rows=local_fallback,
         source="local_db",
     )
+
+
+def load_project_mapping_snapshot_for_desktop(
+    db,
+    cloud: CloudClient | None,
+    *,
+    source_project_tokens: tuple[str, ...],
+) -> ProjectMappingSnapshotReadResult:
+    """Load and verify one immutable mapping snapshot for the exact editor scope."""
+    tokens = tuple(str(token or "").strip() for token in source_project_tokens)
+    if (
+        not tokens
+        or any(not token or ":" in token for token in tokens)
+        or len(set(tokens)) != len(tokens)
+        or len({token.casefold() for token in tokens}) != len(tokens)
+    ):
+        return _unavailable_project_mapping_snapshot("project mapping request identity is invalid")
+    if not business_api_read_models_enabled(db):
+        return _unavailable_project_mapping_snapshot("business api read models are disabled")
+    try:
+        client = build_business_api_client_from_cloud(db, cloud)
+        if not client.is_available():
+            return _unavailable_project_mapping_snapshot("business api is unavailable")
+        envelope = client.read_project_mappings(tokens)
+        return _project_mapping_snapshot_from_envelope(envelope, expected_tokens=tokens)
+    except BusinessApiAuthError:
+        raise
+    except BusinessApiError as exc:
+        diagnostic = str(exc) or type(exc).__name__
+        print(f"business api project-mapping snapshot warning: {diagnostic}")
+    except Exception as exc:  # noqa: BLE001 - verified snapshot failure is fail-closed
+        diagnostic = str(exc) or type(exc).__name__
+        print(f"business api project-mapping snapshot unexpected warning: {diagnostic}")
+    return _unavailable_project_mapping_snapshot(diagnostic)
 
 
 def load_source_transactions_for_desktop(
@@ -704,6 +850,8 @@ def load_source_transactions_for_desktop(
                 snapshot_version=str(combined.get("snapshot_version") or ""),
                 content_hash=str(combined.get("content_hash") or ""),
             )
+    except BusinessApiAuthError:
+        raise
     except BusinessApiError as exc:
         print(f"business api source-transactions read warning: {exc}")
         diagnostic = str(exc)
@@ -713,17 +861,74 @@ def load_source_transactions_for_desktop(
     else:
         diagnostic = "business api is unavailable"
 
-    cached = load_cached_read_model_envelope(
-        db, "source_transactions", scope=scope, account_id=account_id
-    )
-    if cached:
-        parsed = _source_transactions_from_envelope(cached, source="api_cache")
-        if parsed is not None:
-            return parsed
     return SourceTransactionsReadResult(
         records=[],
         source=API_UNAVAILABLE_SOURCE,
         diagnostic=diagnostic,
+    )
+
+
+def _project_mapping_snapshot_from_envelope(
+    envelope: dict[str, Any],
+    *,
+    expected_tokens: tuple[str, ...],
+) -> ProjectMappingSnapshotReadResult:
+    if not isinstance(envelope, dict) or envelope.get("read_model") != "project_mappings":
+        raise BusinessApiError("project mapping snapshot read model is invalid")
+    scope = envelope.get("scope")
+    if not isinstance(scope, dict) or tuple(scope.get("source_project_tokens") or ()) != expected_tokens:
+        raise BusinessApiError("project mapping snapshot scope identity is invalid")
+    payload = envelope.get("payload")
+    if not isinstance(payload, dict) or payload.get("schema_version") != "project_mappings.v1":
+        raise BusinessApiError("project mapping snapshot schema is invalid")
+    if tuple(payload.get("source_project_tokens") or ()) != expected_tokens:
+        raise BusinessApiError("project mapping snapshot payload scope identity is invalid")
+    projection_revision = str(payload.get("projection_revision") or "").strip()
+    if not projection_revision or str(envelope.get("snapshot_version") or "") != projection_revision:
+        raise BusinessApiError("project mapping snapshot revision binding is invalid")
+    declared_hash = str(payload.get("canonical_hash") or "").strip()
+    canonical_payload = dict(payload)
+    canonical_payload.pop("canonical_hash", None)
+    if not declared_hash or declared_hash != _canonical_json_hash(canonical_payload):
+        raise BusinessApiError("project mapping snapshot hash is invalid")
+    rows = payload.get("mappings")
+    if not isinstance(rows, list):
+        raise BusinessApiError("project mapping snapshot rows are malformed")
+    identities = [
+        str(row.get("source_project_token") or "").strip()
+        for row in rows
+        if isinstance(row, dict)
+    ]
+    if (
+        len(identities) != len(rows)
+        or tuple(identities) != expected_tokens
+        or len(set(identities)) != len(identities)
+        or len({identity.casefold() for identity in identities}) != len(identities)
+    ):
+        raise BusinessApiError(
+            "project mapping snapshot identity is missing, duplicated, or reordered"
+        )
+    metadata = MappingProxyType(
+        {
+            identity.casefold(): MappingProxyType(dict(row))
+            for identity, row in zip(identities, rows, strict=True)
+        }
+    )
+    return ProjectMappingSnapshotReadResult(
+        metadata=metadata,
+        source="api_live",
+        snapshot_version=projection_revision,
+        canonical_hash=declared_hash,
+    )
+
+
+def _unavailable_project_mapping_snapshot(
+    diagnostic: str,
+) -> ProjectMappingSnapshotReadResult:
+    return ProjectMappingSnapshotReadResult(
+        metadata=MappingProxyType({}),
+        source=API_UNAVAILABLE_SOURCE,
+        diagnostic=str(diagnostic or "project mapping snapshot is unavailable"),
     )
 
 
@@ -786,17 +991,10 @@ def load_flow_projection_for_desktop(
             ),
         )
         return flow_projection_result_from_entry(written, source="api_live")
-    except Exception as exc:  # noqa: BLE001 - fail closed to complete encrypted cache only
+    except BusinessApiAuthError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - online validation is mandatory
         diagnostic = str(exc) or type(exc).__name__
-
-    cached = _safe_cache_entry(cache, key)
-    if cached is not None:
-        source = "api_cache" if cached.fresh else "api_cache_stale"
-        return flow_projection_result_from_entry(
-            cached,
-            source=source,
-            diagnostic=diagnostic,
-        )
     return _unavailable_flow_projection(diagnostic or "business api is unavailable")
 
 
@@ -1042,6 +1240,14 @@ def load_analysis_projection_for_desktop(
         page_size=clean_page_size,
     )
     cached = _safe_cache_entry(cache, key)
+    cached_diagnostic = ""
+    if cached is not None:
+        cached_probe = analysis_projection_result_from_entry(
+            cached,
+            source="api_cache",
+        )
+        if cached_probe.source == API_UNAVAILABLE_SOURCE:
+            cached_diagnostic = cached_probe.diagnostic
     enabled = (
         business_api_read_models_enabled(db)
         if read_models_enabled is None
@@ -1097,20 +1303,12 @@ def load_analysis_projection_for_desktop(
             canonical_hash=str(payload.get("aggregate_hash") or ""),
         )
         return analysis_projection_result_from_entry(written, source="api_live")
-    except Exception as exc:  # noqa: BLE001 - fail closed to complete encrypted cache only
+    except BusinessApiAuthError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - online validation is mandatory
         diagnostic = str(exc) or type(exc).__name__
-
-    cached = _safe_cache_entry(cache, key)
-    if cached is not None:
-        source = "api_cache" if cached.fresh else "api_cache_stale"
-        result = analysis_projection_result_from_entry(
-            cached,
-            source=source,
-            diagnostic=diagnostic,
-        )
-        if result.source != API_UNAVAILABLE_SOURCE:
-            return result
-        diagnostic = result.diagnostic or diagnostic
+        if cached_diagnostic:
+            diagnostic = f"{cached_diagnostic}; online validation failed: {diagnostic}"
     return _unavailable_analysis_projection(
         clean_view_key,
         diagnostic or "business api is unavailable",
@@ -1428,12 +1626,91 @@ def _analysis_projection_row(row: Any, view_key: str) -> dict[str, Any]:
     expected_fields = ANALYSIS_PROJECTION_VALUE_FIELDS[_analysis_view_key(view_key)]
     if set(values) != expected_fields:
         raise BusinessApiError("analysis projection display aliases are malformed")
+    _validate_analysis_presentation_row(
+        view_key=view_key,
+        row_key=row_key,
+        values=values,
+    )
     return {
         "row_key": row_key,
         "section": section,
         "group_key": group_key,
         "values": dict(values),
     }
+
+
+def _validate_analysis_presentation_row(
+    *,
+    view_key: str,
+    row_key: str,
+    values: dict[str, Any],
+) -> None:
+    if view_key not in {"cost_code", "fee_category"}:
+        return
+    row_kind = str(values.get("row_kind") or "")
+    parent_row_key = str(values.get("parent_row_key") or "")
+    merge_group = str(values.get("merge_group") or "")
+    cost_code_level = values.get("cost_code_level")
+    is_group = values.get("is_group")
+    if (
+        row_kind not in {"header", "detail"}
+        or type(cost_code_level) is not int
+        or int(cost_code_level) not in {1, 2, 3, 4}
+        or type(is_group) is not bool
+        or not merge_group
+    ):
+        raise BusinessApiError("analysis projection presentation metadata is malformed")
+    if row_kind == "header":
+        if parent_row_key or is_group is not True:
+            raise BusinessApiError("analysis projection header hierarchy is malformed")
+    elif (
+        not parent_row_key
+        or parent_row_key == row_key
+        or is_group is not False
+    ):
+        raise BusinessApiError("analysis projection detail hierarchy is malformed")
+    if view_key == "cost_code" and row_kind == "detail":
+        if not all(
+            str(values.get(field) or "").strip()
+            for field in ("source_key", "record_key", "row_id")
+        ):
+            raise BusinessApiError(
+                "analysis projection detail identity is incomplete"
+            )
+        if (
+            type(values.get("record_id")) is not int
+            or int(values.get("record_id") or 0) <= 0
+        ):
+            raise BusinessApiError(
+                "analysis projection detail identity is incomplete"
+            )
+    if view_key == "cost_code":
+        footer_own = values.get("footer_own")
+        footer_fields = {
+            "bg_amount",
+            "subject_incurred_dynamic_cost",
+            "subject_unincurred_dynamic_cost",
+            "subject_dynamic_cost",
+            "subject_budget_overrun",
+            "subject_budget_surplus",
+            "subject_contract_amount",
+        }
+        if row_kind == "header":
+            if not isinstance(footer_own, dict) or set(footer_own) != footer_fields:
+                raise BusinessApiError(
+                    "analysis projection footer authority is malformed"
+                )
+            if any(
+                isinstance(value, bool) or not isinstance(value, (int, float))
+                for value in footer_own.values()
+            ):
+                raise BusinessApiError(
+                    "analysis projection footer authority is malformed"
+                )
+        elif footer_own != {}:
+            raise BusinessApiError(
+                "analysis projection detail contains financial footer facts"
+            )
 
 
 def _unavailable_analysis_projection(
@@ -1617,10 +1894,11 @@ def _presented_view_from_payload(payload: dict[str, Any]) -> PresentedView:
     )
 
 
-def _edit_business_permission_from_envelope(
+def _business_permission_from_envelope(
     envelope: dict[str, Any],
     *,
     source: str,
+    action: str,
 ) -> EditBusinessPermissionResult | None:
     payload = envelope.get("payload")
     if not isinstance(payload, dict):
@@ -1628,7 +1906,10 @@ def _edit_business_permission_from_envelope(
     actions = payload.get("actions")
     if not isinstance(actions, dict):
         return None
-    decision = actions.get("edit_business")
+    clean_action = str(action or "").strip()
+    decision = actions.get(clean_action)
+    if decision is None and clean_action == "edit_business_data":
+        decision = actions.get("edit_business")
     if not isinstance(decision, dict):
         return None
     return EditBusinessPermissionResult(
@@ -1636,6 +1917,85 @@ def _edit_business_permission_from_envelope(
         reason=str(decision.get("reason") or ""),
         source=source,
         snapshot_version=str(envelope.get("snapshot_version") or ""),
+    )
+
+
+def _business_permission_snapshot_from_envelope(
+    envelope: dict[str, Any],
+    *,
+    expected_user_id: str,
+    expected_project_uid: str,
+) -> tuple[dict[tuple[str, str], EditBusinessPermissionResult], str]:
+    from .permission_contract import RULE_OVERRIDABLE_ACTIONS
+
+    if not isinstance(envelope, dict):
+        raise BusinessApiError("permission snapshot envelope is malformed")
+    read_model = str(envelope.get("read_model") or "")
+    if read_model not in {"permission_self", "permissions_self"}:
+        raise BusinessApiError("permission snapshot read model is invalid")
+    scope = envelope.get("scope")
+    if (
+        not isinstance(scope, dict)
+        or str(scope.get("project_uid") or "").strip() != expected_project_uid
+    ):
+        raise BusinessApiError("permission snapshot scope identity is invalid")
+    payload = envelope.get("payload")
+    if (
+        not isinstance(payload, dict)
+        or str(payload.get("user_id") or "").strip() != expected_user_id
+        or str(payload.get("project_uid") or "").strip() != expected_project_uid
+    ):
+        raise BusinessApiError("permission snapshot user or project identity is invalid")
+    snapshot_version = str(envelope.get("snapshot_version") or "").strip()
+    canonical = json.dumps(
+        {"read_model": read_model, "scope": scope, "payload": payload},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    expected_version = (
+        f"{read_model}:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()[:16]}"
+    )
+    if snapshot_version != expected_version:
+        raise BusinessApiError("permission snapshot revision hash is invalid")
+    actions = payload.get("actions")
+    if not isinstance(actions, dict):
+        raise BusinessApiError("permission snapshot actions are malformed")
+    missing = sorted(set(RULE_OVERRIDABLE_ACTIONS) - set(actions))
+    if missing:
+        raise BusinessApiError(
+            "permission snapshot is incomplete: " + ", ".join(missing)
+        )
+    decisions: dict[tuple[str, str], EditBusinessPermissionResult] = {}
+    for action in RULE_OVERRIDABLE_ACTIONS:
+        decision = actions.get(action)
+        if (
+            not isinstance(decision, dict)
+            or not isinstance(decision.get("allowed"), bool)
+            or not isinstance(decision.get("reason"), str)
+        ):
+            raise BusinessApiError(f"permission snapshot decision is invalid: {action}")
+        decisions[(expected_project_uid, action)] = EditBusinessPermissionResult(
+            allowed=decision["allowed"],
+            reason=decision["reason"],
+            source="api_live",
+            snapshot_version=snapshot_version,
+        )
+    return decisions, snapshot_version
+
+
+def _unavailable_business_permission_snapshot(
+    user_id: str,
+    project_uids: tuple[str, ...],
+    diagnostic: str,
+) -> BusinessPermissionSnapshotReadResult:
+    return BusinessPermissionSnapshotReadResult(
+        user_id=str(user_id or ""),
+        project_uids=tuple(project_uids),
+        decisions=MappingProxyType({}),
+        source=API_UNAVAILABLE_SOURCE,
+        snapshot_versions=MappingProxyType({}),
+        diagnostic=str(diagnostic or "business API permission snapshot is unavailable"),
     )
 
 
@@ -1857,17 +2217,18 @@ def _lineage_map(value: Any) -> dict[str, FormulaLineage]:
     return out
 
 
-def _local_edit_business_permission(
+def _local_business_permission(
     db,
     *,
     user_id: str,
     project_uid: str,
+    action: str,
 ) -> EditBusinessPermissionResult:
-    from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+    from costflow.services.permissions import PermissionService
 
     decision = PermissionService(db).check(
         str(user_id or ""),
-        ACTION_EDIT_BUSINESS,
+        str(action or ""),
         scope={"project_id": str(project_uid or "")},
     )
     return EditBusinessPermissionResult(

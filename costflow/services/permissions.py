@@ -10,94 +10,82 @@ from typing import Any, Mapping
 
 from ..db import AuditLogDAO, Database, SyncQueueDAO
 from ..master_data_sync import LOCAL_ORG_ID
+from .permission_contract import (
+    ACTION_EDIT_BUSINESS,
+    ACTION_EDIT_CONTRACTS,
+    ACTION_EDIT_MAPPING,
+    ACTION_EDIT_SCOPE,
+    ACTION_GENERATE_REPORTS,
+    ACTION_IMPORT_BUDGET,
+    ACTION_IMPORT_CONTRACT_LEDGER,
+    ACTION_IMPORT_COST_CODE_DICT,
+    ACTION_IMPORT_OFF_PROCESS_COST,
+    ACTION_IMPORT_PROJECT_AREA,
+    ACTION_IMPORT_PROJECT_MASTER,
+    ACTION_IMPORT_SOURCE_DATA,
+    ACTION_IMPORT_VENDOR_MASTER,
+    ACTION_IMPORT_WORKER_ROSTER,
+    ACTION_MANAGE_PERMISSIONS,
+    ACTION_MANAGE_SYSTEM_CONFIG,
+    ACTION_MANAGE_USERS,
+    ACTION_REMOVE_SUPER_ADMIN,
+    ACTION_VIEW,
+    EDITOR_ROLES,
+    IMPORT_ACTIONS,
+    ROLE_ADMIN,
+    ROLE_EDITOR,
+    ROLE_GUEST,
+    ROLE_LABELS_ZH,
+    ROLE_SPECIAL_EDITOR,
+    ROLE_SUPER_ADMIN,
+    RULE_OVERRIDABLE_ACTIONS,
+    SCOPED_EDIT_ACTIONS,
+    SURFACE_ROLES,
+)
 
-ROLE_SUPER_ADMIN = "super_admin"
-ROLE_ADMIN = "admin"
-ROLE_SPECIAL_EDITOR = "special_editor"
-ROLE_EDITOR = "editor"
-ROLE_GUEST = "guest"
-
-#: 权限重做(owner 2026-06-16): UI 只给管理员 3 个角色可选(超管/编辑/访客)。admin/special_editor
-#: 是历史遗留(引擎仍认, 不破老测), 新分配不再用; 见 plans 权限重做 + memory costflow-permission-redo。
-SURFACE_ROLES = (ROLE_SUPER_ADMIN, ROLE_EDITOR, ROLE_GUEST)
-ROLE_LABELS_ZH = {
-    ROLE_SUPER_ADMIN: "超级管理员",
-    ROLE_EDITOR: "编辑者",
-    ROLE_GUEST: "访客",
-    ROLE_ADMIN: "管理员(旧)",
-    ROLE_SPECIAL_EDITOR: "特殊编辑(旧)",
-}
+__all__ = [
+    "ACTION_EDIT_BUSINESS",
+    "ACTION_EDIT_CONTRACTS",
+    "ACTION_EDIT_MAPPING",
+    "ACTION_EDIT_SCOPE",
+    "ACTION_GENERATE_REPORTS",
+    "ACTION_IMPORT_BUDGET",
+    "ACTION_IMPORT_CONTRACT_LEDGER",
+    "ACTION_IMPORT_COST_CODE_DICT",
+    "ACTION_IMPORT_OFF_PROCESS_COST",
+    "ACTION_IMPORT_PROJECT_AREA",
+    "ACTION_IMPORT_PROJECT_MASTER",
+    "ACTION_IMPORT_SOURCE_DATA",
+    "ACTION_IMPORT_VENDOR_MASTER",
+    "ACTION_IMPORT_WORKER_ROSTER",
+    "ACTION_MANAGE_PERMISSIONS",
+    "ACTION_MANAGE_SYSTEM_CONFIG",
+    "ACTION_MANAGE_USERS",
+    "ACTION_REMOVE_SUPER_ADMIN",
+    "ACTION_VIEW",
+    "EDITOR_ROLES",
+    "IMPORT_ACTIONS",
+    "PermissionDecision",
+    "PermissionService",
+    "ProjectPermission",
+    "ROLE_ADMIN",
+    "ROLE_EDITOR",
+    "ROLE_GUEST",
+    "ROLE_LABELS_ZH",
+    "ROLE_SPECIAL_EDITOR",
+    "ROLE_SUPER_ADMIN",
+    "RULE_OVERRIDABLE_ACTIONS",
+    "SCOPED_EDIT_ACTIONS",
+    "STATUS_ACTIVE",
+    "STATUS_DISABLED",
+    "STATUS_PENDING",
+    "SURFACE_ROLES",
+    "UserContext",
+]
 
 STATUS_PENDING = "pending"
 STATUS_ACTIVE = "active"
 STATUS_DISABLED = "disabled"
-
-ACTION_VIEW = "view"
-ACTION_EDIT_BUSINESS = "edit_business_data"
-ACTION_MANAGE_USERS = "manage_users"
-ACTION_MANAGE_PERMISSIONS = "manage_permissions"
-ACTION_MANAGE_SYSTEM_CONFIG = "manage_system_config"
-ACTION_REMOVE_SUPER_ADMIN = "remove_super_admin"
-ACTION_IMPORT_BUDGET = "import_budget"
-ACTION_EDIT_CONTRACTS = "edit_contracts"
-ACTION_GENERATE_REPORTS = "generate_reports"
-ACTION_EDIT_MAPPING = "edit_mapping"
-
-# 权限重做(owner 2026-06-16)「导入分项控权」: 每类源数据导入一个独立 action, 可对某编辑者
-# 单独关闭(写 import_* 的 deny 规则)。编辑者默认全部可导入(基础角色 allow), 管理员按需逐项收。
-ACTION_IMPORT_COST_CODE_DICT = "import_cost_code_dict"  # 科目释义
-ACTION_IMPORT_PROJECT_MASTER = "import_project_master"  # 标准项目名称
-ACTION_IMPORT_VENDOR_MASTER = "import_vendor_master"  # 标准供应商库
-ACTION_IMPORT_PROJECT_AREA = "import_project_area"  # 项目信息(面积表)
-ACTION_IMPORT_CONTRACT_LEDGER = "import_contract_ledger"  # 合同台账
-ACTION_IMPORT_WORKER_ROSTER = "import_worker_roster"  # 工人名单
-ACTION_IMPORT_OFF_PROCESS_COST = "import_off_process_cost"  # 无流程成本
-ACTION_IMPORT_SOURCE_DATA = "import_source_data"  # 源数据(Lark/Payment/Ramp)
-
-#: 所有「导入」类操作(预算导入沿用历史 ``ACTION_IMPORT_BUDGET``)。编辑者默认允许, 可逐项 deny。
-IMPORT_ACTIONS = frozenset(
-    {
-        ACTION_IMPORT_BUDGET,
-        ACTION_IMPORT_COST_CODE_DICT,
-        ACTION_IMPORT_PROJECT_MASTER,
-        ACTION_IMPORT_VENDOR_MASTER,
-        ACTION_IMPORT_PROJECT_AREA,
-        ACTION_IMPORT_CONTRACT_LEDGER,
-        ACTION_IMPORT_WORKER_ROSTER,
-        ACTION_IMPORT_OFF_PROCESS_COST,
-        ACTION_IMPORT_SOURCE_DATA,
-    }
-)
-
-#: 「编辑范围」专用 action: 给编辑者圈定可编辑的项目 / 项目类型(allow 白名单)。**不进
-#: ``RULE_OVERRIDABLE_ACTIONS``**——它不走 ``check()`` 的规则覆盖层(那层管 deny 否决 / allow 越权),
-#: 而是被 :meth:`_editor_scope_decision` 直接读取做白名单判定: 有任一条则白名单化(范围外只读),
-#: 无则默认可编辑全部。
-ACTION_EDIT_SCOPE = "edit_scope"
-
-#: 「编辑者」语义的角色集: ``editor``(本批规范角色) 与历史 ``special_editor`` 等同对待
-#: (默认可编辑全部 + 可被 edit_scope 白名单收窄)。``admin`` 仍是更高的历史角色(另含管用户)。
-EDITOR_ROLES = frozenset({ROLE_EDITOR, ROLE_SPECIAL_EDITOR})
-
-#: 「可按项目 / 项目类型范围收窄」的编辑类操作(命中范围才放行, 范围外只读)。导入 / 报告**不在此**:
-#: 它们是全局操作, 由 import_* deny 规则单独控。
-SCOPED_EDIT_ACTIONS = frozenset({ACTION_EDIT_BUSINESS, ACTION_EDIT_CONTRACTS, ACTION_EDIT_MAPPING})
-
-#: Phase 5 个性化: 只有这些「业务操作」可被 ``cloud_permission_rules`` 的 per-user 规则覆盖
-#: (allow 越权授予 / deny 单独禁用)。用户/权限/系统管理等敏感操作**绝不可经规则授予**——它们
-#: 始终只看基础角色(否则一条 allow 规则就能让访客管用户, 危险)。
-#: 权限重做(owner 2026-06-16): ``view`` 移出本集(查看「只读非隐藏」对所有活跃用户始终放行, 不可被规则关);
-#: 全部 import_* 纳入(各导入可被 deny 规则逐项关闭)。
-RULE_OVERRIDABLE_ACTIONS = frozenset(
-    {
-        ACTION_EDIT_BUSINESS,
-        ACTION_EDIT_CONTRACTS,
-        ACTION_GENERATE_REPORTS,
-        ACTION_EDIT_MAPPING,
-        *IMPORT_ACTIONS,
-    }
-)
-
 
 @dataclass(frozen=True)
 class UserContext:

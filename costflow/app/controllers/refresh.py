@@ -66,30 +66,123 @@ def format_source_import_preview(label: str, preview: dict) -> str:
     import_mode = str(report.get("import_mode") or "incremental")
     reconciliation = report.get("identity_reconciliation")
     reconciliation = reconciliation if isinstance(reconciliation, dict) else {}
+    counts = reconciliation.get("counts")
+    counts = counts if isinstance(counts, dict) else {}
     unsafe = list(reconciliation.get("unsafe_manual_state_migrations") or [])
+    ambiguous = list(reconciliation.get("ambiguous_matches") or [])
+    manual_impacts = list(reconciliation.get("manual_overlay_impacts") or [])
+    retired_keys = [
+        str(value)
+        for value in reconciliation.get("missing_record_keys") or ()
+        if str(value)
+    ]
     matched_columns = report.get("matched_columns")
     matched_columns = matched_columns if isinstance(matched_columns, dict) else {}
     run_id = str(preview.get("run_id") or "") if isinstance(preview, dict) else ""
+    exact_existing = counts.get(
+        "exact_existing",
+        reconciliation.get("reliable_matches", 0),
+    )
+    new_rows = counts.get("new", reconciliation.get("new_rows", 0))
+    retired = counts.get("retire", reconciliation.get("missing_rows", 0))
+    confirm_allowed = reconciliation.get("confirm_allowed", True) is True
     lines = [
         f"{label} was uploaded and parsed as a durable server preview.\n\n"
         f"Rows in preview: {int(rows or 0)}\n"
         f"Rows skipped: {int(rows_skipped or 0)}\n"
         f"Import mode: {import_mode}\n"
-        f"Reliable cloud identity matches: {int(reconciliation.get('reliable_matches') or 0)}\n"
-        f"New identities: {int(reconciliation.get('new_rows') or 0)}\n"
-        f"Missing identities in snapshot scope: {int(reconciliation.get('missing_rows') or 0)}\n"
+        f"Ramp form: {str(report.get('form_key') or '')}\n"
+        f"Exact existing rows: {int(exact_existing or 0)}\n"
+        f"New rows: {int(new_rows or 0)}\n"
+        f"Amount-only changes: {int(counts.get('amount_only_change') or 0)}\n"
+        f"Rows retired in this form: {int(retired or 0)}\n"
+        f"Rows reactivated: {int(counts.get('reactivate') or 0)}\n"
+        f"Ambiguous groups: {len(ambiguous)}\n"
+        f"Manual-overlay impacts: {len(manual_impacts)}\n"
         f"Mapped headers: {len(matched_columns)}\n"
         f"Preview ID: {run_id}\n"
     ]
     if unsafe:
         lines.append(
             "\nManual state cannot be migrated safely for these omitted identities:\n"
-            + "\n".join(str(key) for key in unsafe[:20])
+            + "\n".join(str(key) for key in unsafe)
             + "\n"
         )
-    lines.append(
-        "\nConfirm this import? Cancel will discard the server preview without refreshing CostFlow."
-    )
+    if retired_keys:
+        lines.append(
+            "\nSource rows to retire from this complete form:\n"
+            + "\n".join(retired_keys)
+            + "\n"
+        )
+    impact_lines = []
+    for impact in manual_impacts:
+        if not isinstance(impact, dict):
+            continue
+        impact_lines.append(
+            f"{str(impact.get('record_key') or '')}: "
+            f"kind={str(impact.get('kind') or '')}; "
+            f"manual overlay hash={str(impact.get('manual_overlay_hash') or '')}; "
+            "manual overlay becomes inactive="
+            + (
+                "yes"
+                if bool(impact.get("manual_overlay_becomes_inactive"))
+                else "no"
+            )
+            + "; manual rebase required="
+            + (
+                "yes"
+                if bool(impact.get("manual_rebase_required"))
+                else "no"
+            )
+        )
+    if impact_lines:
+        lines.append(
+            "\nManual overlay impacts:\n"
+            + "\n".join(impact_lines)
+            + "\n"
+        )
+    rebase_lines = []
+    for impact in manual_impacts:
+        if not isinstance(impact, dict):
+            continue
+        rebase = impact.get("manual_rebase_plan")
+        if not isinstance(rebase, dict):
+            continue
+        rebase_lines.append(
+            f"{str(impact.get('record_key') or '')}: "
+            f"{str(rebase.get('old_amount') or '')} → "
+            f"{str(rebase.get('new_amount') or '')} "
+            f"(ratio {str(rebase.get('ratio') or '')})"
+        )
+        for leaf in list(rebase.get("leaves") or []):
+            if not isinstance(leaf, dict):
+                continue
+            rebase_lines.append(
+                f"  {str(leaf.get('row_id') or '')}: "
+                f"{str(leaf.get('old_amount') or '')} → "
+                f"{str(leaf.get('new_amount') or '')}"
+            )
+        rebase_lines.append(
+            f"  Residual {str(rebase.get('residual') or '')} assigned to "
+            f"{str(rebase.get('residual_row_id') or '')}"
+        )
+    if rebase_lines:
+        lines.append(
+            "\nManual amount rebases to apply after confirmation:\n"
+            + "\n".join(rebase_lines)
+            + "\n"
+        )
+    if ambiguous or not confirm_allowed:
+        lines.append(
+            "\nThis preview is blocked because one or more Ramp rows cannot be "
+            "matched without risking user-edited content. Nothing will be imported "
+            "unless every group is explicitly paired or treated as new."
+        )
+    else:
+        lines.append(
+            "\nConfirm this import? Cancel will discard the server preview without "
+            "refreshing CostFlow."
+        )
     return "".join(lines)
 
 
@@ -307,6 +400,11 @@ class RefreshMixin:
             )
             return False
         label = SOURCE_LABELS.get(source_key, source_key)
+        form_key = ""
+        if source_key == SOURCE_RAMP:
+            form_key = self._choose_ramp_form()
+            if not form_key:
+                return False
         if source_key == SOURCE_RAMP:
             file_filter = "数据文件 (*.xlsx *.xlsm *.csv *.zip);;所有文件 (*.*)"
         else:
@@ -316,11 +414,7 @@ class RefreshMixin:
         )
         if not path:
             return False
-        import_mode = "incremental"
-        if source_key == SOURCE_RAMP:
-            import_mode = self._choose_ramp_import_mode()
-            if not import_mode:
-                return False
+        import_mode = "snapshot" if source_key == SOURCE_RAMP else "incremental"
         _business_api_mode, import_adapter, import_adapter_error = (
             self._build_flow_source_import_adapter()
         )
@@ -331,11 +425,16 @@ class RefreshMixin:
             QMessageBox.warning(self, "Import Data Source", message)
             return False
         try:
+            begin_kwargs = {
+                "source_key": source_key,
+                "file_path": path,
+                "source_detail": os.path.basename(path),
+                "import_mode": import_mode,
+            }
+            if form_key:
+                begin_kwargs["form_key"] = form_key
             lifecycle = import_adapter.begin_import(
-                source_key=source_key,
-                file_path=path,
-                source_detail=os.path.basename(path),
-                import_mode=import_mode,
+                **begin_kwargs,
             )
         except Exception as exc:  # noqa: BLE001 - show safe setup diagnostics
             QMessageBox.warning(self, "Import Data Source", format_source_import_failure(exc))
@@ -388,32 +487,206 @@ class RefreshMixin:
             self._manual_source_import_worker = None
             worker.deleteLater()
 
-    def _choose_ramp_import_mode(self) -> str:
-        """Require an explicit Ramp mode while keeping incremental as the safe default."""
+    def _choose_ramp_form(self) -> str:
+        """Select the complete Ramp form whose provenance scope is being replaced."""
         from PyQt6.QtWidgets import QInputDialog
 
         options = (
-            "Incremental import (add/update only; missing rows are preserved)",
-            "Complete snapshot replacement (missing Ramp rows become tombstones)",
+            "Other Ramp",
+            "Construction Ramp",
         )
         choice, accepted = QInputDialog.getItem(
             self,
-            "Ramp Import Mode",
-            "Choose how this confirmed import changes the cloud Ramp dataset:",
+            "Ramp Form",
+            "Choose the Ramp form represented by this complete file:",
             options,
             0,
             False,
         )
         if not accepted:
             return ""
-        return "snapshot" if choice == options[1] else "incremental"
+        return "construction_ramp" if choice == options[1] else "other_ramp"
+
+    def _choose_ramp_ambiguity_resolutions(
+        self,
+        reconciliation: dict,
+        *,
+        preview_text: str,
+    ) -> list[dict] | None:
+        """Collect explicit pair/new choices; cancellation leaves authority untouched."""
+        from PyQt6.QtWidgets import QInputDialog, QMessageBox
+
+        proceed = QMessageBox.question(
+            self,
+            "Resolve Ramp Matches",
+            preview_text + "\n\nResolve these groups now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if proceed != QMessageBox.StandardButton.Yes:
+            return None
+        resolutions: list[dict] = []
+        for group_number, raw in enumerate(
+            reconciliation.get("ambiguous_matches") or (),
+            start=1,
+        ):
+            ambiguity = raw if isinstance(raw, dict) else {}
+            ambiguity_id = str(ambiguity.get("ambiguity_id") or "").strip()
+            old_keys = [
+                str(value).strip()
+                for value in ambiguity.get("existing_record_keys") or ()
+                if str(value).strip()
+            ]
+            incoming_indexes = [
+                int(value) for value in ambiguity.get("incoming_indexes") or ()
+            ]
+            if len(ambiguity_id) != 64 or not old_keys or not incoming_indexes:
+                return None
+            forbidden_pairs = {
+                (
+                    str(item.get("existing_record_key") or "").strip(),
+                    int(item.get("incoming_index")),
+                )
+                for item in ambiguity.get("forbidden_pairs") or ()
+                if isinstance(item, dict)
+                and str(item.get("existing_record_key") or "").strip()
+                and not isinstance(item.get("incoming_index"), bool)
+                and isinstance(item.get("incoming_index"), int)
+            }
+            existing_summaries = {
+                str(item.get("record_key") or "").strip(): item
+                for item in ambiguity.get("existing_summaries") or ()
+                if isinstance(item, dict)
+                and str(item.get("record_key") or "").strip()
+            }
+            incoming_summaries = {
+                int(item.get("incoming_index")): item
+                for item in ambiguity.get("incoming_summaries") or ()
+                if isinstance(item, dict)
+                and not isinstance(item.get("incoming_index"), bool)
+                and isinstance(item.get("incoming_index"), int)
+            }
+
+            def summary_text(item: dict) -> str:
+                return ", ".join(
+                    f"{key}={value}"
+                    for key, value in item.items()
+                    if key not in {"record_key", "incoming_index"}
+                    and value not in (None, "")
+                )
+
+            remaining = list(old_keys)
+            pairs: list[dict] = []
+            as_new: list[int] = []
+            for incoming_index in incoming_indexes:
+                allowed_existing = [
+                    record_key
+                    for record_key in remaining
+                    if (record_key, incoming_index) not in forbidden_pairs
+                ]
+                pair_options = tuple(
+                    f"Pair with existing: {record_key}"
+                    for record_key in allowed_existing
+                )
+                as_new_label = "Treat as a new source row"
+                options = pair_options + (as_new_label,)
+                incoming_summary = summary_text(
+                    dict(incoming_summaries.get(incoming_index) or {})
+                )
+                old_summary_lines = [
+                    (
+                        f"{record_key}: "
+                        f"{summary_text(dict(existing_summaries.get(record_key) or {}))}"
+                    )
+                    for record_key in remaining
+                ]
+                choice, accepted = QInputDialog.getItem(
+                    self,
+                    f"Ramp Match {group_number}",
+                    (
+                        f"Incoming row #{incoming_index}: {incoming_summary}\n"
+                        "Existing candidates:\n"
+                        + "\n".join(old_summary_lines)
+                        + "\n\nChoose an allowed existing row, or explicitly "
+                        "treat it as new."
+                    ),
+                    options,
+                    len(options) - 1,
+                    False,
+                )
+                if not accepted:
+                    return None
+                if choice == as_new_label:
+                    as_new.append(incoming_index)
+                    continue
+                selected = choice.removeprefix("Pair with existing: ")
+                if selected not in allowed_existing:
+                    return None
+                remaining.remove(selected)
+                pairs.append(
+                    {
+                        "existing_record_key": selected,
+                        "incoming_index": incoming_index,
+                    }
+                )
+            resolutions.append(
+                {
+                    "ambiguity_id": ambiguity_id,
+                    "pairs": pairs,
+                    "as_new_incoming_indexes": as_new,
+                    "retire_existing_record_keys": remaining,
+                }
+            )
+        pair_count = sum(len(item["pairs"]) for item in resolutions)
+        new_count = sum(
+            len(item["as_new_incoming_indexes"]) for item in resolutions
+        )
+        retire_count = sum(
+            len(item["retire_existing_record_keys"]) for item in resolutions
+        )
+        confirmed = QMessageBox.question(
+            self,
+            "Confirm Ramp Match Resolutions",
+            (
+                f"Pair existing rows: {pair_count}\n"
+                f"Treat incoming rows as new: {new_count}\n"
+                f"Retire unmatched existing rows: {retire_count}\n\n"
+                "These choices preserve manual history but may make retired "
+                "overlays inactive. Continue?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return resolutions if confirmed == QMessageBox.StandardButton.Yes else None
 
     def _on_manual_source_import_preview(self, worker, preview: dict) -> None:
         from PyQt6.QtWidgets import QMessageBox
 
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
+        if bool(getattr(worker, "close_cancel_requested", False)):
+            return
         label = str(getattr(self, "_manual_source_import_label", "Data source"))
+        report = preview.get("report") if isinstance(preview, dict) else None
+        report = report if isinstance(report, dict) else {}
+        reconciliation = report.get("identity_reconciliation")
+        reconciliation = reconciliation if isinstance(reconciliation, dict) else {}
+        if reconciliation and reconciliation.get("confirm_allowed") is not True:
+            preview_text = format_source_import_preview(label, preview)
+            resolutions = self._choose_ramp_ambiguity_resolutions(
+                reconciliation,
+                preview_text=preview_text,
+            )
+            if resolutions is None:
+                QMessageBox.warning(
+                    self,
+                    "Ramp Import Blocked",
+                    preview_text,
+                )
+                worker.cancel_preview()
+            else:
+                worker.confirm_preview(resolutions)
+            return
         try:
             decision = QMessageBox.question(
                 self,
@@ -433,6 +706,8 @@ class RefreshMixin:
         from PyQt6.QtWidgets import QMessageBox
 
         if worker is not getattr(self, "_manual_source_import_worker", None):
+            return
+        if bool(getattr(worker, "close_cancel_requested", False)):
             return
         self._manual_source_import_terminal = True
         self._manual_source_import_result = True
@@ -463,6 +738,8 @@ class RefreshMixin:
 
         if worker is not getattr(self, "_manual_source_import_worker", None):
             return
+        if bool(getattr(worker, "close_cancel_requested", False)):
+            return
         self._manual_source_import_terminal = True
         self._manual_source_import_result = False
         QMessageBox.information(
@@ -476,6 +753,8 @@ class RefreshMixin:
         from PyQt6.QtWidgets import QMessageBox
 
         if worker is not getattr(self, "_manual_source_import_worker", None):
+            return
+        if bool(getattr(worker, "close_cancel_requested", False)):
             return
         self._manual_source_import_terminal = True
         self._manual_source_import_result = False
@@ -521,13 +800,11 @@ class RefreshMixin:
                 return set()
 
         source_state = str(getattr(self, "_business_api_source_runtime_state", ""))
-        if source_state in {"unavailable", "api_unavailable"}:
+        if source_state in {"unavailable", "api_unavailable", "api_cache_stale"}:
             self._business_api_source_read_only = True
             if hasattr(self, "_set_business_api_source_unavailable"):
                 self._set_business_api_source_unavailable()
             return set()
-        if source_state == "api_cache_stale":
-            self._business_api_source_read_only = True
         return {
             str(getattr(record, "record_key", "") or "")
             for record in getattr(self, "_costflow_records", [])
@@ -551,13 +828,11 @@ class RefreshMixin:
                 return []
 
         source_state = str(getattr(self, "_business_api_source_runtime_state", ""))
-        if source_state in {"unavailable", "api_unavailable"}:
+        if source_state in {"unavailable", "api_unavailable", "api_cache_stale"}:
             self._business_api_source_read_only = True
             if hasattr(self, "_set_business_api_source_unavailable"):
                 self._set_business_api_source_unavailable()
             return []
-        if source_state == "api_cache_stale":
-            self._business_api_source_read_only = True
         selected = {str(key or "").strip() for key in keys if str(key or "").strip()}
         out: list = []
         for record in getattr(self, "_costflow_records", []):
@@ -967,17 +1242,16 @@ class RefreshMixin:
             except Exception as e:
                 print(f"R13 online diff warning: {e}")
             source_state = str(getattr(self, "_business_api_source_runtime_state", ""))
-            if source_state in {"unavailable", "api_unavailable"}:
+            if source_state in {
+                "unavailable",
+                "api_unavailable",
+                "api_cache_stale",
+            }:
                 self._business_api_source_read_only = True
                 if hasattr(self, "_set_business_api_source_unavailable"):
                     self._set_business_api_source_unavailable()
                 return
-            if source_state == "api_cache_stale":
-                self._business_api_source_read_only = True
-                label_text += " — Business API cache stale (read-only)"
-                status_style = "color: #b06000; font-weight: bold;"
-            else:
-                status_style = "color: #188038; font-weight: bold;"
+            status_style = "color: #188038; font-weight: bold;"
             self.lbl_excel_status.setText(label_text)
             self.lbl_excel_status.setStyleSheet(status_style)
             self.lbl_excel_status.setToolTip(tip)

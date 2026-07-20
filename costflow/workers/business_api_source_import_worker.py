@@ -12,11 +12,11 @@ from PyQt6.QtCore import QThread, pyqtSignal
 class SourceImportLifecycle(Protocol):
     def preview(self, *, progress=None) -> dict: ...
 
-    def confirm(self) -> dict: ...
+    def confirm(self, *, ramp_resolutions=None) -> dict: ...
 
     def cancel_preview(self) -> dict: ...
 
-    def cancel(self) -> None: ...
+    def request_cancel(self) -> None: ...
 
 
 class BusinessApiSourceImportWorker(QThread):
@@ -34,40 +34,108 @@ class BusinessApiSourceImportWorker(QThread):
         self._decisions: queue.Queue[str] = queue.Queue(maxsize=1)
         self._decision_lock = threading.Lock()
         self._decision_submitted = False
+        self._ramp_resolutions: list[dict] = []
         self._failure: Exception | None = None
+        self._close_cancel_requested = threading.Event()
 
     @property
     def failure(self) -> Exception | None:
         return self._failure
 
-    def confirm_preview(self) -> None:
-        self._submit_decision("confirm")
+    @property
+    def close_cancel_requested(self) -> bool:
+        return self._close_cancel_requested.is_set()
+
+    def confirm_preview(self, ramp_resolutions: list[dict] | None = None) -> None:
+        self._submit_decision(
+            "confirm",
+            ramp_resolutions=list(ramp_resolutions or []),
+        )
 
     def cancel_preview(self) -> None:
         self._submit_decision("cancel")
 
     def cancel(self) -> None:
-        self._lifecycle.cancel()
+        self._close_cancel_requested.set()
+        request_cancel = getattr(self._lifecycle, "request_cancel", None)
+        if callable(request_cancel):
+            request_cancel()
+        self.requestInterruption()
         self._submit_decision("cancel")
 
     def run(self) -> None:
         try:
             preview = self._lifecycle.preview(
-                progress=lambda sent, total: self.progress.emit(int(sent), int(total))
+                progress=self._emit_progress
             )
-            self.preview_ready.emit(preview)
-            decision = self._decisions.get()
-            if decision == "confirm":
-                self.confirmed.emit(self._lifecycle.confirm())
-            else:
-                self.cancelled.emit(self._lifecycle.cancel_preview())
+            if self.close_cancel_requested:
+                self._cancel_preview_after_close()
+                return
+            while True:
+                if self.close_cancel_requested:
+                    self._cancel_preview_after_close()
+                    return
+                self.preview_ready.emit(preview)
+                decision = self._decisions.get()
+                if decision == "confirm":
+                    if self.close_cancel_requested:
+                        self._cancel_preview_after_close()
+                        return
+                    if self._ramp_resolutions:
+                        result = self._lifecycle.confirm(
+                            ramp_resolutions=list(self._ramp_resolutions)
+                        )
+                    else:
+                        result = self._lifecycle.confirm()
+                    if self.close_cancel_requested:
+                        self._cancel_preview_after_close()
+                        return
+                    if (
+                        result.get("status") == "awaiting_confirmation"
+                        and result.get("preview_token")
+                    ):
+                        preview = dict(result)
+                        self._prepare_next_decision()
+                        continue
+                    self.confirmed.emit(result)
+                else:
+                    result = self._lifecycle.cancel_preview()
+                    if not self.close_cancel_requested:
+                        self.cancelled.emit(result)
+                return
         except Exception as exc:  # noqa: BLE001 - surface lifecycle diagnostics to UI
+            if self.close_cancel_requested:
+                return
             self._failure = exc
             self.failed.emit(exc)
 
-    def _submit_decision(self, decision: str) -> None:
+    def _emit_progress(self, sent: int, total: int) -> None:
+        if not self.close_cancel_requested:
+            self.progress.emit(int(sent), int(total))
+
+    def _cancel_preview_after_close(self) -> None:
+        try:
+            self._lifecycle.cancel_preview()
+        except Exception:
+            pass
+
+    def _submit_decision(
+        self,
+        decision: str,
+        *,
+        ramp_resolutions: list[dict] | None = None,
+    ) -> None:
         with self._decision_lock:
             if self._decision_submitted:
                 return
+            if decision == "confirm":
+                self._ramp_resolutions = list(
+                    ramp_resolutions or []
+                )
             self._decision_submitted = True
             self._decisions.put_nowait(decision)
+
+    def _prepare_next_decision(self) -> None:
+        with self._decision_lock:
+            self._ramp_resolutions = []
+            self._decision_submitted = False

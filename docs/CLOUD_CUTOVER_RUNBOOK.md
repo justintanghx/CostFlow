@@ -1,13 +1,25 @@
 # Cloud Cutover Runbook
 
-This runbook is the first-release execution path for CostFlow full-cloud cutover.
-It only uses repository tooling and explicit operator-recorded evidence.
-It does not guess server-specific backup commands or deployment mechanics.
+> **2.2.2 EXECUTION NOTICE**
+>
+> Sections “Scope” through “Go / No-Go Rules” preserve the historical
+> local-authority inventory/comparison migration procedure. They are
+> **SUPERSEDED / DO NOT EXECUTE FOR 2.2.2** and must not be used to recreate a
+> local shared-business authority, fallback or source baseline. The only
+> executable 2.2.2 state machine is
+> [`COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md).
+> Its Phase 9 begins only after BUSINESS, PRODUCT, FULL-CLOUD, application
+> restore, formal performance, the unique complete quality gate, signed build
+> and signed-image GUI acceptance are all GREEN on one release-final H.
+
+The current sections from “Production Release Entry Safety” onward document
+repository entry-point safeguards and rollback receipts. They do not authorize
+early production access or change the master Phase 9 ordering.
 
 ## Scope
 
-Use this runbook when you are preparing the one-time cutover from local-business
-authority to cloud-business authority for the small-user first release.
+Historical only: this section described the one-time migration from
+local-business authority. It is retained for audit provenance, not execution.
 
 Do not use it for normal daily sync.
 
@@ -26,6 +38,10 @@ Record these artifacts for every cutover attempt:
 9. Release desktop client version/package reference
 10. Old client read-only fallback package/reference
 11. Final cutover-packet JSON and Markdown path
+12. Exact-H deployed-source evidence and immutable application rollback JSON
+13. Four-entry production smoke (Auth, Business API, Admin API, AI Gateway)
+14. Public-8443 provider command receipts plus the independent snapshot/probe gate
+15. GitHub Release API readback evidence
 
 This document intentionally separates "artifact produced by repo scripts" from
 "evidence recorded by operators outside the repo".
@@ -166,6 +182,104 @@ Manual review means a human must decide whether the differences are acceptable
 before import/cutover. The tooling must not silently treat those differences as
 safe.
 
+## Production Release Entry Safety
+
+`phase9_business_api_deploy.py` is offline by default. A dry-run only describes
+configured paths and update keys; it performs no SSH, subprocess or network
+inspection. `--apply` is accepted only for `--target prod` and only after the
+runner validates a clean exact checkout, the frozen source archive, and the full
+eleven-field identity from the formal BUSINESS scenario, plus operator identity,
+cutover run, immutable rollback output, validated public-8443 reopen plan and
+the production backup receipts. Before the first production write, those
+receipts must prove identity, size, hash, reference and readback for the
+database, service source/image, environment, Compose, Kong, feed and firewall.
+The apply path uploads the exact source binding, applies migration 042,
+performs Compose build and service replacement, restarts Kong, and reads back
+the migration ledger, schema identity, both required running services and their
+image identities.
+
+The production smoke runner probes these four public entries through one
+system-CA, hostname-verifying context:
+
+- `/auth/v1/health`
+- `/business-api/health`
+- `/admin-api/health`
+- `/ai/health`
+
+Any blocking entry or business smoke failure returns a nonzero exit code.
+Formal production smoke additionally requires the same BUSINESS scenario and
+emits a release-evidence envelope with the complete identity and a separately
+hashed machine result. Public-ingress evidence inherits and revalidates that
+same binding.
+
+The final signed build must use a new repository-external release workspace.
+There is no `SkipBuild` or reusable 2.2.2 dist/release path. Its immutable
+manifest binds the formal BUSINESS scenario/Gate and all eleven release
+identity fields. The Sandbox receipt must bind that manifest and prove the
+actual launched PID, process image path/hash and Authenticode signer. The one
+no-cache build invocation emits Setup, Portable and required Full Setup as one
+immutable asset set. Full Setup has an independent fresh-install, startup,
+login and signature acceptance receipt.
+Linux collectors independently rehash the formal scenario and Gate and validate
+the producer descriptors embedded in that evidence. Windows host acceptance
+independently reopens and rehashes every producer input before accepting the
+actual launched signed image. These two layers do not use or introduce an
+evidence-root/path-remap manifest.
+The application-restore gate independently consumes the same formal BUSINESS
+scenario/Gate before touching its loopback database and emits the complete
+eleven-field binding plus the shared host re-hash receipt in its own immutable
+artifact. Promotion rejects a restore artifact whose raw binding or BUSINESS
+receipt differs, and re-hashes both restore child artifacts; no outer manifest
+may supply a missing identity.
+The one release-final full quality gate performs that same scenario/Gate host
+preflight before compile or pytest, so a binding error cannot consume the single
+planned complete-gate run.
+Prepared promotion explicitly gates BUSINESS, candidate behavior, FULL-CLOUD,
+application restore, current-source performance, full quality, signed build,
+actual launched image and signed GUI acceptance; the former `staging`
+aggregate is not accepted.
+The FULL-CLOUD shipping-reachability receipt is mechanical rather than a
+declared boolean: it hashes and parses the shipping entry sources to prove the
+cloud edit/view/login guards and every retained analysis-override guard precede
+local access, verifies the PyInstaller submodule filter and `Analysis.excludes`
+binding against the exact forbidden-module set, and incorporates the runtime
+authority audit. Any reachable local analysis service, SyncEngine, raw-source
+finding or failed entry guard makes the terminal RED.
+
+The explicit `phase9_public_ingress_cutover.py provider-sequence` action requires
+both production acknowledgement flags and an operator identity. It executes only
+the pre-validated sequence:
+
+```text
+Describe → close → Describe → reopen → Describe → close → Describe
+```
+
+Every command gets separate immutable stdout/stderr files and SHA-256 receipts.
+The executor does not parse Tencent response semantics and does not claim the
+port is closed or reopened from exit code alone. Final state is established only
+by the existing provider snapshot and external public-probe verifier.
+The bound verifier therefore proves, in order: original rule identity; first
+close readback; external 8443 failure; four healthy `api.costflowx.com`
+entries; exact-rule reopen/readback and elapsed time; second close/readback;
+final external 8443 failure; and four healthy domain entries with unchanged
+internal container communication. The release finishes with public 8443 closed.
+
+Version assets are uploaded and read back first; `releases.win.json` is uploaded
+last. After feed publication and post-promote smoke,
+`release_promotion_manifest.py finalize` requires explicit apply acknowledgement.
+It verifies the prepared/post-promote binding and clean exact checkout, proves
+local and remote `main` are ancestors of the release-final commit, performs a
+non-force fast-forward/readback, creates and reads back the annotated `v2.2.2`
+tag, then creates and reads back the GitHub Release and every prepared asset
+size/SHA. `release.ps1 -ReleasePhase Terminal` refuses to proceed without that
+immutable GitHub Release evidence.
+
+If version-asset upload, tag push, GitHub Release creation or asset upload is
+interrupted, the next invocation first performs read-only same-identity
+readback. It may resume only steps that are still missing when the existing
+commit, annotation, size and SHA all match; it never recreates, overwrites or
+replaces an existing object, and any mismatch fails closed.
+
 ## Rollback Evidence
 
 Before final client release, record these values in the cutover ticket or
@@ -220,18 +334,17 @@ If a severe problem is found after the formal cutover:
 
 ## Current Boundary
 
-This runbook now has repository support for:
+The current Phase 9 repository boundary supports:
 
-- readiness generation
-- authority/comparison bundle export
-- bundle verification
-- bundle comparison
-- cutover verdict generation
-- final cutover packet generation
+- historical readiness/inventory/comparison tooling retained as non-runtime
+  migration evidence only
+- exact-H production application build/restart/readback with immutable rollback
+- four-entry production smoke with blocking exit codes
+- controlled public-8443 close/reopen/final-close command receipts
+- feed-last promotion, main/tag/GitHub Release finalization and terminal binding
 
 It does not yet automate:
 
 - server-specific backup execution
 - production import into cloud Postgres
-- release-package publication
 - automatic execution of the recorded rollback command set

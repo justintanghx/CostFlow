@@ -11,8 +11,8 @@ fail closed.
 Example (credentials are environment-only and intentionally omitted)::
 
     python scripts/phase9_staging_client_performance.py ^
-      --commit <40-hex> --tree <40-hex> --source-archive <source.tar> ^
-      --source-archive-sha256 <64-hex> ^
+      --business-scenario staging/business-scenario.json ^
+      --business-gate staging/business-gate.json ^
       --scenario staging/performance-scenario.json ^
       --normal-network-evidence staging/network-normal.json ^
       --weak-network-evidence staging/network-weak.json ^
@@ -47,12 +47,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from business_api.performance_evidence_binding import (  # noqa: E402
+    load_business_performance_binding,
+)
 from costflow.services.request_deadline import (  # noqa: E402 - script path bootstrap
     RequestDeadlineExceeded,
     run_with_deadline,
 )
 
-_HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _SENSITIVE_KEY = re.compile(r"(?:token|secret|password|dsn|authorization|cookie)", re.I)
 
@@ -158,16 +160,15 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _verify_binding(args: argparse.Namespace) -> dict[str, str]:
-    binding = {
-        "commit": str(args.commit).lower(),
-        "tree": str(args.tree).lower(),
-        "source_archive_sha256": str(args.source_archive_sha256).lower(),
-    }
-    if not _HEX40.fullmatch(binding["commit"]) or not _HEX40.fullmatch(binding["tree"]):
-        raise SamplingError("commit and tree must be exact 40-character lowercase hashes")
-    if not _HEX64.fullmatch(binding["source_archive_sha256"]):
-        raise SamplingError("source archive SHA-256 must be exact lowercase 64-hex")
+def _verify_binding(args: argparse.Namespace) -> dict[str, Any]:
+    try:
+        business = load_business_performance_binding(
+            args.business_scenario,
+            args.business_gate,
+        )
+    except (OSError, ValueError) as exc:
+        raise SamplingError(f"formal BUSINESS evidence binding is invalid: {exc}") from exc
+    binding = dict(business["binding"])
     try:
         actual_commit = subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
@@ -175,15 +176,18 @@ def _verify_binding(args: argparse.Namespace) -> dict[str, str]:
         actual_tree = subprocess.check_output(
             ["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True
         ).strip()
+        dirty = subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=all"],
+            cwd=ROOT,
+            text=True,
+        ).strip()
     except Exception as exc:
         raise SamplingError(f"git source binding is unavailable: {exc}") from exc
     if actual_commit != binding["commit"] or actual_tree != binding["tree"]:
         raise SamplingError("sampler source checkout does not match commit/tree binding")
-    if not args.source_archive.is_file():
-        raise SamplingError("bound source archive is unavailable")
-    if _sha256(args.source_archive) != binding["source_archive_sha256"]:
-        raise SamplingError("source archive SHA-256 binding mismatch")
-    return binding
+    if dirty:
+        raise SamplingError("sampler source checkout is not a clean exact-H checkout")
+    return business
 
 
 def _load_sessions() -> tuple[_Session, _Session]:
@@ -412,6 +416,150 @@ def _assert_metric_budgets(metrics: Mapping[str, Mapping[str, Any]]) -> None:
                 violations.append(f"{metric_name}.{statistic_name}={actual:.3f}>{maximum:.3f}")
     if violations:
         raise SamplingError("staging client performance hard gate failed: " + "; ".join(violations))
+
+
+def validate_client_performance_evidence(
+    payload: Any,
+    *,
+    expected_binding: dict[str, str],
+    expected_business_evidence: dict[str, Any],
+) -> list[str]:
+    """Independently validate the raw live Qt performance artifact."""
+    failures: list[str] = []
+    root = payload if isinstance(payload, dict) else {}
+    if (
+        root.get("schema_version")
+        != "costflow.staging_client_performance.v1"
+        or root.get("ready") is not True
+        or root.get("claim_scope") != "live_staging_client_runtime"
+        or root.get("binding") != expected_binding
+        or root.get("business_evidence") != expected_business_evidence
+        or _HEX64.fullmatch(str(root.get("scenario_sha256") or "")) is None
+    ):
+        failures.append("Qt client performance envelope is incomplete or drifted")
+
+    sessions = root.get("sessions")
+    sessions = sessions if isinstance(sessions, list) else []
+    if (
+        [item.get("label") for item in sessions if isinstance(item, dict)]
+        != ["A", "B"]
+        or any(
+            not isinstance(item, dict)
+            or any(
+                _HEX64.fullmatch(str(item.get(field) or "")) is None
+                for field in ("account_hash", "session_hash", "scope_hash")
+            )
+            for item in sessions
+        )
+    ):
+        failures.append("Qt client two-session identity proof is incomplete")
+
+    networks = root.get("network_profiles")
+    networks = networks if isinstance(networks, dict) else {}
+    if set(networks) != {"normal", "weak"}:
+        failures.append("Qt client network profile matrix is incomplete")
+    for profile in ("normal", "weak"):
+        row = networks.get(profile)
+        row = row if isinstance(row, dict) else {}
+        tool = row.get("tool")
+        tool = tool if isinstance(tool, dict) else {}
+        try:
+            bandwidth = float(row.get("bandwidth_mbps"))
+            rtt = float(row.get("rtt_ms"))
+        except (TypeError, ValueError):
+            bandwidth = math.inf
+            rtt = math.inf
+        profile_invalid = (
+            not math.isfinite(bandwidth)
+            or not math.isfinite(rtt)
+            or (profile == "normal" and (bandwidth < 10 or rtt > 50))
+            or (
+                profile == "weak"
+                and (bandwidth <= 0 or bandwidth > 3 or rtt < 150)
+            )
+            or any(
+                _HEX64.fullmatch(str(row.get(field) or "")) is None
+                for field in (
+                    "artifact_sha256",
+                    "proxy_identity_sha256",
+                    "business_endpoint_sha256",
+                    "admin_endpoint_sha256",
+                )
+            )
+            or not str(tool.get("name") or "")
+            or not str(tool.get("version") or "")
+            or _HEX64.fullmatch(str(tool.get("binary_sha256") or "")) is None
+        )
+        if profile_invalid:
+            failures.append(f"Qt client {profile} network proof is incomplete")
+
+    metrics = root.get("metrics")
+    metrics = metrics if isinstance(metrics, dict) else {}
+    if set(metrics) != set(REQUIRED_METRIC_NAMES):
+        failures.append("Qt client metric matrix is incomplete")
+    for name in REQUIRED_METRIC_NAMES:
+        summary = metrics.get(name)
+        summary = summary if isinstance(summary, dict) else {}
+        samples = summary.get("samples_ms")
+        try:
+            recalculated = _summarize(samples if isinstance(samples, list) else [])
+        except SamplingError:
+            failures.append(f"Qt client metric {name} samples are invalid")
+            continue
+        if summary != recalculated:
+            failures.append(f"Qt client metric {name} summary drifted")
+    try:
+        _assert_metric_budgets(metrics)
+    except SamplingError as exc:
+        failures.append(str(exc))
+
+    observations = root.get("observations")
+    observations = observations if isinstance(observations, dict) else {}
+    if set(observations) != set(ZERO_RECOMPUTE_EVENTS):
+        failures.append("Qt client zero-recompute event matrix is incomplete")
+    elif any(
+        not isinstance(observations[name], dict)
+        or observations[name].get("full_recompute_jobs_created") != 0
+        or observations[name].get("full_recompute_jobs_transitioned") != 0
+        for name in ZERO_RECOMPUTE_EVENTS
+    ):
+        failures.append("Qt client includes a forbidden full recompute")
+
+    ui_gap = root.get("ui_event_loop_gap")
+    ui_gap = ui_gap if isinstance(ui_gap, dict) else {}
+    gap_samples = ui_gap.get("samples_ms")
+    try:
+        gap_summary = _summarize(
+            gap_samples if isinstance(gap_samples, list) else []
+        )
+    except SamplingError:
+        gap_summary = {}
+    if (
+        not gap_summary
+        or ui_gap.get("p95_ms") != gap_summary.get("p95_ms")
+        or ui_gap.get("max_ms") != gap_summary.get("max_ms")
+        or float(ui_gap.get("p95_ms", math.inf)) > 50
+        or float(ui_gap.get("max_ms", math.inf)) > 150
+        or ui_gap.get("within_budget") is not True
+    ):
+        failures.append("Qt client event-loop gap proof is incomplete")
+
+    tool_identity = root.get("tool_identity")
+    tool_identity = tool_identity if isinstance(tool_identity, dict) else {}
+    if (
+        _HEX64.fullmatch(str(tool_identity.get("script_sha256") or "")) is None
+        or _HEX64.fullmatch(
+            str(tool_identity.get("python_executable_sha256") or "")
+        )
+        is None
+        or not str(tool_identity.get("python_version") or "")
+        or not str(tool_identity.get("platform") or "")
+        or not isinstance(tool_identity.get("processor_count"), int)
+        or isinstance(tool_identity.get("processor_count"), bool)
+        or tool_identity.get("processor_count", 0) < 1
+    ):
+        failures.append("Qt client tool identity is incomplete")
+    return failures
 
 
 def _job_identity(item: Mapping[str, Any]) -> tuple[str, str]:
@@ -1345,6 +1493,7 @@ def _measure_task(
 def _machine_payload(
     *,
     binding: dict[str, str],
+    business_evidence: dict[str, Any],
     sessions: list[dict[str, str]],
     networks: dict[str, Any],
     scenario_sha256: str,
@@ -1370,6 +1519,7 @@ def _machine_payload(
         "ready": True,
         "claim_scope": "live_staging_client_runtime",
         "binding": dict(binding),
+        "business_evidence": dict(business_evidence),
         "sessions": sessions,
         "network_profiles": networks,
         "scenario_sha256": scenario_sha256,
@@ -1388,7 +1538,9 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
     if stage_path is None:
         stage_path = args.output.with_name(f"{args.output.stem}.stages.jsonl")
     stages = _StageEvidence(Path(stage_path))
-    binding = _verify_binding(args)
+    business = _verify_binding(args)
+    binding = dict(business["binding"])
+    business_evidence = dict(business["business_evidence"])
     scenario = _load_scenario(args.scenario)
     session_a, session_b = _load_sessions()
     login_a = _load_login_credentials("A")
@@ -1748,6 +1900,7 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
     script_path = Path(__file__).resolve()
     return _machine_payload(
         binding=binding,
+        business_evidence=business_evidence,
         sessions=[session_a.public_identity(), session_b.public_identity()],
         networks=networks,
         scenario_sha256=_sha256(args.scenario),
@@ -1766,10 +1919,8 @@ def _live_measure(args: argparse.Namespace) -> dict[str, Any]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--commit", required=True)
-    parser.add_argument("--tree", required=True)
-    parser.add_argument("--source-archive", required=True, type=Path)
-    parser.add_argument("--source-archive-sha256", required=True)
+    parser.add_argument("--business-scenario", required=True, type=Path)
+    parser.add_argument("--business-gate", required=True, type=Path)
     parser.add_argument("--scenario", required=True, type=Path)
     parser.add_argument("--normal-network-evidence", required=True, type=Path)
     parser.add_argument("--weak-network-evidence", required=True, type=Path)
@@ -1786,6 +1937,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"{args.output.stem}.stages.jsonl"
     )
     try:
+        if args.output.exists():
+            raise SamplingError(f"output already exists: {args.output}")
+        if stage_evidence.exists():
+            raise SamplingError(f"stage evidence already exists: {stage_evidence}")
         payload = _live_measure(args)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(

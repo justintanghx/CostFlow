@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from costflow.schema import off_process_stable_id
 
 from .business_api_client import BusinessApiUnavailable, build_business_api_client_from_cloud
-from .ports import AuditEvent, ProjectIdentity, VendorIdentity
+from .ports import AuditEvent, PermissionCheck, ProjectIdentity, VendorIdentity
 
 _SUB_ROW_LABEL = "\u5b50\u884c"
 _PENDING_COST_OVERRIDE_FIELD = "override_pending_cost"
@@ -35,6 +35,31 @@ class NoopBusinessMutationAdapter:
 
     def append_audit(self, event: AuditEvent) -> None:
         del event
+
+
+class BusinessApiPermissionReadAdapter:
+    """Fail-closed permission port backed by a prevalidated UI snapshot."""
+
+    def __init__(
+        self,
+        resolve: Callable[[str], PermissionCheck] | None = None,
+    ) -> None:
+        self._resolve = resolve
+
+    def can_edit_business(
+        self,
+        *,
+        actor_user_id: str,
+        project_uid: str = "",
+    ) -> PermissionCheck:
+        del actor_user_id
+        if self._resolve is None:
+            return PermissionCheck(
+                allowed=False,
+                reason="validated online permission snapshot is unavailable",
+            )
+        decision = self._resolve(str(project_uid or "").strip())
+        return PermissionCheck(bool(decision.allowed), str(decision.reason or ""))
 
 
 class BusinessApiProjectRepositoryAdapter:

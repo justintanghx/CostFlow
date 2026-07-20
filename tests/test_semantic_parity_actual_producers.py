@@ -7,12 +7,14 @@ import json
 import sys
 import types
 import urllib.error
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from business_api.currency import BASE_CURRENCY
+from business_api.financial_consistency import build_financial_contract
 from business_api.impact import ImpactGraph
 from business_api.postgres_mutations import MUTATION_HANDLERS
 from business_api.semantic_parity import (
@@ -25,6 +27,8 @@ from business_api.semantic_parity_producers import (
     CLOUD_OPERATION_ADAPTERS,
     CLOUD_OPERATION_PATH,
     CLOUD_RULE_EVIDENCE,
+    CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH,
+    CLOUD_RUNTIME_SNAPSHOT_PATH,
     CLOUD_VIEW_PATHS,
     PROJECT_BUDGET_PARITY_PROJECT_ID,
     ProducerInputError,
@@ -35,8 +39,8 @@ from business_api.semantic_parity_producers import (
     normalize_project_budget_view,
     project_budget_parity_view_path,
     reject_caller_control,
+    resolve_runtime_snapshot_paths,
     resolve_view_paths,
-    semantic_record_from_input,
     tracked_execution_contract,
     validate_operation_inputs,
 )
@@ -170,11 +174,17 @@ def test_cloud_job_barrier_rejects_duplicate_logical_job_on_retry() -> None:
 
 def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch) -> None:
     submitted: list[str] = []
+    operation_ids: list[str] = []
+    idempotency_keys: list[str] = []
+    submitted_project_ids: list[list[str]] = []
     waited: list[str] = []
 
-    def submit(_url, *, body, **_kwargs):
+    def submit(_url, *, body, operation_id, **_kwargs):
         job_type = str(body["job_type"])
         submitted.append(job_type)
+        operation_ids.append(operation_id)
+        idempotency_keys.append(str(body["idempotency_key"]))
+        submitted_project_ids.append(list(body["project_ids"]))
         return 202, {"job_id": f"job-{job_type}"}, {}
 
     def wait(_dsn, *, run_id):
@@ -191,6 +201,11 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
 
     monkeypatch.setattr(cloud, "_http_json", submit)
     monkeypatch.setattr(cloud, "_wait_for_operation_jobs", wait)
+    monkeypatch.setattr(
+        cloud,
+        "_authoritative_rollup_project_ids",
+        lambda _dsn: ["S0014", "S0205"],
+    )
     trace: list[dict[str, object]] = []
 
     receipts = cloud._run_baseline_projection_jobs(
@@ -207,6 +222,47 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
     assert [row["job_type"] for row in receipts] == list(cloud._BASELINE_JOB_TYPES)
     assert len({row["job_id"] for row in receipts}) == len(receipts)
     assert [row["job_type"] for row in trace] == list(cloud._BASELINE_JOB_TYPES)
+    vendor_index = submitted.index("rebuild_vendor_resolution")
+    supplier_index = submitted.index("recalculate_supplier_rollups")
+    assert operation_ids[vendor_index] == operation_ids[supplier_index]
+    assert len(set(operation_ids)) == len(operation_ids) - 1
+    assert len(set(idempotency_keys)) == len(idempotency_keys)
+    report_index = submitted.index("capture_cost_report_snapshot")
+    assert submitted_project_ids[report_index] == ["S0014", "S0205"]
+    assert all(
+        not project_ids
+        for index, project_ids in enumerate(submitted_project_ids)
+        if index != report_index
+    )
+
+
+def test_cloud_cross_account_view_equality_ignores_receipt_time_and_user_preferences() -> None:
+    account_a = {
+        "generated_at": "2026-07-18T14:05:22+00:00",
+        "snapshot_version": "42",
+        "content_hash": "same",
+        "payload": {
+            "generated_at": "2026-07-18T14:05:22+00:00",
+            "preferences": {"preferences": {"hidden": ["status"]}},
+            "rows": [{"record_key": "row-1"}],
+        },
+    }
+    account_b = {
+        **account_a,
+        "generated_at": "2026-07-18T14:07:15+00:00",
+        "payload": {
+            **account_a["payload"],
+            "generated_at": "2026-07-18T14:07:15+00:00",
+            "preferences": {"preferences": {}},
+        },
+    }
+
+    assert cloud._cross_account_view_payload(account_a) == (
+        cloud._cross_account_view_payload(account_b)
+    )
+    assert cloud._cross_account_view_payload(account_a | {"content_hash": "changed"}) != (
+        cloud._cross_account_view_payload(account_b)
+    )
 
 
 def test_cloud_fixture_scope_fails_closed_on_prior_semantic_rows(monkeypatch) -> None:
@@ -218,7 +274,12 @@ def test_cloud_fixture_scope_fails_closed_on_prior_semantic_rows(monkeypatch) ->
 
         @staticmethod
         def fetchone():
-            return {"source_rows": 0, "contract_overrides": 2, "contracts": 0}
+            return {
+                "source_rows": 0,
+                "contract_overrides": 0,
+                "contracts": 0,
+                "off_process_rows": 2,
+            }
 
         def __enter__(self):
             return self
@@ -277,9 +338,9 @@ def test_legacy_project_identity_map_accepts_only_unique_exact_tokens() -> None:
 def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tmp_path) -> None:
     artifact = tmp_path / "canonical.json"
     database = tmp_path / "costflow.db"
-    legacy_root = tmp_path / "legacy"
+    oracle_root = tmp_path / "oracle"
     output = tmp_path / "worker.json"
-    legacy_root.mkdir()
+    oracle_root.mkdir()
     artifact.write_text("{}", encoding="utf-8")
     database.write_bytes(b"sqlite")
     called = {}
@@ -298,8 +359,8 @@ def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tm
                 str(artifact),
                 "--legacy-db",
                 str(database),
-                "--legacy-root",
-                str(legacy_root),
+                "--oracle-root",
+                str(oracle_root),
                 "--project-id",
                 "project-1",
                 "--output",
@@ -312,8 +373,9 @@ def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tm
         "artifact_path": artifact,
         "db_path": database,
         "output": output,
-        "legacy_root": legacy_root,
+        "oracle_root": oracle_root,
         "project_id": "project-1",
+        "recognition_overlay_path": None,
     }
 
 
@@ -941,9 +1003,148 @@ def test_view_paths_are_tracked_and_only_scope_value_is_supplied() -> None:
     paths = resolve_view_paths({"project_id": "project-1"})
     assert paths["project_budget"].endswith("/project-1")
     assert paths["cost_summary"] == "/read-models/cost-summary?project_ids=project-1"
+    runtime_paths = resolve_runtime_snapshot_paths({"project_id": "project-1"})
+    manifest_paths = resolve_runtime_snapshot_paths(
+        {"project_id": "project-1"},
+        manifest=True,
+    )
+    assert runtime_paths["cost_summary"] == (
+        f"{CLOUD_RUNTIME_SNAPSHOT_PATH}"
+        "?view_key=cost_summary&scope_key=project-1"
+    )
+    assert runtime_paths["project_budget"] == (
+        f"{CLOUD_RUNTIME_SNAPSHOT_PATH}"
+        f"?view_key=project_budget&scope_key={PROJECT_BUDGET_PARITY_PROJECT_ID}"
+    )
+    assert manifest_paths["flow"].startswith(
+        f"{CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH}?view_key=flow&"
+    )
 
     with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
         resolve_view_paths({"project_id": "p", "view_paths": {"flow": "/forged"}})
+    with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
+        resolve_runtime_snapshot_paths(
+            {"project_id": "p", "view_paths": {"flow": "/forged"}}
+        )
+
+
+def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_receipt() -> None:
+    view_key = "cost_summary"
+    scope_key = "project-1"
+    values = {
+        "summary_project_id": "project-1",
+        "summary_budget_amount": 100,
+        "summary_incurred_cost": 40,
+        "summary_paid_amount": 30,
+        "summary_pending_cost": 60,
+        "summary_dynamic_cost": 100,
+        "summary_remaining_payment": 70,
+        "summary_budget_overrun": 0,
+        "summary_budget_surplus": 0,
+    }
+    financial_contract = build_financial_contract(
+        [{"project_id": scope_key, "output_revision": 7, "values": values}],
+        scope_key=scope_key,
+    )
+    preferences = {
+        "view_key": view_key,
+        "preferences": {},
+        "revision": 0,
+    }
+    preferences["content_hash"] = cloud.canonical_preferences_hash(preferences)
+    payload = {
+        "schema_version": cloud.CLOUD_UI_SNAPSHOT_SCHEMA,
+        "view_key": view_key,
+        "complete": True,
+        "projection_revision": "cost_summary:7",
+        "generated_at": "2026-07-19T00:00:00Z",
+        "rows": [
+            {
+                "row_key": "project-1",
+                "entity_type": "project_rollup",
+                "entity_id": "project-1",
+                "row_revision": 7,
+                "values": values,
+                "editable_fields": [],
+                "field_revisions": {},
+                "field_mutations": {},
+                "row_actions": {},
+            }
+        ],
+        "presentation": {
+            "kind": view_key,
+            "source_schema_version": "project_rollup.v1",
+            "metadata": {"financial_contract": financial_contract},
+        },
+        "preferences": preferences,
+    }
+    content_hash = cloud.canonical_snapshot_content_hash(payload)
+    manifest = {
+        "scope_key": scope_key,
+        "revision": "cost_summary:7",
+        "content_hash": content_hash,
+        "event_sequence": 9,
+        "generated_at": "2026-07-19T00:00:00Z",
+        "projections": [
+            {
+                "view_key": view_key,
+                "revision": "cost_summary:7",
+                "content_hash": content_hash,
+                "event_sequence": 9,
+            }
+        ],
+    }
+    snapshot = {
+        "view_key": view_key,
+        "scope_key": scope_key,
+        "revision": "cost_summary:7",
+        "content_hash": content_hash,
+        "event_sequence": 9,
+        "generated_at": "2026-07-19T00:00:00Z",
+        "payload": payload,
+    }
+
+    validated = cloud._validate_runtime_snapshot_pair(
+        manifest,
+        snapshot,
+        view_key=view_key,
+        scope_key=scope_key,
+    )
+    receipt = cloud._view_evidence(
+        validated,
+        manifest_response=manifest,
+        view_key=view_key,
+        scope_key=scope_key,
+    )
+
+    assert receipt["footer"]["summary_dynamic_cost"] == 100.0
+    assert receipt["summary"]["record_count"] == 1
+    assert receipt["summary"]["financial_content_hash"] == financial_contract["content_hash"]
+    assert receipt["surface_error"] == ""
+    assert receipt["source"]["snapshot"] == snapshot
+    assert receipt["source"]["snapshot_hash"] == cloud.canonical_hash(snapshot)
+    assert receipt["source"]["manifest"] == manifest
+    assert receipt["canonical_surface"]["view_key"] == view_key
+    assert receipt["content_hash"] == cloud.canonical_hash(
+        {
+            "details": receipt["details"],
+            "footer": receipt["footer"],
+            "summary": receipt["summary"],
+        }
+    )
+
+    tampered = deepcopy(snapshot)
+    tampered["payload"]["rows"][0]["values"]["summary_dynamic_cost"] = 101
+    with pytest.raises(
+        ProducerInputError,
+        match="cloud_runtime_snapshot_content_hash_mismatch",
+    ):
+        cloud._validate_runtime_snapshot_pair(
+            manifest,
+            tampered,
+            view_key=view_key,
+            scope_key=scope_key,
+        )
 
 
 def test_project_budget_parity_uses_same_actual_version_tab_contract() -> None:
@@ -1102,7 +1303,7 @@ def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> 
     )
     digest = legacy._sha256(path)
 
-    assert len(legacy.load_canonical_input(path, digest)["records"]) == 30_141
+    assert len(legacy.load_canonical_input(path, digest)["records"]) == 30_685
 
     rows[0]["is_deleted"] = True
     path.write_text(
@@ -1989,7 +2190,7 @@ def test_cloud_semantic_view_cells_preserve_amount_metric_meaning() -> None:
     assert all(set(row) == set(SEMANTIC_COMPARISON_FIELDS) for row in details)
 
 
-def test_cloud_semantic_views_bind_shared_legacy_and_finance_contracts(
+def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
     monkeypatch,
 ) -> None:
     source_record = {
@@ -2008,18 +2209,64 @@ def test_cloud_semantic_views_bind_shared_legacy_and_finance_contracts(
         "deleted": False,
         "revision": 4,
     }
-    finance_record = semantic_record_from_input(
-        {
-            "record_identity": "finance-1",
-            "incurred_cost": 17_500,
-            "paid_amount": 14_000,
-            "pending_cost": 2_500,
-            "dynamic_cost": 20_000,
-            "remaining_unpaid": 6_000,
-            "budget_overrun": 0,
+    financial_contract = {
+        "schema_version": "financial_contract.v1",
+        "currency": "USD",
+        "scope": {
+            "scope_key": "project-1",
+            "project_ids": ["project-1"],
         },
-        revision=7,
+        "project_count": 1,
+        "project_revisions": {"project-1": 4},
+        "metrics": {
+            "budget_amount": 20_000.0,
+            "dynamic_cost": 20_000.0,
+            "incurred_cost": 17_500.0,
+            "paid_amount": 14_000.0,
+            "pending_cost": 2_500.0,
+            "budget_overrun": 0.0,
+            "budget_surplus": 0.0,
+            "remaining_unpaid": 6_000.0,
+        },
+    }
+    financial_identity = {
+        key: financial_contract[key]
+        for key in (
+            "schema_version",
+            "currency",
+            "scope",
+            "project_count",
+            "project_revisions",
+            "metrics",
+        )
+    }
+    financial_contract["content_hash"] = cloud.canonical_hash(financial_identity)
+    financial_contract["revision"] = (
+        "financial:"
+        + cloud.canonical_hash(financial_contract["project_revisions"])[:24]
     )
+    cost_summary_response = {
+        "payload": {
+            "rows": [
+                {
+                    "row_key": "project-1",
+                    "values": {
+                        "summary_project_id": "project-1",
+                        "summary_incurred_cost": 17_500,
+                        "summary_paid_amount": 14_000,
+                        "summary_pending_cost": 2_500,
+                        "summary_dynamic_cost": 20_000,
+                        "summary_remaining_payment": 6_000,
+                        "summary_budget_overrun": 0,
+                    },
+                }
+            ],
+            "presentation": {
+                "kind": "cost_summary",
+                "metadata": {"financial_contract": financial_contract},
+            },
+        }
+    }
     monkeypatch.setattr(
         cloud,
         "_semantic_records_from_cloud_pg",
@@ -2035,49 +2282,206 @@ def test_cloud_semantic_views_bind_shared_legacy_and_finance_contracts(
             "content_hash": "project-budget-hash",
         },
     )
+    native_details = {
+        "payment": [
+            {
+                **source_record,
+                "record_identity": "payment:project-1\x1f01-00-0000\x1f2026-07-01",
+                "amount": "25",
+                "paid_amount": "25",
+                "split_result": {"payment_amount": 25},
+            }
+        ],
+        "metrics": [
+            {
+                **source_record,
+                "record_identity": "metrics:project-1",
+                "amount": "20000",
+                "dynamic_cost": "20000",
+                "split_result": {"budget_unit_metric": 100},
+            }
+        ],
+        "cost_report": [
+            {
+                **source_record,
+                "record_identity": "cost_report:snapshot-1",
+                "amount": "20000",
+                "dynamic_cost": "20000",
+                "split_result": {"id": "snapshot-1"},
+            }
+        ],
+        "off_process_cost": [
+            {
+                **source_record,
+                "record_identity": "off-process-1",
+                "amount": "300",
+                "paid_amount": "125",
+                "split_result": {"cost_item": "Permit"},
+            }
+        ],
+    }
+
+    def rebuild_native(view_key, _actual_view):
+        details = native_details[view_key]
+        footer = (
+            {"amount": "300", "paid_amount": "125"}
+            if view_key == "off_process_cost"
+            else dict(financial_contract["metrics"])
+        )
+        return {
+            "details": details,
+            "footer": footer,
+            "summary": {"record_count": len(details), **footer},
+            "widget": {},
+        }
+
+    monkeypatch.setattr(cloud, "rebuild_actual_view_surface", rebuild_native)
     oracle_cells = {
-        view: [{"row_id": f"{view}-1", "metric": "split_amount", "value": 10}]
-        for view in cloud._LEGACY_VIEW_KEYS
+        view: [
+            {"row_id": f"{view}-1", "metric": "split_amount", "value": 10},
+            {"row_id": "__totals__", "metric": "split_amount", "value": 10},
+        ]
+        for view in cloud._CALCULATION_VIEW_KEYS
     }
 
     views = cloud._semantic_cloud_views(
         pg={},
-        raw_views={"project_budget": {}},
+        raw_views={
+            "project_budget": {},
+        },
+        runtime_views={
+            **{
+                view: cost_summary_response
+                for view in cloud._FINANCE_VIEW_KEYS
+            },
+        },
+        actual_views={
+            view: {"native_view": view}
+            for view in ("payment", "metrics", "cost_report", "off_process_cost")
+        },
         oracle_cells=oracle_cells,
-        finance_records=[finance_record],
     )
 
     assert set(views) == set(REQUIRED_VIEW_KEYS)
     assert all(
         set(views[view]["details"][0]) == set(SEMANTIC_COMPARISON_FIELDS)
-        for view in cloud._LEGACY_VIEW_KEYS
+        for view in cloud._CALCULATION_VIEW_KEYS
     )
-    assert all(
-        views[view]["details"] == [finance_record]
-        for view in cloud._FINANCE_VIEW_KEYS
+    assert views["cost_summary"]["details"][0]["record_identity"] == (
+        "cost_summary:project-1"
     )
+    assert views["payment"]["details"][0]["record_identity"] == (
+        "payment:project-1\x1f01-00-0000\x1f2026-07-01"
+    )
+    assert views["metrics"]["details"][0]["record_identity"] == "metrics:project-1"
+    assert views["cost_report"]["details"][0]["record_identity"] == (
+        "cost_report:snapshot-1"
+    )
+    assert views["off_process_cost"]["details"][0]["record_identity"] == (
+        "off-process-1"
+    )
+    assert len(
+        {
+            views[view]["content_hash"]
+            for view in cloud._FINANCE_VIEW_KEYS
+        }
+    ) == len(cloud._FINANCE_VIEW_KEYS)
 
 
-def test_rule_oracle_sources_do_not_claim_approved_finance_is_legacy() -> None:
-    assert legacy._oracle_source("finance.six_metrics") == "INDEPENDENT_USER_APPROVED"
-    assert legacy._oracle_source("ai.result_writeback") == "SHARED_CANONICAL"
-    assert legacy._oracle_source("recognition.project") == "ORACLE_2_1_27"
+def test_legacy_cost_report_runtime_semantics_uses_native_snapshot_identity() -> None:
+    snapshot = {
+        "row_key": "snapshot-1",
+        "id": "snapshot-1",
+        "project_id": "project-1",
+        "label": "July",
+        "snapshot_json": '{"rows":[]}',
+        "budget_version_id": "budget-1",
+        "author": "tester",
+        "total_budget": 100,
+        "total_dynamic": 75,
+        "created_at": "2026-07-19T00:00:00Z",
+        "updated_at": "2026-07-19T00:00:00Z",
+        "revision": 9,
+        "project_name": "Project",
+    }
+
+    rows = legacy._legacy_cost_report_runtime_semantics(
+        {"payload": {"snapshots": [snapshot]}},
+        project_id="project-1",
+    )
+
+    assert rows == [
+        {
+            "record_identity": "cost_report:snapshot-1",
+            "project": "project-1",
+            "amount": 75,
+            "dynamic_cost": 75,
+            "split_result": {
+                key: snapshot[key]
+                for key in (
+                    "id",
+                    "project_id",
+                    "label",
+                    "snapshot_json",
+                    "budget_version_id",
+                    "author",
+                    "total_budget",
+                    "total_dynamic",
+                    "created_at",
+                    "updated_at",
+                    "revision",
+                    "project_name",
+                )
+            },
+        }
+    ]
+
+
+def test_rule_oracle_sources_record_baseline_and_approved_overrides() -> None:
+    assert legacy._oracle_source("finance.six_metrics") == "approved_2_2_2_override"
+    assert legacy._oracle_source("ai.result_writeback") == "calculation_2_2_0_p1"
+    assert legacy._oracle_source("recognition.project") == "recognition_2_1_27"
 
 
 def test_fixture_oracle_sources_follow_their_actual_reference_path() -> None:
     view_sources = {
-        "supplier": "ORACLE_2_1_27",
-        "off_process_cost": "INDEPENDENT_USER_APPROVED",
+        "supplier": {
+            "details": {"oracle_profile": "calculation_2_2_0_p1"}
+        },
+        "off_process_cost": {
+            "details": {"oracle_profile": "approved_2_2_2_override"}
+        },
     }
 
     assert (
-        legacy._fixture_oracle_source(("view_details", "supplier"), view_sources) == "ORACLE_2_1_27"
+        legacy._fixture_oracle_source(
+            "recognition.vendor.v1",
+            ("view_details", "supplier"),
+            view_sources,
+        )
+        == "recognition_2_1_27"
     )
     assert (
-        legacy._fixture_oracle_source(("view_details", "off_process_cost"), view_sources)
-        == "INDEPENDENT_USER_APPROVED"
+        legacy._fixture_oracle_source(
+            "import.vendor_master.v1",
+            ("view_details", "supplier"),
+            view_sources,
+        )
+        == "calculation_2_2_0_p1"
     )
     assert (
-        legacy._fixture_oracle_source(("operation", "contract_attribution"), view_sources)
-        == "INDEPENDENT_USER_APPROVED"
+        legacy._fixture_oracle_source(
+            "finance.off_process_parent_child.v1",
+            ("view_details", "off_process_cost"),
+            view_sources,
+        )
+        == "approved_2_2_2_override"
+    )
+    assert (
+        legacy._fixture_oracle_source(
+            "contract.attribution.v1",
+            ("operation", "contract_attribution"),
+            view_sources,
+        )
+        == "calculation_2_2_0_p1"
     )

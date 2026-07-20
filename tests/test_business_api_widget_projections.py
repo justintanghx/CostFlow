@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from business_api.app import _runtime_org_project_budget_payload
 from business_api.models import MutationDryRunRequest, UserContext
 from business_api.postgres_mutations import apply_typed_mutation
@@ -504,6 +506,56 @@ def test_remaining_editable_snapshots_publish_authoritative_ui_values() -> None:
             assert field in row["values"]
             assert field in row["field_revisions"]
             assert row["field_mutations"][field]["field_key"] == field
+
+
+@pytest.mark.parametrize(
+    ("view_key", "native_row", "derived_field", "editable_field"),
+    [
+        (
+            "worker_roster",
+            {
+                "id": "worker-1",
+                "worker_name": "Worker A",
+                "labor_trade": "Carpenter",
+                "scope_cost_code": "01-100",
+                "recognized_name": "W. A.",
+                "wk_applied_amount": 125.0,
+                "revision": 7,
+            },
+            "wk_applied_amount",
+            "wk_recognized_name",
+        ),
+        (
+            "off_process_cost",
+            {
+                "id": "off-1",
+                "project_id": "project-1",
+                "cost_code": "01-100",
+                "payee": "Vendor A",
+                "amount": "125.50",
+                "op_paid_amount": 25.0,
+                "revision": 5,
+            },
+            "op_paid_amount",
+            "op_amount",
+        ),
+    ],
+)
+def test_runtime_derived_display_amounts_are_visible_but_never_mutable(
+    view_key: str,
+    native_row: dict[str, Any],
+    derived_field: str,
+    editable_field: str,
+) -> None:
+    row = normalize_runtime_snapshot(view_key, {"rows": [native_row]})["rows"][0]
+
+    assert row["values"][derived_field] == native_row[derived_field]
+    assert derived_field not in row["editable_fields"]
+    assert derived_field not in row["field_revisions"]
+    assert derived_field not in row["field_mutations"]
+    assert editable_field in row["editable_fields"]
+    assert editable_field in row["field_revisions"]
+    assert editable_field in row["field_mutations"]
 
 
 class _Cursor:

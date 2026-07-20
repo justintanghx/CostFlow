@@ -8,12 +8,36 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import phase9_application_restore_gate as mod  # noqa: E402
+from phase9_capture_business_restore_expected import (  # noqa: E402
+    EXPECTED_BUSINESS_TABLE_MANIFEST,
+)
 
 COMMIT = "1" * 40
 TREE = "2" * 40
 ARCHIVE_SHA256 = "3" * 64
 MANIFEST_SHA256 = "4" * 64
 DSN = "postgresql://restore_admin:secret@127.0.0.1:55432/costflow_restore_once"
+RELEASE_BINDING = {
+    "release_version": "2.2.2",
+    "commit": COMMIT,
+    "tree": TREE,
+    "source_archive_path": "C:\\frozen\\CostFlow-2.2.2-source.tar",
+    "source_archive_sha256": ARCHIVE_SHA256,
+    "migration_ledger_hash": "5" * 64,
+    "canonical_snapshot_sha256": "6" * 64,
+    "fixture_manifest_sha256": "7" * 64,
+    "runtime_manifest_sha256": "8" * 64,
+    "oracle_profile_hash": "9" * 64,
+    "database_fingerprint": "a" * 64,
+}
+BUSINESS_HOST_VALIDATION = {
+    "producer_inputs_sha256": "b" * 64,
+    "producer_files": {"source_archive": {"sha256": ARCHIVE_SHA256}},
+    "oracle_roots": {
+        "recognition_root": {"profile_id": "recognition_2_1_27"},
+        "calculation_root": {"profile_id": "calculation_2_2_0_p1"},
+    },
+}
 
 
 def _business_payload(*, status: str = "passed") -> dict:
@@ -29,10 +53,23 @@ def _business_payload(*, status: str = "passed") -> dict:
         "expected_manifest": {
             "evidence_type": "costflow.business_restore_expected.v1",
             "sha256": MANIFEST_SHA256,
+            "business_table_count": EXPECTED_BUSINESS_TABLE_MANIFEST[
+                "business_table_count"
+            ],
+            "business_table_manifest_sha256": EXPECTED_BUSINESS_TABLE_MANIFEST[
+                "sha256"
+            ],
+            "migration_last": "042",
         },
         "failure_codes": [] if passed else ["business_table_content_mismatch"],
         "summary": {
-            "business_table_count": 43,
+            "business_table_count": EXPECTED_BUSINESS_TABLE_MANIFEST[
+                "business_table_count"
+            ],
+            "business_table_manifest_sha256": EXPECTED_BUSINESS_TABLE_MANIFEST[
+                "sha256"
+            ],
+            "migration_last": "042",
             "all_table_data_match": passed,
             "costflow_roles_verified": passed,
             "costflow_business_login_least_privilege": passed,
@@ -91,6 +128,10 @@ def _args(tmp_path: Path) -> list[str]:
         TREE,
         "--expected-source-archive-sha256",
         ARCHIVE_SHA256,
+        "--business-scenario",
+        str(tmp_path / "business-scenario.json"),
+        "--business-gate",
+        str(tmp_path / "business-gate.json"),
         "--business-evidence-out",
         str(tmp_path / "business.json"),
         "--migration-evidence-out",
@@ -102,6 +143,35 @@ def _args(tmp_path: Path) -> list[str]:
 
 def _environment() -> dict[str, str]:
     return {"COSTFLOW_RESTORE_DSN": DSN}
+
+
+def _business_binding_loader(
+    scenario_path: Path,
+    gate_path: Path,
+) -> dict:
+    return {
+        "binding": dict(RELEASE_BINDING),
+        "business_evidence": {
+            "scenario": {
+                "path": str(scenario_path.resolve()),
+                "bytes": 123,
+                "sha256": "c" * 64,
+            },
+            "gate": {
+                "path": str(gate_path.resolve()),
+                "bytes": 456,
+                "sha256": "d" * 64,
+            },
+            "producer_inputs": {
+                "source_archive": {
+                    "path": RELEASE_BINDING["source_archive_path"],
+                    "bytes": 789,
+                    "sha256": ARCHIVE_SHA256,
+                }
+            },
+        },
+        "host_validation": dict(BUSINESS_HOST_VALIDATION),
+    }
 
 
 def test_same_instance_gate_sha_binds_both_terminal_child_evidences(
@@ -145,6 +215,7 @@ def test_same_instance_gate_sha_binds_both_terminal_child_evidences(
         stdout=output,
         business_runner=business_runner,
         migration_runner=migration_runner,
+        business_binding_loader=_business_binding_loader,
     )
 
     assert result == 0
@@ -158,11 +229,12 @@ def test_same_instance_gate_sha_binds_both_terminal_child_evidences(
         "evidence_type": "costflow.application_restore_gate.v1",
         "status": "passed",
         "ready": True,
-        "binding": {
-            "commit": COMMIT,
-            "tree": TREE,
-            "source_archive_sha256": ARCHIVE_SHA256,
-        },
+        "binding": RELEASE_BINDING,
+        "business_evidence": _business_binding_loader(
+            tmp_path / "business-scenario.json",
+            tmp_path / "business-gate.json",
+        )["business_evidence"],
+        "business_host_validation": BUSINESS_HOST_VALIDATION,
         "target": {
             "transport": "loopback",
             "database": "costflow_restore_once",
@@ -211,6 +283,7 @@ def test_business_red_stops_before_migration_and_never_leaks_dsn(tmp_path: Path)
         stdout=output,
         business_runner=business_runner,
         migration_runner=migration_runner,
+        business_binding_loader=_business_binding_loader,
     )
 
     assert result == mod.EXIT_CHILD
@@ -245,6 +318,7 @@ def test_unequal_migration_contract_pairs_are_terminal_red(tmp_path: Path) -> No
         stdout=output,
         business_runner=business_runner,
         migration_runner=migration_runner,
+        business_binding_loader=_business_binding_loader,
     )
 
     assert result == mod.EXIT_CHILD
@@ -291,6 +365,7 @@ def test_sanitized_migration_failure_is_preserved_as_child_evidence(
         stdout=output,
         business_runner=business_runner,
         migration_runner=migration_runner,
+        business_binding_loader=_business_binding_loader,
     )
 
     assert result == mod.EXIT_CHILD
@@ -318,6 +393,7 @@ def test_existing_output_fails_before_runners_without_overwrite(tmp_path: Path) 
         stdout=output,
         business_runner=business_runner,
         migration_runner=lambda *args, **kwargs: 0,
+        business_binding_loader=_business_binding_loader,
     )
 
     assert result == mod.EXIT_CONFIG
@@ -348,6 +424,7 @@ def test_runner_exception_is_sanitized_and_writes_no_child_artifact(
         stdout=output,
         business_runner=business_runner,
         migration_runner=lambda *args, **kwargs: 0,
+        business_binding_loader=_business_binding_loader,
     )
 
     assert result == mod.EXIT_CHILD
@@ -356,3 +433,35 @@ def test_runner_exception_is_sanitized_and_writes_no_child_artifact(
     evidence = json.loads(output.getvalue())
     assert evidence["error_code"] == "business_verify_execution_failed"
     assert DSN not in output.getvalue()
+
+
+def test_formal_business_binding_mismatch_stops_before_database_runners(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
+    called = False
+
+    def mismatched_loader(scenario_path: Path, gate_path: Path) -> dict:
+        payload = _business_binding_loader(scenario_path, gate_path)
+        payload["binding"]["commit"] = "f" * 40
+        return payload
+
+    def business_runner(*, environ, stdout) -> int:
+        nonlocal called
+        called = True
+        raise AssertionError("must not run")
+
+    output = io.StringIO()
+    result = mod.main(
+        _args(tmp_path),
+        environ=_environment(),
+        stdout=output,
+        business_runner=business_runner,
+        migration_runner=lambda *args, **kwargs: 0,
+        business_binding_loader=mismatched_loader,
+    )
+
+    assert result == mod.EXIT_CONFIG
+    assert called is False
+    evidence = json.loads(output.getvalue())
+    assert evidence["error_code"] == "formal_business_source_mismatch"

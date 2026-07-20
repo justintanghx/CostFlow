@@ -1,5 +1,14 @@
 # CostFlow Cloud Deployment Handoff
 
+> **SUPERSEDED — DO NOT EXECUTE FOR COSTFLOW 2.2.2**
+>
+> This is a historical handoff for an earlier release state. Do not run its
+> deployment, migration, import, gate or production instructions. The sole
+> executable 2.2.2 authority is
+> [`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md),
+> including its Phase 8 production-access prerequisite and Phase 9 ordering.
+> Historical commits, counts and evidence below must not be rebound to 2.2.2.
+
 Last updated: 2026-07-06
 
 ## Current Status

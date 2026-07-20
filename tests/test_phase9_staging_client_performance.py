@@ -452,28 +452,97 @@ def test_metric_contract_requires_related_cell_pending_and_hot_view_no_recompute
         mod._assert_metric_budgets(metrics)
 
 
-def test_binding_verifies_git_identity_and_source_archive(tmp_path, monkeypatch):
+def test_binding_rehashes_business_evidence_and_verifies_git_identity(
+    tmp_path,
+    monkeypatch,
+):
     mod = _module()
-    archive = tmp_path / "source.tar"
-    archive.write_bytes(b"source")
     commit = "1" * 40
     tree = "2" * 40
+    binding = {
+        "release_version": "2.2.2",
+        "commit": commit,
+        "tree": tree,
+        "source_archive_path": str(tmp_path / "source.tar"),
+        "source_archive_sha256": "3" * 64,
+        "migration_ledger_hash": "4" * 64,
+        "canonical_snapshot_sha256": "5" * 64,
+        "fixture_manifest_sha256": "6" * 64,
+        "runtime_manifest_sha256": "7" * 64,
+        "oracle_profile_hash": "8" * 64,
+        "database_fingerprint": "9" * 64,
+    }
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "a" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "b" * 64},
+        "producer_inputs": {},
+    }
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": binding,
+            "business_evidence": business_evidence,
+            "host_validation": {"producer_files": {}},
+        },
+    )
 
     def fake_check_output(command, **_kwargs):
-        return commit + "\n" if command[-1] == "HEAD" else tree + "\n"
+        if command[-1] == "HEAD":
+            return commit + "\n"
+        if command[-1] == "HEAD^{tree}":
+            return tree + "\n"
+        if command[1:3] == ["status", "--porcelain"]:
+            return ""
+        raise AssertionError(f"unexpected git command: {command}")
 
     monkeypatch.setattr(mod.subprocess, "check_output", fake_check_output)
-    binding = mod._verify_binding(
+    verified = mod._verify_binding(
         Namespace(
-            commit=commit,
-            tree=tree,
-            source_archive=archive,
-            source_archive_sha256=hashlib.sha256(b"source").hexdigest(),
+            business_scenario=tmp_path / "scenario.json",
+            business_gate=tmp_path / "gate.json",
         )
     )
 
-    assert binding["commit"] == commit
-    assert binding["tree"] == tree
+    assert verified["binding"] == binding
+    assert verified["business_evidence"] == business_evidence
+
+
+def test_binding_rejects_dirty_checkout_even_when_head_and_tree_match(
+    tmp_path,
+    monkeypatch,
+):
+    mod = _module()
+    commit = "1" * 40
+    tree = "2" * 40
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": {"commit": commit, "tree": tree},
+            "business_evidence": {},
+            "host_validation": {},
+        },
+    )
+
+    def fake_check_output(command, **_kwargs):
+        if command[-1] == "HEAD":
+            return commit + "\n"
+        if command[-1] == "HEAD^{tree}":
+            return tree + "\n"
+        if command[1:3] == ["status", "--porcelain"]:
+            return " M scripts/phase9_staging_client_performance.py\n"
+        raise AssertionError(f"unexpected git command: {command}")
+
+    monkeypatch.setattr(mod.subprocess, "check_output", fake_check_output)
+
+    with pytest.raises(mod.SamplingError, match="clean exact-H checkout"):
+        mod._verify_binding(
+            Namespace(
+                business_scenario=tmp_path / "scenario.json",
+                business_gate=tmp_path / "gate.json",
+            )
+        )
 
 
 def test_zero_recompute_observation_fails_when_full_job_is_created():
@@ -558,12 +627,18 @@ def test_incremental_job_contract_requires_allowed_type_and_expected_project_sco
 def test_machine_payload_binds_external_identity_and_contains_required_event_metrics():
     mod = _module()
     metrics = {name: mod._summarize([1.0, 2.0, 3.0]) for name in mod.REQUIRED_METRIC_NAMES}
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "6" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "7" * 64},
+        "producer_inputs": {},
+    }
     payload = mod._machine_payload(
         binding={
             "commit": "1" * 40,
             "tree": "2" * 40,
             "source_archive_sha256": "3" * 64,
         },
+        business_evidence=business_evidence,
         sessions=[
             {"label": "A", "account_hash": "4" * 64},
             {"label": "B", "account_hash": "5" * 64},
@@ -584,6 +659,125 @@ def test_machine_payload_binds_external_identity_and_contains_required_event_met
 
     assert payload["ready"] is True
     assert payload["binding"]["commit"] == "1" * 40
+    assert payload["business_evidence"] == business_evidence
     assert set(payload["metrics"]) == set(mod.REQUIRED_METRIC_NAMES)
     assert set(payload["observations"]) == set(mod.ZERO_RECOMPUTE_EVENTS)
     assert "token" not in json.dumps(payload).lower()
+
+
+def test_raw_qt_client_validator_rechecks_metrics_networks_and_zero_recompute():
+    mod = _module()
+    binding = {
+        "release_version": "2.2.2",
+        "commit": "1" * 40,
+        "tree": "2" * 40,
+        "source_archive_path": "C:/tmp/source.tar",
+        "source_archive_sha256": "3" * 64,
+        "migration_ledger_hash": "4" * 64,
+        "canonical_snapshot_sha256": "5" * 64,
+        "fixture_manifest_sha256": "6" * 64,
+        "runtime_manifest_sha256": "7" * 64,
+        "oracle_profile_hash": "8" * 64,
+        "database_fingerprint": "9" * 64,
+    }
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "a" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "b" * 64},
+        "producer_inputs": {},
+    }
+    metrics = {
+        name: mod._summarize([1.0, 2.0, 3.0])
+        for name in mod.REQUIRED_METRIC_NAMES
+    }
+    network_base = {
+        "artifact_sha256": "c" * 64,
+        "tool": {
+            "name": "shaper",
+            "version": "1",
+            "binary_sha256": "d" * 64,
+        },
+        "proxy_identity_sha256": "e" * 64,
+        "business_endpoint_sha256": "f" * 64,
+        "admin_endpoint_sha256": "1" * 64,
+    }
+    payload = {
+        "schema_version": "costflow.staging_client_performance.v1",
+        "ready": True,
+        "claim_scope": "live_staging_client_runtime",
+        "binding": binding,
+        "business_evidence": business_evidence,
+        "sessions": [
+            {
+                "label": "A",
+                "account_hash": "2" * 64,
+                "session_hash": "3" * 64,
+                "scope_hash": "4" * 64,
+            },
+            {
+                "label": "B",
+                "account_hash": "5" * 64,
+                "session_hash": "6" * 64,
+                "scope_hash": "7" * 64,
+            },
+        ],
+        "network_profiles": {
+            "normal": {
+                **network_base,
+                "bandwidth_mbps": 10.0,
+                "rtt_ms": 50.0,
+            },
+            "weak": {
+                **network_base,
+                "bandwidth_mbps": 3.0,
+                "rtt_ms": 150.0,
+            },
+        },
+        "scenario_sha256": "8" * 64,
+        "observations": {
+            name: {
+                "full_recompute_jobs_created": 0,
+                "full_recompute_jobs_transitioned": 0,
+            }
+            for name in mod.ZERO_RECOMPUTE_EVENTS
+        },
+        "metrics": metrics,
+        "ui_event_loop_gap": {
+            "samples_ms": [1.0, 2.0, 3.0],
+            "p95_ms": 3.0,
+            "max_ms": 3.0,
+            "within_budget": True,
+        },
+        "tool_identity": {
+            "script_sha256": "9" * 64,
+            "python_executable_sha256": "a" * 64,
+            "python_version": "3.13",
+            "platform": "Windows",
+            "processor_count": 4,
+        },
+    }
+
+    assert (
+        mod.validate_client_performance_evidence(
+            payload,
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        )
+        == []
+    )
+
+    payload["metrics"]["cell_confirm_ms"]["max_ms"] = 801.0
+    failures = mod.validate_client_performance_evidence(
+        payload,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert any("cell_confirm_ms.max_ms" in item for item in failures)
+
+    payload["metrics"]["cell_confirm_ms"]["max_ms"] = 3.0
+    payload["observations"]["sort"]["full_recompute_jobs_created"] = 1
+    failures = mod.validate_client_performance_evidence(
+        payload,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "Qt client includes a forbidden full recompute" in failures

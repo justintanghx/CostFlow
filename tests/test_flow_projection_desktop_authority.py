@@ -196,7 +196,9 @@ def test_flow_projection_304_revalidates_complete_encrypted_cache(tmp_path, monk
     ]
 
 
-def test_flow_projection_304_with_changed_etag_keeps_stale_cache(tmp_path, monkeypatch) -> None:
+def test_flow_projection_304_with_changed_etag_hides_unverified_cache(
+    tmp_path, monkeypatch
+) -> None:
     db = _db(tmp_path)
     cache = _cache(tmp_path, ttl_seconds=0)
     key = read_models.flow_projection_cache_key_for_desktop(None, project_ids=("P-1",), page_size=2)
@@ -215,11 +217,12 @@ def test_flow_projection_304_with_changed_etag_keeps_stale_cache(tmp_path, monke
         db, None, project_ids=("P-1",), page_size=2, cache=cache
     )
 
-    assert result.source == "api_cache_stale"
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.detail_rows == ()
     assert "ETag" in result.diagnostic
 
 
-def test_flow_projection_transport_failure_uses_only_complete_stale_cache(
+def test_flow_projection_transport_failure_hides_persisted_cache(
     tmp_path, monkeypatch
 ) -> None:
     db = _db(tmp_path)
@@ -249,9 +252,9 @@ def test_flow_projection_transport_failure_uses_only_complete_stale_cache(
         db, None, project_ids=("P-1",), page_size=2, cache=cache
     )
 
-    assert result.source == "api_cache_stale"
-    assert result.stale is True
-    assert result.detail_rows[0]["row_key"] == "r-stale"
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.stale is False
+    assert result.detail_rows == ()
     assert "network offline" in result.diagnostic
 
 

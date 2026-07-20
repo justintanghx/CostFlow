@@ -38,7 +38,7 @@ def run_cloud_startup_gate(
 
         error_reporter = QMessageBox.critical
     try:
-        database = window.ensure_db_only()
+        database = window.ensure_db_only(device_settings_only=True)
         if database is None:
             raise RuntimeError("CostFlow database is unavailable")
         if not bool(login_gate(window, login_parent=None)):
@@ -96,14 +96,20 @@ class CloudAuthorityMixin:
             for value in authorized_project_ids
             if str(value or "").strip()
         )
-        if clean_project_id != "__org__" and clean_project_id not in authorized:
-            raise ValueError("initial cloud project scope is not authorized")
         self._v2_cancel_cloud_change_listener()
         self._v2_cloud_runtime = runtime
+        self._v2_cloud_transport_epoch = int(
+            self.__dict__.get("_v2_cloud_transport_epoch") or 0
+        ) + 1
+        self._v2_session_loss_queued = False
+        self._v2_cloud_session_loss_applied = False
         self._v2_cloud_fail_closed_reason = ""
         self._v2_cloud_account_id = clean_account_id
         self._v2_cloud_org_id = clean_org_id
         self._v2_cloud_project_id = clean_project_id
+        self._v2_cloud_selected_project_ids = (
+            () if clean_project_id == "__org__" else (clean_project_id,)
+        )
         self._v2_cloud_authorized_project_ids = authorized
         self._v2_cloud_scope_factory = scope_factory
         self._v2_cloud_mutation_factory = mutation_factory
@@ -130,21 +136,40 @@ class CloudAuthorityMixin:
         self._v2_cloud_row_metadata = {}
         self._v2_cloud_snapshot = None
         self._v2_cloud_financial_display = None
+        boundary_setter = getattr(runtime, "set_session_boundary_callback", None)
+        if callable(boundary_setter):
+            boundary_setter(self._v2_queue_cloud_session_boundary)
+        bind_business_callbacks = getattr(
+            self,
+            "_v2_bind_business_api_session_callbacks",
+            None,
+        )
+        if callable(bind_business_callbacks):
+            bind_business_callbacks()
         self._v2_install_ui_responsiveness_probe()
+        prefetch_permissions = getattr(
+            self,
+            "_v2_prefetch_business_permissions",
+            None,
+        )
+        if callable(prefetch_permissions):
+            prefetch_permissions(force=True)
 
     def _v2_set_cloud_project_scope(self, project_id: str) -> None:
-        """Apply an explicit server-authorized project selection and reload.
+        """Apply an explicit project selection and reload.
 
         ``__org__`` is the server's canonical organization-wide scope token.
         No empty value and no implicit first-project selection are accepted.
+        The Business API validates organization membership; legacy JWT project
+        ids are edit-scope metadata and never a read gate.
         """
         clean_project_id = str(project_id or "").strip()
         if not clean_project_id:
             raise ValueError("cloud project scope must be explicit")
-        authorized = self.__dict__.get("_v2_cloud_authorized_project_ids") or frozenset()
-        if clean_project_id != "__org__" and clean_project_id not in authorized:
-            raise ValueError("cloud project scope is not authorized")
         self._v2_cloud_project_id = clean_project_id
+        self._v2_cloud_selected_project_ids = (
+            () if clean_project_id == "__org__" else (clean_project_id,)
+        )
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is not None:
             state.cancel()
@@ -183,10 +208,48 @@ class CloudAuthorityMixin:
         # themselves are disabled by ``_v2_cloud_runtime_instance`` above.
         return self.__dict__.get("_v2_cloud_runtime") is not None
 
+    def _v2_reject_local_business_authority(self, message: str) -> bool:
+        """Make a blocked legacy business path visible without touching SQLite."""
+        mode = getattr(self, "_v2_view_mode", ViewMode.FLOW)
+        detail = str(
+            message
+            or "Local business authority is disabled while cloud authority is active."
+        )
+        self._v2_publish_cloud_empty_state(mode, detail)
+        self._v2_cloud_publication_error = detail
+        return False
+
     def _v2_on_cloud_session_lost(self, reason: str) -> None:
         """Cancel every cloud generation and clear published business state."""
+        if bool(self.__dict__.get("_v2_cloud_session_loss_applied")):
+            return
+        self._v2_cloud_session_loss_applied = True
         clean_reason = str(reason or "Cloud session unavailable").strip()
         self._v2_cloud_fail_closed_reason = clean_reason
+        self._v2_cloud_selected_project_ids = ()
+        clear_permissions = getattr(self, "_v2_clear_permission_snapshot", None)
+        if callable(clear_permissions):
+            clear_permissions()
+        clear_project_mapping = getattr(
+            self,
+            "_v2_clear_project_mapping_workers",
+            None,
+        )
+        if callable(clear_project_mapping):
+            clear_project_mapping(
+                reason=clean_reason,
+                notify=clean_reason.casefold() != "window closed",
+            )
+        clear_scoped_workbenches = getattr(
+            self,
+            "_v2_clear_scoped_workbench_authority",
+            None,
+        )
+        if callable(clear_scoped_workbenches):
+            clear_scoped_workbenches(clean_reason)
+        self._v2_cloud_transport_epoch = int(
+            self.__dict__.get("_v2_cloud_transport_epoch") or 0
+        ) + 1
 
         workers = list(self.__dict__.get("_v2_cloud_workers") or ())
         workers.extend(
@@ -246,6 +309,85 @@ class CloudAuthorityMixin:
                 "Cloud session closed; local business fallback remains disabled: "
                 f"{clean_reason}",
             )
+
+    def _v2_queue_cloud_session_boundary(self, ready) -> None:
+        """Queue an adapter session re-registration boundary onto the Qt thread."""
+        signal = getattr(self, "_v2_session_boundary_signal", None)
+        if signal is not None:
+            try:
+                signal.emit(ready)
+            except RuntimeError:
+                pass
+
+    def _v2_bind_business_api_session_callbacks(self) -> None:
+        """Route every short-lived Business API client through the Qt session boundary."""
+        cloud = getattr(self, "_costflow_cloud", None)
+        if cloud is None:
+            return
+        from costflow.services.business_api_client import (
+            bind_business_api_session_callbacks,
+        )
+
+        bind_business_api_session_callbacks(
+            cloud,
+            session_boundary_callback=self._v2_queue_cloud_session_boundary,
+            auth_failure_callback=self._v2_queue_business_api_session_lost,
+        )
+
+    def _v2_queue_business_api_session_lost(self, error) -> None:
+        """Drop rejected credentials and queue the global fail-closed Qt transition."""
+        cloud = getattr(self, "_costflow_cloud", None)
+        if cloud is None:
+            return
+        self._v2_record_session_loss(cloud, error)
+
+    def _v2_on_cloud_session_boundary(self, ready) -> None:
+        """Clear prior authority and reload after automatic session registration."""
+        if isinstance(ready, dict):
+            ready_active = ready.get("active")
+            ready_user_id = str(ready.get("user_id") or "").strip()
+        else:
+            ready_active = getattr(ready, "active", False)
+            ready_user_id = str(getattr(ready, "user_id", "") or "").strip()
+        account_id = str(self.__dict__.get("_v2_cloud_account_id") or "").strip()
+        if not bool(ready_active) or ready_user_id != account_id:
+            self._v2_on_cloud_session_lost(
+                "Cloud session identity changed during automatic registration."
+            )
+            return
+        mode = getattr(self, "_v2_view_mode", None)
+        if not isinstance(mode, ViewMode):
+            self._v2_on_cloud_session_lost(
+                "Cloud session was re-established without an active view."
+            )
+            return
+        scope = self._v2_cloud_scope_for_mode(mode)
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is not None:
+            state.cancel()
+        worker = self.__dict__.get("_v2_cloud_snapshot_worker")
+        if worker is not None:
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                cancel()
+        self._v2_cloud_snapshot_worker = None
+        self._v2_cloud_loading_scope = None
+        self._v2_cancel_cloud_change_listener()
+        self._v2_on_cloud_transport_disconnected(scope)
+        self._v2_cloud_snapshot = None
+        self._v2_cloud_row_metadata = {}
+        self._v2_cloud_financial_display = None
+        self._v2_base_grid_rows = []
+        for publication_mode in ViewMode:
+            self._v2_clear_cloud_publication_state(publication_mode)
+        prefetch_permissions = getattr(
+            self,
+            "_v2_prefetch_business_permissions",
+            None,
+        )
+        if callable(prefetch_permissions):
+            prefetch_permissions(force=True)
+        self._v2_request_authoritative_view(mode)
 
     def _v2_start_presence(self) -> None:
         """Begin server heartbeats for the active online session, once."""
@@ -336,6 +478,13 @@ class CloudAuthorityMixin:
                     except Exception as retry_exc:
                         self._v2_record_session_loss(cloud, retry_exc)
                         return
+                    queue_boundary = getattr(
+                        self,
+                        "_v2_queue_cloud_session_boundary",
+                        None,
+                    )
+                    if callable(queue_boundary):
+                        queue_boundary(response)
                 else:
                     self._v2_record_session_loss(cloud, exc)
                     return
@@ -360,6 +509,9 @@ class CloudAuthorityMixin:
 
     def _v2_record_session_loss(self, cloud, exc: Exception) -> None:
         """Drop live identity and queue the UI-thread fail-closed transition."""
+        if bool(self.__dict__.get("_v2_session_loss_queued")):
+            return
+        self._v2_session_loss_queued = True
         try:
             cloud.clear_live_session(revoke_remote=False)
         except TypeError:
@@ -408,11 +560,19 @@ class CloudAuthorityMixin:
 
             factory = CloudScope
         view_key = str(getattr(mode, "value", mode) or "")
+        kwargs = {
+            "account_id": str(self.__dict__.get("_v2_cloud_account_id") or ""),
+            "org_id": str(self.__dict__.get("_v2_cloud_org_id") or ""),
+            "project_id": str(self.__dict__.get("_v2_cloud_project_id") or ""),
+            "view_key": view_key,
+        }
+        selected_project_ids = tuple(
+            self.__dict__.get("_v2_cloud_selected_project_ids") or ()
+        )
+        if kwargs["project_id"] == "__org__" and selected_project_ids:
+            kwargs["project_ids"] = selected_project_ids
         return factory(
-            account_id=str(self.__dict__.get("_v2_cloud_account_id") or ""),
-            org_id=str(self.__dict__.get("_v2_cloud_org_id") or ""),
-            project_id=str(self.__dict__.get("_v2_cloud_project_id") or ""),
-            view_key=view_key,
+            **kwargs,
         )
 
     def _v2_request_authoritative_view(self, mode: ViewMode | None = None) -> bool:
@@ -446,11 +606,15 @@ class CloudAuthorityMixin:
         ) != _cloud_scope_identity(scope):
             self._v2_cancel_cloud_change_listener()
         generation = state.begin(scope)
-        # Keep the last completely verified publication visible while the next
-        # revision is fetched.  Clearing here creates the user-visible
-        # first-empty/second-present race and publishes a half-transitioned
-        # view.  The loaded callback replaces every surface atomically.
+        # A reconnect, SSE/revision invalidation, explicit refresh, or view
+        # request starts a new online validation boundary.  The previous
+        # revision is no longer current evidence, so hide every business
+        # surface until the replacement manifest/content hash is verified.
         self._v2_cloud_loading_scope = scope
+        self._v2_publish_cloud_empty_state(
+            mode,
+            "Loading authoritative cloud snapshot (read-only).",
+        )
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
             hint.setText("Loading authoritative cloud snapshot (read-only).")
@@ -507,6 +671,26 @@ class CloudAuthorityMixin:
                 state.discard(scope, generation)
             return
         rows, flat_layout = self._v2_cloud_grid_rows(snapshot, mode)
+        if mode == ViewMode.COST_SUMMARY and not tuple(
+            getattr(scope, "project_ids", ()) or ()
+        ):
+            accept_catalog = getattr(self, "_nav_accept_cloud_catalog", None)
+            if callable(accept_catalog):
+                accept_catalog(rows, snapshot)
+            refresh_scoped = getattr(
+                self,
+                "_v2_refresh_scoped_workbench_authority",
+                None,
+            )
+            if callable(refresh_scoped):
+                refresh_scoped()
+        filter_scoped_rows = getattr(
+            self,
+            "_nav_filter_cloud_authoritative_rows",
+            None,
+        )
+        if callable(filter_scoped_rows):
+            rows = filter_scoped_rows(rows, mode)
         try:
             display, footer = self._v2_cloud_financial_binding(snapshot, mode, rows)
         except CloudFinancialDisplayError as exc:
@@ -540,6 +724,14 @@ class CloudAuthorityMixin:
             hint.setStyleSheet("color: #107c41; font-weight: bold;")
         self._v2_ensure_cloud_change_listener(scope, snapshot)
         self._v2_restore_cloud_mutation_failure_hint()
+        if mode == ViewMode.COST_SUMMARY:
+            complete_branch = getattr(
+                self,
+                "_nav_complete_pending_dynamic_branch",
+                None,
+            )
+            if callable(complete_branch):
+                complete_branch()
 
     def _v2_cloud_financial_binding(self, snapshot, mode: ViewMode, rows):
         """Bind one verified snapshot to footer/status/cards/export surfaces."""
@@ -635,6 +827,15 @@ class CloudAuthorityMixin:
         self._v2_update_filter_status_label()
 
     def _v2_ensure_cloud_change_listener(self, scope, snapshot) -> None:
+        if self.__dict__.pop("_v2_skip_cloud_change_listener_once", False):
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText(
+                    "Cloud snapshot validated; live cloud changes unavailable. "
+                    "Refresh or reconnect to retry."
+                )
+                hint.setStyleSheet("color: #b06000; font-weight: bold;")
+            return
         runtime = self._v2_cloud_runtime_instance()
         subscribe = getattr(runtime, "subscribe_scope_changes", None)
         if not callable(subscribe):
@@ -684,14 +885,71 @@ class CloudAuthorityMixin:
             scope
         ):
             return
+        if str(getattr(event, "event_type", "") or "") == "stream_disconnected":
+            self._v2_on_cloud_transport_disconnected(scope)
+            return
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None:
             return
         state.invalidate(scope)
+        clear_scoped_workbenches = getattr(
+            self,
+            "_v2_clear_scoped_workbench_authority",
+            None,
+        )
+        if callable(clear_scoped_workbenches):
+            clear_scoped_workbenches(
+                "Cloud revision changed; scoped business data is hidden "
+                "until online authority is revalidated."
+            )
+        prefetch_permissions = getattr(
+            self,
+            "_v2_prefetch_business_permissions",
+            None,
+        )
+        if callable(prefetch_permissions):
+            prefetch_permissions(force=True)
         mode = ViewMode(str(getattr(scope, "view_key", "")))
         self._v2_request_authoritative_view(mode)
 
-    def _v2_on_cloud_change_listener_failed(self, generation, scope, error: str) -> None:
+    def _v2_on_cloud_transport_disconnected(self, scope) -> None:
+        """Hide stale authority immediately while the runtime reconnects."""
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is not None:
+            state.invalidate(scope)
+        self._v2_cloud_transport_epoch = int(
+            self.__dict__.get("_v2_cloud_transport_epoch") or 0
+        ) + 1
+        clear_permissions = getattr(self, "_v2_clear_permission_snapshot", None)
+        if callable(clear_permissions):
+            clear_permissions()
+        clear_project_mapping = getattr(
+            self,
+            "_v2_clear_project_mapping_workers",
+            None,
+        )
+        if callable(clear_project_mapping):
+            clear_project_mapping(
+                reason="Cloud connection interrupted; pending mapping action was cancelled.",
+                notify=True,
+            )
+        clear_scoped_workbenches = getattr(
+            self,
+            "_v2_clear_scoped_workbench_authority",
+            None,
+        )
+        if callable(clear_scoped_workbenches):
+            clear_scoped_workbenches(
+                "Cloud connection interrupted; scoped business data is hidden."
+            )
+        mode = ViewMode(str(getattr(scope, "view_key", "")))
+        self._v2_publish_cloud_empty_state(
+            mode,
+            "Cloud connection interrupted; stale business data is hidden "
+            "until online authority is revalidated.",
+        )
+
+    def _v2_on_cloud_change_listener_failed(self, generation, scope, error) -> None:
         if int(generation) != int(
             self.__dict__.get("_v2_cloud_change_generation") or 0
         ):
@@ -700,14 +958,31 @@ class CloudAuthorityMixin:
             self.__dict__.get("_v2_cloud_change_scope")
         ) != _cloud_scope_identity(scope):
             return
+        if _is_cloud_auth_failure(error):
+            self._v2_on_cloud_session_lost(str(error))
+            return
         self._v2_cancel_cloud_change_listener()
-        hint = getattr(self, "lbl_table_hint", None)
-        if hint is not None:
-            hint.setText(
-                "Cloud change listener unavailable; use Refresh to reload authority: "
-                f"{error}"
-            )
-            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        state = self.__dict__.get("_v2_cloud_authority_state")
+        if state is not None:
+            state.invalidate(scope)
+        prefetch_permissions = getattr(
+            self,
+            "_v2_prefetch_business_permissions",
+            None,
+        )
+        if callable(prefetch_permissions):
+            prefetch_permissions(force=True)
+        mode = ViewMode(str(getattr(scope, "view_key", "")))
+        self._v2_publish_cloud_empty_state(
+            mode,
+            "Cloud change listener unavailable; validating authority online: "
+            f"{error}",
+        )
+        # Revalidate the snapshot once, but do not immediately attach another
+        # listener to the same failed transport and create an unbounded
+        # fail/reload/resubscribe loop.  A later refresh/reconnect retries it.
+        self._v2_skip_cloud_change_listener_once = True
+        self._v2_request_authoritative_view(mode)
 
     def _v2_publish_authoritative_composite(
         self,
@@ -1127,9 +1402,12 @@ class CloudAuthorityMixin:
         self._v2_dispatch_authoritative_mutation(factory(**kwargs))
         return True
 
-    def _v2_on_authoritative_view_failed(self, generation, scope, error: str) -> None:
+    def _v2_on_authoritative_view_failed(self, generation, scope, error) -> None:
         state = self.__dict__.get("_v2_cloud_authority_state")
         if state is None or not state.is_current(scope, generation):
+            return
+        if _is_cloud_auth_failure(error):
+            self._v2_on_cloud_session_lost(str(error))
             return
         state.invalidate(scope)
         mode = ViewMode(str(getattr(scope, "view_key", "")))
@@ -1138,19 +1416,10 @@ class CloudAuthorityMixin:
         self._v2_publish_cloud_candidate_error(mode, message)
 
     def _v2_publish_cloud_candidate_error(self, mode, message: str) -> None:
-        """Reject a new candidate without erasing the last verified publication."""
+        """Reject an unverified candidate and remove every prior business surface."""
         self._v2_cloud_loading_scope = None
-        snapshot = self.__dict__.get("_v2_cloud_snapshot")
-        snapshot_scope = getattr(snapshot, "scope", None)
-        snapshot_view_key = str(getattr(snapshot_scope, "view_key", "") or "")
-        if snapshot is None or snapshot_view_key != str(getattr(mode, "value", mode) or ""):
-            self._v2_publish_cloud_empty_state(mode, message)
-            return
+        self._v2_publish_cloud_empty_state(mode, message)
         self._v2_cloud_publication_error = str(message)
-        hint = getattr(self, "lbl_table_hint", None)
-        if hint is not None:
-            hint.setText(str(message))
-            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
 
     def _v2_publish_cloud_empty_state(self, mode, message: str) -> None:
         self._v2_clear_cloud_publication_state(mode)
@@ -1197,13 +1466,34 @@ class CloudAuthorityMixin:
                 widget.clear_authoritative()
 
     def _v2_cloud_grid_rows(self, snapshot, mode: ViewMode) -> tuple[list[GridRow], bool]:
-        columns = visible_columns(mode, getattr(self, "_v2_hidden_keys", set()))
+        rows, flat_layout, metadata = self._v2_cloud_grid_rows_with_metadata(
+            snapshot,
+            mode,
+        )
+        self._v2_cloud_row_metadata = metadata
+        return rows, flat_layout
+
+    def _v2_cloud_grid_rows_with_metadata(
+        self,
+        snapshot,
+        mode: ViewMode,
+        *,
+        hidden_keys=None,
+    ) -> tuple[list[GridRow], bool, dict[str, dict[str, Any]]]:
+        effective_hidden = (
+            getattr(self, "_v2_hidden_keys", set())
+            if hidden_keys is None
+            else set(hidden_keys)
+        )
+        columns = visible_columns(mode, effective_hidden)
         all_keys = {column.key for column in columns}
         rows: list[GridRow] = []
         flat_layout = True
         metadata: dict[str, dict[str, Any]] = {}
         for index, item in enumerate(snapshot.rows):
             row_key = str(item.get("row_key") or item.get("entity_id") or f"row-{index}")
+            if row_key in metadata:
+                raise ValueError("validated cloud snapshot contains a duplicate row identity")
             values = item.get("values")
             if not isinstance(values, dict):
                 values = {
@@ -1222,7 +1512,12 @@ class CloudAuthorityMixin:
                 str(key) for key in item.get("editable_fields", ()) if str(key) in all_keys
             }
             cells = {str(key): _display_value(value) for key, value in values.items()}
-            raw_cells = {str(key): value for key, value in values.items()}
+            footer_own = dict(item.get("footer_own") or {})
+            raw_cells = {
+                **{str(key): value for key, value in values.items()},
+                "__footer_own": footer_own,
+                "lineage": dict(item.get("lineage") or {}),
+            }
             cost_code_level = _safe_int(item.get("cost_code_level"), default=0)
             row = GridRow(
                 row_id=row_key,
@@ -1234,7 +1529,21 @@ class CloudAuthorityMixin:
                 raw_cells=raw_cells,
                 editable_override=editable,
                 readonly_override=all_keys - editable,
+                merge_group=str(item.get("merge_group") or "") or None,
+                shared_columns={
+                    str(key) for key in item.get("shared_columns", ()) if str(key)
+                },
+                span_overrides={
+                    str(key): str(value)
+                    for key, value in dict(item.get("span_overrides") or {}).items()
+                },
                 cost_code_level=cost_code_level,
+                default_collapsed=bool(item.get("default_collapsed")),
+                source_key=str(item.get("source_key") or ""),
+                record_key=str(item.get("record_key") or ""),
+                source_row_id=str(item.get("row_id") or ""),
+                parent_row_key=str(item.get("parent_row_key") or ""),
+                footer_own=footer_own,
             )
             if cost_code_level:
                 flat_layout = False
@@ -1249,9 +1558,12 @@ class CloudAuthorityMixin:
                 ),
                 "field_revisions": dict(item.get("field_revisions") or {}),
                 "field_mutations": dict(item.get("field_mutations") or {}),
+                "source_key": row.source_key,
+                "record_key": row.record_key,
+                "source_row_id": row.source_row_id,
+                "parent_row_key": row.parent_row_key,
             }
-        self._v2_cloud_row_metadata = metadata
-        return rows, flat_layout
+        return rows, flat_layout, metadata
 
     def _v2_submit_authoritative_cell_edit(
         self,
@@ -1259,24 +1571,42 @@ class CloudAuthorityMixin:
         col_key,
         old_value,
         new_value,
+        *,
+        authority_snapshot=None,
+        authority_meta=None,
+        authority_mode=None,
+        refresh_dialog=None,
     ) -> bool:
         runtime = self._v2_cloud_runtime_instance()
-        snapshot = self.__dict__.get("_v2_cloud_snapshot")
-        meta = (self.__dict__.get("_v2_cloud_row_metadata") or {}).get(str(row_id))
+        snapshot = authority_snapshot or self.__dict__.get("_v2_cloud_snapshot")
+        meta = authority_meta or (
+            self.__dict__.get("_v2_cloud_row_metadata") or {}
+        ).get(str(row_id))
+        mode = authority_mode or getattr(self, "_v2_view_mode", ViewMode.FLOW)
         if runtime is None:
             return False
         if snapshot is None or not meta:
-            self._v2_publish_cloud_empty_state(
-                getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                "Cloud snapshot is not validated; edit rejected.",
-            )
+            if refresh_dialog is not None:
+                refresh_dialog.set_authority_unavailable(
+                    "Cloud snapshot is not validated; edit rejected."
+                )
+            else:
+                self._v2_publish_cloud_empty_state(
+                    mode,
+                    "Cloud snapshot is not validated; edit rejected.",
+                )
             return True
         descriptor = (meta.get("field_mutations") or {}).get(str(col_key))
         if not isinstance(descriptor, dict):
-            self._v2_publish_cloud_empty_state(
-                getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                "Cloud mutation contract is missing; edit rejected.",
-            )
+            if refresh_dialog is not None:
+                refresh_dialog.set_authority_unavailable(
+                    "Cloud mutation contract is missing; edit rejected."
+                )
+            else:
+                self._v2_publish_cloud_empty_state(
+                    mode,
+                    "Cloud mutation contract is missing; edit rejected.",
+                )
             return True
         operation = str(descriptor.get("operation") or "")
         entity_type = str(descriptor.get("entity_type") or "")
@@ -1291,10 +1621,15 @@ class CloudAuthorityMixin:
             or field_key != str(col_key)
             or not isinstance(base_payload, dict)
         ):
-            self._v2_publish_cloud_empty_state(
-                getattr(self, "_v2_view_mode", ViewMode.FLOW),
-                "Cloud mutation contract is invalid; edit rejected.",
-            )
+            if refresh_dialog is not None:
+                refresh_dialog.set_authority_unavailable(
+                    "Cloud mutation contract is invalid; edit rejected."
+                )
+            else:
+                self._v2_publish_cloud_empty_state(
+                    mode,
+                    "Cloud mutation contract is invalid; edit rejected.",
+                )
             return True
         factory = self.__dict__.get("_v2_cloud_mutation_factory")
         if factory is None:
@@ -1333,9 +1668,34 @@ class CloudAuthorityMixin:
                 "client_mutation_id": operation_id,
             },
             "proposed_value": new_value,
+            "refresh_scoped_dialog": refresh_dialog,
         }
         self._v2_dispatch_authoritative_mutation(command)
         return True
+
+    def _v2_submit_scoped_authoritative_cell_edit(
+        self,
+        dialog,
+        row_id,
+        col_key,
+        old_value,
+        new_value,
+    ) -> bool:
+        """Submit a scoped-grid edit from that dialog's verified snapshot only."""
+        mode = dialog.current_mode
+        context = dialog.authority_context(mode)
+        snapshot = context.get("snapshot")
+        metadata = dict(context.get("row_metadata") or {})
+        return self._v2_submit_authoritative_cell_edit(
+            row_id,
+            col_key,
+            old_value,
+            new_value,
+            authority_snapshot=snapshot,
+            authority_meta=metadata.get(str(row_id)),
+            authority_mode=mode,
+            refresh_dialog=dialog,
+        )
 
     def _v2_cloud_preferences(self, mode: ViewMode | str | None = None) -> dict[str, Any]:
         """Return only preferences carried by the currently verified snapshot."""
@@ -1535,8 +1895,13 @@ class CloudAuthorityMixin:
         runtime = self._v2_cloud_runtime_instance()
         if runtime is None:
             return False
-        if self.__dict__.get("_v2_cloud_loading_scope") is not None or str(
-            self.__dict__.get("_v2_cloud_publication_error") or ""
+        mutation_context = dict(
+            self.__dict__.get("_v2_cloud_mutation_context") or {}
+        )
+        scoped_dialog = mutation_context.get("refresh_scoped_dialog")
+        if scoped_dialog is None and (
+            self.__dict__.get("_v2_cloud_loading_scope") is not None
+            or str(self.__dict__.get("_v2_cloud_publication_error") or "")
         ):
             hint = getattr(self, "lbl_table_hint", None)
             if hint is not None:
@@ -1552,7 +1917,7 @@ class CloudAuthorityMixin:
         queue.append(
             {
                 "command": command,
-                "context": dict(self.__dict__.get("_v2_cloud_mutation_context") or {}),
+                "context": mutation_context,
             }
         )
         if active is None:
@@ -1617,13 +1982,18 @@ class CloudAuthorityMixin:
         self._v2_request_authoritative_view()
 
     def _v2_on_authoritative_mutation_completed(self, generation, result) -> None:
-        if self._v2_take_active_mutation(generation) is None:
+        entry = self._v2_take_active_mutation(generation)
+        if entry is None:
             return
+        self._v2_refresh_scoped_dialog_after_mutation(entry)
         self._v2_continue_authoritative_mutations()
 
     def _v2_on_authoritative_mutation_failed(self, generation, error) -> None:
         entry = self._v2_take_active_mutation(generation)
         if entry is None:
+            return
+        if _is_cloud_auth_failure(error):
+            self._v2_on_cloud_session_lost(str(error))
             return
         retry_entry = None
         if _is_revision_conflict(error):
@@ -1672,7 +2042,17 @@ class CloudAuthorityMixin:
                     f"{self._v2_cloud_last_mutation_error}"
                 )
                 hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+        if retry_entry is None:
+            self._v2_refresh_scoped_dialog_after_mutation(entry)
         self._v2_continue_authoritative_mutations()
+
+    def _v2_refresh_scoped_dialog_after_mutation(self, entry) -> None:
+        dialog = dict(entry.get("context") or {}).get("refresh_scoped_dialog")
+        if dialog is None:
+            return
+        refresh = getattr(self, "_v2_request_scoped_workbench_bundle", None)
+        if callable(refresh):
+            refresh(dialog)
 
     def _v2_restore_cloud_mutation_failure_hint(self) -> None:
         error = str(self.__dict__.get("_v2_cloud_last_mutation_error") or "")
@@ -1703,7 +2083,7 @@ class CloudAuthorityMixin:
             return False
         scope = getattr(command, "scope", None)
         signature = _cloud_scope_identity(scope)
-        if not all(signature):
+        if not all(signature[:4]):
             raise ValueError("cloud job scope is incomplete")
         workers = self.__dict__.setdefault("_v2_cloud_job_workers_by_scope", {})
         previous = workers.get(signature)
@@ -1783,8 +2163,11 @@ class CloudAuthorityMixin:
         if _cloud_scope_identity(current_scope) == signature:
             self._v2_request_authoritative_view()
 
-    def _v2_on_authoritative_job_failed(self, generation, error: str) -> None:
+    def _v2_on_authoritative_job_failed(self, generation, error) -> None:
         if self._v2_finish_authoritative_job(generation) is None:
+            return
+        if _is_cloud_auth_failure(error):
+            self._v2_on_cloud_session_lost(str(error))
             return
         hint = getattr(self, "lbl_table_hint", None)
         if hint is not None:
@@ -1820,11 +2203,16 @@ def _display_value(value: Any) -> str:
     return str(value)
 
 
-def _cloud_scope_identity(scope: Any) -> tuple[str, str, str, str]:
-    return tuple(
+def _cloud_scope_identity(scope: Any) -> tuple[str, str, str, str, tuple[str, ...]]:
+    identity = tuple(
         str(getattr(scope, field, "") or "")
         for field in ("account_id", "org_id", "project_id", "view_key")
     )
+    project_ids = tuple(
+        str(value or "")
+        for value in (getattr(scope, "project_ids", ()) or ())
+    )
+    return (*identity, project_ids)
 
 
 def _safe_int(value: Any, *, default: int) -> int:
@@ -2061,6 +2449,12 @@ def _valid_metric_mutation_descriptor(value: Any, *, field: str) -> bool:
         and not isinstance(value.get("expected_revision"), bool)
         and isinstance(value.get("payload"), dict)
     )
+
+
+def _is_cloud_auth_failure(error: object) -> bool:
+    from costflow.services.cloud_runtime import CloudRuntimeAuthError
+
+    return isinstance(error, CloudRuntimeAuthError)
 
 
 __all__ = ["CloudAuthorityMixin"]

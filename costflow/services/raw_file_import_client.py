@@ -11,6 +11,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from .source_import_contract import validate_source_import_contract
+
 
 class RawImportTransport(Protocol):
     def __call__(
@@ -83,6 +85,9 @@ class RawImportRequest:
     base_revision: int = 0
     client_version: str = ""
     import_mode: str = "incremental"
+    form_key: str = ""
+    snapshot_mode: str = ""
+    identity_version: str = ""
 
 
 class RawFileImportClient:
@@ -94,17 +99,27 @@ class RawFileImportClient:
         base_url: str,
         token_provider: Callable[[], str],
         session_registrar: Callable[[], dict[str, Any]] | None = None,
+        session_boundary_callback: Callable[[dict[str, Any]], None] | None = None,
+        auth_failure_callback: Callable[[RawImportFailed], None] | None = None,
         transport: RawImportTransport,
         chunk_bytes: int = 64 * 1024,
         timeout_seconds: float = 30.0,
+        confirm_timeout_seconds: float | None = None,
         retries: int = 1,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token_provider = token_provider
         self._session_registrar = session_registrar
+        self._session_boundary_callback = session_boundary_callback
+        self._auth_failure_callback = auth_failure_callback
         self._transport = transport
         self._chunk_bytes = max(1, int(chunk_bytes))
         self._timeout_seconds = float(timeout_seconds)
+        self._confirm_timeout_seconds = (
+            self._timeout_seconds
+            if confirm_timeout_seconds is None
+            else float(confirm_timeout_seconds)
+        )
         self._retries = max(0, int(retries))
 
     def upload(
@@ -141,12 +156,21 @@ class RawFileImportClient:
         *,
         run_id: str,
         preview_token: str,
+        ramp_resolutions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         self._validate_request(request)
         clean_run_id = _required_value(run_id, "run_id")
         clean_token = _required_value(preview_token, "preview_token")
         body = _json_body(
-            {"preview_token": clean_token, "base_revision": request.base_revision}
+            {
+                "preview_token": clean_token,
+                "base_revision": request.base_revision,
+                **(
+                    {"ramp_resolutions": list(ramp_resolutions)}
+                    if ramp_resolutions
+                    else {}
+                ),
+            }
         )
         return self._send_json(
             request,
@@ -154,6 +178,7 @@ class RawFileImportClient:
                 f"/imports/files/{urllib.parse.quote(clean_run_id, safe='')}/confirm"
             ),
             body=body,
+            timeout_seconds=self._confirm_timeout_seconds,
         )
 
     def cancel(self, request: RawImportRequest, *, run_id: str) -> dict[str, Any]:
@@ -181,7 +206,12 @@ class RawFileImportClient:
         return response
 
     def _send_json(
-        self, request: RawImportRequest, *, path: str, body: bytes
+        self,
+        request: RawImportRequest,
+        *,
+        path: str,
+        body: bytes,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         operation_id, diagnostics_id = _request_ids()
         headers = self._headers(
@@ -195,6 +225,7 @@ class RawFileImportClient:
             path=path,
             headers=headers,
             body_chunks=lambda: (body,),
+            timeout_seconds=timeout_seconds,
         )
 
     def _send(
@@ -204,9 +235,15 @@ class RawFileImportClient:
         path: str,
         headers: dict[str, str],
         body_chunks: Callable[[], Iterable[bytes]],
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         attempt = 0
         session_retried = False
+        effective_timeout = (
+            self._timeout_seconds
+            if timeout_seconds is None
+            else float(timeout_seconds)
+        )
         while attempt <= self._retries:
             try:
                 status, body = self._transport(
@@ -214,7 +251,7 @@ class RawFileImportClient:
                     self._base_url + path,
                     headers,
                     body_chunks(),
-                    self._timeout_seconds,
+                    effective_timeout,
                 )
             except ImportCancelled:
                 raise
@@ -241,30 +278,54 @@ class RawFileImportClient:
                 and not session_retried
                 and self._session_registrar is not None
             ):
-                registered = self._session_registrar()
+                try:
+                    registered = self._session_registrar()
+                except Exception as exc:
+                    raise self._auth_failure(
+                        RawImportFailed(
+                            str(exc) or "secure import active session re-registration failed",
+                            status=401,
+                            code=str(
+                                getattr(exc, "code", "")
+                                or "session_reregistration_failed"
+                            ),
+                            operation_id=headers["X-CostFlow-Operation-Id"],
+                            diagnostics_id=str(
+                                getattr(exc, "diagnostics_id", "")
+                                or headers["X-CostFlow-Diagnostics-Id"]
+                            ),
+                        )
+                    ) from exc
                 if not isinstance(registered, dict) or registered.get("active") is not True:
-                    raise RawImportFailed(
-                        "secure import active session re-registration failed",
-                        status=401,
-                        code="session_not_active",
-                        operation_id=headers["X-CostFlow-Operation-Id"],
-                        diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                    raise self._auth_failure(
+                        RawImportFailed(
+                            "secure import active session re-registration failed",
+                            status=401,
+                            code="session_not_active",
+                            operation_id=headers["X-CostFlow-Operation-Id"],
+                            diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                        )
                     )
                 token = str(self._token_provider() or "").strip()
                 if not token:
-                    raise RawImportFailed(
-                        "secure import session re-registration returned no token",
-                        status=401,
-                        code="authentication_required",
-                        operation_id=headers["X-CostFlow-Operation-Id"],
-                        diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                    raise self._auth_failure(
+                        RawImportFailed(
+                            "secure import session re-registration returned no token",
+                            status=401,
+                            code="authentication_required",
+                            operation_id=headers["X-CostFlow-Operation-Id"],
+                            diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                        )
                     )
+                self._notify_session_boundary(registered, headers=headers)
                 headers["Authorization"] = f"Bearer {token}"
                 session_retried = True
                 continue
             if attempt < self._retries and _retryable_status(status):
                 attempt += 1
                 continue
+            if status == 401:
+                failure = self._auth_failure(failure)
             raise failure
         raise AssertionError("secure import retry loop exited unexpectedly")
 
@@ -272,8 +333,13 @@ class RawFileImportClient:
     def _validate_request(request: RawImportRequest) -> None:
         if not request.idempotency_key or not request.actor_session_id or not request.org_id:
             raise ValueError("org_id, actor_session_id, and idempotency_key are required")
-        if str(request.import_mode or "").strip().casefold() not in {"incremental", "snapshot"}:
-            raise ValueError("import_mode must be incremental or snapshot")
+        validate_source_import_contract(
+            import_type=request.import_type,
+            import_mode=request.import_mode,
+            form_key=request.form_key,
+            snapshot_mode=request.snapshot_mode,
+            identity_version=request.identity_version,
+        )
 
     def _headers(
         self,
@@ -285,11 +351,13 @@ class RawFileImportClient:
     ) -> dict[str, str]:
         token = str(self._token_provider() or "").strip()
         if not token:
-            raise RawImportFailed(
-                "file import requires an Authorization token",
-                code="authentication_required",
-                operation_id=operation_id,
-                diagnostics_id=diagnostics_id,
+            raise self._auth_failure(
+                RawImportFailed(
+                    "file import requires an Authorization token",
+                    code="authentication_required",
+                    operation_id=operation_id,
+                    diagnostics_id=diagnostics_id,
+                )
             )
         headers = {
             "Content-Type": content_type,
@@ -306,7 +374,44 @@ class RawFileImportClient:
             "X-CostFlow-Operation-Id": operation_id,
             "X-CostFlow-Diagnostics-Id": diagnostics_id,
         }
+        if request.form_key:
+            headers["X-CostFlow-Form-Key"] = request.form_key
+        if request.snapshot_mode:
+            headers["X-CostFlow-Snapshot-Mode"] = request.snapshot_mode
+        if request.identity_version:
+            headers["X-CostFlow-Identity-Version"] = request.identity_version
         return headers
+
+    def _notify_session_boundary(
+        self,
+        registered: dict[str, Any],
+        *,
+        headers: dict[str, str],
+    ) -> None:
+        callback = self._session_boundary_callback
+        if not callable(callback):
+            return
+        try:
+            callback(dict(registered))
+        except Exception as exc:
+            raise self._auth_failure(
+                RawImportFailed(
+                    "secure import active session boundary could not be published",
+                    status=401,
+                    code="session_boundary_unavailable",
+                    operation_id=headers["X-CostFlow-Operation-Id"],
+                    diagnostics_id=headers["X-CostFlow-Diagnostics-Id"],
+                )
+            ) from exc
+
+    def _auth_failure(self, failure: RawImportFailed) -> RawImportFailed:
+        callback = self._auth_failure_callback
+        if callable(callback):
+            try:
+                callback(failure)
+            except Exception as exc:
+                print(f"secure import auth-failure callback warning: {exc}")
+        return failure
 
     def _chunks(
         self,
@@ -335,6 +440,7 @@ def build_raw_file_import_client_from_cloud(
     *,
     transport: RawImportTransport | None = None,
     timeout_seconds: float = 30.0,
+    confirm_timeout_seconds: float | None = None,
     retries: int = 1,
 ) -> RawFileImportClient:
     """Build the accepted raw lifecycle client from desktop cloud context."""
@@ -345,12 +451,33 @@ def build_raw_file_import_client_from_cloud(
     session_registrar = (
         (lambda: cloud.ensure_active_session(force=True)) if cloud is not None else None
     )
+    session_boundary_callback = (
+        getattr(
+            cloud,
+            "_costflow_business_api_session_boundary_callback",
+            None,
+        )
+        if cloud is not None
+        else None
+    )
+    auth_failure_callback = (
+        getattr(
+            cloud,
+            "_costflow_business_api_auth_failure_callback",
+            None,
+        )
+        if cloud is not None
+        else None
+    )
     return RawFileImportClient(
         base_url=load_business_api_url(db),
         token_provider=token_provider,
         session_registrar=session_registrar,
+        session_boundary_callback=session_boundary_callback,
+        auth_failure_callback=auth_failure_callback,
         transport=transport or HttpxRawImportTransport(verify=_httpx_verify_value()),
         timeout_seconds=timeout_seconds,
+        confirm_timeout_seconds=confirm_timeout_seconds,
         retries=retries,
     )
 
@@ -380,13 +507,25 @@ class RawFileImportWorker:
         )
         return dict(self._preview)
 
-    def confirm(self) -> dict[str, Any]:
+    def confirm(
+        self,
+        *,
+        ramp_resolutions: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         preview = self._require_preview()
-        return self._client.confirm(
-            self._request,
-            run_id=str(preview["run_id"]),
-            preview_token=str(preview["preview_token"]),
-        )
+        kwargs = {
+            "run_id": str(preview["run_id"]),
+            "preview_token": str(preview["preview_token"]),
+        }
+        if ramp_resolutions:
+            kwargs["ramp_resolutions"] = ramp_resolutions
+        response = self._client.confirm(self._request, **kwargs)
+        if (
+            response.get("status") == "awaiting_confirmation"
+            and response.get("preview_token")
+        ):
+            self._preview = dict(response)
+        return response
 
     def cancel_preview(self) -> dict[str, Any]:
         preview = self._require_preview()

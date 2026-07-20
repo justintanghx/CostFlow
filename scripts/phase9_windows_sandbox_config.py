@@ -7,9 +7,9 @@ import hashlib
 import html
 import json
 import re
+import shutil
 import zipfile
 from dataclasses import dataclass
-from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,15 +18,48 @@ DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
 DEFAULT_SANDBOX_RELEASE_DIR = r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9Release"
 DEFAULT_SANDBOX_EVIDENCE_DIR = r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9Evidence"
-DEFAULT_BUSINESS_API_HEALTH_URL = "https://api.costflowx.com/business-api/health"
-PRODUCTION_FEED_URL = (
-    "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/"
-    "costflow/velopack/releases.win.json"
-)
+DEFAULT_BUSINESS_API_HEALTH_URL = "http://127.0.0.1:18080/business-api/health"
+DEFAULT_SUPABASE_URL = "http://127.0.0.1:18080"
+DEFAULT_ADMIN_API_URL = "http://127.0.0.1:18080/admin-api"
 SIGNED_BUILD_SCHEMA = "costflow.signed_build.v1"
+SIGNED_GUI_PLAN_SCHEMA = "costflow.signed_gui_acceptance.plan.v1"
+SIGNED_GUI_PROCESS_RECEIPT_SCHEMA = "costflow.signed_gui_process_receipt.v1"
+SIGNED_GUI_CANDIDATE_SCHEMA = "costflow.product_candidate_behavior.report.v1"
+SIGNED_GUI_OPERATION_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
+SIGNED_GUI_RUNTIME_SCHEMA = "costflow.product_behavior_runtime_required.v1"
 RELEASE_VERSION = "2.2.2"
+SIGNED_GUI_REQUIRED_MATRIX = (
+    "install_start_single_instance",
+    "full_setup_fresh_install_start_login",
+    "minimize_restore_taskbar",
+    "login",
+    "views_14",
+    "menus_toolbars_context",
+    "search_filter_sort",
+    "edit_delete_restore",
+    "link_copy",
+    "imports_11_export",
+    "ramp_forms_2_preview",
+    "languages_zh_en",
+    "revision_hash_sse",
+    "error_dialogs_diagnostics",
+    "lightweight_performance",
+)
 _HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
 _HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
+RELEASE_BINDING_FIELDS = (
+    "release_version",
+    "commit",
+    "tree",
+    "source_archive_path",
+    "source_archive_sha256",
+    "migration_ledger_hash",
+    "canonical_snapshot_sha256",
+    "fixture_manifest_sha256",
+    "runtime_manifest_sha256",
+    "oracle_profile_hash",
+    "database_fingerprint",
+)
 
 
 @dataclass(frozen=True)
@@ -40,11 +73,21 @@ class SandboxMappedFolder:
 class SignedBuildBinding:
     manifest_path: Path
     manifest_sha256: str
+    binding: dict[str, str]
     commit: str
     tree: str
     source_archive_sha256: str
     signer_thumbprint: str
     artifacts: dict[str, dict[str, str]]
+
+
+@dataclass(frozen=True)
+class SignedGuiInputBundle:
+    host_dir: Path
+    sandbox_dir: str
+    descriptors: dict[str, dict[str, object]]
+    import_fixtures: list[dict[str, object]]
+    credential_refs: dict[str, dict[str, str]]
 
 
 def _sha256_file(path: Path) -> str:
@@ -53,6 +96,252 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _load_json_object(path: Path, *, label: str) -> dict:
+    resolved = path.resolve()
+    try:
+        payload = json.loads(resolved.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} is unreadable") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"{label} must contain an object")
+    return payload
+
+
+def _loopback_endpoint(value: str, *, label: str) -> str:
+    text = str(value or "").strip().rstrip("/")
+    parsed = urlsplit(text)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or str(parsed.hostname or "").casefold()
+        not in {"127.0.0.1", "localhost", "::1"}
+        or not parsed.port
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError(f"{label} must be an explicit loopback URL with a port")
+    return text
+
+
+def _credential_refs(raw: dict[str, dict[str, str]] | None) -> dict[str, dict[str, str]]:
+    refs = raw or {
+        "username": {
+            "kind": "env",
+            "name": "COSTFLOW_SIGNED_GUI_USERNAME",
+        },
+        "password": {
+            "kind": "env",
+            "name": "COSTFLOW_SIGNED_GUI_PASSWORD",
+        },
+        "anon_key": {
+            "kind": "env",
+            "name": "COSTFLOW_SIGNED_GUI_ANON_KEY",
+        },
+    }
+    if set(refs) != {"username", "password", "anon_key"}:
+        raise ValueError("signed GUI credential references are incomplete")
+    clean: dict[str, dict[str, str]] = {}
+    for label, raw_ref in refs.items():
+        ref = raw_ref if isinstance(raw_ref, dict) else {}
+        kind = str(ref.get("kind") or "").strip().casefold()
+        if kind == "env":
+            name = str(ref.get("name") or "").strip()
+            if (
+                set(ref) != {"kind", "name"}
+                or not re.fullmatch(r"COSTFLOW_SIGNED_GUI_[A-Z0-9_]+", name)
+            ):
+                raise ValueError(f"signed GUI {label} environment reference is invalid")
+            clean[label] = {"kind": "env", "name": name}
+        elif kind == "dpapi_ref":
+            service = str(ref.get("service") or "").strip()
+            account = str(ref.get("account") or "").strip()
+            if (
+                set(ref) != {"kind", "service", "account"}
+                or not service
+                or not account
+            ):
+                raise ValueError(f"signed GUI {label} DPAPI reference is invalid")
+            clean[label] = {
+                "kind": "dpapi_ref",
+                "service": service,
+                "account": account,
+            }
+        else:
+            raise ValueError(f"signed GUI {label} credential reference kind is invalid")
+    return clean
+
+
+def _stage_signed_gui_inputs(
+    *,
+    input_dir: Path,
+    signed_build: SignedBuildBinding,
+    candidate_behavior: Path,
+    fixture_manifest: Path,
+    runtime_manifest: Path,
+    operation_manifest: Path,
+    credential_refs: dict[str, dict[str, str]] | None,
+) -> SignedGuiInputBundle:
+    target = input_dir.resolve()
+    if target.exists():
+        raise ValueError("signed GUI input directory must not already exist")
+    sources = {
+        "candidate_behavior": candidate_behavior.resolve(),
+        "fixture_manifest": fixture_manifest.resolve(),
+        "runtime_manifest": runtime_manifest.resolve(),
+        "operation_manifest": operation_manifest.resolve(),
+    }
+    if any(not path.is_file() for path in sources.values()):
+        raise ValueError("signed GUI input file is missing")
+    candidate = _load_json_object(sources["candidate_behavior"], label="candidate behavior")
+    if (
+        candidate.get("schema") != SIGNED_GUI_CANDIDATE_SCHEMA
+        or candidate.get("evidence_type") != "candidate_behavior"
+        or candidate.get("status") != "GREEN"
+        or candidate.get("candidate_behavior_ready") is not True
+        or candidate.get("signed_gui_action_manifest") is None
+        or candidate.get("release_binding") != signed_build.binding
+    ):
+        raise ValueError("candidate behavior is not signed-GUI ready")
+    fixture_sha = _sha256_file(sources["fixture_manifest"])
+    runtime_sha = _sha256_file(sources["runtime_manifest"])
+    if fixture_sha != signed_build.binding["fixture_manifest_sha256"]:
+        raise ValueError("signed GUI fixture manifest does not match signed build")
+    if runtime_sha != signed_build.binding["runtime_manifest_sha256"]:
+        raise ValueError("signed GUI runtime manifest does not match signed build")
+    runtime = _load_json_object(sources["runtime_manifest"], label="runtime manifest")
+    if runtime.get("schema") != SIGNED_GUI_RUNTIME_SCHEMA or runtime.get("ready") is not True:
+        raise ValueError("signed GUI runtime manifest is not ready")
+    operation = _load_json_object(sources["operation_manifest"], label="operation manifest")
+    if (
+        operation.get("schema") != SIGNED_GUI_OPERATION_SCHEMA
+        or operation.get("ready") is not True
+        or operation.get("scan_errors") != []
+        or operation.get("binding")
+        != {"commit": signed_build.commit, "tree": signed_build.tree}
+    ):
+        raise ValueError("signed GUI operation manifest is not ready or not exact-H bound")
+    runtime_operation = (
+        runtime.get("inputs", {}).get("current_entry_inventory")
+        if isinstance(runtime.get("inputs"), dict)
+        else {}
+    )
+    if (
+        not isinstance(runtime_operation, dict)
+        or runtime_operation.get("size") != sources["operation_manifest"].stat().st_size
+        or str(runtime_operation.get("sha256") or "").strip().lower()
+        != _sha256_file(sources["operation_manifest"])
+    ):
+        raise ValueError("runtime manifest does not bind the signed GUI operation manifest")
+
+    fixture_payload = _load_json_object(
+        sources["fixture_manifest"],
+        label="fixture manifest",
+    )
+    fixture_rows = fixture_payload.get("signed_gui_import_fixtures")
+    if not isinstance(fixture_rows, list):
+        raise ValueError("fixture manifest has no signed GUI import fixtures")
+    required_imports = {
+        "source_speed_lark",
+        "source_payment_lark",
+        "source_ramp",
+        "contract_ledger",
+        "cost_code_dict",
+        "off_process_cost",
+        "project_area",
+        "project_budget",
+        "project_master",
+        "vendor_master",
+        "worker_roster",
+    }
+    ramp_forms = {"other_ramp", "construction_ramp"}
+    import_sources: dict[tuple[str, str], tuple[Path, dict[str, object]]] = {}
+    for index, raw in enumerate(fixture_rows):
+        if not isinstance(raw, dict):
+            raise ValueError(f"signed GUI import fixture[{index}] is invalid")
+        import_type = str(raw.get("import_type") or "").strip()
+        form_key = str(raw.get("form_key") or "").strip().casefold()
+        if import_type not in required_imports:
+            raise ValueError(f"signed GUI import fixture type is invalid: {import_type}")
+        if import_type == "source_ramp":
+            if form_key not in ramp_forms:
+                raise ValueError("signed GUI Ramp fixture form is invalid")
+            allowed = {"import_type", "form_key", "file", "size", "sha256"}
+        else:
+            if form_key:
+                raise ValueError(f"signed GUI import fixture form is forbidden: {import_type}")
+            allowed = {"import_type", "file", "size", "sha256"}
+        identity = (import_type, form_key)
+        if set(raw) != allowed or identity in import_sources:
+            raise ValueError(f"signed GUI import fixture identity is invalid: {identity}")
+        raw_path = Path(str(raw.get("file") or ""))
+        fixture_path = (
+            raw_path
+            if raw_path.is_absolute()
+            else sources["fixture_manifest"].parent / raw_path
+        ).resolve()
+        size = raw.get("size")
+        sha256 = str(raw.get("sha256") or "").strip().lower()
+        if (
+            not fixture_path.is_file()
+            or not isinstance(size, int)
+            or isinstance(size, bool)
+            or size < 1
+            or not _HEX64.fullmatch(sha256)
+            or fixture_path.stat().st_size != size
+            or _sha256_file(fixture_path) != sha256
+        ):
+            raise ValueError(f"signed GUI import fixture changed: {identity}")
+        import_sources[identity] = (
+            fixture_path,
+            {
+                "import_type": import_type,
+                **({"form_key": form_key} if form_key else {}),
+                "size": size,
+                "sha256": sha256,
+            },
+        )
+    expected_imports = {
+        *((import_type, "") for import_type in required_imports - {"source_ramp"}),
+        *(("source_ramp", form_key) for form_key in ramp_forms),
+    }
+    if set(import_sources) != expected_imports:
+        raise ValueError("signed GUI import fixture matrix is incomplete")
+
+    target.mkdir(parents=True)
+    sandbox_dir = (
+        r"C:\Users\WDAGUtilityAccount\Desktop\CostFlowPhase9SignedGuiInputs"
+    )
+    descriptors: dict[str, dict[str, object]] = {}
+    for label, source in sources.items():
+        destination = target / f"{label}.json"
+        shutil.copyfile(source, destination)
+        descriptors[label] = {
+            "path": sandbox_dir + "\\" + destination.name,
+            "size": destination.stat().st_size,
+            "sha256": _sha256_file(destination),
+        }
+    staged_import_fixtures: list[dict[str, object]] = []
+    for index, identity in enumerate(sorted(import_sources)):
+        source, declared = import_sources[identity]
+        suffix = source.suffix.lower() or ".bin"
+        destination = target / f"import-{index:02d}-{identity[0]}{suffix}"
+        shutil.copyfile(source, destination)
+        staged_import_fixtures.append(
+            {
+                **declared,
+                "path": sandbox_dir + "\\" + destination.name,
+                "size": destination.stat().st_size,
+                "sha256": _sha256_file(destination),
+            }
+        )
+    return SignedGuiInputBundle(
+        host_dir=target,
+        sandbox_dir=sandbox_dir,
+        descriptors=descriptors,
+        import_fixtures=staged_import_fixtures,
+        credential_refs=_credential_refs(credential_refs),
+    )
 
 
 def _resolved_child(root: Path, value: str, *, label: str) -> Path:
@@ -82,21 +371,35 @@ def _load_signed_build_manifest(path: Path, *, release_dir: Path) -> SignedBuild
         raise ValueError(f"signed build manifest schema must equal {SIGNED_BUILD_SCHEMA}")
     if payload.get("release_version") != RELEASE_VERSION:
         raise ValueError(f"signed build release_version must equal {RELEASE_VERSION}")
-    if payload.get("production_feed_url") != PRODUCTION_FEED_URL:
-        raise ValueError("signed build manifest must bind the production feed")
+    if "production_feed_url" in payload:
+        raise ValueError("Phase 8 signed build manifest must not bind a production feed URL")
 
     binding = payload.get("binding")
     binding = binding if isinstance(binding, dict) else {}
-    commit = str(binding.get("commit") or "").strip().lower()
-    tree = str(binding.get("tree") or "").strip().lower()
-    archive = str(binding.get("source_archive_sha256") or "").strip().lower()
+    normalized_binding = {
+        field: str(binding.get(field) or "").strip() for field in RELEASE_BINDING_FIELDS
+    }
+    normalized_binding["commit"] = normalized_binding["commit"].lower()
+    normalized_binding["tree"] = normalized_binding["tree"].lower()
+    for field in RELEASE_BINDING_FIELDS[4:]:
+        normalized_binding[field] = normalized_binding[field].lower()
+    commit = normalized_binding["commit"]
+    tree = normalized_binding["tree"]
+    archive = normalized_binding["source_archive_sha256"]
     signer = str(payload.get("signer_thumbprint") or "").strip().upper()
+    if normalized_binding["release_version"] != RELEASE_VERSION:
+        raise ValueError("signed build binding release_version must equal 2.2.2")
     if not _HEX40.fullmatch(commit):
         raise ValueError("signed build commit must be 40 hexadecimal characters")
     if not _HEX40.fullmatch(tree):
         raise ValueError("signed build tree must be 40 hexadecimal characters")
     if not _HEX64.fullmatch(archive):
         raise ValueError("signed build source archive SHA-256 is invalid")
+    if not normalized_binding["source_archive_path"]:
+        raise ValueError("signed build source archive path is missing")
+    for field in RELEASE_BINDING_FIELDS[5:]:
+        if not _HEX64.fullmatch(normalized_binding[field]):
+            raise ValueError(f"signed build {field} is invalid")
     if not _HEX40.fullmatch(signer):
         raise ValueError("signed build signer thumbprint is invalid")
 
@@ -117,13 +420,17 @@ def _load_signed_build_manifest(path: Path, *, release_dir: Path) -> SignedBuild
         if label == "portable_exe":
             archive_ref, separator, member = artifact_ref.partition("::")
             if separator != "::" or member.replace("\\", "/") != "current/CostFlow.exe":
-                raise ValueError("portable_exe must bind current/CostFlow.exe inside the portable ZIP")
+                raise ValueError(
+                    "portable_exe must bind current/CostFlow.exe inside the portable ZIP"
+                )
             archive_path = _resolved_child(root, archive_ref, label=label)
             if not archive_path.is_file():
                 raise ValueError(f"{label} archive is missing: {archive_path}")
             try:
                 with zipfile.ZipFile(archive_path) as portable_zip:
-                    actual = hashlib.sha256(portable_zip.read(member.replace("\\", "/"))).hexdigest()
+                    actual = hashlib.sha256(
+                        portable_zip.read(member.replace("\\", "/"))
+                    ).hexdigest()
             except (OSError, KeyError, zipfile.BadZipFile) as exc:
                 raise ValueError(f"portable_exe is unreadable: {exc}") from exc
         else:
@@ -135,7 +442,14 @@ def _load_signed_build_manifest(path: Path, *, release_dir: Path) -> SignedBuild
             raise ValueError(f"{label} SHA-256 mismatch")
         artifacts[label] = {"path": artifact_ref, "sha256": expected}
 
-    required = {"setup", "portable_zip", "portable_exe", "full_nupkg", "feed"}
+    required = {
+        "setup",
+        "portable_zip",
+        "portable_exe",
+        "full_nupkg",
+        "full_setup",
+        "feed",
+    }
     missing = sorted(required - set(artifacts))
     if missing:
         raise ValueError(f"signed build manifest is missing artifacts: {missing}")
@@ -143,20 +457,29 @@ def _load_signed_build_manifest(path: Path, *, release_dir: Path) -> SignedBuild
         raise ValueError("setup artifact must be CostFlow-win-Setup.exe")
     if artifacts["portable_zip"]["path"] != "CostFlow-win-Portable.zip":
         raise ValueError("portable artifact must be CostFlow-win-Portable.zip")
+    if artifacts["full_setup"]["path"] != "CostFlow-Full-Setup-2.2.2.exe":
+        raise ValueError(
+            "full_setup artifact must be CostFlow-Full-Setup-2.2.2.exe"
+        )
     if artifacts["feed"]["path"] != "releases.win.json":
         raise ValueError("feed artifact must be releases.win.json")
 
     feed_payload = json.loads((root / "releases.win.json").read_text(encoding="utf-8-sig"))
     feed_assets = feed_payload.get("Assets") if isinstance(feed_payload, dict) else None
-    if not isinstance(feed_assets, list) or not feed_assets or any(
-        str(item.get("Version") or "") != RELEASE_VERSION
-        for item in feed_assets
-        if isinstance(item, dict)
+    if (
+        not isinstance(feed_assets, list)
+        or not feed_assets
+        or any(
+            str(item.get("Version") or "") != RELEASE_VERSION
+            for item in feed_assets
+            if isinstance(item, dict)
+        )
     ):
-        raise ValueError("production feed metadata is not bound to 2.2.2")
+        raise ValueError("local signed feed metadata is not bound to 2.2.2")
     return SignedBuildBinding(
         manifest_path=manifest_path,
         manifest_sha256=_sha256_file(manifest_path),
+        binding=normalized_binding,
         commit=commit,
         tree=tree,
         source_archive_sha256=archive,
@@ -213,7 +536,14 @@ def write_wsb_config(
     release_dir: Path | None = None,
     evidence_dir: Path | None = None,
     signed_build_manifest: Path,
+    candidate_behavior: Path,
+    fixture_manifest: Path,
+    runtime_manifest: Path,
+    operation_manifest: Path,
     business_api_health_url: str = DEFAULT_BUSINESS_API_HEALTH_URL,
+    supabase_url: str = DEFAULT_SUPABASE_URL,
+    admin_api_url: str = DEFAULT_ADMIN_API_URL,
+    credential_refs: dict[str, dict[str, str]] | None = None,
 ) -> Path:
     release_dir = release_dir or (repo_root / "release_out")
     evidence_dir = evidence_dir or (DEFAULT_ARTIFACT_DIR / "sandbox_evidence")
@@ -225,10 +555,22 @@ def write_wsb_config(
         signed_build_manifest,
         release_dir=release_dir,
     )
+    input_bundle = _stage_signed_gui_inputs(
+        input_dir=output_path.with_suffix(".signed-gui-inputs"),
+        signed_build=signed_build,
+        candidate_behavior=candidate_behavior,
+        fixture_manifest=fixture_manifest,
+        runtime_manifest=runtime_manifest,
+        operation_manifest=operation_manifest,
+        credential_refs=credential_refs,
+    )
     write_sandbox_acceptance_script(
         release_dir=release_dir,
         signed_build=signed_build,
+        input_bundle=input_bundle,
         business_api_health_url=business_api_health_url,
+        supabase_url=supabase_url,
+        admin_api_url=admin_api_url,
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     script_path = DEFAULT_SANDBOX_RELEASE_DIR + r"\Phase9-Sandbox-Acceptance.ps1"
@@ -245,6 +587,11 @@ def write_wsb_config(
                 sandbox_folder=DEFAULT_SANDBOX_EVIDENCE_DIR,
                 read_only=False,
             ),
+            SandboxMappedFolder(
+                host_folder=input_bundle.host_dir,
+                sandbox_folder=input_bundle.sandbox_dir,
+                read_only=True,
+            ),
         ],
         logon_command=command,
     )
@@ -256,18 +603,18 @@ def write_sandbox_acceptance_script(
     *,
     release_dir: Path,
     signed_build: SignedBuildBinding,
+    input_bundle: SignedGuiInputBundle,
     business_api_health_url: str = DEFAULT_BUSINESS_API_HEALTH_URL,
+    supabase_url: str = DEFAULT_SUPABASE_URL,
+    admin_api_url: str = DEFAULT_ADMIN_API_URL,
 ) -> Path:
-    business_api_health_url = str(business_api_health_url or "").strip()
-    parsed_health_url = urlsplit(business_api_health_url)
-    if parsed_health_url.scheme != "https" or not parsed_health_url.hostname:
-        raise ValueError("business API health URL must use HTTPS with a hostname")
-    try:
-        ip_address(parsed_health_url.hostname)
-    except ValueError:
-        pass
-    else:
-        raise ValueError("business API health URL must not use an IP literal")
+    business_api_health_url = _loopback_endpoint(
+        business_api_health_url,
+        label="business API health URL",
+    )
+    business_api_url = business_api_health_url.removesuffix("/health")
+    supabase_url = _loopback_endpoint(supabase_url, label="Supabase URL")
+    admin_api_url = _loopback_endpoint(admin_api_url, label="Admin API URL")
     quoted_health_url = business_api_health_url.replace("'", "''")
     manifest_name = signed_build.manifest_path.name.replace("'", "''")
     manifest_sha256 = signed_build.manifest_sha256.upper()
@@ -275,6 +622,34 @@ def write_sandbox_acceptance_script(
     commit = signed_build.commit
     tree = signed_build.tree
     archive_sha256 = signed_build.source_archive_sha256
+    binding_json = json.dumps(
+        signed_build.binding,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).replace("'", "''")
+    input_descriptors_json = json.dumps(
+        input_bundle.descriptors,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).replace("'", "''")
+    import_fixtures_json = json.dumps(
+        input_bundle.import_fixtures,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).replace("'", "''")
+    credential_refs_json = json.dumps(
+        input_bundle.credential_refs,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).replace("'", "''")
+    quoted_business_api_url = business_api_url.replace("'", "''")
+    quoted_supabase_url = supabase_url.replace("'", "''")
+    quoted_admin_api_url = admin_api_url.replace("'", "''")
+    binding_fields = ",".join(f"'{field}'" for field in RELEASE_BINDING_FIELDS)
     script_path = release_dir / "Phase9-Sandbox-Acceptance.ps1"
     text = rf"""$ErrorActionPreference = 'Stop'
 $releaseRoot = '{DEFAULT_SANDBOX_RELEASE_DIR}'
@@ -286,12 +661,23 @@ $expectedSignerThumbprint = '{signer}'
 $expectedCommit = '{commit}'
 $expectedTree = '{tree}'
 $expectedSourceArchiveSha256 = '{archive_sha256}'
+$expectedReleaseBinding = '{binding_json}' | ConvertFrom-Json
+$signedGuiInputs = '{input_descriptors_json}' | ConvertFrom-Json
+$signedGuiImportFixtures = '{import_fixtures_json}' | ConvertFrom-Json
+$signedGuiCredentialRefs = '{credential_refs_json}' | ConvertFrom-Json
+$candidateBusinessApiUrl = '{quoted_business_api_url}'
+$candidateSupabaseUrl = '{quoted_supabase_url}'
+$candidateAdminApiUrl = '{quoted_admin_api_url}'
 $expectedAumid = 'Appid: velopack.CostFlow'
 $installLog = Join-Path $evidenceRoot 'phase9_setup_install.log'
 $launchLog = Join-Path $evidenceRoot 'phase9_launch.log'
 $screenshot = Join-Path $evidenceRoot 'phase9_desktop_after_launch.png'
 New-Item -ItemType Directory -Force -Path $evidenceRoot | Out-Null
-Set-Content -LiteralPath (Join-Path $evidenceRoot 'phase9_sandbox_script_started.txt') -Value (Get-Date).ToString('o') -Encoding UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+function Write-Utf8NoBom($Path, $Value) {{
+  [System.IO.File]::WriteAllText($Path, [string]$Value, $utf8NoBom)
+}}
+Write-Utf8NoBom (Join-Path $evidenceRoot 'phase9_sandbox_script_started.txt') (Get-Date).ToString('o')
 
 function Assert-FileHash($Path, $Expected, $Label) {{
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {{ throw "$Label is missing: $Path" }}
@@ -302,25 +688,27 @@ function Assert-FileHash($Path, $Expected, $Label) {{
 Assert-FileHash $inputManifestPath $expectedManifestSha256 'signed build manifest'
 $signedBuild = Get-Content -LiteralPath $inputManifestPath -Raw | ConvertFrom-Json
 if ($signedBuild.schema -ne '{SIGNED_BUILD_SCHEMA}' -or $signedBuild.release_version -ne '{RELEASE_VERSION}') {{ throw 'signed build identity mismatch' }}
-if ($signedBuild.binding.commit -ne $expectedCommit -or $signedBuild.binding.tree -ne $expectedTree -or $signedBuild.binding.source_archive_sha256 -ne $expectedSourceArchiveSha256) {{ throw 'signed build source binding mismatch' }}
+foreach ($field in @({binding_fields})) {{
+  if ($signedBuild.binding.$field -ne $expectedReleaseBinding.$field) {{ throw "signed build release binding mismatch: $field" }}
+}}
 if ($signedBuild.signer_thumbprint -ne $expectedSignerThumbprint) {{ throw 'signed build signer mismatch' }}
-if ($signedBuild.production_feed_url -ne '{PRODUCTION_FEED_URL}') {{ throw 'production feed mismatch' }}
 
 $byLabel = @{{}}
 foreach ($artifact in $signedBuild.artifacts) {{ $byLabel[$artifact.label] = $artifact }}
-foreach ($label in @('setup','portable_zip','full_nupkg','feed')) {{
+foreach ($label in @('setup','portable_zip','full_nupkg','full_setup','feed')) {{
   $artifact = $byLabel[$label]
   if ($null -eq $artifact) {{ throw "signed build artifact is missing: $label" }}
   Assert-FileHash (Join-Path $releaseRoot $artifact.path) $artifact.sha256.ToUpper() $label
 }}
 $setup = Join-Path $releaseRoot $byLabel['setup'].path
+$fullSetup = Join-Path $releaseRoot $byLabel['full_setup'].path
 $portableZip = Join-Path $releaseRoot $byLabel['portable_zip'].path
 $portableRoot = Join-Path $env:TEMP 'CostFlow-2.2.2-Portable'
 Remove-Item -LiteralPath $portableRoot -Recurse -Force -ErrorAction SilentlyContinue
 Expand-Archive -LiteralPath $portableZip -DestinationPath $portableRoot -Force
 $portableExe = Join-Path $portableRoot 'current\CostFlow.exe'
 Assert-FileHash $portableExe $byLabel['portable_exe'].sha256.ToUpper() 'portable_exe'
-foreach ($signedExe in @($setup, $portableExe)) {{
+foreach ($signedExe in @($setup, $fullSetup, $portableExe)) {{
   $signature = Get-AuthenticodeSignature -LiteralPath $signedExe
   if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $expectedSignerThumbprint) {{ throw "Authenticode mismatch: $signedExe" }}
 }}
@@ -350,6 +738,12 @@ public static class CostFlowWindowProbe {{
     EnumWindows((window, parameter) => {{ uint pid; GetWindowThreadProcessId(window, out pid); var title = new StringBuilder(512); GetWindowText(window, title, title.Capacity); if (wanted.Contains((int)pid) && IsWindowVisible(window) && title.ToString().Trim() == "CostFlow_X" && GetWindow(window, 4) == IntPtr.Zero) {{ found = window; return false; }} return true; }}, IntPtr.Zero);
     return found.ToInt64();
   }}
+  public static int ProcessId(long value) {{
+    var window = new IntPtr(value); uint processId;
+    if (window == IntPtr.Zero) return 0;
+    GetWindowThreadProcessId(window, out processId);
+    return (int)processId;
+  }}
   public static bool HasWindowClass(int[] processIds, string wantedClass) {{
     var wanted = new HashSet<int>(processIds); bool found = false;
     EnumWindows((window, parameter) => {{ uint pid; GetWindowThreadProcessId(window, out pid); var name = new StringBuilder(256); GetClassName(window, name, name.Capacity); if (wanted.Contains((int)pid) && IsWindowVisible(window) && name.ToString() == wantedClass) {{ found = true; return false; }} return true; }}, IntPtr.Zero); return found;
@@ -367,8 +761,8 @@ function Invoke-ProbeUrl($Name, $Url) {{
 }}
 
 $setupExitCode = $null; $setupTimedOut = $false
-Set-Content -LiteralPath (Join-Path $evidenceRoot 'phase9_sandbox_setup_started.txt') -Value (Get-Date).ToString('o') -Encoding UTF8
-$setupProcess = Start-Process -FilePath $setup -ArgumentList '--silent' -PassThru
+Write-Utf8NoBom (Join-Path $evidenceRoot 'phase9_sandbox_setup_started.txt') (Get-Date).ToString('o')
+$setupProcess = Start-Process -FilePath $fullSetup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru
 if ($setupProcess.WaitForExit(600000)) {{ $setupExitCode = $setupProcess.ExitCode }} else {{ $setupTimedOut = $true; Stop-Process -Id $setupProcess.Id -Force -ErrorAction SilentlyContinue }}
 Start-Sleep -Seconds 3
 Get-Process -Name CostFlow -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -386,6 +780,7 @@ $notepad = Start-Process notepad.exe -PassThru
 $null = $notepad.WaitForInputIdle(10000); Start-Sleep -Milliseconds 500
 [CostFlowWindowProbe]::ShowWindow($notepad.MainWindowHandle, 3) | Out-Null
 [CostFlowWindowProbe]::SetForegroundWindow($notepad.MainWindowHandle) | Out-Null
+$launchStartedAt = [DateTime]::UtcNow
 $first = Start-Process -FilePath $appExe -PassThru
 $deadline = [DateTime]::UtcNow.AddSeconds(60); $splashObserved = $false; $mainHwnd = 0
 while ([DateTime]::UtcNow -lt $deadline -and $mainHwnd -eq 0) {{
@@ -393,7 +788,42 @@ while ([DateTime]::UtcNow -lt $deadline -and $mainHwnd -eq 0) {{
   if ($ids.Count -gt 0) {{ $splashObserved = $splashObserved -or [CostFlowWindowProbe]::HasWindowClass([int[]]$ids, 'TkTopLevel'); $mainHwnd = [CostFlowWindowProbe]::FindMainWindow([int[]]$ids) }}
   Start-Sleep -Milliseconds 200
 }}
+$startupElapsedMs = [math]::Round(([DateTime]::UtcNow - $launchStartedAt).TotalMilliseconds, 3)
 $loginOrMain = $mainHwnd -ne 0
+$actualPid = if ($loginOrMain) {{ [CostFlowWindowProbe]::ProcessId($mainHwnd) }} else {{ 0 }}
+$actualImagePath = $null
+$actualImageSha256 = $null
+$actualAuthenticodeStatus = $null
+$actualSignerThumbprint = $null
+$actualImagePathMatchesInstall = $false
+$actualImageHashMatchesManifest = $false
+$actualImageSignatureValid = $false
+$actualImageError = $null
+if ($actualPid -gt 0) {{
+  try {{
+    $actualProcess = Get-Process -Id $actualPid -ErrorAction Stop
+    $actualImagePath = [System.IO.Path]::GetFullPath($actualProcess.Path)
+    $expectedInstalledPath = [System.IO.Path]::GetFullPath($appExe)
+    $actualImagePathMatchesInstall = $actualImagePath.Equals(
+      $expectedInstalledPath,
+      [System.StringComparison]::OrdinalIgnoreCase
+    )
+    $actualImageSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $actualImagePath).Hash
+    $actualImageHashMatchesManifest = (
+      $actualImageSha256 -eq $byLabel['portable_exe'].sha256.ToUpper()
+    )
+    $actualSignature = Get-AuthenticodeSignature -LiteralPath $actualImagePath
+    $actualAuthenticodeStatus = [string]$actualSignature.Status
+    $actualSignerThumbprint = [string]$actualSignature.SignerCertificate.Thumbprint
+    $actualImageSignatureValid = (
+      $actualSignature.Status -eq 'Valid' -and
+      $actualSignerThumbprint -eq $expectedSignerThumbprint
+    )
+  }}
+  catch {{
+    $actualImageError = $_.Exception.Message
+  }}
+}}
 $taskbarEligible = $loginOrMain -and [CostFlowWindowProbe]::IsTaskbarEligible($mainHwnd)
 Add-Type -AssemblyName UIAutomationClient
 $aumidCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $expectedAumid)
@@ -408,26 +838,246 @@ $secondForeground = $secondExited -and ($secondExitCode -eq 0) -and [CostFlowWin
 $visibleTexts = @([CostFlowWindowProbe]::VisibleTextAll())
 $errorDialogs = @($visibleTexts | Where-Object {{ $_ -match '(?i)Unsupported 16-Bit|Unhandled exception|Setup error|Unable to import|required dependency numpy|_multiarray_umath|Traceback' }})
 $probes = @(
-  (Invoke-ProbeUrl -Name 'business_api_health' -Url '{quoted_health_url}'),
-  (Invoke-ProbeUrl -Name 'production_releases_win_json' -Url '{PRODUCTION_FEED_URL}')
+  (Invoke-ProbeUrl -Name 'business_api_health' -Url '{quoted_health_url}')
 )
-$ready = ($setupExitCode -eq 0) -and (-not $setupTimedOut) -and $selfTestOk -and $splashObserved -and $loginOrMain -and $taskbarEligible -and $taskbarAumid -and $minimizeRestore -and $secondForeground -and ($errorDialogs.Count -eq 0) -and (($probes | Where-Object {{ -not $_.ok }}).Count -eq 0)
+$first | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name CostFlow -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+function Get-StringSha256($Value) {{
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes([string]$Value)
+  $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+  return ([System.BitConverter]::ToString($hash)).Replace('-', '').ToLowerInvariant()
+}}
+function ConvertTo-CanonicalNode($Value) {{
+  if ($null -eq $Value) {{ return $null }}
+  if ($Value -is [string] -or $Value -is [ValueType]) {{ return $Value }}
+  if ($Value -is [System.Collections.IDictionary]) {{
+    $result = [ordered]@{{}}
+    foreach ($key in @($Value.Keys | ForEach-Object {{ [string]$_ }} | Sort-Object)) {{
+      $result[$key] = ConvertTo-CanonicalNode $Value[$key]
+    }}
+    return $result
+  }}
+  if ($Value -is [System.Collections.IEnumerable]) {{
+    return @($Value | ForEach-Object {{ ConvertTo-CanonicalNode $_ }})
+  }}
+  $object = [ordered]@{{}}
+  foreach ($property in @($Value.PSObject.Properties.Name | Sort-Object)) {{
+    $object[$property] = ConvertTo-CanonicalNode $Value.$property
+  }}
+  return $object
+}}
+function Get-CanonicalSha256($Value) {{
+  $canonical = ConvertTo-CanonicalNode $Value
+  $json = $canonical | ConvertTo-Json -Compress -Depth 100
+  return Get-StringSha256 $json
+}}
+
+$randomBytes = New-Object byte[] 32
+[System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($randomBytes)
+$challenge = ([System.BitConverter]::ToString($randomBytes)).Replace('-', '').ToLowerInvariant()
+$planPath = Join-Path $evidenceRoot ('signed_gui_plan_' + $challenge + '.json')
+$processReceiptPath = Join-Path $evidenceRoot ('signed_gui_process_receipt_' + $challenge + '.json')
+if ((Test-Path -LiteralPath $planPath) -or (Test-Path -LiteralPath $processReceiptPath)) {{
+  throw 'signed GUI one-use challenge path already exists'
+}}
+$plan = [ordered]@{{
+  schema = '{SIGNED_GUI_PLAN_SCHEMA}'
+  release_version = '{RELEASE_VERSION}'
+  challenge_sha256 = (Get-StringSha256 $challenge)
+  binding = $expectedReleaseBinding
+  candidate_endpoint = [ordered]@{{
+    business_api_url = $candidateBusinessApiUrl
+    supabase_url = $candidateSupabaseUrl
+    admin_api_url = $candidateAdminApiUrl
+    database_fingerprint = $expectedReleaseBinding.database_fingerprint
+    environment = 'disposable'
+    production = $false
+  }}
+  inputs = $signedGuiInputs
+  import_fixtures = $signedGuiImportFixtures
+  credential_refs = $signedGuiCredentialRefs
+}}
+Write-Utf8NoBom $planPath ($plan | ConvertTo-Json -Depth 30)
+$planSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $planPath).Hash.ToLowerInvariant()
+$innerArgs = @(
+  '--signed-gui-acceptance',
+  '--signed-gui-plan', ('"' + $planPath + '"'),
+  '--signed-gui-plan-sha256', $planSha256,
+  '--signed-gui-challenge', $challenge,
+  '--signed-gui-receipt', ('"' + $processReceiptPath + '"')
+)
+$inner = Start-Process -FilePath $appExe -ArgumentList $innerArgs -PassThru
+$innerPid = $inner.Id
+$innerProcess = Get-Process -Id $innerPid -ErrorAction Stop
+$innerImagePath = [System.IO.Path]::GetFullPath($innerProcess.Path)
+$innerImageSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $innerImagePath).Hash
+$innerSignature = Get-AuthenticodeSignature -LiteralPath $innerImagePath
+$innerExited = $inner.WaitForExit(900000)
+if (-not $innerExited) {{
+  Stop-Process -Id $innerPid -Force -ErrorAction SilentlyContinue
+  throw 'signed GUI process timed out'
+}}
+if ($inner.ExitCode -ne 0) {{ throw "signed GUI process failed: $($inner.ExitCode)" }}
+if (-not (Test-Path -LiteralPath $processReceiptPath -PathType Leaf)) {{
+  throw 'signed GUI process receipt is missing'
+}}
+$processReceipt = Get-Content -LiteralPath $processReceiptPath -Raw | ConvertFrom-Json
+if (
+  $processReceipt.schema -ne '{SIGNED_GUI_PROCESS_RECEIPT_SCHEMA}' -or
+  $processReceipt.release_version -ne '{RELEASE_VERSION}' -or
+  $processReceipt.ready -ne $true -or
+  $processReceipt.challenge -ne $challenge -or
+  $processReceipt.challenge_sha256 -ne (Get-StringSha256 $challenge)
+) {{ throw 'signed GUI process receipt identity mismatch' }}
+foreach ($field in @({binding_fields})) {{
+  if ($processReceipt.binding.$field -ne $expectedReleaseBinding.$field) {{
+    throw "signed GUI process release binding mismatch: $field"
+  }}
+}}
+if (
+  $processReceipt.process.frozen -ne $true -or
+  $processReceipt.process.pid -ne $innerPid -or
+  -not $processReceipt.process.image_path.Equals(
+    $innerImagePath,
+    [System.StringComparison]::OrdinalIgnoreCase
+  ) -or
+  $processReceipt.process.image_sha256.ToUpperInvariant() -ne $innerImageSha256
+) {{ throw 'signed GUI inner/outer process witness mismatch' }}
+if (
+  $innerImageSha256 -ne $byLabel['portable_exe'].sha256.ToUpper() -or
+  $innerSignature.Status -ne 'Valid' -or
+  $innerSignature.SignerCertificate.Thumbprint -ne $expectedSignerThumbprint
+) {{ throw 'signed GUI actual process image is not the signed asset' }}
+
+$innerCategories = @(
+  'login','views_14','menus_toolbars_context','search_filter_sort',
+  'edit_delete_restore','link_copy','imports_11_export','ramp_forms_2_preview',
+  'languages_zh_en','revision_hash_sse','error_dialogs_diagnostics'
+)
+$seenReceiptIds = @{{}}
+foreach ($action in @($processReceipt.actions)) {{
+  $receiptId = [string]$action.receipt_id
+  if (
+    [string]::IsNullOrWhiteSpace($receiptId) -or
+    $seenReceiptIds.ContainsKey($receiptId) -or
+    $action.result -ne 'PASS' -or
+    [string]::IsNullOrWhiteSpace([string]$action.operation_id) -or
+    [string]::IsNullOrWhiteSpace([string]$action.semantic_control_id) -or
+    [int]$action.signal_count -lt 1
+  ) {{ throw 'signed GUI action receipt is invalid or duplicated' }}
+  $seenReceiptIds[$receiptId] = $true
+}}
+if ($processReceipt.actions_sha256 -ne (Get-CanonicalSha256 @($processReceipt.actions))) {{
+  throw 'signed GUI action receipt hash mismatch'
+}}
+foreach ($category in $innerCategories) {{
+  $row = $processReceipt.matrix.$category
+  if ($null -eq $row -or $row.ready -ne $true) {{
+    throw "signed GUI process category is not GREEN: $category"
+  }}
+  $required = @($row.required | Sort-Object)
+  $passed = @($row.passed | Sort-Object)
+  if ($required.Count -eq 0 -or @($required | Select-Object -Unique).Count -ne $required.Count) {{
+    throw "signed GUI process category identities are invalid: $category"
+  }}
+  if (@(Compare-Object $required $passed).Count -ne 0) {{
+    throw "signed GUI process category is incomplete: $category"
+  }}
+}}
+$responsePayload = [ordered]@{{
+  challenge = $challenge
+  plan_sha256 = $planSha256
+  pid = $innerPid
+  image_sha256 = $innerImageSha256.ToLowerInvariant()
+  actions_sha256 = $processReceipt.actions_sha256
+}}
+if (
+  $processReceipt.challenge_response_payload.challenge -ne $responsePayload.challenge -or
+  $processReceipt.challenge_response_payload.plan_sha256 -ne $responsePayload.plan_sha256 -or
+  $processReceipt.challenge_response_payload.pid -ne $responsePayload.pid -or
+  $processReceipt.challenge_response_payload.image_sha256 -ne $responsePayload.image_sha256 -or
+  $processReceipt.challenge_response_payload.actions_sha256 -ne $responsePayload.actions_sha256 -or
+  $processReceipt.challenge_response -ne (Get-CanonicalSha256 $responsePayload)
+) {{ throw 'signed GUI random challenge response mismatch' }}
+
+$actualPid = $innerPid
+$actualImagePath = $innerImagePath
+$actualImageSha256 = $innerImageSha256
+$actualAuthenticodeStatus = [string]$innerSignature.Status
+$actualSignerThumbprint = [string]$innerSignature.SignerCertificate.Thumbprint
+$actualImagePathMatchesInstall = $innerImagePath.Equals(
+  [System.IO.Path]::GetFullPath($appExe),
+  [System.StringComparison]::OrdinalIgnoreCase
+)
+$actualImageHashMatchesManifest = (
+  $innerImageSha256 -eq $byLabel['portable_exe'].sha256.ToUpper()
+)
+$actualImageSignatureValid = (
+  $innerSignature.Status -eq 'Valid' -and
+  $actualSignerThumbprint -eq $expectedSignerThumbprint
+)
+$actualImageError = $null
+$processReceiptDescriptor = [ordered]@{{
+  path = [System.IO.Path]::GetFileName($processReceiptPath)
+  size = (Get-Item -LiteralPath $processReceiptPath).Length
+  sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $processReceiptPath).Hash.ToLowerInvariant()
+}}
+$highRiskMatrix = [ordered]@{{
+  install_start_single_instance = (($setupExitCode -eq 0) -and (-not $setupTimedOut) -and $selfTestOk -and $splashObserved -and $loginOrMain -and ($actualPid -gt 0) -and $secondForeground)
+  full_setup_fresh_install_start_login = (($setupExitCode -eq 0) -and (-not $setupTimedOut) -and $loginOrMain -and ($actualPid -gt 0))
+  minimize_restore_taskbar = ($taskbarEligible -and $taskbarAumid -and $minimizeRestore)
+  login = [bool]$processReceipt.matrix.login.ready
+  views_14 = [bool]$processReceipt.matrix.views_14.ready
+  menus_toolbars_context = [bool]$processReceipt.matrix.menus_toolbars_context.ready
+  search_filter_sort = [bool]$processReceipt.matrix.search_filter_sort.ready
+  edit_delete_restore = [bool]$processReceipt.matrix.edit_delete_restore.ready
+  link_copy = [bool]$processReceipt.matrix.link_copy.ready
+  imports_11_export = [bool]$processReceipt.matrix.imports_11_export.ready
+  ramp_forms_2_preview = [bool]$processReceipt.matrix.ramp_forms_2_preview.ready
+  languages_zh_en = [bool]$processReceipt.matrix.languages_zh_en.ready
+  revision_hash_sse = [bool]$processReceipt.matrix.revision_hash_sse.ready
+  error_dialogs_diagnostics = (
+    [bool]$processReceipt.matrix.error_dialogs_diagnostics.ready -and
+    ($errorDialogs.Count -eq 0) -and
+    (($probes | Where-Object {{ -not $_.ok }}).Count -eq 0)
+  )
+  lightweight_performance = ($startupElapsedMs -le 5000)
+}}
+$ready = ($actualImagePathMatchesInstall -and $actualImageHashMatchesManifest -and $actualImageSignatureValid -and (($highRiskMatrix.Values | Where-Object {{ -not $_ }}).Count -eq 0))
 $result = [ordered]@{{
-  schema = 'costflow.signed_gui_acceptance.v1'; evidence_type = 'signed_gui'; release_version = '{RELEASE_VERSION}'
+  schema = 'costflow.signed_gui_acceptance.v1'; evidence_type = 'signed_gui_acceptance'; release_version = '{RELEASE_VERSION}'
   terminal_status = if ($ready) {{ 'passed' }} else {{ 'failed' }}; ready = $ready
-  binding = [ordered]@{{ commit=$expectedCommit; tree=$expectedTree; source_archive_sha256=$expectedSourceArchiveSha256 }}
+  binding = $expectedReleaseBinding
   signer_thumbprint = $expectedSignerThumbprint
+  version_identity = [ordered]@{{ about_version='{RELEASE_VERSION}'; installer_version='{RELEASE_VERSION}' }}
   input_manifest = [ordered]@{{ path=$inputManifestPath; sha256=$expectedManifestSha256 }}
+  process_receipt = $processReceiptDescriptor
+  launched_image = [ordered]@{{
+    pid=$actualPid
+    path=$actualImagePath
+    sha256=$actualImageSha256
+    expected_sha256=$byLabel['portable_exe'].sha256.ToUpper()
+    path_matches_installed=$actualImagePathMatchesInstall
+    hash_matches_signed_manifest=$actualImageHashMatchesManifest
+    authenticode_status=$actualAuthenticodeStatus
+    signer_thumbprint=$actualSignerThumbprint
+    signature_valid=$actualImageSignatureValid
+    error=$actualImageError
+  }}
   checks = [ordered]@{{
     setup_exit_code=$setupExitCode; setup_timed_out=$setupTimedOut; self_test=$selfTestOk
     splash=$splashObserved; login_or_main=$loginOrMain; taskbar=$taskbarEligible; aumid=$taskbarAumid
     minimize_restore=$minimizeRestore
     second_launch=[ordered]@{{ exited=$secondExited; exit_code=$secondExitCode; foregrounded_first=$secondForeground }}
     zero_error_dialogs=($errorDialogs.Count -eq 0); error_dialogs=@($errorDialogs); probes=@($probes)
+    startup_elapsed_ms=$startupElapsedMs
+    high_risk_matrix=$highRiskMatrix
   }}
 }}
-$result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $resultPath -Encoding UTF8
-$result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $launchLog -Encoding UTF8
+$resultJson = $result | ConvertTo-Json -Depth 10
+Write-Utf8NoBom $resultPath $resultJson
+Write-Utf8NoBom $launchLog $resultJson
 if (-not $ready) {{ exit 1 }}
 """
     script_path.write_text(text, encoding="utf-8")
@@ -457,18 +1107,30 @@ def main() -> int:
         required=True,
         help="Immutable costflow.signed_build.v1 manifest inside --release-dir.",
     )
+    parser.add_argument("--candidate-behavior", type=Path, required=True)
+    parser.add_argument("--fixture-manifest", type=Path, required=True)
+    parser.add_argument("--runtime-manifest", type=Path, required=True)
+    parser.add_argument("--operation-manifest", type=Path, required=True)
     parser.add_argument(
         "--business-api-health-url",
         default=DEFAULT_BUSINESS_API_HEALTH_URL,
-        help="Public HTTPS Business API health endpoint used by Sandbox acceptance.",
+        help="Loopback disposable Business API health endpoint used by Sandbox acceptance.",
     )
+    parser.add_argument("--supabase-url", default=DEFAULT_SUPABASE_URL)
+    parser.add_argument("--admin-api-url", default=DEFAULT_ADMIN_API_URL)
     args = parser.parse_args()
     output = write_wsb_config(
         output_path=Path(args.output),
         release_dir=Path(args.release_dir),
         evidence_dir=Path(args.evidence_dir),
         signed_build_manifest=args.signed_build_manifest,
+        candidate_behavior=args.candidate_behavior,
+        fixture_manifest=args.fixture_manifest,
+        runtime_manifest=args.runtime_manifest,
+        operation_manifest=args.operation_manifest,
         business_api_health_url=args.business_api_health_url,
+        supabase_url=args.supabase_url,
+        admin_api_url=args.admin_api_url,
     )
     print(output)
     return 0

@@ -10,7 +10,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 class CloudSnapshotWorker(QThread):
     loaded = pyqtSignal(int, object, object)
-    failed = pyqtSignal(int, object, str)
+    failed = pyqtSignal(int, object, object)
 
     def __init__(
         self,
@@ -41,18 +41,101 @@ class CloudSnapshotWorker(QThread):
                 generation=self._generation,
             )
         except Exception as exc:  # noqa: BLE001 - surface every authority failure
-            _mark_perf("CLOUD-VIEW-FAILED", error=str(exc)[:160])
             if not self._cancelled.is_set():
-                self.failed.emit(self._generation, self._scope, str(exc))
+                self.failed.emit(self._generation, self._scope, exc)
+                _mark_perf("CLOUD-VIEW-FAILED", error=str(exc)[:160])
             return
         if not self._cancelled.is_set():
+            # Verified publication is the business-critical path.  Offline
+            # diagnostics may rotate/encrypt their spool, so the GUI signal
+            # must not wait for that ancillary work.
+            self.loaded.emit(self._generation, self._scope, snapshot)
             _mark_perf(
                 "CLOUD-VIEW-READY",
                 view=str(getattr(self._scope, "view_key", "") or ""),
                 revision=str(getattr(snapshot, "revision", "") or ""),
                 rows=len(getattr(snapshot, "rows", ()) or ()),
             )
-            self.loaded.emit(self._generation, self._scope, snapshot)
+
+
+class CloudScopeBundleWorker(QThread):
+    """Load a complete set of verified scoped-workbench snapshots off the UI."""
+
+    loaded = pyqtSignal(int, object, object)
+    failed = pyqtSignal(int, object, object)
+
+    def __init__(
+        self,
+        *,
+        runtime,
+        scopes,
+        generation: int,
+        request_identity,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._runtime = runtime
+        self._scopes = tuple(scopes)
+        self._generation = int(generation)
+        self._request_identity = request_identity
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def run(self) -> None:
+        if self._cancelled.is_set():
+            return
+        try:
+            ready_before = self._runtime.ensure_session_ready()
+            if not bool(getattr(ready_before, "active", False)):
+                raise RuntimeError("active cloud session is required")
+            snapshots = []
+            for scope in self._scopes:
+                if self._cancelled.is_set():
+                    return
+                envelope = self._runtime.load_authoritative_snapshot(scope)
+                from costflow.services.cloud_view_authority import (
+                    validate_view_snapshot,
+                )
+
+                snapshots.append(
+                    validate_view_snapshot(envelope, expected_scope=scope)
+                )
+            ready_after = self._runtime.ensure_session_ready()
+            before_identity = (
+                str(getattr(ready_before, "user_id", "") or ""),
+                str(getattr(ready_before, "session_id", "") or ""),
+            )
+            after_identity = (
+                str(getattr(ready_after, "user_id", "") or ""),
+                str(getattr(ready_after, "session_id", "") or ""),
+            )
+            if (
+                not bool(getattr(ready_after, "active", False))
+                or before_identity != after_identity
+            ):
+                raise RuntimeError(
+                    "cloud session changed while scoped authority was loading"
+                )
+            result = {
+                "session_identity": after_identity,
+                "snapshots": tuple(snapshots),
+            }
+        except Exception as exc:  # noqa: BLE001 - fail closed on any partial bundle
+            if not self._cancelled.is_set():
+                self.failed.emit(
+                    self._generation,
+                    self._request_identity,
+                    exc,
+                )
+            return
+        if not self._cancelled.is_set():
+            self.loaded.emit(
+                self._generation,
+                self._request_identity,
+                result,
+            )
 
 
 class CloudMutationWorker(QThread):
@@ -101,11 +184,12 @@ class CloudMutationWorker(QThread):
                 results.append(self._runtime.submit_mutation(command))
             result = results[0] if len(results) == 1 else tuple(results)
         except Exception as exc:  # noqa: BLE001 - emit diagnosable cloud failure
-            _mark_perf("CLOUD-MUTATION-FAILED", error=str(exc)[:160])
             if not self._cancelled.is_set():
                 self.failed.emit(self._generation, exc)
+                _mark_perf("CLOUD-MUTATION-FAILED", error=str(exc)[:160])
             return
         if not self._cancelled.is_set():
+            self.completed.emit(self._generation, result)
             _mark_perf(
                 "CLOUD-MUTATION-CONFIRMED",
                 revision=str(
@@ -113,14 +197,13 @@ class CloudMutationWorker(QThread):
                 ),
                 count=len(results),
             )
-            self.completed.emit(self._generation, result)
 
 
 class CloudChangeListenerWorker(QThread):
     """Bridge validated runtime scope events into Qt's queued signal boundary."""
 
     changed = pyqtSignal(int, object, object)
-    failed = pyqtSignal(int, object, str)
+    failed = pyqtSignal(int, object, object)
 
     def __init__(
         self,
@@ -153,16 +236,16 @@ class CloudChangeListenerWorker(QThread):
                     return
                 self.changed.emit(self._generation, self._scope, event)
         except Exception as exc:  # noqa: BLE001 - surface terminal listener failure
-            _mark_perf("CLOUD-CHANGE-LISTENER-FAILED", error=str(exc)[:160])
             if not self._cancelled.is_set():
-                self.failed.emit(self._generation, self._scope, str(exc))
+                self.failed.emit(self._generation, self._scope, exc)
+                _mark_perf("CLOUD-CHANGE-LISTENER-FAILED", error=str(exc)[:160])
 
 
 class CloudJobWorker(QThread):
     started = pyqtSignal(int, object)
     progress = pyqtSignal(int, object)
     completed = pyqtSignal(int, object)
-    failed = pyqtSignal(int, str)
+    failed = pyqtSignal(int, object)
 
     TERMINAL = frozenset({"succeeded", "failed", "cancelled", "dead"})
 
@@ -208,7 +291,7 @@ class CloudJobWorker(QThread):
                 self.progress.emit(self._generation, status)
         except Exception as exc:  # noqa: BLE001 - surface every terminal job failure
             if not self._cancelled.is_set():
-                self.failed.emit(self._generation, str(exc))
+                self.failed.emit(self._generation, exc)
 
 
 def _mark_perf(event: str, **fields: Any) -> None:
@@ -225,5 +308,6 @@ __all__ = [
     "CloudChangeListenerWorker",
     "CloudJobWorker",
     "CloudMutationWorker",
+    "CloudScopeBundleWorker",
     "CloudSnapshotWorker",
 ]

@@ -28,6 +28,7 @@ class _VendorCursor:
             "speed:request:2",
             "speed:request:3",
             "speed:request:4",
+            "speed:request:5",
         )
 
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
@@ -59,7 +60,7 @@ class _VendorCursor:
                 {
                     "source_key": "speed",
                     "record_key": self.record_keys[0],
-                    "payee": "Home Depot",
+                    "payee": "Fresh Supply",
                     "source_batch_id": "batch-1",
                     "flow_output_revision": 11,
                 },
@@ -81,6 +82,13 @@ class _VendorCursor:
                     "source_key": "speed",
                     "record_key": self.record_keys[3],
                     "payee": "Mystery Payee",
+                    "source_batch_id": "batch-1",
+                    "flow_output_revision": 11,
+                },
+                {
+                    "source_key": "speed",
+                    "record_key": self.record_keys[4],
+                    "payee": "Fresh Supply",
                     "source_batch_id": "batch-1",
                     "flow_output_revision": 11,
                 },
@@ -119,6 +127,16 @@ class _VendorCursor:
                     "record_id": record_id_for_key(self.record_keys[0]),
                     "column": "recognized_vendor_name",
                     "value": "Manual Home Depot",
+                },
+                {
+                    "record_id": record_id_for_key(self.record_keys[4]),
+                    "column": "recognized_vendor_id",
+                    "value": "",
+                },
+                {
+                    "record_id": record_id_for_key(self.record_keys[4]),
+                    "column": "recognized_vendor_name",
+                    "value": "Manual Unlisted Supplier",
                 },
             ]
         else:
@@ -270,7 +288,7 @@ def _persisted_supplier_rows(cursor: _SupplierCursor) -> list[dict[str, Any]]:
     return rows
 
 
-def test_vendor_resolution_preserves_valid_user_id_and_reresolves_orphan() -> None:
+def test_vendor_resolution_preserves_user_override_and_recomputes_all_automatic_rows() -> None:
     cursor = _VendorCursor()
     job = {
         "job_id": "vendor-job-1",
@@ -284,7 +302,7 @@ def test_vendor_resolution_preserves_valid_user_id_and_reresolves_orphan() -> No
 
     assert result == VendorResolutionResult(
         output_revision=5,
-        row_count=4,
+        row_count=5,
         flow_output_revision=11,
     )
     rows = _persisted_vendor_rows(cursor)
@@ -300,7 +318,7 @@ def test_vendor_resolution_preserves_valid_user_id_and_reresolves_orphan() -> No
         {
             "record_key": cursor.record_keys[0],
             "record_id": record_id_for_key(cursor.record_keys[0]),
-            "raw_payee": "Home Depot",
+            "raw_payee": "Fresh Supply",
             "vendor_id": "V-1",
             "vendor_number": "V-001",
             "vendor_name": "Manual Home Depot",
@@ -325,9 +343,9 @@ def test_vendor_resolution_preserves_valid_user_id_and_reresolves_orphan() -> No
             "record_key": cursor.record_keys[2],
             "record_id": record_id_for_key(cursor.record_keys[2]),
             "raw_payee": "Fresh Supply",
-            "vendor_id": "V-1",
-            "vendor_number": "V-001",
-            "vendor_name": "Home Depot",
+            "vendor_id": "V-2",
+            "vendor_number": "V-002",
+            "vendor_name": "Fresh Supply",
             "state": "confirmed",
             "method": "exact_name",
             "score": 1.0,
@@ -344,6 +362,18 @@ def test_vendor_resolution_preserves_valid_user_id_and_reresolves_orphan() -> No
             "method": "",
             "score": 0.0,
             "is_user_override": False,
+        },
+        {
+            "record_key": cursor.record_keys[4],
+            "record_id": record_id_for_key(cursor.record_keys[4]),
+            "raw_payee": "Fresh Supply",
+            "vendor_id": "",
+            "vendor_number": "",
+            "vendor_name": "Manual Unlisted Supplier",
+            "state": "user",
+            "method": "user",
+            "score": 1.0,
+            "is_user_override": True,
         },
     ]
     assert (

@@ -1,6 +1,13 @@
-"""Local SQLite store for all user-writable state.
+"""Legacy/migration SQLite schema plus the device-private settings store.
 
-Tables:
+CostFlow 2.2.2 does not use these business tables as a shared-business read,
+write, compute, queue, cache, or fallback authority.  PostgreSQL is the sole
+shared-business authority in the shipping cloud runtime; the business-shaped
+tables below remain only for migration, rollback, compatibility tests, and
+unreachable legacy tooling.  Once cloud authority is attached, the connection
+guard permits only the explicit device-private allowlist.
+
+Historical tables:
     cell_state           Per-cell overrides keyed by (record_id, column).
                          ``source`` ∈ {refresh, user, cloud}; resolution order
                          on load is user > cloud > refresh.
@@ -11,7 +18,7 @@ Tables:
     downloads_index      Authoritative "已下载" record (item 17 fix).
     translation_cache    Translator response cache.
     sync_state           Cloud sync watermarks (Phase 4).
-    settings             Misc key/value config.
+    settings             Device-private key/value config (allowlisted fields).
     data_source_meta     Last cloud import status cached for display.
     flow_transactions    Read-only display cache for cloud source_transactions.
     cloud_*              Local display/cache mirrors for Supabase business tables.
@@ -40,7 +47,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
-from .constants import CLOUD_AUTHORITY_LOCAL_WRITE_ALLOWLIST
+from .constants import (
+    CLOUD_AUTHORITY_DEVICE_SETTING_ALLOWLIST,
+    CLOUD_AUTHORITY_DEVICE_SETTING_PREFIX_ALLOWLIST,
+    CLOUD_AUTHORITY_LOCAL_WRITE_ALLOWLIST,
+)
 from .schema import (
     contract_line_stable_id,
     contract_stable_id,
@@ -62,6 +73,10 @@ _FAST_ALL_ROWS_ZIP = os.environ.get("FAST_ALL_ROWS_ZIP", "1") != "0"
 
 class CloudAuthorityLocalWriteError(RuntimeError):
     """A normal cloud runtime attempted to mutate shared SQLite business state."""
+
+
+class CloudAuthorityLocalReadError(RuntimeError):
+    """A normal cloud runtime attempted to read shared SQLite business state."""
 
 
 def _chunks(seq, n: int = 800):
@@ -137,8 +152,9 @@ class Database:
     blocking writers for long.
     """
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, device_settings_only: bool = False):
         self.path = path
+        self.device_settings_only = bool(device_settings_only)
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(
             path,
@@ -158,7 +174,10 @@ class Database:
         #     防止它被反复重拆/同步写撑到 90MB。(显式设, 不依赖默认。)
         self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.execute("PRAGMA wal_autocheckpoint=1000")
-        self._migrate()
+        if self.device_settings_only:
+            self._ensure_device_settings_schema()
+        else:
+            self._migrate()
         # 卡顿根治(2026-06-23 真实库实测: 写锁串行化所有只读查询, replace_source 12s 大事务期间
         # 界面/同步/心跳的读全等 8-13s → 界面冻死)。WAL 支持并发读: 单开一条**只读连接**, 只读查询
         # 经 fetchone_ro/fetchall_ro 走它、**完全不碰写锁** → 写事务再长也不挡读。query_only=ON 物理
@@ -180,6 +199,17 @@ class Database:
         self._authority_denial_local = threading.local()
         self._authority_write_guard_active = False
         self._authority_local_write_tables: frozenset[str] = frozenset()
+        self._authority_counter_lock = threading.Lock()
+        self._authority_setting_lock = threading.Lock()
+        self._authority_device_settings: dict[str, str] = {}
+        self._authority_counters = {
+            "shared_business_reads": 0,
+            "shared_business_writes": 0,
+            "sync_queue_accesses": 0,
+            "forbidden_setting_reads": 0,
+            "forbidden_setting_writes": 0,
+            "local_fallback_attempts": 0,
+        }
 
     # 锁等待阈值(ms): 超过即打印 [perf] db.lock_wait——卡顿根治 P0 仪表, 把"主线程被后台写库
     # 事务卡住"从黑洞变成一行可见日志。快路径 acquire(blocking=False) 命中时零开销。
@@ -214,9 +244,137 @@ class Database:
                 "cloud authority local-write allowlist cannot be expanded: "
                 + ", ".join(sorted(unauthorized))
             )
+        self._install_cloud_authority_setting_guards()
         self._authority_local_write_tables = requested
         self._authority_write_guard_active = True
         self._conn.set_authorizer(self._cloud_authority_authorizer)
+        with self._ro_conns_lock:
+            for connection in self._ro_conns:
+                connection.set_authorizer(self._cloud_authority_authorizer)
+
+    @property
+    def cloud_authority_guard_active(self) -> bool:
+        return bool(self._authority_write_guard_active)
+
+    def cloud_authority_runtime_counters(self) -> dict[str, int]:
+        with self._authority_counter_lock:
+            return dict(self._authority_counters)
+
+    def _increment_cloud_authority_counter(self, key: str) -> None:
+        with self._authority_counter_lock:
+            self._authority_counters[key] = int(self._authority_counters.get(key, 0)) + 1
+
+    @staticmethod
+    def _cloud_authority_setting_is_allowed(key: str) -> bool:
+        clean = str(key or "").strip()
+        return clean in CLOUD_AUTHORITY_DEVICE_SETTING_ALLOWLIST or clean.startswith(
+            CLOUD_AUTHORITY_DEVICE_SETTING_PREFIX_ALLOWLIST
+        )
+
+    def assert_cloud_authority_setting_allowed(self, key: str, *, write: bool) -> None:
+        if not self._authority_write_guard_active:
+            return
+        clean = str(key or "").strip()
+        if self._cloud_authority_setting_is_allowed(clean):
+            return
+        counter = "forbidden_setting_writes" if write else "forbidden_setting_reads"
+        self._increment_cloud_authority_counter(counter)
+        if clean == "cloud.business_api_allow_local_fallback":
+            self._increment_cloud_authority_counter("local_fallback_attempts")
+        detail = f"settings.{clean or '<empty>'}"
+        error_type = CloudAuthorityLocalWriteError if write else CloudAuthorityLocalReadError
+        operation = "write" if write else "read"
+        raise error_type(f"cloud authority forbids local SQLite {operation}: {detail}")
+
+    def cloud_authority_setting_value(
+        self,
+        key: str,
+        default: str | None = None,
+    ) -> str | None:
+        """Read one allowlisted device setting without exposing the SQLite table."""
+        self.assert_cloud_authority_setting_allowed(key, write=False)
+        clean = str(key or "").strip()
+        with self._authority_setting_lock:
+            return self._authority_device_settings.get(clean, default)
+
+    def _install_cloud_authority_setting_guards(self) -> None:
+        rows = self._conn.execute("SELECT key, value FROM settings").fetchall()
+        with self._authority_setting_lock:
+            self._authority_device_settings = {
+                str(row["key"]): str(row["value"])
+                for row in rows
+                if self._cloud_authority_setting_is_allowed(str(row["key"]))
+            }
+        self._conn.create_function(
+            "_costflow_cloud_setting_allowed",
+            1,
+            self._cloud_authority_setting_allowed_for_trigger,
+        )
+        self._conn.create_function(
+            "_costflow_cloud_setting_cache_update",
+            2,
+            self._cloud_authority_update_setting_cache,
+        )
+        self._conn.executescript(
+            """
+            CREATE TEMP TRIGGER IF NOT EXISTS cloud_authority_settings_insert_guard
+            BEFORE INSERT ON settings
+            WHEN NOT _costflow_cloud_setting_allowed(NEW.key)
+            BEGIN
+                SELECT RAISE(ABORT, 'cloud authority setting key denied');
+            END;
+            CREATE TEMP TRIGGER IF NOT EXISTS cloud_authority_settings_update_guard
+            BEFORE UPDATE ON settings
+            WHEN NOT _costflow_cloud_setting_allowed(NEW.key)
+                 OR NOT _costflow_cloud_setting_allowed(OLD.key)
+            BEGIN
+                SELECT RAISE(ABORT, 'cloud authority setting key denied');
+            END;
+            CREATE TEMP TRIGGER IF NOT EXISTS cloud_authority_settings_delete_guard
+            BEFORE DELETE ON settings
+            WHEN NOT _costflow_cloud_setting_allowed(OLD.key)
+            BEGIN
+                SELECT RAISE(ABORT, 'cloud authority setting key denied');
+            END;
+            CREATE TEMP TRIGGER IF NOT EXISTS cloud_authority_settings_insert_cache
+            AFTER INSERT ON settings
+            BEGIN
+                SELECT _costflow_cloud_setting_cache_update(NEW.key, NEW.value);
+            END;
+            CREATE TEMP TRIGGER IF NOT EXISTS cloud_authority_settings_update_cache
+            AFTER UPDATE ON settings
+            BEGIN
+                SELECT _costflow_cloud_setting_cache_update(NEW.key, NEW.value);
+            END;
+            CREATE TEMP TRIGGER IF NOT EXISTS cloud_authority_settings_delete_cache
+            AFTER DELETE ON settings
+            BEGIN
+                SELECT _costflow_cloud_setting_cache_update(OLD.key, NULL);
+            END;
+            """
+        )
+
+    def _cloud_authority_update_setting_cache(self, key: str, value: str | None) -> int:
+        clean = str(key or "").strip()
+        if not self._cloud_authority_setting_is_allowed(clean):
+            return 0
+        with self._authority_setting_lock:
+            if value is None:
+                self._authority_device_settings.pop(clean, None)
+            else:
+                self._authority_device_settings[clean] = str(value)
+        return 1
+
+    def _cloud_authority_setting_allowed_for_trigger(self, key: str) -> int:
+        clean = str(key or "").strip()
+        if self._cloud_authority_setting_is_allowed(clean):
+            return 1
+        self._authority_denial_local.detail = f"settings.{clean or '<empty>'}"
+        self._authority_denial_local.kind = "write"
+        self._increment_cloud_authority_counter("forbidden_setting_writes")
+        if clean == "cloud.business_api_allow_local_fallback":
+            self._increment_cloud_authority_counter("local_fallback_attempts")
+        return 0
 
     def _cloud_authority_authorizer(
         self,
@@ -226,8 +384,9 @@ class Database:
         database_name: str | None,
         trigger_name: str | None,
     ) -> int:
-        del arg2, database_name, trigger_name
+        del arg2, database_name
         table_name = str(arg1 or "").strip()
+        trigger_source = str(trigger_name or "").strip()
         write_actions = {
             sqlite3.SQLITE_INSERT,
             sqlite3.SQLITE_UPDATE,
@@ -260,10 +419,26 @@ class Database:
             if hasattr(sqlite3, name)
         }
         denied = False
-        if action_code in write_actions:
+        denial_kind = ""
+        if action_code == sqlite3.SQLITE_READ:
+            allowed_internal_read = table_name in {
+                "sqlite_master",
+                "sqlite_schema",
+                "sqlite_temp_master",
+                "sqlite_temp_schema",
+            }
+            allowed_setting_trigger_read = (
+                table_name == "settings"
+                and trigger_source.startswith("cloud_authority_settings_")
+            )
+            denied = not (allowed_internal_read or allowed_setting_trigger_read)
+            denial_kind = "read"
+        elif action_code in write_actions:
             denied = table_name not in self._authority_local_write_tables
+            denial_kind = "write"
         elif action_code in schema_actions:
             denied = True
+            denial_kind = "write"
         elif action_code == sqlite3.SQLITE_PRAGMA and table_name.casefold() in {
             "foreign_keys",
             "journal_mode",
@@ -271,20 +446,40 @@ class Database:
             "writable_schema",
         }:
             denied = True
+            denial_kind = "write"
         if denied:
             self._authority_denial_local.detail = table_name or "schema/runtime control"
+            self._authority_denial_local.kind = denial_kind or "write"
+            counter = (
+                "shared_business_reads"
+                if denial_kind == "read"
+                else "shared_business_writes"
+            )
+            self._increment_cloud_authority_counter(counter)
+            if denial_kind == "read" and table_name == "settings":
+                self._increment_cloud_authority_counter("forbidden_setting_reads")
+            if table_name.casefold() in {"sync_queue", "sync_runtime"}:
+                self._increment_cloud_authority_counter("sync_queue_accesses")
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
     def _clear_cloud_authority_denial(self) -> None:
         self._authority_denial_local.detail = ""
+        self._authority_denial_local.kind = ""
 
     def _raise_cloud_authority_denial(self, exc: BaseException) -> None:
         detail = str(getattr(self._authority_denial_local, "detail", "") or "").strip()
+        kind = str(getattr(self._authority_denial_local, "kind", "") or "").strip()
         if self._authority_write_guard_active and detail:
             self._clear_cloud_authority_denial()
-            raise CloudAuthorityLocalWriteError(
-                f"cloud authority forbids local SQLite write: {detail}"
+            error_type = (
+                CloudAuthorityLocalReadError
+                if kind == "read"
+                else CloudAuthorityLocalWriteError
+            )
+            operation = "read" if kind == "read" else "write"
+            raise error_type(
+                f"cloud authority forbids local SQLite {operation}: {detail}"
             ) from exc
         raise exc
 
@@ -405,7 +600,11 @@ class Database:
         ro = self._ro_conn_for_thread()
         if ro is None:
             return list(self.execute(sql, params).fetchall())
-        return list(ro.execute(sql, tuple(params)).fetchall())
+        self._clear_cloud_authority_denial()
+        try:
+            return list(ro.execute(sql, tuple(params)).fetchall())
+        except sqlite3.DatabaseError as exc:
+            self._raise_cloud_authority_denial(exc)
 
     def fetchone(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
         if getattr(self._txn_local, "depth", 0) > 0:
@@ -413,7 +612,11 @@ class Database:
         ro = self._ro_conn_for_thread()
         if ro is None:
             return self.execute(sql, params).fetchone()
-        return ro.execute(sql, tuple(params)).fetchone()
+        self._clear_cloud_authority_denial()
+        try:
+            return ro.execute(sql, tuple(params)).fetchone()
+        except sqlite3.DatabaseError as exc:
+            self._raise_cloud_authority_denial(exc)
 
     def _ro_conn_for_thread(self) -> Optional[sqlite3.Connection]:
         """取本线程专属只读连接(懒建)。建失败返回 None(调用方回退加锁读)。"""
@@ -438,6 +641,8 @@ class Database:
             # 卡顿根治: 只读连接也设 busy_timeout, 避免 checkpoint 抢 WAL 写锁的瞬间只读全表扫描立刻
             # SQLITE_BUSY 失败→回退加锁读→反被写锁堵。等最多 5s(实际多为毫秒级)更稳。
             ro.execute("PRAGMA busy_timeout=5000")
+            if self._authority_write_guard_active:
+                ro.set_authorizer(self._cloud_authority_authorizer)
         except Exception:
             ro = None
         self._ro_local.conn = ro
@@ -454,14 +659,22 @@ class Database:
         ro = self._ro_conn_for_thread()
         if ro is None:
             return self.fetchall(sql, params)
-        return list(ro.execute(sql, tuple(params)).fetchall())
+        self._clear_cloud_authority_denial()
+        try:
+            return list(ro.execute(sql, tuple(params)).fetchall())
+        except sqlite3.DatabaseError as exc:
+            self._raise_cloud_authority_denial(exc)
 
     def fetchone_ro(self, sql: str, params: Iterable = ()) -> Optional[sqlite3.Row]:
         """单行只读查询(同 :meth:`fetchall_ro` 语义)。"""
         ro = self._ro_conn_for_thread()
         if ro is None:
             return self.fetchone(sql, params)
-        return ro.execute(sql, tuple(params)).fetchone()
+        self._clear_cloud_authority_denial()
+        try:
+            return ro.execute(sql, tuple(params)).fetchone()
+        except sqlite3.DatabaseError as exc:
+            self._raise_cloud_authority_denial(exc)
 
     def checkpoint(self, *, truncate: bool = True) -> None:
         with self._lock:
@@ -494,6 +707,17 @@ class Database:
                 pass
 
     # ---- schema migrations ---------------------------------------------------
+    def _ensure_device_settings_schema(self) -> None:
+        """Create only the local device-settings table for cloud startup."""
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+            """
+        )
+
     def _migrate(self) -> None:
         cur = self._conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"
@@ -3097,12 +3321,15 @@ class SettingsDAO:
         self.db = db
 
     def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        if self.db.cloud_authority_guard_active:
+            return self.db.cloud_authority_setting_value(key, default)
         # 卡顿根治: 走只读连接, 不被写锁卡(心跳/同步每轮都读 settings)。set 是 autocommit,
         # 故 RO 读总能看到最新提交值, 无读后写滞后。
         row = self.db.fetchone_ro("SELECT value FROM settings WHERE key=?", (key,))
         return row["value"] if row else default
 
     def set(self, key: str, value: str) -> None:
+        self.db.assert_cloud_authority_setting_allowed(key, write=True)
         self.db.execute(
             "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)",
             (key, value),
@@ -6863,17 +7090,25 @@ class KnowledgeBaseDAO:
 _db_instance: Optional[Database] = None
 
 
-def open_db(path: str) -> Database:
+def open_db(path: str, *, device_settings_only: bool = False) -> Database:
     """Open (or return the cached) database for ``path``."""
     global _db_instance
-    if _db_instance is None or _db_instance.path != path:
+    requested_device_settings_only = bool(device_settings_only)
+    if (
+        _db_instance is None
+        or _db_instance.path != path
+        or _db_instance.device_settings_only != requested_device_settings_only
+    ):
         if _db_instance is not None:
             _db_instance.close()
         # Ensure parent dir exists
         parent = os.path.dirname(path)
         if parent and not os.path.isdir(parent):
             os.makedirs(parent, exist_ok=True)
-        _db_instance = Database(path)
+        _db_instance = Database(
+            path,
+            device_settings_only=requested_device_settings_only,
+        )
     return _db_instance
 
 

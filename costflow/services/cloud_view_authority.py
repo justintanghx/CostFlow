@@ -20,6 +20,10 @@ from .cloud_runtime import (
     canonical_preferences_hash,
     canonical_snapshot_content_hash,
 )
+from .runtime_presentation import (
+    RuntimePresentationError,
+    validate_runtime_presentation_rows,
+)
 
 CLOUD_VIEW_KEYS = tuple(mode.value for mode in ViewMode)
 CLOUD_UI_SNAPSHOT_SCHEMA = "cloud_ui_snapshot.v1"
@@ -104,8 +108,13 @@ class CloudAuthorityState:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._generation = 0
-        self._active_scope_signature: tuple[str, str, str, str] | None = None
-        self._snapshots: dict[tuple[str, str, str, str], ValidatedViewSnapshot] = {}
+        self._active_scope_signature: (
+            tuple[str, str, str, str, tuple[str, ...]] | None
+        ) = None
+        self._snapshots: dict[
+            tuple[str, str, str, str, tuple[str, ...]],
+            ValidatedViewSnapshot,
+        ] = {}
 
     def begin(self, scope: Any) -> int:
         signature = _scope_signature(scope)
@@ -225,6 +234,13 @@ def validate_view_snapshot(
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise SnapshotValidationError("cloud snapshot rows are malformed")
     validated_rows = tuple(_validate_row(row) for row in rows)
+    try:
+        validated_rows = validate_runtime_presentation_rows(
+            expected_view_key,
+            validated_rows,
+        )
+    except RuntimePresentationError as exc:
+        raise SnapshotValidationError(str(exc)) from exc
     presentation = payload.get("presentation")
     if not isinstance(presentation, dict):
         raise SnapshotValidationError("cloud snapshot presentation is malformed")
@@ -405,14 +421,26 @@ def _validate_presentation_scope(
             raise SnapshotValidationError("cloud snapshot presentation projects mismatch")
 
 
-def _scope_signature(scope: Any) -> tuple[str, str, str, str]:
+def _scope_signature(
+    scope: Any,
+) -> tuple[str, str, str, str, tuple[str, ...]]:
     if scope is None:
-        return ("", "", "", "")
+        return ("", "", "", "", ())
+    project_ids = tuple(
+        sorted(
+            {
+                str(value or "").strip()
+                for value in (getattr(scope, "project_ids", ()) or ())
+                if str(value or "").strip()
+            }
+        )
+    )
     return (
         str(getattr(scope, "account_id", "") or ""),
         str(getattr(scope, "org_id", "") or ""),
         str(getattr(scope, "project_id", "") or ""),
         str(getattr(scope, "view_key", "") or ""),
+        project_ids,
     )
 
 

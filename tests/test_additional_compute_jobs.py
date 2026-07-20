@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -21,18 +22,21 @@ from business_api.authority_jobs import (
     fingerprint_source_rows,
     recalculate_contract_rollups,
 )
+from business_api.change_events import canonical_content_hash
 from business_api.compute_projection_jobs import (
     PERSISTED_OUTPUT_HANDLERS,
     TERMINAL_JOB_RECEIPT_LOCK,
     claim_compute_job,
     complete_compute_job,
     run_compute_projection_jobs,
+    validate_compute_job_target_set,
 )
 from business_api.cost_code_projection_jobs import (
     COST_CODE_SCAN_JOB_TYPE,
     CostCodeProjectionScanResult,
     scan_cost_code_projection_changes,
 )
+from business_api.financial_authority import FinancialAuthorityError
 from business_api.flow_projection_jobs import FlowProjectionResult, rebuild_flow_projection
 from business_api.project_rollup_jobs import (
     ProjectRollupResult,
@@ -149,10 +153,57 @@ def _project_source_row() -> dict[str, Any]:
         "profile_revision": 2,
         "override_pending_cost_revision": 0,
         "override_pending_cost_note_revision": 0,
+        "override_pending_cost": None,
+        "override_pending_cost_note": None,
         "budget_amount": 1000,
         "incurred_amount": 250,
         "paid_amount": 250,
     }
+
+
+def _project_budget_version(*, budget_amount: float = 1000) -> dict[str, Any]:
+    return {
+        "project_id": "project-1",
+        "version_id": "budget-current",
+        "budget_amount": budget_amount,
+        "snapshot_json": {
+            "values": [["01-10-0010", str(budget_amount)]],
+        },
+        "column_label_map_json": {"0": "cost_code", "1": "budget"},
+        "recognized_json": {"0": {"cost_code": "01-10-0010"}},
+        "summary_row_index": -1,
+        "summary_row_manual": 0,
+        "is_current": 1,
+        "is_deleted": 0,
+    }
+
+
+def _project_rollup_fetchalls(
+    source: dict[str, Any] | None = None,
+    *,
+    budget_rows: list[dict[str, Any]] | None = None,
+    legacy_budget_rows: list[dict[str, Any]] | None = None,
+    snapshot_rows: list[dict[str, Any]] | None = None,
+) -> list[list[dict[str, Any]]]:
+    return [
+        [source or _project_source_row()],
+        [_project_budget_version()] if budget_rows is None else budget_rows,
+        [
+            {
+                "project_id": "project-1",
+                "cost_code": "01-10-0010",
+                "paid_amount": 250,
+                "row_count": 1,
+            }
+        ],
+        [],
+        [],
+        [],
+        [],
+        legacy_budget_rows or [],
+        snapshot_rows
+        or [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+    ]
 
 
 def test_registry_contains_only_truthful_persisted_output_handlers() -> None:
@@ -268,6 +319,98 @@ def test_shipping_claim_uses_shared_terminal_gate_and_exact_target() -> None:
     assert f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})" in sql
     assert "and job_id=%s" in sql
     assert params[0] == "target-job"
+
+
+def test_shipping_exact_target_set_preflight_is_read_only() -> None:
+    rows = [
+        {"job_id": "target-a", "job_exists": True, "claimable": True},
+        {"job_id": "target-b", "job_exists": True, "claimable": True},
+    ]
+    cursor = _Cursor(fetchalls=[rows])
+
+    ready = asyncio.run(
+        validate_compute_job_target_set(
+            cursor,
+            target_job_ids=("target-a", "target-b"),
+        )
+    )
+
+    assert ready is True
+    sql, params = cursor.calls[0]
+    assert "from unnest(%s::text[]) with ordinality" in sql
+    assert f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})" in sql
+    assert "left join business_compute_jobs job using(job_id)" in sql
+    assert "update business_compute_jobs" not in sql.lower()
+    assert "for update" not in sql.lower()
+    assert params[0] == ["target-a", "target-b"]
+
+
+def test_shipping_exact_target_set_preflight_rejects_partial_result() -> None:
+    cursor = _Cursor(
+        fetchalls=[
+            [{"job_id": "target-a", "job_exists": True, "claimable": True}]
+        ]
+    )
+
+    assert (
+        asyncio.run(
+            validate_compute_job_target_set(
+                cursor,
+                target_job_ids=("target-a", "target-b"),
+            )
+        )
+        is False
+    )
+
+
+def test_exact_target_runner_never_falls_back_to_global_claim_after_race() -> None:
+    cursor = _Cursor(
+        fetchones=[
+            None,
+            _job("unknown-job", job_id="target-b"),
+            {"job_id": "target-b"},
+        ],
+        fetchalls=[
+            [
+                {
+                    "job_id": "target-a",
+                    "job_exists": True,
+                    "claimable": True,
+                },
+                {
+                    "job_id": "target-b",
+                    "job_exists": True,
+                    "claimable": True,
+                },
+            ]
+        ],
+    )
+    connection = _Connection(cursor)
+
+    result = asyncio.run(
+        run_compute_projection_jobs(
+            connection,
+            max_jobs=2,
+            worker_id="exact-worker",
+            target_job_ids=("target-a", "target-b"),
+        )
+    )
+
+    assert [item.job_id for item in result.items] == ["target-b"]
+    claim_calls = [
+        (sql, params)
+        for sql, params in cursor.calls
+        if "with candidate as" in sql.lower()
+    ]
+    assert [params[0] for _sql, params in claim_calls] == [
+        "target-a",
+        "target-b",
+    ]
+    assert all("and job_id=%s" in sql for sql, _params in claim_calls)
+    assert not any(
+        "with candidate as" in sql.lower() and "and job_id=%s" not in sql
+        for sql, _params in cursor.calls
+    )
 
 
 def test_contract_rollup_persists_allocated_and_unallocated_amounts() -> None:
@@ -410,6 +553,16 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
         '["contract-1"]',
         7,
     )
+    attribution_query = next(
+        sql.lower()
+        for sql, _params in cursor.calls
+        if "from business_flow_projection_leaf_rows leaf" in sql.lower()
+    )
+    assert "coalesce(source.is_deleted,0)=0" in attribution_query
+    assert "cell.column='include_in_dynamic'" in attribution_query
+    assert "'confirmed','suggested','manual_override','user'" in attribution_query
+    assert "speed request" in attribution_query
+    assert "not in ('rejected','recalled')" in attribution_query
 
 
 def test_contract_rollup_keeps_equal_name_candidates_ambiguous_after_canonicalization() -> None:
@@ -479,11 +632,24 @@ def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
                 "values": {
                     "summary_budget_amount": 1000,
                     "summary_dynamic_cost": 400,
+                    "financial_authority_profile": "calculation_2_2_0_p1",
+                    "budget_version_id": "budget-current",
+                    "financial_by_cost_code": [
+                        {
+                            "cost_code": "01-100",
+                            "level": 2,
+                            "budget_amount": 1000,
+                            "incurred_amount": 400,
+                            "paid_amount": 400,
+                            "pending_amount": 600,
+                            "dynamic_amount": 1000,
+                        }
+                    ],
                 },
                 "output_revision": 5,
             },
         ],
-        fetchalls=[[{"cost_code": "01-100", "dynamic_amount": 400, "row_count": 2}]],
+        fetchalls=[[{"cost_code": "WRONG", "dynamic_amount": 999, "row_count": 99}]],
     )
 
     result = asyncio.run(
@@ -501,12 +667,70 @@ def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
         call for call in cursor.calls if "insert into cloud_cost_snapshots" in call[0].lower()
     )
     snapshot = json.loads(snapshot_insert[1][4])
+    assert snapshot_insert[1][5] == "budget-current"
     assert snapshot["currency"] == "USD"
     assert snapshot["project_id"] == "project-1"
     assert snapshot["project_rollup_revision"] == 5
-    assert snapshot["dynamic_by_cost_code"][0]["dynamic_amount"] == 400
+    assert snapshot["dynamic_by_cost_code"][0]["cost_code"] == "01-100"
+    assert snapshot["dynamic_by_cost_code"][0]["dynamic_amount"] == 1000
+    assert not any(
+        "from business_flow_projection_leaf_rows" in sql.lower()
+        for sql, _params in cursor.calls
+    )
     assert any(
         "insert into business_report_capture_outputs" in sql.lower()
+        for sql, _params in cursor.calls
+    )
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        (
+            {
+                "budget_version_id": "budget-current",
+                "financial_by_cost_code": [{"cost_code": "01-100"}],
+            },
+            "P1 financial profile",
+        ),
+        (
+            {
+                "financial_authority_profile": "calculation_2_2_0_p1",
+                "financial_by_cost_code": [{"cost_code": "01-100"}],
+            },
+            "current budget version",
+        ),
+        (
+            {
+                "financial_authority_profile": "calculation_2_2_0_p1",
+                "budget_version_id": "budget-current",
+            },
+            "cost-code financial facts",
+        ),
+    ],
+)
+def test_report_capture_rejects_non_authoritative_rollup_facts(
+    values: dict[str, Any],
+    message: str,
+) -> None:
+    cursor = _Cursor(
+        fetchones=[
+            None,
+            {"revision": 6},
+            {"values": values, "output_revision": 5},
+        ],
+    )
+
+    with pytest.raises(ValueError, match=message):
+        asyncio.run(
+            capture_cost_report_snapshot(
+                cursor,
+                _job("capture_cost_report_snapshot"),
+            )
+        )
+
+    assert not any(
+        "insert into cloud_cost_snapshots" in sql.lower()
         for sql, _params in cursor.calls
     )
 
@@ -514,10 +738,7 @@ def test_report_capture_persists_cloud_snapshot_and_output_manifest() -> None:
 def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
-        fetchalls=[
-            [_project_source_row()],
-            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
-        ],
+        fetchalls=_project_rollup_fetchalls(),
     )
 
     result = asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
@@ -540,26 +761,579 @@ def test_project_rollup_persists_exact_cost_summary_values_and_revision() -> Non
     assert values["summary_remaining_payment"] == 750.0
     assert values["summary_budget_unit_metric"] == pytest.approx(8.33)
     assert values["summary_paid_dynamic_ratio"] == pytest.approx(0.25)
+    assert values["financial_authority_profile"] == "calculation_2_2_0_p1"
+    assert values["budget_version_id"] == "budget-current"
+    assert values["financial_by_cost_code"]
     sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
     assert "business_projection_revisions" in sql
     assert "from business_flow_projection_leaf_rows" in sql
     assert "from cloud_off_process_cost" in sql
     assert "from cloud_off_process_payments" in sql
-    assert "greatest(coalesce(c.contract_amount,0)" in sql
+    assert "from cloud_project_budget_versions" in sql
+    assert "is_current=1" in sql
+    assert "max(budget_amount)" not in sql
+    assert "speed request" in sql
+    assert "'speed lark','ramp','payment - project expense (hard cost)'" in sql
+    assert "not in ('rejected','recalled')" in sql
+    assert "'confirmed','suggested','manual_override','user'" in sql
+    assert "from cloud_contract_ledger c" in sql
+    assert "cloud_contract_ledger_lines l" in sql
     assert "include_in_dynamic" in sql
+    assert "not in ('no','false','0','否')" in sql
     assert "coalesce(nullif(parent.amount,''),'0')::numeric" in sql
     assert "from split_rows" not in sql
     assert "from cloud_cost_snapshots" not in sql
     assert "insert into business_project_rollup_outputs" in sql
 
 
-def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revision() -> None:
+def test_project_rollup_fails_closed_with_multiple_current_budget_versions() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
         fetchalls=[
             [_project_source_row()],
+            [_project_budget_version(), _project_budget_version()],
+        ],
+    )
+
+    with pytest.raises(
+        FinancialAuthorityError,
+        match="at most one active current budget version",
+    ):
+        asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    assert not any(
+        "insert into business_project_rollup_snapshot_rows" in sql.lower()
+        for sql, _params in cursor.calls
+    )
+
+
+def test_project_rollup_uses_legacy_budget_when_workbook_version_is_missing() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(
+            budget_rows=[],
+            legacy_budget_rows=[
+                {
+                    "project_id": "project-1",
+                    "scope_cost_code": "01-10-0010",
+                    "budget_amount": 400,
+                }
+            ],
+        ),
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_budget_amount"] == 400.0
+    assert values["budget_version_id"] == ""
+
+
+def test_project_rollup_prefers_current_workbook_budget_over_legacy_rows() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(
+            legacy_budget_rows=[
+                {
+                    "project_id": "project-1",
+                    "scope_cost_code": "01-10-0010",
+                    "budget_amount": 400,
+                }
+            ],
+        ),
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_budget_amount"] == 1000.0
+    assert values["budget_version_id"] == "budget-current"
+
+
+def test_project_rollup_uses_zero_budget_without_any_budget_authority_row() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(budget_rows=[]),
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_budget_amount"] == 0.0
+    assert values["budget_version_id"] == ""
+
+
+def test_project_rollup_uses_one_p1_fact_set_for_contract_flow_and_off_process() -> None:
+    budget = _project_budget_version(budget_amount=200)
+    budget["snapshot_json"] = {
+        "values": [
+            ["01-10-0010", "100"],
+            ["02-20-0010", "100"],
+        ]
+    }
+    budget["recognized_json"] = {
+        "0": {"cost_code": "01-10-0010"},
+        "1": {"cost_code": "02-20-0010"},
+    }
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [_project_source_row()],
+            [budget],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0010",
+                    "paid_amount": 120,
+                    "row_count": 3,
+                }
+            ],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "02-20-0010",
+                    "incurred_amount": 50,
+                    "paid_amount": 20,
+                    "row_count": 1,
+                }
+            ],
+            [
+                {
+                    "code": "01-10-0010",
+                    "description": "Contract work",
+                    "level": 3,
+                    "sort_index": 1,
+                },
+                {
+                    "code": "02-20-0010",
+                    "description": "Direct work",
+                    "level": 3,
+                    "sort_index": 2,
+                },
+            ],
+            [
+                {
+                    "contract_id": "contract-1",
+                    "contract_name": "Contract work",
+                    "vendor_name": "Vendor",
+                    "contract_amount": 100,
+                    "signed_date": "2026-01-01",
+                    "contracting_method": "",
+                    "award_status": "已中标",
+                    "contract_project_id": "project-1",
+                    "line_id": "line-1",
+                    "line_project_id": "project-1",
+                    "scope_cost_code": "01-10-0010",
+                    "split_amount": 100,
+                }
+            ],
+            [],
             [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
         ],
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_budget_amount"] == 200.0
+    assert values["summary_incurred_cost"] == 170.0
+    assert values["summary_paid_amount"] == 140.0
+    assert values["summary_pending_cost"] == 50.0
+    assert values["summary_dynamic_cost"] == 220.0
+    assert values["summary_remaining_payment"] == 80.0
+    assert values["summary_budget_overrun"] == 20.0
+    by_code = {
+        row["cost_code"]: row
+        for row in values["financial_by_cost_code"]
+        if row["level"] == 3
+    }
+    assert by_code["01-10-0010"]["incurred_amount"] == 120.0
+    assert by_code["01-10-0010"]["paid_amount"] == 120.0
+    assert by_code["01-10-0010"]["row_count"] == 3
+    assert by_code["02-20-0010"]["incurred_amount"] == 50.0
+    assert by_code["02-20-0010"]["paid_amount"] == 20.0
+    assert by_code["02-20-0010"]["row_count"] == 1
+
+
+def test_project_rollup_applies_cost_code_overrides_with_exact_l1_precedence() -> None:
+    budget = _project_budget_version(budget_amount=200)
+    budget["snapshot_json"] = {
+        "values": [
+            ["01-10-0010", "100"],
+            ["01-20-0010", "100"],
+        ]
+    }
+    budget["recognized_json"] = {
+        "0": {"cost_code": "01-10-0010"},
+        "1": {"cost_code": "01-20-0010"},
+    }
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [_project_source_row()],
+            [budget],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0010",
+                    "paid_amount": 40,
+                    "row_count": 1,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-20-0010",
+                    "paid_amount": 10,
+                    "row_count": 1,
+                },
+            ],
+            [],
+            [
+                {"code": "01-00-0000", "level": 1, "sort_index": 1},
+                {"code": "01-10-0000", "level": 2, "sort_index": 2},
+                {"code": "01-10-0010", "level": 3, "sort_index": 3},
+                {"code": "01-20-0000", "level": 2, "sort_index": 4},
+                {"code": "01-20-0010", "level": 3, "sort_index": 5},
+            ],
+            [],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0010",
+                    "field_key": "incurred",
+                    "override_value": "70",
+                    "revision": 3,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-00-0000",
+                    "field_key": "unincurred",
+                    "override_value": "300",
+                    "revision": 4,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-00-0000",
+                    "field_key": "unincurred_remark",
+                    "override_value": "Owner plan",
+                    "revision": 5,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0000",
+                    "field_key": "unincurred",
+                    "override_value": "25",
+                    "revision": 6,
+                },
+            ],
+            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+        ],
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert (
+        values["financial_by_cost_code_schema_version"]
+        == "costflow.project_cost_code_financial_fact.v2"
+    )
+    assert values["summary_incurred_cost"] == 80.0
+    assert values["summary_pending_cost"] == 300.0
+    assert values["summary_dynamic_cost"] == 380.0
+    assert values["summary_remaining_payment"] == 330.0
+    assert values["summary_budget_overrun"] == 150.0
+    by_code = {
+        row["cost_code"]: row for row in values["financial_by_cost_code"]
+    }
+    leaf = by_code["01-10-0010"]
+    assert leaf["incurred_amount"] == 70.0
+    assert leaf["own_incurred_amount"] == 70.0
+    assert leaf["incurred_override_value"] == "70"
+    assert leaf["incurred_override_revision"] == 3
+    l1 = by_code["01-00-0000"]
+    assert l1["pending_amount"] == 300.0
+    assert l1["pending_override_value"] == "300"
+    assert l1["pending_remark"] == "Owner plan"
+    assert l1["pending_remark_override_value"] == "Owner plan"
+    assert l1["pending_footer_owner"] is True
+    assert l1["footer_pending_amount"] == 300.0
+    assert l1["footer_budget_overrun"] == 150.0
+    l2 = by_code["01-10-0000"]
+    assert l2["pending_override_value"] == "25"
+    assert l2["pending_amount"] is None
+    assert l2["pending_footer_owner"] is False
+    assert l2["footer_pending_amount"] == 0.0
+    override_query = next(
+        sql.lower()
+        for sql, params in cursor.calls
+        if "from cloud_cost_code_overrides" in sql.lower()
+        and params == ("local", ["project-1"])
+    )
+    assert "field_key in ('incurred','unincurred','unincurred_remark')" in (
+        override_query
+    )
+    assert "coalesce(is_deleted,0)=0" in override_query
+
+
+def test_project_rollup_preserves_blank_pending_override_without_l1_claim() -> None:
+    budget = _project_budget_version(budget_amount=200)
+    budget["snapshot_json"] = {
+        "values": [
+            ["01-10-0010", "100"],
+            ["01-20-0010", "100"],
+        ]
+    }
+    budget["recognized_json"] = {
+        "0": {"cost_code": "01-10-0010"},
+        "1": {"cost_code": "01-20-0010"},
+    }
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [_project_source_row()],
+            [budget],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0010",
+                    "paid_amount": 40,
+                    "row_count": 1,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-20-0010",
+                    "paid_amount": 10,
+                    "row_count": 1,
+                },
+            ],
+            [],
+            [
+                {"code": "01-00-0000", "level": 1, "sort_index": 1},
+                {"code": "01-10-0000", "level": 2, "sort_index": 2},
+                {"code": "01-10-0010", "level": 3, "sort_index": 3},
+                {"code": "01-20-0000", "level": 2, "sort_index": 4},
+                {"code": "01-20-0010", "level": 3, "sort_index": 5},
+            ],
+            [],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-00-0000",
+                    "field_key": "unincurred",
+                    "override_value": "",
+                    "revision": 4,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0000",
+                    "field_key": "unincurred",
+                    "override_value": "",
+                    "revision": 5,
+                },
+            ],
+            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+        ],
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    by_code = {
+        row["cost_code"]: row for row in values["financial_by_cost_code"]
+    }
+    assert by_code["01-10-0000"]["pending_override_value"] == ""
+    assert by_code["01-10-0000"]["pending_amount"] is None
+    assert by_code["01-10-0000"]["footer_pending_amount"] == 0.0
+    assert by_code["01-00-0000"]["pending_override_value"] == ""
+    assert by_code["01-00-0000"]["pending_amount"] == 90.0
+    assert by_code["01-00-0000"]["pending_footer_owner"] is False
+    assert values["summary_pending_cost"] == 90.0
+
+
+def test_project_rollup_restores_blank_incurred_and_uses_l2_pending_owner() -> None:
+    budget = _project_budget_version(budget_amount=100)
+    budget["snapshot_json"] = {"values": [["01-10-0010", "100"]]}
+    budget["recognized_json"] = {"0": {"cost_code": "01-10-0010"}}
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [_project_source_row()],
+            [budget],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0010",
+                    "paid_amount": 40,
+                    "row_count": 1,
+                }
+            ],
+            [],
+            [
+                {"code": "01-00-0000", "level": 1, "sort_index": 1},
+                {"code": "01-10-0000", "level": 2, "sort_index": 2},
+                {"code": "01-10-0010", "level": 3, "sort_index": 3},
+            ],
+            [],
+            [
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0010",
+                    "field_key": "incurred",
+                    "override_value": "",
+                    "revision": 7,
+                },
+                {
+                    "project_id": "project-1",
+                    "cost_code": "01-10-0000",
+                    "field_key": "unincurred",
+                    "override_value": "25",
+                    "revision": 8,
+                },
+            ],
+            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
+        ],
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    by_code = {
+        row["cost_code"]: row for row in values["financial_by_cost_code"]
+    }
+    leaf = by_code["01-10-0010"]
+    assert leaf["incurred_override_value"] == ""
+    assert leaf["incurred_override_revision"] == 7
+    assert leaf["incurred_amount"] == 40.0
+    assert leaf["own_incurred_amount"] == 40.0
+    l2 = by_code["01-10-0000"]
+    assert l2["pending_override_value"] == "25"
+    assert l2["pending_override_revision"] == 8
+    assert l2["pending_amount"] == 25.0
+    assert l2["pending_footer_owner"] is True
+    assert l2["footer_pending_amount"] == 25.0
+    l1 = by_code["01-00-0000"]
+    assert l1["pending_amount"] == 25.0
+    assert l1["pending_footer_owner"] is False
+    assert values["summary_incurred_cost"] == 40.0
+    assert values["summary_pending_cost"] == 25.0
+    assert values["summary_dynamic_cost"] == 65.0
+
+
+def test_project_rollup_rejects_cross_project_cost_code_override_rows() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=[
+            [_project_source_row()],
+            [_project_budget_version()],
+            [],
+            [],
+            [{"code": "01-10-0010", "level": 3, "sort_index": 1}],
+            [],
+            [
+                {
+                    "project_id": "project-2",
+                    "cost_code": "01-10-0010",
+                    "field_key": "incurred",
+                    "override_value": "999",
+                    "revision": 1,
+                }
+            ],
+        ],
+    )
+
+    with pytest.raises(
+        FinancialAuthorityError,
+        match="cost-code override project scope",
+    ):
+        asyncio.run(
+            rebuild_project_rollup(
+                cursor,
+                _job("recalculate_project_rollups"),
+            )
+        )
+
+    assert not any(
+        "insert into business_project_rollup_snapshot_rows" in sql.lower()
+        for sql, _params in cursor.calls
+    )
+
+
+def test_project_rollup_preserves_manual_pending_cost_and_note() -> None:
+    source = _project_source_row()
+    source.update(
+        override_pending_cost="125.50",
+        override_pending_cost_note="User forecast",
+        override_pending_cost_revision=7,
+        override_pending_cost_note_revision=8,
+    )
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(source),
+    )
+
+    asyncio.run(rebuild_project_rollup(cursor, _job("recalculate_project_rollups")))
+
+    row_insert = next(
+        call
+        for call in cursor.calls
+        if "insert into business_project_rollup_snapshot_rows" in call[0].lower()
+        and "values(%s" in call[0].lower()
+    )
+    values = json.loads(row_insert[1][3])
+    assert values["summary_pending_cost"] == 125.5
+    assert values["summary_pending_cost_note"] == "User forecast"
+    assert values["summary_dynamic_cost"] == 375.5
+    assert values["summary_remaining_payment"] == 125.5
+    sql = "\n".join(statement.lower() for statement, _params in cursor.calls)
+    assert "cloud_project_cost_overrides pending_override" in sql
+    assert "cloud_project_cost_overrides pending_note_override" in sql
+
+
+def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revision() -> None:
+    cursor = _Cursor(
+        fetchones=[None, {"revision": 4}],
+        fetchalls=_project_rollup_fetchalls(),
     )
 
     asyncio.run(
@@ -586,10 +1360,7 @@ def test_scoped_project_rollup_copies_forward_unchanged_projects_into_one_revisi
 def test_stale_project_rollup_cannot_advance_current_pointer() -> None:
     cursor = _Cursor(
         fetchones=[None, {"revision": 4}],
-        fetchalls=[
-            [_project_source_row()],
-            [{"project_id": "project-1", "values": {"summary_project_id": "project-1"}}],
-        ],
+        fetchalls=_project_rollup_fetchalls(),
     )
     cursor.rowcount = 0
 
@@ -630,6 +1401,292 @@ def test_project_rollup_completion_requires_its_persisted_manifest() -> None:
         )
 
     assert all("status='succeeded'" not in sql.lower() for sql, _params in cursor.calls)
+
+
+@pytest.mark.parametrize(
+    ("cache_scopes", "project_ids", "expected_scope"),
+    [
+        (["source", "project", "global"], ["project-1"], "__org__"),
+        (["project"], ["project-1"], "project-1"),
+        (["vendor", "project"], ["project-1"], "__org__"),
+        ([], [], "__org__"),
+    ],
+)
+def test_projection_completion_publishes_one_atomic_scope_event(
+    cache_scopes: list[str],
+    project_ids: list[str],
+    expected_scope: str,
+) -> None:
+    job = _job(
+        "recalculate_project_rollups",
+        project_ids=project_ids,
+        audit_id="audit-source",
+        operation_id="operation-source",
+        diagnostics_id="diagnostics-source",
+        cache_scopes=cache_scopes,
+        source_key="ramp",
+        source_batch_id="batch-ramp",
+    )
+    cursor = _Cursor(
+        fetchones=[
+            {"output_revision": 5},
+            {"event_sequence": 51},
+        ]
+    )
+
+    asyncio.run(
+        complete_compute_job(
+            cursor,
+            job,
+            ProjectRollupResult(output_revision=5, row_count=2),
+        )
+    )
+
+    event_sql, event_params = next(
+        (sql, params)
+        for sql, params in cursor.calls
+        if "insert into business_change_events" in sql.lower()
+    )
+    assert "pg_notify(" in event_sql.lower()
+    assert "on conflict(event_id) do nothing" in event_sql.lower()
+    assert "do update" not in event_sql.lower()
+    assert event_params[0] == "audit-source"
+    event_identity = json.dumps(
+        [job["job_id"], 5, expected_scope],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    assert event_params[1] == (
+        "projection-"
+        + hashlib.sha256(event_identity.encode("utf-8")).hexdigest()
+    )
+    assert event_params[2] == expected_scope
+    assert event_params[3] == f"job:{job['job_id']}:{expected_scope}"
+    assert event_params[4:9] == (
+        "operation-source",
+        "diagnostics-source",
+        job["job_id"],
+        "recalculate_project_rollups",
+        5,
+    )
+    authoritative = getattr(event_params[9], "obj", None)
+    assert authoritative == {
+        "event_kind": "projection_job_completed",
+        "job_id": job["job_id"],
+        "job_type": "recalculate_project_rollups",
+        "status": "succeeded",
+        "output_revision": 5,
+        "source_key": "ramp",
+        "source_batch_id": "batch-ramp",
+        "cache_scopes": sorted(set(cache_scopes)),
+        "project_ids": sorted(set(project_ids)),
+    }
+    assert event_params[10] == canonical_content_hash(authoritative)
+
+
+def _persisted_projection_event(
+    job: dict[str, Any],
+    *,
+    scope_key: str = "__org__",
+    output_revision: int = 5,
+) -> dict[str, Any]:
+    authoritative = {
+        "event_kind": "projection_job_completed",
+        "job_id": job["job_id"],
+        "job_type": job["job_type"],
+        "status": "succeeded",
+        "output_revision": output_revision,
+        "source_key": str(job.get("source_key") or ""),
+        "source_batch_id": str(job.get("source_batch_id") or ""),
+        "cache_scopes": sorted(set(job.get("cache_scopes") or [])),
+        "project_ids": sorted(set(job.get("project_ids") or [])),
+    }
+    identity = json.dumps(
+        [job["job_id"], output_revision, scope_key],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return {
+        "event_id": "projection-"
+        + hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+        "org_id": "local",
+        "scope_key": scope_key,
+        "audit_id": f"job:{job['job_id']}:{scope_key}",
+        "operation_id": str(job.get("operation_id") or ""),
+        "diagnostics_id": str(job.get("diagnostics_id") or ""),
+        "operation": "projection_job_completed",
+        "entity_type": "compute_job",
+        "entity_id": job["job_id"],
+        "field_key": job["job_type"],
+        "revision_scope": "collection",
+        "revision": output_revision,
+        "actor_id": "actor-1",
+        "actor_display_name": "actor-1",
+        "authoritative_result": authoritative,
+        "content_hash": canonical_content_hash(authoritative),
+        "is_deleted": False,
+        "expected_actor_id": "actor-1",
+    }
+
+
+def test_projection_completion_reuses_identical_immutable_event_without_notify() -> None:
+    job = _job(
+        "recalculate_project_rollups",
+        audit_id="audit-source",
+        operation_id="operation-source",
+        diagnostics_id="diagnostics-source",
+        cache_scopes=["source", "project", "global"],
+        source_key="ramp",
+        source_batch_id="batch-ramp",
+    )
+    existing = _persisted_projection_event(job)
+    cursor = _Cursor(
+        fetchones=[
+            {"output_revision": 5},
+            None,
+            existing,
+        ]
+    )
+
+    asyncio.run(
+        complete_compute_job(
+            cursor,
+            job,
+            ProjectRollupResult(output_revision=5, row_count=2),
+        )
+    )
+
+    event_calls = [
+        sql.lower()
+        for sql, _params in cursor.calls
+        if "business_change_events" in sql.lower()
+    ]
+    assert len(event_calls) == 2
+    assert "on conflict(event_id) do nothing" in event_calls[0]
+    assert "where event_id=%s" in event_calls[1]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("scope_key", "wrong-project"),
+        ("audit_id", "wrong-audit"),
+        ("operation", "wrong-operation"),
+        ("actor_id", "wrong-actor"),
+        ("content_hash", "0" * 64),
+        ("is_deleted", True),
+    ],
+)
+def test_projection_completion_rejects_conflicting_immutable_event(
+    field: str,
+    value: Any,
+) -> None:
+    job = _job(
+        "recalculate_project_rollups",
+        audit_id="audit-source",
+        operation_id="operation-source",
+        diagnostics_id="diagnostics-source",
+        cache_scopes=["source", "project", "global"],
+        source_key="ramp",
+        source_batch_id="batch-ramp",
+    )
+    existing = _persisted_projection_event(job)
+    existing[field] = value
+    cursor = _Cursor(
+        fetchones=[
+            {"output_revision": 5},
+            None,
+            existing,
+        ]
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="projection change event replay mismatch",
+    ):
+        asyncio.run(
+            complete_compute_job(
+                cursor,
+                job,
+                ProjectRollupResult(output_revision=5, row_count=2),
+            )
+        )
+
+
+def test_ai_projection_completion_does_not_duplicate_handler_change_events() -> None:
+    result = ApplyAiCostAnalysisResult(
+        output_revision=5,
+        row_count=2,
+        analysis_revision=8,
+        event_sequences=(42, 43),
+    )
+    cursor = _Cursor(
+        fetchones=[
+            {
+                "output_revision": 5,
+                "row_count": 2,
+                "analysis_revision": 8,
+                "event_sequences": [42, 43],
+            }
+        ]
+    )
+
+    asyncio.run(
+        complete_compute_job(
+            cursor,
+            _job(APPLY_AI_COST_ANALYSIS_JOB_TYPE),
+            result,
+        )
+    )
+
+    assert not any(
+        "insert into business_change_events" in sql.lower()
+        for sql, _params in cursor.calls
+    )
+
+
+def test_cost_code_no_change_scan_does_not_publish_positive_old_revision() -> None:
+    result = CostCodeProjectionScanResult(
+        output_revision=5,
+        scanned_records=30_685,
+        changed_records=0,
+        affected_project_ids=(),
+        candidate_revision=17,
+        candidate_hash="dictionary-17",
+        master_revision=4,
+        master_hash="master-4",
+        rules_version="split-engine-v1",
+        superseded=True,
+    )
+    cursor = _Cursor(
+        fetchones=[
+            {
+                "output_revision": 5,
+                "scanned_records": 30_685,
+                "changed_records": 0,
+                "affected_project_ids": [],
+                "candidate_revision": 17,
+                "candidate_hash": "dictionary-17",
+                "master_revision": 4,
+                "master_hash": "master-4",
+                "rules_version": "split-engine-v1",
+                "superseded": True,
+            }
+        ]
+    )
+
+    asyncio.run(
+        complete_compute_job(
+            cursor,
+            _job(COST_CODE_SCAN_JOB_TYPE),
+            result,
+        )
+    )
+
+    assert not any(
+        "insert into business_change_events" in sql.lower()
+        for sql, _params in cursor.calls
+    )
 
 
 @pytest.mark.parametrize(
@@ -755,14 +1812,15 @@ def test_new_registered_types_complete_only_after_typed_output(
         }
     else:
         manifest = {"output_revision": handler_result.output_revision}
-    cursor = _Cursor(
-        fetchones=[
-            job,
-            {"job_id": job["job_id"]},
-            job,
-            manifest,
-        ]
-    )
+    fetchones = [
+        job,
+        {"job_id": job["job_id"]},
+        job,
+        manifest,
+    ]
+    if not isinstance(handler_result, ApplyAiCostAnalysisResult):
+        fetchones.append({"event_sequence": 51})
+    cursor = _Cursor(fetchones=fetchones)
     connection = _Connection(cursor)
 
     async def persisted_handler(_cursor, _job_row):
@@ -820,6 +1878,10 @@ def test_registered_handler_failure_rolls_back_before_retry_state(job_type: str)
     assert result.items[0].status == "failed"
     assert "typed projection failed" in result.items[0].detail
     assert any("status='failed'" in sql.lower() for sql, _params in cursor.calls)
+    assert not any(
+        "insert into business_change_events" in sql.lower()
+        for sql, _params in cursor.calls
+    )
 
 
 @pytest.mark.parametrize(

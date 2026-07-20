@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -25,6 +25,68 @@ def canonical_content_hash(payload: Any) -> str:
         default=_json_default,
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def projection_completion_payload(
+    job: Mapping[str, Any],
+    *,
+    output_revision: int,
+) -> dict[str, Any]:
+    """Build the canonical durable payload for one projection completion."""
+
+    def clean_values(value: Any) -> list[Any]:
+        if isinstance(value, list):
+            return list(value)
+        if isinstance(value, tuple):
+            return list(value)
+        if isinstance(value, str):
+            parsed = json.loads(value or "[]")
+            return list(parsed) if isinstance(parsed, list) else []
+        return []
+
+    return {
+        "event_kind": "projection_job_completed",
+        "job_id": str(job.get("job_id") or "").strip(),
+        "job_type": str(job.get("job_type") or "").strip(),
+        "status": "succeeded",
+        "output_revision": int(output_revision),
+        "source_key": str(job.get("source_key") or "").strip(),
+        "source_batch_id": str(job.get("source_batch_id") or "").strip(),
+        "cache_scopes": sorted(
+            {
+                str(scope or "").strip()
+                for scope in clean_values(job.get("cache_scopes"))
+                if str(scope or "").strip()
+            }
+        ),
+        "project_ids": sorted(
+            {
+                str(project_id or "").strip()
+                for project_id in clean_values(job.get("project_ids"))
+                if str(project_id or "").strip()
+            }
+        ),
+    }
+
+
+def projection_completion_event_id(
+    *,
+    job_id: str,
+    output_revision: int,
+    scope_key: str,
+) -> str:
+    """Return the immutable event id shared by producer and evidence validator."""
+
+    identity = json.dumps(
+        [
+            str(job_id or "").strip(),
+            int(output_revision),
+            str(scope_key or "").strip(),
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return "projection-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
 def normalize_scope_key(scope_key: str) -> str:
@@ -250,7 +312,7 @@ async def sse_event_stream(
     scope_keys = (
         _normalized_scope_keys(scope, (ORG_SCOPE_KEY, *authorized_project_ids))
         if scope == ORG_SCOPE_KEY
-        else (scope,)
+        else _normalized_scope_keys(scope, (scope, ORG_SCOPE_KEY))
     )
     while True:
         page = await store.list_events(

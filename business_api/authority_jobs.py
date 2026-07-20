@@ -13,6 +13,7 @@ from costflow.project_map import ProjectIndex, ProjectResolver, make_project
 from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
 
 from .currency import BASE_CURRENCY
+from .financial_authority import p1_effective_in_dynamic_sql
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
@@ -307,7 +308,7 @@ async def _rebuild_contract_attributions(
 ) -> None:
     """Persist the shared pure contract matcher result for authoritative reads."""
     await cur.execute(
-        """select leaf.row_id,leaf.recognized_project_id,
+        f"""select leaf.row_id,leaf.recognized_project_id,
           coalesce(leaf.recognized_project_name,'') as project_name,
           coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code,'') as cost_code,
           leaf.split_amount,coalesce(vendor.recognized_vendor_name,source.payee,'') as vendor_name,
@@ -317,7 +318,13 @@ async def _rebuild_contract_attributions(
         left join business_vendor_resolution_rows vendor
           on vendor.org_id=leaf.org_id and vendor.source_key=leaf.source_key
          and vendor.record_key=leaf.record_key
+        left join cell_state cell
+          on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+         and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
         where leaf.org_id=%s and leaf.is_leaf=true and coalesce(source.is_deleted,0)=0
+          and leaf.recognized_project_state in
+              ('confirmed','suggested','manual_override','user')
+          and {p1_effective_in_dynamic_sql()}
           and (cardinality(%s::text[])=0 or leaf.recognized_project_id=any(%s::text[]))
         order by leaf.row_id""",
         (ORG_ID, list(project_ids), list(project_ids)),
@@ -481,28 +488,37 @@ async def capture_cost_report_snapshot(
         rollup = await cur.fetchone()
         if rollup is None:
             raise ValueError(f"authoritative project rollup is unavailable for {project_id!r}")
-        await cur.execute(
-            """select recognized_cost_code as cost_code,
-                      sum(coalesce(split_amount,0)) as dynamic_amount,count(*) as row_count
-            from business_flow_projection_leaf_rows
-            where org_id=%s and recognized_project_id=%s and is_leaf=true
-            group by recognized_cost_code order by recognized_cost_code""",
-            (ORG_ID, project_id),
-        )
-        by_code = [dict(row) for row in await cur.fetchall()]
         values = rollup.get("values") or {}
         if isinstance(values, str):
             try:
                 values = json.loads(values)
             except json.JSONDecodeError:
                 values = {}
+        values = values if isinstance(values, dict) else {}
+        if _text(values.get("financial_authority_profile")) != "calculation_2_2_0_p1":
+            raise ValueError(
+                f"authoritative P1 financial profile is unavailable for {project_id!r}"
+            )
+        budget_version_id = _text(values.get("budget_version_id"))
+        if not budget_version_id:
+            raise ValueError(
+                f"authoritative current budget version is unavailable for {project_id!r}"
+            )
+        by_code = values.get("financial_by_cost_code")
+        if not isinstance(by_code, list) or any(
+            not isinstance(row, dict) or not _text(row.get("cost_code"))
+            for row in by_code
+        ):
+            raise ValueError(
+                f"authoritative cost-code financial facts are unavailable for {project_id!r}"
+            )
         snapshot = {
             "schema_version": "cost_report_snapshot.v1",
             "currency": BASE_CURRENCY,
             "report_type": report_type,
             "project_id": project_id,
             "project_rollup_revision": int(rollup.get("output_revision") or 0),
-            "project_rollup": values if isinstance(values, dict) else {},
+            "project_rollup": values,
             "dynamic_by_cost_code": by_code,
             "captured_by_job_id": job_id,
             "output_revision": output_revision,
@@ -515,7 +531,7 @@ async def capture_cost_report_snapshot(
                 id,org_id,project_id,label,snapshot_json,budget_version_id,author,
                 total_budget,total_dynamic,created_at,updated_at,revision,is_deleted,
                 deleted_at,raw_json,content_hash
-            ) values(%s,%s,%s,%s,%s,'','server',%s,%s,now()::text,now()::text,
+            ) values(%s,%s,%s,%s,%s,%s,'server',%s,%s,now()::text,now()::text,
                      1,0,null,%s,%s)
             on conflict(id) do nothing""",
             (
@@ -524,6 +540,7 @@ async def capture_cost_report_snapshot(
                 project_id,
                 label,
                 _json(snapshot),
+                budget_version_id,
                 total_budget,
                 total_dynamic,
                 _json({"job_id": job_id, "report_type": report_type}),

@@ -7,6 +7,7 @@ import os
 import types
 
 from costflow.db import DownloadsIndexDAO
+from costflow.services.right_click_actions import SelectionContext, SelectionRow
 from costflow.text_utils import build_task_dir
 
 
@@ -73,3 +74,105 @@ def test_no_worker_is_noop(loaded_window):
     window = loaded_window
     window.worker = None
     window._v2_record_downloaded_files()  # 不崩即可
+
+
+def test_cloud_selection_download_uses_only_verified_row_links(
+    loaded_window,
+    tmp_path,
+    monkeypatch,
+):
+    import costflow.app.controllers.download_controller as controller
+
+    class _Signal:
+        def __init__(self):
+            self.callbacks = []
+
+        def connect(self, callback):
+            self.callbacks.append(callback)
+
+        def emit(self, *args):
+            for callback in tuple(self.callbacks):
+                callback(*args)
+
+    class _Worker:
+        def __init__(self, task_data, save_base_dir, show_browser=False):
+            self.task_data = task_data
+            self.save_base_dir = save_base_dir
+            self.show_browser = show_browser
+            self.require_login_signal = _Signal()
+            self.log_msg = _Signal()
+            self.finished_signal = _Signal()
+            self.failed_tasks = 0
+            self.started = False
+            self.stopped = False
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+    monkeypatch.setattr(controller, "DownloadWorker", _Worker)
+    monkeypatch.setattr(
+        loaded_window,
+        "_v2_record_downloaded_files",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("cloud download must not write downloads_index")
+        ),
+    )
+    messages = []
+    monkeypatch.setattr(
+        controller.QMessageBox,
+        "information",
+        staticmethod(lambda *_args: messages.append(str(_args[-1]))),
+    )
+    monkeypatch.setattr(
+        controller.QMessageBox,
+        "warning",
+        staticmethod(lambda *_args: messages.append(str(_args[-1]))),
+    )
+    loaded_window.save_dir = str(tmp_path)
+    loaded_window.download_active = False
+    loaded_window.worker = None
+    row = SelectionRow(
+        row_id="cloud-ramp-1",
+        record_id=-1,
+        record_key="ramp:txn:one:line:one:occ:1",
+        source_key="ramp",
+        request_no="20260720",
+        flow_url="https://app.ramp.com/details/receipt/one",
+        attachment_count="2",
+        values={"merchant_name": "Vendor", "cost_code": "01-100"},
+    )
+    duplicate_link = SelectionRow(
+        row_id="cloud-ramp-2",
+        record_id=-1,
+        record_key="ramp:txn:one:line:two:occ:1",
+        source_key="ramp",
+        request_no="20260720",
+        flow_url=row.flow_url,
+        attachment_count="2",
+        values={"merchant_name": "Vendor"},
+    )
+    context = SelectionContext(
+        view_key="flow",
+        cells=(),
+        rows=(row, duplicate_link),
+    )
+
+    loaded_window._v2_download_authoritative_selection(context)
+
+    worker = loaded_window.worker
+    assert isinstance(worker, _Worker)
+    assert worker.started is True
+    assert worker.save_base_dir == str(tmp_path)
+    assert len(worker.task_data) == 1
+    assert worker.task_data[0]["record_key"] == row.record_key
+    assert worker.task_data[0]["source_type"] == "Ramp"
+    assert worker.task_data[0]["link"] == row.flow_url
+
+    worker.finished_signal.emit()
+
+    assert loaded_window.worker is None
+    assert loaded_window.download_active is False
+    assert any("下载已完成" in message for message in messages)

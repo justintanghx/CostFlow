@@ -12,6 +12,7 @@ no network/server is needed, and guard that:
 from __future__ import annotations
 
 import ssl
+import time
 
 import httpx
 import pytest
@@ -248,18 +249,16 @@ def test_user_management_dialog_renders_rows(qapp, tmp_path):
         dlg.close()
 
 
-def test_permission_customize_dialog_uses_cloud_admin_api(qapp, tmp_path):
+def test_permission_customize_dialog_uses_cloud_admin_api(qapp, tmp_path, monkeypatch):
     from costflow.db import open_db
+    from costflow.views import user_management_dialog
     from costflow.views.user_management_dialog import PermissionCustomizeDialog
 
     db = open_db(str(tmp_path / "t.db"))
-    db.execute(
-        "INSERT INTO cloud_project_master(project_id, project_name, org_id) VALUES(?,?,?)",
-        ("p1", "Project One", "local"),
-    )
-    db.execute(
-        "INSERT INTO cloud_project_profile(project_id, org_id, project_type) VALUES(?,?,?)",
-        ("p1", "local", "type-a"),
+    monkeypatch.setattr(
+        user_management_dialog,
+        "_cloud_permission_reference",
+        lambda _db, _client: ([("p1", "Project One")], ["type-a"]),
     )
 
     class _PermissionClient:
@@ -292,11 +291,20 @@ def test_permission_customize_dialog_uses_cloud_admin_api(qapp, tmp_path):
         "tester",
         db,
         permission_client=permission_client,
+        role="editor",
     )
     try:
+        deadline = time.monotonic() + 3.0
+        while not dlg._cloud_loaded and time.monotonic() < deadline:
+            qapp.processEvents()
+        assert dlg._cloud_loaded is True
         assert dlg.lst_projects.item(0).checkState().name == "Checked"
         assert dlg._import_checks["import_source_data"].isChecked() is False
         dlg._save()
+        deadline = time.monotonic() + 3.0
+        while permission_client.replaced is None and time.monotonic() < deadline:
+            qapp.processEvents()
+        qapp.processEvents()
         assert permission_client.replaced == {
             "user_id": "u9",
             "edit_scope_project_ids": ["p1"],
@@ -305,6 +313,58 @@ def test_permission_customize_dialog_uses_cloud_admin_api(qapp, tmp_path):
         }
     finally:
         dlg.close()
+        db.close()
+
+
+def test_cloud_permission_reference_uses_validated_api_without_sqlite_business_reads(
+    tmp_path, monkeypatch
+):
+    from costflow.db import open_db
+    from costflow.project_map import Project, ProjectIndex, VendorIndex
+    from costflow.services import business_api_read_models as read_models
+    from costflow.services.project_views import PresentedRow, PresentedView
+    from costflow.views.user_management_dialog import _cloud_permission_reference
+
+    db = open_db(str(tmp_path / "t.db"))
+    db.enable_cloud_authority_write_guard()
+    monkeypatch.setattr(
+        read_models,
+        "load_master_indexes_for_desktop",
+        lambda _db, _client: read_models.MasterIndexReadResult(
+            projects=ProjectIndex([Project("p1", "Project One")]),
+            vendors=VendorIndex([]),
+            source="api_live",
+        ),
+    )
+    monkeypatch.setattr(
+        read_models,
+        "load_project_info_view_for_desktop",
+        lambda _db, _client: read_models.ReadModelViewResult(
+            view=PresentedView(
+                view_key="project_info",
+                rows=(
+                    PresentedRow(
+                        row_key="p1",
+                        section="confirmed",
+                        values={"project_id": "p1", "project_type": "type-a"},
+                        lineage={},
+                    ),
+                ),
+                hidden_columns=(),
+                custom_columns=(),
+            ),
+            source="api_live",
+        ),
+    )
+    try:
+        assert _cloud_permission_reference(db, object()) == (
+            [("p1", "Project One")],
+            ["type-a"],
+        )
+        counters = db.cloud_authority_runtime_counters()
+        assert counters["shared_business_reads"] == 0
+        assert counters["shared_business_writes"] == 0
+    finally:
         db.close()
 
 

@@ -5,8 +5,8 @@ data redesign.
 
 - `DATA_DICTIONARY.md`: field keys, terminology, source columns, formulas and
   audit strategy.
-- `SUPABASE_SCHEMA.md`: cloud schema, local SQLite mirror strategy, sync keys,
-  audit keys and RLS principles.
+- `SUPABASE_SCHEMA.md`: authoritative PostgreSQL schema, migration-only local
+  inventory, audit keys and RLS principles.
 - `UI_ARCHITECTURE.md`: screens, buttons, menus, view toolbars, right-click
   actions and scoped windows.
 - `FORMULAS_AND_LINEAGE.md`: cost formulas, split rollups and formula lineage.
@@ -14,8 +14,8 @@ data redesign.
 - `PERMISSIONS.md`: roles, approval, audit details and conflict behavior.
 - `SPECIAL_MODULES.md`: labor analysis, contract ledger, worker maintenance,
   supplier maintenance and shared right-click actions.
-- `SOURCE_VERSIONING.md`: Speed Lark, Payment Lark and Ramp source versioning,
-  incremental import and rollback.
+- `SOURCE_VERSIONING.md`: Speed Lark and Payment Lark source versioning plus
+  Ramp complete-form identity, reconciliation, retirement and recovery.
 - `HEADLESS_BROWSER_REFRESH.md`: login, hidden browser refresh and fallback
   behavior.
 - `IMPLEMENTATION_PHASES.md`: reviewable implementation phases and acceptance

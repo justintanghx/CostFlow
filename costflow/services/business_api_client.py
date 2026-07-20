@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import Any
 
+from costflow.constants import COMPUTE_JOB_RUN_TIMEOUT_SECONDS
+
 from .cloud import CloudClient
 from .request_deadline import RequestDeadlineExceeded, run_with_deadline
 
@@ -58,6 +60,17 @@ class BusinessApiUnavailable(BusinessApiError):
 class BusinessApiAuthError(BusinessApiError):
     """Raised when the caller is unauthenticated or the token expired."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "authentication_failed",
+        diagnostics_id: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.code = str(code or "authentication_failed")
+        self.diagnostics_id = str(diagnostics_id or "")
+
 
 class BusinessApiClientVersionError(BusinessApiError):
     """Raised when the desktop client is older than the API minimum version."""
@@ -87,6 +100,8 @@ class BusinessApiClient:
         diagnostics_enabled: bool | None = None,
         actor_session_id_provider: Callable[[], str] | None = None,
         session_registrar: Callable[[], dict[str, Any]] | None = None,
+        session_boundary_callback: Callable[[dict[str, Any]], None] | None = None,
+        auth_failure_callback: Callable[[BusinessApiAuthError], None] | None = None,
     ) -> None:
         self._base_url = str(base_url or "").rstrip("/")
         self._token_provider = token_provider or (lambda: None)
@@ -100,7 +115,21 @@ class BusinessApiClient:
         )
         self._actor_session_id_provider = actor_session_id_provider
         self._session_registrar = session_registrar
+        self._session_boundary_callback = session_boundary_callback
+        self._auth_failure_callback = auth_failure_callback
         self._actor_session_id = uuid.uuid4().hex
+
+    def set_session_boundary_callback(
+        self,
+        callback: Callable[[dict[str, Any]], None] | None,
+    ) -> None:
+        self._session_boundary_callback = callback
+
+    def set_auth_failure_callback(
+        self,
+        callback: Callable[[BusinessApiAuthError], None] | None,
+    ) -> None:
+        self._auth_failure_callback = callback
 
     def _actor_session(self) -> str:
         if self._actor_session_id_provider is not None:
@@ -159,6 +188,22 @@ class BusinessApiClient:
         return self.read_model_conditional(
             f"/read-models/project-mappings/{encoded}",
             etag=etag,
+        )
+
+    def read_project_mappings(self, source_project_tokens: tuple[str, ...]) -> dict[str, Any]:
+        """Read one authoritative metadata snapshot for the complete token scope."""
+        tokens = tuple(str(token or "").strip() for token in source_project_tokens)
+        if (
+            not tokens
+            or any(not token or ":" in token for token in tokens)
+            or len(set(tokens)) != len(tokens)
+            or len({token.casefold() for token in tokens}) != len(tokens)
+        ):
+            raise ValueError("source_project_tokens must be non-empty and unique")
+        return self._request(
+            "POST",
+            "/read-models/project-mappings/batch",
+            payload={"source_project_tokens": list(tokens)},
         )
 
     def read_cost_summary(
@@ -253,7 +298,10 @@ class BusinessApiClient:
             raise BusinessApiUnavailable("business api url is not configured")
         token = self._token()
         if not token:
-            raise BusinessApiAuthError("missing business api token")
+            raise self._auth_error(
+                "missing business api token",
+                code="session_not_ready",
+            )
         url = self._base_url + path
         if params:
             url = f"{url}?{urllib.parse.urlencode(params, doseq=True)}"
@@ -386,6 +434,39 @@ class BusinessApiClient:
         encoded = urllib.parse.quote(str(job_id or "").strip(), safe="")
         return self._request("POST", f"/jobs/{encoded}/cancel", payload={})
 
+    def run_jobs_once(
+        self,
+        *,
+        max_jobs: int = 50,
+        target_job_ids: tuple[str, ...] = (),
+        timeout_seconds: float = COMPUTE_JOB_RUN_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        bounded = int(max_jobs)
+        if bounded < 1 or bounded > 200:
+            raise ValueError("max_jobs must be between 1 and 200")
+        clean_targets = tuple(
+            str(job_id or "").strip() for job_id in target_job_ids
+        )
+        if clean_targets and (
+            any(not job_id for job_id in clean_targets)
+            or len(set(clean_targets)) != len(clean_targets)
+            or len(clean_targets) > bounded
+        ):
+            raise ValueError(
+                "target_job_ids must be unique, non-empty and within max_jobs"
+            )
+        bounded_timeout = float(timeout_seconds)
+        if bounded_timeout <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        params = [("max_jobs", str(bounded))]
+        params.extend(("job_ids", job_id) for job_id in clean_targets)
+        return self._request(
+            "POST",
+            "/jobs/run-once",
+            params=params,
+            timeout_seconds=bounded_timeout,
+        )
+
     def generate_report_snapshot(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/reports/generate-snapshot", payload=payload)
 
@@ -455,12 +536,16 @@ class BusinessApiClient:
         params: dict[str, str] | list[tuple[str, str]] | None = None,
         payload: dict[str, Any] | None = None,
         auth_required: bool = True,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         if not self._base_url:
             raise BusinessApiUnavailable("business api url is not configured")
         token = self._token()
         if auth_required and not token:
-            raise BusinessApiAuthError("missing business api token")
+            raise self._auth_error(
+                "missing business api token",
+                code="session_not_ready",
+            )
         url = self._base_url + path
         if params:
             query = urllib.parse.urlencode(params, doseq=True)
@@ -499,9 +584,18 @@ class BusinessApiClient:
             if clean_payload is not None
             else None
         )
+        request_timeout = self._timeout if timeout_seconds is None else float(timeout_seconds)
+        if request_timeout <= 0:
+            raise ValueError("timeout_seconds must be positive")
         started = time.perf_counter()
         try:
-            response = self._raw_request(method, url, headers=headers, body=body)
+            response = self._raw_request(
+                method,
+                url,
+                headers=headers,
+                body=body,
+                timeout_seconds=request_timeout,
+            )
             response = self._retry_session_unknown_once(
                 method,
                 url,
@@ -509,6 +603,7 @@ class BusinessApiClient:
                 body=body,
                 response=response,
                 auth_required=auth_required,
+                timeout_seconds=request_timeout,
             )
         except Exception as exc:
             self._record_api_event(
@@ -546,7 +641,10 @@ class BusinessApiClient:
             raise BusinessApiUnavailable("business api url is not configured")
         token = self._token()
         if auth_required and not token:
-            raise BusinessApiAuthError("missing business api token")
+            raise self._auth_error(
+                "missing business api token",
+                code="session_not_ready",
+            )
         boundary = f"----CostFlow{uuid.uuid4().hex}"
         body_parts: list[bytes] = []
         for key, value in fields.items():
@@ -622,6 +720,7 @@ class BusinessApiClient:
         body: bytes | None,
         response: RawHttpResponse,
         auth_required: bool,
+        timeout_seconds: float | None = None,
     ) -> RawHttpResponse:
         """Re-register exactly once for the server's explicit session_unknown code."""
         if (
@@ -631,12 +730,26 @@ class BusinessApiClient:
             or self._session_registrar is None
         ):
             return response
-        registered = self._session_registrar()
+        try:
+            registered = self._session_registrar()
+        except Exception as exc:
+            raise self._auth_error(
+                str(exc) or "active session re-registration failed",
+                code=str(getattr(exc, "code", "") or "session_reregistration_failed"),
+                diagnostics_id=str(getattr(exc, "diagnostics_id", "") or ""),
+            ) from exc
         if not isinstance(registered, dict) or registered.get("active") is not True:
-            raise BusinessApiAuthError("active session re-registration failed")
+            raise self._auth_error(
+                "active session re-registration failed",
+                code="session_not_active",
+            )
         token = self._token()
         if not token:
-            raise BusinessApiAuthError("active session re-registration returned no token")
+            raise self._auth_error(
+                "active session re-registration returned no token",
+                code="session_not_ready",
+            )
+        self._notify_session_boundary(registered)
         retry_headers = dict(headers)
         retry_headers["Authorization"] = f"Bearer {token}"
         return self._raw_request(
@@ -644,6 +757,7 @@ class BusinessApiClient:
             url,
             headers=retry_headers,
             body=body,
+            timeout_seconds=timeout_seconds,
         )
 
     def _raw_request(
@@ -653,6 +767,7 @@ class BusinessApiClient:
         *,
         headers: dict[str, str],
         body: bytes | None,
+        timeout_seconds: float | None = None,
     ) -> RawHttpResponse:
         if self._transport is not None:
             result = self._transport(method, url, headers, body)
@@ -665,6 +780,7 @@ class BusinessApiClient:
                 str(text),
                 {str(key).lower(): str(value) for key, value in dict(response_headers).items()},
             )
+        request_timeout = self._timeout if timeout_seconds is None else float(timeout_seconds)
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         context = None
         if url.lower().startswith("https"):
@@ -697,7 +813,7 @@ class BusinessApiClient:
 
         def perform_request() -> RawHttpResponse:
             try:
-                response = opener.open(request, timeout=self._timeout)
+                response = opener.open(request, timeout=request_timeout)
             except urllib.error.HTTPError as exc:
                 return capture_response(exc)
             return capture_response(response)
@@ -711,7 +827,7 @@ class BusinessApiClient:
         try:
             return run_with_deadline(
                 perform_request,
-                timeout_seconds=self._timeout,
+                timeout_seconds=request_timeout,
                 label="business api request",
                 cancel=cancel_request,
             )
@@ -720,18 +836,53 @@ class BusinessApiClient:
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             raise BusinessApiUnavailable(f"business api unavailable: {exc}") from exc
 
-    @staticmethod
-    def _handle(status: int, text: str) -> dict[str, Any]:
+    def _handle(self, status: int, text: str) -> dict[str, Any]:
         if status == 200:
             return json.loads(text) if text else {}
         detail = _detail_message(text)
         if status == 401:
-            raise BusinessApiAuthError(detail or "business api authentication failed")
+            raise self._auth_error(
+                detail or "business api authentication failed",
+                code=_error_code(text) or "authentication_failed",
+                diagnostics_id=_error_diagnostics_id(text),
+            )
         if status == 426:
             raise BusinessApiClientVersionError(detail or "desktop client version is unsupported")
         if status == 503:
             raise BusinessApiUnavailable(detail or "business api read model is unavailable")
         raise BusinessApiError(detail or f"business api returned HTTP {status}")
+
+    def _notify_session_boundary(self, registered: dict[str, Any]) -> None:
+        callback = self._session_boundary_callback
+        if not callable(callback):
+            return
+        try:
+            callback(dict(registered))
+        except Exception as exc:
+            raise self._auth_error(
+                "active session boundary could not be published",
+                code="session_boundary_unavailable",
+            ) from exc
+
+    def _auth_error(
+        self,
+        message: str,
+        *,
+        code: str,
+        diagnostics_id: str = "",
+    ) -> BusinessApiAuthError:
+        error = BusinessApiAuthError(
+            message,
+            code=code,
+            diagnostics_id=diagnostics_id,
+        )
+        callback = self._auth_failure_callback
+        if callable(callback):
+            try:
+                callback(error)
+            except Exception as exc:
+                print(f"business api auth-failure callback warning: {exc}")
+        return error
 
     def _record_api_event(
         self,
@@ -787,6 +938,8 @@ def build_business_api_client(
     ca_cert: str | None = None,
     actor_session_id_provider: Callable[[], str] | None = None,
     session_registrar: Callable[[], dict[str, Any]] | None = None,
+    session_boundary_callback: Callable[[dict[str, Any]], None] | None = None,
+    auth_failure_callback: Callable[[BusinessApiAuthError], None] | None = None,
 ) -> BusinessApiClient:
     return BusinessApiClient(
         base_url=load_business_api_url(db),
@@ -798,6 +951,8 @@ def build_business_api_client(
         ca_cert=ca_cert,
         actor_session_id_provider=actor_session_id_provider,
         session_registrar=session_registrar,
+        session_boundary_callback=session_boundary_callback,
+        auth_failure_callback=auth_failure_callback,
     )
 
 
@@ -810,12 +965,27 @@ def build_business_api_client_from_cloud(
     timeout: int = 30,
     verify_tls: bool = True,
     ca_cert: str | None = None,
+    session_boundary_callback: Callable[[dict[str, Any]], None] | None = None,
+    auth_failure_callback: Callable[[BusinessApiAuthError], None] | None = None,
 ) -> BusinessApiClient:
     token_provider = (lambda: cloud._access_token()) if cloud is not None else None
     actor_session_id_provider = (lambda: cloud.session_id()) if cloud is not None else None
     session_registrar = (
         (lambda: cloud.ensure_active_session(force=True)) if cloud is not None else None
     )
+    if cloud is not None:
+        if session_boundary_callback is None:
+            session_boundary_callback = getattr(
+                cloud,
+                "_costflow_business_api_session_boundary_callback",
+                None,
+            )
+        if auth_failure_callback is None:
+            auth_failure_callback = getattr(
+                cloud,
+                "_costflow_business_api_auth_failure_callback",
+                None,
+            )
     return build_business_api_client(
         db,
         token_provider,
@@ -826,7 +996,24 @@ def build_business_api_client_from_cloud(
         ca_cert=ca_cert,
         actor_session_id_provider=actor_session_id_provider,
         session_registrar=session_registrar,
+        session_boundary_callback=session_boundary_callback,
+        auth_failure_callback=auth_failure_callback,
     )
+
+
+def bind_business_api_session_callbacks(
+    cloud: CloudClient,
+    *,
+    session_boundary_callback: Callable[[dict[str, Any]], None],
+    auth_failure_callback: Callable[[BusinessApiAuthError], None],
+) -> None:
+    """Bind every CloudClient-derived Business API client to one UI session boundary."""
+    if cloud is None:
+        raise ValueError("cloud client is required for business API session callbacks")
+    if not callable(session_boundary_callback) or not callable(auth_failure_callback):
+        raise ValueError("business API session callbacks must be callable")
+    cloud._costflow_business_api_session_boundary_callback = session_boundary_callback
+    cloud._costflow_business_api_auth_failure_callback = auth_failure_callback
 
 
 def _default_version() -> str:
@@ -862,6 +1049,19 @@ def _error_code(text: str) -> str:
     if isinstance(detail, dict) and detail.get("code"):
         return str(detail["code"])
     return str(payload.get("code") or "")
+
+
+def _error_diagnostics_id(text: str) -> str:
+    try:
+        payload = json.loads(text) if text else {}
+    except Exception:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    detail = payload.get("detail")
+    if isinstance(detail, dict) and detail.get("diagnostics_id"):
+        return str(detail["diagnostics_id"])
+    return str(payload.get("diagnostics_id") or "")
 
 
 def _decode_http_body(body: bytes, headers: dict[str, str]) -> str:

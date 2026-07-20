@@ -14,6 +14,7 @@ from .secure_file_imports import (
     ImportRequest,
     SecureImportService,
 )
+from .source_identity import validate_source_import_contract
 
 
 def create_secure_file_import_router(
@@ -60,10 +61,21 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
     except ValueError as exc:
         raise ValueError("X-CostFlow-Base-Revision must be an integer") from exc
     import_mode = request.headers.get("X-CostFlow-Import-Mode", "incremental").strip().casefold()
-    if import_mode not in {"incremental", "snapshot"}:
-        raise ValueError("X-CostFlow-Import-Mode must be incremental or snapshot")
+    import_type = request.headers.get("X-CostFlow-Import-Type", "").strip()
+    (
+        import_mode,
+        form_key,
+        snapshot_mode,
+        identity_version,
+    ) = validate_source_import_contract(
+        import_type=import_type,
+        import_mode=import_mode,
+        form_key=request.headers.get("X-CostFlow-Form-Key", ""),
+        snapshot_mode=request.headers.get("X-CostFlow-Snapshot-Mode", ""),
+        identity_version=request.headers.get("X-CostFlow-Identity-Version", ""),
+    )
     return ImportRequest(
-        import_type=request.headers.get("X-CostFlow-Import-Type", "").strip(),
+        import_type=import_type,
         filename=request.headers.get("X-CostFlow-Filename", "upload.bin").strip(),
         org_id=request.headers.get("X-CostFlow-Org-Id", "").strip(),
         project_ids=tuple(
@@ -77,4 +89,7 @@ def _import_request_from_headers(request: Request) -> ImportRequest:
         operation_id=str(getattr(request.state, "operation_id", "")).strip(),
         diagnostics_id=str(getattr(request.state, "diagnostics_id", "")).strip(),
         import_mode=import_mode,
+        form_key=form_key,
+        snapshot_mode=snapshot_mode,
+        identity_version=identity_version,
     )

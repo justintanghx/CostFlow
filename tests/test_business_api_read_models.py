@@ -4,6 +4,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import MappingProxyType
 from uuid import UUID
 
 import pytest
@@ -171,6 +172,224 @@ def _headers(version: str = "2.2.0") -> dict[str, str]:
     }
 
 
+def _project_mapping_batch_envelope(
+    tokens: tuple[str, ...],
+    rows: list[dict],
+) -> dict:
+    payload = {
+        "schema_version": "project_mappings.v1",
+        "source_project_tokens": list(tokens),
+        "mappings": rows,
+        "projection_revision": "project_mappings:4:abcdef",
+        "generated_at": "2026-07-11T12:00:00+00:00",
+    }
+    payload["canonical_hash"] = hashlib.sha256(
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    return {
+        "read_model": "project_mappings",
+        "snapshot_version": payload["projection_revision"],
+        "generated_at": payload["generated_at"],
+        "scope": {"source_project_tokens": list(tokens)},
+        "payload": payload,
+    }
+
+
+def test_project_mapping_snapshot_helper_validates_and_freezes_complete_batch(
+    monkeypatch,
+) -> None:
+    from costflow.services import business_api_read_models as read_models
+
+    tokens = ("Project One", "Project Two")
+    envelope = _project_mapping_batch_envelope(
+        tokens,
+        [
+            {
+                "source_project_token": "Project One",
+                "project_id": "P1",
+                "mapping_state": "manual_override",
+            },
+            {
+                "source_project_token": "Project Two",
+                "project_id": "",
+                "mapping_state": "unmatched",
+            },
+        ],
+    )
+
+    class _Client:
+        calls = 0
+
+        def is_available(self):
+            return True
+
+        def read_project_mappings(self, source_project_tokens):
+            self.calls += 1
+            assert source_project_tokens == tokens
+            return envelope
+
+    client = _Client()
+    monkeypatch.setattr(read_models, "business_api_read_models_enabled", lambda _db: True)
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: client,
+    )
+
+    result = read_models.load_project_mapping_snapshot_for_desktop(
+        object(),
+        None,
+        source_project_tokens=tokens,
+    )
+
+    assert result.source == "api_live"
+    assert result.snapshot_version == "project_mappings:4:abcdef"
+    assert result.canonical_hash == envelope["payload"]["canonical_hash"]
+    assert result.metadata["project one"]["project_id"] == "P1"
+    assert isinstance(result.metadata, MappingProxyType)
+    assert isinstance(result.metadata["project one"], MappingProxyType)
+    assert client.calls == 1
+
+
+def test_project_mapping_snapshot_helper_guarded_db_has_zero_local_attempts(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from costflow.services import business_api_read_models as read_models
+
+    tokens = ("Project One",)
+    envelope = _project_mapping_batch_envelope(
+        tokens,
+        [{"source_project_token": "Project One", "mapping_state": "unmatched"}],
+    )
+
+    class _Client:
+        def is_available(self):
+            return True
+
+        def read_project_mappings(self, source_project_tokens):
+            assert source_project_tokens == tokens
+            return envelope
+
+    database = open_db(str(tmp_path / "project-mapping-guard.db"))
+    try:
+        database.enable_cloud_authority_write_guard()
+        monkeypatch.setattr(
+            read_models,
+            "build_business_api_client_from_cloud",
+            lambda _db, _cloud: _Client(),
+        )
+
+        result = read_models.load_project_mapping_snapshot_for_desktop(
+            database,
+            None,
+            source_project_tokens=tokens,
+        )
+
+        counters = database.cloud_authority_runtime_counters()
+        assert result.source == "api_live"
+        assert counters["shared_business_reads"] == 0
+        assert counters["shared_business_writes"] == 0
+        assert counters["local_fallback_attempts"] == 0
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"source_project_token": "Project One"}],
+        [
+            {"source_project_token": "Project One"},
+            {"source_project_token": "Project One"},
+        ],
+    ],
+)
+def test_project_mapping_snapshot_helper_fails_closed_on_missing_or_duplicate_identity(
+    monkeypatch,
+    rows,
+) -> None:
+    from costflow.services import business_api_read_models as read_models
+
+    tokens = ("Project One", "Project Two")
+    envelope = _project_mapping_batch_envelope(tokens, rows)
+
+    class _Client:
+        def is_available(self):
+            return True
+
+        def read_project_mappings(self, _source_project_tokens):
+            return envelope
+
+    monkeypatch.setattr(read_models, "business_api_read_models_enabled", lambda _db: True)
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client(),
+    )
+
+    result = read_models.load_project_mapping_snapshot_for_desktop(
+        object(),
+        None,
+        source_project_tokens=tokens,
+    )
+
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.metadata == {}
+    assert "identity" in result.diagnostic
+
+
+@pytest.mark.parametrize("drift", ["read_model", "scope", "revision", "hash"])
+def test_project_mapping_snapshot_helper_fails_closed_on_binding_drift(
+    monkeypatch,
+    drift,
+) -> None:
+    from costflow.services import business_api_read_models as read_models
+
+    tokens = ("Project One",)
+    envelope = _project_mapping_batch_envelope(
+        tokens,
+        [{"source_project_token": "Project One", "mapping_state": "unmatched"}],
+    )
+    if drift == "read_model":
+        envelope["read_model"] = "project_mapping"
+    elif drift == "scope":
+        envelope["scope"]["source_project_tokens"] = ["Other"]
+    elif drift == "revision":
+        envelope["snapshot_version"] = "project_mappings:stale"
+    else:
+        envelope["payload"]["canonical_hash"] = "0" * 64
+
+    class _Client:
+        def is_available(self):
+            return True
+
+        def read_project_mappings(self, _source_project_tokens):
+            return envelope
+
+    monkeypatch.setattr(read_models, "business_api_read_models_enabled", lambda _db: True)
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: _Client(),
+    )
+
+    result = read_models.load_project_mapping_snapshot_for_desktop(
+        object(),
+        None,
+        source_project_tokens=tokens,
+    )
+
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.metadata == {}
+    assert drift.replace("_", " ") in result.diagnostic
+
+
 def test_read_model_projects_and_vendors_return_versioned_envelopes() -> None:
     client = _client()
 
@@ -234,7 +453,7 @@ def test_read_model_off_process_costs_returns_rows_payload() -> None:
     assert response.status_code == 200
     assert response.json()["read_model"] == "off_process_costs"
     assert response.json()["payload"]["rows"][0]["id"] == "opc-1"
-    assert response.json()["scope"]["project_ids"] == ["project-1"]
+    assert response.json()["scope"]["project_ids"] == []
 
 
 def test_postgres_off_process_payload_normalizes_database_scalars_for_json() -> None:
@@ -254,6 +473,21 @@ def test_postgres_off_process_payload_normalizes_database_scalars_for_json() -> 
                     "raw_json": {"parent_id": identifier},
                 }
             ]
+        if "from cloud_off_process_payments" in query:
+            return [
+                {
+                    "payment_id": "payment-1",
+                    "off_process_cost_id": identifier,
+                    "amount": Decimal("4.25"),
+                    "paid_at": datetime(2026, 7, 15, tzinfo=UTC),
+                },
+                {
+                    "payment_id": "payment-2",
+                    "off_process_cost_id": identifier,
+                    "amount": Decimal("-1.00"),
+                    "paid_at": datetime(2026, 7, 16, tzinfo=UTC),
+                },
+            ]
         return []
 
     provider = PostgresReadModelProvider("postgresql://example", query_runner=runner)
@@ -266,6 +500,11 @@ def test_postgres_off_process_payload_normalizes_database_scalars_for_json() -> 
     assert row["amount"] == 12.5
     assert row["created_at"] == "2026-07-16T00:00:00+00:00"
     assert row["raw_json"]["parent_id"] == str(identifier)
+    assert row["op_paid_amount"] == 3.25
+    assert [payment["payment_id"] for payment in row["payments"]] == [
+        "payment-1",
+        "payment-2",
+    ]
 
 
 def test_read_model_source_transactions_returns_scoped_page() -> None:
@@ -862,8 +1101,15 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
 
     def runner(query: str, _params: tuple) -> list[dict]:
         lowered = " ".join(query.casefold().split())
-        if "coalesce(max(revision)" in lowered:
-            return [{"revision": 4, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "as worker_revision" in lowered:
+            return [
+                {
+                    "worker_revision": 4,
+                    "worker_generated_at": "2026-07-14T00:00:00+00:00",
+                    "flow_revision": 7,
+                    "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                }
+            ]
         if "from cloud_worker_master" in lowered:
             row = {
                 "row_key": "worker-1",
@@ -871,14 +1117,111 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
                 "worker_name": "Worker A",
                 "revision": 4,
             }
-            if "nullif(raw_json, '')" in lowered and "::jsonb" in lowered:
+            if "nullif(raw_json,'')" in lowered and "::jsonb" in lowered:
                 row["recognized_name"] = "W. A."
             return [row]
+        if "from business_flow_projection_leaf_rows" in lowered:
+            assert "leaf.output_revision=%s" not in lowered
+            assert _params == ("local",)
+            assert "cell.column='include_in_dynamic'" in lowered
+            assert "not in ('rejected','recalled')" in lowered
+            return [{"payee_name": "W. A.", "applied_amount": 125}]
         raise AssertionError(lowered)
 
     payload = PostgresReadModelProvider("postgresql://example", query_runner=runner).worker_roster()
 
     assert payload["rows"][0]["recognized_name"] == "W. A."
+    assert payload["rows"][0]["wk_applied_amount"] == 125.0
+    assert payload["component_revisions"] == {"worker": 4, "flow": 7}
+
+
+def test_postgres_worker_roster_applied_amount_matches_exact_p1_grouping() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    def runner(query: str, _params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        if "as worker_revision" in lowered:
+            return [
+                {
+                    "worker_revision": 4,
+                    "worker_generated_at": "2026-07-14T00:00:00+00:00",
+                    "flow_revision": 7,
+                    "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                }
+            ]
+        if "from cloud_worker_master" in lowered:
+            return [
+                {
+                    "row_key": "worker-a-trade-1",
+                    "id": "worker-a-trade-1",
+                    "worker_name": "Worker A",
+                    "recognized_name": "Shared Supplier",
+                    "labor_trade": "Carpentry",
+                    "revision": 4,
+                },
+                {
+                    "row_key": "worker-a-trade-2",
+                    "id": "worker-a-trade-2",
+                    "worker_name": "Worker A",
+                    "recognized_name": "Shared Supplier",
+                    "labor_trade": "Painting",
+                    "revision": 4,
+                },
+                {
+                    "row_key": "worker-b",
+                    "id": "worker-b",
+                    "worker_name": "Worker B",
+                    "recognized_name": "Shared Supplier",
+                    "labor_trade": "Electrical",
+                    "revision": 4,
+                },
+                {
+                    "row_key": "worker-c",
+                    "id": "worker-c",
+                    "worker_name": "Worker C",
+                    "recognized_name": "Other Supplier",
+                    "labor_trade": "Plumbing",
+                    "revision": 4,
+                },
+            ]
+        if "from business_flow_projection_leaf_rows" in lowered:
+            return [
+                {"payee_name": "Shared Supplier", "applied_amount": 100},
+                {"payee_name": " shared supplier ", "applied_amount": 25},
+                {"payee_name": "Other Supplier", "applied_amount": 50},
+            ]
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=runner,
+    ).worker_roster()
+
+    rows = payload["rows"]
+    assert [row["wk_applied_amount"] for row in rows] == [
+        125.0,
+        "",
+        125.0,
+        50.0,
+    ]
+    assert [row.get("_wk_match_key", "") for row in rows] == [
+        "shared supplier",
+        "",
+        "shared supplier",
+        "other supplier",
+    ]
+    footer_total = sum(
+        row["wk_applied_amount"]
+        for index, row in enumerate(rows)
+        if row.get("_wk_match_key")
+        and row["_wk_match_key"]
+        not in {
+            previous.get("_wk_match_key")
+            for previous in rows[:index]
+            if previous.get("_wk_match_key")
+        }
+    )
+    assert footer_total == 175.0
 
 
 def test_postgres_worker_roster_matches_text_raw_json_schema() -> None:
@@ -889,16 +1232,25 @@ def test_postgres_worker_roster_matches_text_raw_json_schema() -> None:
     def runner(query: str, _params: tuple) -> list[dict]:
         lowered = " ".join(query.casefold().split())
         queries.append(lowered)
-        if "coalesce(max(revision)" in lowered:
-            return [{"revision": 0, "generated_at": ""}]
+        if "as worker_revision" in lowered:
+            return [
+                {
+                    "worker_revision": 0,
+                    "worker_generated_at": "",
+                    "flow_revision": 7,
+                    "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                }
+            ]
         if "from cloud_worker_master" in lowered:
+            return []
+        if "from business_flow_projection_leaf_rows" in lowered:
             return []
         raise AssertionError(lowered)
 
     PostgresReadModelProvider("postgresql://example", query_runner=runner).worker_roster()
 
     worker_query = next(query for query in queries if "recognized_name" in query)
-    assert "coalesce(nullif(raw_json, ''), '{}')::jsonb" in worker_query
+    assert "coalesce(nullif(raw_json,''),'{}')::jsonb" in worker_query
 
 
 def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> None:

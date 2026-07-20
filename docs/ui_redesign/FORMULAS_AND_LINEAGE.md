@@ -1,15 +1,29 @@
 # Formulas and Lineage
 
-This document freezes project-level formulas, split rollups and formula lineage
-rules for the redesign.
+This document freezes the **CostFlow 2.2.2 shipping** project-level formulas,
+split rollups and formula lineage rules. PostgreSQL is the sole shared-business
+authority. Desktop SQLite rows, presenters, caches and fallback calculations
+must not supply or repair shared-business formula inputs.
+
+The formula Oracle is composite:
+
+- CostFlow 2.1.27 supplies only project/address, vendor-name and cost-code
+  recognition (including normalization, matching, thresholds, methods and
+  states).
+- The mature CostFlow 2.2.0 P1 path supplies parsing-after-normalization,
+  splitting, Decimal allocation/rounding, contract/payment attribution,
+  lifecycle and financial formulas.
+- Traceable approved 2.2.2 changes apply last, including PostgreSQL authority,
+  hidden UUID ownership, Ramp identity v2 and the remaining-payment clamp.
 
 ## Core Inputs
 
-Formula services operate on these normalized inputs:
+Server-side formula jobs operate on authoritative PostgreSQL facts and
+projections corresponding to:
 
-- `flow_transactions`
-- `Record`
-- leaf `SplitRow`
+- `source_transactions`
+- authoritative parent records
+- authoritative leaf split rows
 - `project_mapping`
 - `vendor_mapping`
 - `project_master`
@@ -21,20 +35,25 @@ Formula services operate on these normalized inputs:
 - source filters: `source_key`, `flow_type`, `status`
 
 Parent split rows are display structure only. Amount rollups must use leaf rows.
+The client may filter, sort and format a server-verified snapshot; it must not
+recompute recognition, split ownership or shared financial projections.
 
 ## Project Assignment
 
 Project assignment priority:
 
 1. User-confirmed `project_mapping`.
-2. `flow_transactions.recognized_project_id`.
-3. `SplitRow.project_name`.
-4. `Record.sw_project_addr`.
-5. `Record.desc_project_addr`.
-6. Unconfirmed section.
+2. `source_transactions.recognized_project_uid`.
+3. Authoritative leaf-split project ownership.
+4. Source project/address fields.
+5. Unconfirmed section.
 
 Blank source project text, unmatched tokens and tokens mapped to no Project
 master row go to the bottom unconfirmed section.
+
+Automatic project/address, vendor and cost-code recognition follows the frozen
+2.1.27 recognition profile. Project/vendor numbers remain display-only; stable
+UUIDs carry internal ownership.
 
 ## Leaf Split Rule
 
@@ -45,9 +64,23 @@ or cost-code amount rollups must use leaf split rows to avoid double counting.
 
 ### Budget Amount
 
-`summary_budget_amount = sum(budget_rows.budget_amount where budget_rows.project_id = project_id)`
+For each project/cost-code scope, at most one current workbook budget version
+may be selected by the authoritative version contract:
 
-This is project-level only.
+`budget_by_code = sum(current_budget_rows.budget_amount)`
+
+When no current workbook version exists, use active legacy `cloud_budget_rows`;
+when neither authority has a row, `budget_by_code` and
+`summary_budget_amount` are zero.  A current workbook version always takes
+precedence over legacy rows.
+
+Multiple current budget versions are a fail-closed data-integrity error; the
+service must not silently select “latest”.
+
+When the one current workbook has an authoritative project total but no
+recognized cost-code rows, the total remains project-level authority.  P1
+derives the project's pending/dynamic/remaining/overrun/surplus values from
+that total and does not fabricate a cost-code allocation.
 
 ### Area
 
@@ -68,38 +101,69 @@ missing area.
 
 Return blank on zero/blank area.
 
-### Uncontracted Direct Payment Amount
+### Paid Amount
 
-`uncontracted_direct_payment_amount = sum(leaf split_amount where project matches current project and no contract ledger link exists)`
+`paid_by_code = sum(eligible attributed leaf payment net amount)`
 
 Important:
 
 - Use leaf `split_amount`, not full `flow_amount`.
 - A multi-project flow contributes only the split amount for the current project.
 - Parent rows do not contribute.
+- Refunds retain their sign.
+- The common eligibility rule below applies to both a parent and every payment
+  child.
 
-### Signed Contract Amount
+### Contract Commitment
 
-`signed_contract_amount = sum(contract_ledger.contract_amount where project matches and contract_status in {signed, closed})`
+`contract_commitment_by_code = sum(eligible signed/closed contract commitment)`
 
 If a contract has explicit split lines, project/cost-code rollups use
 `contract_ledger_lines.split_amount` where appropriate.
 
 ### Incurred Cost
 
-`summary_incurred_cost = signed_contract_amount + uncontracted_direct_payment_amount`
+For a cost code with contract commitment:
+
+`incurred_by_code = max(contract_commitment_by_code, attributed_paid_by_code)`
+
+For a cost code without contract commitment:
+
+`incurred_by_code = attributed_paid_by_code`
+
+`summary_incurred_cost = sum(incurred_by_code)`
+
+This avoids both double-counting commitment plus payments and the obsolete
+migration-time “incurred equals paid” cloud-read formula.
 
 ### Pending Cost
 
 Default:
 
-`default_pending_cost = max(summary_budget_amount - summary_incurred_cost, 0)`
+`pending_by_code = max(budget_by_code - incurred_by_code, 0)`
+
+`default_pending_cost = sum(pending_by_code)`
 
 Displayed value:
 
-`summary_pending_cost = override_pending_cost if present else default_pending_cost`
+`summary_pending_cost = project_override if present else default_pending_cost`
 
 Lineage must show both the default and override when an override exists.
+
+Cost Code-level manual fields are independent, organization/project/code-scoped
+PostgreSQL facts:
+
+- `incurred` replaces the displayed incurred value; an explicit blank resets it
+  to the calculated default.
+- `unincurred` replaces the displayed pending value and may intentionally remain
+  blank.
+- `unincurred_remark` replaces only the pending explanation.
+
+Duplicate identities, unknown field keys, cross-project rows or invalid numeric
+values fail closed. Footer ownership follows exact 2.2.0 P1 hierarchy: an
+applicable L1 pending override owns the rollup ahead of L2; otherwise the
+eligible L2/leaf owner contributes once. The override receipt records its
+revision and `footer_own` amounts rather than asking the desktop to infer them.
 
 ### Dynamic Cost
 
@@ -115,16 +179,20 @@ Return blank on zero/blank area.
 
 `summary_budget_overrun = max(summary_dynamic_cost - summary_budget_amount, 0)`
 
-In the subject hierarchy display, L1 and L2 rows treat a missing budget as zero
-for overrun/remaining display when dynamic cost exists. L3 rows keep overrun and
-remaining blank because they are leaf detail display rows, not the summary level
-used for budget exception review.
+The corresponding budget surplus/balance is:
 
-### Paid Amount
+`max(summary_budget_amount - summary_dynamic_cost, 0)`
 
-`summary_paid_amount = sum(leaf split_amount where project matches current project and source filters match)`
+Cost-code, project and higher-level rows must aggregate the same persisted P1
+facts. A missing current workbook budget follows the explicit legacy-row/zero
+fallback; an ambiguous current budget is never coerced or guessed.
 
-The paid amount uses split amount, not full flow amount.
+### Remaining Payment
+
+`summary_remaining_payment = max(summary_dynamic_cost - summary_paid_amount, 0)`
+
+Overpayment remains visible in payment/detail lineage but never makes remaining
+payment negative.
 
 ### Paid / Dynamic Ratio
 
@@ -132,11 +200,21 @@ The paid amount uses split amount, not full flow amount.
 
 Return blank on zero/blank dynamic cost.
 
-### Remaining Payment
+### Shared Eligibility / Dynamic-Cost Exclusion
 
-`summary_remaining_payment = summary_dynamic_cost - summary_paid_amount`
+A source parent marked “include in dynamic cost = no” remains queryable. That
+parent and all of its payment children are excluded from:
 
-If negative, mark as possible overpayment.
+- incurred cost;
+- paid amount;
+- pending cost;
+- dynamic cost;
+- remaining payment;
+- overrun/surplus; and
+- report totals.
+
+Rejected or recalled source records are subject to the same exclusion. Every
+financial projection uses this one server-side eligibility rule.
 
 ## Project Info Formulas
 
@@ -180,7 +258,10 @@ Paid amount uses source split rows.
 
 Remaining unpaid:
 
-`remaining_unpaid = contract_amount_or_uncontracted_payment - paid_amount`
+`remaining_unpaid = max(contract_amount_or_uncontracted_payment - paid_amount, 0)`
+
+The project/cost-summary “remaining payment” field separately uses
+`max(dynamic_cost - paid_amount, 0)`.
 
 ## Supplier View
 
@@ -216,6 +297,13 @@ Worker name recognition priority:
 
 Conflicts between `payee` and parsed text enter pending confirmation.
 
+Applied Amount follows the mature worker display rule. Match
+`recognized_name`, falling back to `worker_name`; within one normalized worker
+group, persistent row order shows the amount only on the first trade row.
+`_wk_match_key` remains hidden and lets the footer count that amount exactly
+once. Distinct worker-name groups and distinct suppliers are never merged by
+this display de-duplication. `wk_applied_amount` is derived and read-only.
+
 ## Formula Lineage Requirements
 
 Every formula cell must expose:
@@ -244,13 +332,23 @@ Manual override fields must expose:
 
 ## Conflict and Source Refresh Lineage
 
-If a source refresh changes a cell that a user manually edited:
+Source refresh/import never overwrites a user-authored overlay. The server:
 
-1. Show local edited value.
-2. Show incoming source value.
-3. Show source version.
-4. Ask whether to keep local, accept source, or create a new version.
-5. Write `conflict_log`.
+1. builds a preview against an authoritative base/collection revision;
+2. shows source old/new values and every affected manual overlay;
+3. blocks confirmation for unresolved one-to-many, many-to-one or duplicate
+   ambiguity;
+4. revalidates the preview token and locked source/overlay state at confirm;
+5. appends PostgreSQL audit/revision evidence.
+
+For Ramp `complete_form`, a missing prior row may be tombstoned only within the
+uploaded `form_key` provenance. Its manual overlay remains inactive historical
+state and is never physically deleted. A missing row that still has active
+manual overlay is fail-closed until an explicit retire-resolution UI contract
+is approved; current confirmation must not retire it silently. Amount-only
+proportional rebasing is allowed only for an unambiguous one-to-one identity,
+non-zero old amount, conserved active manual leaves and explicit preview
+confirmation; it uses the 2.2.0 Decimal rounding/residual rule.
 
 ## Validation Examples
 
@@ -261,3 +359,8 @@ If a source refresh changes a cell that a user manually edited:
 - A missing area does not crash metric formulas.
 - A manually overridden pending cost still shows the default pending cost in
   lineage.
+- A contract/payment cost code contributes `max(commitment, paid)`, not their
+  sum.
+- A “dynamic cost = no” parent and its payment children contribute zero to all
+  financial summaries while remaining queryable.
+- Remaining payment never becomes negative.

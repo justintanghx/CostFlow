@@ -261,7 +261,7 @@ GOLDEN_ROW_SHA256 = {
     "project_budget": "e26a72a7ffa2ebcc25bb0cfb53e9768c372dae593b542fe0a0e1a6a3114267a1",
     "project_master": "f0389fc9cbbb07f630e36f2926bcd97b7c7cf881baa7685ae02b375ae1fa63f0",
     "source_payment_lark": "dd17f84297a62841772efa098dd4d31ce0c49d8a6a3cf4cc3b690c35bcc8abe9",
-    "source_ramp": "81c317986b925fcdbfea686dafbfe8da51b9e0db2c208218753f6305b048a290",
+    "source_ramp": "b6149bb202aa846364c7ed8a7ab365cfb1aa88b71993e3f17044c0cda2311dc5",
     "source_speed_lark": "a21cbb6033ab4af63c76801609a1b6e6fc6011b7e9a5e7762dbb062a83935e75",
     "vendor_master": "e46ae0b294510c5ffe85b7047d9ac680ea06c77622b7a62f4b0fe3f36f64e089",
     "worker_roster": "a375fe6060b41faf889d8b370a7448345422bee52a27794db04c665a0911022a",
@@ -321,17 +321,37 @@ def _impact(entity_type: str) -> ImpactRule:
 
 
 async def _apply_source(repository: InMemoryBusinessRepository, parsed, key: str):
+    base_revision = await repository.source_revision(
+        source_kind=parsed.source_kind,
+        source_key=parsed.source_key,
+    )
+    reconciliation_plan_hash = ""
+    if parsed.source_key == "ramp":
+        preview = await repository.preview_source_import(
+            source_key=parsed.source_key,
+            import_mode="snapshot",
+            incoming_rows=tuple(dict(row) for row in parsed.rows),
+            form_key=parsed.form_key,
+        )
+        reconciliation_plan_hash = str(
+            preview["reconciliation_plan_hash"]
+        )
     return await repository.import_source(
         SourceImportRequest(
             source_kind=parsed.source_kind,
             source_key=parsed.source_key,
-            base_revision=0,
+            base_revision=base_revision,
             client_import_id=key,
             actor_session_id="s",
             idempotency_key=key,
             source_detail=parsed.source_detail,
             rows=parsed.rows,
             rows_skipped=parsed.rows_skipped,
+            import_mode="snapshot" if parsed.source_key == "ramp" else "incremental",
+            form_key=parsed.form_key,
+            snapshot_mode=parsed.snapshot_mode,
+            identity_version=parsed.identity_version,
+            reconciliation_plan_hash=reconciliation_plan_hash,
         ),
         user=UserContext(user_id="u1"),
         impact=_impact("source_rows"),
@@ -348,7 +368,20 @@ def test_file_import_golden_parse_and_apply(import_type: str) -> None:
 async def _file_import_golden_parse_and_apply(import_type: str) -> None:
     filename, factory = GOLDENS[import_type]
     payload = factory()
-    parsed = parse_import_file(import_type=import_type, filename=filename, stream=BytesIO(payload))
+    ramp_contract = {}
+    if import_type == "source_ramp":
+        ramp_contract = {
+            "import_mode": "snapshot",
+            "form_key": "other_ramp",
+            "snapshot_mode": "complete_form",
+            "identity_version": "ramp.identity.v2",
+        }
+    parsed = parse_import_file(
+        import_type=import_type,
+        filename=filename,
+        stream=BytesIO(payload),
+        **ramp_contract,
+    )
     assert len(parsed.rows) == 1
     assert {
         field: parsed.rows[0][field] for field in GOLDEN_KEY_FIELDS[import_type]

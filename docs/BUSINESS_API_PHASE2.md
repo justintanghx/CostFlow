@@ -1,5 +1,16 @@
 # CostFlow business API phase 2
 
+> **SUPERSEDED DESIGN SLICE — DO NOT EXECUTE FOR COSTFLOW 2.2.2**
+>
+> This document records an intermediate API cutover in which local SQLite
+> caches and fallback still existed. Those boundaries are not valid for the
+> 2.2.2 shipping runtime. The current contract is PostgreSQL-only shared
+> business authority, zero local shared-business fallback/sync, and
+> revision/hash-verified snapshots. Follow
+> [`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md);
+> do not use the staged flags, bootstrap database or follow-up list below as
+> current execution instructions.
+
 This phase turns the API from a write-only contract skeleton into a usable
 read path for the desktop client.
 

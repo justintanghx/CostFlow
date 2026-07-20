@@ -1,7 +1,48 @@
 # Implementation Phases
 
-This document turns the UI redesign plan into reviewable implementation phases.
-Each phase should be small enough to test and roll back.
+> **HISTORICAL DESIGN RECORD — DO NOT EXECUTE FOR COSTFLOW 2.2.2**
+>
+> The numbered phases below predate the final full-cloud release program and
+> retain useful design history only. They prescribe obsolete local SQLite
+> authority, mirror/sync and per-phase release-gate work. The sole executable
+> 2.2.2 plan is
+> [`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](../plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md),
+> whose Phase 0–9 ordering, stop conditions and evidence budgets take
+> precedence.
+
+## Current 2.2.2 Execution Rule
+
+- PostgreSQL is the only shared-business authority; local shared-business
+  SQLite, fallback, `SyncEngine` and `sync_queue` are prohibited.
+- The Oracle is composite: 2.1.27 only for project/address, vendor and
+  cost-code recognition; mature 2.2.0 P1 for other calculations/features;
+  approved 2.2.2 changes apply last.
+- Ramp uses two complete-form adapters, one unified collection, identity v2,
+  persistent duplicate occurrence and protected manual overlays.
+- Assignable roles are exactly `super_admin`, `editor` and `guest`; legacy
+  `admin`/`special_editor` values canonicalize to the first two. Every active
+  user reads all non-hidden business data, while project scope restricts edits
+  only.
+- Phase 2 uses focused/static/documentation checks only. It must not stage or
+  commit.
+- One exact H and one source archive are created only after real Ramp focused
+  staging is GREEN in current Phase 3. `clean parity candidate`,
+  `parity candidate` and `release-final` remain statuses of that same commit.
+- `scripts/check.ps1` runs once only on the release-final H in current Phase 8,
+  after parity terminals and formal performance are GREEN. It is not a
+  per-phase definition of done.
+- One no-cache build invocation then emits the entire immutable signed asset
+  set, including required Full Setup and its independent fresh-install,
+  startup and login acceptance.
+
+Everything below this line describes the superseded redesign sequence and must
+not be used as a release checklist.
+
+---
+
+This historical document turned the UI redesign plan into reviewable
+implementation phases. Each phase was intended to be small enough to test and
+roll back.
 
 ## Phase 0: Design Freeze
 
@@ -309,9 +350,12 @@ Tests:
 
 ## Definition of Done Per Phase
 
+Historical only; this checklist is superseded by the current Phase 0–9 master
+plan. In particular, do not run a full gate for every legacy phase.
+
 - Code is placed according to `AGENTS.md`.
 - Tests are added or updated.
 - `docs/DEVELOPMENT.md` is updated.
-- `scripts/check.ps1` passes.
+- Focused checks appropriate to the historical slice pass.
 - No changes to `legacy_lark_ramp_transformer.py`.
 - No feature logic is added to `CostFlow.py`.

@@ -11,6 +11,13 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol
 
+from .semantic_view_surface import (
+    SemanticViewSurfaceError,
+    compare_view_surfaces,
+    rebuild_actual_view_surface,
+    reference_view_surface,
+)
+
 MATRIX_SCHEMA_VERSION = "semantic_parity_matrix.v1"
 ALLOWED_CLASSIFICATIONS = frozenset(
     {
@@ -127,6 +134,112 @@ REQUIRED_RULE_IDS = frozenset(
         "ai.result_writeback",
     }
 )
+REQUIRED_ORACLE_PROFILES = {
+    "recognition_2_1_27": {
+        "source_kind": "EXACT_GIT_SOURCE",
+        "version": "2.1.27",
+        "commit": "08a6e0c0662752ee8797a8a0af288ae02d3932a2",
+        "tree": "4edf410f21026441a88e772648a331e3187629db",
+        "scope": [
+            "project_name_recognition",
+            "vendor_name_recognition",
+            "cost_code_recognition",
+            "cost_code_final_automatic_contract_alignment",
+        ],
+    },
+    "calculation_2_2_0_p1": {
+        "source_kind": "EXACT_GIT_SOURCE",
+        "version": "2.2.0",
+        "tag": "v2.2.0-phase9",
+        "commit": "265c93fef12035a72bce302b5893c74e7985a879",
+        "tree": "bf7be04e6233a6638cdacbd2206dafef0a1e9759",
+        "scope": [
+            "non_recognition_calculation",
+            "import_and_feature_baseline",
+            "contract_entity_attribution",
+        ],
+    },
+    "approved_2_2_2_override": {
+        "source_kind": "INDEPENDENT_USER_APPROVED",
+        "version": None,
+        "commit": None,
+        "tree": None,
+        "approval_reference": (
+            "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
+        ),
+        "applies_after": [
+            "recognition_2_1_27",
+            "calculation_2_2_0_p1",
+        ],
+        "scope": [
+            "name_and_address_authority_with_internal_uuid",
+            "ramp_complete_form_identity_v2",
+            "remaining_unpaid_nonnegative",
+            "dynamic_cost_exclusion",
+        ],
+    },
+    "current_cloud_architecture": {
+        "source_kind": "CURRENT_CLOUD_ARCHITECTURE",
+        "version": None,
+        "commit": None,
+        "tree": None,
+        "business_semantics_profile": "calculation_2_2_0_p1",
+        "scope": [
+            "postgresql_authority",
+            "revision_idempotency_audit",
+            "jobs_sse_validated_snapshots",
+        ],
+    },
+}
+COMPOSITE_ORACLE_EXECUTION_ORDER = (
+    "recognition_2_1_27",
+    "calculation_2_2_0_p1",
+    "approved_2_2_2_override",
+)
+ORACLE_AUDIT_REASON_CODES = frozenset(
+    {
+        "RECOGNITION_BASELINE_2_1_27",
+        "CALCULATION_BASELINE_2_2_0_P1",
+        "APPROVED_2_2_2_OVERRIDE",
+        "CURRENT_CLOUD_ARCHITECTURE",
+    }
+)
+_ORACLE_AUDIT_REASON_BY_PROFILE = {
+    "recognition_2_1_27": "RECOGNITION_BASELINE_2_1_27",
+    "calculation_2_2_0_p1": "CALCULATION_BASELINE_2_2_0_P1",
+    "approved_2_2_2_override": "APPROVED_2_2_2_OVERRIDE",
+    "current_cloud_architecture": "CURRENT_CLOUD_ARCHITECTURE",
+}
+REQUIRED_RULE_ORACLE_PROFILES = {
+    "ai.result_writeback": "calculation_2_2_0_p1",
+    "contract.attribution": "calculation_2_2_0_p1",
+    "finance.off_process": "approved_2_2_2_override",
+    "finance.six_metrics": "approved_2_2_2_override",
+    "finance.summary_views": "approved_2_2_2_override",
+    "import.contract_ledger": "calculation_2_2_0_p1",
+    "import.cost_code_dict": "calculation_2_2_0_p1",
+    "import.off_process_cost": "calculation_2_2_0_p1",
+    "import.project_area": "calculation_2_2_0_p1",
+    "import.project_budget": "calculation_2_2_0_p1",
+    "import.project_master": "calculation_2_2_0_p1",
+    "import.source_payment_lark": "calculation_2_2_0_p1",
+    "import.source_ramp": "approved_2_2_2_override",
+    "import.source_speed_lark": "calculation_2_2_0_p1",
+    "import.vendor_master": "calculation_2_2_0_p1",
+    "import.worker_roster": "calculation_2_2_0_p1",
+    "lifecycle.delete_restore": "calculation_2_2_0_p1",
+    "mutation.revision_idempotency": "current_cloud_architecture",
+    "recognition.cost_code": "recognition_2_1_27",
+    "recognition.project": "recognition_2_1_27",
+    "recognition.vendor": "recognition_2_1_27",
+    "split.rebuild": "calculation_2_2_0_p1",
+}
+_RULE_BASE_ORACLE_PROFILES = {
+    "finance.off_process": "calculation_2_2_0_p1",
+    "finance.six_metrics": "calculation_2_2_0_p1",
+    "finance.summary_views": "calculation_2_2_0_p1",
+    "import.source_ramp": "calculation_2_2_0_p1",
+}
 _NUMERIC_FIELDS = frozenset(
     {
         "amount",
@@ -257,6 +370,45 @@ def validate_migration_matrix(matrix: Mapping[str, Any]) -> dict[str, Any]:
     rules = payload.get("rules")
     if not isinstance(rules, list):
         raise SemanticParityError("semantic parity matrix rules must be a list")
+    raw_profiles = payload.get("oracle_profiles")
+    if not isinstance(raw_profiles, Mapping):
+        raise SemanticParityError("semantic parity oracle_profiles must be an object")
+    profile_ids = {str(profile_id) for profile_id in raw_profiles}
+    if profile_ids != set(REQUIRED_ORACLE_PROFILES):
+        raise SemanticParityError(
+            "semantic parity oracle profile set is incomplete or unexpected",
+            evidence={
+                "missing": sorted(set(REQUIRED_ORACLE_PROFILES) - profile_ids),
+                "unexpected": sorted(profile_ids - set(REQUIRED_ORACLE_PROFILES)),
+            },
+        )
+    profiles: dict[str, dict[str, Any]] = {}
+    for profile_id, expected in REQUIRED_ORACLE_PROFILES.items():
+        raw_profile = raw_profiles.get(profile_id)
+        if not isinstance(raw_profile, Mapping):
+            raise SemanticParityError(
+                f"semantic parity oracle profile is invalid for {profile_id}",
+                evidence={"oracle_profile": profile_id},
+            )
+        profile = dict(raw_profile)
+        mismatches = {
+            field: {
+                "expected": value,
+                "actual": (
+                    profile[field]
+                    if field in profile
+                    else {"missing": True}
+                ),
+            }
+            for field, value in expected.items()
+            if field not in profile or profile[field] != value
+        }
+        if mismatches:
+            raise SemanticParityError(
+                f"semantic parity oracle profile binding is invalid for {profile_id}",
+                evidence={"oracle_profile": profile_id, "mismatches": mismatches},
+            )
+        profiles[profile_id] = profile
 
     seen: set[str] = set()
     for index, raw_rule in enumerate(rules):
@@ -272,6 +424,22 @@ def validate_migration_matrix(matrix: Mapping[str, Any]) -> dict[str, Any]:
                 evidence={"index": index, "rule_id": rule_id},
             )
         seen.add(rule_id)
+        expected_profile = REQUIRED_RULE_ORACLE_PROFILES.get(rule_id)
+        oracle_profile = str(rule.get("oracle_profile") or "").strip()
+        if expected_profile is None or oracle_profile != expected_profile:
+            raise SemanticParityError(
+                f"semantic parity oracle_profile is invalid for {rule_id}",
+                evidence={
+                    "rule_id": rule_id,
+                    "expected": expected_profile,
+                    "actual": oracle_profile,
+                },
+            )
+        if "base_oracle_profile" in rule:
+            raise SemanticParityError(
+                f"semantic parity public rule exposes base_oracle_profile for {rule_id}",
+                evidence={"rule_id": rule_id},
+            )
         classification = str(rule.get("classification") or "").strip()
         if classification not in ALLOWED_CLASSIFICATIONS:
             raise SemanticParityError(
@@ -313,8 +481,152 @@ def validate_migration_matrix(matrix: Mapping[str, Any]) -> dict[str, Any]:
             "semantic parity matrix omits required business rules",
             evidence={"missing_rule_ids": missing_rules},
         )
+    payload["oracle_profiles"] = profiles
     payload["rules"] = [dict(rule) for rule in rules]
     return payload
+
+
+def _rule_oracle_audit_metadata(
+    rule: Mapping[str, Any],
+    *,
+    profiles: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Build evidence-only audit metadata without accepting caller values.
+
+    ``reason`` is an Oracle provenance enum, never a source-row payment,
+    workflow, memo, identity, amount, or business-revision field.
+    """
+
+    rule_id = str(rule["rule_id"])
+    profile_id = str(rule["oracle_profile"])
+    base_profile_id = _RULE_BASE_ORACLE_PROFILES.get(rule_id)
+    profile = profiles[profile_id]
+    reason = _ORACLE_AUDIT_REASON_BY_PROFILE.get(profile_id)
+    if reason not in ORACLE_AUDIT_REASON_CODES:
+        raise SemanticParityError(
+            f"oracle audit reason is unavailable for {rule_id}",
+            evidence={"rule_id": rule_id, "oracle_profile": profile_id},
+        )
+
+    source_kind = str(profile.get("source_kind") or "")
+    if source_kind == "EXACT_GIT_SOURCE":
+        oracle_version = str(profile["version"])
+        oracle_commit = str(profile["commit"])
+        oracle_tree = str(profile["tree"])
+    else:
+        oracle_version = None
+        oracle_commit = None
+        oracle_tree = None
+
+    approval_reference = (
+        str(profile["approval_reference"]).strip()
+        if profile.get("approval_reference")
+        else None
+    )
+    if reason == "APPROVED_2_2_2_OVERRIDE" and not approval_reference:
+        raise SemanticParityError(
+            f"approved oracle audit reference is missing for {rule_id}",
+            evidence={"rule_id": rule_id, "oracle_profile": profile_id},
+        )
+
+    participating_profiles = {profile_id}
+    if base_profile_id is not None:
+        participating_profiles.add(base_profile_id)
+    override_order = [
+        candidate
+        for candidate in COMPOSITE_ORACLE_EXECUTION_ORDER
+        if candidate in participating_profiles
+    ]
+    if profile_id == "current_cloud_architecture":
+        override_order.append(profile_id)
+    expected_chain = [
+        *([base_profile_id] if base_profile_id is not None else []),
+        profile_id,
+    ]
+    if override_order != expected_chain:
+        raise SemanticParityError(
+            f"oracle override order is invalid for {rule_id}",
+            evidence={
+                "rule_id": rule_id,
+                "expected": expected_chain,
+                "actual": override_order,
+            },
+        )
+
+    return {
+        "oracle_profile": profile_id,
+        "oracle_version": oracle_version,
+        "oracle_commit": oracle_commit,
+        "oracle_tree": oracle_tree,
+        "reason": reason,
+        "approval_reference": approval_reference,
+        "override_order": override_order,
+    }
+
+
+def oracle_rule_audit_metadata(
+    rule_id: str,
+    *,
+    matrix: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return immutable per-rule Oracle evidence metadata."""
+
+    validated = validate_migration_matrix(
+        load_migration_matrix() if matrix is None else matrix
+    )
+    selected = next(
+        (
+            rule
+            for rule in validated["rules"]
+            if str(rule.get("rule_id") or "") == str(rule_id)
+        ),
+        None,
+    )
+    if selected is None:
+        raise SemanticParityError(
+            f"oracle audit rule is unknown: {rule_id}",
+            evidence={"rule_id": str(rule_id)},
+        )
+    return _rule_oracle_audit_metadata(
+        selected,
+        profiles=validated["oracle_profiles"],
+    )
+
+
+def composite_oracle_contract(
+    matrix: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return the complete, ordered rule-to-oracle release contract.
+
+    Profile metadata alone is insufficient release provenance: a rule could be
+    silently reassigned while leaving that metadata unchanged.  This contract
+    therefore binds the validated rule mapping, each approved rule's
+    mechanically generated override order and approval reference, and the
+    required execution order.
+    """
+
+    validated = validate_migration_matrix(
+        load_migration_matrix() if matrix is None else matrix
+    )
+    profiles = validated["oracle_profiles"]
+    rules = []
+    for rule in sorted(validated["rules"], key=lambda item: str(item["rule_id"])):
+        rules.append(
+            {
+                "rule_id": str(rule["rule_id"]),
+                **_rule_oracle_audit_metadata(
+                    rule,
+                    profiles=profiles,
+                ),
+            }
+        )
+    return {
+        "schema_version": "costflow.composite_oracle_contract.v2",
+        "matrix_schema_version": validated["schema_version"],
+        "oracle_profiles": profiles,
+        "rule_bindings": rules,
+        "execution_order": list(COMPOSITE_ORACLE_EXECUTION_ORDER),
+    }
 
 
 def compare_semantic_records(
@@ -696,6 +1008,11 @@ def run_business_semantic_parity_gate(
         view_differences = _view_differences(
             legacy=legacy, cloud=cloud, uncovered=uncovered
         )
+        actual_view_differences = _actual_view_differences(
+            legacy=legacy,
+            cloud=cloud,
+            uncovered=uncovered,
+        )
     except SemanticParityError:
         uncovered.append("evidence.semantic_shape")
         return _red_gate(
@@ -710,6 +1027,7 @@ def run_business_semantic_parity_gate(
         and bool(leaf_result["ready"])
         and not operation_differences
         and not view_differences
+        and not actual_view_differences
         and not uncovered
         and unauthorized_changes == 0
     )
@@ -720,6 +1038,7 @@ def run_business_semantic_parity_gate(
         "leaf_multiset": leaf_result,
         "operation_differences": operation_differences,
         "view_differences": view_differences,
+        "actual_view_differences": actual_view_differences,
         "uncovered": uncovered,
         "unauthorized_changes": unauthorized_changes,
     }
@@ -791,7 +1110,7 @@ def _append_amount_conservation_differences(
         totals: dict[str, Decimal] = {}
         for row in rows:
             parent_identity = str(row.get("parent_stable_identity") or "")
-            if not parent_identity or bool(row["deleted"]):
+            if not parent_identity or bool(row["deleted"]) or not bool(row["effective"]):
                 continue
             totals[parent_identity] = totals.get(parent_identity, Decimal()) + _decimal(
                 row["amount"], field="amount"
@@ -817,9 +1136,15 @@ def _append_amount_conservation_differences(
     candidate_totals = totals_by_parent(candidate_rows)
     for parent_identity in sorted(expected_parent_ids):
         expected = _decimal(parent_amounts[parent_identity], field="parent_amount")
+        if (
+            parent_identity in observed_parent_ids
+            and parent_identity not in reference_totals
+            and parent_identity not in candidate_totals
+        ):
+            continue
         reference_total = reference_totals.get(parent_identity, Decimal())
         candidate_total = candidate_totals.get(parent_identity, Decimal())
-        if reference_total == candidate_total:
+        if reference_total == expected and candidate_total == expected:
             continue
         differences.append(
             {
@@ -906,10 +1231,24 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
     if not isinstance(release_identity, Mapping):
         uncovered.append("scenario.release_identity")
     else:
-        for field, length in (("commit", 40), ("tree", 40), ("source_archive_sha256", 64)):
+        if release_identity.get("release_version") != "2.2.2":
+            uncovered.append("scenario.release_identity.release_version")
+        for field, length in (
+            ("commit", 40),
+            ("tree", 40),
+            ("source_archive_sha256", 64),
+            ("migration_ledger_hash", 64),
+            ("canonical_snapshot_sha256", 64),
+            ("fixture_manifest_sha256", 64),
+            ("runtime_manifest_sha256", 64),
+            ("oracle_profile_hash", 64),
+            ("database_fingerprint", 64),
+        ):
             value = str(release_identity.get(field) or "").strip().lower()
             if len(value) != length or any(character not in "0123456789abcdef" for character in value):
                 uncovered.append(f"scenario.release_identity.{field}")
+        if not str(release_identity.get("source_archive_path") or "").strip():
+            uncovered.append("scenario.release_identity.source_archive_path")
     for revision_key in ("project_master_revision", "cost_code_dict_revision"):
         value = scenario.get(revision_key)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -923,6 +1262,13 @@ def _scenario_uncovered(scenario: Mapping[str, Any]) -> list[str]:
     parent_amounts = scenario.get("parent_amounts")
     if not isinstance(parent_amounts, Mapping) or not parent_amounts:
         uncovered.append("scenario.parent_amounts")
+    source_parent_amounts = scenario.get("source_parent_amounts")
+    if not isinstance(source_parent_amounts, Mapping) or not source_parent_amounts:
+        uncovered.append("scenario.source_parent_amounts")
+    elif isinstance(parent_amounts, Mapping) and set(map(str, source_parent_amounts)) != set(
+        map(str, parent_amounts)
+    ):
+        uncovered.append("scenario.parent_amount_identity_mismatch")
     operations = tuple(str(item) for item in scenario.get("operation_sequence") or ())
     for required in REQUIRED_OPERATION_SEQUENCE:
         if required not in operations:
@@ -971,12 +1317,13 @@ def _runner_binding_uncovered(
             "engine": "postgresql",
             "mode": "shadow",
             "source_record_count": manifest.get("record_count"),
+            "database_fingerprint": _mapping_or_empty(
+                scenario.get("release_identity")
+            ).get("database_fingerprint"),
         }
         for field, value in postgres_expected.items():
             if postgres_binding.get(field) != value:
                 uncovered.append(f"runner.cloud.postgres_binding.{field}")
-        if not str(postgres_binding.get("database_fingerprint") or "").strip():
-            uncovered.append("runner.cloud.postgres_binding.database_fingerprint")
     return uncovered
 
 
@@ -1108,7 +1455,27 @@ def _compare_view_payloads(
         {"view": view, "comparison": comparison, **difference}
         for difference in record_differences
     ]
-    for field in ("summary", "revision", "content_hash"):
+    for side, payload in (("reference", reference), ("candidate", candidate)):
+        expected_hash = canonical_evidence_hash(
+            {
+                "details": payload.get("details"),
+                "footer": payload.get("footer"),
+                "summary": payload.get("summary"),
+            }
+        )
+        if str(payload.get("content_hash") or "") != expected_hash:
+            differences.append(
+                {
+                    "view": view,
+                    "comparison": comparison,
+                    "field": "content_hash",
+                    "side": side,
+                    "reference": expected_hash,
+                    "candidate": payload.get("content_hash"),
+                    "kind": "view_content_hash_invalid",
+                }
+            )
+    for field in ("footer", "summary", "revision", "content_hash"):
         reference_value = _canonical_nested(reference.get(field))
         candidate_value = _canonical_nested(candidate.get(field))
         if reference_value == candidate_value and field in reference and field in candidate:
@@ -1124,6 +1491,122 @@ def _compare_view_payloads(
             }
         )
     return differences
+
+
+def _actual_view_differences(
+    *,
+    legacy: Mapping[str, Any],
+    cloud: Mapping[str, Any],
+    uncovered: list[str],
+) -> list[dict[str, Any]]:
+    legacy_views = _mapping_or_empty(legacy.get("views"))
+    actual_views = _mapping_or_empty(cloud.get("actual_views"))
+    clients = _mapping_or_empty(cloud.get("clients"))
+    differences: list[dict[str, Any]] = []
+    for view in REQUIRED_VIEW_KEYS:
+        oracle_payload = _mapping_or_empty(legacy_views.get(view))
+        reference = _mapping_or_empty(actual_views.get(view))
+        if not _valid_view_payload(oracle_payload):
+            uncovered.append(f"actual_view.{view}.oracle_payload")
+            continue
+        if not _valid_view_payload(reference):
+            uncovered.append(f"actual_view.{view}.payload")
+            continue
+        try:
+            oracle_surface = reference_view_surface(view, oracle_payload)
+            actual_surface = rebuild_actual_view_surface(view, reference)
+        except SemanticViewSurfaceError as exc:
+            uncovered.append(f"actual_view.{view}.{exc.code}")
+            continue
+        differences.extend(
+            {
+                "view": view,
+                "comparison": "legacy_oracle_to_actual",
+                **difference,
+            }
+            for difference in compare_view_surfaces(oracle_surface, actual_surface)
+        )
+        for account in ("account_a", "account_b"):
+            account_views = _mapping_or_empty(
+                _mapping_or_empty(clients.get(account)).get("actual_views")
+            )
+            candidate = _mapping_or_empty(account_views.get(view))
+            if not _valid_view_payload(candidate):
+                uncovered.append(f"client.{account}.actual_view.{view}.payload")
+                continue
+            try:
+                candidate_surface = rebuild_actual_view_surface(view, candidate)
+            except SemanticViewSurfaceError as exc:
+                uncovered.append(
+                    f"client.{account}.actual_view.{view}.{exc.code}"
+                )
+                continue
+            differences.extend(
+                {
+                    "view": view,
+                    "comparison": f"legacy_oracle_to_{account}_actual",
+                    **difference,
+                }
+                for difference in compare_view_surfaces(
+                    oracle_surface,
+                    candidate_surface,
+                )
+            )
+            for field in (
+                "details",
+                "footer",
+                "summary",
+                "revision",
+                "content_hash",
+                "canonical_surface_hash",
+            ):
+                if _canonical_nested(reference.get(field)) == _canonical_nested(
+                    candidate.get(field)
+                ):
+                    continue
+                differences.append(
+                    {
+                        "view": view,
+                        "comparison": f"actual_view_to_{account}",
+                        "field": field,
+                        "reference": reference.get(field),
+                        "candidate": candidate.get(field),
+                        "kind": "actual_view_field_mismatch",
+                    }
+                )
+            if _canonical_nested(
+                _actual_business_source(reference.get("source"))
+            ) != _canonical_nested(_actual_business_source(candidate.get("source"))):
+                differences.append(
+                    {
+                        "view": view,
+                        "comparison": f"actual_view_to_{account}",
+                        "field": "source",
+                        "reference": _actual_business_source(reference.get("source")),
+                        "candidate": _actual_business_source(candidate.get("source")),
+                        "kind": "actual_view_field_mismatch",
+                    }
+                )
+    return differences
+
+
+def _actual_business_source(value: Any) -> Any:
+    """Exclude per-account preferences while retaining business source binding."""
+
+    if not isinstance(value, Mapping):
+        return value
+    source = deepcopy(dict(value))
+    snapshot = source.get("snapshot")
+    if isinstance(snapshot, Mapping):
+        snapshot = deepcopy(dict(snapshot))
+        payload = snapshot.get("payload")
+        if isinstance(payload, Mapping):
+            payload = deepcopy(dict(payload))
+            payload.pop("preferences", None)
+            snapshot["payload"] = payload
+        source["snapshot"] = snapshot
+    source.pop("snapshot_hash", None)
+    return source
 
 
 def _semantic_shape_gaps(
@@ -1193,6 +1676,7 @@ def _red_gate(
         },
         "operation_differences": [],
         "view_differences": [],
+        "actual_view_differences": [],
         "uncovered": list(uncovered),
         "unauthorized_changes": unauthorized_changes,
     }
@@ -1215,6 +1699,7 @@ def _valid_record_list(value: Any, *, require_nonempty: bool) -> bool:
 def _valid_view_payload(value: Mapping[str, Any]) -> bool:
     return (
         _valid_record_list(value.get("details"), require_nonempty=False)
+        and isinstance(value.get("footer"), (Mapping, list))
         and isinstance(value.get("summary"), Mapping)
         and bool(str(value.get("revision") or "").strip())
         and bool(str(value.get("content_hash") or "").strip())

@@ -7,8 +7,11 @@ inventing local field names.
 
 ## Non-Negotiable Rules
 
-- `flow_transactions` remains the local source fact table for Speed Lark,
-  Payment Lark and Ramp rows.
+- PostgreSQL `source_transactions` and its authoritative projections are the
+  sole shared-business facts for Speed Lark, Payment Lark and Ramp rows.
+- Shipping desktop code has zero shared-business SQLite read/write/fallback,
+  `SyncEngine` and `sync_queue` reachability. A verified API snapshot may be
+  filtered, sorted and formatted locally, but not used as offline authority.
 - `legacy_lark_ramp_transformer.py` remains frozen.
 - Project master data comes from `inputs/Master Data in Speed Sage.xlsx`,
   sheet `Project`.
@@ -20,6 +23,9 @@ inventing local field names.
 - Amount rollups must use leaf `SplitRow.split_amount` whenever the amount has
   been split by project or cost code.
 - The same field key must mean the same thing in every view.
+- Project/address, vendor-name and cost-code recognition follow the 2.1.27
+  recognition profile. Other calculation and feature semantics default to the
+  mature 2.2.0 P1 profile, followed by approved 2.2.2 overrides.
 
 ## Field Key Prefixes
 
@@ -27,7 +33,7 @@ inventing local field names.
 | --- | --- | --- |
 | `flow_*` | Source transaction or flow-level value | `flow_amount`, `flow_cost_code` |
 | `source_*` | Raw source artifact or token metadata | `source_key`, `source_project_token` |
-| `recognized_*` | System-recognized local SQL cache values | `recognized_project_id` |
+| `recognized_*` | Server-recognized authoritative values | `recognized_project_id` |
 | `project_*` | Master or profile project fields | `project_id`, `project_type` |
 | `vendor_*` | Master or profile vendor fields | `vendor_id`, `vendor_number`, `vendor_name` |
 | `scope_*` | Explanation-of-Scope cost-code fields | `scope_cost_code` |
@@ -51,9 +57,35 @@ CostFlow must distinguish two different cost-code concepts:
 Views can display both. Formula grouping by cost category should use
 `scope_cost_code`; source traceability should preserve `flow_cost_code`.
 
+## Runtime Presentation Structure
+
+Every authoritative grid row uses `runtime_presentation.v1` from the PostgreSQL
+provider through page merge, desktop validation, grid/export and BUSINESS
+evidence. Structural fields appear both at row top level and inside `values`;
+the two copies must be exactly equivalent.
+
+| Field | Meaning |
+| --- | --- |
+| `presentation_schema_version` | Exact supported presentation contract |
+| `row_key` / `row_id` | Stable runtime row identity / source presentation identity |
+| `source_key` / `record_key` | Complete source-record identity, or both blank for non-source entities |
+| `entity_type` / `entity_id` | Stable PostgreSQL mutation/readback identity |
+| `row_kind` / `level` / `parent_row_key` | Ordered hierarchy; every parent must precede its child |
+| `record_id` / `cost_code_level` / `is_group` | Source linkage and structural level/group facts |
+| `merge_group` / `shared_columns` / `span_overrides` | Server-owned merge/span presentation |
+| `default_collapsed` | Server-owned initial hierarchy state |
+| `footer_own` | Amounts owned by this exact row for footer aggregation |
+
+Missing/duplicate/conflicting identities, invalid levels, child-before-parent
+ordering, orphaned hierarchy or invalid merge/footer ownership fail closed.
+Cost Code rows additionally carry the complete 38-field display contract; the
+desktop must not infer omitted structure or fill missing business amounts.
+
 ## Source Transaction Fields
 
-These fields come from `flow_transactions`.
+These logical fields come from PostgreSQL `source_transactions` and the
+revision-bound source read model. Legacy `flow_transactions` names below are
+compatibility field aliases, not a local authority contract.
 
 | Field Key | Label | Source Column | Editable | Audit |
 | --- | --- | --- | --- | --- |
@@ -81,11 +113,11 @@ These fields come from `flow_transactions`.
 | `flow_split_basis` | Split Basis | `split_basis` | No | Trace only |
 | `flow_remark` | Remark | `remark` | Yes | Audit |
 
-## Planned Physical Columns on `flow_transactions`
+## Authoritative Recognition Fields
 
-These columns are local SQL cache fields written by recognition services. User
-overrides still live in cloud mapping tables and are written back to these cache
-columns after sync.
+These values are written by server-side recognition/mapping jobs. User
+overrides remain authoritative PostgreSQL overlay/mapping rows; clients never
+write a second local copy as business authority.
 
 | Field Key | Column | Meaning |
 | --- | --- | --- |
@@ -161,28 +193,35 @@ Allowed `project_area_type` values:
 | `summary_latest_progress` | 项目最新进度 | `project_latest_progress` | Yes |
 | `summary_area_type` | 面积类型 | `project_area_type` | Yes |
 | `summary_area` | 面积 | `building_area` or `living_area` | No |
-| `summary_budget_amount` | 预算金额 | Sum `budget_rows.budget_amount` by project | No |
+| `summary_budget_amount` | 预算金额 | Current workbook budget by project/cost code; if absent, active legacy budget rows; if neither exists, zero | No |
 | `summary_budget_unit_metric` | 预算单方指标 | `summary_budget_amount / summary_area` | No |
-| `summary_incurred_cost` | 已发生成本 | `signed_contract_amount + uncontracted_direct_payment_amount` | No |
-| `summary_pending_cost` | 待发生成本 | `override_pending_cost` else default formula | Yes override |
+| `summary_incurred_cost` | 已发生成本 | Per cost code: `max(contract commitment, attributed paid)` when contracted; otherwise attributed paid | No |
+| `summary_pending_cost` | 待发生成本 | Project override, else sum per-code `max(budget - incurred, 0)` | Yes override |
 | `summary_pending_cost_note` | 待发生成本说明 | Auto detail + user note | Yes |
 | `summary_dynamic_cost` | 动态成本 | `summary_incurred_cost + summary_pending_cost` | No |
 | `summary_dynamic_unit_metric` | 动态成本单方指标 | `summary_dynamic_cost / summary_area` | No |
 | `summary_budget_overrun` | 预算超支金额 | `max(summary_dynamic_cost - summary_budget_amount, 0)` | No |
-| `summary_paid_amount` | 已支付金额 | Sum leaf `split_amount` by project | No |
+| `summary_paid_amount` | 已支付金额 | Sum eligible attributed leaf payment net amount, including refunds | No |
 | `summary_paid_dynamic_ratio` | 已支付金额占动态成本比例 | `summary_paid_amount / summary_dynamic_cost` | No |
-| `summary_remaining_payment` | 剩余待支付金额 | `summary_dynamic_cost - summary_paid_amount` | No |
+| `summary_remaining_payment` | 剩余待支付金额 | `max(summary_dynamic_cost - summary_paid_amount, 0)` | No |
 | `summary_weekly_report` | 成本周报 | Report link/action | No |
 | `summary_source_project_tokens` | 本行所包含的 lark ramp 识别项目 | `project_mapping` + source tokens | Yes mapping editor |
 
 ## Formula Defaults
 
-- `uncontracted_direct_payment_amount`: sum of leaf `SplitRow.split_amount`
-  where the split row is not linked to a signed contract or contract ledger row.
-- `signed_contract_amount`: sum of signed/confirmed contract ledger amounts for
-  the project. Contract state values are defined in `SUPABASE_SCHEMA.md`.
-- `summary_pending_cost`: default `max(summary_budget_amount -
-  summary_incurred_cost, 0)` unless a user override exists.
+- For a contracted cost code, incurred is the greater of eligible commitment
+  and eligible attributed payment; it is not their sum.
+- For an uncontracted cost code, incurred is its eligible attributed payment
+  net amount.
+- Default pending is clamped per cost code before aggregation; a project-level
+  manual pending override wins.
+- “Include in dynamic cost = no”, rejected and recalled parents and their
+  payment children remain queryable but are excluded from every financial and
+  report total.
+- At most one current budget version is allowed. Multiple current versions fail
+  closed; no current version falls back to active legacy budget rows, then zero.
+  A lone current version with only a project total remains authoritative at the
+  project boundary; it does not create a synthetic cost-code budget.
 
 ## Mapping Editor Fields
 
@@ -199,8 +238,38 @@ The `summary_source_project_tokens` cell opens a mapping editor with:
 - add/remove checkbox
 - affected flow detail preview
 
-Saving writes `project_mapping`, updates local `flow_transactions.recognized_*`
-cache columns and writes `audit_log`.
+Saving submits a revision/OCC-protected API mutation, writes the PostgreSQL
+`project_mapping` and audit/change event, queues the authoritative compute job,
+then refreshes all dependent views from one verified revision.
+
+## Ramp Complete-Form Identity v2 Fields
+
+Ramp users upload a complete selected form, not an increment. Both form
+adapters normalize into one Ramp collection:
+
+| Field Key | Meaning |
+| --- | --- |
+| `source_form_key` | `other_ramp` or `construction_ramp`; adapter, provenance and retirement scope only |
+| `identity_version` | `ramp.identity.v2` |
+| `transaction_parent_hash` | SHA-256 of trimmed required `Receipts Link`; URL is not exposed in the key |
+| `canonical_fingerprint` | SHA-256 of the approved nine stable canonical fields; excludes amount, Link, External ID and file position |
+| `occurrence_ordinal` | Persisted ordinal within the unified Ramp scope; never renumbered or reused |
+| `raw_row_hash` | Complete original header/value row, including unknown columns, for audit |
+| `canonical_content_hash` | Versioned canonical business content for revision/idempotency/parity |
+| `retirement_reason` | Tombstone reason; source and overlay history are not physically deleted |
+
+The row key is:
+
+```text
+ramp:txn:<transaction_parent_hash>:line:<canonical_fingerprint>:occ:<persistent_ordinal>
+```
+
+`Receipts Link` is required. `Transaction Link` is optional, but when present
+must equal `Receipts Link`. Equal Link values may still contain multiple fee
+lines. Exact retransmission is a business no-op (an audit receipt is allowed);
+unknown-column-only changes alter `raw_row_hash` but not business revision.
+Migration 042 adds these fields, Ramp uniqueness/retirement indexes and matching
+receipt fields on `source_import_batches`.
 
 ## Budget Fields
 
@@ -259,6 +328,14 @@ Budget header detection must scan candidate header rows instead of assuming row
 | `labor_state` | 识别状态 | System/user |
 | `labor_confidence` | 识别置信度 | System |
 | `labor_remark` | 备注 | User |
+| `wk_applied_amount` | Applied Amount | Server-derived worker/source match; first stable trade row only |
+| `_wk_match_key` | Footer Match Key | Hidden server identity for exact worker amount de-duplication |
+
+`wk_applied_amount` is read-only. The same normalized worker name may have
+multiple trade rows, but only its first persistent row displays the applied
+amount; `_wk_match_key` prevents footer duplication. Distinct worker names and
+suppliers remain independent. The off-process `op_paid_amount` field is likewise
+read-only and is derived only from active authoritative payment children.
 
 ## Audit Strategy
 
@@ -268,3 +345,6 @@ Budget header detection must scan candidate header rows instead of assuming row
 - Override fields show both default formula value and user override value.
 - Source data refresh conflicts write `conflict_log` and can be traced from the
   affected cell detail dialog.
+- Ramp complete-form reconciliation protects manual overlays with a
+  revision-bound preview/confirm contract. Retired overlays become
+  `inactive_due_to_source_retirement`; they are not overwritten or deleted.

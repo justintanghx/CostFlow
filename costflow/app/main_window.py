@@ -53,6 +53,7 @@ from PyQt6.QtWidgets import (
 
 from costflow.app.controllers import (
     AnalysisMixin,
+    AuthorityAccessMixin,
     CloudAuthorityMixin,
     DownloadMixin,
     EditingMixin,
@@ -61,6 +62,7 @@ from costflow.app.controllers import (
     GridMixin,
     NavigationMixin,
     PersistenceMixin,
+    ProjectMappingMixin,
     ProjectResolutionMixin,
     RefreshMixin,
     SourceDataMixin,
@@ -113,6 +115,8 @@ HEADER_FILTER_BLANK_TOKEN = "__cf_header_blank__"
 
 
 class MainWindow(
+    AuthorityAccessMixin,
+    ProjectMappingMixin,
     CloudAuthorityMixin,
     ProjectResolutionMixin,
     PersistenceMixin,
@@ -130,11 +134,16 @@ class MainWindow(
 ):
     NO_DOOR_VALUE = "__NO_DOOR__"
     _v2_session_loss_signal = pyqtSignal()
+    _v2_session_boundary_signal = pyqtSignal(object)
 
     def __init__(self):
         super().__init__()
         self._v2_session_loss_signal.connect(
             self._v2_flush_presence_warning,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._v2_session_boundary_signal.connect(
+            self._v2_on_cloud_session_boundary,
             Qt.ConnectionType.QueuedConnection,
         )
         # 产品名(与「软件信息」about_content.APP_NAME 一致); 旧名「Lark&Ramp数据中心」已退役。
@@ -315,121 +324,11 @@ class MainWindow(
             sess = None
         return sess.user_id if (sess is not None and getattr(sess, "user_id", "")) else "local"
 
-    def _v2_business_api_mode(self) -> bool:
-        """Return whether this desktop session is using the business API as authority."""
-        db = self.__dict__.get("_costflow_db")
-        if db is None:
-            return False
-        try:
-            from costflow.services.business_api_read_models import business_api_read_models_enabled
-
-            return bool(business_api_read_models_enabled(db))
-        except Exception:
-            return False
-
-    def _v2_guard_edit(self, title: str, *, scope=None) -> bool:
-        """粗粒度编辑权限闸 (Phase 1.5 权限闸) —— 改业务数据前先问一句「你有权改吗」。
-
-        返回 ``True`` = 当前操作者可改; 否则弹一句友好提示并返回 ``False``(调用方据此直接 return)。
-
-        - 离线 / 未登录 / 测试 → ``_current_user_id()`` 落到 ``"local"`` 超级管理员
-          (见 :meth:`_current_user_id` 与 ``PermissionService.user_context``),所以单机
-          与整套测试永远放行,行为零变化。
-        - 权限层意外报错 → 按「检查失败」拦下(与原有内联闸一致,失败即关门更安全)。
-
-        这是「粗闸」: super_admin / admin / special_editor 放行; guest / 停用 / 未授权拦下。
-        editor 的「按项目」细粒度放行留到 Phase 5(届时给本闸传 ``scope`` 细化),在那之前
-        editor 走粗闸会被拦——这正是「多人同步上线前先把没权限的写入口堵住」的保守取舍。
-        """
-        # ★硬化 A4 旧版本只读闸: 版本过旧时一切业务编辑都拦下(owner 决策: 旧版除提醒更新外只能阅读)。
-        # 用 __dict__.get 而非 getattr: 测试里的 stub window 未跑 __init__, 对未设属性 getattr 会触发
-        # Qt「super-class __init__ 未调用」RuntimeError(default 不生效); __dict__ 取值不碰 Qt 属性机制。
-        ro = self.__dict__.get("_costflow_readonly_reason")
-        if ro:
-            QMessageBox.warning(
-                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再编辑。"
-            )
-            return False
-        session_ro = self.__dict__.get("_costflow_session_readonly_reason")
-        if session_ro:
-            QMessageBox.warning(
-                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再编辑。"
-            )
-            return False
-        if getattr(self, "_costflow_db", None) is None:
-            return True
-        try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
-
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
-                ACTION_EDIT_BUSINESS,
-                scope=scope or {},
-            )
-        except Exception as e:
-            QMessageBox.warning(self, title, f"权限检查失败：\n{e}")
-            return False
-        if not decision.allowed:
-            QMessageBox.warning(self, title, f"当前用户无编辑权限：\n{decision.reason}")
-            return False
-        return True
-
-    def _v2_guard_import(self, action: str, title: str = "导入") -> bool:
-        """导入分项权限闸 (权限重做 Step4) —— 某类导入前先问「这个用户能导入这一项吗」。
-
-        与 :meth:`_v2_guard_edit` 同源(离线 / 未登录 / 测试落 ``local`` 超管放行; 旧版本只读拦下;
-        权限层报错保守拦下), 但检查的是**具体的 import_* 操作**(编辑者默认全部可导入, 管理员可在
-        「用户管理 → 权限配置」里对某用户单独 deny 某项导入)。``action`` 取 ``ACTION_IMPORT_*``。"""
-        ro = self.__dict__.get("_costflow_readonly_reason")
-        if ro:
-            QMessageBox.warning(
-                self, title, f"软件版本过旧，已进入只读模式：\n{ro}\n\n请更新到最新版后再导入。"
-            )
-            return False
-        session_ro = self.__dict__.get("_costflow_session_readonly_reason")
-        if session_ro:
-            QMessageBox.warning(
-                self, title, f"当前离线会话已进入只读模式：\n{session_ro}\n\n请联网重新登录后再导入。"
-            )
-            return False
-        if getattr(self, "_costflow_db", None) is None:
-            return True
-        try:
-            from costflow.services.permissions import PermissionService
-
-            decision = PermissionService(self._costflow_db).check(self._current_user_id(), action)
-        except Exception as e:
-            QMessageBox.warning(self, title, f"权限检查失败：\n{e}")
-            return False
-        if not decision.allowed:
-            QMessageBox.warning(self, title, f"当前用户无该项导入权限：\n{decision.reason}")
-            return False
-        return True
-
     def _v2_enqueue_sync(
         self, entity_type: str, entity_key, payload: dict, *, action: str = "upsert"
     ) -> None:
-        """Phase 4 M4.1: 业务写入成功后, 往「待同步队列」排一条(联网时 SyncEngine 抽干推云)。
-
-        - ``payload`` 须含 ``org_id`` 与该实体的主键列(供抽干时重读本地权威整行)。
-        - **仅在云端已配置时入队**(单机/未配置/测试不积压, 见风险 R12)。改名等改主键的操作,
-          对「新主键」与「旧主键」各排一条即可——抽干按主键重读本地真实状态(旧的已软删→推 tombstone)。
-        - 入队失败只打印、**绝不连累本地写入**(本地优先, 同步是后台尽力而为)。
-        """
-        try:
-            cloud = getattr(self, "_costflow_cloud", None)
-            if cloud is None or not cloud.is_configured or self._costflow_db is None:
-                return
-            from costflow.db import SyncQueueDAO
-
-            SyncQueueDAO(self._costflow_db).enqueue(
-                entity_type=entity_type,
-                entity_key=str(entity_key),
-                action=action,
-                payload=payload,
-            )
-        except Exception as e:
-            self._v2_log_sync_warning("_v2_enqueue_sync", e)
+        """Retired compatibility seam; 2.2.2 never creates a local sync item."""
+        del entity_type, entity_key, payload, action
 
     def _v2_log_sync_warning(self, context: str, exc: Exception) -> None:
         """同步入队/写失败 → 记到可查错误日志(``error_<date>.log``)。
@@ -852,9 +751,15 @@ class MainWindow(
         except Exception:
             pass
 
-    def _v2_stop_worker_for_update_apply(self, worker, label: str, *, wait_ms: int = 1500) -> None:
+    def _v2_stop_worker_for_update_apply(
+        self,
+        worker,
+        label: str,
+        *,
+        wait_ms: int = 1500,
+    ) -> bool:
         if worker is None:
-            return
+            return True
         for method_name in ("stop", "cancel", "request_abort", "requestInterruption"):
             method = getattr(worker, method_name, None)
             if not callable(method):
@@ -865,22 +770,31 @@ class MainWindow(
                 self._v2_log_update_apply_shutdown(
                     f"update_shutdown {label}.{method_name}_failed {type(e).__name__}: {e}"
                 )
-        wait = getattr(worker, "wait", None)
-        if not callable(wait):
-            return
         try:
             is_running = getattr(worker, "isRunning", None)
             should_wait = True
             if callable(is_running):
                 should_wait = bool(is_running())
-            if should_wait:
+            wait = getattr(worker, "wait", None)
+            if should_wait and callable(wait):
                 wait(int(wait_ms))
             if callable(is_running) and is_running():
                 self._v2_log_update_apply_shutdown(f"update_shutdown {label}_still_running")
-            else:
-                self._v2_log_update_apply_shutdown(f"update_shutdown {label}_stopped")
+                return False
+            self._v2_log_update_apply_shutdown(f"update_shutdown {label}_stopped")
+            return True
         except Exception as e:  # noqa: BLE001
+            if (
+                isinstance(e, RuntimeError)
+                and "wrapped c/c++ object" in str(e).casefold()
+                and "has been deleted" in str(e).casefold()
+            ):
+                self._v2_log_update_apply_shutdown(
+                    f"update_shutdown {label}_already_deleted"
+                )
+                return True
             self._v2_log_update_apply_shutdown(f"update_shutdown {label}.wait_failed {type(e).__name__}: {e}")
+            return False
 
     def _v2_prepare_for_update_apply(self, phase: str) -> None:
         phase = str(phase or "update")
@@ -944,6 +858,9 @@ class MainWindow(
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
             "_v2_cloud_change_worker",
+            "_v2_permission_snapshot_worker",
+            "_v2_project_mapping_read_worker",
+            "_v2_project_mapping_mutation_worker",
         ):
             self._v2_stop_worker_for_update_apply(getattr(self, attr_name, None), attr_name)
         current_analysis_worker = getattr(
@@ -985,8 +902,42 @@ class MainWindow(
             self._v2_log_update_apply_shutdown(f"update_shutdown checkpoint_failed {type(e).__name__}: {e}")
         self._v2_log_update_apply_shutdown(f"update_shutdown done ({phase})")
 
-    def _v2_stop_running_qthreads_for_close(self) -> None:
-        cloud_workers = list(getattr(self, "_v2_cloud_workers", ()) or ())
+    def _v2_stop_running_qthreads_for_close(self, *, wait_ms: int = 3000) -> bool:
+        permission_workers_stopped = True
+        try:
+            from costflow.views.user_management_dialog import (
+                drain_detached_permission_workers,
+            )
+
+            permission_workers_stopped = drain_detached_permission_workers(
+                wait_ms=wait_ms
+            )
+            if not permission_workers_stopped:
+                self._v2_log_update_apply_shutdown(
+                    "permission worker shutdown timed out"
+                )
+        except Exception as exc:  # noqa: BLE001 - close path is best-effort
+            permission_workers_stopped = False
+            self._v2_log_update_apply_shutdown(
+                "permission worker shutdown failed "
+                f"{type(exc).__name__}: {exc}"
+            )
+        cloud_workers = list(
+            getattr(self, "_v2_close_pending_workers", ()) or ()
+        )
+        cloud_workers.extend(list(getattr(self, "_v2_cloud_workers", ()) or ()))
+        cloud_workers.extend(
+            worker
+            for worker in (
+                self.__dict__.get("_v2_permission_snapshot_worker"),
+                self.__dict__.get("_v2_project_mapping_read_worker"),
+                self.__dict__.get("_v2_project_mapping_mutation_worker"),
+                *(
+                    self.__dict__.get("_v2_scoped_bundle_workers") or {}
+                ).values(),
+            )
+            if worker is not None
+        )
         try:
             self._v2_on_cloud_session_lost("Window closed")
         except Exception:
@@ -1003,48 +954,67 @@ class MainWindow(
             "_v2_ai_cost_batch_worker",
             "_v2_grid_build_worker",
             "_v2_footer_warm_worker",
+            "_split_precompute_worker",
+            "_manual_source_import_worker",
+            "_v2_business_import_worker",
             "_business_api_source_read_worker",
             "_business_api_flow_projection_worker",
             "_business_api_analysis_projection_worker",
         ):
-            self._v2_stop_worker_for_update_apply(
-                getattr(self, attr_name, None),
-                f"close.{attr_name}",
-                wait_ms=3000,
+            worker = getattr(self, attr_name, None)
+            if worker is not None:
+                cloud_workers.append(worker)
+        current_analysis_worker = getattr(
+            self, "_business_api_analysis_projection_worker", None
+        )
+        cloud_workers.extend(
+            analysis_worker
+            for analysis_worker in list(
+                getattr(
+                    self,
+                    "_business_api_analysis_projection_workers",
+                    (),
+                )
+                or ()
             )
+            if analysis_worker is not current_analysis_worker
+        )
+        cloud_workers.extend(
+            source_worker
+            for source_worker in (
+                getattr(self, "source_refresh_workers", None) or {}
+            ).values()
+        )
+        self.source_refresh_workers = {}
+
+        pending_workers = []
         seen_cloud_workers: set[int] = set()
         for index, cloud_worker in enumerate(cloud_workers):
             identity = id(cloud_worker)
             if identity in seen_cloud_workers:
                 continue
             seen_cloud_workers.add(identity)
-            self._v2_stop_worker_for_update_apply(
+            if not self._v2_stop_worker_for_update_apply(
                 cloud_worker,
                 f"close._v2_cloud_workers[{index}]",
-                wait_ms=3000,
-            )
-        current_analysis_worker = getattr(
-            self, "_business_api_analysis_projection_worker", None
-        )
-        for index, analysis_worker in enumerate(
-            list(getattr(self, "_business_api_analysis_projection_workers", ()) or ())
-        ):
-            if analysis_worker is current_analysis_worker:
-                continue
-            self._v2_stop_worker_for_update_apply(
-                analysis_worker,
-                f"close._business_api_analysis_projection_workers[{index}]",
-                wait_ms=3000,
-            )
-        for source_key, source_worker in list(
-            (getattr(self, "source_refresh_workers", None) or {}).items()
-        ):
-            self._v2_stop_worker_for_update_apply(
-                source_worker,
-                f"close.source_refresh_workers[{source_key}]",
-                wait_ms=3000,
-            )
-        self.source_refresh_workers = {}
+                wait_ms=wait_ms,
+            ):
+                pending_workers.append(cloud_worker)
+        self._v2_close_pending_workers = tuple(pending_workers)
+        return permission_workers_stopped and not pending_workers
+
+    def _v2_schedule_close_after_workers_stop(self) -> None:
+        if bool(getattr(self, "_v2_close_retry_scheduled", False)):
+            return
+        self._v2_close_retry_scheduled = True
+        QTimer.singleShot(250, self._v2_retry_close_after_workers_stop)
+
+    def _v2_retry_close_after_workers_stop(self) -> None:
+        self._v2_close_retry_scheduled = False
+        if self._v2_stop_running_qthreads_for_close(wait_ms=0):
+            self.close()
+            return
+        self._v2_schedule_close_after_workers_stop()
 
     def _v2_start_forced_update(self, info) -> None:
         """模态下载+换码(强制更新路径)。成功→推同步+退出让助手换码重启; 失败→退回只读(兜底)。"""
@@ -1447,7 +1417,9 @@ class MainWindow(
     def closeEvent(self, event):
         # Production asks explicitly before exit. The default pytest fixture close stays
         # non-blocking; the close-entry regression opts back into this branch.
-        if not os.environ.get("PYTEST_CURRENT_TEST"):
+        if not bool(getattr(self, "_v2_close_confirmation_granted", False)) and not os.environ.get(
+            "PYTEST_CURRENT_TEST"
+        ):
             try:
                 from costflow.views.close_confirmation import confirm_application_close
 
@@ -1457,6 +1429,10 @@ class MainWindow(
             if not should_close:
                 event.ignore()
                 return
+        self._v2_close_confirmation_granted = True
+        if bool(getattr(self, "_v2_close_retry_scheduled", False)):
+            event.ignore()
+            return
         try:
             self._v2_stop_presence()  # mark this session offline (best-effort)
         except Exception:
@@ -1496,14 +1472,14 @@ class MainWindow(
         # 随进程销毁(Qt 告警)+ 让出它持有的库连接, 好让下面 WAL TRUNCATE 更可能成功。重拆是派生缓存,
         # 中断只留半成品(版本号未记 → 下次启动按指纹失配自动重拆自愈), 不丢任何源数据。
         try:
-            self._v2_stop_running_qthreads_for_close()
-            w = getattr(self, "_split_precompute_worker", None)
-            if w is not None and w.isRunning():
-                if hasattr(w, "request_abort"):
-                    w.request_abort()
-                w.wait(3000)  # 有界等待, 最多 3 秒, 不拖死退出
+            if not self._v2_stop_running_qthreads_for_close():
+                self._v2_schedule_close_after_workers_stop()
+                event.ignore()
+                return
         except Exception:
-            pass
+            self._v2_schedule_close_after_workers_stop()
+            event.ignore()
+            return
         # ★WAL 维护(2026-06-23 事故根治): 关机前把预写日志(WAL)落盘并截断, 回收长期使用 + 偶发并发写
         # 堆积出的 -wal 文件(本机实测见过 206MB)。best-effort: 同步守护线程/后台 worker 若仍持读连接,
         # TRUNCATE 会因 SQLITE_BUSY 退化为不截断(不报错、不丢数据, 只是这次没缩成最小, 下次关机再试)。
@@ -3207,6 +3183,34 @@ class MainWindow(
         if col_key == "subject_contract_names":
             self._v2_open_contract_links(self._v2_dyn_grid, row_id, col_key, "preview_url")
             return
+        if col_key not in {"attachment", "request_no"}:
+            return
+        if self._v2_cloud_authority_active():
+            values = self._v2_grid_row_values_for_context(row_id)
+            if not values:
+                QMessageBox.information(
+                    self,
+                    "打开链接",
+                    "当前云端权威行已失效，请刷新后重试。",
+                )
+                return
+            authoritative_row = dict(values)
+            authoritative_row["url"] = str(
+                values.get("url")
+                or values.get("link")
+                or values.get("flow_url")
+                or values.get("attachment")
+                or ""
+            )
+            if not authoritative_row["url"].strip():
+                QMessageBox.information(
+                    self,
+                    "打开链接",
+                    "当前已验证的云端权威行没有可用链接。",
+                )
+                return
+            self._v2_open_authoritative_record_link(authoritative_row)
+            return
         rec_id = self._v2_row_id_to_record_id(row_id)
         if rec_id < 0:
             return
@@ -3215,8 +3219,7 @@ class MainWindow(
             return
         # The "attachment" column opens the URL — a small but useful early win
         # so the new grid behaves like the legacy one in this respect.
-        if col_key in {"attachment", "request_no"}:
-            self._v2_open_authoritative_record_link(rec)
+        self._v2_open_authoritative_record_link(rec)
 
     def _v2_grid_row_by_id(self, row_id):
         try:
@@ -3273,538 +3276,6 @@ class MainWindow(
                 self._v2_suppress_project_default_view = False
         except Exception as e:
             print(f"_v2_open_cost_summary_project warning: {e}")
-
-    # ---- 成本汇总「映射项目」token 级别 override -----------------------------
-    def _v2_get_cost_summary_token_overrides(self) -> dict:
-        """读取 token → 目标 bucket project_key 的映射 override。
-
-        持久化在 AutoCacheService 的 user_prefs 里, key = ``cost_summary_token_overrides``。
-        值为空字符串表示"排除该 token";否则为 project_key (Project ID 或
-        ``raw:xxx``)。
-        """
-        try:
-            cache = getattr(self, "_costflow_cache", None)
-            if cache is None:
-                return {}
-            data = cache.get_user_pref("cost_summary_token_overrides", {})
-            if isinstance(data, dict):
-                return {
-                    str(k).strip().casefold(): str(v or "")
-                    for k, v in data.items()
-                    if str(k).strip()
-                }
-        except Exception as e:
-            print(f"_v2_get_cost_summary_token_overrides warning: {e}")
-        return {}
-
-    def _v2_set_cost_summary_token_overrides(self, mapping: dict) -> None:
-        try:
-            cache = getattr(self, "_costflow_cache", None)
-            if cache is None:
-                return
-            cleaned = {
-                str(k).strip().casefold(): str(v or "")
-                for k, v in (mapping or {}).items()
-                if str(k).strip()
-            }
-            cache.set_user_pref("cost_summary_token_overrides", cleaned)
-        except Exception as e:
-            print(f"_v2_set_cost_summary_token_overrides warning: {e}")
-
-    def _v2_commit_project_mapping_service_changes(
-        self,
-        target_key: str,
-        key_to_token: dict,
-        old_overrides: dict,
-        new_overrides: dict,
-    ) -> list[str]:
-        """Persist mapping-editor changes through the redesign service layer.
-
-        The existing cost-summary grid still uses user-pref overrides for instant
-        local rerouting. This service call is the durable business write:
-        project_mapping, flow recognition cache, audit_log and sync_queue.
-        """
-        if self._costflow_db is None:
-            return []
-        warnings: list[str] = []
-        try:
-            service = self._v2_project_mapping_service()
-        except Exception as e:
-            return [f"项目映射服务不可用：{e}"]
-
-        all_keys = set(old_overrides or {}) | set(new_overrides or {})
-        target_key = str(target_key or "")
-        for key in sorted(all_keys):
-            old_target = str((old_overrides or {}).get(key, "__default__"))
-            new_target = str((new_overrides or {}).get(key, "__default__"))
-            if old_target == new_target:
-                continue
-            token = str((key_to_token or {}).get(key) or key).strip()
-            if not token:
-                continue
-            try:
-                if new_target == target_key and target_key and not target_key.startswith("raw:"):
-                    service.add_token_to_project(token, target_key, user_id=self._current_user_id())
-                elif new_target == "":
-                    service.remove_token_from_project(token, user_id=self._current_user_id())
-                elif old_target == target_key:
-                    service.restore_automatic_recognition(token, user_id=self._current_user_id())
-            except Exception as e:
-                warnings.append(f"{token}: {e}")
-        return warnings
-
-    def _v2_project_mapping_service(self):
-        """Build the project mapping service with live auto-recognition support."""
-        if self._costflow_db is None:
-            raise RuntimeError("数据库未初始化。")
-        from costflow.services.project_views import ProjectMappingService
-
-        recognition_service = None
-        try:
-            if self._costflow_projects is not None and self._costflow_vendors is not None:
-                from costflow.master_data_sync import FlowRecognitionService
-
-                recognition_service = FlowRecognitionService.from_indexes(
-                    self._costflow_projects,
-                    self._costflow_vendors,
-                    project_aliases=self._v2_project_aliases(),
-                    project_ignores=self._v2_project_alias_ignores(),
-                    vendor_aliases=self._v2_vendor_aliases(),
-                )
-        except Exception as e:
-            print(f"_v2_project_mapping_service recognition warning: {e}")
-        return ProjectMappingService(
-            self._costflow_db,
-            recognition_service=recognition_service,
-            business_api_client=self._v2_project_mapping_business_api_client(),
-        )
-
-    def _v2_project_mapping_business_api_client(self):
-        """Return the online authority client, or fail closed in the mapping service."""
-        from costflow.services.business_api_client import build_business_api_client_from_cloud
-        from costflow.services.business_api_read_models import business_api_read_models_enabled
-
-        if not business_api_read_models_enabled(self._costflow_db):
-            return None
-        return build_business_api_client_from_cloud(
-            self._costflow_db,
-            getattr(self, "_costflow_cloud", None),
-        )
-
-    def _v2_project_mapping_metadata(self) -> dict:
-        if self._costflow_db is None:
-            return {}
-        rows = self._costflow_db.fetchall(
-            """
-            SELECT source_project_token, project_id, mapping_state, mapping_method,
-                   confidence, flow_count, split_amount_total
-            FROM cloud_project_mapping
-            WHERE org_id='local' AND is_deleted=0
-            """
-        )
-        return {
-            str(row["source_project_token"] or "").strip().casefold(): {
-                key: row[key] for key in row.keys()
-            }
-            for row in rows
-            if str(row["source_project_token"] or "").strip()
-        }
-
-    def _v2_project_mapping_item_text(self, token: str, *, bucket_label: str = "") -> str:
-        from costflow.services.i18n import t as _t
-
-        metadata = self._v2_project_mapping_metadata().get(str(token or "").strip().casefold(), {})
-        state = str(metadata.get("mapping_state") or "unmatched")
-        method = str(metadata.get("mapping_method") or "system")
-        confidence = metadata.get("confidence")
-        flow_count = metadata.get("flow_count") or 0
-        amount = metadata.get("split_amount_total") or 0
-        prefix = f"{token}"
-        bucket_text = ""
-        if bucket_label:
-            bucket_text = _t("dlg.project_mapping.bucket_prefix").format(bucket=bucket_label)
-        try:
-            confidence_text = f"{float(confidence):.2f}" if confidence is not None else ""
-        except (TypeError, ValueError):
-            confidence_text = str(confidence or "")
-        try:
-            amount_text = f"{float(amount):,.2f}"
-        except (TypeError, ValueError):
-            amount_text = str(amount or "")
-        return _t("dlg.project_mapping.item").format(
-            token=prefix,
-            bucket=bucket_text,
-            state=state,
-            method=method,
-            confidence=confidence_text,
-            flow_count=flow_count,
-            amount=amount_text,
-        )
-
-    def _v2_open_mapping_editor(self, row_id: str) -> None:
-        """成本汇总「映射项目」列双击 → 弹窗编辑该 bucket 的 token 映射。
-
-        允许用户:
-          - 从当前 bucket 移除一个 token (它会被路由回 resolver 默认结果,
-            或在"排除"勾选时彻底从所有 bucket 中去掉)
-          - 把别的 bucket 里的 token 重路由到当前 bucket
-        保存后立刻刷新 grid。
-        """
-        from PyQt6.QtWidgets import (
-            QDialog,
-            QHBoxLayout,
-            QLabel,
-            QLineEdit,
-            QListWidget,
-            QListWidgetItem,
-            QPushButton,
-            QVBoxLayout,
-        )
-
-        from costflow.services.i18n import label as _lbl
-        from costflow.services.i18n import t as _t
-
-        row = self._v2_grid_row_by_id(row_id)
-        if row is None:
-            return
-        target_key = str(row.raw_cells.get("project_key") or row.raw_cells.get("project_id") or "")
-        if not target_key:
-            return
-        if not self._v2_cost_summary_mapping_allowed(target_key):
-            return
-        target_name = str(
-            row.cells.get("summary_project_name") or row.raw_cells.get("project_name") or target_key
-        )
-        # 收集所有 summary 行的 token + 对应当前 bucket project_key (用于 UI 候选区)
-        model = self._v2_dyn_grid.grid_model() if self._v2_dyn_grid is not None else None
-        all_rows = list(model.rows()) if model is not None else []
-        token_to_bucket: dict = {}  # token_casefold -> (display_token, current_bucket_key, bucket_label)
-        own_tokens: list = []
-        for r in all_rows:
-            if not str(r.row_id or "").startswith("summary-"):
-                continue
-            bucket_key = str(r.raw_cells.get("project_key") or r.raw_cells.get("project_id") or "")
-            bucket_label = str(
-                r.cells.get("summary_project_name") or r.raw_cells.get("project_name") or bucket_key
-            )
-            tokens = list(r.raw_cells.get("filter_names") or r.raw_cells.get("raw_tokens") or [])
-            for t in tokens:
-                if not t:
-                    continue
-                key = str(t).strip().casefold()
-                if key not in token_to_bucket:
-                    token_to_bucket[key] = (str(t).strip(), bucket_key, bucket_label)
-                if bucket_key == target_key:
-                    own_tokens.append((str(t).strip(), key))
-        overrides = dict(self._v2_get_cost_summary_token_overrides())
-        key_to_token = {k: v[0] for k, v in token_to_bucket.items()}
-        # 弹窗本体
-        dlg = QDialog(self)
-        dlg.setWindowTitle(_t("dlg.project_mapping.title").format(project=target_name))
-        dlg.resize(640, 500)
-        v = QVBoxLayout(dlg)
-        v.addWidget(
-            QLabel(
-                _t("dlg.project_mapping.summary").format(
-                    project=target_name,
-                    count=len(own_tokens),
-                ),
-            )
-        )
-        search = QLineEdit(dlg)
-        search.setPlaceholderText(_lbl("搜索 token (支持中英文片段)…"))
-        v.addWidget(search)
-        # 上半: 本 bucket 的 token (默认勾选)
-        v.addWidget(QLabel(_lbl("本项目当前包含的 token (取消勾选 = 从本项目剔除):")))
-        own_list = QListWidget(dlg)
-        for tok, key in sorted(set(own_tokens), key=lambda x: x[0].casefold()):
-            it = QListWidgetItem(self._v2_project_mapping_item_text(tok))
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            override = overrides.get(key)
-            checked = override is None or override == target_key
-            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-            it.setData(Qt.ItemDataRole.UserRole, key)
-            own_list.addItem(it)
-        v.addWidget(own_list, 2)
-        # 下半: 其他 bucket 的 token (默认不勾选)
-        v.addWidget(QLabel(_lbl("其他项目的 token (勾选 = 重路由到本项目):")))
-        other_list = QListWidget(dlg)
-        own_keys = {k for _, k in own_tokens}
-        other_tokens = [
-            (t, k, label)
-            for k, (t, bk, label) in token_to_bucket.items()
-            if k not in own_keys and bk != target_key
-        ]
-        for tok, key, label in sorted(other_tokens, key=lambda x: x[0].casefold()):
-            it = QListWidgetItem(self._v2_project_mapping_item_text(tok, bucket_label=label))
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            override = overrides.get(key)
-            checked = override == target_key
-            it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-            it.setData(Qt.ItemDataRole.UserRole, key)
-            other_list.addItem(it)
-        v.addWidget(other_list, 3)
-
-        def _do_search(q: str):
-            q = (q or "").strip().casefold()
-            for lst in (own_list, other_list):
-                for i in range(lst.count()):
-                    item = lst.item(i)
-                    text = item.text().casefold()
-                    item.setHidden(bool(q) and q not in text)
-
-        search.textChanged.connect(_do_search)
-
-        btn_row = QHBoxLayout()
-        btn_unmatched = QPushButton(_lbl("只看未匹配 token"), dlg)
-        btn_low_conf = QPushButton(_lbl("只看低置信度 token"), dlg)
-        btn_affected = QPushButton(_lbl("查看受影响流程明细"), dlg)
-        btn_restore = QPushButton(_lbl("恢复系统自动识别"), dlg)
-        btn_row.addWidget(btn_unmatched)
-        btn_row.addWidget(btn_low_conf)
-        btn_row.addWidget(btn_affected)
-        btn_row.addWidget(btn_restore)
-        btn_row.addStretch()
-        btn_cancel = QPushButton(_lbl("取消"), dlg)
-        btn_save = QPushButton(_lbl("应用并刷新"), dlg)
-        btn_save.setStyleSheet("font-weight: bold;")
-        btn_row.addWidget(btn_cancel)
-        btn_row.addWidget(btn_save)
-        v.addLayout(btn_row)
-        btn_cancel.clicked.connect(dlg.reject)
-
-        def _metadata_for_item(item):
-            key = item.data(Qt.ItemDataRole.UserRole)
-            token = key_to_token.get(key, key)
-            return self._v2_project_mapping_metadata().get(str(token or "").strip().casefold(), {})
-
-        def _filter_items(kind: str):
-            for lst in (own_list, other_list):
-                for i in range(lst.count()):
-                    item = lst.item(i)
-                    meta = _metadata_for_item(item)
-                    if kind == "unmatched":
-                        hidden = str(meta.get("mapping_state") or "unmatched") not in {
-                            "unmatched",
-                            "ambiguous",
-                            "",
-                        }
-                    else:
-                        try:
-                            hidden = float(meta.get("confidence") or 0.0) >= 0.8
-                        except (TypeError, ValueError):
-                            hidden = False
-                    item.setHidden(hidden)
-
-        def _selected_mapping_tokens() -> list[str]:
-            tokens = []
-            for lst in (own_list, other_list):
-                for item in lst.selectedItems():
-                    key = item.data(Qt.ItemDataRole.UserRole)
-                    tokens.append(key_to_token.get(key, key))
-            return [str(token) for token in tokens if str(token).strip()]
-
-        def _show_affected():
-            tokens = _selected_mapping_tokens()
-            if not tokens:
-                QMessageBox.information(dlg, _lbl("受影响流程"), _lbl("请先选中一个 token。"))
-                return
-            rows, state = self._v2_affected_flow_preview_rows(tokens[:1])
-            preview = "\n".join(
-                f"{row['record_key']} | {row['request_no']} | {row['amount']}" for row in rows[:30]
-            )
-            if state in {"api_unavailable", "unavailable"}:
-                preview = "Business API flow projection unavailable (read-only)."
-            elif state == "api_cache_stale" and preview:
-                preview = "Cloud projection cache is stale (read-only).\n\n" + preview
-            QMessageBox.information(dlg, _lbl("受影响流程"), preview or _lbl("未找到受影响流程。"))
-
-        def _restore_selected():
-            tokens = _selected_mapping_tokens()
-            if not tokens:
-                QMessageBox.information(
-                    dlg,
-                    _lbl("恢复系统自动识别"),
-                    _lbl("请先选中一个 token。"),
-                )
-                return
-            service = self._v2_project_mapping_service()
-            warnings = []
-            for token in tokens:
-                try:
-                    service.restore_automatic_recognition(token, user_id=self._current_user_id())
-                except Exception as e:
-                    warnings.append(f"{token}: {e}")
-            if warnings:
-                QMessageBox.warning(dlg, _lbl("恢复系统自动识别"), "\n".join(warnings[:8]))
-            # 恢复自动识别 = 改了项目识别。提升 data_gen + 清派生输入缓存(防切视角滞后)。
-            self._v2_bump_data_gen()
-            self._v2_refresh_grid()
-
-        btn_unmatched.clicked.connect(lambda: _filter_items("unmatched"))
-        btn_low_conf.clicked.connect(lambda: _filter_items("low_conf"))
-        btn_affected.clicked.connect(_show_affected)
-        btn_restore.clicked.connect(_restore_selected)
-
-        def _on_save():
-            new_overrides = dict(overrides)
-            # 处理本 bucket 取消勾选的 token (移除 / 排除)
-            for i in range(own_list.count()):
-                it = own_list.item(i)
-                key = it.data(Qt.ItemDataRole.UserRole)
-                if it.checkState() == Qt.CheckState.Checked:
-                    if new_overrides.get(key) == target_key:
-                        # 还原成 resolver 默认 → 删除 override
-                        del new_overrides[key]
-                else:
-                    # 用户主动剔除 → 排除该 token (用空字符串值)
-                    new_overrides[key] = ""
-            # 处理其他 bucket 勾选的 token (重路由)
-            for i in range(other_list.count()):
-                it = other_list.item(i)
-                key = it.data(Qt.ItemDataRole.UserRole)
-                if it.checkState() == Qt.CheckState.Checked:
-                    new_overrides[key] = target_key
-                else:
-                    # 之前重路由过来现在取消 → 还原成默认
-                    if new_overrides.get(key) == target_key:
-                        del new_overrides[key]
-            service_warnings = self._v2_commit_project_mapping_service_changes(
-                target_key,
-                key_to_token,
-                overrides,
-                new_overrides,
-            )
-            self._v2_set_cost_summary_token_overrides(new_overrides)
-            # 改了项目映射覆盖 = 识别变了。提升 data_gen + 清派生输入缓存(防切视角滞后)+ 刷新。
-            self._v2_bump_data_gen()
-            try:
-                self._v2_refresh_grid()
-            except Exception as e:
-                print(f"refresh after mapping edit failed: {e}")
-            if service_warnings:
-                QMessageBox.warning(
-                    self,
-                    _lbl("项目映射"),
-                    _t("dlg.project_mapping.partial_write_failed").format(
-                        warnings="\n".join(service_warnings[:5])
-                    ),
-                )
-            dlg.accept()
-
-        btn_save.clicked.connect(_on_save)
-        dlg.exec()
-
-    def _v2_cloud_projection_rows_for_runtime(self):
-        """Return the current authoritative projection or a visible unavailable state."""
-        result = getattr(self, "_business_api_flow_projection_result", None)
-        state = str(getattr(self, "_business_api_flow_projection_state", "") or "")
-        if result is not None and state in {"", "idle"}:
-            state = str(getattr(result, "source", "") or state)
-        if result is None or state in {"api_unavailable", "unavailable"}:
-            self._business_api_flow_projection_read_only = True
-            if hasattr(self, "_set_business_api_flow_projection_unavailable"):
-                self._set_business_api_flow_projection_unavailable(
-                    getattr(self, "_business_api_flow_projection_error", "")
-                    or "Business API flow projection is unavailable"
-                )
-            return None, "api_unavailable"
-        if state == "api_cache_stale" or bool(getattr(result, "stale", False)):
-            state = "api_cache_stale"
-            self._business_api_flow_projection_read_only = True
-        return tuple(getattr(result, "detail_rows", ()) or ()), state
-
-    def _v2_affected_flow_preview_rows(self, tokens) -> tuple[list[dict], str]:
-        """Build mapping impact preview from cloud source plus authoritative projection."""
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return [], "api_unavailable"
-        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
-
-        clean_tokens = {
-            str(token or "").strip().casefold()
-            for token in (tokens or ())
-            if str(token or "").strip()
-        }
-        if not clean_tokens:
-            return [], ""
-        if local_flow_recovery_explicitly_enabled(db):
-            from costflow.recovery.legacy_flow_runtime import affected_flow_rows
-
-            return affected_flow_rows(self, sorted(clean_tokens)[0]), "local_recovery"
-
-        source_state = str(getattr(self, "_business_api_source_runtime_state", "") or "")
-        if source_state in {"api_unavailable", "unavailable"}:
-            self._business_api_source_read_only = True
-            if hasattr(self, "_set_business_api_source_unavailable"):
-                self._set_business_api_source_unavailable()
-            return [], "api_unavailable"
-        if source_state == "api_cache_stale":
-            self._business_api_source_read_only = True
-
-        projection_rows, projection_state = self._v2_cloud_projection_rows_for_runtime()
-        if projection_rows is None:
-            return [], projection_state
-
-        matching_sources: dict[str, object] = {}
-        for record in getattr(self, "_costflow_records", ()) or ():
-            getter = getattr(record, "get", None)
-            if not callable(getter):
-                continue
-            searchable = " ".join(
-                str(getter(field, "") or "").casefold()
-                for field in ("sw_project_addr", "desc_project_addr", "desc_project")
-            )
-            if not any(token in searchable for token in clean_tokens):
-                continue
-            record_key = str(getattr(record, "record_key", "") or "").strip()
-            if record_key:
-                matching_sources[record_key] = record
-
-        preview: list[dict] = []
-        seen: set[str] = set()
-        for detail in projection_rows:
-            record_key = str(detail.get("record_key") or "").strip()
-            source = matching_sources.get(record_key)
-            if source is None or record_key in seen:
-                continue
-            seen.add(record_key)
-            getter = source.get
-            preview.append(
-                {
-                    "record_key": record_key,
-                    "request_no": str(getter("request_no", "") or ""),
-                    "amount": detail.get("amount", detail.get("split_amount", "")),
-                }
-            )
-        return preview, projection_state
-
-    def _v2_cost_summary_mapping_allowed(self, project_id: str) -> bool:
-        if self._costflow_db is None:
-            return False
-        try:
-            from costflow.services.permissions import ACTION_EDIT_MAPPING, PermissionService
-
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
-                ACTION_EDIT_MAPPING,
-                scope={"project_id": str(project_id or "")},
-            )
-            if decision.allowed:
-                return True
-            QMessageBox.warning(
-                self,
-                _lbl("项目映射"),
-                _t("dlg.project_mapping.permission_denied").format(reason=decision.reason),
-            )
-            return False
-        except Exception as e:
-            QMessageBox.warning(
-                self,
-                _lbl("项目映射"),
-                _t("dlg.project_mapping.permission_failed").format(error=e),
-            )
-            return False
 
     def _v2_grid_row_values_for_context(self, row_id: str, grid=None) -> dict:
         target_grid = grid if grid is not None else self._v2_dyn_grid
@@ -3908,6 +3379,8 @@ class MainWindow(
             grid=grid,
             view_mode=view_mode,
         )
+        if self._v2_cloud_authority_active():
+            return self._v2_cloud_right_click_actions(context)
         return RightClickActionService(self._costflow_db).available_actions(context)
 
     def _v2_show_right_click_details(
@@ -3919,10 +3392,6 @@ class MainWindow(
         view_mode=None,
         context=None,
     ) -> None:
-        if self._costflow_db is None:
-            return
-        from costflow.services.right_click_actions import RightClickActionService
-
         target_grid = grid if grid is not None else self._v2_dyn_grid
         if context is None:
             if target_grid is not None:
@@ -3939,6 +3408,13 @@ class MainWindow(
                     grid=grid,
                     view_mode=view_mode,
                 )
+        if self._v2_cloud_authority_active():
+            self._v2_show_cloud_right_click_details(context)
+            return
+        if self._costflow_db is None:
+            return
+        from costflow.services.right_click_actions import RightClickActionService
+
         result = RightClickActionService(self._costflow_db).modify_details(context)
         QMessageBox.information(
             self,
@@ -4082,170 +3558,6 @@ class MainWindow(
             BudgetDetailDialog(code, desc, detail, parent=self).exec()
         except Exception as e:  # noqa: BLE001
             print(f"_v2_show_budget_detail_for_code warning: {e}")
-
-    def _v2_open_scoped_project_window(self, row_id: str):
-        values = self._v2_grid_row_values_for_context(row_id)
-        project_id = str(
-            values.get("summary_project_id")
-            or values.get("project_info_project_id")
-            or values.get("project_id")
-            or ""
-        ).strip()
-        if not project_id and str(row_id).startswith("summary-"):
-            project_id = str(row_id)[len("summary-") :].strip()
-        if not project_id:
-            QMessageBox.information(self, "独立项目窗口", "当前行没有可用 Project ID。")
-            return None
-        return self._v2_open_scoped_cost_summary_window("project_id", project_id)
-
-    def _v2_scoped_summary_rows(self, scope_type: str, scope_key: str, scope_keys=None):
-        from costflow.services.project_views import CostSummaryFilter
-        from costflow.services.scoped_views import Scope, ScopedViewService
-        from costflow.views.grid import GridRow
-        from costflow.views.presenter import build_cost_summary_rows
-        from costflow.views.scoped_workbench_dialog import _scoped_confirmed_summary_rows
-
-        if self._costflow_db is None:
-            return []
-        keys = tuple(
-            str(value).strip() for value in (scope_keys or (scope_key,)) if str(value).strip()
-        )
-        scope = Scope(scope_type, keys[0] if keys else str(scope_key or ""), keys)
-        if not scope.keys():
-            if scope_type == "project_id":
-                return self._v2_main_grid_cost_summary_rows_for_scope(
-                    scope,
-                    scope_key_fallback=str(scope_key or ""),
-                )
-            return []
-        try:
-            filters = CostSummaryFilter(
-                cost_owners=frozenset(scope.keys()) if scope.scope_type == "cost_owner" else frozenset(),
-                project_types=(
-                    frozenset(scope.keys()) if scope.scope_type == "project_type" else frozenset()
-                ),
-                project_ids=frozenset(scope.keys()) if scope.scope_type == "project_id" else frozenset(),
-            )
-            api_view = self._v2_scoped_cost_summary_api_view(scope, filters=filters)
-            if api_view is not None:
-                rows = _scoped_confirmed_summary_rows(
-                    build_cost_summary_rows(
-                        self._costflow_db,
-                        filters=filters,
-                        user_id=self._current_user_id(),
-                        include_unconfirmed=False,
-                        presented_view=api_view,
-                    )
-                )
-                if rows:
-                    return rows
-        except Exception as e:
-            print(f"_v2_scoped_summary_rows api warning: {e}")
-        view = ScopedViewService(self._costflow_db).cost_summary(scope)
-        rows = []
-        for row in view.rows:
-            cells = {key: "" if value is None else str(value) for key, value in row.values.items()}
-            rows.append(
-                GridRow(
-                    row_id=f"summary-{row.row_key}",
-                    record_id=-1,
-                    level=0,
-                    cells=cells,
-                    raw_cells=dict(row.values),
-                )
-            )
-        if rows:
-            return rows
-        return self._v2_main_grid_cost_summary_rows_for_scope(
-            scope,
-            scope_key_fallback=str(scope_key or ""),
-        )
-
-    def _v2_scoped_cost_summary_api_view(self, scope, *, filters=None):
-        from costflow.services.business_api_read_models import (
-            load_cost_summary_view_for_desktop,
-        )
-        from costflow.services.project_views import CostSummaryFilter
-
-        if self._costflow_db is None:
-            return None
-        filters = filters or CostSummaryFilter(
-            cost_owners=frozenset(scope.keys()) if scope.scope_type == "cost_owner" else frozenset(),
-            project_types=(
-                frozenset(scope.keys()) if scope.scope_type == "project_type" else frozenset()
-            ),
-            project_ids=frozenset(scope.keys()) if scope.scope_type == "project_id" else frozenset(),
-        )
-        return load_cost_summary_view_for_desktop(
-            self._costflow_db,
-            getattr(self, "_costflow_cloud", None),
-            filters=filters,
-            user_id=self._current_user_id(),
-            include_unconfirmed=False,
-        ).view
-
-    def _v2_scoped_project_info_rows(self, scope) -> list:
-        from costflow.services.scoped_views import ScopedViewService
-        from costflow.views.presenter import build_project_info_rows
-
-        if self._costflow_db is None:
-            return []
-        project_ids = ScopedViewService(self._costflow_db).project_ids_for_scope(scope)
-        if not project_ids:
-            return []
-        try:
-            from costflow.services.business_api_read_models import (
-                load_project_info_view_for_desktop,
-            )
-
-            api_view = load_project_info_view_for_desktop(
-                self._costflow_db,
-                getattr(self, "_costflow_cloud", None),
-            ).view
-            rows = build_project_info_rows(
-                self._costflow_db,
-                presented_view=api_view,
-            )
-        except Exception as e:
-            print(f"_v2_scoped_project_info_rows api warning: {e}")
-            rows = build_project_info_rows(self._costflow_db)
-        return [
-            row
-            for row in rows
-            if str(row.raw_cells.get("project_id") or "") in project_ids
-        ]
-
-    def _v2_scoped_metrics_rows(self, scope) -> list:
-        from costflow.services.analysis_views import (
-            UnifiedAnalysisPresenter,
-            build_cost_metrics_analysis_view,
-        )
-        from costflow.services.scoped_views import ScopedViewService
-        from costflow.views.grid_columns import ViewMode
-        from costflow.views.scoped_workbench_dialog import (
-            _analysis_to_grid_row,
-            _flatten_analysis_rows,
-        )
-
-        if self._costflow_db is None:
-            return []
-        try:
-            api_view = self._v2_scoped_cost_summary_api_view(scope)
-            if api_view is not None:
-                view = build_cost_metrics_analysis_view(api_view)
-                return [
-                    _analysis_to_grid_row(row, ViewMode.METRICS)
-                    for row in _flatten_analysis_rows(view.rows)
-                ]
-        except Exception as e:
-            print(f"_v2_scoped_metrics_rows api warning: {e}")
-        presenter = UnifiedAnalysisPresenter(self._costflow_db, self._costflow_cost_codes)
-        view = ScopedViewService(self._costflow_db).analysis_view(
-            scope,
-            presenter,
-            "build_cost_metrics_view",
-        )
-        return [_analysis_to_grid_row(row, ViewMode.METRICS) for row in _flatten_analysis_rows(view.rows)]
 
     def _v2_main_grid_cost_summary_rows_for_scope(self, scope, *, scope_key_fallback: str = ""):
         from costflow.views.grid import GridRow
@@ -4480,78 +3792,6 @@ class MainWindow(
         except Exception as e:
             print(f"_v2_prepare_scoped_workbench_data warning: {e}")
 
-    def _v2_open_scoped_cost_summary_window(self, scope_type: str, scope_key: str, scope_keys=None):
-        from costflow.services.scoped_views import Scope
-        from costflow.views.scoped_workbench_dialog import ScopedWorkbenchDialog
-
-        if (
-            hasattr(self, "_v2_cloud_authority_active")
-            and self._v2_cloud_authority_active()
-        ):
-            message = (
-                "Scoped workbench requires a normalized cloud scope snapshot; "
-                "local business-data fallback is disabled."
-            )
-            self.lbl_table_hint.setText(message)
-            self.lbl_table_hint.setStyleSheet("color: #b3261e; font-weight: bold;")
-            QMessageBox.warning(self, "Cloud scope unavailable", message)
-            return None
-        if self._costflow_db is None:
-            QMessageBox.warning(self, "独立作用域窗口", "数据库未初始化。")
-            return None
-        keys = tuple(
-            str(value).strip() for value in (scope_keys or (scope_key,)) if str(value).strip()
-        )
-        if not keys:
-            QMessageBox.information(self, "独立作用域窗口", "请先选择至少一个作用域。")
-            return None
-        scope = Scope(scope_type, keys[0], keys)
-        self._v2_prepare_scoped_workbench_data(scope)
-
-        def module_action(action_id: str) -> None:
-            self._v2_on_toolbar_action(action_id, {})
-
-        dlg = ScopedWorkbenchDialog(
-            self._costflow_db,
-            scope,
-            cost_codes=self._costflow_cost_codes,
-            dropdown_provider=getattr(self, "_dropdown_options", None),
-            summary_rows_provider=lambda active_scope: self._v2_scoped_summary_rows(
-                active_scope.scope_type,
-                active_scope.scope_key,
-                active_scope.keys(),
-            ),
-            project_info_rows_provider=self._v2_scoped_project_info_rows,
-            metrics_rows_provider=self._v2_scoped_metrics_rows,
-            fallback_summary_rows=lambda active_scope: self._v2_scoped_summary_rows(
-                active_scope.scope_type,
-                active_scope.scope_key,
-                active_scope.keys(),
-            ),
-            on_cell_edited=self._v2_on_cell_edited,
-            on_module_action=module_action,
-            parent=self,
-        )
-
-        def _scoped_context(rid, ck, pos):
-            self._v2_scoped_grid_context_stub(dlg, rid, ck, pos)
-
-        def _scoped_header(col_key, global_pos):
-            self._v2_show_grid_header_menu(
-                col_key,
-                global_pos,
-                grid=dlg.grid,
-                state_owner=dlg,
-            )
-
-        dlg._on_context_request = _scoped_context
-        dlg._on_header_menu_request = _scoped_header
-        scoped_dialogs = getattr(self, "_v2_scoped_dialogs", [])
-        scoped_dialogs.append(dlg)
-        self._v2_scoped_dialogs = scoped_dialogs
-        dlg.show()
-        return dlg
-
     def _v2_hide_selected_columns(self, fallback_col_key: str) -> None:
         if self._v2_dyn_grid is None:
             return
@@ -4601,30 +3841,6 @@ class MainWindow(
                     return
         except Exception as e:
             print(f"_v2_show_cost_code_explanation error: {e}")
-
-    def _v2_is_admin_user(self) -> bool:
-        """当前操作者是否 admin/super_admin（放开数据列编辑 + 管理员菜单可见性）。
-
-        用真实操作者(``_current_user_id()``): 离线/未登录/测试落到 ``local`` → 默认即
-        super_admin(见 permissions.user_context)→ 行为零变化; 登录后按真实角色判定,
-        让 guest/editor 看不到管理员菜单、网格回到只读。无 db / 异常时回退 True(本地兜底)。
-        """
-        if self.__dict__.get("_costflow_session_readonly_reason"):
-            return False
-        db = getattr(self, "_costflow_db", None)
-        if db is None:
-            return True
-        try:
-            from costflow.services.permissions import (
-                ROLE_ADMIN,
-                ROLE_SUPER_ADMIN,
-                PermissionService,
-            )
-
-            roles = PermissionService(db).user_context(self._current_user_id()).roles
-            return bool(roles & {ROLE_ADMIN, ROLE_SUPER_ADMIN})
-        except Exception:
-            return True
 
     def _v2_show_parent_row_content(self, row_id: str) -> None:
         """条 1/15: 「上级行完整内容」弹窗——流程(父)行排第一, 其下按 cost code 顺序排各拆分

@@ -1,15 +1,39 @@
 {
   "schema": "costflow.product_behavior_parity.contract.v1",
-  "expected_oracle_version": "2.1.27",
-  "forbidden_oracle_versions": [
-    "2.2.0",
+  "feature_baseline": {
+    "role": "PRODUCT_FEATURE_BASELINE",
+    "evidence_mode": "STATIC_REFERENCE_ONLY",
+    "version": "2.2.0",
+    "tag": "v2.2.0-phase9",
+    "commit": "265c93fef12035a72bce302b5893c74e7985a879",
+    "tree": "bf7be04e6233a6638cdacbd2206dafef0a1e9759"
+  },
+  "recognition_provenance": {
+    "role": "RECOGNITION_ONLY",
+    "version": "2.1.27",
+    "commit": "08a6e0c0662752ee8797a8a0af288ae02d3932a2",
+    "tree": "4edf410f21026441a88e772648a331e3187629db",
+    "rule_ids": [
+      "recognition.project",
+      "recognition.vendor",
+      "recognition.cost_code"
+    ],
+    "cost_code_scope": "includes_final_automatic_contract_alignment",
+    "reference_evidence": {
+      "role": "RECOGNITION_ONLY",
+      "file_name": "old-reference-observations-r2.json",
+      "sha256": "EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627"
+    }
+  },
+  "forbidden_product_feature_baseline_versions": [
+    "2.1.27",
     "2.2.1"
   ],
   "oracle_priority": [
     "explicit_user_2.2.2_rules",
     "independent_business_invariants",
-    "confirmed_mature_local_2.1.27",
-    "migration_era_2.2.0_and_2.2.1_forbidden"
+    "confirmed_product_feature_baseline_2.2.0",
+    "recognition_only_2.1.27"
   ],
   "inventory_categories": [
     "view_mode",

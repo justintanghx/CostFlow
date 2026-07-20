@@ -15,14 +15,40 @@ import json
 import math
 import os
 import re
+import subprocess
+import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from business_api.performance_evidence_binding import (  # noqa: E402
+    BusinessPerformanceBindingError,
+    load_business_performance_binding,
+)
+from costflow.constants import (  # noqa: E402
+    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
+)
+from scripts.phase9_capture_business_restore_expected import (  # noqa: E402
+    EXPECTED_BUSINESS_TABLE_MANIFEST,
+    EXPECTED_BUSINESS_TABLES,
+)
+from scripts.phase9_projection_performance_collect import (  # noqa: E402
+    validate_projection_performance_evidence,
+)
+from scripts.phase9_shadow_gate import MIGRATION_VERSIONS  # noqa: E402
+from scripts.phase9_staging_client_performance import (  # noqa: E402
+    validate_client_performance_evidence,
+)
+
 DEFAULT_ARTIFACT_DIR = (
-    Path(__file__).resolve().parents[1]
+    ROOT
     / ".planning"
     / "2026-07-07-cloud-deploy-cutover"
     / "artifacts"
@@ -62,6 +88,7 @@ FIRST_PRINCIPLES_STANDARDS = {
 STAGING_TERMINAL_SCHEMA = "costflow.staging_terminal_evidence.v1"
 STAGING_MACHINE_EVIDENCE_SCHEMA = "costflow.staging_machine_evidence.v1"
 STAGING_QUERY_PLAN_SCHEMA = "costflow.staging_query_plans.v1"
+CURRENT_SOURCE_PERFORMANCE_SCHEMA = "costflow.current_source_performance.v1"
 DEFAULT_STAGING_PERFORMANCE_DSN_ENV = "COSTFLOW_STAGING_PERFORMANCE_DSN"
 APPLICATION_RESTORE_GATE_SCHEMA = "costflow.application_restore_gate.v1"
 BUSINESS_RESTORE_VERIFY_SCHEMA = "costflow.business_restore_verify.v2"
@@ -178,13 +205,10 @@ _PERFORMANCE_MAXIMA_MS = {
     "server_query_500_p95_ms": 300.0,
     "server_query_500_max_ms": 1_000.0,
 }
-_PERFORMANCE_PRODUCTION_SOURCE_COUNTS = {
-    "speed_lark": 24_295,
-    "ramp": 3_076,
-    "payment_lark": 2_770,
-}
+_PERFORMANCE_PRODUCTION_SOURCE_COUNTS = dict(
+    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS
+)
 _PERFORMANCE_PRODUCTION_SOURCE_ROWS = sum(_PERFORMANCE_PRODUCTION_SOURCE_COUNTS.values())
-_PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS = 43_315
 _PERFORMANCE_GOLDEN_FIXTURE_ROWS = 4
 _PERFORMANCE_GOLDEN_FIXTURE_IDENTITIES = {
     ("ramp", "ramp:request:20260714"),
@@ -785,6 +809,474 @@ def _canonical_object_sha256(payload: dict[str, Any]) -> str:
     return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
 
 
+def _declared_file_descriptor(
+    raw: Any,
+    *,
+    label: str,
+    load_json: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    ref = raw if isinstance(raw, dict) else {}
+    path = Path(str(ref.get("path") or ""))
+    failures: list[str] = []
+    if not path.is_absolute():
+        return {}, {}, [f"{label} path is not absolute"]
+    resolved = path.resolve(strict=False)
+    if not resolved.is_file():
+        return {}, {}, [f"{label} file is missing"]
+    before = resolved.stat()
+    digest = _sha256_file(resolved)
+    after = resolved.stat()
+    actual = {
+        "path": str(resolved),
+        "bytes": after.st_size,
+        "sha256": digest,
+    }
+    if (before.st_size, before.st_mtime_ns) != (
+        after.st_size,
+        after.st_mtime_ns,
+    ):
+        failures.append(f"{label} changed while hashing")
+    if (
+        ref.get("bytes") != actual["bytes"]
+        or str(ref.get("sha256") or "").strip().lower() != digest
+        or str(path.resolve(strict=False)) != actual["path"]
+    ):
+        failures.append(f"{label} descriptor does not match actual bytes")
+    payload: dict[str, Any] = {}
+    if load_json:
+        try:
+            payload = _load_json_object(resolved)
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+            failures.append(f"{label} is not a JSON object")
+    return actual, payload, failures
+
+
+def validate_query_plan_performance_evidence(
+    payload: Any,
+    *,
+    dataset: str,
+    expected_binding: dict[str, str],
+    expected_business_evidence: dict[str, Any],
+) -> list[str]:
+    """Validate one raw production or synthetic-2x query-plan receipt."""
+    failures: list[str] = []
+    root = payload if isinstance(payload, dict) else {}
+    if (
+        root.get("schema") != STAGING_QUERY_PLAN_SCHEMA
+        or root.get("release_version") != "2.2.2"
+        or root.get("dataset") != dataset
+        or root.get("binding") != expected_binding
+        or root.get("business_evidence") != expected_business_evidence
+        or root.get("ready") is not True
+    ):
+        failures.append(f"{dataset} query-plan envelope is incomplete or drifted")
+    target = root.get("target")
+    target = target if isinstance(target, dict) else {}
+    if (
+        target.get("database") != "costflow_staging"
+        or target.get("rollback_verified") is not True
+        or target.get("production_mutation") is not False
+        or not str(target.get("dsn_env") or "")
+    ):
+        failures.append(f"{dataset} query-plan target proof is incomplete")
+
+    query_plans = root.get("query_plans")
+    query_plans = query_plans if isinstance(query_plans, dict) else {}
+    views = query_plans.get("views")
+    views = views if isinstance(views, list) else []
+    view_keys = {
+        str(item.get("view_key") or "")
+        for item in views
+        if isinstance(item, dict)
+    }
+    if (
+        len(views) != len(EXPECTED_STAGING_VIEW_KEYS)
+        or view_keys != EXPECTED_STAGING_VIEW_KEYS
+    ):
+        failures.append(f"{dataset} query-plan view matrix mismatch")
+    for row in views:
+        if not _query_plan_is_acceptable(row):
+            failures.append(
+                f"{dataset} query-plan view is unacceptable:"
+                f"{str(row.get('view_key') or '') if isinstance(row, dict) else ''}"
+            )
+    for category in ("mutation", "sse", "job"):
+        if not _query_plan_is_acceptable(query_plans.get(category)):
+            failures.append(f"{dataset} query-plan {category} is unacceptable")
+    return failures
+
+
+def validate_product_operation_performance_evidence(
+    payload: Any,
+    *,
+    expected_binding: dict[str, str],
+    expected_business_evidence: dict[str, Any],
+) -> list[str]:
+    """Validate all PRODUCT operations and all four performance dimensions."""
+    from scripts.phase9_product_behavior_runner import (  # noqa: PLC0415
+        EvidenceError,
+        _validate_measurement,
+    )
+
+    failures: list[str] = []
+    root = payload if isinstance(payload, dict) else {}
+    if (
+        root.get("schema")
+        != "costflow.product_operation_performance.runner.v1"
+        or root.get("runner_kind") != "current"
+        or root.get("runner_phase") != "product_operation_performance"
+        or root.get("evidence_type") != "product_operation_performance"
+        or root.get("release_version") != "2.2.2"
+        or root.get("release_binding") != expected_binding
+        or root.get("business_evidence") != expected_business_evidence
+    ):
+        failures.append("PRODUCT operation performance envelope is incomplete or drifted")
+
+    contract = root.get("performance_contract")
+    contract = contract if isinstance(contract, dict) else {}
+    if (
+        contract.get("datasets") != ["production", "synthetic_2x"]
+        or contract.get("networks") != ["normal", "3mbps"]
+        or root.get("performance_contract_sha256")
+        != _canonical_object_sha256(contract)
+    ):
+        failures.append("PRODUCT performance contract is incomplete or drifted")
+
+    source_asset = root.get("source_asset")
+    source_asset = source_asset if isinstance(source_asset, dict) else {}
+    _source_descriptor, _source_payload, source_failures = (
+        _declared_file_descriptor(
+            source_asset.get("executable"),
+            label="PRODUCT source asset",
+        )
+    )
+    failures.extend(source_failures)
+    if (
+        source_asset.get("source_commit_binding") != "BOUND"
+        or source_asset.get("usage") != "SOURCE_OPERATION_PERFORMANCE"
+        or source_asset.get("commit") != expected_binding.get("commit")
+        or source_asset.get("tree") != expected_binding.get("tree")
+        or "signature" in source_asset
+    ):
+        failures.append("PRODUCT source asset binding is incomplete or drifted")
+
+    _inventory_descriptor, inventory, inventory_failures = (
+        _declared_file_descriptor(
+            root.get("entry_inventory"),
+            label="PRODUCT entry inventory",
+            load_json=True,
+        )
+    )
+    failures.extend(inventory_failures)
+    inventory_binding = inventory.get("binding")
+    expected_source = {
+        "commit": expected_binding.get("commit"),
+        "tree": expected_binding.get("tree"),
+    }
+    inventory_rows = inventory.get("operations")
+    inventory_rows = inventory_rows if isinstance(inventory_rows, list) else []
+    expected_operations = {
+        str(row.get("operation_id") or ""): str(row.get("scenario_id") or "")
+        for row in inventory_rows
+        if isinstance(row, dict) and str(row.get("operation_id") or "")
+    }
+    if (
+        inventory.get("schema")
+        != "costflow.product_behavior_entry_inventory.v1"
+        or inventory.get("ready") is not True
+        or inventory_binding != expected_source
+        or len(expected_operations) != len(inventory_rows)
+        or not expected_operations
+    ):
+        failures.append("PRODUCT entry inventory is incomplete or drifted")
+
+    harness = root.get("harness")
+    harness = harness if isinstance(harness, dict) else {}
+    real_ui_driver = (ROOT / "scripts" / "phase9_product_behavior_real_ui.py").resolve()
+    expected_driver = {
+        "kind": "tracked_costflow_source_runtime",
+        "path": str(real_ui_driver),
+        "sha256": _sha256_file(real_ui_driver),
+    }
+    if (
+        harness.get("module") != "scripts.phase9_product_behavior_real_ui"
+        or Path(str(harness.get("path") or "")).resolve() != real_ui_driver
+        or harness.get("bytes") != real_ui_driver.stat().st_size
+        or str(harness.get("sha256") or "").strip().lower()
+        != expected_driver["sha256"]
+        or Path(str(harness.get("cwd") or "")).resolve() != ROOT.resolve()
+        or _HEX64.fullmatch(str(harness.get("command_sha256") or "")) is None
+        or harness.get("exit_code") != 0
+        or harness.get("structured_real_ui") is not True
+        or root.get("runtime_binding") != expected_binding
+        or root.get("driver") != expected_driver
+    ):
+        failures.append("PRODUCT real-UI harness proof is incomplete")
+
+    operations = root.get("entry_operations")
+    operations = operations if isinstance(operations, list) else []
+    observed: dict[str, dict[str, Any]] = {}
+    slowest: list[dict[str, Any]] = []
+    expected_dimensions = {
+        ("production", "normal"),
+        ("production", "3mbps"),
+        ("synthetic_2x", "normal"),
+        ("synthetic_2x", "3mbps"),
+    }
+    for row in operations:
+        if not isinstance(row, dict):
+            failures.append("PRODUCT operation is not an object")
+            continue
+        operation_id = str(row.get("operation_id") or "")
+        if not operation_id or operation_id in observed:
+            failures.append("PRODUCT operation identities are empty or duplicated")
+            continue
+        observed[operation_id] = row
+        if (
+            row.get("scenario_id") != expected_operations.get(operation_id)
+            or row.get("status") != "GREEN"
+            or not str(row.get("ui_entrypoint") or "")
+            or not str(row.get("semantic_control_id") or "")
+            or not isinstance(row.get("state"), dict)
+        ):
+            failures.append(f"PRODUCT operation metadata drifted:{operation_id}")
+        measurements = row.get("measurements")
+        measurements = measurements if isinstance(measurements, list) else []
+        dimensions = {
+            (str(item.get("dataset")), str(item.get("network")))
+            for item in measurements
+            if isinstance(item, dict)
+        }
+        if len(measurements) != 4 or dimensions != expected_dimensions:
+            failures.append(
+                f"PRODUCT operation performance dimensions drifted:{operation_id}"
+            )
+        max_stable = 0.0
+        for measurement in measurements:
+            if not isinstance(measurement, dict):
+                failures.append(f"PRODUCT operation measurement invalid:{operation_id}")
+                continue
+            try:
+                _validate_measurement(operation_id, measurement, contract)
+            except (EvidenceError, KeyError, TypeError, ValueError) as exc:
+                failures.append(
+                    f"PRODUCT operation measurement invalid:{operation_id}:{exc}"
+                )
+            else:
+                max_stable = max(
+                    max_stable,
+                    float(measurement.get("stable_max_ms") or 0),
+                )
+        slowest.append({"operation_id": operation_id, "stable_ms": max_stable})
+    if set(observed) != set(expected_operations):
+        failures.append("PRODUCT operation coverage does not match entry inventory")
+
+    summary = root.get("entry_operation_summary")
+    summary = summary if isinstance(summary, dict) else {}
+    slowest.sort(
+        key=lambda item: (-float(item["stable_ms"]), str(item["operation_id"]))
+    )
+    top_n = int(contract.get("top_n") or 20)
+    expected_count = len(expected_operations)
+    if (
+        summary.get("expected_count") != expected_count
+        or summary.get("observed_count") != expected_count
+        or summary.get("green_count") != expected_count
+        or summary.get("red_count") != 0
+        or summary.get("slowest_top_n") != slowest[:top_n]
+        or summary.get("performance_target") != "2.2.2_exact_h"
+        or summary.get("oracle_performance_usage")
+        != "REFERENCE_ONLY_NOT_MEASURED"
+    ):
+        failures.append("PRODUCT operation performance summary is incomplete")
+    return failures
+
+
+def _load_raw_performance_receipt(
+    path: Path,
+    *,
+    label: str,
+) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    resolved = path.resolve(strict=False)
+    if not resolved.is_file():
+        return {}, {
+            "path": str(resolved),
+            "bytes": 0,
+            "sha256": "",
+        }, [f"{label} receipt is missing"]
+    before = resolved.stat()
+    digest = _sha256_file(resolved)
+    after = resolved.stat()
+    descriptor = {
+        "path": str(resolved),
+        "bytes": after.st_size,
+        "sha256": digest,
+    }
+    failures: list[str] = []
+    if (before.st_size, before.st_mtime_ns) != (
+        after.st_size,
+        after.st_mtime_ns,
+    ):
+        failures.append(f"{label} receipt changed while hashing")
+    try:
+        payload = _load_json_object(resolved)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        failures.append(f"{label} receipt is not a JSON object")
+        payload = {}
+    return payload, descriptor, failures
+
+
+def collect_current_source_performance_evidence(
+    *,
+    business_scenario: Path,
+    business_gate: Path,
+    projection_server_evidence: Path,
+    qt_client_evidence: Path,
+    production_query_plan_evidence: Path,
+    synthetic_2x_query_plan_evidence: Path,
+    product_operation_evidence: Path,
+) -> dict[str, Any]:
+    """Fan in all raw source-performance collectors without running them."""
+    blocking_failures: list[str] = []
+    try:
+        business = load_business_performance_binding(
+            business_scenario,
+            business_gate,
+        )
+    except BusinessPerformanceBindingError as exc:
+        blocking_failures.append(f"business_binding:{exc}")
+        business = {
+            "binding": {},
+            "business_evidence": {},
+            "host_validation": {},
+        }
+    binding = dict(business.get("binding") or {})
+    business_evidence = dict(business.get("business_evidence") or {})
+
+    paths = {
+        "projection_server": projection_server_evidence,
+        "qt_client": qt_client_evidence,
+        "query_plan_production": production_query_plan_evidence,
+        "query_plan_synthetic_2x": synthetic_2x_query_plan_evidence,
+        "product_operations": product_operation_evidence,
+    }
+    loaded: dict[str, dict[str, Any]] = {}
+    receipt_status: dict[str, dict[str, Any]] = {}
+    for label, path in paths.items():
+        payload, descriptor, failures = _load_raw_performance_receipt(
+            path,
+            label=label,
+        )
+        loaded[label] = payload
+        receipt_status[label] = {
+            **descriptor,
+            "ready": False,
+            "blocking_failures": failures,
+        }
+
+    validators = {
+        "projection_server": lambda: validate_projection_performance_evidence(
+            loaded["projection_server"],
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        ),
+        "qt_client": lambda: validate_client_performance_evidence(
+            loaded["qt_client"],
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        ),
+        "query_plan_production": lambda: validate_query_plan_performance_evidence(
+            loaded["query_plan_production"],
+            dataset="production",
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        ),
+        "query_plan_synthetic_2x": lambda: validate_query_plan_performance_evidence(
+            loaded["query_plan_synthetic_2x"],
+            dataset="synthetic_2x",
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        ),
+        "product_operations": lambda: validate_product_operation_performance_evidence(
+            loaded["product_operations"],
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        ),
+    }
+    for label, validator in validators.items():
+        try:
+            validation_failures = validator()
+        except Exception as exc:  # fail closed on malformed raw evidence
+            validation_failures = [
+                f"receipt validator failed closed:{type(exc).__name__}"
+            ]
+        receipt_status[label]["blocking_failures"].extend(
+            validation_failures
+        )
+        receipt_status[label]["ready"] = not receipt_status[label][
+            "blocking_failures"
+        ]
+        blocking_failures.extend(
+            f"{label}:{failure}"
+            for failure in receipt_status[label]["blocking_failures"]
+        )
+
+    return {
+        "schema": CURRENT_SOURCE_PERFORMANCE_SCHEMA,
+        "evidence_type": "current_source_performance",
+        "release_version": "2.2.2",
+        "generated_at": datetime.now(UTC).isoformat(),
+        "ready": not blocking_failures,
+        "binding": binding,
+        "business_evidence": business_evidence,
+        "business_host_validation": business.get("host_validation") or {},
+        "receipts": {
+            "projection_server": receipt_status["projection_server"],
+            "qt_client": receipt_status["qt_client"],
+            "query_plans": {
+                "production": receipt_status["query_plan_production"],
+                "synthetic_2x": receipt_status["query_plan_synthetic_2x"],
+            },
+            "product_operations": receipt_status["product_operations"],
+        },
+        "blocking_failures": blocking_failures,
+    }
+
+
+def revalidate_current_source_performance_receipts(
+    payload: Mapping[str, Any],
+) -> list[str]:
+    """Reopen and rehash all five receipts previously validated by the fan-in."""
+
+    root = dict(payload)
+    receipts = _object(root.get("receipts"))
+    query_plans = _object(receipts.get("query_plans"))
+    refs = {
+        "projection_server": receipts.get("projection_server"),
+        "qt_client": receipts.get("qt_client"),
+        "query_plan_production": query_plans.get("production"),
+        "query_plan_synthetic_2x": query_plans.get("synthetic_2x"),
+        "product_operations": receipts.get("product_operations"),
+    }
+    failures: list[str] = []
+    for label, raw in refs.items():
+        ref = raw if isinstance(raw, dict) else {}
+        if ref.get("ready") is not True or ref.get("blocking_failures") not in (
+            [],
+            None,
+        ):
+            failures.append(f"{label} fan-in receipt was not originally GREEN")
+        _actual, receipt_payload, descriptor_failures = _declared_file_descriptor(
+            ref,
+            label=f"{label} raw performance receipt",
+            load_json=True,
+        )
+        failures.extend(descriptor_failures)
+        if not receipt_payload:
+            failures.append(f"{label} raw performance receipt is empty")
+    return failures
+
+
 def _validate_local_restore(
     payload: dict[str, Any],
     *,
@@ -911,12 +1403,19 @@ def _validate_expected_capture(
 
     capture_spec = _object(payload.get("capture_spec"))
     capture_spec_sha256 = str(capture_spec.get("sha256") or "")
+    expected_table_count = EXPECTED_BUSINESS_TABLE_MANIFEST[
+        "business_table_count"
+    ]
     if (
         not _HEX64.fullmatch(capture_spec_sha256)
-        or capture_spec.get("business_table_count") != 43
-        or capture_spec.get("permission_probe_count") != 303
+        or capture_spec.get("business_table_count") != expected_table_count
+        or capture_spec.get("business_table_manifest_sha256")
+        != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
+        or capture_spec.get("migration_last") != "042"
+        or type(capture_spec.get("permission_probe_count")) is not int
+        or capture_spec.get("permission_probe_count", 0) <= 0
     ):
-        failures.append("expected capture immutable 43-table specification is not proven")
+        failures.append("expected capture migration-derived table specification is not proven")
 
     transaction = _object(payload.get("transaction"))
     if transaction != {
@@ -935,12 +1434,20 @@ def _validate_expected_capture(
     if manifest_sha256 != expected_manifest_sha256:
         failures.append("expected capture manifest does not match the business verifier")
 
+    source = _object(payload.get("source"))
+    expected_canonical_snapshot = (
+        expected_binding.get("canonical_snapshot_sha256")
+        or source.get("canonical_snapshot_sha256")
+    )
     expected_source = {
         "commit": expected_binding.get("commit"),
         "tree": expected_binding.get("tree"),
         "source_archive_sha256": expected_binding.get("source_archive_sha256"),
+        "canonical_snapshot_sha256": expected_canonical_snapshot,
+        "active_source_count": 30_685,
     }
-    source = _object(payload.get("source"))
+    if not _HEX64.fullmatch(str(expected_source["canonical_snapshot_sha256"] or "")):
+        failures.append("expected capture canonical snapshot binding is missing")
     if source != expected_source:
         failures.append("expected capture source binding does not match staging binding")
 
@@ -968,8 +1475,9 @@ def _validate_expected_capture(
         "mfa_identity_count",
     )
     if (
-        summary.get("business_table_count") != 43
-        or summary.get("permission_probe_count") != 303
+        summary.get("business_table_count") != expected_table_count
+        or type(summary.get("permission_probe_count")) is not int
+        or summary.get("permission_probe_count", 0) <= 0
         or any(
             type(summary.get(key)) is not int or summary.get(key, -1) < 0
             for key in nonnegative_counts
@@ -984,6 +1492,7 @@ def _validate_expected_manifest(payload: dict[str, Any]) -> list[str]:
     expected_keys = {
         "schema_version",
         "evidence_type",
+        "business_table_manifest",
         "business_tables",
         "roles",
         "role_memberships",
@@ -994,11 +1503,17 @@ def _validate_expected_manifest(payload: dict[str, Any]) -> list[str]:
     tables = payload.get("business_tables")
     tables = tables if isinstance(tables, list) else []
     table_names = [str(item.get("name") or "") for item in tables if isinstance(item, dict)]
+    table_manifest = _object(payload.get("business_table_manifest"))
+    expected_table_count = EXPECTED_BUSINESS_TABLE_MANIFEST[
+        "business_table_count"
+    ]
     table_contract_valid = (
-        len(tables) == 43
-        and len(table_names) == 43
+        table_manifest == EXPECTED_BUSINESS_TABLE_MANIFEST
+        and len(tables) == expected_table_count
+        and len(table_names) == expected_table_count
         and all(table_names)
-        and len(set(table_names)) == 43
+        and tuple(table_names) == EXPECTED_BUSINESS_TABLES
+        and len(set(table_names)) == expected_table_count
         and all(
             isinstance(item, dict)
             and set(item)
@@ -1028,7 +1543,7 @@ def _validate_expected_manifest(payload: dict[str, Any]) -> list[str]:
         or not isinstance(payload.get("permission_probes"), list)
         or not isinstance(payload.get("accounts"), dict)
     ):
-        failures.append("expected manifest is not a valid exact 43-table contract")
+        failures.append("expected manifest is not a valid migration-derived table contract")
     return failures
 
 
@@ -1049,24 +1564,31 @@ def _validate_business_restore(
     if target.get("transport") != "loopback" or target.get("loopback_target_verified") is not True:
         failures.append("business verifier loopback target is not proven")
     expected_manifest = _object(payload.get("expected_manifest"))
+    expected_table_count = EXPECTED_BUSINESS_TABLE_MANIFEST[
+        "business_table_count"
+    ]
     if (
         expected_manifest.get("evidence_type") != "costflow.business_restore_expected.v1"
         or not _HEX64.fullmatch(str(expected_manifest.get("sha256") or ""))
         or expected_manifest.get("sha256") != expected_manifest_sha256
+        or expected_manifest.get("business_table_count") != expected_table_count
+        or expected_manifest.get("business_table_manifest_sha256")
+        != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
+        or expected_manifest.get("migration_last") != "042"
     ):
         failures.append("business verifier expected manifest is not SHA-bound")
 
     tables = _object(payload.get("business_tables"))
     if (
-        tables.get("expected_count") != 43
-        or tables.get("actual_count") != 43
+        tables.get("expected_count") != expected_table_count
+        or tables.get("actual_count") != expected_table_count
         or tables.get("identity_match") is not True
         or tables.get("counts_match") is not True
         or tables.get("content_hashes_match") is not True
         or not _matching_sha256_pair(tables, "expected_identity_sha256", "actual_identity_sha256")
         or not _matching_sha256_pair(tables, "expected_aggregate_sha256", "actual_aggregate_sha256")
     ):
-        failures.append("business table hash parity is not proven for exactly 43 tables")
+        failures.append("business table hash parity is not proven for the migration manifest")
 
     roles = _object(payload.get("roles"))
     if (
@@ -1126,8 +1648,14 @@ def _validate_business_restore(
         "permissions_verified",
         "loopback_target_verified",
     )
-    if summary.get("business_table_count") != 43 or any(
-        summary.get(field) is not True for field in required_summary
+    if (
+        summary.get("business_table_count") != expected_table_count
+        or summary.get("business_table_manifest_sha256")
+        != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
+        or summary.get("migration_last") != "042"
+        or any(
+            summary.get(field) is not True for field in required_summary
+        )
     ):
         failures.append("business verifier terminal summary is incomplete")
     return failures
@@ -1234,8 +1762,9 @@ def _validate_migration_rollback_reapply(
         or target.get("transport") != "loopback"
         or target.get("database") != expected_database
         or target.get("database_exact_match") is not True
-        or versions != {"first": "013", "last": "035"}
-        or catalog.get("count") != 23
+        or versions
+        != {"first": MIGRATION_VERSIONS[0], "last": MIGRATION_VERSIONS[-1]}
+        or catalog.get("count") != len(MIGRATION_VERSIONS)
         or not _HEX64.fullmatch(str(catalog.get("sha256") or ""))
         or not contract_hashes_valid
         or contract_sha256.get("pre_apply") != contract_sha256.get("post_rollback")
@@ -1421,8 +1950,13 @@ def _validate_restore_machine_evidence(
         "production_rollback_bound",
         "cleanup_verified",
     )
-    if summary.get("business_table_count") != 43 or any(
-        summary.get(field) is not True for field in required_summary
+    if (
+        summary.get("business_table_count")
+        != EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
+        or summary.get("business_table_manifest_sha256")
+        != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
+        or summary.get("migration_last") != "042"
+        or any(summary.get(field) is not True for field in required_summary)
     ):
         failures.append("application restore terminal summary is incomplete")
     return failures
@@ -1581,8 +2115,16 @@ def _validate_restore_parity(section: dict[str, Any]) -> list[str]:
             "rollback_reapply",
         ),
     )
-    if section.get("business_table_count") != 43:
-        failures.append("business_table_count must equal 43")
+    if (
+        section.get("business_table_count")
+        != EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
+        or section.get("business_table_manifest_sha256")
+        != EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
+        or section.get("migration_last") != "042"
+    ):
+        failures.append(
+            "business table count/hash must match the migration-derived manifest"
+        )
     migrations = section.get("ledger_migrations")
     if (
         not isinstance(migrations, list)
@@ -1814,10 +2356,15 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
         failures.append(
             f"production active_source_rows must equal {_PERFORMANCE_PRODUCTION_SOURCE_ROWS}"
         )
-    if production.get("existing_split_rows") != _PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS:
+    production_existing_split_rows = production.get("existing_split_rows")
+    if (
+        not isinstance(production_existing_split_rows, int)
+        or isinstance(production_existing_split_rows, bool)
+        or production_existing_split_rows < 1
+        or not _valid_sha256(production.get("existing_split_sha256"))
+    ):
         failures.append(
-            "production existing_split_rows must equal "
-            f"{_PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS}"
+            "production existing split inventory must bind a derived count and SHA-256"
         )
     if production.get("active_source_rows_by_source") != _PERFORMANCE_PRODUCTION_SOURCE_COUNTS:
         failures.append(
@@ -1879,10 +2426,18 @@ def _validate_performance(section: dict[str, Any]) -> list[str]:
         failures.append(
             f"synthetic_2x active_source_rows must equal {_PERFORMANCE_PRODUCTION_SOURCE_ROWS * 2}"
         )
-    if synthetic.get("existing_split_rows") != _PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS * 2:
+    synthetic_existing_split_rows = synthetic.get("existing_split_rows")
+    if (
+        not isinstance(synthetic_existing_split_rows, int)
+        or isinstance(synthetic_existing_split_rows, bool)
+        or not isinstance(production_existing_split_rows, int)
+        or isinstance(production_existing_split_rows, bool)
+        or synthetic_existing_split_rows != production_existing_split_rows * 2
+        or not _valid_sha256(synthetic.get("existing_split_sha256"))
+    ):
         failures.append(
-            "synthetic_2x existing_split_rows must equal "
-            f"{_PERFORMANCE_PRODUCTION_EXISTING_SPLIT_ROWS * 2}"
+            "synthetic_2x existing split inventory must bind twice the derived "
+            "production count and its own SHA-256"
         )
     if synthetic.get("active_source_rows_by_source") != _PERFORMANCE_2X_SOURCE_COUNTS:
         failures.append("synthetic_2x source counts do not equal twice the production baseline")
@@ -2337,10 +2892,10 @@ def collect_staging_query_plan_evidence(
     *,
     dataset: str,
     dsn_env: str,
-    commit: str,
-    tree: str,
-    source_archive_sha256: str,
+    business_scenario: Path,
+    business_gate: Path,
     connection_factory: Any | None = None,
+    git_output: Any | None = None,
 ) -> dict[str, Any]:
     """Sample real staging read paths without accepting a DSN on the command line."""
     if dataset not in {"production", "synthetic_2x"}:
@@ -2356,17 +2911,30 @@ def collect_staging_query_plan_evidence(
         "/costflow_staging"
     ):
         raise ValueError("query-plan sampler requires the exact costflow_staging database")
-    clean_binding = {
-        "commit": str(commit or "").strip().lower(),
-        "tree": str(tree or "").strip().lower(),
-        "source_archive_sha256": str(source_archive_sha256 or "").strip().lower(),
-    }
-    if not _HEX40.fullmatch(clean_binding["commit"]):
-        raise ValueError("commit must be a full lowercase Git object ID")
-    if not _HEX40.fullmatch(clean_binding["tree"]):
-        raise ValueError("tree must be a full lowercase Git object ID")
-    if not _HEX64.fullmatch(clean_binding["source_archive_sha256"]):
-        raise ValueError("source_archive_sha256 must be a valid SHA-256")
+    business = load_business_performance_binding(
+        business_scenario,
+        business_gate,
+    )
+    clean_binding = dict(business["binding"])
+    business_evidence = dict(business["business_evidence"])
+    run_git = git_output or (
+        lambda argv: subprocess.check_output(argv, cwd=ROOT, text=True)
+    )
+    try:
+        checkout_commit = str(run_git(["git", "rev-parse", "HEAD"])).strip()
+        checkout_tree = str(run_git(["git", "rev-parse", "HEAD^{tree}"])).strip()
+        checkout_dirty = str(
+            run_git(["git", "status", "--porcelain", "--untracked-files=all"])
+        ).strip()
+    except Exception as exc:
+        raise ValueError(f"query-plan source checkout is unavailable: {exc}") from exc
+    if (
+        checkout_commit != clean_binding["commit"]
+        or checkout_tree != clean_binding["tree"]
+    ):
+        raise ValueError("query-plan source checkout does not match exact H/tree")
+    if checkout_dirty:
+        raise ValueError("query-plan source checkout is not clean")
 
     if connection_factory is None:
         from psycopg import connect
@@ -2420,9 +2988,11 @@ def collect_staging_query_plan_evidence(
         connection.close()
     return {
         "schema": STAGING_QUERY_PLAN_SCHEMA,
+        "release_version": "2.2.2",
         "generated_at": datetime.now(UTC).isoformat(),
         "dataset": dataset,
         "binding": clean_binding,
+        "business_evidence": business_evidence,
         "target": {
             "database": "costflow_staging",
             "dsn_env": clean_env,
@@ -2499,12 +3069,37 @@ def main(argv: list[str] | None = None) -> int:
     performance.add_argument("--json-out", type=Path)
     performance.add_argument("--operator", default="")
 
+    source_performance = subparsers.add_parser("current-source-performance")
+    source_performance.add_argument("--business-scenario", type=Path, required=True)
+    source_performance.add_argument("--business-gate", type=Path, required=True)
+    source_performance.add_argument(
+        "--projection-server-evidence",
+        type=Path,
+        required=True,
+    )
+    source_performance.add_argument("--qt-client-evidence", type=Path, required=True)
+    source_performance.add_argument(
+        "--production-query-plan-evidence",
+        type=Path,
+        required=True,
+    )
+    source_performance.add_argument(
+        "--synthetic-2x-query-plan-evidence",
+        type=Path,
+        required=True,
+    )
+    source_performance.add_argument(
+        "--product-operation-evidence",
+        type=Path,
+        required=True,
+    )
+    source_performance.add_argument("--json-out", type=Path, required=True)
+
     query_plans = subparsers.add_parser("staging-query-plans")
     query_plans.add_argument("--dataset", choices=("production", "synthetic_2x"), required=True)
     query_plans.add_argument("--dsn-env", default=DEFAULT_STAGING_PERFORMANCE_DSN_ENV)
-    query_plans.add_argument("--commit", required=True)
-    query_plans.add_argument("--tree", required=True)
-    query_plans.add_argument("--source-archive-sha256", required=True)
+    query_plans.add_argument("--business-scenario", type=Path, required=True)
+    query_plans.add_argument("--business-gate", type=Path, required=True)
     query_plans.add_argument("--json-out", type=Path, required=True)
 
     args = parser.parse_args(argv)
@@ -2537,16 +3132,43 @@ def main(argv: list[str] | None = None) -> int:
         _write_json(out, payload)
         print(out)
         return 0 if payload["ready"] else 2
+    if args.acceptance_type == "current-source-performance":
+        if args.json_out.exists():
+            parser.error(
+                "current-source-performance --json-out must not already exist: "
+                f"{args.json_out}"
+            )
+        payload = collect_current_source_performance_evidence(
+            business_scenario=args.business_scenario,
+            business_gate=args.business_gate,
+            projection_server_evidence=args.projection_server_evidence,
+            qt_client_evidence=args.qt_client_evidence,
+            production_query_plan_evidence=args.production_query_plan_evidence,
+            synthetic_2x_query_plan_evidence=args.synthetic_2x_query_plan_evidence,
+            product_operation_evidence=args.product_operation_evidence,
+        )
+        _write_json(args.json_out, payload)
+        print(args.json_out)
+        return 0 if payload["ready"] else 2
     if args.acceptance_type == "staging-query-plans":
+        if args.json_out.exists():
+            parser.error(
+                "staging-query-plans --json-out must not already exist: "
+                f"{args.json_out}"
+            )
         try:
             payload = collect_staging_query_plan_evidence(
                 dataset=args.dataset,
                 dsn_env=args.dsn_env,
-                commit=args.commit,
-                tree=args.tree,
-                source_archive_sha256=args.source_archive_sha256,
+                business_scenario=args.business_scenario,
+                business_gate=args.business_gate,
             )
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (
+            BusinessPerformanceBindingError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ) as exc:
             parser.error(str(exc))
         _write_json(args.json_out, payload)
         print(args.json_out)

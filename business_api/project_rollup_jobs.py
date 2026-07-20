@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from .change_events import canonical_content_hash
 from .currency import BASE_CURRENCY
+from .financial_authority import (
+    FinancialAuthorityError,
+    P1ProjectFinancialFacts,
+    calculate_p1_project_financial_facts,
+    p1_effective_in_dynamic_sql,
+    require_single_current_budget_versions,
+)
 from .job_control import checkpoint_job
 from .postgres_read_models import (
     YES_VALUE,
@@ -20,6 +29,12 @@ from .postgres_read_models import (
 ORG_ID = "local"
 PROJECT_ROLLUP_JOB_TYPE = "recalculate_project_rollups"
 PROJECT_ROLLUP_KEY = "project_rollup"
+COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION = (
+    "costflow.project_cost_code_financial_fact.v2"
+)
+_COST_CODE_OVERRIDE_FIELDS = frozenset(
+    {"incurred", "unincurred", "unincurred_remark"}
+)
 
 
 @dataclass(frozen=True)
@@ -90,10 +105,11 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
           coalesce(profile_rev.revision,pp.revision,0) as profile_revision,
           coalesce(pending_rev.revision,0) as override_pending_cost_revision,
           coalesce(pending_note_rev.revision,0) as override_pending_cost_note_revision,
-          coalesce(financial.incurred_amount,0) as incurred_amount,
-          coalesce(financial.paid_amount,0) as paid_amount,
-          coalesce(budget.budget_amount,0) as budget_amount,
-          coalesce(financial.incurred_amount,0) as financial_authority_amount
+          pending_override.override_value as override_pending_cost,
+          pending_note_override.override_value as override_pending_cost_note,
+          coalesce(pending_override.revision,0) as override_pending_cost_row_revision,
+          coalesce(pending_note_override.revision,0)
+            as override_pending_cost_note_row_revision
         from cloud_project_master p
         left join cloud_project_profile pp
           on pp.org_id=p.org_id and pp.project_id=p.project_id
@@ -108,111 +124,41 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         left join business_revisions pending_note_rev
           on pending_note_rev.entity_key=
              'project_cost_override:' || p.project_id || ':override_pending_cost_note'
-        left join (
-          select project_id, max(budget_amount) as budget_amount
-          from cloud_project_budget_versions
-          where org_id=%s and coalesce(is_deleted,0)=0
-          group by project_id
-        ) budget on budget.project_id=p.project_id
-        left join (
-          select project_id,sum(incurred_amount) as incurred_amount,
-                 sum(paid_amount) as paid_amount
-          from (
-            select c.project_id,
-                   sum(greatest(coalesce(c.contract_amount,0),
-                                coalesce(attributed.amount,0))) as incurred_amount,
-                   0::numeric as paid_amount
-            from cloud_contract_ledger c
-            left join (
-              select contract_id,sum(leaf.split_amount) as amount
-              from business_flow_projection_leaf_rows leaf
-              join source_transactions source
-                on source.source_key=leaf.source_key
-               and source.record_key=leaf.record_key
-               and coalesce(source.is_deleted,0)=0
-              left join cloud_contract_row_overrides override
-                on override.org_id=leaf.org_id and override.row_id=leaf.row_id
-               and coalesce(override.is_deleted,0)=0
-              left join business_contract_attribution_rows attribution
-                on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
-              cross join lateral jsonb_array_elements_text(
-                coalesce(nullif(override.contract_ids_json,''),
-                         nullif(attribution.contract_ids_json,''),'[]')::jsonb
-              ) as contract_ids(contract_id)
-              left join cell_state cell
-                on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-               and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
-              where leaf.org_id=%s and leaf.is_leaf=true
-                and source.flow_type='Payment - Project Expense (Hard Cost)'
-                and lower(coalesce(cell.value,'')) not in ('no','false','0','否')
-              group by contract_ids.contract_id
-            ) attributed on attributed.contract_id=c.id
-            where c.org_id=%s and coalesce(c.is_deleted,0)=0
-            group by c.project_id
-            union all
-            select leaf.recognized_project_id as project_id,
-                   sum(leaf.split_amount) as incurred_amount,0::numeric as paid_amount
-            from business_flow_projection_leaf_rows leaf
-            join source_transactions source
-              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
-             and coalesce(source.is_deleted,0)=0
-            left join cloud_contract_row_overrides override
-              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
-             and coalesce(override.is_deleted,0)=0
-            left join business_contract_attribution_rows attribution
-              on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
-            left join cell_state cell
-              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-             and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
-            where leaf.org_id=%s and leaf.is_leaf=true
-              and source.flow_type='Payment - Project Expense (Hard Cost)'
-              and lower(coalesce(cell.value,'')) not in ('no','false','0','否')
-              and jsonb_array_length(
-                coalesce(nullif(override.contract_ids_json,''),
-                         nullif(attribution.contract_ids_json,''),'[]')::jsonb
-              )=0
-            group by leaf.recognized_project_id
-            union all
-            select leaf.recognized_project_id as project_id,0::numeric as incurred_amount,
-                   sum(leaf.split_amount) as paid_amount
-            from business_flow_projection_leaf_rows leaf
-            join source_transactions source
-              on source.source_key=leaf.source_key and source.record_key=leaf.record_key
-             and coalesce(source.is_deleted,0)=0
-            left join cell_state cell
-              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
-             and cell.column='include_in_dynamic' and coalesce(cell.is_deleted,0)=0
-            where leaf.org_id=%s and leaf.is_leaf=true
-              and source.flow_type='Payment - Project Expense (Hard Cost)'
-              and lower(coalesce(cell.value,'')) not in ('no','false','0','否')
-            group by leaf.recognized_project_id
-            union all
-            select parent.project_id,
-                   sum(coalesce(nullif(parent.amount,''),'0')::numeric) as incurred_amount,
-                   sum(coalesce(payments.paid_amount,0)) as paid_amount
-            from cloud_off_process_cost parent
-            left join (
-              select off_process_cost_id,sum(amount) as paid_amount
-              from cloud_off_process_payments
-              where org_id=%s and coalesce(is_deleted,0)=0
-              group by off_process_cost_id
-            ) payments on payments.off_process_cost_id=parent.off_process_cost_id
-            where parent.org_id=%s and coalesce(parent.is_deleted,0)=0
-              and lower(coalesce(parent.include_in_dynamic,'')) not in ('no','false','0','否')
-            group by parent.project_id
-          ) authority_inputs
-          group by project_id
-        ) financial on financial.project_id=p.project_id
+        left join cloud_project_cost_overrides pending_override
+          on pending_override.org_id=p.org_id
+         and pending_override.project_id=p.project_id
+         and pending_override.field_key='override_pending_cost'
+         and coalesce(pending_override.is_deleted,0)=0
+        left join cloud_project_cost_overrides pending_note_override
+          on pending_note_override.org_id=p.org_id
+         and pending_note_override.project_id=p.project_id
+         and pending_note_override.field_key='override_pending_cost_note'
+         and coalesce(pending_note_override.is_deleted,0)=0
         where p.org_id=%s and coalesce(p.is_deleted,0)=0
           and (cardinality(%s::text[])=0 or p.project_id=any(%s::text[]))
         order by coalesce(nullif(p.project_number,''),p.project_id),p.project_name
         """,
         (
-            ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID, ORG_ID,
-            list(project_ids), list(project_ids),
+            ORG_ID,
+            list(project_ids),
+            list(project_ids),
         ),
     )
     source_rows = [dict(row) for row in await cur.fetchall()]
+    active_rows = [
+        row
+        for row in source_rows
+        if not _project_is_sub_row(row)
+        and _effective_show_in_cost_summary(row) == YES_VALUE
+    ]
+    active_project_ids = tuple(
+        str(row.get("project_id") or "").strip()
+        for row in active_rows
+        if str(row.get("project_id") or "").strip()
+    )
+    financial_by_project, budget_version_ids, row_counts_by_project_code = (
+        await _load_p1_project_financial_facts(cur, active_project_ids)
+    )
 
     if project_ids:
         await cur.execute(
@@ -230,26 +176,47 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         )
 
     persisted = 0
-    total_rows = max(1, len(source_rows))
-    for index, row in enumerate(source_rows, start=1):
-        if index % 100 == 0 or index == len(source_rows):
+    total_rows = max(1, len(active_rows))
+    for index, row in enumerate(active_rows, start=1):
+        if index % 100 == 0 or index == len(active_rows):
             await checkpoint_job(
                 job,
                 stage="project_rollups",
                 current=index,
                 total=total_rows,
             )
-        if _project_is_sub_row(row) or _effective_show_in_cost_summary(row) != YES_VALUE:
-            continue
         project_id = str(row.get("project_id") or "").strip()
+        facts = financial_by_project[project_id]
         info = _project_info_values(row)
+        manual_pending = row.get("override_pending_cost")
+        pending_value = facts.pending if manual_pending is None else manual_pending
         values = _summary_values(
             row,
             info=info,
-            budget_amount=float(row.get("budget_amount") or 0),
-            incurred_amount=float(row.get("incurred_amount") or 0),
-            paid_amount=float(row.get("paid_amount") or 0),
+            budget_amount=float(facts.budget),
+            incurred_amount=float(facts.incurred),
+            paid_amount=float(facts.paid),
+            pending_cost_override=pending_value,
+            pending_cost_note=row.get("override_pending_cost_note"),
         )
+        if manual_pending is None:
+            values["summary_budget_overrun"] = float(facts.overrun)
+            values["summary_budget_surplus"] = float(facts.surplus)
+        values["financial_authority_profile"] = "calculation_2_2_0_p1"
+        values["financial_by_cost_code_schema_version"] = (
+            COST_CODE_FINANCIAL_FACT_SCHEMA_VERSION
+        )
+        values["budget_version_id"] = budget_version_ids[project_id]
+        values["financial_by_cost_code"] = [
+            {
+                **code_row,
+                "row_count": row_counts_by_project_code.get(
+                    (project_id, str(code_row.get("cost_code") or "")),
+                    0,
+                ),
+            }
+            for code_row in facts.cost_codes
+        ]
         values["currency"] = BASE_CURRENCY
         await cur.execute(
             """
@@ -327,6 +294,625 @@ async def rebuild_project_rollup(cur: Any, job: dict[str, Any]) -> ProjectRollup
         ),
     )
     return ProjectRollupResult(output_revision=output_revision, row_count=len(snapshot_rows))
+
+
+async def _load_p1_project_financial_facts(
+    cur: Any,
+    project_ids: tuple[str, ...],
+) -> tuple[
+    dict[str, P1ProjectFinancialFacts],
+    dict[str, str],
+    dict[tuple[str, str], int],
+]:
+    """Load one set-based P1 fact set for rollups and report snapshots."""
+
+    if not project_ids:
+        return {}, {}, {}
+
+    await cur.execute(
+        """
+        select project_id,version_id,budget_amount,snapshot_json,
+               column_label_map_json,recognized_json,summary_row_index,
+               summary_row_manual,is_current,is_deleted
+        from cloud_project_budget_versions
+        where org_id=%s and project_id=any(%s::text[])
+          and is_current=1 and coalesce(is_deleted,0)=0
+        order by project_id,version_id
+        """,
+        (ORG_ID, list(project_ids)),
+    )
+    current_budgets = require_single_current_budget_versions(
+        project_ids,
+        [dict(row) for row in await cur.fetchall()],
+    )
+
+    await cur.execute(
+        f"""
+        select leaf.recognized_project_id as project_id,
+               coalesce(nullif(leaf.recognized_cost_code,''),
+                        nullif(leaf.cost_code,''),'(unrecognized)') as cost_code,
+               sum(leaf.split_amount) as paid_amount,count(*) as row_count
+        from business_flow_projection_leaf_rows leaf
+        join source_transactions source
+          on source.source_key=leaf.source_key
+         and source.record_key=leaf.record_key
+         and coalesce(source.is_deleted,0)=0
+        left join cell_state cell
+          on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+         and cell.column='include_in_dynamic'
+         and coalesce(cell.is_deleted,0)=0
+        where leaf.org_id=%s and leaf.is_leaf=true
+          and leaf.recognized_project_id=any(%s::text[])
+          and leaf.recognized_project_state in
+              ('confirmed','suggested','manual_override','user')
+          and {p1_effective_in_dynamic_sql()}
+        group by leaf.recognized_project_id,
+                 coalesce(nullif(leaf.recognized_cost_code,''),
+                          nullif(leaf.cost_code,''),'(unrecognized)')
+        order by project_id,cost_code
+        """,
+        (ORG_ID, list(project_ids)),
+    )
+    flow_rows = [dict(row) for row in await cur.fetchall()]
+
+    await cur.execute(
+        """
+        select parent.project_id,
+               coalesce(nullif(parent.cost_code,''),'(unrecognized)') as cost_code,
+               sum(coalesce(nullif(parent.amount,''),'0')::numeric) as incurred_amount,
+               sum(coalesce(payments.paid_amount,0)) as paid_amount,
+               count(*) as row_count
+        from cloud_off_process_cost parent
+        left join (
+          select off_process_cost_id,sum(amount) as paid_amount
+          from cloud_off_process_payments
+          where org_id=%s and coalesce(is_deleted,0)=0
+          group by off_process_cost_id
+        ) payments on payments.off_process_cost_id=parent.off_process_cost_id
+        where parent.org_id=%s and parent.project_id=any(%s::text[])
+          and coalesce(parent.is_deleted,0)=0
+          and lower(btrim(coalesce(parent.include_in_dynamic,'')))
+              not in ('no','false','0','否')
+        group by parent.project_id,
+                 coalesce(nullif(parent.cost_code,''),'(unrecognized)')
+        order by parent.project_id,cost_code
+        """,
+        (ORG_ID, ORG_ID, list(project_ids)),
+    )
+    off_process_rows = [dict(row) for row in await cur.fetchall()]
+
+    await cur.execute(
+        """
+        select code,description,desc_zh,scope_en,scope_zh,level,sort_index
+        from cloud_cost_code_dict
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by sort_index,code
+        """,
+        (ORG_ID,),
+    )
+    cost_code_rows = [dict(row) for row in await cur.fetchall()]
+
+    await cur.execute(
+        """
+        select c.id as contract_id,c.contract_name,c.vendor_name,
+               c.contract_amount,c.signed_date,c.contracting_method,
+               c.award_status,c.project_id as contract_project_id,
+               l.id as line_id,l.project_id as line_project_id,
+               l.scope_cost_code,l.split_amount
+        from cloud_contract_ledger c
+        left join cloud_contract_ledger_lines l
+          on l.org_id=c.org_id and l.contract_id=c.id
+         and coalesce(l.is_deleted,0)=0
+        where c.org_id=%s and coalesce(c.is_deleted,0)=0
+          and (
+            c.project_id=any(%s::text[])
+            or coalesce(nullif(l.project_id,''),c.project_id)=any(%s::text[])
+          )
+        order by c.id,l.id
+        """,
+        (ORG_ID, list(project_ids), list(project_ids)),
+    )
+    contract_rows = [dict(row) for row in await cur.fetchall()]
+
+    await cur.execute(
+        """
+        select project_id,cost_code,field_key,override_value,revision
+        from cloud_cost_code_overrides
+        where org_id=%s and project_id=any(%s::text[])
+          and cost_code<>'*'
+          and field_key in ('incurred','unincurred','unincurred_remark')
+          and coalesce(is_deleted,0)=0
+        order by project_id,cost_code,field_key
+        """,
+        (ORG_ID, list(project_ids)),
+    )
+    overrides_by_project = _cost_code_overrides_by_project(
+        project_ids,
+        [dict(row) for row in await cur.fetchall()],
+    )
+
+    cost_code_index = _cost_code_index(cost_code_rows)
+    await cur.execute(
+        """
+        select project_id,scope_cost_code,
+               sum(coalesce(budget_amount,0)) as budget_amount
+        from cloud_budget_rows
+        where org_id=%s and project_id=any(%s::text[])
+          and coalesce(is_deleted,0)=0
+        group by project_id,scope_cost_code
+        order by project_id,scope_cost_code
+        """,
+        (ORG_ID, list(project_ids)),
+    )
+    legacy_budget_rows = _legacy_budget_rows_by_project(
+        [dict(row) for row in await cur.fetchall()],
+        cost_code_index,
+    )
+    budget_rows = _budget_rows_by_project(current_budgets.values(), cost_code_index)
+    commitments = _commitments_by_project(
+        contract_rows,
+        cost_code_index=cost_code_index,
+        project_ids=project_ids,
+    )
+
+    flow_paid: dict[tuple[str, str], Decimal] = {}
+    off_process_incurred: dict[tuple[str, str], Decimal] = {}
+    off_process_paid: dict[tuple[str, str], Decimal] = {}
+    row_counts: dict[tuple[str, str], int] = defaultdict(int)
+    parent_codes = _cost_code_parent_codes(cost_code_rows)
+    for row in flow_rows:
+        key = (
+            str(row.get("project_id") or ""),
+            str(row.get("cost_code") or "(unrecognized)"),
+        )
+        flow_paid[key] = _decimal(row.get("paid_amount"))
+        row_counts[key] += int(row.get("row_count") or 0)
+    for row in off_process_rows:
+        key = (
+            str(row.get("project_id") or ""),
+            str(row.get("cost_code") or "(unrecognized)"),
+        )
+        off_process_incurred[key] = _decimal(row.get("incurred_amount"))
+        off_process_paid[key] = _decimal(row.get("paid_amount"))
+        row_counts[key] += int(row.get("row_count") or 0)
+
+    facts_by_project: dict[str, P1ProjectFinancialFacts] = {}
+    version_ids: dict[str, str] = {}
+    for project_id in project_ids:
+        version = current_budgets.get(project_id)
+        project_budget_rows = (
+            budget_rows.get(project_id, {})
+            if version is not None
+            else legacy_budget_rows.get(project_id, {})
+        )
+        budget_by_code = {
+            code: _decimal(amount)
+            for code, amount in project_budget_rows.items()
+        }
+        commitment_by_code = commitments.get(project_id, {})
+        codes = (
+            set(budget_by_code)
+            | set(commitment_by_code)
+            | {code for pid, code in flow_paid if pid == project_id}
+            | {code for pid, code in off_process_incurred if pid == project_id}
+            | {code for pid, code in off_process_paid if pid == project_id}
+            | set(overrides_by_project.get(project_id, {}))
+        )
+        incurred_by_code: dict[str, Decimal] = {}
+        paid_by_code: dict[str, Decimal] = {}
+        for code in codes:
+            flow_amount = flow_paid.get((project_id, code), Decimal("0"))
+            commitment = commitment_by_code.get(code, Decimal("0"))
+            incurred_by_code[code] = (
+                max(commitment, flow_amount) if commitment > 0 else flow_amount
+            ) + off_process_incurred.get((project_id, code), Decimal("0"))
+            paid_by_code[code] = flow_amount + off_process_paid.get(
+                (project_id, code),
+                Decimal("0"),
+            )
+        base_facts = calculate_p1_project_financial_facts(
+            budget_amount=(
+                _decimal(version.get("budget_amount"))
+                if version is not None
+                else sum(budget_by_code.values(), Decimal("0"))
+            ),
+            budget_by_code=budget_by_code,
+            incurred_by_code=incurred_by_code,
+            paid_by_code=paid_by_code,
+            contract_by_code=commitment_by_code,
+        )
+        facts_by_project[project_id] = _apply_p1_cost_code_overrides(
+            base_facts,
+            overrides_by_project.get(project_id, {}),
+            parent_codes=parent_codes,
+        )
+        version_ids[project_id] = (
+            str(version.get("version_id") or "") if version is not None else ""
+        )
+    return facts_by_project, version_ids, dict(row_counts)
+
+
+def _cost_code_overrides_by_project(
+    project_ids: tuple[str, ...],
+    rows: list[dict[str, Any]],
+) -> dict[str, dict[str, dict[str, dict[str, Any]]]]:
+    expected_projects = set(project_ids)
+    grouped: dict[str, dict[str, dict[str, dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    seen: set[tuple[str, str, str]] = set()
+    for row in rows:
+        project_id = str(row.get("project_id") or "").strip()
+        if project_id not in expected_projects:
+            raise FinancialAuthorityError(
+                "cost-code override project scope does not match the requested project set"
+            )
+        cost_code = str(row.get("cost_code") or "").strip()
+        if not cost_code or cost_code == "*":
+            raise FinancialAuthorityError(
+                "cost-code override requires a concrete cost-code identity"
+            )
+        field_key = str(row.get("field_key") or "").strip()
+        if field_key not in _COST_CODE_OVERRIDE_FIELDS:
+            raise FinancialAuthorityError(
+                f"unsupported cost-code override field: {field_key or '(blank)'}"
+            )
+        identity = (project_id, cost_code, field_key)
+        if identity in seen:
+            raise FinancialAuthorityError(
+                "duplicate active cost-code override identity: "
+                f"{project_id}/{cost_code}/{field_key}"
+            )
+        seen.add(identity)
+        try:
+            revision = int(row.get("revision") or 0)
+        except (TypeError, ValueError) as exc:
+            raise FinancialAuthorityError(
+                "cost-code override revision must be an integer"
+            ) from exc
+        grouped[project_id][cost_code][field_key] = {
+            "value": (
+                ""
+                if row.get("override_value") is None
+                else str(row.get("override_value"))
+            ),
+            "revision": revision,
+        }
+    return {
+        project_id: {
+            cost_code: dict(fields)
+            for cost_code, fields in by_code.items()
+        }
+        for project_id, by_code in grouped.items()
+    }
+
+
+def _cost_code_parent_codes(rows: list[dict[str, Any]]) -> set[str]:
+    from costflow.cost_rollup import code_ancestors
+
+    codes = {
+        str(row.get("code") or "").strip()
+        for row in rows
+        if str(row.get("code") or "").strip()
+    }
+    return {
+        ancestor
+        for code in codes
+        for ancestor in code_ancestors(code)
+        if ancestor in codes
+    }
+
+
+def _apply_p1_cost_code_overrides(
+    facts: P1ProjectFinancialFacts,
+    overrides_by_code: dict[str, dict[str, dict[str, Any]]],
+    *,
+    parent_codes: set[str],
+) -> P1ProjectFinancialFacts:
+    from costflow.cost_rollup import code_ancestors, code_level, three_cols_by_level
+
+    rows = [dict(row) for row in facts.cost_codes]
+    by_code = {
+        str(row.get("cost_code") or ""): row
+        for row in rows
+        if str(row.get("cost_code") or "")
+    }
+    displayed_incurred = {
+        code: float(_decimal(row.get("incurred_amount")))
+        for code, row in by_code.items()
+    }
+    displayed_budget = {
+        code: float(_decimal(row.get("budget_amount")))
+        for code, row in by_code.items()
+    }
+    pending_overrides: dict[str, object] = {}
+    for code, overrides in overrides_by_code.items():
+        incurred_override = overrides.get("incurred")
+        if incurred_override is not None:
+            value = incurred_override["value"]
+            if str(value).strip():
+                displayed_incurred[code] = float(_decimal(value))
+        pending_override = overrides.get("unincurred")
+        if pending_override is not None:
+            pending_overrides[code] = pending_override["value"]
+
+    target_codes = set(by_code) | set(overrides_by_code)
+    three_columns = three_cols_by_level(
+        displayed_incurred,
+        displayed_budget,
+        unincurred_override_by_code=pending_overrides,
+        target_codes=target_codes,
+    )
+    l1_pending_claims = {
+        code
+        for code, value in pending_overrides.items()
+        if code_level(code) == 1 and str(value or "").strip()
+    }
+
+    footer_incurred_total = Decimal("0")
+    footer_pending_total = Decimal("0")
+    footer_overrun_total = Decimal("0")
+    footer_surplus_total = Decimal("0")
+    output_rows: list[dict[str, Any]] = []
+    for row in rows:
+        code = str(row.get("cost_code") or "")
+        overrides = overrides_by_code.get(code, {})
+        incurred_override = overrides.get("incurred")
+        pending_override = overrides.get("unincurred")
+        remark_override = overrides.get("unincurred_remark")
+
+        if incurred_override is not None and str(
+            incurred_override["value"]
+        ).strip():
+            row["incurred_amount"] = float(
+                _decimal(incurred_override["value"])
+            )
+            if code not in parent_codes:
+                row["own_incurred_amount"] = row["incurred_amount"]
+
+        pending, overrun, surplus, dynamic = three_columns.get(
+            code,
+            (None, None, None, displayed_incurred.get(code, 0.0)),
+        )
+        row["pending_amount"] = (
+            None if pending is None else float(_decimal(pending))
+        )
+        row["budget_overrun"] = (
+            None if overrun is None else float(_decimal(overrun))
+        )
+        row["budget_surplus"] = (
+            None if surplus is None else float(_decimal(surplus))
+        )
+        row["dynamic_amount"] = float(_decimal(dynamic))
+
+        level = code_level(code)
+        parent_l1 = (
+            (code_ancestors(code) or [None])[0] if level == 2 else None
+        )
+        pending_footer_owner = (
+            level == 2 and parent_l1 not in l1_pending_claims
+        ) or (level == 1 and code in l1_pending_claims)
+        footer_incurred = _decimal(row.get("own_incurred_amount"))
+        footer_pending = (
+            _decimal(pending) if pending_footer_owner and pending is not None
+            else Decimal("0")
+        )
+        footer_overrun = (
+            _decimal(overrun) if pending_footer_owner and overrun is not None
+            else Decimal("0")
+        )
+        footer_surplus = (
+            _decimal(surplus) if pending_footer_owner and surplus is not None
+            else Decimal("0")
+        )
+
+        row.update(
+            {
+                "incurred_override_value": (
+                    None
+                    if incurred_override is None
+                    else incurred_override["value"]
+                ),
+                "incurred_override_revision": (
+                    0
+                    if incurred_override is None
+                    else incurred_override["revision"]
+                ),
+                "pending_override_value": (
+                    None
+                    if pending_override is None
+                    else pending_override["value"]
+                ),
+                "pending_override_revision": (
+                    0
+                    if pending_override is None
+                    else pending_override["revision"]
+                ),
+                "pending_remark": (
+                    ""
+                    if remark_override is None
+                    else remark_override["value"]
+                ),
+                "pending_remark_override_value": (
+                    None
+                    if remark_override is None
+                    else remark_override["value"]
+                ),
+                "pending_remark_override_revision": (
+                    0
+                    if remark_override is None
+                    else remark_override["revision"]
+                ),
+                "pending_footer_owner": pending_footer_owner,
+                "footer_incurred_amount": float(footer_incurred),
+                "footer_pending_amount": float(footer_pending),
+                "footer_budget_overrun": float(footer_overrun),
+                "footer_budget_surplus": float(footer_surplus),
+                "footer_dynamic_amount": float(
+                    _decimal(footer_incurred + footer_pending)
+                ),
+            }
+        )
+        footer_incurred_total += footer_incurred
+        footer_pending_total += footer_pending
+        footer_overrun_total += footer_overrun
+        footer_surplus_total += footer_surplus
+        output_rows.append(row)
+
+    incurred_total = _decimal(footer_incurred_total)
+    pending_total = _decimal(footer_pending_total)
+    dynamic_total = _decimal(incurred_total + pending_total)
+    paid_total = _decimal(facts.paid)
+    return P1ProjectFinancialFacts(
+        budget=_decimal(facts.budget),
+        incurred=incurred_total,
+        pending=pending_total,
+        dynamic=dynamic_total,
+        paid=paid_total,
+        remaining=_decimal(max(dynamic_total - paid_total, Decimal("0"))),
+        overrun=_decimal(footer_overrun_total),
+        surplus=_decimal(footer_surplus_total),
+        cost_codes=tuple(output_rows),
+    )
+
+
+def _cost_code_index(rows: list[dict[str, Any]]):
+    from costflow.cost_code import CostCodeEntry, CostCodeIndex
+
+    return CostCodeIndex(
+        [
+            CostCodeEntry(
+                code=str(row.get("code") or ""),
+                description=str(row.get("description") or ""),
+                desc_zh=str(row.get("desc_zh") or ""),
+                scope_en=str(row.get("scope_en") or ""),
+                scope_zh=str(row.get("scope_zh") or ""),
+                level=int(row.get("level") or 3),
+                sort_index=int(row.get("sort_index") or 0),
+            )
+            for row in rows
+            if str(row.get("code") or "")
+        ]
+    )
+
+
+def _budget_rows_by_project(
+    versions: Any,
+    cost_code_index: Any,
+) -> dict[str, dict[str, float]]:
+    from costflow.services.cost_code_utils import normalise_cost_code
+    from costflow.services.project_budget_projection import (
+        budget_rows_by_project_and_code,
+        code_budget_amount,
+    )
+
+    def resolve_cost_code(value: str) -> str:
+        entry = cost_code_index.get(str(value or ""))
+        if entry is not None:
+            return str(entry.code)
+        token = str(value or "").split()[0] if str(value or "").split() else ""
+        return normalise_cost_code(token) or str(value or "").strip()
+
+    normalized = budget_rows_by_project_and_code(
+        versions,
+        resolve_cost_code=resolve_cost_code,
+    )
+    return {
+        project_id: {
+            code: code_budget_amount(rows)
+            for code, rows in rows_by_code.items()
+        }
+        for project_id, rows_by_code in normalized.items()
+    }
+
+
+def _legacy_budget_rows_by_project(
+    rows: list[dict[str, Any]],
+    cost_code_index: Any,
+) -> dict[str, dict[str, Decimal]]:
+    """Return active legacy rows by project/code for P1's no-version fallback."""
+
+    from costflow.services.cost_code_utils import normalise_cost_code
+
+    def resolve_cost_code(value: str) -> str:
+        entry = cost_code_index.get(str(value or ""))
+        if entry is not None:
+            return str(entry.code)
+        token = str(value or "").split()[0] if str(value or "").split() else ""
+        return normalise_cost_code(token) or str(value or "").strip()
+
+    grouped: dict[str, dict[str, Decimal]] = defaultdict(
+        lambda: defaultdict(lambda: Decimal("0"))
+    )
+    for row in rows:
+        project_id = str(row.get("project_id") or "").strip()
+        cost_code = resolve_cost_code(str(row.get("scope_cost_code") or ""))
+        if project_id and cost_code:
+            grouped[project_id][cost_code] += _decimal(row.get("budget_amount"))
+    return {project_id: dict(by_code) for project_id, by_code in grouped.items()}
+
+
+def _commitments_by_project(
+    rows: list[dict[str, Any]],
+    *,
+    cost_code_index: Any,
+    project_ids: tuple[str, ...],
+) -> dict[str, dict[str, Decimal]]:
+    from costflow.services.contract_index import (
+        ContractIndex,
+        _dedup_ledger_contracts,
+    )
+    from costflow.services.contract_matching import LedgerContract
+
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in rows:
+        contract_id = str(row.get("contract_id") or "")
+        project_id = str(
+            row.get("line_project_id")
+            or row.get("contract_project_id")
+            or ""
+        )
+        if not contract_id or not project_id:
+            continue
+        key = (contract_id, project_id)
+        contract = grouped.setdefault(
+            key,
+            {
+                "contract_id": contract_id,
+                "name": str(row.get("contract_name") or ""),
+                "vendor": str(row.get("vendor_name") or ""),
+                "project": project_id,
+                "amount": float(_decimal(row.get("contract_amount"))),
+                "signed_date": str(row.get("signed_date") or ""),
+                "contract_method": str(row.get("contracting_method") or ""),
+                "award_status": str(row.get("award_status") or ""),
+                "lines": [],
+            },
+        )
+        if row.get("line_id") is not None:
+            contract["lines"].append(
+                (
+                    str(row.get("scope_cost_code") or ""),
+                    float(_decimal(row.get("split_amount"))),
+                )
+            )
+    contracts = _dedup_ledger_contracts(
+        [LedgerContract(**contract) for contract in grouped.values()]
+    )
+    index = ContractIndex.build(contracts, cost_code_index, None)
+    return {
+        project_id: {
+            code: _decimal(amount)
+            for code, amount in index.commitment_for_project(project_id).items()
+        }
+        for project_id in project_ids
+    }
+
+
+def _decimal(value: Any) -> Decimal:
+    if value in (None, ""):
+        return Decimal("0")
+    return Decimal(str(value)).quantize(Decimal("0.01"))
 
 
 def _project_ids(job: dict[str, Any]) -> tuple[str, ...]:

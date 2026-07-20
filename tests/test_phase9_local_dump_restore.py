@@ -22,6 +22,7 @@ SECRET = "unit-test-secret"
 COMMIT = "c" * 40
 TREE = "d" * 40
 SOURCE_ARCHIVE_SHA256 = "e" * 64
+CANONICAL_SNAPSHOT_SHA256 = "f" * 64
 APPLICATION_RESTORE_OUTPUT = (
     json.dumps(
         {
@@ -158,6 +159,10 @@ def _main_args(dump_path: Path, dump_sha256: str, json_out: Path) -> list[str]:
         TREE,
         "--expected-source-archive-sha256",
         SOURCE_ARCHIVE_SHA256,
+        "--expected-canonical-snapshot-sha256",
+        CANONICAL_SNAPSHOT_SHA256,
+        "--expected-active-source-count",
+        "30685",
         "--json-out",
         str(json_out),
     ]
@@ -182,9 +187,12 @@ def test_plan_validates_dump_hash_without_invoking_docker(tmp_path: Path) -> Non
     assert evidence["mode"] == "plan"
     assert evidence["status"] == "planned"
     assert evidence["binding"] == {
+        "release_version": "2.2.2",
         "commit": COMMIT,
         "tree": TREE,
         "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
+        "canonical_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256,
+        "active_source_count": 30_685,
     }
     assert evidence["dump"]["actual_sha256"] == dump_sha256
     assert evidence["container"]["name"] == f"costflow-restore-{RUN_ID}"

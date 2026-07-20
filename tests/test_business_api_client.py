@@ -90,6 +90,47 @@ def test_business_api_client_reads_project_mapping_conditionally() -> None:
     assert seen["headers"]["If-None-Match"] == '"old"'
 
 
+def test_business_api_client_reads_project_mapping_batch_once() -> None:
+    seen = {}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        seen.update(method=method, url=url, headers=headers, body=body)
+        return (
+            200,
+            json.dumps(
+                {
+                    "ok": True,
+                    "read_model": "project_mappings",
+                    "snapshot_version": "project_mappings:4:abc",
+                    "generated_at": "2026-07-11T00:00:00+00:00",
+                    "scope": {"source_project_tokens": ["Project One", "Project Two"]},
+                    "payload": {
+                        "schema_version": "project_mappings.v1",
+                        "source_project_tokens": ["Project One", "Project Two"],
+                        "mappings": [],
+                        "projection_revision": "project_mappings:4:abc",
+                        "canonical_hash": "a" * 64,
+                    },
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    response = client.read_project_mappings(("Project One", "Project Two"))
+
+    assert response["read_model"] == "project_mappings"
+    assert seen["method"] == "POST"
+    assert seen["url"].endswith("/read-models/project-mappings/batch")
+    assert json.loads(seen["body"]) == {
+        "source_project_tokens": ["Project One", "Project Two"]
+    }
+
+
 def test_business_api_client_auth_facade_uses_public_login_and_token_logout() -> None:
     seen: list[tuple[str, str, dict[str, str], bytes | None]] = []
 
@@ -634,6 +675,25 @@ def test_business_api_client_lists_reads_and_cancels_jobs() -> None:
                     }
                 ),
             )
+        if url.endswith("/jobs/run-once?max_jobs=12"):
+            return (
+                200,
+                json.dumps(
+                    {
+                        "attempted": 1,
+                        "completed": 1,
+                        "failed": 0,
+                        "items": [
+                            {
+                                "job_id": "job-1",
+                                "job_type": "recalculate_project_rollups",
+                                "status": "succeeded",
+                                "output_revision": 8,
+                            }
+                        ],
+                    }
+                ),
+            )
         return (
             200,
             json.dumps(
@@ -674,6 +734,7 @@ def test_business_api_client_lists_reads_and_cancels_jobs() -> None:
     )
     fetched = client.read_job("job-1")
     cancelled = client.cancel_job("job-1")
+    run = client.run_jobs_once(max_jobs=12)
 
     assert listed["items"][0]["job_id"] == "job-1"
     assert listed["items"][0]["project_ids"] == ["project-1"]
@@ -683,6 +744,7 @@ def test_business_api_client_lists_reads_and_cancels_jobs() -> None:
     assert fetched["source_key"] == "speed_lark"
     assert fetched["source_detail"] == "speed.xlsx"
     assert cancelled["job_id"] == "job-1"
+    assert run["items"][0]["output_revision"] == 8
     assert seen[0][0] == "GET"
     assert seen[0][1].endswith(
         "/jobs?project_ids=project-1&status=queued&job_type=recalculate_project_rollups&source_key=speed_lark&source_batch_id=batch-1&limit=10&offset=5"
@@ -691,6 +753,92 @@ def test_business_api_client_lists_reads_and_cancels_jobs() -> None:
     assert seen[1][1].endswith("/jobs/job-1")
     assert seen[2][0] == "POST"
     assert seen[2][1].endswith("/jobs/job-1/cancel")
+    assert seen[3][0] == "POST"
+    assert seen[3][1].endswith("/jobs/run-once?max_jobs=12")
+    assert seen[3][2] is None
+
+    with pytest.raises(ValueError, match="between 1 and 200"):
+        client.run_jobs_once(max_jobs=0)
+
+
+def test_business_api_client_runs_only_an_exact_target_job_set() -> None:
+    seen: list[tuple[str, str, bytes | None]] = []
+
+    def transport(
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+    ):
+        del headers
+        seen.append((method, url, body))
+        return (
+            200,
+            json.dumps(
+                {
+                    "attempted": 2,
+                    "completed": 2,
+                    "failed": 0,
+                    "items": [],
+                }
+            ),
+        )
+
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+        transport=transport,
+    )
+
+    client.run_jobs_once(
+        max_jobs=2,
+        target_job_ids=("job-a", "job-b"),
+    )
+
+    assert seen == [
+        (
+            "POST",
+            (
+                "https://example.test/business-api/jobs/run-once"
+                "?max_jobs=2&job_ids=job-a&job_ids=job-b"
+            ),
+            None,
+        )
+    ]
+    with pytest.raises(ValueError, match="unique, non-empty"):
+        client.run_jobs_once(
+            max_jobs=2,
+            target_job_ids=("job-a", "job-a"),
+        )
+    with pytest.raises(ValueError, match="within max_jobs"):
+        client.run_jobs_once(
+            max_jobs=1,
+            target_job_ids=("job-a", "job-b"),
+        )
+
+
+def test_business_api_client_uses_a_bounded_long_timeout_for_compute_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = BusinessApiClient(
+        base_url="https://example.test/business-api",
+        token_provider=lambda: "token-1",
+    )
+    seen: dict[str, object] = {}
+
+    def request(method: str, path: str, **kwargs) -> dict[str, object]:
+        seen.update({"method": method, "path": path, **kwargs})
+        return {"items": []}
+
+    monkeypatch.setattr(client, "_request", request)
+
+    client.run_jobs_once(max_jobs=1, target_job_ids=("job-project",))
+
+    assert seen["method"] == "POST"
+    assert seen["path"] == "/jobs/run-once"
+    assert seen["timeout_seconds"] == 300.0
+    with pytest.raises(ValueError, match="timeout_seconds must be positive"):
+        client.run_jobs_once(max_jobs=1, timeout_seconds=0)
 
 
 def test_business_api_client_posts_and_reads_report_snapshots() -> None:

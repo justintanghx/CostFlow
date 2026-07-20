@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
@@ -25,6 +27,8 @@ from PyQt6.QtWidgets import (
 
 from ..services.cloud import validate_password_policy
 from ..services.i18n import t
+
+_DETACHED_PERMISSION_WORKERS: set[object] = set()
 
 ROLE_LABEL_KEYS = {
     "super_admin": "dlg.user_mgmt.role.super_admin",
@@ -53,6 +57,109 @@ def role_label(code: str) -> str:
     if key:
         return t(key)
     return code or t("dlg.user_mgmt.role.default")
+
+
+def _permission_session_identity(permission_client) -> tuple[object, ...]:
+    """Return the non-secret identity that owns one permission request."""
+
+    def read(name: str, default=None):
+        value = getattr(permission_client, name, default)
+        return value() if callable(value) else value
+
+    return (
+        id(permission_client),
+        str(read("current_user_id", "") or ""),
+        str(read("session_id", "") or ""),
+        bool(read("is_session_ready", False)),
+    )
+
+
+def _release_detached_permission_worker(worker) -> None:
+    _DETACHED_PERMISSION_WORKERS.discard(worker)
+    try:
+        worker.deleteLater()
+    except RuntimeError:
+        pass
+
+
+def _detach_permission_worker(worker) -> None:
+    """Keep a cancelled network worker alive until its overridden run exits."""
+
+    for signal_name in ("loaded", "completed", "failed", "invalidated", "finished"):
+        try:
+            getattr(worker, signal_name).disconnect()
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+    try:
+        worker.cancel()
+        worker.setParent(None)
+        _DETACHED_PERMISSION_WORKERS.add(worker)
+        worker.finished.connect(
+            lambda worker=worker: _release_detached_permission_worker(worker)
+        )
+        stopped = not worker.isRunning()
+    except RuntimeError:
+        _DETACHED_PERMISSION_WORKERS.discard(worker)
+        return
+    if stopped:
+        _release_detached_permission_worker(worker)
+
+
+def drain_detached_permission_workers(*, wait_ms: int = 3000) -> bool:
+    """Cancel and bounded-wait permission workers detached by closed dialogs."""
+
+    workers = tuple(_DETACHED_PERMISSION_WORKERS)
+    for worker in workers:
+        try:
+            worker.cancel()
+        except RuntimeError:
+            _release_detached_permission_worker(worker)
+    deadline = time.monotonic() + max(0, int(wait_ms)) / 1000.0
+    for worker in workers:
+        try:
+            if worker.isRunning():
+                remaining_ms = max(
+                    0,
+                    int((deadline - time.monotonic()) * 1000),
+                )
+                worker.wait(remaining_ms)
+            if not worker.isRunning():
+                _release_detached_permission_worker(worker)
+        except RuntimeError:
+            _release_detached_permission_worker(worker)
+    return not _DETACHED_PERMISSION_WORKERS
+
+
+def _cloud_permission_reference(db, cloud_client) -> tuple[list[tuple[str, str]], list[str]]:
+    """Load permission editor choices from validated online business read models."""
+    from costflow.services.business_api_read_models import (
+        load_master_indexes_for_desktop,
+        load_project_info_view_for_desktop,
+    )
+
+    masters = load_master_indexes_for_desktop(db, cloud_client)
+    project_info = load_project_info_view_for_desktop(db, cloud_client)
+    if masters.source != "api_live" or project_info.source != "api_live":
+        raise RuntimeError(
+            "Business API permission reference is not live; local or stale project "
+            "data is not used"
+        )
+    projects = sorted(
+        (
+            str(project.project_id or "").strip(),
+            str(project.name or project.project_id or "").strip(),
+        )
+        for project in masters.projects.all
+        if str(project.project_id or "").strip()
+    )
+    project_types = sorted(
+        {
+            str(row.values.get("project_type") or "").strip()
+            for row in (project_info.view.rows if project_info.view is not None else ())
+            if str(row.values.get("project_type") or "").strip()
+        }
+    )
+    return projects, project_types
 
 
 class _CreateUserDialog(QDialog):
@@ -441,32 +548,64 @@ class AccountRequestsDialog(QDialog):
 
 
 class PermissionCustomizeDialog(QDialog):
-    def __init__(self, user_id: str, username: str, db, parent=None, *, permission_client=None):
+    def __init__(
+        self,
+        user_id: str,
+        username: str,
+        db,
+        parent=None,
+        *,
+        permission_client=None,
+        role: str = "",
+    ):
         super().__init__(parent)
-        from costflow.services.permissions import (
-            PermissionService,
-            distinct_project_types,
-            distinct_projects,
-        )
 
         self.user_id = user_id
         self._username = username
-        self.svc = PermissionService(db)
+        self._db = db
         self._permission_client = permission_client
-        self._projects = distinct_projects(db)
-        self._types = distinct_project_types(db)
+        self._load_worker = None
+        self._save_worker = None
+        self._pending_cloud_accept = False
+        self._cloud_loaded = False
+        self._cloud_load_request_identity = None
+        self._loaded_session_identity = None
+        from costflow.workers.business_api_read_worker import ReadGenerationGuard
+
+        self._permission_worker_guard = ReadGenerationGuard()
+        self.svc = None
+        if permission_client is None:
+            from costflow.services.permissions import (
+                PermissionService,
+                distinct_project_types,
+                distinct_projects,
+            )
+
+            self.svc = PermissionService(db)
+            self._projects = distinct_projects(db)
+            self._types = distinct_project_types(db)
+            self._roles = tuple(sorted(self.svc.user_context(self.user_id).roles))
+        else:
+            from costflow.services.permission_contract import canonical_role
+
+            self._projects = []
+            self._types = []
+            clean_role = canonical_role(role)
+            self._roles = (clean_role,) if clean_role else ()
         self._project_items: list[tuple[str, QListWidgetItem]] = []
         self._type_items: list[tuple[str, QListWidgetItem]] = []
         self._import_checks: dict[str, QCheckBox] = {}
         self.setWindowTitle(t("dlg.permission_customize.title").format(username=username))
         self.setMinimumSize(520, 560)
         self._build_ui()
-        self._load()
+        if self._permission_client is None:
+            self._load()
+        else:
+            self._start_cloud_load()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
-        roles = self.svc.user_context(self.user_id).roles
-        role_text = " / ".join(role_label(role) for role in sorted(roles))
+        role_text = " / ".join(role_label(role) for role in self._roles)
         if not role_text:
             role_text = t("dlg.user_mgmt.role.unassigned")
         lbl_role = QLabel(
@@ -476,8 +615,8 @@ class PermissionCustomizeDialog(QDialog):
         lbl_role.setStyleSheet("color:#5f6368;")
         outer.addWidget(lbl_role)
 
-        scope_box = QGroupBox(t("dlg.permission_customize.scope_group"), self)
-        scope_layout = QVBoxLayout(scope_box)
+        self._scope_box = QGroupBox(t("dlg.permission_customize.scope_group"), self)
+        scope_layout = QVBoxLayout(self._scope_box)
         note = QLabel(t("dlg.permission_customize.scope_note"), self)
         note.setWordWrap(True)
         note.setStyleSheet("color:#5f6368;")
@@ -508,54 +647,67 @@ class PermissionCustomizeDialog(QDialog):
         type_col.addWidget(self.lst_types)
         lists.addLayout(type_col)
         scope_layout.addLayout(lists)
-        outer.addWidget(scope_box)
+        outer.addWidget(self._scope_box)
 
-        import_box = QGroupBox(t("dlg.permission_customize.import_group"), self)
-        import_layout = QVBoxLayout(import_box)
+        self._import_box = QGroupBox(t("dlg.permission_customize.import_group"), self)
+        import_layout = QVBoxLayout(self._import_box)
         for action, key in IMPORT_ACTION_LABEL_KEYS:
             chk = QCheckBox(t(key), self)
             chk.setChecked(True)
             self._import_checks[action] = chk
             import_layout.addWidget(chk)
-        outer.addWidget(import_box)
+        outer.addWidget(self._import_box)
+
+        self.lbl_status = QLabel("", self)
+        self.lbl_status.setObjectName("permissionCustomizeStatus")
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setStyleSheet("color:#5f6368;")
+        self.lbl_status.setVisible(self._permission_client is not None)
+        outer.addWidget(self.lbl_status)
 
         button_row = QHBoxLayout()
         button_row.addStretch(1)
-        btn_cancel = QPushButton(t("common.cancel"), self)
-        btn_cancel.clicked.connect(self.reject)
-        button_row.addWidget(btn_cancel)
-        btn_save = QPushButton(t("common.save"), self)
-        btn_save.clicked.connect(self._save)
-        button_row.addWidget(btn_save)
+        self.btn_cancel = QPushButton(t("common.cancel"), self)
+        self.btn_cancel.clicked.connect(self.reject)
+        button_row.addWidget(self.btn_cancel)
+        self.btn_save = QPushButton(t("common.save"), self)
+        self.btn_save.clicked.connect(self._save)
+        button_row.addWidget(self.btn_save)
         outer.addLayout(button_row)
 
-    def _load(self) -> None:
-        if self._permission_client is not None:
-            rules = [
-                dict(row)
-                for row in self._permission_client.admin_list_permission_rules(self.user_id)
-            ]
-            scope = {
-                "projects": sorted(
-                    str(row.get("scope_value") or "")
-                    for row in rules
-                    if row.get("action") == "edit_scope"
-                    and row.get("effect") == "allow"
-                    and row.get("scope_type") == "project"
-                    and row.get("scope_value")
-                ),
-                "types": sorted(
-                    str(row.get("scope_value") or "")
-                    for row in rules
-                    if row.get("action") == "edit_scope"
-                    and row.get("effect") == "allow"
-                    and row.get("scope_type") == "project_type"
-                    and row.get("scope_value")
-                ),
-            }
-        else:
-            rules = [dict(row) for row in self.svc.list_permission_rules(self.user_id)]
-            scope = self.svc.list_edit_scope(self.user_id)
+    def _set_cloud_controls_enabled(self, enabled: bool) -> None:
+        self._scope_box.setEnabled(enabled)
+        self._import_box.setEnabled(enabled)
+        self.btn_save.setEnabled(enabled)
+
+    def _set_cloud_status(self, text: str, *, error: bool = False) -> None:
+        self.lbl_status.setText(text)
+        self.lbl_status.setStyleSheet("color:#b3261e;" if error else "color:#5f6368;")
+        self.lbl_status.setVisible(True)
+
+    def _replace_reference_items(
+        self,
+        projects: list[tuple[str, str]],
+        project_types: list[str],
+    ) -> None:
+        self.lst_projects.clear()
+        self.lst_types.clear()
+        self._project_items.clear()
+        self._type_items.clear()
+        for project_id, project_name in projects:
+            item = QListWidgetItem(project_name, self.lst_projects)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole, project_id)
+            self._project_items.append((project_id, item))
+        for project_type in project_types:
+            item = QListWidgetItem(project_type, self.lst_types)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            item.setData(Qt.ItemDataRole.UserRole, project_type)
+            self._type_items.append((project_type, item))
+
+    def _apply_profile_state(self, rules: list[dict], scope: dict[str, list[str]]) -> None:
         project_ids = set(scope["projects"])
         project_types = set(scope["types"])
         for pid, item in self._project_items:
@@ -574,7 +726,165 @@ class PermissionCustomizeDialog(QDialog):
         for action, chk in self._import_checks.items():
             chk.setChecked(rules.get(action) != "deny")
 
+    @staticmethod
+    def _scope_from_cloud_rules(rules: list[dict]) -> dict[str, list[str]]:
+        return {
+            "projects": sorted(
+                str(row.get("scope_value") or "")
+                for row in rules
+                if row.get("action") == "edit_scope"
+                and row.get("effect") == "allow"
+                and row.get("scope_type") == "project"
+                and row.get("scope_value")
+            ),
+            "types": sorted(
+                str(row.get("scope_value") or "")
+                for row in rules
+                if row.get("action") == "edit_scope"
+                and row.get("effect") == "allow"
+                and row.get("scope_type") == "project_type"
+                and row.get("scope_value")
+            ),
+        }
+
+    def _load(self) -> None:
+        rules = [dict(row) for row in self.svc.list_permission_rules(self.user_id)]
+        self._apply_profile_state(rules, self.svc.list_edit_scope(self.user_id))
+
+    def _start_cloud_load(self) -> None:
+        from costflow.workers.permission_profile_worker import (
+            PermissionProfileLoadWorker,
+        )
+
+        self._set_cloud_controls_enabled(False)
+        self._set_cloud_status(t("dlg.permission_customize.loading"))
+        generation = self._permission_worker_guard.begin()
+        client = self._permission_client
+        db = self._db
+        user_id = self.user_id
+        expected_identity = _permission_session_identity(client)
+        self._cloud_load_request_identity = expected_identity
+        worker = PermissionProfileLoadWorker(
+            generation=generation,
+            guard=self._permission_worker_guard,
+            expected_session_identity=expected_identity,
+            current_session_identity=lambda client=client: _permission_session_identity(client),
+            load_reference=lambda db=db, client=client: _cloud_permission_reference(db, client),
+            load_rules=lambda client=client, user_id=user_id: list(
+                client.admin_list_permission_rules(user_id)
+            ),
+            parent=self,
+        )
+        self._load_worker = worker
+        worker.loaded.connect(
+            lambda worker_generation, result, worker=worker: self._cloud_load_ready(
+                worker,
+                worker_generation,
+                result,
+            )
+        )
+        worker.failed.connect(
+            lambda worker_generation, error, worker=worker: self._cloud_load_failed(
+                worker,
+                worker_generation,
+                error,
+            )
+        )
+        worker.invalidated.connect(
+            lambda worker_generation, worker=worker: self._cloud_worker_invalidated(
+                "load",
+                worker,
+                worker_generation,
+            )
+        )
+        worker.finished.connect(
+            lambda worker=worker: self._permission_worker_finished("load", worker)
+        )
+        worker.start()
+
+    def _cloud_load_ready(self, worker, generation: int, result: object) -> None:
+        if worker is not self._load_worker or not self._permission_worker_guard.is_current(
+            generation
+        ):
+            return
+        try:
+            payload = dict(result)
+            projects = [
+                (str(project_id), str(project_name))
+                for project_id, project_name in payload["projects"]
+            ]
+            project_types = [str(value) for value in payload["project_types"]]
+            rules = [dict(row) for row in payload["rules"]]
+        except (KeyError, TypeError, ValueError) as exc:
+            self._cloud_load_failed(worker, generation, exc)
+            return
+        self._replace_reference_items(projects, project_types)
+        self._apply_profile_state(rules, self._scope_from_cloud_rules(rules))
+        self._loaded_session_identity = self._cloud_load_request_identity
+        self._cloud_loaded = True
+        self._set_cloud_controls_enabled(True)
+        self._set_cloud_status(t("dlg.permission_customize.ready"))
+
+    def _cloud_load_failed(self, worker, generation: int, error: object) -> None:
+        if worker is not self._load_worker or not self._permission_worker_guard.is_current(
+            generation
+        ):
+            return
+        self._cloud_loaded = False
+        self._loaded_session_identity = None
+        self._set_cloud_controls_enabled(False)
+        self._set_cloud_status(
+            t("dlg.permission_customize.load_failed").format(error=error),
+            error=True,
+        )
+
+    def _cloud_worker_invalidated(self, kind: str, worker, generation: int) -> None:
+        current = self._load_worker if kind == "load" else self._save_worker
+        if worker is not current or not self._permission_worker_guard.is_current(generation):
+            return
+        self._cloud_loaded = False
+        self._loaded_session_identity = None
+        self._set_cloud_controls_enabled(False)
+        key = (
+            "dlg.permission_customize.load_failed"
+            if kind == "load"
+            else "dlg.permission_customize.save_failed"
+        )
+        self._set_cloud_status(
+            t(key).format(error=t("dlg.permission_customize.session_changed")),
+            error=True,
+        )
+
     def _save(self) -> None:
+        if self._permission_client is not None:
+            if not self._cloud_loaded or self._save_worker is not None:
+                return
+            if tuple(_permission_session_identity(self._permission_client)) != tuple(
+                self._loaded_session_identity or ()
+            ):
+                self._cloud_loaded = False
+                self._loaded_session_identity = None
+                self._set_cloud_controls_enabled(False)
+                self._set_cloud_status(
+                    t("dlg.permission_customize.session_changed"),
+                    error=True,
+                )
+                return
+            projects = [
+                pid
+                for pid, item in self._project_items
+                if item.checkState() == Qt.CheckState.Checked
+            ]
+            project_types = [
+                project_type
+                for project_type, item in self._type_items
+                if item.checkState() == Qt.CheckState.Checked
+            ]
+            import_denies = [
+                action for action, chk in self._import_checks.items() if not chk.isChecked()
+            ]
+            self._start_cloud_save(projects, project_types, import_denies)
+            return
         try:
             projects = [
                 pid
@@ -586,30 +896,20 @@ class PermissionCustomizeDialog(QDialog):
                 for project_type, item in self._type_items
                 if item.checkState() == Qt.CheckState.Checked
             ]
-            if self._permission_client is not None:
-                self._permission_client.admin_replace_permission_profile(
-                    self.user_id,
-                    edit_scope_project_ids=projects,
-                    edit_scope_project_types=project_types,
-                    import_denies=[
-                        action for action, chk in self._import_checks.items() if not chk.isChecked()
-                    ],
-                )
-            else:
-                self.svc.set_edit_scope(
-                    self.user_id,
-                    project_ids=projects,
-                    project_types=project_types,
-                )
-                for action, chk in self._import_checks.items():
-                    if chk.isChecked():
-                        self.svc.clear_permission_rule(subject_id=self.user_id, action=action)
-                    else:
-                        self.svc.set_permission_rule(
-                            subject_id=self.user_id,
-                            action=action,
-                            effect="deny",
-                        )
+            self.svc.set_edit_scope(
+                self.user_id,
+                project_ids=projects,
+                project_types=project_types,
+            )
+            for action, chk in self._import_checks.items():
+                if chk.isChecked():
+                    self.svc.clear_permission_rule(subject_id=self.user_id, action=action)
+                else:
+                    self.svc.set_permission_rule(
+                        subject_id=self.user_id,
+                        action=action,
+                        effect="deny",
+                    )
         except Exception as exc:
             QMessageBox.warning(
                 self,
@@ -618,6 +918,110 @@ class PermissionCustomizeDialog(QDialog):
             )
             return
         self.accept()
+
+    def _start_cloud_save(
+        self,
+        projects: list[str],
+        project_types: list[str],
+        import_denies: list[str],
+    ) -> None:
+        from costflow.workers.permission_profile_worker import (
+            PermissionProfileSaveWorker,
+        )
+
+        self._set_cloud_controls_enabled(False)
+        self._set_cloud_status(t("dlg.permission_customize.saving"))
+        generation = self._permission_worker_guard.begin()
+        client = self._permission_client
+        user_id = self.user_id
+        expected_identity = tuple(self._loaded_session_identity or ())
+        worker = PermissionProfileSaveWorker(
+            generation=generation,
+            guard=self._permission_worker_guard,
+            expected_session_identity=expected_identity,
+            current_session_identity=lambda client=client: _permission_session_identity(client),
+            save=lambda client=client, user_id=user_id: client.admin_replace_permission_profile(
+                user_id,
+                edit_scope_project_ids=list(projects),
+                edit_scope_project_types=list(project_types),
+                import_denies=list(import_denies),
+            ),
+            parent=self,
+        )
+        self._save_worker = worker
+        worker.completed.connect(
+            lambda worker_generation, result, worker=worker: self._cloud_save_completed(
+                worker,
+                worker_generation,
+                result,
+            )
+        )
+        worker.failed.connect(
+            lambda worker_generation, error, worker=worker: self._cloud_save_failed(
+                worker,
+                worker_generation,
+                error,
+            )
+        )
+        worker.invalidated.connect(
+            lambda worker_generation, worker=worker: self._cloud_worker_invalidated(
+                "save",
+                worker,
+                worker_generation,
+            )
+        )
+        worker.finished.connect(
+            lambda worker=worker: self._permission_worker_finished("save", worker)
+        )
+        worker.start()
+
+    def _cloud_save_completed(self, worker, generation: int, _result: object) -> None:
+        if worker is not self._save_worker or not self._permission_worker_guard.is_current(
+            generation
+        ):
+            return
+        self._pending_cloud_accept = True
+        self._set_cloud_status(t("dlg.permission_customize.saved"))
+
+    def _cloud_save_failed(self, worker, generation: int, error: object) -> None:
+        if worker is not self._save_worker or not self._permission_worker_guard.is_current(
+            generation
+        ):
+            return
+        message = t("dlg.permission_customize.save_failed").format(error=error)
+        self._set_cloud_status(message, error=True)
+        self._set_cloud_controls_enabled(True)
+        QMessageBox.warning(
+            self,
+            t("dlg.permission_customize.title").format(username=self._username),
+            message,
+        )
+
+    def _permission_worker_finished(self, kind: str, worker) -> None:
+        attr = "_load_worker" if kind == "load" else "_save_worker"
+        if worker is not getattr(self, attr):
+            return
+        setattr(self, attr, None)
+        worker.deleteLater()
+        if kind == "save" and self._pending_cloud_accept:
+            self._pending_cloud_accept = False
+            self.accept()
+
+    def _cancel_permission_workers(self) -> None:
+        self._permission_worker_guard.begin()
+        for attr in ("_load_worker", "_save_worker"):
+            worker = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if worker is not None:
+                _detach_permission_worker(worker)
+
+    def reject(self) -> None:
+        self._cancel_permission_workers()
+        super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._cancel_permission_workers()
+        super().closeEvent(event)
 
 
 class UserManagementDialog(QDialog):
@@ -822,14 +1226,27 @@ class UserManagementDialog(QDialog):
                 t("dlg.user_mgmt.no_local_db"),
             )
             return
-        dlg = PermissionCustomizeDialog(
-            row["user_id"],
-            row.get("username") or row["user_id"],
-            db,
-            self,
-            permission_client=self._client,
-        )
-        dlg.exec()
+        dlg = None
+        try:
+            dlg = PermissionCustomizeDialog(
+                row["user_id"],
+                row.get("username") or row["user_id"],
+                db,
+                self,
+                permission_client=self._client,
+                role=str(row.get("role") or ""),
+            )
+            dlg.exec()
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                t("dlg.user_mgmt.customize_permissions"),
+                t("dlg.user_mgmt.load_failed").format(error=exc),
+            )
+            return
+        finally:
+            if dlg is not None:
+                dlg.deleteLater()
 
     def _on_ai_quota(self) -> None:
         row = self._selected()

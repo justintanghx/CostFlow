@@ -12,9 +12,8 @@ import csv
 import hashlib
 import json
 import os
-import re
 import zipfile
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -23,7 +22,13 @@ from typing import Any
 
 from openpyxl import load_workbook
 
+from costflow.constants import (
+    RAMP_FORM_KEYS,
+    RAMP_IDENTITY_VERSION,
+)
+
 RAMP_ALIAS_VERSION = "ramp.headers.v1"
+RAMP_RAW_ROW_HASH_VERSION = "ramp.raw-row.v1"
 
 RAMP_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "transaction_date": ("Transaction Date",),
@@ -75,6 +80,14 @@ RAMP_REQUIRED_FIELDS = (
     "amount",
 )
 
+RAMP_FORM_REQUIRED_HEADERS: dict[str, tuple[str, ...]] = {
+    "other_ramp": ("Cost Code ID", "Cost Code"),
+    "construction_ramp": (
+        "Sage Intacct Cost Code ID",
+        "Sage Intacct Cost Code",
+    ),
+}
+
 RAMP_TRANSFORMER_HEADERS = (
     "Transaction Date",
     "Intacct Project",
@@ -105,57 +118,66 @@ _TRANSFORMER_TO_CANONICAL = {
     "Amount": "amount",
 }
 
-_IDENTITY_FIELDS = (
-    "transaction_id",
+_FINGERPRINT_FIELDS = (
     "transaction_date",
-    "accounting_date",
-    "amount",
+    "project",
     "merchant_name",
-    "merchant_description",
     "user",
-    "user_uuid",
     "card_last_4",
     "memo",
-    "line_memo",
-    "project",
-    "project_id",
     "category",
-    "category_id",
     "cost_code_id",
     "cost_code",
-    "ramp_entity",
-    "entity_id",
-    "ramp_department",
-    "department_id",
-    "ramp_location",
-    "location_id",
 )
 
-_RAMP_UUID_RE = re.compile(
-    r"(?i)(?:ramp[.:/-])?([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})"
-)
+_AUDIT_ONLY_FIELDS = frozenset({"external_id", "transaction_link"})
 
 
 @dataclass
 class CanonicalRampRow:
+    form_key: str
     canonical: dict[str, str]
     raw_headers: list[str]
     raw_values: dict[str, str]
+    raw_ordered_pairs: list[list[str]]
     source_name: str
     sheet_name: str
     logical_row: int
     transaction_id: str
-    line_fingerprint: str
-    content_hash: str
+    transaction_parent_hash: str
+    canonical_fingerprint: str
+    raw_row_hash: str
+    canonical_content_hash: str
+    identity_version: str = RAMP_IDENTITY_VERSION
     occurrence_ordinal: int = 0
+    provisional_occurrence_ordinal: int = 0
+
+    @property
+    def line_fingerprint(self) -> str:
+        """Compatibility alias; the authoritative name is canonical_fingerprint."""
+
+        return self.canonical_fingerprint
+
+    @property
+    def content_hash(self) -> str:
+        """Compatibility alias; unknown raw columns do not affect business content."""
+
+        return self.canonical_content_hash
 
     @property
     def record_key(self) -> str:
-        if self.occurrence_ordinal <= 0:
-            raise RuntimeError("Ramp occurrence ordinal was not assigned")
+        raise RuntimeError(
+            "authoritative Ramp record key requires PostgreSQL reconciliation"
+        )
+
+    @property
+    def provisional_record_key(self) -> str:
+        if self.provisional_occurrence_ordinal <= 0:
+            raise RuntimeError("provisional Ramp occurrence ordinal was not assigned")
         return (
-            f"ramp:line:{self.line_fingerprint}:"
-            f"occ:{self.occurrence_ordinal}"
+            f"ramp:provisional:{self.transaction_parent_hash}:"
+            f"{self.canonical_fingerprint}:"
+            f"occ:{self.provisional_occurrence_ordinal}"
         )
 
     def transformer_values(self) -> list[str]:
@@ -164,23 +186,38 @@ class CanonicalRampRow:
     def provenance_payload(self) -> dict[str, Any]:
         return {
             "schema_version": RAMP_ALIAS_VERSION,
+            "identity_version": self.identity_version,
+            "raw_row_hash_version": RAMP_RAW_ROW_HASH_VERSION,
+            "form_key": self.form_key,
             "canonical": dict(self.canonical),
             "raw_headers": list(self.raw_headers),
             "raw_values": dict(self.raw_values),
+            "raw_ordered_pairs": [
+                list(pair) for pair in self.raw_ordered_pairs
+            ],
             "provenance": {
                 "source_name": self.source_name,
                 "sheet_name": self.sheet_name,
                 "logical_row": self.logical_row,
             },
             "transaction_id": self.transaction_id,
-            "line_fingerprint": self.line_fingerprint,
+            "transaction_parent_hash": self.transaction_parent_hash,
+            "canonical_fingerprint": self.canonical_fingerprint,
+            "line_fingerprint": self.canonical_fingerprint,
             "occurrence_ordinal": self.occurrence_ordinal,
-            "content_hash": self.content_hash,
+            "provisional_occurrence_ordinal": self.provisional_occurrence_ordinal,
+            "record_key_provisional": True,
+            "raw_row_hash": self.raw_row_hash,
+            "canonical_content_hash": self.canonical_content_hash,
+            "content_hash": self.canonical_content_hash,
         }
 
 
 @dataclass(frozen=True)
 class RampParseReport:
+    form_key: str
+    identity_version: str
+    raw_row_hash_version: str
     source_columns: tuple[str, ...]
     matched_columns: dict[str, str]
     unknown_columns: tuple[str, ...]
@@ -188,7 +225,13 @@ class RampParseReport:
     input_tables: tuple[str, ...]
 
 
-def parse_ramp_artifact(path: str, *, extract_dir: str) -> tuple[list[CanonicalRampRow], RampParseReport]:
+def parse_ramp_artifact(
+    path: str,
+    *,
+    extract_dir: str,
+    form_key: str,
+) -> tuple[list[CanonicalRampRow], RampParseReport]:
+    clean_form_key = _require_form_key(form_key)
     tables = _artifact_tables(path, extract_dir=extract_dir)
     rows: list[CanonicalRampRow] = []
     all_headers: list[str] = []
@@ -196,7 +239,10 @@ def parse_ramp_artifact(path: str, *, extract_dir: str) -> tuple[list[CanonicalR
     unknown: set[str] = set()
     table_names: list[str] = []
     for source_name, sheet_name, headers, values in tables:
-        mapping, table_unknown, missing = _header_mapping(headers)
+        mapping, table_unknown, missing = _header_mapping(
+            headers,
+            form_key=clean_form_key,
+        )
         if missing:
             raise ValueError(
                 f"Ramp table {source_name}:{sheet_name} is missing required headers: "
@@ -218,12 +264,15 @@ def parse_ramp_artifact(path: str, *, extract_dir: str) -> tuple[list[CanonicalR
                     source_name=source_name,
                     sheet_name=sheet_name,
                     logical_row=logical_row,
+                    form_key=clean_form_key,
                 )
             )
     if not rows:
         raise ValueError("Ramp import parsed 0 logical rows")
-    _assign_occurrence_ordinals(rows)
     return rows, RampParseReport(
+        form_key=clean_form_key,
+        identity_version=RAMP_IDENTITY_VERSION,
+        raw_row_hash_version=RAMP_RAW_ROW_HASH_VERSION,
         source_columns=tuple(all_headers),
         matched_columns=matched,
         unknown_columns=tuple(sorted(unknown)),
@@ -267,7 +316,14 @@ def _single_artifact_tables(
         values = _read_csv(path)
         if not values:
             raise ValueError(f"Ramp table {source_name} is empty")
-        return [(source_name, "Ramp", [_text(item) for item in values[0]], values[1:])]
+        return [
+            (
+                source_name,
+                "Ramp",
+                [_raw_text(item) for item in values[0]],
+                values[1:],
+            )
+        ]
     if suffix not in {".xlsx", ".xlsm"}:
         raise ValueError(f"unsupported Ramp file type: {suffix}")
     wb = load_workbook(path, read_only=True, data_only=True)
@@ -278,7 +334,14 @@ def _single_artifact_tables(
             values = [list(row) for row in wb[sheet_name].iter_rows(values_only=True)]
             if not values or not any(_text(item) for item in values[0]):
                 continue
-            out.append((source_name, sheet_name, [_text(item) for item in values[0]], values[1:]))
+            out.append(
+                (
+                    source_name,
+                    sheet_name,
+                    [_raw_text(item) for item in values[0]],
+                    values[1:],
+                )
+            )
         if not out:
             raise ValueError(f"Ramp workbook {source_name} contains no table")
         return out
@@ -299,11 +362,23 @@ def _read_csv(path: str) -> list[list[str]]:
 
 def _header_mapping(
     headers: list[str],
+    *,
+    form_key: str,
 ) -> tuple[dict[str, tuple[int, ...]], tuple[str, ...], tuple[str, ...]]:
     cleaned = [_text(header) for header in headers]
     duplicates = sorted(header for header, count in Counter(cleaned).items() if header and count > 1)
     if duplicates:
         raise ValueError("Ramp table has duplicate headers: " + ", ".join(duplicates))
+    missing_profile = tuple(
+        header
+        for header in RAMP_FORM_REQUIRED_HEADERS[form_key]
+        if header not in cleaned
+    )
+    if missing_profile:
+        raise ValueError(
+            f"Ramp form {form_key} is missing required identifying headers: "
+            + ", ".join(missing_profile)
+        )
     mapping: dict[str, tuple[int, ...]] = {}
     recognized: set[str] = set()
     for field, aliases in RAMP_HEADER_ALIASES.items():
@@ -326,6 +401,7 @@ def _canonical_row(
     source_name: str,
     sheet_name: str,
     logical_row: int,
+    form_key: str,
 ) -> CanonicalRampRow:
     canonical: dict[str, str] = {}
     for field, positions in mapping.items():
@@ -340,66 +416,64 @@ def _canonical_row(
         canonical[field] = next(iter(candidates), "")
     receipt_link = canonical.get("receipts_link", "")
     transaction_link = canonical.get("transaction_link", "")
-    canonical["transaction_id"] = _transaction_id(
-        canonical.get("external_id", ""), receipt_link, transaction_link
-    )
-    if canonical["transaction_id"] and not canonical.get("external_id"):
-        canonical["external_id"] = canonical["transaction_id"]
+    if not receipt_link:
+        raise ValueError(
+            f"Ramp table {source_name}:{sheet_name} logical row {logical_row} "
+            "Receipts Link is required"
+        )
+    if transaction_link and transaction_link != receipt_link:
+        raise ValueError(
+            f"Ramp table {source_name}:{sheet_name} logical row {logical_row} "
+            "Transaction Link must exactly match Receipts Link"
+        )
+    transaction_id = canonical.get("external_id", "")
+    canonical = {
+        field: value
+        for field, value in canonical.items()
+        if field not in _AUDIT_ONLY_FIELDS
+    }
     raw = {
-        header: _text(values[index] if index < len(values) else "")
+        header: _raw_text(values[index] if index < len(values) else "")
         for index, header in enumerate(headers)
         if header
     }
-    identity = {field: canonical.get(field, "") for field in _IDENTITY_FIELDS}
-    fingerprint = _sha256(identity)
-    content = {
+    raw_pairs = [
+        [
+            header,
+            _raw_text(values[index] if index < len(values) else ""),
+        ]
+        for index, header in enumerate(headers)
+    ]
+    identity = {field: canonical.get(field, "") for field in _FINGERPRINT_FIELDS}
+    fingerprint = _ordered_object_sha256(identity)
+    canonical_content = {
+        "identity_version": RAMP_IDENTITY_VERSION,
         "canonical": canonical,
-        "unmapped": {
-            header: value
-            for header, value in raw.items()
-            if not any(header in aliases for aliases in RAMP_HEADER_ALIASES.values())
-        },
     }
     return CanonicalRampRow(
+        form_key=form_key,
         canonical=canonical,
         raw_headers=list(headers),
         raw_values=raw,
+        raw_ordered_pairs=raw_pairs,
         source_name=source_name,
         sheet_name=sheet_name,
         logical_row=logical_row,
-        transaction_id=canonical["transaction_id"],
-        line_fingerprint=fingerprint,
-        content_hash=_sha256(content),
+        transaction_id=transaction_id,
+        transaction_parent_hash=_raw_sha256(receipt_link),
+        canonical_fingerprint=fingerprint,
+        raw_row_hash=_sha256([RAMP_RAW_ROW_HASH_VERSION, raw_pairs]),
+        canonical_content_hash=_sha256(canonical_content),
     )
 
 
-def _assign_occurrence_ordinals(rows: list[CanonicalRampRow]) -> None:
-    grouped: dict[str, list[CanonicalRampRow]] = defaultdict(list)
-    for row in rows:
-        grouped[row.line_fingerprint].append(row)
-    for members in grouped.values():
-        members.sort(
-            key=lambda row: (
-                row.content_hash,
-                json.dumps(row.canonical, ensure_ascii=False, sort_keys=True),
-                row.source_name.casefold(),
-                row.sheet_name.casefold(),
-                row.logical_row,
-            )
+def _require_form_key(value: str) -> str:
+    clean = _text(value).casefold()
+    if clean not in RAMP_FORM_KEYS:
+        raise ValueError(
+            "Ramp form_key must be other_ramp or construction_ramp"
         )
-        for ordinal, row in enumerate(members, start=1):
-            row.occurrence_ordinal = ordinal
-
-
-def _transaction_id(external_id: str, *links: str) -> str:
-    clean = _text(external_id)
-    if clean:
-        return clean
-    for link in links:
-        match = _RAMP_UUID_RE.search(_text(link))
-        if match:
-            return "ramp." + match.group(1).casefold()
-    return ""
+    return clean
 
 
 def _normalize_field(field: str, value: Any) -> str:
@@ -428,5 +502,23 @@ def _sha256(value: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _ordered_object_sha256(value: dict[str, str]) -> str:
+    payload = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _raw_sha256(value: str) -> str:
+    return hashlib.sha256(_text(value).encode("utf-8")).hexdigest()
+
+
 def _text(value: Any) -> str:
     return str(value if value is not None else "").strip()
+
+
+def _raw_text(value: Any) -> str:
+    return str(value if value is not None else "")

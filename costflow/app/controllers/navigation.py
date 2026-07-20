@@ -63,7 +63,7 @@ class NavigationMixin:
                 name = str(label)
             roles = getattr(sess, "roles", ()) or ()
             if roles:
-                from costflow.services.permissions import ROLE_LABELS_ZH
+                from costflow.services.permission_contract import ROLE_LABELS_ZH
 
                 sub = " · ".join(ROLE_LABELS_ZH.get(str(r), str(r)) for r in roles)
         try:
@@ -82,6 +82,16 @@ class NavigationMixin:
         db = getattr(self, "_costflow_db", None)
         if sb is None or db is None:
             return
+        if self._nav_cloud_authority_active():
+            if self._nav_populate_cloud_scope_items(scope_type):
+                return
+            self._nav_pending_dynamic_branch = str(scope_type or "")
+            hint = getattr(self, "lbl_table_hint", None)
+            if hint is not None:
+                hint.setText("Loading verified cloud project scope catalog.")
+                hint.setStyleSheet("color: #b06000; font-weight: bold;")
+            self._v2_on_toolbar_action("view.cost_summary", {})
+            return
         try:
             from costflow.services.permissions import (
                 distinct_cost_owners,
@@ -97,6 +107,67 @@ class NavigationMixin:
         except Exception as e:  # noqa: BLE001
             print(f"_nav_on_dynamic_branch warning: {e}")
 
+    def _nav_cloud_authority_active(self) -> bool:
+        active = getattr(self, "_v2_cloud_authority_active", None)
+        return bool(callable(active) and active())
+
+    def _nav_accept_cloud_catalog(self, rows, snapshot) -> None:
+        """Persist only the project dimensions from one verified cost-summary revision."""
+        scope = getattr(snapshot, "scope", None)
+        if str(getattr(scope, "view_key", "") or "") != "cost_summary":
+            return
+        catalog: dict[str, dict[str, str]] = {}
+        for row in rows:
+            values = dict(getattr(row, "raw_cells", {}) or {})
+            project_id = str(values.get("summary_project_id") or "").strip()
+            if not project_id:
+                continue
+            catalog[project_id] = {
+                "project_id": project_id,
+                "project_name": str(
+                    values.get("summary_project_name") or project_id
+                ).strip(),
+                "project_type": str(values.get("summary_project_type") or "").strip(),
+                "cost_owner": str(values.get("summary_cost_owner") or "").strip(),
+            }
+        self._nav_cloud_project_catalog = catalog
+        self._nav_cloud_project_catalog_revision = str(
+            getattr(snapshot, "revision", "") or ""
+        )
+
+    def _nav_populate_cloud_scope_items(self, scope_type: str) -> bool:
+        catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+        if not catalog:
+            return False
+        field = "project_type" if scope_type == "project_type" else "cost_owner"
+        values = sorted(
+            {
+                str(item.get(field) or "").strip()
+                for item in catalog.values()
+                if str(item.get(field) or "").strip()
+            }
+        )
+        sb = getattr(self, "_v2_sidebar", None)
+        if sb is None:
+            return False
+        sb.set_scope_items(scope_type, [(value, value) for value in values])
+        return True
+
+    def _nav_complete_pending_dynamic_branch(self) -> None:
+        scope_type = str(
+            self.__dict__.pop("_nav_pending_dynamic_branch", "") or ""
+        ).strip()
+        if not scope_type:
+            return
+        if self._nav_populate_cloud_scope_items(scope_type):
+            return
+        hint = getattr(self, "lbl_table_hint", None)
+        if hint is not None:
+            hint.setText(
+                "Verified cloud project scope catalog is empty; local fallback is disabled."
+            )
+            hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+
     def _nav_on_scope_chosen(self, scope_type: str, scope_key: str) -> None:
         """选定具体类型/经办人(SFH / 汤怀鑫) → 弹第二侧边栏(该范围的项目列表)。"""
         self._nav_open_secondary(scope_type, scope_key)
@@ -104,6 +175,13 @@ class NavigationMixin:
     # ---- 第二侧边栏 + 窄菜单(动态成本级联) -------------------------------
     def _nav_project_names(self) -> dict:
         """{project_id: project_name}(项目名称是唯一索引)。"""
+        if self._nav_cloud_authority_active():
+            return {
+                project_id: str(item.get("project_name") or project_id)
+                for project_id, item in dict(
+                    getattr(self, "_nav_cloud_project_catalog", {}) or {}
+                ).items()
+            }
         cache = getattr(self, "_nav_pid_names_cache", None)
         if cache is not None:
             return cache
@@ -120,6 +198,31 @@ class NavigationMixin:
         return names
 
     def _nav_resolve_project_ids(self, scope) -> set:
+        if self._nav_cloud_authority_active():
+            if scope is None:
+                return set()
+            if str(getattr(scope, "scope_type", "") or "") == "project_id":
+                return {
+                    str(value or "").strip()
+                    for value in scope.keys()
+                    if str(value or "").strip()
+                }
+            catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+            field = (
+                "project_type"
+                if str(getattr(scope, "scope_type", "") or "") == "project_type"
+                else "cost_owner"
+            )
+            keys = {
+                str(value or "").strip()
+                for value in scope.keys()
+                if str(value or "").strip()
+            }
+            return {
+                project_id
+                for project_id, item in catalog.items()
+                if str(item.get(field) or "").strip() in keys
+            }
         db = getattr(self, "_costflow_db", None)
         if db is None or scope is None:
             return set()
@@ -297,6 +400,22 @@ class NavigationMixin:
         """
         self._nav_scope = scope
         self._nav_sub_mode = sub_mode
+        if self._nav_cloud_authority_active():
+            project_ids = self._nav_resolve_project_ids(scope)
+            if view_mode == "metrics":
+                self._v2_cloud_project_id = "__org__"
+                self._v2_cloud_selected_project_ids = ()
+            else:
+                self._v2_cloud_project_id = (
+                    next(iter(project_ids))
+                    if len(project_ids) == 1
+                    else "__org__"
+                )
+                self._v2_cloud_selected_project_ids = tuple(sorted(project_ids))
+            self._v2_on_toolbar_action(f"view.{view_mode}", {})
+            self._nav_update_header(view_mode)
+            self._nav_animate_content()
+            return
         pf = getattr(self, "_v2_project_filter", None)
         # 防 set_confirmed_names / apply_filters 触发 _v2_handle_project_filter_change 强切流程。
         self._v2_suppress_project_default_view = True
@@ -377,7 +496,7 @@ class NavigationMixin:
             return rows
         ids = self._nav_resolve_project_ids(scope)
         if not ids:
-            return rows  # 范围解析不出 → 不过滤(显全量胜过显空)
+            return [] if self._nav_cloud_authority_active() else rows
         names = self._nav_project_names()
         scope_names = {names.get(i, i) for i in ids}
         if view_mode == "project_info":
@@ -406,6 +525,49 @@ class NavigationMixin:
             return [r for r in rows if str(r.raw_cells.get("contract_id", "")) in keep]
         return rows
 
+    def _nav_filter_cloud_authoritative_rows(self, rows, mode):
+        """Filter one verified org snapshot locally; never consult local business data."""
+        scope = getattr(self, "_nav_scope", None)
+        mode_key = str(getattr(mode, "value", mode) or "")
+        if scope is None or mode_key == "metrics":
+            return list(rows)
+        project_ids = self._nav_resolve_project_ids(scope)
+        if not project_ids:
+            return []
+        if mode_key in self._NAV_MASTER_VIEWS:
+            return self._nav_filter_master_rows(list(rows), mode_key)
+        out = []
+        for row in rows:
+            values = dict(getattr(row, "raw_cells", {}) or {})
+            candidates: set[str] = set()
+            for key in (
+                "summary_project_id",
+                "project_id",
+                "recognized_project_id",
+                "project_uid",
+                "project_info_project_id",
+            ):
+                value = str(values.get(key) or "").strip()
+                if value:
+                    candidates.add(value)
+            for key in ("project_ids", "projects_raw"):
+                raw = values.get(key)
+                if isinstance(raw, (list, tuple, set, frozenset)):
+                    candidates.update(
+                        str(value or "").strip()
+                        for value in raw
+                        if str(value or "").strip()
+                    )
+                elif raw:
+                    candidates.update(
+                        value.strip()
+                        for value in str(raw).split("|")
+                        if value.strip()
+                    )
+            if candidates & project_ids:
+                out.append(row)
+        return out
+
     def _nav_on_sidebar_collapsed(self, collapsed: bool) -> None:
         """侧边栏收/展导致数据区宽度变化 → 让 Grid 冻结列几何重新核对（防错位）。
 
@@ -427,6 +589,9 @@ class NavigationMixin:
         # 全局：清掉范围过滤。
         if scope is None:
             self._nav_clear_scope_filter()
+            if self._nav_cloud_authority_active():
+                self._v2_cloud_project_id = "__org__"
+                self._v2_cloud_selected_project_ids = ()
         # 走既有视角切换路径（action_id 与现有按钮完全一致）。
         try:
             self._v2_on_toolbar_action(f"view.{view_mode}", {})

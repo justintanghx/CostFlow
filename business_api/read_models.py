@@ -74,6 +74,9 @@ class ReadModelProvider(Protocol):
     def project_mapping(self, *, source_project_token: str) -> dict[str, Any]:
         """Return one authoritative mapping decision and its projection refresh identity."""
 
+    def project_mappings(self, *, source_project_tokens: tuple[str, ...]) -> dict[str, Any]:
+        """Return one revision-bound mapping metadata snapshot for the exact token scope."""
+
     def flow_projection(
         self,
         *,
@@ -232,6 +235,10 @@ class UnavailableReadModelProvider:
         self._raise()
 
     def project_mapping(self, *, source_project_token: str) -> dict[str, Any]:
+        self._raise()
+
+    def project_mappings(self, *, source_project_tokens: tuple[str, ...]) -> dict[str, Any]:
+        del source_project_tokens
         self._raise()
 
     def flow_projection(

@@ -96,6 +96,7 @@ class CloudScope:
     org_id: str
     project_id: str
     view_key: str
+    project_ids: tuple[str, ...] = ()
 
     def canonical(self) -> str:
         return _canonical_json(asdict(self))
@@ -172,6 +173,21 @@ class ChangeEvent:
     event_type: str
     payload: Any = field(default_factory=dict)
     previous_content_hash: str = ""
+    event_id: str = ""
+    scope_key: str = ""
+    audit_id: str = ""
+    operation_id: str = ""
+    diagnostics_id: str = ""
+    client_mutation_id: str = ""
+    operation: str = ""
+    entity_type: str = ""
+    entity_id: str = ""
+    field_key: str = ""
+    revision_scope: str = ""
+    actor_id: str = ""
+    actor_display_name: str = ""
+    is_deleted: bool = False
+    created_at: str = ""
 
 
 class CloudRuntime(Protocol):
@@ -366,6 +382,14 @@ class HttpCloudRuntime:
         )
         self._known_hashes: dict[str, str] = {}
 
+    def set_session_boundary_callback(
+        self,
+        callback: Callable[[SessionReady], None] | None,
+    ) -> None:
+        setter = getattr(self._adapter, "set_session_boundary_callback", None)
+        if callable(setter):
+            setter(callback)
+
     def ensure_session_ready(self) -> SessionReady:
         ready = self._adapter.ensure_session_ready()
         if not ready.active:
@@ -463,8 +487,27 @@ class HttpCloudRuntime:
         )
         last_sequence = max(0, int(last_event_id or 0))
         reconnect_attempts = 0
+        revalidate_after_reconnect = False
+        disconnection_announced = False
         while stop_event is None or not stop_event.is_set():
             try:
+                if revalidate_after_reconnect:
+                    known_hash = self._known_hashes.get(_scope_key(scope), "")
+                    snapshot = self.load_authoritative_snapshot(scope)
+                    last_sequence = snapshot.manifest.event_sequence
+                    reconnect_attempts = 0
+                    revalidate_after_reconnect = False
+                    disconnection_announced = False
+                    yield ChangeEvent(
+                        sequence=last_sequence,
+                        scope=scope,
+                        revision=snapshot.manifest.revision,
+                        content_hash=snapshot.manifest.content_hash,
+                        event_type="snapshot_reloaded",
+                        payload=snapshot.payload,
+                        previous_content_hash=known_hash,
+                    )
+                    continue
                 for event in self._adapter.stream_scope_changes(
                     scope,
                     last_event_id=last_sequence,
@@ -501,6 +544,7 @@ class HttpCloudRuntime:
                     yield event
                 if stop_event is not None and stop_event.is_set():
                     return
+                raise CloudRuntimeError("SSE stream closed before cancellation")
             except SnapshotVerificationError:
                 known_hash = self._known_hashes.get(_scope_key(scope), "")
                 snapshot = self.load_authoritative_snapshot(scope)
@@ -519,6 +563,19 @@ class HttpCloudRuntime:
                 raise
             except CloudRuntimeError:
                 reconnect_attempts += 1
+                revalidate_after_reconnect = True
+                if not disconnection_announced:
+                    known_hash = self._known_hashes.get(_scope_key(scope), "")
+                    disconnection_announced = True
+                    yield ChangeEvent(
+                        sequence=last_sequence,
+                        scope=scope,
+                        revision="",
+                        content_hash="",
+                        event_type="stream_disconnected",
+                        payload={"reconnect_attempt": reconnect_attempts},
+                        previous_content_hash=known_hash,
+                    )
                 if (
                     self._max_reconnect_attempts is not None
                     and reconnect_attempts > self._max_reconnect_attempts
@@ -542,6 +599,7 @@ class HttpxCloudRuntimeAdapter:
         session_id_provider: Callable[[], str],
         session_registrar: Callable[[], SessionReady],
         session_ready_provider: Callable[[], SessionReady] | None = None,
+        session_boundary_callback: Callable[[SessionReady], None] | None = None,
         client=None,
         verify: bool | Any = True,
         timeout_seconds: float = 30.0,
@@ -552,7 +610,9 @@ class HttpxCloudRuntimeAdapter:
         self._session_id_provider = session_id_provider
         self._session_registrar = session_registrar
         self._session_ready_provider = session_ready_provider or session_registrar
+        self._session_boundary_callback = session_boundary_callback
         self._sse_read_timeout_seconds = max(0.1, float(sse_read_timeout_seconds))
+        self._sse_session_retry_pending = False
         if client is None:
             import httpx
 
@@ -562,6 +622,17 @@ class HttpxCloudRuntimeAdapter:
                 headers={"Accept-Encoding": "gzip"},
             )
         self._client = client
+
+    def set_session_boundary_callback(
+        self,
+        callback: Callable[[SessionReady], None] | None,
+    ) -> None:
+        self._session_boundary_callback = callback
+
+    def _notify_session_boundary(self, ready: SessionReady) -> None:
+        callback = self._session_boundary_callback
+        if callable(callback):
+            callback(ready)
 
     def close(self) -> None:
         close = getattr(self._client, "close", None)
@@ -726,7 +797,13 @@ class HttpxCloudRuntimeAdapter:
                 if status >= 400:
                     payload = _response_payload(response)
                     code = str(payload.get("code") or "http_error")
-                    if status == 401 and code == "session_unknown" and session_retry:
+                    if (
+                        status == 401
+                        and code == "session_unknown"
+                        and session_retry
+                        and not self._sse_session_retry_pending
+                    ):
+                        self._sse_session_retry_pending = True
                         ready = self._session_registrar()
                         if not ready.active:
                             raise CloudRuntimeAuthError(
@@ -734,14 +811,14 @@ class HttpxCloudRuntimeAdapter:
                                 code="session_not_active",
                                 diagnostics_id=str(payload.get("diagnostics_id") or ""),
                             )
-                        yield from self._stream_scope_changes(
-                            scope,
-                            last_event_id=last_event_id,
-                            stop_event=stop_event,
-                            session_retry=False,
+                        self._notify_session_boundary(ready)
+                        raise CloudRuntimeError(
+                            "cloud session was re-established; "
+                            "SSE revalidation is required"
                         )
-                        return
+                    self._sse_session_retry_pending = False
                     raise self._error_from_response(status, payload)
+                self._sse_session_retry_pending = False
                 yield from _iter_sse_events(
                     response.iter_lines(),
                     scope,
@@ -757,7 +834,7 @@ class HttpxCloudRuntimeAdapter:
         method: str,
         path: str,
         *,
-        params: Mapping[str, str] | None = None,
+        params: Mapping[str, str] | Iterable[tuple[str, str]] | None = None,
         json_body: dict[str, Any] | None = None,
         idempotency_key: str = "",
         _session_retry: bool = True,
@@ -770,7 +847,7 @@ class HttpxCloudRuntimeAdapter:
                 method,
                 self._base_url + path,
                 headers=headers,
-                params=dict(params or {}),
+                params=params if params is not None else {},
                 json=json_body,
             )
         except Exception as exc:
@@ -788,6 +865,7 @@ class HttpxCloudRuntimeAdapter:
                     code="session_not_active",
                     diagnostics_id=str(payload.get("diagnostics_id") or ""),
                 )
+            self._notify_session_boundary(ready)
             return self._request(
                 method,
                 path,
@@ -1007,13 +1085,13 @@ def build_cloud_runtime(
         session_ready_provider=current_ready,
         verify=_httpx_verify_value() if verify is None else verify,
     )
-    authorized_project_ids = None
-    if cloud is not None:
-        authorized_project_ids = tuple(cloud.current_project_ids())
     return HttpCloudRuntime(
         adapter,
         cache=cache,
-        authorized_project_ids=authorized_project_ids,
+        # Project ids embedded in legacy JWT metadata are edit-scope hints, not
+        # read grants.  The authenticated server returns the complete non-hidden
+        # project scope and validates organization identity.
+        authorized_project_ids=None,
     )
 
 
@@ -1090,18 +1168,39 @@ def _validate_requested_scope(
     org_id = str(scope.org_id or "").strip()
     project_id = str(scope.project_id or "").strip()
     view_key = str(scope.view_key or "").strip()
+    requested_project_ids = tuple(
+        dict.fromkeys(
+            str(value or "").strip()
+            for value in scope.project_ids
+            if str(value or "").strip()
+        )
+    )
+    if requested_project_ids != tuple(scope.project_ids):
+        raise SnapshotVerificationError(
+            "snapshot project selection must be non-empty, unique and canonical"
+        )
     if not account_id or not org_id or not project_id or not view_key:
         raise SnapshotVerificationError("snapshot scope identity is incomplete")
     if view_key not in CLOUD_AUTHORITY_SNAPSHOT_KEYS:
         raise SnapshotVerificationError("snapshot view key is not a supported cloud authority key")
     if not str(ready_user_id or "").strip() or account_id != str(ready_user_id).strip():
         raise SnapshotVerificationError("snapshot account identity is not the active session")
+    if project_id != "__org__" and requested_project_ids and requested_project_ids != (
+        project_id,
+    ):
+        raise SnapshotVerificationError(
+            "single-project snapshot selection does not match its authority scope"
+        )
     if authorized_project_ids is None:
         return
     authorized = set(authorized_project_ids)
     if project_id == "__org__":
         if not authorized:
             raise SnapshotVerificationError("snapshot project identity is empty")
+        if requested_project_ids and not set(requested_project_ids).issubset(authorized):
+            raise SnapshotVerificationError(
+                "snapshot project selection contains an unauthorized identity"
+            )
         return
     if project_id not in authorized:
         raise SnapshotVerificationError("snapshot project identity is unauthorized")
@@ -1236,13 +1335,30 @@ def _validate_presentation_project_identity(
                 "cloud UI snapshot project identity does not match authority scope"
             )
         return
+    expected_project_ids = {
+        str(item or "").strip()
+        for item in scope.project_ids
+        if str(item or "").strip()
+    }
+    if not expected_project_ids and authorized_project_ids is not None:
+        expected_project_ids = {
+            str(item or "").strip()
+            for item in authorized_project_ids
+            if str(item or "").strip()
+        }
     raw_project_ids = metadata.get("project_ids")
     if not isinstance(raw_project_ids, list):
         raise SnapshotVerificationError("cloud UI snapshot project identity is malformed")
     project_ids = {str(item or "").strip() for item in raw_project_ids if str(item or "").strip()}
     if not project_ids:
         raise SnapshotVerificationError("cloud UI snapshot project identity is empty")
-    if authorized_project_ids is not None and project_ids != set(authorized_project_ids):
+    if expected_project_ids and project_ids != expected_project_ids:
+        raise SnapshotVerificationError(
+            "cloud UI snapshot project identity does not match requested scope"
+        )
+    if authorized_project_ids is not None and not project_ids.issubset(
+        set(authorized_project_ids)
+    ):
         raise SnapshotVerificationError(
             "cloud UI snapshot project identity does not match authorized scope"
         )
@@ -1277,11 +1393,19 @@ def _validate_change_event(event: ChangeEvent) -> None:
         raise SnapshotVerificationError("change event omitted authoritative payload")
 
 
-def _scope_params(scope: CloudScope) -> dict[str, str]:
-    return {
-        "scope_key": scope.project_id,
-        "view_key": scope.view_key,
-    }
+def _scope_params(scope: CloudScope) -> dict[str, str] | list[tuple[str, str]]:
+    if not scope.project_ids:
+        return {
+            "scope_key": scope.project_id,
+            "view_key": scope.view_key,
+        }
+    params = [("scope_key", scope.project_id), ("view_key", scope.view_key)]
+    params.extend(
+        ("project_ids", str(project_id))
+        for project_id in scope.project_ids
+        if str(project_id or "").strip()
+    )
+    return params
 
 
 def _manifest_from_payload(scope: CloudScope, payload: Mapping[str, Any]) -> SnapshotManifest:
@@ -1415,6 +1539,21 @@ def _iter_sse_events(
                     event_type=str(payload.get("event_type") or event_name),
                     payload=payload["payload"],
                     previous_content_hash=str(payload.get("previous_content_hash") or ""),
+                    event_id=str(payload.get("event_id") or ""),
+                    scope_key=str(payload.get("scope_key") or ""),
+                    audit_id=str(payload.get("audit_id") or ""),
+                    operation_id=str(payload.get("operation_id") or ""),
+                    diagnostics_id=str(payload.get("diagnostics_id") or ""),
+                    client_mutation_id=str(payload.get("client_mutation_id") or ""),
+                    operation=str(payload.get("operation") or ""),
+                    entity_type=str(payload.get("entity_type") or ""),
+                    entity_id=str(payload.get("entity_id") or ""),
+                    field_key=str(payload.get("field_key") or ""),
+                    revision_scope=str(payload.get("revision_scope") or ""),
+                    actor_id=str(payload.get("actor_id") or ""),
+                    actor_display_name=str(payload.get("actor_display_name") or ""),
+                    is_deleted=bool(payload.get("is_deleted")),
+                    created_at=str(payload.get("created_at") or ""),
                 )
                 _validate_change_event(event)
                 yield event

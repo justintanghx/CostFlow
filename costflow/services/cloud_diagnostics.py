@@ -188,9 +188,23 @@ def _append_queue(payload: dict[str, Any]) -> None:
         "queued_at": datetime.now(UTC).isoformat(),
         "payload": sanitize_context(payload),
     }
+    encoded = _encode_spool_line(event) + "\n"
+    encoded_bytes = len(encoded.encode("utf-8"))
     with _QUEUE_LOCK:
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
+            try:
+                current_bytes = os.path.getsize(path)
+            except OSError:
+                current_bytes = 0
+            if current_bytes + encoded_bytes <= MAX_QUEUE_BYTES:
+                # Spool records are independently encrypted envelopes, so the
+                # common path can append one bounded record without decrypting
+                # and re-encrypting the complete queue.  Full read/prune/rewrite
+                # is reserved for capacity rotation (and flush_pending).
+                with open(path, "a", encoding="utf-8", newline="\n") as fh:
+                    fh.write(encoded)
+                return
             events = _read_queue(path)
             events.append(event)
             _write_queue(path, _prune_events(events))
@@ -220,7 +234,7 @@ def _write_queue(path: str, events: list[dict[str, Any]]) -> None:
             if os.path.exists(path):
                 os.remove(path)
             return
-        with open(path, "w", encoding="utf-8") as fh:
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
             for event in events:
                 fh.write(_encode_spool_line(event) + "\n")
     except Exception:

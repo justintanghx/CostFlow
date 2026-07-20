@@ -72,7 +72,6 @@ RETIRED_RUNTIME_FILES = (
     "costflow/services/source_change_service.py",
     "costflow/services/data_sources.py",
     "costflow/services/embed_browser.py",
-    "costflow/views/import_help_dialog.py",
     "costflow/workers/load_worker.py",
     "costflow/workers/excel_load_worker.py",
 )
@@ -340,7 +339,7 @@ def build_runtime_authority_report(root: Path = ROOT) -> RuntimeAuthorityReport:
     if protected_missing:
         blocking.append("protected live local runtime files are missing before migration proof")
     if retired_present:
-        blocking.append("retired local source/dynamic-cost/online-help files are present")
+        blocking.append("retired local source/dynamic-cost files are present")
     if unclassified_deleted:
         blocking.append("deleted files are not classified with migration evidence")
     if imports_missing:

@@ -7,21 +7,78 @@ import binascii
 import hashlib
 import json
 import re
+import threading
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from costflow.cost_logic import FEE_CATEGORIES, classify_fee_category
+from costflow.cost_rollup import code_ancestors, code_level, compute_three_cols
+from costflow.services.runtime_presentation import (
+    COST_CODE_BUDGET_SPAN_FIELDS,
+    COST_CODE_SHARED_COLUMNS,
+)
+
+from .financial_authority import (
+    p1_effective_in_dynamic,
+    p1_effective_in_dynamic_sql,
+)
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
 ANALYSIS_VIEW_KEYS = frozenset({"cost_code", "fee_category", "metrics", "supplier", "payment"})
-SCHEMA_VERSION = "analysis_projection.v1"
-FEE_CATEGORY_LABELS = {
-    "labor": "人工费",
-    "material": "材料费",
-    "other": "其他费用",
-}
+SCHEMA_VERSION = "analysis_projection.v2"
+_ANALYSIS_INPUT_ROW_LIMIT = 100_000
 
 QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
+AnalysisRowsCacheKey = tuple[str, str, str, str]
+
+
+class RevisionBoundAnalysisRowsCache:
+    """Small derived-row cache keyed by exact authority revision and scope."""
+
+    def __init__(self, *, max_entries: int = 4, max_rows: int = 120_000) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._max_rows = max(1, int(max_rows))
+        self._row_count = 0
+        self._entries: OrderedDict[
+            AnalysisRowsCacheKey, tuple[dict[str, Any], ...]
+        ] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get_or_load(
+        self,
+        key: AnalysisRowsCacheKey,
+        loader: Callable[[], Sequence[Mapping[str, Any]]],
+    ) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is not None:
+                self._entries.move_to_end(key)
+                return cached
+        loaded = tuple(dict(row) for row in loader())
+        if len(loaded) > self._max_rows:
+            return loaded
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is not None:
+                self._entries.move_to_end(key)
+                return cached
+            self._entries[key] = loaded
+            self._row_count += len(loaded)
+            self._entries.move_to_end(key)
+            while (
+                len(self._entries) > self._max_entries
+                or self._row_count > self._max_rows
+            ):
+                _discarded_key, discarded = self._entries.popitem(last=False)
+                self._row_count -= len(discarded)
+        return loaded
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self._row_count = 0
 
 
 def read_analysis_projection(
@@ -34,6 +91,7 @@ def read_analysis_projection(
     cursor: str,
     granularity: str = "month",
     record_keys: tuple[str, ...] = (),
+    derived_rows_cache: RevisionBoundAnalysisRowsCache | None = None,
 ) -> dict[str, Any]:
     """Return one authorized, revision-bound keyset page."""
     if view_key not in ANALYSIS_VIEW_KEYS:
@@ -68,6 +126,9 @@ def read_analysis_projection(
                 project_ids=clean_projects,
                 cursor_key=cursor_key,
                 limit=clean_limit + 1,
+                metadata=metadata,
+                derived_rows_cache=derived_rows_cache,
+                cache_key=(org_id, view_key, projection_revision, scope_hash),
             )
         elif view_key == "fee_category":
             fetched = _fee_category_rows(
@@ -76,6 +137,9 @@ def read_analysis_projection(
                 project_ids=clean_projects,
                 cursor_key=cursor_key,
                 limit=clean_limit + 1,
+                metadata=metadata,
+                derived_rows_cache=derived_rows_cache,
+                cache_key=(org_id, view_key, projection_revision, scope_hash),
             )
         elif view_key == "metrics":
             fetched = _metric_rows(
@@ -106,7 +170,7 @@ def read_analysis_projection(
         else:
             raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
     has_more = len(fetched) > clean_limit
-    page = fetched[:clean_limit]
+    page = [dict(row) for row in fetched[:clean_limit]]
     next_cursor = ""
     if has_more and page:
         next_cursor = _encode_cursor(
@@ -246,7 +310,33 @@ def _metadata(
         raise ReadModelUnavailable(f"analysis projection {view_key!r} is unavailable")
     rows = fetchall(
         """
-        select output.output_revision, output.created_at as generated_at,
+        select output.output_revision, output.created_at as flow_generated_at,
+          coalesce(project_rollup.output_revision,0) as project_rollup_revision,
+          coalesce(project_rollup.created_at::text,'') as project_generated_at,
+          coalesce(contract_rollup.output_revision,0) as contract_rollup_revision,
+          (select coalesce(sum(binding.revision_binding),0)
+           from (
+             select contract.id,
+                    coalesce(contract.revision,0)
+                      + coalesce(sum(coalesce(line.revision,0)),0)
+                      as revision_binding
+             from cloud_contract_ledger contract
+             left join cloud_contract_ledger_lines line
+               on line.org_id=contract.org_id
+              and line.contract_id=contract.id
+              and coalesce(line.is_deleted,0)=0
+             where contract.org_id=%s
+               and coalesce(contract.is_deleted,0)=0
+               and (
+                 contract.project_id=any(%s)
+                 or coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)
+               )
+             group by contract.id,contract.revision
+           ) binding) as contract_revision_sum,
+          (select coalesce(sum(coalesce(override.revision,0)),0)
+           from cloud_contract_row_overrides override
+           where override.org_id=%s
+             and coalesce(override.is_deleted,0)=0) as contract_override_revision_sum,
           (select count(*) from cloud_cost_code_dict dict
            where dict.org_id=%s and coalesce(dict.is_deleted,0)=0) as cost_code_count,
           (select coalesce(sum(coalesce(dict.revision,0)),0)
@@ -260,22 +350,61 @@ def _metadata(
            where project.org_id=%s and project.project_id=any(%s)
              and coalesce(project.is_deleted,0)=0) as project_revision_sum
         from business_flow_projection_outputs output
+        left join lateral (
+          select project_output.output_revision,project_output.created_at
+          from business_project_rollup_outputs project_output
+          order by project_output.output_revision desc
+          limit 1
+        ) project_rollup on true
+        left join lateral (
+          select contract_output.output_revision
+          from business_contract_rollup_outputs contract_output
+          order by contract_output.output_revision desc
+          limit 1
+        ) contract_rollup on true
         order by output.output_revision desc
         limit 1
         """,
-        (org_id, org_id, org_id, list(project_ids), org_id, list(project_ids)),
+        (
+            org_id,
+            list(project_ids),
+            list(project_ids),
+            org_id,
+            org_id,
+            org_id,
+            org_id,
+            list(project_ids),
+            org_id,
+            list(project_ids),
+        ),
     )
     if not rows:
         raise ReadModelUnavailable("flow projection output is unavailable")
     row = dict(rows[0])
     output_revision = _int(row.get("output_revision"))
-    generated_at = _text(row.get("generated_at"))
-    if output_revision <= 0 or not generated_at:
+    project_rollup_revision = _int(row.get("project_rollup_revision"))
+    contract_rollup_revision = _int(row.get("contract_rollup_revision"))
+    generated_at = max(
+        _text(row.get("flow_generated_at") or row.get("generated_at")),
+        _text(row.get("project_generated_at")),
+    )
+    if (
+        output_revision <= 0
+        or project_rollup_revision <= 0
+        or contract_rollup_revision <= 0
+        or not generated_at
+    ):
         raise ReadModelUnavailable("flow projection revision is unavailable")
     return {
         "generated_at": generated_at,
         "component_revisions": {
             "flow": output_revision,
+            "project_rollup": project_rollup_revision,
+            "contract_rollup": contract_rollup_revision,
+            "contract_revision_sum": _int(row.get("contract_revision_sum")),
+            "contract_override_revision_sum": _int(
+                row.get("contract_override_revision_sum")
+            ),
             "cost_code_count": _int(row.get("cost_code_count")),
             "cost_code_revision_sum": _int(row.get("cost_code_revision_sum")),
             "project_count": _int(row.get("project_count")),
@@ -291,66 +420,27 @@ def _cost_code_rows(
     project_ids: tuple[str, ...],
     cursor_key: str,
     limit: int,
+    metadata: Mapping[str, Any],
+    derived_rows_cache: RevisionBoundAnalysisRowsCache | None,
+    cache_key: AnalysisRowsCacheKey,
 ) -> list[dict[str, Any]]:
-    rows = fetchall(
-        """
-        with scoped as (
-          select flow.recognized_cost_code, flow.split_amount,
-                 coalesce(scope.code,'') as scope_cost_code
-          from business_flow_projection_rows flow
-          join cloud_project_master project
-            on project.org_id=flow.org_id
-           and project.project_id=flow.recognized_project_id
-           and coalesce(project.is_deleted,0)=0
-          left join lateral (
-            select dict.code
-            from unnest(string_to_array(coalesce(flow.recognized_cost_code,''),'|'))
-                 with ordinality token(code,position)
-            join cloud_cost_code_dict dict
-              on dict.org_id=flow.org_id
-             and dict.code=trim(token.code)
-             and coalesce(dict.is_deleted,0)=0
-            order by token.position
-            limit 1
-          ) scope on true
-          where flow.org_id=%s and flow.recognized_project_id=any(%s)
-        ), grouped as (
-          select case when scope_cost_code='' then '1:__unmatched__'
-                      else '0:' || scope_cost_code end as sort_key,
-                 scope_cost_code,
-                 count(*) as flow_count,
-                 round(sum(split_amount)::numeric,2) as split_amount,
-                 string_agg(distinct recognized_cost_code,' | '
-                            order by recognized_cost_code) as flow_cost_codes
-          from scoped
-          group by scope_cost_code
+    def load_rows() -> list[dict[str, Any]]:
+        scope = _load_cost_scope(
+            fetchall,
+            org_id=org_id,
+            project_ids=project_ids,
+            metadata=metadata,
         )
-        select sort_key,scope_cost_code,flow_count,split_amount,flow_cost_codes
-        from grouped
-        where (%s='' or sort_key>%s)
-        order by sort_key
-        limit %s
-        """,
-        (org_id, list(project_ids), cursor_key, cursor_key, limit),
+        return _build_cost_code_rows(scope)
+
+    rows = (
+        derived_rows_cache.get_or_load(cache_key, load_rows)
+        if derived_rows_cache is not None
+        else load_rows()
     )
-    return [_cost_code_row(row) for row in rows]
-
-
-def _cost_code_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    scope_code = _text(row.get("scope_cost_code"))
-    unmatched = not scope_code
-    return {
-        "_sort_key": _text(row.get("sort_key")),
-        "row_key": f"scope:{scope_code or '__unmatched__'}",
-        "section": "unmatched_scope" if unmatched else "confirmed",
-        "group_key": scope_code or "__unmatched__",
-        "values": {
-            "scope_cost_code": scope_code,
-            "flow_count": _int(row.get("flow_count")),
-            "split_amount": _to_float(row.get("split_amount")),
-            "flow_cost_codes": _text(row.get("flow_cost_codes")),
-        },
-    }
+    return [row for row in rows if not cursor_key or row["_sort_key"] > cursor_key][
+        :limit
+    ]
 
 
 def _fee_category_rows(
@@ -360,77 +450,865 @@ def _fee_category_rows(
     project_ids: tuple[str, ...],
     cursor_key: str,
     limit: int,
+    metadata: Mapping[str, Any],
+    derived_rows_cache: RevisionBoundAnalysisRowsCache | None,
+    cache_key: AnalysisRowsCacheKey,
 ) -> list[dict[str, Any]]:
-    rows = fetchall(
-        """
-        with scoped as (
-          select flow.split_amount,
-                 coalesce(scope.code,'') as scope_cost_code,
-                 coalesce(scope.description,'') as scope_description
-          from business_flow_projection_rows flow
-          join cloud_project_master project
-            on project.org_id=flow.org_id
-           and project.project_id=flow.recognized_project_id
-           and coalesce(project.is_deleted,0)=0
-          left join lateral (
-            select dict.code,coalesce(dict.description,'') as description
-            from unnest(string_to_array(coalesce(flow.recognized_cost_code,''),'|'))
-                 with ordinality token(code,position)
-            join cloud_cost_code_dict dict
-              on dict.org_id=flow.org_id
-             and dict.code=trim(token.code)
-             and coalesce(dict.is_deleted,0)=0
-            order by token.position
-            limit 1
-          ) scope on true
-          where flow.org_id=%s and flow.recognized_project_id=any(%s)
-        ), categorized as (
-          select case
-                   when regexp_replace(scope_cost_code,'^.*-','')='0010'
-                    and position('labor' in lower(scope_description))>0 then 'labor'
-                   when regexp_replace(scope_cost_code,'^.*-','')='0020'
-                    and position('material' in lower(scope_description))>0 then 'material'
-                   else 'other'
-                 end as fee_category_key,
-                 split_amount
-          from scoped
-        ), grouped as (
-          select case fee_category_key
-                   when 'material' then '0:material'
-                   when 'labor' then '1:labor'
-                   else '3:other'
-                 end as sort_key,
-                 fee_category_key,
-                 count(*) as flow_count,
-                 round(sum(split_amount)::numeric,2) as split_amount
-          from categorized
-          group by fee_category_key
+    def load_rows() -> list[dict[str, Any]]:
+        scope = _load_cost_scope(
+            fetchall,
+            org_id=org_id,
+            project_ids=project_ids,
+            metadata=metadata,
         )
-        select sort_key,fee_category_key,flow_count,split_amount
-        from grouped
-        where (%s='' or sort_key>%s)
-        order by sort_key
-        limit %s
-        """,
-        (org_id, list(project_ids), cursor_key, cursor_key, limit),
+        return _build_fee_category_rows(scope)
+
+    rows = (
+        derived_rows_cache.get_or_load(cache_key, load_rows)
+        if derived_rows_cache is not None
+        else load_rows()
     )
-    return [_fee_category_row(row) for row in rows]
+    return [row for row in rows if not cursor_key or row["_sort_key"] > cursor_key][
+        :limit
+    ]
 
 
-def _fee_category_row(row: Mapping[str, Any]) -> dict[str, Any]:
-    category_key = _text(row.get("fee_category_key"))
-    category = FEE_CATEGORY_LABELS.get(category_key, FEE_CATEGORY_LABELS["other"])
-    return {
-        "_sort_key": _text(row.get("sort_key")),
-        "row_key": f"fee:{category}",
-        "section": "confirmed",
-        "group_key": category,
-        "values": {
-            "fee_category": category,
-            "flow_count": _int(row.get("flow_count")),
-            "split_amount": _to_float(row.get("split_amount")),
-        },
+def _load_cost_scope(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    metadata: Mapping[str, Any],
+) -> dict[str, Any]:
+    revisions = metadata.get("component_revisions")
+    if not isinstance(revisions, Mapping):
+        raise ReadModelUnavailable("analysis projection revision binding is unavailable")
+    flow_revision = _int(revisions.get("flow"))
+    project_rollup_revision = _int(revisions.get("project_rollup"))
+    contract_rollup_revision = _int(revisions.get("contract_rollup"))
+    if min(flow_revision, project_rollup_revision, contract_rollup_revision) <= 0:
+        raise ReadModelUnavailable("analysis projection revision binding is incomplete")
+
+    project_rows = list(
+        fetchall(
+            """
+            select project_id,values,output_revision
+            from business_project_rollup_rows
+            where org_id=%s and project_id=any(%s)
+              and output_revision=%s
+            order by project_id
+            limit %s
+            """,
+            (
+                org_id,
+                list(project_ids),
+                project_rollup_revision,
+                len(project_ids) + 1,
+            ),
+        )
+    )
+    if len(project_rows) != len(project_ids) or {
+        _text(row.get("project_id")) for row in project_rows
+    } != set(project_ids):
+        raise ReadModelUnavailable(
+            "project rollup facts are incomplete for the analysis scope"
+        )
+
+    cost_code_rows = list(
+        fetchall(
+            """
+            select code,description,desc_zh,scope_en,scope_zh,level,sort_index
+            from cloud_cost_code_dict
+            where org_id=%s and coalesce(is_deleted,0)=0
+            order by sort_index,code
+            limit %s
+            """,
+            (org_id, _ANALYSIS_INPUT_ROW_LIMIT + 1),
+        )
+    )
+    if len(cost_code_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("cost-code dictionary exceeds the bounded analysis input")
+
+    flow_rows = list(
+        fetchall(
+            f"""
+            select leaf.recognized_project_id as project_id,
+                   leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,
+                   leaf.level,leaf.recognized_project_name,
+                   leaf.recognized_cost_code,leaf.cost_code,leaf.split_amount,
+                   leaf.output_revision,leaf.project_name,
+                   source.amount as flow_amount,source.request_no,
+                   source.flow_type,source.status as flow_status,
+                   source.desc_reason as flow_reason,
+                   source.desc_details as flow_details,
+                   source.payer,source.has_attachment,source.url as attachment,
+                   source.split_row_type,source.split_basis,source.remark,
+                   coalesce(nullif(vendor.recognized_vendor_name,''),
+                            nullif(source.payee,''),'') as vendor_name,
+                   coalesce(override.contract_ids_json,
+                            attribution.contract_ids_json,'[]') as contract_ids_json
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key
+             and source.record_key=leaf.record_key
+             and coalesce(source.is_deleted,0)=0
+            left join business_vendor_resolution_rows vendor
+              on vendor.org_id=leaf.org_id
+             and vendor.source_key=leaf.source_key
+             and vendor.record_key=leaf.record_key
+            left join cell_state cell
+              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+             and cell.column='include_in_dynamic'
+             and coalesce(cell.is_deleted,0)=0
+            left join cloud_contract_row_overrides override
+              on override.org_id=leaf.org_id and override.row_id=leaf.row_id
+             and coalesce(override.is_deleted,0)=0
+            left join business_contract_attribution_rows attribution
+              on attribution.org_id=leaf.org_id
+             and attribution.row_id=leaf.row_id
+            where leaf.org_id=%s
+              and leaf.recognized_project_id=any(%s)
+              and leaf.is_leaf=true
+              and leaf.recognized_project_state in
+                  ('confirmed','suggested','manual_override','user')
+              and {p1_effective_in_dynamic_sql()}
+            order by leaf.recognized_project_id,leaf.source_key,
+                     leaf.record_key,leaf.row_id
+            limit %s
+            """,
+            (
+                org_id,
+                list(project_ids),
+                _ANALYSIS_INPUT_ROW_LIMIT + 1,
+            ),
+        )
+    )
+    if len(flow_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("flow projection exceeds the bounded analysis input")
+
+    contract_rows = list(
+        fetchall(
+            """
+            select contract.id as contract_id,contract.contract_name,
+                   contract.vendor_name,contract.contract_amount,
+                   contract.signed_date,contract.contracting_method,
+                   contract.award_status,
+                   contract.project_id as contract_project_id,
+                   line.id as line_id,line.project_id as line_project_id,
+                   line.scope_cost_code,line.split_amount
+            from cloud_contract_ledger contract
+            left join cloud_contract_ledger_lines line
+              on line.org_id=contract.org_id and line.contract_id=contract.id
+             and coalesce(line.is_deleted,0)=0
+            where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
+              and (
+                contract.project_id=any(%s)
+                or coalesce(nullif(line.project_id,''),contract.project_id)=any(%s)
+              )
+            order by contract.id,line.id
+            limit %s
+            """,
+            (
+                org_id,
+                list(project_ids),
+                list(project_ids),
+                _ANALYSIS_INPUT_ROW_LIMIT + 1,
+            ),
+        )
+    )
+    if len(contract_rows) > _ANALYSIS_INPUT_ROW_LIMIT:
+        raise ReadModelUnavailable("contract ledger exceeds the bounded analysis input")
+
+    entries = {
+        _text(row.get("code")): {
+            "code": _text(row.get("code")),
+            "description": _text(row.get("description")),
+            "desc_zh": _text(row.get("desc_zh")),
+            "scope_en": _text(row.get("scope_en")),
+            "scope_zh": _text(row.get("scope_zh")),
+            "level": _int(row.get("level")) or code_level(_text(row.get("code"))),
+            "sort_index": _int(row.get("sort_index")),
+        }
+        for row in cost_code_rows
+        if _text(row.get("code"))
     }
+    facts = _financial_facts_by_code(
+        project_rows,
+        project_ids=project_ids,
+        entries=entries,
+        expected_revision=project_rollup_revision,
+    )
+    normalized_flows: list[dict[str, Any]] = []
+    for raw_row in flow_rows:
+        row = dict(raw_row)
+        raw_code = _text(row.get("recognized_cost_code") or row.get("cost_code"))
+        row["scope_cost_code"] = _scope_cost_code(raw_code, entries)
+        row["flow_cost_code"] = raw_code
+        row["contract_ids"] = _contract_ids(row.get("contract_ids_json"))
+        normalized_flows.append(row)
+    contract_displays = _contract_display_by_code(
+        contract_rows,
+        cost_code_rows=cost_code_rows,
+        flow_rows=normalized_flows,
+        project_ids=project_ids,
+    )
+    return {
+        "entries": entries,
+        "facts": facts,
+        "flows": normalized_flows,
+        "contract_displays": contract_displays,
+    }
+
+
+def _financial_facts_by_code(
+    project_rows: Sequence[Mapping[str, Any]],
+    *,
+    project_ids: tuple[str, ...],
+    entries: Mapping[str, Mapping[str, Any]],
+    expected_revision: int,
+) -> dict[str, dict[str, Any]]:
+    numeric_fields = (
+        "own_budget_amount",
+        "own_incurred_amount",
+        "own_paid_amount",
+        "own_contract_amount",
+        "budget_amount",
+        "incurred_amount",
+        "paid_amount",
+        "contract_amount",
+        "dynamic_amount",
+        "row_count",
+    )
+    optional_fields = ("pending_amount", "budget_overrun", "budget_surplus")
+    required = {
+        "cost_code",
+        "level",
+        *numeric_fields,
+        *optional_fields,
+    }
+    out: dict[str, dict[str, Any]] = {}
+    seen_projects: set[str] = set()
+    for project_row in project_rows:
+        project_id = _text(project_row.get("project_id"))
+        if project_id not in project_ids or project_id in seen_projects:
+            raise ReadModelUnavailable("project rollup scope is ambiguous")
+        seen_projects.add(project_id)
+        if _int(project_row.get("output_revision")) != expected_revision:
+            raise ReadModelUnavailable("project rollup row revision is stale")
+        values = _json_object(project_row.get("values"))
+        if values.get("financial_authority_profile") != "calculation_2_2_0_p1":
+            raise ReadModelUnavailable("project rollup P1 financial profile is missing")
+        if not _text(values.get("budget_version_id")):
+            raise ReadModelUnavailable("project rollup current budget binding is missing")
+        by_code = values.get("financial_by_cost_code")
+        if not isinstance(by_code, list) or not by_code:
+            raise ReadModelUnavailable("project rollup cost-code financial facts are missing")
+        for raw_fact in by_code:
+            if not isinstance(raw_fact, Mapping) or not required.issubset(raw_fact):
+                raise ReadModelUnavailable("project rollup cost-code fact is incomplete")
+            raw_code = _text(raw_fact.get("cost_code"))
+            code = _scope_cost_code(raw_code, entries)
+            fact = out.setdefault(
+                code,
+                {
+                    "cost_code": code,
+                    "level": (
+                        1
+                        if code == "(unrecognized)"
+                        else (_int(entries.get(code, {}).get("level")) or code_level(code))
+                    ),
+                    **{field: 0.0 for field in numeric_fields},
+                    **{field: None for field in optional_fields},
+                },
+            )
+            for field in numeric_fields:
+                fact[field] = round(
+                    _to_float(fact.get(field)) + _to_float(raw_fact.get(field)),
+                    2,
+                )
+            for field in optional_fields:
+                value = raw_fact.get(field)
+                if value is not None:
+                    fact[field] = round(
+                        _to_float(fact.get(field)) + _to_float(value),
+                        2,
+                    )
+    if seen_projects != set(project_ids):
+        raise ReadModelUnavailable("project rollup scope is incomplete")
+    return out
+
+
+def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
+    entries = dict(scope.get("entries") or {})
+    facts = dict(scope.get("facts") or {})
+    flows = [dict(row) for row in scope.get("flows") or ()]
+    contract_displays = dict(scope.get("contract_displays") or {})
+    flows_by_code: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in flows:
+        flows_by_code[_text(row.get("scope_cost_code"))].append(row)
+    codes = sorted(facts, key=lambda code: _cost_code_sort_key(code, entries))
+    rows: list[dict[str, Any]] = []
+    for index, code in enumerate(codes):
+        fact = facts[code]
+        entry = entries.get(code, {})
+        unmatched = code == "(unrecognized)"
+        display_code = "" if unmatched else code
+        header_key = f"scope:{display_code or '__unmatched__'}"
+        merge_group = f"cc-{display_code or '__unmatched__'}"
+        outline_level = 1 if unmatched else (_int(fact.get("level")) or 3)
+        parent_code = next(
+            (ancestor for ancestor in code_ancestors(code) if ancestor in facts),
+            "",
+        )
+        parent_row_key = f"scope:{parent_code}" if parent_code else ""
+        budget_span = f"bgcc-{display_code or '__unmatched__'}"
+        rollup_codes = {
+            candidate
+            for candidate in codes
+            if candidate == code or code in code_ancestors(candidate)
+        }
+        rollup_flows = [
+            flow
+            for candidate in rollup_codes
+            for flow in flows_by_code.get(candidate, ())
+        ]
+        contract = contract_displays.get(
+            code,
+            {"names": "", "amount": "", "commitment": 0.0},
+        )
+        level = _int(fact.get("level"))
+        footer_pending = (
+            _to_float(fact.get("pending_amount")) if level == 2 else 0.0
+        )
+        footer_overrun = (
+            _to_float(fact.get("budget_overrun")) if level == 2 else 0.0
+        )
+        footer_surplus = (
+            _to_float(fact.get("budget_surplus")) if level == 2 else 0.0
+        )
+        footer_incurred = _to_float(fact.get("own_incurred_amount"))
+        common = {
+            "row_kind": "header",
+            "parent_row_key": parent_row_key,
+            "row_id": f"cc-{display_code or '__unmatched__'}",
+            "level": 0,
+            "cost_code_level": outline_level,
+            "is_group": True,
+            "merge_group": merge_group,
+            "shared_columns": sorted(COST_CODE_SHARED_COLUMNS),
+            "span_overrides": {
+                field: budget_span for field in sorted(COST_CODE_BUDGET_SPAN_FIELDS)
+            },
+            "default_collapsed": False,
+            "scope_cost_code": display_code,
+            "cost_code_description": _text(entry.get("description")),
+            "cost_code_description_zh": _text(entry.get("desc_zh")),
+            "bg_amount": _fmt_amount(fact.get("budget_amount")),
+            "subject_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
+            "subject_incurred_dynamic_cost": _fmt_amount(
+                fact.get("incurred_amount")
+            ),
+            "subject_unincurred_dynamic_cost": _fmt_optional_amount(
+                fact.get("pending_amount")
+            ),
+            "subject_budget_overrun": _fmt_optional_amount(
+                fact.get("budget_overrun")
+            ),
+            "subject_budget_surplus": _fmt_optional_amount(
+                fact.get("budget_surplus")
+            ),
+            "subject_contract_names": _text(contract.get("names")),
+            "subject_contract_amount": _text(contract.get("amount")),
+            "subject_contract_commitment": _to_float(
+                fact.get("own_contract_amount")
+            ),
+            "footer_own": {
+                "bg_amount": _to_float(fact.get("own_budget_amount")),
+                "subject_incurred_dynamic_cost": footer_incurred,
+                "subject_unincurred_dynamic_cost": footer_pending,
+                "subject_dynamic_cost": round(footer_incurred + footer_pending, 2),
+                "subject_budget_overrun": footer_overrun,
+                "subject_budget_surplus": footer_surplus,
+                "subject_contract_amount": _to_float(
+                    fact.get("own_contract_amount")
+                ),
+            },
+            "flow_count": len(flows_by_code.get(code, ())),
+            "flow_amount": _fmt_amount(_unique_flow_amount(rollup_flows)),
+            "split_amount": _fmt_amount(
+                sum(_to_float(flow.get("split_amount")) for flow in rollup_flows)
+            ),
+            "source_key": "",
+            "record_key": "",
+            "record_id": -1,
+            "project_id": "",
+            "project_name": "",
+            "recognized_project_name": "",
+            "request_no": "",
+            "flow_type": "",
+            "flow_status": "",
+            "vendor_name": "",
+            "recognized_vendor_name": "",
+            "flow_reason": "",
+            "flow_details": "",
+            "flow_cost_code": "",
+            "recognized_cost_code": "",
+            "include_in_dynamic": "",
+            "payer": "",
+            "attachment": "",
+            "split_row_type": "",
+            "split_basis": "",
+            "remark": "",
+            "contract_ids": [],
+        }
+        prefix = f"{index:08d}"
+        rows.append(
+            {
+                "_sort_key": f"{prefix}:0",
+                "row_key": header_key,
+                "section": "unmatched_scope" if unmatched else "confirmed",
+                "group_key": display_code or "__unmatched__",
+                "values": common,
+            }
+        )
+        for detail_index, flow in enumerate(
+            sorted(
+                flows_by_code.get(code, ()),
+                key=lambda item: (
+                    _text(item.get("source_key")),
+                    _text(item.get("record_key")),
+                    _text(item.get("row_id")),
+                ),
+            )
+        ):
+            detail_values = {
+                **common,
+                "row_kind": "detail",
+                "parent_row_key": header_key,
+                "level": _int(flow.get("level")),
+                "cost_code_level": 4,
+                "is_group": False,
+                "subject_contract_commitment": 0.0,
+                "footer_own": {},
+                "bg_amount": "",
+                "flow_count": 1,
+                "flow_amount": _fmt_amount(flow.get("flow_amount")),
+                "split_amount": _fmt_amount(flow.get("split_amount")),
+                "source_key": _text(flow.get("source_key")),
+                "record_key": _text(flow.get("record_key")),
+                "row_id": _text(flow.get("row_id")),
+                "record_id": _int(flow.get("record_id")),
+                "project_id": _text(flow.get("project_id")),
+                "project_name": _text(flow.get("project_name")),
+                "recognized_project_name": _text(
+                    flow.get("recognized_project_name") or flow.get("project_name")
+                ),
+                "request_no": _text(flow.get("request_no")),
+                "flow_type": _text(flow.get("flow_type")),
+                "flow_status": _text(flow.get("flow_status")),
+                "vendor_name": _text(flow.get("vendor_name")),
+                "recognized_vendor_name": _text(flow.get("vendor_name")),
+                "flow_reason": _text(flow.get("flow_reason")),
+                "flow_details": _text(flow.get("flow_details")),
+                "flow_cost_code": _text(flow.get("flow_cost_code")),
+                "recognized_cost_code": _text(flow.get("recognized_cost_code")),
+                "include_in_dynamic": True,
+                "payer": _text(flow.get("payer")),
+                "attachment": _text(flow.get("attachment")),
+                "split_row_type": _text(flow.get("split_row_type")),
+                "split_basis": _text(flow.get("split_basis")),
+                "remark": _text(flow.get("remark")),
+                "contract_ids": list(flow.get("contract_ids") or ()),
+            }
+            stable = ":".join(
+                (
+                    detail_values["source_key"],
+                    detail_values["record_key"],
+                    detail_values["row_id"],
+                )
+            )
+            rows.append(
+                {
+                    "_sort_key": f"{prefix}:1:{detail_index:08d}:{stable}",
+                    "row_key": f"detail:{stable}",
+                    "section": "unmatched_scope" if unmatched else "confirmed",
+                    "group_key": display_code or "__unmatched__",
+                    "values": detail_values,
+                }
+            )
+    return rows
+
+
+def _build_fee_category_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
+    entries = dict(scope.get("entries") or {})
+    facts = dict(scope.get("facts") or {})
+    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for code, fact in facts.items():
+        if not any(
+            _to_float(fact.get(field))
+            for field in (
+                "own_budget_amount",
+                "own_incurred_amount",
+            )
+        ):
+            continue
+        entry = entries.get(code, {})
+        category = classify_fee_category(
+            "" if code == "(unrecognized)" else code,
+            _text(entry.get("description")),
+            fact.get("own_contract_amount"),
+        )
+        buckets[category].append(fact)
+
+    rows: list[dict[str, Any]] = []
+    for category_index, category in enumerate(FEE_CATEGORIES):
+        code_facts = sorted(
+            buckets.get(category, ()),
+            key=lambda fact: _cost_code_sort_key(
+                _text(fact.get("cost_code")),
+                entries,
+            ),
+        )
+        if not code_facts:
+            continue
+        budget = round(
+            sum(_to_float(fact.get("own_budget_amount")) for fact in code_facts),
+            2,
+        )
+        incurred = round(
+            sum(_to_float(fact.get("own_incurred_amount")) for fact in code_facts),
+            2,
+        )
+        pending, overrun, surplus = compute_three_cols(
+            incurred,
+            budget,
+            has_budget=bool(budget),
+        )
+        dynamic = round(incurred + (pending if pending is not None else 0.0), 2)
+        header_key = f"fee:{category}"
+        prefix = f"{category_index:02d}"
+        header_values = {
+            "row_kind": "header",
+            "parent_row_key": "",
+            "row_id": f"fee-{category}",
+            "record_id": -1,
+            "level": 0,
+            "cost_code_level": 1,
+            "is_group": True,
+            "merge_group": header_key,
+            "shared_columns": ["fee_category"],
+            "span_overrides": {},
+            "default_collapsed": False,
+            "footer_own": {},
+            "source_key": "",
+            "record_key": "",
+            "fee_category": category,
+            "scope_cost_code": "",
+            "cost_code_description": "",
+            "cost_code_description_zh": "",
+            "fee_budget_amount": _fmt_amount(budget),
+            "fee_incurred_dynamic_cost": _fmt_amount(incurred),
+            "fee_unincurred_dynamic_cost": _fmt_optional_amount(pending),
+            "fee_dynamic_cost": _fmt_amount(dynamic),
+            "fee_budget_overrun": _fmt_optional_amount(overrun),
+            "fee_budget_surplus": _fmt_optional_amount(surplus),
+        }
+        rows.append(
+            {
+                "_sort_key": f"{prefix}:0",
+                "row_key": header_key,
+                "section": "confirmed",
+                "group_key": category,
+                "values": header_values,
+            }
+        )
+        for detail_index, fact in enumerate(code_facts):
+            code = _text(fact.get("cost_code"))
+            entry = entries.get(code, {})
+            display_code = "" if code == "(unrecognized)" else code
+            values = {
+                **header_values,
+                "row_kind": "detail",
+                "parent_row_key": header_key,
+                "row_id": f"fee-{category}-{display_code or '__unmatched__'}",
+                "cost_code_level": 2,
+                "is_group": False,
+                "merge_group": header_key,
+                "scope_cost_code": display_code,
+                "cost_code_description": _text(entry.get("description")),
+                "cost_code_description_zh": _text(entry.get("desc_zh")),
+                "fee_budget_amount": _fmt_amount(
+                    fact.get("own_budget_amount")
+                ),
+                "fee_incurred_dynamic_cost": _fmt_amount(
+                    fact.get("own_incurred_amount")
+                ),
+                "fee_unincurred_dynamic_cost": _fmt_optional_amount(
+                    fact.get("pending_amount")
+                ),
+                "fee_dynamic_cost": _fmt_amount(fact.get("dynamic_amount")),
+                "fee_budget_overrun": _fmt_optional_amount(
+                    fact.get("budget_overrun")
+                ),
+                "fee_budget_surplus": _fmt_optional_amount(
+                    fact.get("budget_surplus")
+                ),
+            }
+            rows.append(
+                {
+                    "_sort_key": f"{prefix}:1:{detail_index:08d}:{display_code}",
+                    "row_key": f"fee:{category}:scope:{display_code or '__unmatched__'}",
+                    "section": (
+                        "unmatched_scope" if not display_code else "confirmed"
+                    ),
+                    "group_key": category,
+                    "values": values,
+                }
+            )
+    return rows
+
+
+def _contract_display_by_code(
+    contract_rows: Sequence[Mapping[str, Any]],
+    *,
+    cost_code_rows: Sequence[Mapping[str, Any]],
+    flow_rows: Sequence[Mapping[str, Any]],
+    project_ids: tuple[str, ...],
+) -> dict[str, dict[str, Any]]:
+    from costflow.cost_code import CostCodeEntry, CostCodeIndex
+    from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
+    from costflow.services.contract_matching import LedgerContract
+
+    index = CostCodeIndex(
+        [
+            CostCodeEntry(
+                code=_text(row.get("code")),
+                description=_text(row.get("description")),
+                desc_zh=_text(row.get("desc_zh")),
+                scope_en=_text(row.get("scope_en")),
+                scope_zh=_text(row.get("scope_zh")),
+                level=_int(row.get("level")) or 3,
+                sort_index=_int(row.get("sort_index")),
+            )
+            for row in cost_code_rows
+            if _text(row.get("code"))
+        ]
+    )
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in contract_rows:
+        contract_id = _text(row.get("contract_id"))
+        project_id = _text(
+            row.get("line_project_id") or row.get("contract_project_id")
+        )
+        if not contract_id or project_id not in project_ids:
+            continue
+        contract = grouped.setdefault(
+            (contract_id, project_id),
+            {
+                "contract_id": contract_id,
+                "name": _text(row.get("contract_name")),
+                "vendor": _text(row.get("vendor_name")),
+                "project": project_id,
+                "amount": _to_float(row.get("contract_amount")),
+                "signed_date": _text(row.get("signed_date")),
+                "contract_method": _text(row.get("contracting_method")),
+                "award_status": _text(row.get("award_status")),
+                "lines": [],
+            },
+        )
+        if row.get("line_id") is not None:
+            contract["lines"].append(
+                (
+                    _text(row.get("scope_cost_code")),
+                    _to_float(row.get("split_amount")),
+                )
+            )
+    contracts = _dedup_ledger_contracts(
+        [LedgerContract(**contract) for contract in grouped.values()]
+    )
+    recognized = ContractIndex.build(contracts, index, None).recognized
+    metadata = {
+        (
+            _text(getattr(contract, "contract_id", "")),
+            _text(getattr(contract, "project", "")).casefold(),
+        ): contract
+        for contract in contracts
+    }
+    allocations: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in recognized:
+        if not item.signed or not item.leaf_code:
+            continue
+        key = (item.contract_id, item.leaf_code)
+        contract = metadata.get((item.contract_id, _text(item.project).casefold()))
+        if contract is None:
+            raise ReadModelUnavailable("recognized contract metadata is incomplete")
+        fact = allocations.setdefault(
+            key,
+            {
+                "contract_id": item.contract_id,
+                "name": item.name,
+                "vendor": _text(getattr(contract, "vendor", "")),
+                "contract_method": _text(
+                    getattr(contract, "contract_method", "")
+                ),
+                "total_amount": _to_float(getattr(contract, "amount", 0)),
+                "commitment": 0.0,
+                "paid": 0.0,
+                "leaf_code": item.leaf_code,
+            },
+        )
+        fact["commitment"] = round(
+            _to_float(fact.get("commitment")) + _to_float(item.commitment),
+            2,
+        )
+    paid_by_contract_code: dict[tuple[str, str], float] = {}
+    for flow in flow_rows:
+        contract_ids = tuple(flow.get("contract_ids") or ())
+        if len(contract_ids) > 1:
+            raise ReadModelUnavailable(
+                "a flow leaf has ambiguous authoritative contract attribution"
+            )
+        if not contract_ids:
+            continue
+        code = _text(flow.get("scope_cost_code"))
+        key = (contract_ids[0], code)
+        paid_by_contract_code[key] = round(
+            paid_by_contract_code.get(key, 0.0)
+            + _to_float(flow.get("split_amount")),
+            2,
+        )
+
+    codes = {
+        fact["leaf_code"]
+        for fact in allocations.values()
+    }
+    for code in list(codes):
+        codes.update(code_ancestors(code))
+    out: dict[str, dict[str, Any]] = {}
+    for code in codes:
+        selected: dict[str, dict[str, Any]] = {}
+        for fact in sorted(
+            allocations.values(),
+            key=lambda item: (_text(item.get("contract_id")), _text(item.get("leaf_code"))),
+        ):
+            leaf_code = _text(fact.get("leaf_code"))
+            if code != leaf_code and code not in code_ancestors(leaf_code):
+                continue
+            item = selected.setdefault(
+                _text(fact.get("contract_id")),
+                {
+                    **fact,
+                    "commitment": 0.0,
+                    "paid": 0.0,
+                },
+            )
+            item["commitment"] = round(
+                _to_float(item.get("commitment"))
+                + _to_float(fact.get("commitment")),
+                2,
+            )
+        for contract_id, item in selected.items():
+            item["paid"] = round(
+                sum(
+                    amount
+                    for (paid_contract_id, paid_code), amount in paid_by_contract_code.items()
+                    if paid_contract_id == contract_id
+                    and (paid_code == code or code in code_ancestors(paid_code))
+                ),
+                2,
+            )
+        deduped = list(selected.values())
+        commitment = round(
+            sum(_to_float(item.get("commitment")) for item in deduped),
+            2,
+        )
+        paid = round(sum(_to_float(item.get("paid")) for item in deduped), 2)
+        if code_level(code) == 1 and deduped:
+            names = f"{len(deduped)} 份合同"
+            amount = f"{_fmt_amount(commitment)} / {_format_amount_or_dash(paid)}"
+        else:
+            names = "\n".join(_format_contract_scope_line(item) for item in deduped)
+            amount = "\n".join(
+                f"{_fmt_amount(item.get('commitment'))} / "
+                f"{_format_amount_or_dash(_to_float(item.get('paid')))}"
+                for item in deduped
+            )
+        out[code] = {
+            "names": names,
+            "amount": amount,
+            "commitment": commitment,
+        }
+    return out
+
+
+def _scope_cost_code(
+    raw_code: str,
+    entries: Mapping[str, Mapping[str, Any]],
+) -> str:
+    for token in _text(raw_code).split("|"):
+        clean = token.strip()
+        if clean in entries:
+            return clean
+    return "(unrecognized)"
+
+
+def _cost_code_sort_key(
+    code: str,
+    entries: Mapping[str, Mapping[str, Any]],
+) -> tuple[int, int, str]:
+    if code == "(unrecognized)":
+        return (1, _ANALYSIS_INPUT_ROW_LIMIT, code)
+    entry = entries.get(code, {})
+    return (0, _int(entry.get("sort_index")), code)
+
+
+def _contract_ids(value: Any) -> list[str]:
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or "[]")
+        except json.JSONDecodeError as exc:
+            raise ReadModelUnavailable("contract attribution JSON is malformed") from exc
+    if not isinstance(raw, list):
+        raise ReadModelUnavailable("contract attribution is malformed")
+    return list(dict.fromkeys(_text(item) for item in raw if _text(item)))
+
+
+def _unique_flow_amount(rows: Sequence[Mapping[str, Any]]) -> float:
+    seen: set[tuple[str, str]] = set()
+    amount = 0.0
+    for row in rows:
+        key = (_text(row.get("source_key")), _text(row.get("record_key")))
+        if key in seen:
+            continue
+        seen.add(key)
+        amount += _to_float(row.get("flow_amount"))
+    return round(amount, 2)
+
+
+def _fmt_amount(value: Any) -> str:
+    number = _to_float(value)
+    return "" if not number else f"{number:,.2f}"
+
+
+def _fmt_optional_amount(value: Any) -> str:
+    return "" if value is None else _fmt_amount(value)
+
+
+def _format_amount_or_dash(value: float) -> str:
+    return _fmt_amount(value) if value else "—"
+
+
+def _format_contract_scope_line(contract: Mapping[str, Any]) -> str:
+    line = _text(contract.get("name")) or "(未命名合同)"
+    if _to_float(contract.get("total_amount")):
+        line += f"　　合同金额 {_fmt_amount(contract.get('total_amount'))}"
+    details: list[str] = []
+    if _text(contract.get("vendor")):
+        details.append(f"供应商 {_text(contract.get('vendor'))}")
+    if _text(contract.get("contract_method")):
+        details.append(f"承包方式 {_text(contract.get('contract_method'))}")
+    return line + ("\n" + "　".join(details) if details else "")
 
 
 def _metric_rows(
@@ -571,7 +1449,8 @@ def _payment_rows(
         join source_transactions source on source.source_key=leaf.source_key and source.record_key=leaf.record_key
         join cloud_project_master project on project.org_id=leaf.org_id and project.project_id=leaf.recognized_project_id
           and coalesce(project.is_deleted,0)=0
-        left join cell_state cell on cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
+        left join cell_state cell on cell.org_id=leaf.org_id
+          and cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
           and coalesce(cell.is_deleted,0)=0
         left join cloud_cost_code_dict dict on dict.org_id=leaf.org_id and dict.code=leaf.recognized_cost_code
           and coalesce(dict.is_deleted,0)=0
@@ -582,9 +1461,18 @@ def _payment_rows(
         (org_id, list(project_ids), list(record_keys), list(record_keys)),
     )
     off_process = fetchall(
-        """select project_id,cost_code,amount,pay_date,project_name from cloud_off_process_cost
-        where org_id=%s and coalesce(is_deleted,0)=0 and project_id=any(%s)
-          and lower(coalesce(include_in_dynamic,'')) in ('yes','true','1','是')""",
+        """select parent.project_id,parent.cost_code,payment.amount,
+          payment.paid_at as pay_date,parent.project_name
+        from cloud_off_process_payments payment
+        join cloud_off_process_cost parent
+          on parent.org_id=payment.org_id
+         and parent.off_process_cost_id=payment.off_process_cost_id
+        where payment.org_id=%s
+          and coalesce(payment.is_deleted,0)=0
+          and coalesce(parent.is_deleted,0)=0
+          and parent.project_id=any(%s)
+          and lower(coalesce(parent.include_in_dynamic,'')) not in
+              ('no','false','0','否')""",
         (org_id, list(project_ids)),
     )
     grouped: dict[tuple[str, str, date], dict[str, Any]] = {}
@@ -644,15 +1532,11 @@ def _payment_add(grouped, ranges, row: Mapping[str, Any], paid: date | None, gra
 
 
 def _payment_dynamic(row: Mapping[str, Any]) -> bool:
-    status = _text(row.get("status"))
-    if status in {"Rejected", "Recalled"}:
-        return False
-    override = _text(row.get("dynamic_override"))
-    if override == "是":
-        return True
-    if override == "否":
-        return False
-    return _text(row.get("flow_type")) in {"Speed Lark", "Ramp", "Payment - Project Expense (Hard Cost)"} and status in {"Approved", "Under Review", "Ramp"}
+    return p1_effective_in_dynamic(
+        row.get("flow_type"),
+        row.get("status"),
+        row.get("dynamic_override"),
+    )
 
 
 def _payment_date(value: Any) -> date | None:
@@ -805,3 +1689,16 @@ def _optional_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ReadModelUnavailable("authoritative JSON object is malformed") from exc
+        if isinstance(parsed, dict):
+            return parsed
+    raise ReadModelUnavailable("authoritative JSON object is missing")

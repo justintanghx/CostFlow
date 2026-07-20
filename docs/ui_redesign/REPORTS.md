@@ -186,8 +186,12 @@ Report generation writes audit log entries:
 
 ## Permissions
 
-- Super admin: all report actions.
-- Admin: manage schedules/templates and generate all reports.
-- Special editor: generate and revise reports for all business data.
-- Editor: generate reports for authorized projects/scopes.
-- Guest: view approved reports only.
+- Super admin: all report actions, schedules and templates.
+- Editor: generate or revise reports when the frozen PRODUCT operation and edit
+  scope allow it.
+- Guest: reads all non-hidden reports; generation or revision requires an
+  explicit per-user ordinary-operation rule.
+
+Legacy `admin` and `special_editor` values canonicalize to `super_admin` and
+`editor`; they are not assignable report roles. Project/edit scope does not
+limit baseline reading for an active user.

@@ -16,6 +16,7 @@ METRIC_FIELDS = {
     "budget_amount": "summary_budget_amount",
     "dynamic_cost": "summary_dynamic_cost",
     "incurred_cost": "summary_incurred_cost",
+    "paid_amount": "summary_paid_amount",
     "pending_cost": "summary_pending_cost",
     "budget_overrun": "summary_budget_overrun",
     "budget_surplus": "summary_budget_surplus",

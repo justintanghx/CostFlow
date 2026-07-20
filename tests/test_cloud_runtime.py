@@ -82,7 +82,7 @@ class _Adapter:
         yield from stream
 
 
-def _scope(*, project_id="p1", view_key="flow"):
+def _scope(*, project_id="p1", view_key="flow", project_ids=()):
     from costflow.services.cloud_runtime import CloudScope
 
     return CloudScope(
@@ -90,6 +90,7 @@ def _scope(*, project_id="p1", view_key="flow"):
         org_id="org1",
         project_id=project_id,
         view_key=view_key,
+        project_ids=tuple(project_ids),
     )
 
 
@@ -403,6 +404,70 @@ def test_org_snapshot_project_identity_must_match_authorized_session_scope(tmp_p
         runtime.load_authoritative_snapshot(scope)
 
 
+def test_org_snapshot_accepts_only_the_exact_requested_project_subset(tmp_path):
+    from costflow.services.cloud_runtime import (
+        HttpCloudRuntime,
+        SnapshotVerificationError,
+        VerifiedSnapshotStore,
+    )
+
+    scope = _scope(project_id="__org__", project_ids=("p1",))
+    valid = _ui_payload([], project_id="__org__", project_ids=("p1",))
+    manifest = _manifest("r1", valid, 1, scope=scope)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, valid)]),
+        cache=VerifiedSnapshotStore(tmp_path / "valid-subset.sqlite", protector=_Protector()),
+        authorized_project_ids=("p1", "p2"),
+    )
+    assert runtime.load_authoritative_snapshot(scope).payload == valid
+
+    broader = _ui_payload([], project_id="__org__", project_ids=("p1", "p2"))
+    manifest = _manifest("r2", broader, 2, scope=scope)
+    runtime = HttpCloudRuntime(
+        _Adapter([manifest], [_envelope(manifest, broader)]),
+        cache=VerifiedSnapshotStore(tmp_path / "broad-subset.sqlite", protector=_Protector()),
+        authorized_project_ids=("p1", "p2"),
+    )
+    with pytest.raises(SnapshotVerificationError, match="requested scope"):
+        runtime.load_authoritative_snapshot(scope)
+
+
+def test_manifest_sends_each_requested_project_as_a_repeated_query_parameter():
+    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
+
+    client = _HttpClient(
+        [
+            _Response(
+                200,
+                {
+                    "scope_key": "__org__",
+                    "revision": "flow-r1",
+                    "content_hash": "flow-h1",
+                    "event_sequence": 1,
+                },
+            )
+        ]
+    )
+    adapter = HttpxCloudRuntimeAdapter(
+        base_url="https://api.costflowx.com/business-api",
+        token_provider=lambda: "token",
+        session_id_provider=lambda: "s1",
+        session_registrar=lambda: SessionReady(user_id="u1", session_id="s1", active=True),
+        client=client,
+    )
+
+    adapter.fetch_snapshot_manifest(
+        _scope(project_id="__org__", project_ids=("p1", "p2"))
+    )
+
+    assert client.calls[0][2]["params"] == [
+        ("scope_key", "__org__"),
+        ("view_key", "flow"),
+        ("project_ids", "p1"),
+        ("project_ids", "p2"),
+    ]
+
+
 def test_snapshot_scope_rejects_empty_project_identity_before_transport(tmp_path):
     from costflow.services.cloud_runtime import (
         HttpCloudRuntime,
@@ -562,7 +627,13 @@ def test_sse_disconnect_reconnects_from_last_event_id(tmp_path):
         event_type="mutation",
         payload={"id": "1"},
     )
-    adapter = _Adapter([], [], [CloudRuntimeError("disconnect"), [event]])
+    payload = _ui_payload([{"id": "1", "amount": "1"}])
+    manifest = _manifest("r1", payload, 1)
+    adapter = _Adapter(
+        [manifest],
+        [_envelope(manifest, payload)],
+        [CloudRuntimeError("disconnect"), [event]],
+    )
     runtime = HttpCloudRuntime(
         adapter,
         cache=VerifiedSnapshotStore(tmp_path / "cache.sqlite", protector=_Protector()),
@@ -570,9 +641,54 @@ def test_sse_disconnect_reconnects_from_last_event_id(tmp_path):
         max_reconnect_attempts=1,
     )
 
-    received = next(runtime.subscribe_scope_changes(_scope(), last_event_id=1))
+    changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+    disconnected = next(changes)
+    revalidated = next(changes)
+    received = next(changes)
 
+    assert disconnected.event_type == "stream_disconnected"
+    assert disconnected.sequence == 1
+    assert revalidated.event_type == "snapshot_reloaded"
+    assert revalidated.sequence == 1
+    assert revalidated.payload == payload
     assert received == event
+    assert adapter.subscribe_after == [1, 1]
+
+
+def test_sse_clean_eof_is_a_visible_disconnect_before_revalidation(tmp_path):
+    from costflow.services.cloud_runtime import (
+        ChangeEvent,
+        HttpCloudRuntime,
+        VerifiedSnapshotStore,
+    )
+
+    event = ChangeEvent(
+        sequence=2,
+        scope=_scope(),
+        revision="r2",
+        content_hash="h2",
+        event_type="mutation",
+        payload={"id": "1"},
+    )
+    payload = _ui_payload([{"id": "1", "amount": "1"}])
+    manifest = _manifest("r1", payload, 1)
+    adapter = _Adapter(
+        [manifest],
+        [_envelope(manifest, payload)],
+        [[], [event]],
+    )
+    runtime = HttpCloudRuntime(
+        adapter,
+        cache=VerifiedSnapshotStore(tmp_path / "clean-eof.sqlite", protector=_Protector()),
+        reconnect_delay_seconds=0,
+        max_reconnect_attempts=1,
+    )
+
+    changes = runtime.subscribe_scope_changes(_scope(), last_event_id=1)
+
+    assert next(changes).event_type == "stream_disconnected"
+    assert next(changes).event_type == "snapshot_reloaded"
+    assert next(changes) == event
     assert adapter.subscribe_after == [1, 1]
 
 
@@ -675,6 +791,7 @@ def test_session_unknown_reregisters_and_retries_exactly_once():
         ]
     )
     registrations = []
+    boundaries = []
     adapter = HttpxCloudRuntimeAdapter(
         base_url="https://api.costflowx.com/business-api",
         token_provider=lambda: "token",
@@ -682,6 +799,7 @@ def test_session_unknown_reregisters_and_retries_exactly_once():
         session_registrar=lambda: (
             registrations.append(True) or SessionReady(user_id="u1", session_id="s1", active=True)
         ),
+        session_boundary_callback=boundaries.append,
         client=client,
     )
 
@@ -689,6 +807,7 @@ def test_session_unknown_reregisters_and_retries_exactly_once():
 
     assert len(client.calls) == 2
     assert registrations == [True]
+    assert [ready.session_id for ready in boundaries] == ["s1"]
 
 
 def test_manifest_selects_exact_requested_projection_and_scope_params():
@@ -985,8 +1104,12 @@ def test_http_sse_sends_last_event_id_and_parses_sequence():
     assert client.stream_calls[0][2]["headers"]["Last-Event-ID"] == "8"
 
 
-def test_http_sse_session_unknown_reregisters_and_retries_exactly_once():
-    from costflow.services.cloud_runtime import HttpxCloudRuntimeAdapter, SessionReady
+def test_http_sse_session_unknown_announces_boundary_before_outer_reconnect():
+    from costflow.services.cloud_runtime import (
+        CloudRuntimeError,
+        HttpxCloudRuntimeAdapter,
+        SessionReady,
+    )
 
     client = _SequencedStreamingHttpClient(
         [
@@ -1006,6 +1129,7 @@ def test_http_sse_session_unknown_reregisters_and_retries_exactly_once():
         ]
     )
     registrations = []
+    boundaries = []
     adapter = HttpxCloudRuntimeAdapter(
         base_url="https://api.costflowx.com/business-api",
         token_provider=lambda: "token",
@@ -1013,14 +1137,16 @@ def test_http_sse_session_unknown_reregisters_and_retries_exactly_once():
         session_registrar=lambda: (
             registrations.append(True) or SessionReady(user_id="u1", session_id="s1", active=True)
         ),
+        session_boundary_callback=boundaries.append,
         client=client,
     )
 
-    event = next(adapter.stream_scope_changes(_scope(), last_event_id=8))
+    with pytest.raises(CloudRuntimeError, match="revalidation"):
+        next(adapter.stream_scope_changes(_scope(), last_event_id=8))
 
-    assert event.sequence == 9
     assert registrations == [True]
-    assert len(client.stream_calls) == 2
+    assert [ready.session_id for ready in boundaries] == ["s1"]
+    assert len(client.stream_calls) == 1
 
 
 def test_all_http_runtime_calls_send_client_version_required_by_426_gate():
@@ -1237,6 +1363,7 @@ def test_http_job_normalizes_server_integer_output_revision() -> None:
 def test_http_sse_repeated_session_unknown_does_not_reregister_twice():
     from costflow.services.cloud_runtime import (
         CloudRuntimeAuthError,
+        CloudRuntimeError,
         HttpxCloudRuntimeAdapter,
         SessionReady,
     )
@@ -1258,6 +1385,8 @@ def test_http_sse_repeated_session_unknown_does_not_reregister_twice():
         client=client,
     )
 
+    with pytest.raises(CloudRuntimeError, match="revalidation"):
+        next(adapter.stream_scope_changes(_scope(), last_event_id=8))
     with pytest.raises(CloudRuntimeAuthError) as caught:
         next(adapter.stream_scope_changes(_scope(), last_event_id=8))
 

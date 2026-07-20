@@ -16,9 +16,13 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from .analysis_projections import read_analysis_projection
+from .analysis_projections import (
+    RevisionBoundAnalysisRowsCache,
+    read_analysis_projection,
+)
 from .change_events import canonical_content_hash
 from .currency import BASE_CURRENCY
+from .financial_authority import p1_effective_in_dynamic_sql
 from .financial_consistency import build_financial_contract
 from .models import UserContext
 from .postgres_mutations import source_project_tokens
@@ -96,6 +100,7 @@ class PostgresReadModelProvider:
         self._pool_wait_seconds_max = 0.0
         self._query_seconds_total = 0.0
         self._query_seconds_max = 0.0
+        self._analysis_rows_cache = RevisionBoundAnalysisRowsCache()
 
     def metrics_snapshot(self) -> PostgresReadMetrics:
         with self._metrics_lock:
@@ -109,6 +114,7 @@ class PostgresReadModelProvider:
             )
 
     def close(self) -> None:
+        self._analysis_rows_cache.clear()
         with self._pool_lock:
             pool = self._pool
             self._pool = None
@@ -243,10 +249,17 @@ class PostgresReadModelProvider:
         custom_column_keys = [
             _text(item.get("column_key")) for item in active_custom_columns if item.get("column_key")
         ]
+        custom_values = self._custom_cell_values(
+            "project_info",
+            row_keys=tuple(_text(row.get("project_id")) for row in project_rows),
+            column_keys=tuple(custom_column_keys),
+        )
         custom_revision_keys: list[str] = []
         for row in project_rows:
             project_id = _text(row.get("project_id"))
             values = _project_info_values(row)
+            for column_key in custom_column_keys:
+                values[column_key] = custom_values.get((project_id, column_key), "")
             rows.append(
                 {
                     "row_key": project_id,
@@ -295,6 +308,13 @@ class PostgresReadModelProvider:
         custom_column_keys = [
             _text(item.get("column_key")) for item in active_custom_columns if item.get("column_key")
         ]
+        custom_values = self._custom_cell_values(
+            "cost_summary",
+            row_keys=tuple(
+                _text(row.get("project_id")) for row in snapshot["rows"]
+            ),
+            column_keys=tuple(custom_column_keys),
+        )
         revision_keys: list[str] = []
         included_project_ids: list[str] = []
         for row in snapshot["rows"]:
@@ -306,6 +326,8 @@ class PostgresReadModelProvider:
                 continue
             if requested_cost_owners and values["summary_cost_owner"] not in requested_cost_owners:
                 continue
+            for column_key in custom_column_keys:
+                values[column_key] = custom_values.get((project_id, column_key), "")
             rows.append(
                 {
                     "row_key": project_id,
@@ -374,19 +396,12 @@ class PostgresReadModelProvider:
             for row in snapshot["rows"]
             if not clean_project_ids or row["project_id"] in clean_project_ids
         ]
-        # A valid project may not have contributed a row to the latest rollup yet
-        # (for example, a newly-created or deliberately empty project).  The
-        # financial contract still has to bind the exact authorized scope.  Use
-        # the immutable output revision with explicit zero values; omitting the
-        # project makes every runtime view fail closed with a scope mismatch.
         present = {row["project_id"] for row in rows}
-        for project_id in sorted(clean_project_ids - present):
-            rows.append(
-                {
-                    "project_id": project_id,
-                    "values": {},
-                    "output_revision": snapshot["output_revision"],
-                }
+        missing = sorted(clean_project_ids - present)
+        if missing:
+            raise ReadModelUnavailable(
+                "project rollup snapshot is incomplete for requested projects: "
+                + ", ".join(missing)
             )
         return build_financial_contract(rows, scope_key=scope_key)
 
@@ -493,8 +508,13 @@ class PostgresReadModelProvider:
         payload_rows = []
         for row in rows:
             normalized = _row_dict(row)
-            normalized["payments"] = by_parent.get(
+            child_payments = by_parent.get(
                 _text(normalized.get("off_process_cost_id")), []
+            )
+            normalized["payments"] = child_payments
+            normalized["op_paid_amount"] = round(
+                sum(_to_float(payment.get("amount")) for payment in child_payments),
+                2,
             )
             payload_rows.append(normalized)
         return {"rows": payload_rows}
@@ -697,21 +717,141 @@ class PostgresReadModelProvider:
         )
 
     def worker_roster(self, *, limit: int = 200, cursor: str = "") -> dict[str, Any]:
-        return self._a8_page(
-            read_model="worker_roster",
-            table="cloud_worker_master",
-            select="""
-                id as row_key, id, worker_name, labor_trade, day_rate, hour_rate,
-                scope_cost_code,
-                (coalesce(nullif(raw_json, ''), '{}')::jsonb)->>'recognized_name'
-                    as recognized_name,
-                revision, updated_at
+        clean_limit = max(1, min(int(limit or 200), 250))
+        revision_rows = self._fetchall(
+            """
+            select coalesce(max(worker.revision),0) as worker_revision,
+                   coalesce(max(worker.updated_at::text),'') as worker_generated_at,
+                   coalesce((
+                     select max(output.output_revision)
+                     from business_flow_projection_outputs output
+                   ),0) as flow_revision,
+                   coalesce((
+                     select max(output.created_at::text)
+                     from business_flow_projection_outputs output
+                   ),'') as flow_generated_at
+            from cloud_worker_master worker
+            where worker.org_id=%s and coalesce(worker.is_deleted,0)=0
             """,
-            order_by="worker_name asc, id asc",
-            cursor_columns=("worker_name", "id"),
-            limit=limit,
-            cursor=cursor,
+            (self._org_id,),
         )
+        if not revision_rows:
+            raise ReadModelUnavailable("worker roster revision binding is unavailable")
+        revisions = revision_rows[0]
+        flow_revision = _int(revisions.get("flow_revision"))
+        if flow_revision <= 0:
+            raise ReadModelUnavailable(
+                "worker applied amount requires a flow projection revision"
+            )
+        projection_revision = _a8_component_revision(
+            "worker_roster",
+            {
+                "worker": _int(revisions.get("worker_revision")),
+                "flow": flow_revision,
+            },
+        )
+        scope_hash = _a8_scope_hash("worker_roster")
+        after = _decode_a8_cursor(
+            cursor,
+            projection_revision=projection_revision,
+            scope_hash=scope_hash,
+        )
+        where = ""
+        params: tuple[Any, ...] = (self._org_id,)
+        if after:
+            where = " and (worker_name,id)>(%s,%s)"
+            params += after
+        rows = self._fetchall(
+            f"""
+            select id as row_key,id,worker_name,labor_trade,day_rate,hour_rate,
+                   scope_cost_code,
+                   (coalesce(nullif(raw_json,''),'{{}}')::jsonb)->>'recognized_name'
+                     as recognized_name,
+                   revision,updated_at
+            from cloud_worker_master
+            where org_id=%s and coalesce(is_deleted,0)=0 {where}
+            order by worker_name,id
+            limit %s
+            """,
+            params + (clean_limit + 1,),
+        )
+        applied_rows = self._fetchall(
+            f"""
+            select coalesce(nullif(vendor.recognized_vendor_name,''),
+                            nullif(source.payee,''),'') as payee_name,
+                   round(sum(leaf.split_amount)::numeric,2) as applied_amount
+            from business_flow_projection_leaf_rows leaf
+            join source_transactions source
+              on source.source_key=leaf.source_key
+             and source.record_key=leaf.record_key
+             and coalesce(source.is_deleted,0)=0
+            left join business_vendor_resolution_rows vendor
+              on vendor.org_id=leaf.org_id
+             and vendor.source_key=leaf.source_key
+             and vendor.record_key=leaf.record_key
+            left join cell_state cell
+              on cell.org_id=leaf.org_id and cell.record_id=leaf.record_id
+             and cell.column='include_in_dynamic'
+             and coalesce(cell.is_deleted,0)=0
+            where leaf.org_id=%s and leaf.is_leaf=true
+              and {p1_effective_in_dynamic_sql()}
+            group by coalesce(nullif(vendor.recognized_vendor_name,''),
+                              nullif(source.payee,''),'')
+            """,
+            (self._org_id,),
+        )
+        applied_by_name: dict[str, float] = {}
+        for row in applied_rows:
+            payee_name = _text(row.get("payee_name")).strip().casefold()
+            if payee_name:
+                applied_by_name[payee_name] = (
+                    applied_by_name.get(payee_name, 0.0)
+                    + _to_float(row.get("applied_amount"))
+                )
+        has_more = len(rows) > clean_limit
+        page_rows: list[dict[str, Any]] = []
+        seen_worker_groups = {
+            _text(after[0]).strip().casefold()
+        } if after else set()
+        for raw_row in rows[:clean_limit]:
+            row = _row_dict(raw_row)
+            worker_group = _text(row.get("worker_name")).strip().casefold()
+            match_name = _text(
+                row.get("recognized_name") or row.get("worker_name")
+            ).strip().casefold()
+            if worker_group in seen_worker_groups:
+                row["wk_applied_amount"] = ""
+            else:
+                seen_worker_groups.add(worker_group)
+                amount = round(applied_by_name.get(match_name, 0.0), 2)
+                row["wk_applied_amount"] = amount if amount else ""
+                row["_wk_match_key"] = match_name
+            page_rows.append(row)
+        next_cursor = ""
+        if has_more and page_rows:
+            last = page_rows[-1]
+            next_cursor = _encode_a8_cursor(
+                projection_revision=projection_revision,
+                scope_hash=scope_hash,
+                key=(_text(last.get("worker_name")), _text(last.get("id"))),
+            )
+        payload = {
+            "schema_version": "a8_read_model.v1",
+            "rows": page_rows,
+            "has_more": has_more,
+            "next_cursor": next_cursor,
+            "projection_revision": projection_revision,
+            "component_revisions": {
+                "worker": _int(revisions.get("worker_revision")),
+                "flow": flow_revision,
+            },
+            "generated_at": max(
+                _text(revisions.get("worker_generated_at")),
+                _text(revisions.get("flow_generated_at")),
+            ),
+        }
+        payload["canonical_hash"] = _a8_canonical_hash(payload)
+        return payload
 
     def _a8_page(
         self,
@@ -787,7 +927,22 @@ class PostgresReadModelProvider:
         )
         mapping = _row_dict(rows[0]) if rows else {}
         if not mapping:
-            return {"mapping": {}, "affected_sources": [], "projection_refresh": {}}
+            return {
+                "mapping": {
+                    "source_project_token": token,
+                    "project_id": "",
+                    "mapping_state": "unmatched",
+                    "mapping_method": "system",
+                    "confidence": 0,
+                    "flow_count": 0,
+                    "split_amount_total": 0,
+                    "revision": 0,
+                    "is_deleted": 0,
+                    "updated_at": "1970-01-01T00:00:00+00:00",
+                },
+                "affected_sources": [],
+                "projection_refresh": {},
+            }
         source_rows = self._fetchall(
             """select source_key,record_key,desc_project,desc_project_addr,
               sw_project_addr,raw_json from source_transactions
@@ -811,6 +966,71 @@ class PostgresReadModelProvider:
             "affected_sources": affected,
             "projection_refresh": _row_dict(outputs[0]) if outputs else {},
         }
+
+    def project_mappings(self, *, source_project_tokens: tuple[str, ...]) -> dict[str, Any]:
+        tokens = tuple(_text(token) for token in source_project_tokens)
+        if (
+            not tokens
+            or any(not token or ":" in token for token in tokens)
+            or len(set(tokens)) != len(tokens)
+            or len({token.casefold() for token in tokens}) != len(tokens)
+        ):
+            raise ReadModelUnavailable("project mapping token scope is invalid")
+        rows = self._fetchall(
+            """
+            with requested(source_project_token, ordinal) as (
+              select source_project_token, ordinal
+              from unnest(%s::text[]) with ordinality
+                   as input(source_project_token, ordinal)
+            )
+            select requested.source_project_token,
+                   coalesce(mapping.project_id, '') as project_id,
+                   coalesce(mapping.mapping_state, 'unmatched') as mapping_state,
+                   coalesce(mapping.mapping_method, 'system') as mapping_method,
+                   coalesce(mapping.confidence, 0) as confidence,
+                   coalesce(mapping.flow_count, 0) as flow_count,
+                   coalesce(mapping.split_amount_total, 0) as split_amount_total,
+                   coalesce(mapping.revision, 0) as revision,
+                   coalesce(mapping.updated_at::text, '') as updated_at
+            from requested
+            left join cloud_project_mapping mapping
+              on mapping.org_id=%s
+             and mapping.source_project_token=requested.source_project_token
+             and coalesce(mapping.is_deleted,0)=0
+            order by requested.ordinal
+            """,
+            (list(tokens), self._org_id),
+        )
+        mappings = [_row_dict(row) for row in rows]
+        identities = [_text(row.get("source_project_token")) for row in mappings]
+        if (
+            tuple(identities) != tokens
+            or len(set(identities)) != len(identities)
+            or len({identity.casefold() for identity in identities}) != len(identities)
+        ):
+            raise ReadModelUnavailable(
+                "project mapping snapshot identities are missing, duplicated, or reordered"
+            )
+        rows_hash = _a8_canonical_hash(
+            {
+                "source_project_tokens": list(tokens),
+                "mappings": mappings,
+            }
+        )
+        max_revision = max((_int(row.get("revision")) for row in mappings), default=0)
+        generated_at = max(
+            (_text(row.get("updated_at")) for row in mappings if _text(row.get("updated_at"))),
+            default="1970-01-01T00:00:00+00:00",
+        )
+        payload = {
+            "schema_version": "project_mappings.v1",
+            "source_project_tokens": list(tokens),
+            "mappings": mappings,
+            "projection_revision": f"project_mappings:{max_revision}:{rows_hash[:16]}",
+            "generated_at": generated_at,
+        }
+        payload["canonical_hash"] = _a8_canonical_hash(payload)
+        return payload
 
     def flow_projection(
         self,
@@ -879,6 +1099,7 @@ class PostgresReadModelProvider:
                                 attribution.contract_ids_json, '[]') as contract_ids_json,
                        coalesce(override.revision, attribution.output_revision, 0)
                          as contract_override_revision,
+                       source.amount as flow_amount,
                        coalesce(source.payee, '') as raw_payee,
                        coalesce(vendor.recognized_vendor_id, '') as vendor_id,
                        coalesce(vendor.recognized_vendor_name, '') as vendor_name,
@@ -895,7 +1116,9 @@ class PostgresReadModelProvider:
                   on manual.org_id=leaf.org_id and manual.row_id=leaf.row_id
                  and coalesce(manual.is_deleted,0)=0
                 left join cell_state cell
-                  on cell.record_id=leaf.record_id and cell.column='include_in_dynamic'
+                  on cell.org_id=leaf.org_id
+                 and cell.record_id=leaf.record_id
+                 and cell.column='include_in_dynamic'
                  and coalesce(cell.is_deleted,0)=0
                 left join cloud_contract_row_overrides override
                   on override.org_id=leaf.org_id and override.row_id=leaf.row_id
@@ -1208,6 +1431,7 @@ class PostgresReadModelProvider:
                 cursor=cursor,
                 granularity=granularity,
                 record_keys=record_keys,
+                derived_rows_cache=self._analysis_rows_cache,
             )
             if view_key == "cost_code":
                 contract_links = self._contract_links(project_ids=project_ids)
@@ -1229,11 +1453,21 @@ class PostgresReadModelProvider:
                     project_ids=project_ids,
                 )
             elif view_key == "metrics":
+                widget_fetchall = self._fetchall
+                project_info: Mapping[str, Any] = self.project_info()
+                if not project_ids:
+                    def widget_fetchall(
+                        _query: str,
+                        _params: tuple[Any, ...],
+                    ) -> list[dict[str, Any]]:
+                        return []
+
+                    project_info = {"rows": []}
                 payload["widget_payload"] = metrics_widget_payload(
-                    self._fetchall,
+                    widget_fetchall,
                     org_id=self._org_id,
                     project_ids=project_ids,
-                    project_info=self.project_info(),
+                    project_info=project_info,
                 )
             if "widget_payload" in payload or "contract_links" in payload:
                 payload["canonical_hash"] = _a8_canonical_hash(
@@ -1374,6 +1608,39 @@ class PostgresReadModelProvider:
                 (self._org_id, _text(view_key)),
             )
         ]
+
+    def _custom_cell_values(
+        self,
+        view_key: str,
+        *,
+        row_keys: tuple[str, ...],
+        column_keys: tuple[str, ...],
+    ) -> dict[tuple[str, str], str]:
+        clean_rows = tuple(dict.fromkeys(_text(value) for value in row_keys if _text(value)))
+        clean_columns = tuple(
+            dict.fromkeys(_text(value) for value in column_keys if _text(value))
+        )
+        if not clean_rows or not clean_columns:
+            return {}
+        rows = self._fetchall_optional(
+            """
+            select row_key, column_key, value
+            from cloud_custom_cell_values
+            where org_id=%s
+              and view_key=%s
+              and row_key=any(%s)
+              and column_key=any(%s)
+              and coalesce(is_deleted,0)=0
+            """,
+            (self._org_id, _text(view_key), list(clean_rows), list(clean_columns)),
+        )
+        return {
+            (_text(row.get("row_key")), _text(row.get("column_key"))): _text(
+                row.get("value")
+            )
+            for row in rows
+            if _text(row.get("row_key")) and _text(row.get("column_key"))
+        }
 
     def _hidden_columns(self, user_id: str, view_key: str) -> list[str]:
         rows = self._fetchall_optional(
@@ -1785,6 +2052,8 @@ def _summary_values(
     budget_amount: float,
     incurred_amount: float,
     paid_amount: float,
+    pending_cost_override: Any | None = None,
+    pending_cost_note: Any | None = None,
 ) -> dict[str, Any]:
     from decimal import Decimal
 
@@ -1798,10 +2067,16 @@ def _summary_values(
         paid=Decimal(str(paid_amount)),
     )
     incurred_cost = float(facts.incurred)
-    pending_cost = float(facts.pending)
-    dynamic_cost = float(facts.dynamic)
     paid_cost = float(facts.paid)
-    remaining_payment = float(facts.remaining)
+    if pending_cost_override is None:
+        pending = facts.pending
+    else:
+        pending = Decimal(str(pending_cost_override or "0"))
+    dynamic = facts.incurred + pending
+    remaining = max(dynamic - facts.paid, Decimal("0"))
+    pending_cost = float(pending)
+    dynamic_cost = float(dynamic)
+    remaining_payment = float(remaining)
     return {
         "summary_project_id": _text(row.get("project_id")),
         "summary_project_name": _text(row.get("project_name")),
@@ -1814,10 +2089,11 @@ def _summary_values(
         "summary_budget_unit_metric": _metric_or_none(float(budget_amount), area),
         "summary_incurred_cost": incurred_cost,
         "summary_pending_cost": pending_cost,
-        "summary_pending_cost_note": "",
+        "summary_pending_cost_note": str(pending_cost_note or ""),
         "summary_dynamic_cost": float(dynamic_cost),
         "summary_dynamic_unit_metric": _metric_or_none(float(dynamic_cost), area),
         "summary_budget_overrun": max(0.0, dynamic_cost - float(budget_amount)),
+        "summary_budget_surplus": max(0.0, float(budget_amount) - dynamic_cost),
         "summary_paid_amount": paid_cost,
         "summary_paid_dynamic_ratio": None if dynamic_cost <= 0 else paid_cost / dynamic_cost,
         "summary_remaining_payment": remaining_payment,
@@ -1927,6 +2203,7 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "recognized_cost_code": _text(row.get("recognized_cost_code")),
         "recognized_cost_code_state": _text(row.get("recognized_cost_code_state")),
         "recognized_cost_code_desc": _text(row.get("recognized_cost_code_desc")),
+        "flow_amount": _to_float(row.get("flow_amount")),
         "split_amount": _to_float(row.get("split_amount")),
         "split_basis": _text(row.get("split_basis")),
         "warning_flags": _json_value(row.get("warning_flags")),

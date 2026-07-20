@@ -57,6 +57,8 @@ class StartupDialog(QDialog):
                 row.addWidget(cb)
                 row.addStretch(1)
                 btn = QPushButton(_lbl("导入 Excel/CSV…"), self)
+                btn.setObjectName(f"source_import_{key}")
+                btn.setProperty("costflow_action_id", f"source_import.{key}")
                 btn.setToolTip(
                     _lbl(
                         "在线下载失败时的替代方案：选择本地 Excel/CSV 文件，走与下载相同的处理流程直接导入该数据源"

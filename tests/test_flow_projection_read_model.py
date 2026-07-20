@@ -42,6 +42,7 @@ class _ProjectionRunner:
                 "recognized_project_id": "project-1",
                 "source_key": "speed_lark",
                 "record_key": "r-1",
+                "row_id": "r-1:0",
                 "recognized_cost_code": "01-00",
                 "split_amount": 10,
                 "source_batch_id": "batch-7",
@@ -56,6 +57,7 @@ class _ProjectionRunner:
                 "recognized_project_id": "project-1",
                 "source_key": "speed_lark",
                 "record_key": "r-2",
+                "row_id": "r-2:0",
                 "recognized_cost_code": "02-00",
                 "split_amount": 20,
                 "source_batch_id": "batch-7",
@@ -65,6 +67,7 @@ class _ProjectionRunner:
                 "recognized_project_id": "project-1",
                 "source_key": "speed_lark",
                 "record_key": "r-3",
+                "row_id": "r-3:0",
                 "recognized_cost_code": "03-00",
                 "split_amount": 30,
                 "source_batch_id": "batch-7",
@@ -74,6 +77,7 @@ class _ProjectionRunner:
                 "recognized_project_id": "project-2",
                 "source_key": "speed_lark",
                 "record_key": "r-4",
+                "row_id": "r-4:0",
                 "recognized_cost_code": "04-00",
                 "split_amount": 40,
                 "source_batch_id": "batch-7",
@@ -85,21 +89,51 @@ class _ProjectionRunner:
     def __call__(self, query: str, params: tuple[Any, ...]):
         normalized = " ".join(query.lower().split())
         self.calls.append((normalized, params))
+        if "from cloud_project_master p" in normalized:
+            return [
+                {"project_uid": "project-1", "project_number": "P-1", "project_name": "One"},
+                {"project_uid": "project-2", "project_number": "P-2", "project_name": "Two"},
+            ]
         if "from business_flow_projection_outputs" in normalized:
             return [self.output] if self.output else []
         project_ids = set(params[1])
         assert project_ids
-        if "from business_flow_projection_rows" in normalized:
+        if (
+            "from business_flow_projection_leaf_rows" in normalized
+            and "sum(split_amount)" in normalized
+        ):
+            return [
+                {
+                    "recognized_project_id": project_id,
+                    "split_amount": sum(
+                        row["split_amount"]
+                        for row in self.details
+                        if row["recognized_project_id"] == project_id
+                    ),
+                    "row_count": sum(
+                        1 for row in self.details if row["recognized_project_id"] == project_id
+                    ),
+                    "output_revision": 7,
+                }
+                for project_id in sorted(project_ids)
+            ]
+        if (
+            "from business_flow_projection_rows" in normalized
+            or "from business_flow_projection_leaf_rows" in normalized
+        ):
+            if "from business_flow_projection_leaf_rows" in normalized:
+                assert "left join cell_state cell on cell.org_id=leaf.org_id" in normalized
             rows = [row for row in self.details if row["recognized_project_id"] in project_ids]
             rows.sort(
                 key=lambda row: (
                     row["recognized_project_id"],
                     row["source_key"],
                     row["record_key"],
+                    row.get("row_id", ""),
                 )
             )
-            if len(params) == 6:
-                key = tuple(params[2:5])
+            if len(params) == 7:
+                key = tuple(params[2:6])
                 rows = [
                     row
                     for row in rows
@@ -107,6 +141,7 @@ class _ProjectionRunner:
                         row["recognized_project_id"],
                         row["source_key"],
                         row["record_key"],
+                        row.get("row_id", ""),
                     )
                     > key
                 ]
@@ -155,13 +190,13 @@ def _headers(token: str) -> dict[str, str]:
     }
 
 
-def test_flow_projection_empty_filter_uses_user_scope_and_blocks_idor() -> None:
+def test_flow_projection_empty_filter_reads_all_non_hidden_projects() -> None:
     runner = _ProjectionRunner()
     client = _client(runner)
 
     first = client.get("/read-models/flow-projection", headers=_headers("user-1"))
     second = client.get("/read-models/flow-projection", headers=_headers("user-2"))
-    denied = client.get(
+    cross_project = client.get(
         "/read-models/flow-projection",
         params={"project_ids": "project-1"},
         headers=_headers("user-2"),
@@ -174,10 +209,14 @@ def test_flow_projection_empty_filter_uses_user_scope_and_blocks_idor() -> None:
     }
     assert second.status_code == 200
     assert {row["recognized_project_id"] for row in second.json()["payload"]["details"]} == {
-        "project-2"
+        "project-1",
+        "project-2",
     }
-    assert denied.status_code == 403
-    assert denied.json()["code"] == "project_access_denied"
+    assert cross_project.status_code == 200
+    assert {
+        row["recognized_project_id"]
+        for row in cross_project.json()["payload"]["details"]
+    } == {"project-1"}
 
 
 def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
@@ -247,12 +286,20 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     )
     assert cross_scope.status_code == 400
     assert cross_scope.json()["code"] == "invalid_cursor"
-    detail_sql = [sql for sql, _params in runner.calls if "projection_rows" in sql]
+    detail_sql = [
+        sql
+        for sql, _params in runner.calls
+        if "from business_flow_projection_leaf_rows leaf" in sql
+    ]
     assert all(" offset " not in f" {sql} " for sql in detail_sql)
-    assert any("(recognized_project_id, source_key, record_key) >" in sql for sql in detail_sql)
+    assert any(
+        "(leaf.recognized_project_id, leaf.source_key, leaf.record_key, leaf.row_id) >"
+        in sql
+        for sql in detail_sql
+    )
 
 
-def test_flow_projection_no_authorized_projects_never_queries_domain_rows() -> None:
+def test_flow_projection_user_without_edit_scope_still_reads_non_hidden_rows() -> None:
     runner = _ProjectionRunner()
     client = _client(runner)
 
@@ -262,9 +309,12 @@ def test_flow_projection_no_authorized_projects_never_queries_domain_rows() -> N
     )
 
     assert response.status_code == 200
-    assert response.json()["payload"]["details"] == []
-    assert response.json()["payload"]["rollups"] == []
-    assert not any("projection_rows" in sql for sql, _params in runner.calls)
+    assert len(response.json()["payload"]["details"]) == 4
+    assert len(response.json()["payload"]["rollups"]) == 2
+    assert any(
+        "from business_flow_projection_leaf_rows" in sql
+        for sql, _params in runner.calls
+    )
 
 
 def test_flow_projection_fails_closed_without_migration_or_output() -> None:

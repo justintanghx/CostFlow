@@ -157,7 +157,21 @@ class SelectionResolver:
         affected_rows = tuple(
             self._row(rows_by_id[row_id], row_id)
             for row_id in dict.fromkeys(str(row_id) for row_id in row_ids)
-            if row_id in rows_by_id and _record_id(rows_by_id[row_id]) >= 0
+            if row_id in rows_by_id
+            and (
+                _record_id(rows_by_id[row_id]) >= 0
+                or any(
+                    str(
+                        _trace_value(
+                            rows_by_id[row_id],
+                            _values(rows_by_id[row_id]),
+                            key,
+                        )
+                        or ""
+                    ).strip()
+                    for key in ("record_key", "source_key", "flow_url", "url")
+                )
+            )
         )
         anchor_cell = None
         if anchor and str(anchor[0]) in rows_by_id:

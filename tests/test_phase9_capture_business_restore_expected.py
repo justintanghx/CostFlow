@@ -23,51 +23,9 @@ SECRET = "capture-secret-must-not-leak"
 SOURCE_COMMIT = "a" * 40
 SOURCE_TREE = "b" * 40
 SOURCE_ARCHIVE_SHA256 = "c" * 64
-D043_BUSINESS_TABLES = (
-    "ai_cost_analysis",
-    "business_compute_jobs",
-    "business_diagnostics",
-    "business_mutations",
-    "business_report_snapshots",
-    "business_revisions",
-    "cell_state",
-    "cloud_account_requests",
-    "cloud_audit_log",
-    "cloud_budget_import_batches",
-    "cloud_budget_rows",
-    "cloud_contract_ledger",
-    "cloud_contract_ledger_lines",
-    "cloud_contract_row_overrides",
-    "cloud_cost_code_dict",
-    "cloud_cost_code_overrides",
-    "cloud_cost_snapshots",
-    "cloud_custom_cell_values",
-    "cloud_custom_columns",
-    "cloud_filter_synonyms",
-    "cloud_off_process_cost",
-    "cloud_permission_rules",
-    "cloud_project_budget_tabs",
-    "cloud_project_budget_versions",
-    "cloud_project_cost_overrides",
-    "cloud_project_mapping",
-    "cloud_project_master",
-    "cloud_project_profile",
-    "cloud_report_versions",
-    "cloud_rescue_requests",
-    "cloud_sessions",
-    "cloud_source_batches",
-    "cloud_source_rows",
-    "cloud_user_column_preferences",
-    "cloud_user_project_permissions",
-    "cloud_vendor_mapping",
-    "cloud_vendor_master",
-    "cloud_worker_master",
-    "data_source_meta",
-    "external_cost_snapshots",
-    "source_import_batches",
-    "source_transactions",
-    "split_rows",
-)
+CANONICAL_SNAPSHOT_SHA256 = "d" * 64
+EXPECTED_BUSINESS_TABLES = mod.EXPECTED_BUSINESS_TABLES
+EXPECTED_BUSINESS_TABLE_COUNT = len(EXPECTED_BUSINESS_TABLES)
 
 
 def _canonical_sha(value: Any) -> str:
@@ -91,16 +49,17 @@ def _identity_sha(identity: tuple[str, str, str]) -> str:
 
 
 def _capture_spec(
-    required_dump_sha256: str,
+    _required_dump_sha256: str,
     *,
-    table_count: int = 43,
-    business_tables: tuple[str, ...] = D043_BUSINESS_TABLES,
+    table_count: int | None = None,
+    business_tables: tuple[str, ...] = EXPECTED_BUSINESS_TABLES,
 ) -> mod.CaptureSpec:
+    if table_count is not None:
+        business_tables = business_tables[:table_count]
     return mod.CaptureSpec(
-        expected_business_table_count=table_count,
         business_tables=business_tables,
+        business_table_manifest=mod.EXPECTED_BUSINESS_TABLE_MANIFEST,
         role="costflow_business",
-        required_dump_sha256=required_dump_sha256,
         table_privileges=tuple(
             sorted(
                 {
@@ -141,6 +100,8 @@ def _environ(
         "COSTFLOW_SOURCE_COMMIT": SOURCE_COMMIT,
         "COSTFLOW_SOURCE_TREE": SOURCE_TREE,
         "COSTFLOW_SOURCE_ARCHIVE_SHA256": SOURCE_ARCHIVE_SHA256,
+        "COSTFLOW_CANONICAL_SNAPSHOT_SHA256": CANONICAL_SNAPSHOT_SHA256,
+        "COSTFLOW_EXPECTED_ACTIVE_SOURCE_COUNT": "30685",
         "COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT": str(tmp_path / "expected.json"),
         "COSTFLOW_BUSINESS_RESTORE_CAPTURE_EVIDENCE_OUT": str(tmp_path / "capture-evidence.json"),
     }
@@ -203,7 +164,7 @@ class _Connection:
     ) -> None:
         self.spec = spec
         actual_table_count = (
-            spec.expected_business_table_count
+            len(spec.business_tables)
             if inventory_table_count is None
             else inventory_table_count
         )
@@ -355,6 +316,7 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
     assert set(manifest) == {
         "schema_version",
         "evidence_type",
+        "business_table_manifest",
         "business_tables",
         "roles",
         "role_memberships",
@@ -363,7 +325,11 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
         "accounts",
     }
     assert manifest["evidence_type"] == "costflow.business_restore_expected.v1"
-    assert len(manifest["business_tables"]) == 43
+    assert len(manifest["business_tables"]) == EXPECTED_BUSINESS_TABLE_COUNT
+    assert (
+        manifest["business_table_manifest"]
+        == mod.EXPECTED_BUSINESS_TABLE_MANIFEST
+    )
     assert manifest["roles"] == [
         {
             "name": "costflow_business",
@@ -388,20 +354,29 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
         "commit": SOURCE_COMMIT,
         "tree": SOURCE_TREE,
         "source_archive_sha256": SOURCE_ARCHIVE_SHA256,
+        "canonical_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256,
+        "active_source_count": 30_685,
     }
     assert evidence["transaction"] == {
         "isolation": "repeatable read",
         "read_only": True,
         "rolled_back": True,
     }
-    assert evidence["capture_spec"]["business_table_count"] == 43
-    assert evidence["capture_spec"]["permission_probe_count"] == 303
+    assert (
+        evidence["capture_spec"]["business_table_count"]
+        == EXPECTED_BUSINESS_TABLE_COUNT
+    )
+    assert (
+        evidence["capture_spec"]["business_table_manifest_sha256"]
+        == mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
+    )
+    assert evidence["capture_spec"]["migration_last"] == "042"
+    assert evidence["capture_spec"]["permission_probe_count"] > 0
     assert evidence["capture_spec"]["sha256"] == _canonical_sha(
         {
-            "expected_business_table_count": 43,
-            "business_tables": list(D043_BUSINESS_TABLES),
+            "business_tables": list(EXPECTED_BUSINESS_TABLES),
+            "business_table_manifest": mod.EXPECTED_BUSINESS_TABLE_MANIFEST,
             "role": "costflow_business",
-            "required_dump_sha256": dump_sha256,
             "table_privileges": [
                 "DELETE",
                 "INSERT",
@@ -445,12 +420,16 @@ def test_capture_allows_loopback_tunnel_but_binds_independent_production_identit
         ACCOUNT_UUID,
         MFA_UUID,
         "organization_id",
-        json.dumps({"id": D043_BUSINESS_TABLES[0]}, separators=(",", ":")),
+        json.dumps({"id": EXPECTED_BUSINESS_TABLES[0]}, separators=(",", ":")),
         PRODUCTION_IDENTITY[0],
         PRODUCTION_IDENTITY[1],
     ):
         assert sensitive not in rendered
-    assert len(manifest["permission_probes"]) == 303
+    assert len(manifest["permission_probes"]) == (
+        EXPECTED_BUSINESS_TABLE_COUNT
+        * len(mod.CAPTURE_SPEC.table_privileges)
+        + len(mod.CAPTURE_SPEC.schema_privileges)
+    )
     assert {
         item["privilege"]
         for item in manifest["permission_probes"]
@@ -513,9 +492,14 @@ def test_invalid_dump_hash_fails_before_database_connection(tmp_path: Path) -> N
     assert not (tmp_path / "capture-evidence.json").exists()
 
 
-def test_non_43_capture_spec_fails_before_database_connection(tmp_path: Path) -> None:
+def test_incomplete_dynamic_capture_spec_fails_before_database_connection(
+    tmp_path: Path,
+) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
-    spec = _capture_spec(dump_sha256, table_count=42)
+    spec = _capture_spec(
+        dump_sha256,
+        table_count=EXPECTED_BUSINESS_TABLE_COUNT - 1,
+    )
     output = StringIO()
     calls: list[str] = []
 
@@ -531,12 +515,15 @@ def test_non_43_capture_spec_fails_before_database_connection(tmp_path: Path) ->
     assert json.loads(output.getvalue())["error_code"] == "capture_spec_invalid"
 
 
-def test_authority_inventory_must_contain_all_43_frozen_d043_business_tables(
+def test_authority_inventory_must_contain_all_migration_manifest_business_tables(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
     spec = _capture_spec(dump_sha256)
-    connection = _Connection(spec=spec, inventory_table_count=42)
+    connection = _Connection(
+        spec=spec,
+        inventory_table_count=EXPECTED_BUSINESS_TABLE_COUNT - 1,
+    )
     output = StringIO()
 
     result = mod.main(
@@ -553,7 +540,7 @@ def test_authority_inventory_must_contain_all_43_frozen_d043_business_tables(
     assert not (tmp_path / "capture-evidence.json").exists()
 
 
-def test_inventory_query_uses_frozen_d043_names_and_excludes_unrelated_public_table(
+def test_inventory_query_uses_migration_manifest_names_and_excludes_unrelated_public_table(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
@@ -572,25 +559,30 @@ def test_inventory_query_uses_frozen_d043_names_and_excludes_unrelated_public_ta
 
     assert result == 0
     manifest = json.loads((tmp_path / "expected.json").read_text(encoding="utf-8"))
-    assert tuple(item["name"] for item in manifest["business_tables"]) == (D043_BUSINESS_TABLES)
+    assert tuple(item["name"] for item in manifest["business_tables"]) == (
+        EXPECTED_BUSINESS_TABLES
+    )
     inventory_call = next(
         (sql, params)
         for sql, params in connection.calls
         if "costflow:capture_table_inventory" in sql
     )
     assert "c.relname = any(%s)" in inventory_call[0]
-    assert inventory_call[1] == (list(D043_BUSINESS_TABLES),)
+    assert inventory_call[1] == (list(EXPECTED_BUSINESS_TABLES),)
     assert "graphql_public" not in inventory_call[1][0]
     assert "supabase_extension_state" not in inventory_call[1][0]
 
 
-def test_capture_spec_rejects_any_change_to_frozen_d043_business_tables(
+def test_capture_spec_rejects_any_change_to_migration_manifest_business_tables(
     tmp_path: Path,
 ) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
     spec = _capture_spec(
         dump_sha256,
-        business_tables=(*D043_BUSINESS_TABLES[:-1], "unapproved_business_table"),
+        business_tables=(
+            *EXPECTED_BUSINESS_TABLES[:-1],
+            "unapproved_business_table",
+        ),
     )
     calls: list[str] = []
     output = StringIO()
@@ -787,6 +779,16 @@ def test_missing_independent_identity_hash_fails_before_connecting(
             "c" * 63,
             "source_archive_sha256_invalid",
         ),
+        (
+            "COSTFLOW_CANONICAL_SNAPSHOT_SHA256",
+            "d" * 63,
+            "canonical_snapshot_sha256_invalid",
+        ),
+        (
+            "COSTFLOW_EXPECTED_ACTIVE_SOURCE_COUNT",
+            "30141",
+            "expected_active_source_count_invalid",
+        ),
     ],
 )
 def test_invalid_source_identity_fails_before_connecting(
@@ -816,13 +818,19 @@ def test_invalid_source_identity_fails_before_connecting(
     assert not (tmp_path / "capture-evidence.json").exists()
 
 
-def test_default_capture_spec_is_pinned_to_current_pre_release_authority_dump() -> None:
-    assert mod.CAPTURE_SPEC.expected_business_table_count == 43
-    assert mod.CAPTURE_SPEC.business_tables == D043_BUSINESS_TABLES
-    assert mod.CAPTURE_SPEC.role == "costflow_business"
-    assert mod.CAPTURE_SPEC.required_dump_sha256 == (
-        "8808cdf8ee0771c2395c80e6880d56cdf5c6d9845a6a6e95e70764c5ae25db1c"
+def test_default_capture_spec_is_derived_from_migrations_through_042() -> None:
+    assert mod.CAPTURE_SPEC.business_tables == EXPECTED_BUSINESS_TABLES
+    assert (
+        mod.CAPTURE_SPEC.business_table_manifest
+        == mod.EXPECTED_BUSINESS_TABLE_MANIFEST
     )
+    assert mod.EXPECTED_BUSINESS_TABLE_MANIFEST["migration_last"] == "042"
+    assert (
+        mod.EXPECTED_BUSINESS_TABLE_MANIFEST["business_table_count"]
+        == EXPECTED_BUSINESS_TABLE_COUNT
+    )
+    assert mod.CAPTURE_SPEC.role == "costflow_business"
+    assert not hasattr(mod.CAPTURE_SPEC, "required_dump_sha256")
     assert mod.CAPTURE_SPEC.table_privileges == (
         "DELETE",
         "INSERT",
@@ -878,7 +886,9 @@ def test_ssh_admin_capture_uses_one_read_only_session_for_tables_roles_and_auth(
         if marker in sql
     ]
     assert markers[0] == "costflow:capture_begin"
-    assert markers.count("costflow:capture_table_rows") == 43
+    assert markers.count("costflow:capture_table_rows") == (
+        EXPECTED_BUSINESS_TABLE_COUNT
+    )
     assert "costflow:capture_roles" in markers
     assert "costflow:capture_account_uuids" in markers
     assert "costflow:capture_mfa_identities" in markers

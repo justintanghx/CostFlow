@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -10,11 +12,144 @@ from business_api.job_control import checkpoint_job
 from scripts import phase9_projection_performance_collect as mod
 
 
+def _valid_machine_payload() -> tuple[dict[str, object], dict[str, str], dict[str, object]]:
+    binding = {
+        "release_version": "2.2.2",
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_path": "C:/tmp/source.tar",
+        "source_archive_sha256": "c" * 64,
+        "migration_ledger_hash": "d" * 64,
+        "canonical_snapshot_sha256": "e" * 64,
+        "fixture_manifest_sha256": "f" * 64,
+        "runtime_manifest_sha256": "1" * 64,
+        "oracle_profile_hash": "2" * 64,
+        "database_fingerprint": "3" * 64,
+    }
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "4" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "5" * 64},
+        "producer_inputs": {},
+    }
+
+    def dataset(source_rows: int, projection_rows: int, digest: str) -> dict[str, object]:
+        return {
+            **asdict(
+                mod.DatasetResult(
+                    source_rows=source_rows,
+                    projection_rows=projection_rows,
+                    warmup_seconds=1.0,
+                    measured_seconds=(10.0, 11.0, 12.0),
+                    median_seconds=11.0,
+                    measured_nanoseconds=(
+                        10_000_000_000,
+                        11_000_000_000,
+                        12_000_000_000,
+                    ),
+                    median_nanoseconds=11_000_000_000,
+                    projection_sha256=digest,
+                    measured_projection_sha256=(digest, digest, digest),
+                    measured_projection_rows=(
+                        projection_rows,
+                        projection_rows,
+                        projection_rows,
+                    ),
+                    measured_run_observations=(
+                        {"run": 1},
+                        {"run": 2},
+                        {"run": 3},
+                    ),
+                )
+            )
+        }
+
+    payload = {
+        "schema": mod.SCHEMA,
+        "evidence_type": mod.EVIDENCE_TYPE,
+        "release_version": "2.2.2",
+        "binding": binding,
+        "business_evidence": business_evidence,
+        "source_image": {
+            "image_digest": "sha256:" + "d" * 64,
+            "embedded_source": {
+                "commit": binding["commit"],
+                "tree": binding["tree"],
+                "source_archive_sha256": binding["source_archive_sha256"],
+            },
+        },
+        "terminal_status": "passed",
+        "ready": True,
+        "performance": {
+            "passed": True,
+            "environment": {
+                "in_container": True,
+                "effective_cpu_count": 4,
+                "cpuset_cpu_count": 4,
+                "visible_cpu_count": 4,
+                "memory_limit_bytes": 8 * 1024**3,
+                "source_bind_mount": False,
+            },
+            "database_connection": {"database": "costflow_staging"},
+            "database_config": {"database_name": "costflow_staging"},
+            "planner_statistics_refreshed": ["source_transactions"],
+            "planner_statistics_refreshed_after_double": ["source_transactions"],
+            "datasets": {
+                "production": dataset(30_685, 45_678, "6" * 64),
+                "synthetic_2x": dataset(61_370, 91_356, "7" * 64),
+            },
+            "source_distribution": {
+                "production_source_rows": 30_685,
+                "production_source_counts": {
+                    "speed_lark": 24_295,
+                    "payment_lark": 2_770,
+                    "ramp": 3_620,
+                },
+                "expected_production_source_counts": {
+                    "speed_lark": 24_295,
+                    "payment_lark": 2_770,
+                    "ramp": 3_620,
+                },
+                "synthetic_2x_source_rows": 61_370,
+                "independent_primary_keys": True,
+                "source_field_project_cost_code_distribution_preserved": True,
+                "production_distribution_sha256": "8" * 64,
+                "synthetic_2x_distribution_sha256": "9" * 64,
+            },
+            "parity": {
+                "unoptimized_oracle_rows": 45_678,
+                "unoptimized_oracle_sha256": "6" * 64,
+                "production_full_field_oracle_hash_match": True,
+                "synthetic_2x_normalized_double_oracle_hash_match": True,
+                "production_measured_hashes_stable": True,
+                "synthetic_2x_measured_hashes_stable": True,
+                "existing_split_inventory": {
+                    "total_rows_including_deleted": 45_000,
+                    "active_rows": 44_000,
+                    "active_sha256": "a" * 64,
+                    "reconciliation_to_current_rule_oracle": {"matched": 44_000},
+                },
+            },
+            "gates": {
+                "status": "green",
+                "ratio_status": "green",
+                "passed": True,
+                "release_allowed": True,
+                "target_met": True,
+                "production_median_nanoseconds": 11_000_000_000,
+                "synthetic_2x_median_nanoseconds": 11_000_000_000,
+                "warnings": [],
+            },
+        },
+        "blocking_failures": [],
+    }
+    return json.loads(json.dumps(payload)), binding, business_evidence
+
+
 def _result(seconds: tuple[float, float, float]) -> mod.DatasetResult:
     nanoseconds = tuple(round(value * 1_000_000_000) for value in seconds)
     return mod.DatasetResult(
-        source_rows=30_141,
-        projection_rows=43_315,
+        source_rows=30_685,
+        projection_rows=45_678,
         warmup_seconds=1.0,
         measured_seconds=seconds,
         median_seconds=sorted(seconds)[1],
@@ -22,7 +157,7 @@ def _result(seconds: tuple[float, float, float]) -> mod.DatasetResult:
         median_nanoseconds=sorted(nanoseconds)[1],
         projection_sha256="a" * 64,
         measured_projection_sha256=("a" * 64, "a" * 64, "a" * 64),
-        measured_projection_rows=(43_315, 43_315, 43_315),
+        measured_projection_rows=(45_678, 45_678, 45_678),
         measured_run_observations=(),
     )
 
@@ -30,8 +165,8 @@ def _result(seconds: tuple[float, float, float]) -> mod.DatasetResult:
 def _result_with_median_nanoseconds(nanoseconds: int) -> mod.DatasetResult:
     seconds = nanoseconds / 1_000_000_000
     return mod.DatasetResult(
-        source_rows=30_141,
-        projection_rows=43_315,
+        source_rows=30_685,
+        projection_rows=45_678,
         warmup_seconds=1.0,
         measured_seconds=(seconds, seconds, seconds),
         median_seconds=seconds,
@@ -39,7 +174,7 @@ def _result_with_median_nanoseconds(nanoseconds: int) -> mod.DatasetResult:
         median_nanoseconds=nanoseconds,
         projection_sha256="a" * 64,
         measured_projection_sha256=("a" * 64, "a" * 64, "a" * 64),
-        measured_projection_rows=(43_315, 43_315, 43_315),
+        measured_projection_rows=(45_678, 45_678, 45_678),
         measured_run_observations=(),
     )
 
@@ -215,9 +350,6 @@ def test_duplicate_projection_normalization_restores_original_identity() -> None
 
 def test_binding_and_disposable_database_acknowledgement_fail_closed() -> None:
     args = argparse.Namespace(
-        commit="c" * 40,
-        tree="d" * 40,
-        source_archive_sha256="e" * 64,
         image_digest="sha256:" + "f" * 64,
         i_understand_disposable_database=False,
     )
@@ -229,19 +361,60 @@ def test_binding_and_disposable_database_acknowledgement_fail_closed() -> None:
 def test_image_source_binding_must_match_embedded_exact_h(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    args = argparse.Namespace(
-        commit="c" * 40,
-        tree="d" * 40,
-        source_archive_sha256="e" * 64,
-    )
-    monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_COMMIT", args.commit)
-    monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_TREE", args.tree)
+    binding = {
+        "commit": "c" * 40,
+        "tree": "d" * 40,
+        "source_archive_sha256": "e" * 64,
+    }
+    monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_COMMIT", binding["commit"])
+    monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_TREE", binding["tree"])
     monkeypatch.setenv("COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256", "0" * 64)
 
-    embedded, failures = mod._image_source_binding(args)
+    embedded, failures = mod._image_source_binding(binding)
 
-    assert embedded["commit"] == args.commit
+    assert embedded["commit"] == binding["commit"]
     assert failures == ["embedded image source_archive_sha256 does not match requested binding"]
+
+
+def test_raw_projection_performance_validator_rechecks_fields_not_only_ready() -> None:
+    payload, binding, business_evidence = _valid_machine_payload()
+
+    assert (
+        mod.validate_projection_performance_evidence(
+            payload,
+            expected_binding=binding,
+            expected_business_evidence=business_evidence,
+        )
+        == []
+    )
+
+    payload["performance"]["gates"]["status"] = "amber"  # type: ignore[index]
+    failures = mod.validate_projection_performance_evidence(
+        payload,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "projection performance gates are not GREEN" in failures
+
+    payload["performance"]["gates"]["status"] = "green"  # type: ignore[index]
+    payload["performance"]["datasets"]["production"][  # type: ignore[index]
+        "measured_projection_sha256"
+    ][1] = "0" * 64
+    failures = mod.validate_projection_performance_evidence(
+        payload,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "projection production measured hashes or rows drifted" in failures
+
+    payload, binding, business_evidence = _valid_machine_payload()
+    payload["source_image"]["embedded_source"]["tree"] = "0" * 40  # type: ignore[index]
+    failures = mod.validate_projection_performance_evidence(
+        payload,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "projection source image binding is incomplete or drifted" in failures
 
 
 def test_source_mount_evidence_rejects_mount_over_image_source(tmp_path: Path) -> None:
@@ -350,6 +523,35 @@ def test_existing_split_inventory_is_reconciled_but_not_used_as_oracle() -> None
         "oracle_only_rows": 0,
         "field_mismatch_counts": {"code": 1},
         "same_current_rule_semantics": False,
+    }
+
+
+def test_release_scale_fixes_source_partitions_but_derives_split_inventory() -> None:
+    assert mod.EXPECTED_PRODUCTION_SOURCE_COUNTS == {
+        "speed_lark": 24_295,
+        "payment_lark": 2_770,
+        "ramp": 3_620,
+    }
+    assert mod.EXPECTED_PRODUCTION_SOURCES == 30_685
+    assert not hasattr(mod, "EXPECTED_SPLIT_REFERENCE_ROWS")
+
+
+def test_active_source_counts_are_read_from_the_runtime_snapshot() -> None:
+    class Cursor:
+        async def execute(self, statement: str) -> None:
+            assert "group by source_key" in statement
+
+        async def fetchall(self) -> list[dict[str, object]]:
+            return [
+                {"source_key": "payment_lark", "row_count": 2_770},
+                {"source_key": "ramp", "row_count": 3_620},
+                {"source_key": "speed_lark", "row_count": 24_295},
+            ]
+
+    assert asyncio.run(mod._active_source_counts(Cursor())) == {
+        "payment_lark": 2_770,
+        "ramp": 3_620,
+        "speed_lark": 24_295,
     }
 
 

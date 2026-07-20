@@ -49,7 +49,7 @@ def _enable_cloud(window) -> None:
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
 
 
-def test_refresh_summary_uses_cloud_source_snapshot_without_local_sql(
+def test_refresh_summary_hides_unvalidated_cloud_source_snapshot_without_local_sql(
     loaded_window, monkeypatch
 ) -> None:
     window = loaded_window
@@ -72,13 +72,14 @@ def test_refresh_summary_uses_cloud_source_snapshot_without_local_sql(
     window.finish_combined_refresh_if_ready()
 
     assert attempts == []
-    assert flashed == [{"new-cloud"}]
-    assert "Cloud Project Alpha" in window.lbl_excel_status.toolTip()
-    assert "stale" in window.lbl_excel_status.text().casefold()
+    assert flashed == []
+    assert window._costflow_records == []
+    assert window._business_api_source_runtime_state == "unavailable"
+    assert "unavailable" in window.lbl_excel_status.text().casefold()
     assert "read-only" in window.lbl_excel_status.text().casefold()
 
 
-def test_scoped_workbench_entry_selects_cloud_projection_without_local_authority(
+def test_scoped_workbench_entry_hides_stale_projection_without_local_authority(
     loaded_window, monkeypatch
 ) -> None:
     window = loaded_window
@@ -115,14 +116,14 @@ def test_scoped_workbench_entry_selects_cloud_projection_without_local_authority
 
     dialog = window._v2_open_scoped_cost_summary_window("project_id", "P-CLOUD")
 
-    assert dialog is not None and dialog.shown is True
+    assert dialog is None
     assert attempts == []
-    assert window._v2_scoped_workbench_record_ids == {record_id_for_key(record_key)}
     assert window._business_api_flow_projection_read_only is True
-    assert "stale" in window.lbl_excel_status.text().casefold()
+    assert "cloud scope" in window.lbl_table_hint.text().casefold()
+    assert "fallback is disabled" in window.lbl_table_hint.text().casefold()
 
 
-def test_affected_preview_uses_cloud_projection_and_stale_source_snapshot(
+def test_affected_preview_hides_stale_source_snapshot(
     loaded_window, monkeypatch
 ) -> None:
     window = loaded_window
@@ -150,16 +151,11 @@ def test_affected_preview_uses_cloud_projection_and_stale_source_snapshot(
     rows, state = window._v2_affected_flow_preview_rows(["alpha"])
 
     assert attempts == []
-    assert state == "api_cache_stale"
-    assert rows == [
-        {
-            "record_key": "affected-cloud",
-            "request_no": "REQ-affected-cloud",
-            "amount": 125.5,
-        }
-    ]
+    assert state == "api_unavailable"
+    assert rows == []
+    assert window._costflow_records == []
     assert window._business_api_flow_projection_read_only is True
-    assert "stale" in window.lbl_excel_status.text().casefold()
+    assert "unavailable" in window.lbl_excel_status.text().casefold()
 
 
 def test_unavailable_cloud_runtime_is_visible_read_only_without_local_fallback(

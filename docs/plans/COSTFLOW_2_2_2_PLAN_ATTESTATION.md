@@ -3,173 +3,273 @@
 ## Authority
 
 - Plan: `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`
-- Plan SHA-256: `4A69DCF421D00E0387190D4CCEAF8DE8A34A371DCCDD789481427455414EDB97`
-- User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-13.
-- Recovery revision approval: application-level restore remains a release hard
-  gate; full Supabase platform bare-metal reconstruction is deferred to an
-  independent post-release platform DR activity.
-- Public-ingress revision approval: explicit pre-release public 8443 closure
-  approval on 2026-07-14.
-- Public-ingress policy revision: the user explicitly confirmed no real users
-  since 2.2.0, no legacy compatibility need and no known external dependency;
-  therefore no 24-hour log-audit gate applies. Real public-runner and Tencent
-  provider/tool/readback/reopen evidence remains mandatory.
-- Performance-authority revision approval: on 2026-07-14 the user made
-  immutable fingerprint-bound projections, dependency-scoped incremental
-  recompute, production/2x full-scale parity, strict edit/view latency,
-  query-plan evidence and set-based bulk writes release hard gates.
-- Exact development base: `f353dc1c0ccbcafdee6474a3076eca16656ee497`
-- Base tree: `9da186cc3aee70bcd99009c443979b4a3949f202`
-- Status: `ACTIVE_IMPLEMENTATION`
+- Plan SHA-256: `FC1AF7070AAFEEC8B6749D4A358D7868C1C925A28E21BA4AEDCA3CD814ED9393`
+- User approval: explicit `PLEASE IMPLEMENT THIS PLAN` on 2026-07-19.
+- Stabilization HEAD: `dbfb03e875f38b5d9d9e514a8f41f212db2d3ec0`
+- Stabilization tree: `f94359b49a50edb543d3138a7011c5338751765c`
+- Current state: `PHASE_2_DIRTY_IMPLEMENTATION`
+- Planned exact H: not yet created.
+- Parity-candidate/release-final status: not yet reached.
 
-The plan hash is the canonical UTF-8 logical-text SHA-256 defined by the plan:
-an optional BOM is removed and only CRLF/CR line endings normalize to LF. All
-other characters, whitespace, ordering and content remain binding. Any change
-to completion definition, local-authority
-boundary, conflict semantics, public endpoints, performance hard gates,
-validation scope, release ordering, rollback, or explicit exclusions invalidates
-this attestation and requires renewed user approval. Implementation detail may
-change only when it preserves every binding outcome and does not widen scope.
+The plan hash is the canonical UTF-8 logical-text SHA-256 used by the release
+tooling: remove an optional BOM and normalize only CRLF/CR line endings to LF.
+All other characters, whitespace, ordering and content remain binding.
+
+This attestation records the approved outcomes and the current state machine.
+Technical corrections that close an evidence bypass or make an already
+approved fail-closed rule mechanically enforceable do not create a second plan.
+Any change to business identity, overwrite/retirement semantics, Oracle
+precedence, cloud-authority boundary, release hard gates, production endpoints
+or release ordering requires renewed user approval.
 
 ## Locked semantics
 
-1. PostgreSQL is the only shared business authority.
-2. Ordinary runtime has zero local shared-business read/write/fallback/outbox/
-   shared-compute paths.
-3. A persistent local cache is allowed only when encrypted, online-validated by
-   revision/hash, and never used as authority. Unvalidated/offline means empty
-   business state and disabled editing.
-4. Current-computer durable business facts and retained history are the one-time
-   cutover authority. Its `flow_transactions` authority is exactly 30,141 active
-   records (`speed_lark=24,295`, `ramp=3,076`, `payment_lark=2,770`); the source
-   table has no deletion field, so all three source groups are active-upserted
-   and only cloud-only rows may be tombstoned. The four explicitly enumerated
-   Golden fixture records are excluded from production parity and cleaned after
-   acceptance, and fixture imports may not reuse real source keys. Cloud identity,
-   access, session, configuration, diagnostics, and release state are preserved.
-5. Cloud revisions are field/row/collection scoped; projection revision verifies
-   snapshots only. No silent last-write-wins.
-6. Realtime collaboration is cell-commit granularity, not keystroke CRDT.
-7. Public production traffic uses `api.costflowx.com` with system trust and
-   hostname verification; no silent old-IP fallback.
-8. Host + Windows Sandbox are the two isolated Windows acceptance contexts and
-   must not be described as two physical machines.
-9. Three hours is a controlled-candidate milestone, not terminal-release proof.
-10. The pre-release application recovery gate proves the restored CostFlow
-    business database, 43 tables, CostFlow roles/RLS, UUID/MFA associations,
-    permissions, ledger, counts/hashes and production rollback without touching
-    production identities. For 2.2.2 the existing Business API role remains
-    `costflow_business LOGIN` and must be proven `NOSUPERUSER`, `NOCREATEDB`,
-    `NOCREATEROLE`, `NOREPLICATION` and `NOBYPASSRLS`; changing it to
-    `NOLOGIN` is forbidden for this release. The separate LOGIN service role plus
-    `costflow_business NOLOGIN`, full Supabase platform role/ACL/extension and
-    auth/storage/graphql/cron/net bare-metal reconstruction are deferred to a
-    post-release platform DR activity and do not block 2.2.2.
-11. 2.2.2 has no public 8443 transition period and no 24-hour access-log audit
-    gate. After every `api.costflowx.com` entry passes smoke, release validates
-    exact close/reopen/readback operations with the real Tencent Lighthouse
-    tool/version, secret-free principal fingerprint, original-rule hash and
-    elapsed time, then closes only public 8443 while leaving internal container
-    communication unchanged. A hash-bound public-Internet runner with a globally
-    routable egress IP must prove the old entry unreachable and all new-domain
-    entries healthy. Any post-close failure triggers the verified provider reopen
-    command and readback; missing tool, runner, rollback or reachability evidence
-    stops release.
-12. Authoritative compute projections are immutable and bind input revision/hash,
-    master-data revision and rules version. Startup, login, view navigation,
-    sorting/filtering and unrelated edits never trigger full recomputation.
-    Production-scale (30,141 source rows and 43,315 existing split rows) and 2x
-    rebuilds, exact result/revision/hash parity, strict edit/view/propagation
-    latency, production/2x `EXPLAIN ANALYZE BUFFERS`, and COPY/set-based writes
-    are release hard gates; scoped Golden evidence cannot substitute for them.
-    Production and distribution-preserving 2x datasets run on the same 4-core/
-    8-GB environment, exact H and database configuration after one warm-up each;
-    three measured runs use their medians for the 15-second/30-second targets
-    and the scale ratio, while every individual production run must remain at
-    or below 30 seconds and every individual 2x run at or below 60 seconds. A
-    single measured-run hard-limit breach is release-blocking RED. The
-    2x/production median ratio is
-    GREEN at most 2.2, AMBER above 2.2 through 2.5, and release-blocking RED above
-    2.5. AMBER remains releasable only when the 30-second/60-second absolute and
-    every result/hash/parity gate pass, and the terminal report records both
-    medians, the unrounded ratio and a warning. Ratio status remains separate
-    from overall performance status: missed 15-second/30-second median targets
-    make the overall result AMBER/PASS WITH WARNING even when the ratio is GREEN;
-    any measured-run, result, hash or parity failure makes it RED. Inflating the production baseline,
-    rounding the ratio or changing the 2x distribution to evade the gate is
-    prohibited.
-13. `BUSINESS_SEMANTIC_PARITY_GATE` is a code-and-PostgreSQL release gate, not a
-    documentation substitute.  It compares the complete cloud API/job/persisted
-    path with the shared mature business semantics record by record and split
-    leaf by split leaf.  Uncovered rules, unauthorized changes, missing/extra
-    leaves, field drift, non-conservation, duplicate persistence and recognition
-    drift must all be zero.
-14. `PRODUCT_BEHAVIOR_AND_PERFORMANCE_GATE` uses the confirmed local oracle
-    `08a6e0c0662752ee8797a8a0af288ae02d3932a2` (tree
-    `4edf410f21026441a88e772648a331e3187629db`, version 2.1.27) only as a
-    read-only feature catalogue and mature-semantic reference.  It is never a
-    performance target or implementation reference, is not modified or rebuilt,
-    and cannot restore any local-authority architecture.  Performance profiling,
-    repair and threshold evidence target only the current 2.2.2 exact H and bind
-    its commit/tree.  The same inventory-derived real-Qt entry matrix covers the
-    complete Qt-to-cloud path, four data/network dimensions, P95 and maximum
-    latency limits, empty-result races, revision/hash correctness and second-
-    client propagation, and reports
-    `performance_target=2.2.2_exact_h` with
-    `oracle_performance_usage=REFERENCE_ONLY_NOT_MEASURED`.
+1. PostgreSQL is the only shared-business authority. Shipping runtime has zero
+   shared-business SQLite reads, writes, fallback, `SyncEngine`, `sync_queue`,
+   dead queue, conflict inbox or client-side authoritative calculation.
+   The only assignable roles are `super_admin`, `editor` and `guest`. Legacy
+   `admin` and `special_editor` values canonicalize to `super_admin` and
+   `editor`; they are not separate assignable roles. Every active user reads all
+   non-hidden business data. Project and operation scope restrict editing only.
+   Guests are read-only by default, but an explicit per-user rule may grant a
+   normal business operation. PRODUCT determines exact hide/disable/server
+   rejection behavior, and a denial is never a silent no-op.
+2. Before Phase 9, Tencent Cloud is read-only and only when an existing
+   source-binding failure makes an approved raw export necessary. All fixtures,
+   mutations, jobs, recovery and performance work use disposable local Docker
+   PostgreSQL.
+3. The business Oracle is composite:
+
+   - project-name/address, vendor-name and Cost Code recognition use exact
+     2.1.27 commit `08a6e0c0662752ee8797a8a0af288ae02d3932a2`, tree
+     `4edf410f21026441a88e772648a331e3187629db`;
+   - all other mature calculation and user behavior default to exact 2.2.0 P1,
+     tag `v2.2.0-phase9`, commit
+     `265c93fef12035a72bce302b5893c74e7985a879`, tree
+     `bf7be04e6233a6638cdacbd2206dafef0a1e9759`;
+   - traceable approved 2.2.2 overrides apply last.
+
+   The immutable 2.1.27 reference evidence is
+   `old-reference-observations-r2.json`, SHA-256
+   `EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627`.
+   The old client is not rerun, modified, rebuilt or measured.
+
+   Each rule carries an audit-only `reason` selected from exactly
+   `RECOGNITION_BASELINE_2_1_27`,
+   `CALCULATION_BASELINE_2_2_0_P1`,
+   `APPROVED_2_2_2_OVERRIDE` or `CURRENT_CLOUD_ARCHITECTURE`.
+   This value is unrelated to source payment/process/remark fields and does not
+   participate in recognition, source identity, fingerprints, content hashes,
+   amounts or business revisions. Code mechanically derives the rule's actual
+   base→override order from the global Oracle order; callers cannot supply it.
+   Git profiles carry exact version/commit/tree, non-Git profiles carry explicit
+   nulls, and every approved override requires a concrete approval reference.
+   A missing or blank `approval_reference` is fail-closed and makes the evidence RED.
+   Top-level evidence still binds the current candidate H/tree.
+4. Names and addresses are business authority. Project/vendor numbers are
+   display-only. Stable UUIDs remain internal identities.
+5. The mature P1 financial facts are evaluated per project and Cost Code:
+
+   - contracted incurred is
+     `max(contract commitment, attributed eligible payments)`;
+   - uncontracted incurred is eligible payments, including refunds;
+   - pending is `max(budget - incurred, 0)` per Cost Code before aggregation;
+   - a proved project-level manual pending override has priority;
+   - dynamic cost is `incurred + pending`;
+   - remaining unpaid is `max(dynamic cost - paid, 0)`;
+   - overrun/surplus use the same Cost Code-level lineage;
+   - rows excluded from dynamic cost and all their payment children remain
+     queryable but contribute to none of those financial/report totals.
+
+   At most one current budget version is allowed; multiple versions are
+   ambiguous and fail closed. A missing version uses active legacy budget rows,
+   then zero, under the 2.2.0 P1 contract. A single current workbook total
+   without recognized cost-code rows remains project-level authority; no
+   synthetic allocation is permitted.
+6. Users upload complete Ramp forms. The cloud recognizes exact existing,
+   new, changed, retired and reactivated rows; users are never required to
+   upload only an increment.
+7. The two Ramp forms are one logical Ramp collection. `form_key` selects the
+   header adapter and records provenance/retirement scope; it is not a separate
+   business source or record-key namespace. The fixed focused inputs are:
+
+   - `download1.csv`, `other_ramp`, 3,100 data rows,
+     SHA-256
+     `05F88BBC9A394442F4B34A0528CFC8FAE74C7628BFE5694E5BCF657DB565C3B6`;
+   - `download2.csv`, `construction_ramp`, 520 data rows,
+     SHA-256
+     `E0C16E200573AE6EAA5E371607C3B90E5184DE5EE90C68BB3738ED58C4E095AA`.
+
+   The fixed legacy Ramp snapshot contains 3,076 rows: exactly 3,075
+   mechanically match `other_ramp`, `download1.csv` contributes 25 new rows,
+   one legacy row remains unmatched with no manual modification, and
+   `construction_ramp` has zero Link/identity/content cross-match. Before any
+   Phase 3 confirmation, the runner revalidates the complete old-snapshot and
+   two-file hashes, these `3,075/25/1/0` counts and the manual-state binding;
+   any mismatch fails closed.
+
+8. `Receipts Link` is required Ramp payment-parent evidence. Different Links
+   never auto-match; the same Link may contain many fee rows. Optional
+   `Transaction Link`, when present, must equal `Receipts Link`. Link text is
+   never parsed for a UUID and never appears in clear text in `record_key`.
+9. Ramp line identity is receipt-Link parent hash + approved nine-field
+   canonical fingerprint + persistent global occurrence ordinal. Amount,
+   External ID, Link, filename, row number, column position and unknown columns
+   are not fingerprint identity. Three hashes remain separate:
+
+   - `raw_row_hash`: complete ordered original header/value audit bytes;
+   - `canonical_content_hash`: versioned business content for revision,
+     idempotency and parity;
+   - `canonical_fingerprint`: stable matching group only.
+
+   Re-uploading an identical complete form may create an audit receipt but no
+   business revision, source row, projection or job.
+10. Source import never overwrites or physically deletes a manual overlay,
+    split, recognition correction, revision, audit or restore history.
+    Retirement makes overlay history inactive. Amount-only proportional rebase
+    requires strict one-to-one identity, nonzero old amount, conserved manual
+    leaves, no duplicate ambiguity and a previewed user confirmation.
+    Resolution of an ambiguity first creates a refreshed preview with a new
+    token/plan hash and explicit per-leaf result; it cannot write on the first
+    unresolved preview.
+    One confirmation of a complete preview authorizes every listed same-form
+    retirement and `manual_overlay_impacts` entry. There is no second
+    retire-only confirmation UI; an incomplete preview is implementation RED.
+11. The frozen authoritative source snapshot is:
+
+    ```text
+    Speed    24,295
+    Payment   2,770
+    Ramp      3,620
+    Total    30,685
+    ```
+
+    Existing split count and hash are runtime-derived, never hard-coded.
+12. BUSINESS evidence must compare the composite Oracle with the actual
+    shipping 14-view runtime surface. Producer-synthesized views are diagnostic
+    only. Gate/evidence validation reconstructs canonical surfaces from raw
+    rows, presentation/widget payloads, financial contract and manifest.
+    Missing correctness fields, duplicate/missing identities, widget/row drift
+    or any declared/recomputed hash mismatch is technical RED. The single
+    `runtime_presentation.v1` contract preserves source/entity identity,
+    hierarchy, merge/span and footer ownership from provider through Qt/Gate;
+    structural drift fails closed. A bounded derived-row cache may reuse only
+    the same exact organization/view/projection-revision/scope identity after
+    metadata revalidation and can never authorize an old revision.
+13. `payment` and `metrics` bind their distinct native runtime rows;
+    `project_budget` and `cost_report` bind their distinct widget payloads.
+    None may clone `cost_summary`, and missing identity/structure or required
+    row/widget reconciliation is technical RED. Cloud manifest/snapshot and
+    both clients must have identical revision/hash bindings; Legacy and Cloud
+    revision numbers need not be numerically equal when their canonical
+    business surfaces are equal.
+14. All formal evidence binds one commit, tree, source archive, migration
+    ledger, 30,685 snapshot, fixture/runtime manifest, Oracle profile and
+    database fingerprint. Linux collectors rehash scenario and Gate and validate
+    their embedded producer descriptors. Windows host acceptance independently
+    reopens and rehashes every producer input. No evidence-root/path-remap
+    manifest is introduced.
+15. BUSINESS, PRODUCT behavior and FULL-CLOUD must all be GREEN on the same
+    Phase 3 exact H and snapshot. FULL-CLOUD proves 63/63 mutations, 10/10 jobs,
+    11/11 Qt imports, 14/14 views and zero local shared authority. The same real
+    Qt chain records shared-business SQLite read/write/fallback counters as zero
+    and proves the authority guard rejects an attempted shared-business access.
+16. Application restore and the complete formal performance fan-in run before
+    that same exact H receives release-final status. `clean parity candidate`,
+    `parity candidate` and `release-final` are validation states of one commit,
+    not intermediate commits, archives or packages. AMBER does not freeze or
+    release. Any tracked performance repair creates one replacement H only
+    after the complete available root-cause fan-in, and invalidates all
+    previous same-H terminal/recovery/performance evidence.
+    Application restore dynamically generates and re-hashes the complete
+    expected CostFlow business-table set from migration 042 and the expected
+    manifest; no fixed table count is accepted.
+17. The unique complete quality gate and unique no-cache signed build run only
+    after performance GREEN on the exact H in release-final state. No
+    intermediate 2.2.2 installer is built. The single build invocation emits
+    the complete immutable asset set, including required Full Setup. Signed GUI acceptance launches
+    and hashes the actual signed process image. The signed process itself runs
+    the Qt/QTest actions and returns a random challenge; an outer witness
+    independently verifies PID, image path/hash, Authenticode, challenge and
+    action receipt. A neighboring descriptor or source harness cannot
+    substitute for it.
+18. Production access is forbidden until all Phase 8 gates are GREEN. Phase 9
+    requires production DB, service source/image, environment, Compose, Kong,
+    feed and firewall backup receipts whose identity, size, hash, reference and
+    readback are verified before the first production write. It deploys the
+    exact release-final H, applies migration 042 and reads back the migration
+    ledger and schema identity, verifies the four public entries, executes the bound
+    close→verify→reopen→verify→close→verify 8443 sequence, uploads version
+    assets and `releases.win.json` last, and completes no-cache size/hash
+    readback before raising and reading back `MIN_CLIENT_VERSION=2.2.2`. It then
+    performs post-promote smoke, fast-forwards `main`, creates annotated
+    `v2.2.2`, creates/readbacks the GitHub Release and only then emits
+    `terminal.ready=true`. Public 8443 is closed at completion.
+    If asset upload, tag push, GitHub Release creation or release-asset upload
+    is interrupted, execution first performs read-only same-identity readback
+    and resumes only missing steps when commit, annotation, size and SHA all
+    match. It never recreates or overwrites existing objects; any mismatch
+    fails closed.
+
+## Current phase binding
+
+Phase 0 and Phase 1 are complete and must not be rerun. The dirty standalone Gate was a
+stabilization diagnostic only; it is not a BUSINESS terminal, exact-H PASS,
+parity candidate, release-final H or release artifact.
+
+Phase 2 remains one dirty implementation batch. It must not stage or commit.
+The one planned exact H may be created only after Phase 3 real Ramp focused
+staging is GREEN. Existing dirty changes must not be restored, stashed, reset,
+cleaned or replaced. Focused/static/mock/loopback feedback creates neither
+formal evidence nor an intermediate H, source archive or installer.
 
 ## Release binding rule
 
-Binding clarification approved by the user on 2026-07-14: this tracked file
-defines the immutable rule but does not attempt to contain the SHA-1 of the Git
-commit that contains itself.  Such a self-reference cannot be represented by a
-Git commit without changing that commit's identity.
+This tracked attestation does not attempt to contain the SHA-1 of the future
+commit that contains itself. Release identity is recorded in immutable
+release-time artifacts, avoiding an impossible Git self-reference.
 
-Terminal release identity is instead recorded in immutable release-time
-records.  The immutable promotion manifest is a two-file protocol: the terminal manifest
-never rewrites the prepared manifest and records the prepared file's SHA-256.
+Every formal evidence item carries and cross-validates:
 
-The automated compliance checks and release sequence are:
+```text
+release_version
+commit
+tree
+source_archive_path
+source_archive_sha256
+migration_ledger_hash
+canonical_snapshot_sha256
+fixture_manifest_sha256
+runtime_manifest_sha256
+oracle_profile_hash
+database_fingerprint
+```
 
-1. after the application-restore, focused/static evidence and real PostgreSQL
-   `STAGING_STABLE` pass, exactly one pre-freeze compliance check records staging
-   as passed and verifies the completion definition and remaining hard-gate
-   schedule; intermediate work runs affected tests only and performs no package
-   build;
-2. the final commit/tree/source archive is frozen, then exactly one no-maxfail
-   full gate, one clean signed build and one independent GUI acceptance run
-   against that same final identity;
-3. after deployed-source/production smoke and the public-ingress cutover gate,
-   a prepared manifest binds the final identity and defines feed-last upload;
-4. versioned assets are uploaded and verified, with `releases.win.json` last;
-5. update verification and post-promote smoke complete, `main` is fast-forwarded,
-   the annotated `v2.2.2` tag is created, and the matching immutable GitHub
-   Release identity is created and read back; and
-6. without rerunning plan compliance, a new terminal manifest binds the
-   unchanged prepared-manifest SHA-256, post-promote evidence, `main` and
-   annotated tag to the same final identity. It never rewrites prepared and only
-   `terminal.ready=true` completes release. The sole automated plan-compliance
-   check is the pre-freeze check in step 1.
+The fixed release sequence is:
 
-Every prepared and post-promote evidence input uses the machine-readable
-`costflow.release_evidence.v1` schema with `terminal_status=passed`, `ready=true`
-and the exact final commit/tree/source-archive binding. Placeholder JSON,
-cross-commit evidence and changed evidence files fail closed. Each envelope
-also binds and re-hashes at least one underlying machine result (for example
-the full-gate JUnit or staging verdict); the envelope alone is not proof.
+1. one exact H and one source archive after Phase 3 GREEN;
+2. one same-H BUSINESS → PRODUCT → FULL-CLOUD chain;
+3. one same-H application restore, candidate audit and complete performance
+   fan-in;
+4. performance GREEN marks that same exact H release-final;
+5. one complete quality gate;
+6. one no-cache build invocation producing one immutable signed asset set,
+   including Full Setup, and actual signed-image GUI acceptance;
+7. one production deployment/public-ingress/feed-last/post-promote chain;
+8. `main` ff-only, annotated tag, GitHub Release/readback, with same-identity
+   read-only resume after an interruption;
+9. immutable terminal manifest with `ready=true`.
 
-The two terminal identity anchors are:
+A real RED is first collected as one complete root-cause batch. If tracked code
+changes, the old H and every BUSINESS, PRODUCT, FULL-CLOUD, restore,
+performance, quality, build and signed evidence item are superseded; identities
+may never be edited or pasted onto a new H.
 
-1. the annotated `v2.2.2` tag, whose target is the final source commit; and
-2. the immutable terminal promotion manifest, which repeats the final commit,
-   tree, source-archive SHA-256, version, signer, prepared-manifest SHA-256 and
-   every promoted asset and terminal evidence SHA-256.
+Until the annotated tag and immutable terminal manifest bind every required
+artifact to one release-final H, the product is not the final CostFlow 2.2.2
+release.
 
-The annotated tag message must also bind the full-gate JUnit, staging evidence,
-prepared-manifest, signed GUI/deployed-source, production smoke, promoted asset
-and post-promote smoke SHA-256 values.
-Release tooling must fail closed unless the tag target, manifest source commit,
-source tree, source archive, signed artifacts, deployed source and promoted feed
-all resolve to the same final commit.  Until those two records exist and every
-binding cross-check passes, this document remains `ACTIVE_IMPLEMENTATION` and
-the product must not be called the final 2.2.2 release.
+The two external terminal anchors are the annotated `v2.2.2` tag and the
+immutable promotion manifest. Release tooling must prove that source commit,
+tree, archive, migrations, signed assets, deployed source, promoted feed,
+`main`, tag and GitHub Release all resolve to the same final commit.

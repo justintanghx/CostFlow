@@ -82,7 +82,8 @@ Errors must be written to source refresh status:
 - Download timed out.
 - File validation failed.
 - Legacy analysis failed.
-- Incremental import failed.
+- Server preview/confirm failed; Ramp refresh always reports complete-form
+  reconciliation rather than a user-selectable incremental mode.
 
 ## Tests Required
 

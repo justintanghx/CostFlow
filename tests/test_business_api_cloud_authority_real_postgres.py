@@ -85,6 +85,7 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
                 "summary_budget_amount": 1000,
                 "summary_dynamic_cost": 900,
                 "summary_incurred_cost": 600,
+                "summary_paid_amount": 600,
                 "summary_pending_cost": 400,
                 "summary_budget_overrun": 0,
                 "summary_budget_surplus": 400,
@@ -162,6 +163,7 @@ def test_financial_contract_reads_one_revision_bound_definition_from_real_postgr
             "budget_amount": 1000.0,
             "dynamic_cost": 900.0,
             "incurred_cost": 600.0,
+            "paid_amount": 600.0,
             "pending_cost": 400.0,
             "budget_overrun": 0.0,
             "budget_surplus": 400.0,
@@ -611,7 +613,27 @@ def test_report_capture_job_persists_authoritative_snapshot_in_real_postgres() -
                     ) values('local',%s,%s::jsonb,77,now())""",
                     (
                         project_id,
-                        '{"summary_budget_amount":1200,"summary_dynamic_cost":450}',
+                        json.dumps(
+                            {
+                                "summary_budget_amount": 1200,
+                                "summary_dynamic_cost": 450,
+                                "financial_authority_profile": (
+                                    "calculation_2_2_0_p1"
+                                ),
+                                "budget_version_id": "pg-budget-current",
+                                "financial_by_cost_code": [
+                                    {
+                                        "cost_code": "01",
+                                        "budget_amount": 1200,
+                                        "incurred_amount": 450,
+                                        "paid_amount": 450,
+                                        "pending_amount": 750,
+                                        "dynamic_amount": 1200,
+                                    }
+                                ],
+                            },
+                            separators=(",", ":"),
+                        ),
                     ),
                 )
                 result = await capture_cost_report_snapshot(

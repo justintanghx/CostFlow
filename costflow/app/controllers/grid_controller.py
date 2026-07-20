@@ -2633,6 +2633,9 @@ class GridMixin:
 
     def _v2_cost_code_overrides_fp(self) -> str:
         """当前单项目科目码覆盖指纹，防止待发生/已发生/备注改动后复用旧科目行。"""
+        self._v2_assert_local_analysis_authority_allowed(
+            "read local cost-code override fingerprint"
+        )
         db = getattr(self, "_costflow_db", None)
         if db is None:
             return ""
@@ -2693,9 +2696,9 @@ class GridMixin:
         from costflow.views.grid import GridRow
 
         result = getattr(self, "_business_api_flow_projection_result", None)
-        if result is None:
+        state = str(getattr(self, "_business_api_flow_projection_state", "") or "")
+        if result is None or state == "api_cache_stale":
             return []
-        stale = str(getattr(self, "_business_api_flow_projection_state", "")) == "api_cache_stale"
         rows = []
         for detail in result.detail_rows:
             record_key = str(detail.get("record_key") or "")
@@ -2729,10 +2732,6 @@ class GridMixin:
                 raw_cells={**detail, "record_key": record_key},
             )
             row.readonly_override.update(cells)
-            if stale:
-                row.tooltips["flow_detail"] = (
-                    "Business API flow projection is stale and read-only; local data is not used."
-                )
             rows.append(row)
         return rows
 
@@ -2781,27 +2780,45 @@ class GridMixin:
         from costflow.views.scoped_workbench_dialog import _aliases_for_mode
 
         result = getattr(self, "_business_api_analysis_projection_result", None)
-        if result is None:
+        state = str(
+            getattr(self, "_business_api_analysis_projection_state", "") or ""
+        )
+        if result is None or state == "api_cache_stale":
             return []
         mode = self._v2_view_mode
         view_key = str(getattr(result, "view_key", "") or "")
-        stale = (
-            str(getattr(self, "_business_api_analysis_projection_state", "") or "")
-            == "api_cache_stale"
-        )
         rows = []
         for nested in result.rows:
             values = dict(nested.get("values") or {})
+            presentation_keys = {
+                "row_kind",
+                "parent_row_key",
+                "cost_code_level",
+                "is_group",
+                "merge_group",
+                "subject_contract_commitment",
+                "footer_own",
+            }
             cells = {
                 key: "" if value is None else str(value)
                 for key, value in values.items()
+                if key not in presentation_keys
             }
             cells.update(_aliases_for_mode(values, mode))
             row_key = str(nested.get("row_key") or "")
+            is_group = bool(values.get("is_group"))
             row = GridRow(
                 row_id=f"analysis-{view_key}-{row_key}",
-                record_id=-1,
-                level=0,
+                record_id=(
+                    int(values.get("record_id") or -1)
+                    if view_key == "cost_code"
+                    and str(values.get("row_kind") or "") == "detail"
+                    else -1
+                ),
+                level=0 if is_group else 1,
+                is_group=is_group,
+                merge_group=str(values.get("merge_group") or "") or None,
+                cost_code_level=int(values.get("cost_code_level") or 0),
                 cells=cells,
                 raw_cells={
                     **values,
@@ -2810,15 +2827,25 @@ class GridMixin:
                     "group_key": str(nested.get("group_key") or ""),
                     "analysis_projection_view_key": view_key,
                     "analysis_projection_source": str(result.source or ""),
+                    "__footer_own": dict(values.get("footer_own") or {}),
                 },
             )
-            row.readonly_override.update(cells)
-            if stale:
-                message = (
-                    "Business API analysis projection is stale and read-only; "
-                    "local data is not used."
+            if view_key == "cost_code" and row.merge_group:
+                row.shared_columns.update(
+                    {
+                        "cc_code",
+                        "cc_desc",
+                        "cc_desc_zh",
+                        "subject_dynamic_cost",
+                        "subject_incurred_dynamic_cost",
+                        "subject_unincurred_dynamic_cost",
+                        "subject_budget_overrun",
+                        "subject_budget_surplus",
+                        "subject_contract_names",
+                        "subject_contract_amount",
+                    }
                 )
-                row.tooltips.update({key: message for key in cells})
+            row.readonly_override.update(cells)
             rows.append(row)
         return rows
 
@@ -2857,8 +2884,11 @@ class GridMixin:
             )
             color = "#b3261e"
         elif state == "api_cache_stale":
-            text = f"Cloud analysis projection stale cache: {len(rows):,} rows (read-only)."
-            color = "#b06000"
+            text = (
+                "Cloud analysis projection unavailable; stale cache is hidden "
+                "and local fallback is disabled."
+            )
+            color = "#b3261e"
         elif state == "api_cache":
             text = f"Cloud analysis projection cache: {len(rows):,} rows (read-only)."
             color = "#174ea6"
@@ -4788,112 +4818,6 @@ class GridMixin:
                 "record_key",
                 "Business API source snapshot is stale; refresh validation is still running.",
             )
-
-    def _v2_apply_cost_summary_ui_permissions(self, rows) -> None:
-        """Disable cost-summary edits in the PyQt grid when permissions deny them."""
-        if self._costflow_db is None:
-            return
-        try:
-            from costflow.services.business_api_read_models import (
-                load_edit_business_permission_for_desktop,
-            )
-
-            editable_keys = {
-                "summary_project_type",
-                "summary_cost_owner",
-                "summary_latest_progress",
-                "summary_area_type",
-                "summary_pending_cost",
-                "summary_pending_cost_note",
-            }
-            for row in rows:
-                project_id = str(
-                    row.raw_cells.get("project_id") or row.raw_cells.get("summary_project_id") or ""
-                )
-                if not project_id:
-                    row.editable_override.difference_update(editable_keys)
-                    row.editable_override.difference_update(
-                        key for key in list(row.editable_override) if key.startswith("custom_")
-                    )
-                    continue
-                decision = load_edit_business_permission_for_desktop(
-                    self._costflow_db,
-                    getattr(self, "_costflow_cloud", None),
-                    user_id=self._current_user_id(),
-                    project_uid=project_id,
-                )
-                if decision.allowed:
-                    continue
-                row.editable_override.difference_update(editable_keys)
-                row.editable_override.difference_update(
-                    key for key in list(row.editable_override) if key.startswith("custom_")
-                )
-                row.tooltips["summary_project_name"] = f"当前用户无编辑权限：{decision.reason}"
-        except Exception as e:
-            print(f"_v2_apply_cost_summary_ui_permissions warning: {e}")
-
-    def _v2_apply_project_info_ui_permissions(self, rows) -> None:
-        """Disable project-info edits in the PyQt grid when permissions deny them."""
-        if self._costflow_db is None:
-            return
-        try:
-            from costflow.services.business_api_read_models import (
-                load_edit_business_permission_for_desktop,
-            )
-
-            editable_keys = {
-                "project_info_project_id",
-                "project_info_project_name",
-                "project_info_is_sub_row",
-                "project_info_project_type",
-                "project_info_cost_owner",
-                "project_info_latest_progress",
-                "project_info_area_type",
-                "project_info_house_type",
-                "project_info_floor_count",
-                "project_info_plot_area",
-                "project_info_main_living_area",
-                "project_info_main_floor_1_area",
-                "project_info_main_floor_2_area",
-                "project_info_main_floor_3_area",
-                "project_info_main_garage_area",
-                "project_info_main_porch_area",
-                "project_info_main_balcony_deck_area",
-                "project_info_main_exterior_wall_area",
-                "project_info_main_roof_area",
-                "project_info_adu_living_area",
-                "project_info_adu_garage_area",
-                "project_info_adu_porch_area",
-                "project_info_adu_balcony_deck_area",
-                "project_info_adu_exterior_wall_area",
-                "project_info_adu_roof_area",
-                "project_info_show_in_cost_summary",
-            }
-            for row in rows:
-                if row.raw_cells.get("is_project_info_draft"):
-                    continue
-                project_id = str(row.raw_cells.get("project_id") or "")
-                if not project_id:
-                    row.editable_override.difference_update(editable_keys)
-                    row.editable_override.difference_update(
-                        key for key in list(row.editable_override) if key.startswith("custom_")
-                    )
-                    continue
-                decision = load_edit_business_permission_for_desktop(
-                    self._costflow_db,
-                    getattr(self, "_costflow_cloud", None),
-                    user_id=self._current_user_id(),
-                    project_uid=project_id,
-                )
-                if decision.allowed:
-                    continue
-                row.editable_override.difference_update(editable_keys)
-                row.editable_override.difference_update(
-                    key for key in list(row.editable_override) if key.startswith("custom_")
-                )
-                row.tooltips["project_info_project_name"] = f"当前用户无编辑权限：{decision.reason}"
-        except Exception as e:
-            print(f"_v2_apply_project_info_ui_permissions warning: {e}")
 
     def _v2_default_hidden_keys_for_mode(self, mode) -> set:
         try:

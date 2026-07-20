@@ -1,117 +1,130 @@
-# CostFlow Cloud Security Runbook
+# CostFlow 2.2.2 Cloud Security Runbook
 
-This runbook tracks the Phase 9A security baseline for the temporary IP-based
-cloud release. Phase 9A must not be treated as complete until these checks pass
-or an approved non-high-risk exception is recorded in the cutover packet.
+This is the security companion to the unique Phase 0–9 execution plan:
+[`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md).
+It does not authorize production access. Production remains prohibited until
+Phase 8 is fully GREEN; all earlier mutation, fixture, job, performance and
+recovery validation runs only against disposable local Docker PostgreSQL.
 
-## Phase 9A Blocking Controls
+## Authority and Client-Safety Baseline
 
-- `business_api` and `admin_service` must keep `/docs`, `/redoc`, and
-  `/openapi.json` disabled in staging and production.
-- `business_api` must enforce `MIN_CLIENT_VERSION=2.2.0` on protected routes.
-- `business_api` must reject request bodies larger than
-  `BUSINESS_API_MAX_REQUEST_BODY_BYTES` before auth or business handling.
-- `business_api` must use temporary username/IP login lockout:
-  `BUSINESS_API_LOGIN_FAILURE_LIMIT=5`,
-  `BUSINESS_API_LOGIN_LOCKOUT_SECONDS=900`,
-  `BUSINESS_API_LOGIN_LOCKOUT_ESCALATION_SECONDS=3600`.
-- `admin_service` must enforce the Phase 9A password policy for account create,
-  approval, and reset: at least 8 characters, at least 3 of lowercase,
-  uppercase, digit, symbol, no username substring, and no common weak password.
-- `admin_service` must keep public account requests disabled by default:
-  `ALLOW_PUBLIC_ACCOUNT_REQUESTS=0`.
-- Phase 9A deployment must make the admin-service defaults explicit in both
-  the server `.env` and compose service environment. Use:
-  `python scripts/phase9_admin_service_hardening.py --apply --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_admin_service_hardening_<timestamp>.json`.
-- New or reset accounts must carry `force_password_change=true` in user
-  metadata so the desktop can enforce first-login password change in the next
-  client gate slice.
-- Existing Auth users created before Phase 9A must also be marked for the same
-  password-change gate unless their metadata already carries the current
-  password policy version. Use the dedicated script so the stdout report is
-  redacted and the full Auth metadata backup stays in local, ignored evidence:
+- PostgreSQL is the sole shared-business authority.
+- Shipping shared-business SQLite reads, writes and fallback are zero.
+- `SyncEngine`, `sync_queue`, local conflict inbox and local business
+  recomputation are unreachable.
+- If session/revision/manifest validation fails or the client is offline, the
+  client displays no stale shared-business data and disables business
+  mutations/import confirmation.
+- Protected APIs enforce `MIN_CLIENT_VERSION=2.2.2` when the Phase 9
+  post-promote step raises the minimum version.
+- Project/vendor UUIDs are internal ownership keys; display numbers never
+  authorize or scope data.
+- API authorization and PostgreSQL RLS enforce organization and active-user
+  status on reads: every active user can read all non-hidden business data.
+  Role, operation and project scope restrict mutations only. Assignable roles
+  are exactly `super_admin`, `editor` and `guest`; legacy `admin` and
+  `special_editor` values canonicalize to `super_admin` and `editor`.
+  Client-side action hiding is not a security boundary, and a rejection is
+  never a silent no-op.
 
-```powershell
-python scripts/phase9_force_password_change.py `
-  --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_dry_run_<timestamp>.json
+## Public TLS and API Surface
 
-python scripts/phase9_force_password_change.py `
-  --backup-json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_auth_backup_<timestamp>.json `
-  --apply `
-  --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_apply_<timestamp>.json
+Production clients use `https://api.costflowx.com` with system CA and hostname
+verification. No `verify=False`, temporary-IP certificate pin or direct public
+8443 endpoint is a supported client path.
 
-python scripts/phase9_force_password_change.py `
-  --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_force_password_change_post_verify_<timestamp>.json
-```
+The four production smoke surfaces are:
 
-  The post-verify target count should be zero. The backup artifact must not be
-  committed or pasted into chat.
-- Desktop login must record the last successful online authentication time; if
-  a remembered user enters offline after more than 7 days without an online
-  re-login, the desktop must allow read-only only and block edits/imports until
-  the user logs in online again.
-- Desktop login must force `admin` / `super_admin` users without a verified
-  TOTP factor to complete self-service TOTP enrollment before the main window
-  opens. Cancelling or failing the enrollment must fail closed and drop the
-  live session.
-- Desktop cloud traffic must pin the embedded Kong certificate PEM for the
-  temporary IP-based release instead of using `verify=False`.
+- Auth;
+- Business API;
+- Admin API; and
+- AI Gateway.
+
+Production and staging must keep `/docs`, `/redoc` and `/openapi.json` closed.
+Health/version surfaces expose no secret, DSN, stack trace, file path, token or
+key. Blocking smoke failures return a non-zero exit.
+
+## Authentication and Account Controls
+
+- Login throttling/lockout remains enabled and is tested non-destructively
+  before production.
+- Password create/approval/reset paths enforce the approved password policy.
+- Public account requests remain disabled unless separately approved.
+- Super-admin accounts, including legacy `admin` aliases, require a verified
+  TOTP factor before the main window opens.
+- Authentication/session metadata and credential references may be stored
+  locally only through the encrypted/private allowlist; credentials and shared
+  business rows are never placed in a local cache.
+- Offline or unverified sessions cannot display old shared-business rows or
+  perform edits/imports.
+
+## Request, Mutation and Import Controls
+
+- Request-size limits are enforced before business handling.
+- Mutations require authorization, idempotency key, base revision, audit/change
+  event and authoritative readback.
+- Source import confirm revalidates file hash, preview token, base/collection
+  revision and affected manual-overlay state.
+- Ramp missing/mismatched Link, unresolved duplicate ambiguity or stale preview
+  fails closed with zero business writes.
+- Jobs prove lease, retry, dead-letter/cancel behavior, output revision and no
+  duplicate execution.
+- Production smoke is read-only/non-disruptive; mutation, bulk import,
+  brute-force and recovery drills stay in disposable local PostgreSQL.
 
 ## Secret Handling
 
-Run this from the cutover worktree:
+- Secrets live only in the approved ignored secret store/environment.
+- Never commit, paste into chat, include in evidence, or print secret values.
+- Preflight and evidence report missing field names and redacted identities,
+  not values.
+- Signing material remains outside the repository. Evidence records only the
+  approved signer thumbprint, Authenticode result and signed-asset hashes.
+- Production backup/env/firewall snapshots are protected artifacts and never
+  copied into tracked documentation.
 
-```powershell
-python scripts/phase9_prepare_env.py
-python scripts/phase9_preflight.py --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_preflight_local.json
-python scripts/phase9_remote_preflight.py --json-out .planning/2026-07-07-cloud-deploy-cutover/artifacts/phase9_preflight_remote.json
-```
+## Phase 8 Security Evidence
 
-The script writes `C:\Users\thuai\.costflow-secrets\phase9-cutover.env`, keeps
-existing values, generates only locally generatable passwords/archive keys, and
-prints missing field names without printing secret values.
+Before production access, the same release-final H/tree/archive/snapshot must
+bind:
 
-`phase9_preflight.py` is read-only. It checks missing env keys, local toolchain
-availability, SSH key / signing PFX presence, and optional SSH reachability
-without printing secret values.
+- BUSINESS, PRODUCT and FULL-CLOUD GREEN;
+- application restore and formal performance GREEN;
+- one full quality gate;
+- one no-cache signed build invocation producing the complete immutable asset
+  set, including required Full Setup;
+- Authenticode and signed-build manifest;
+- actual launched process image path/hash/signature; and
+- independent signed GUI acceptance, including Full Setup fresh-install,
+  startup, login and signature verification.
 
-`phase9_remote_preflight.py` is also read-only. After SSH/server fields are
-filled, it checks remote SSH connectivity, server compose/Kong paths, remote
-Docker access, auth-container reachability, GoTrue TOTP runtime posture,
-GoTrue health, and the current `/business-api` health/docs surface without
-printing secret values.
+Identity/hash/count mismatch is RED. Evidence from a prior H cannot be relabeled
+or copied to a new H.
 
-Do not paste secrets into chat or commit the generated env file.
+## Phase 9 Production Security Sequence
 
-## Staging Security Smoke
+After Phase 8 GREEN only:
 
-Run after staging deploy and before production cutover:
+1. Capture protected production DB/service source or image/env/compose/Kong/
+   feed/firewall backup receipts. Before the first production write, verify
+   each receipt's identity, size, hash, reference and readback.
+2. Apply migration 042 and the release-final deploy, then read back the
+   migration ledger, schema identity, running image, commit and health.
+3. Run the four-entry system-CA/hostname smoke, including authentication,
+   version/min-client and one authorized/denied permission path.
+4. Execute the exact public-8443 sequence:
+   provider rule readback → close → external unreachable proof → domain smoke
+   → exact-rule reopen/readback/timing → close again → final provider and
+   external unreachable proof → final domain/internal communication smoke.
+5. Upload version assets and independently re-read size/hash; promote the COS
+   feed last.
+6. Raise `MIN_CLIENT_VERSION=2.2.2`, then perform feed-based host and Windows
+   Sandbox post-promote smoke.
+7. Fast-forward `main`, create the annotated `v2.2.2` tag and GitHub Release,
+   and read back all identities. If asset upload, tag push or GitHub Release
+   creation was interrupted, first perform read-only same-identity readback and
+   resume only missing steps; any identity, size or hash mismatch stops release.
 
-- Confirm `/business-api/docs`, `/business-api/redoc`, and
-  `/business-api/openapi.json` return 404.
-- Confirm `/business-api/health` and `/business-api/meta/version` stay public.
-- Confirm protected routes reject missing and old `X-CostFlow-Client-Version`.
-- Attempt repeated bad `/business-api/auth/login` calls and confirm 429 with
-  `Retry-After` after the configured failure limit.
-- Confirm failed login responses do not include backend errors, stack traces,
-  file paths, DSNs, tokens, or keys.
-- Confirm oversized JSON requests return `request_body_too_large`.
-- Confirm an admin account with no verified TOTP factor is forced into the
-  desktop enrollment dialog and cannot enter the main window until the code is
-  verified successfully.
-- Confirm direct API calls cannot read or mutate projects outside the caller's
-  authorized project scope.
-- Confirm ordinary users cannot call admin-only source import or management
-  endpoints.
-
-## Production Smoke
-
-Production smoke must be non-disruptive:
-
-- Verify docs/OpenAPI are closed.
-- Verify unauthenticated `POST /admin-api/account-requests` returns 404.
-- Verify health/version.
-- Verify one administrator login path and one ordinary-user login path.
-- Verify ordinary-user permission denial on one known forbidden action.
-- Do not run brute-force, destructive mutation, or bulk import tests against
-  production.
+The release ends with public 8443 closed. Unknown firewall/rule identity or
+unknown production state requires readback and stop; never guess or blindly
+repeat a state-changing command.

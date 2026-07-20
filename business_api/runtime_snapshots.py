@@ -13,6 +13,13 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from costflow.services.cloud_runtime import canonical_preferences_hash
+from costflow.services.runtime_presentation import (
+    COST_CODE_DISPLAY_FIELDS as COST_CODE_DISPLAY_FIELDS,
+)
+from costflow.services.runtime_presentation import (
+    normalize_runtime_presentation_row,
+    validate_runtime_presentation_rows,
+)
 
 from .financial_consistency import validate_financial_contract
 from .widget_projections import cost_report_widget_payload, project_budget_widget_payload
@@ -52,17 +59,28 @@ OFF_PROCESS_COST_FIELDS = {
     "op_cost_desc": "cost_desc",
     "op_pay_date": "pay_date",
     "op_include_dynamic": "include_in_dynamic",
+    "op_paid_amount": "op_paid_amount",
 }
 
 SUPPLIER_VALUE_FIELDS = {"supplier_name": "vendor_name"}
 
-FLOW_VALUE_FIELDS = {"attributed_contract": "contract_ids"}
+FLOW_VALUE_FIELDS = {
+    "attributed_contract": "contract_ids",
+    "flow_amount": "flow_amount",
+    "split_amount": "split_amount",
+}
 
 WORKER_ROSTER_FIELDS = {
     "wk_name": "worker_name",
     "wk_trade": "labor_trade",
     "wk_cost_code": "scope_cost_code",
     "wk_recognized_name": "recognized_name",
+    "wk_applied_amount": "wk_applied_amount",
+}
+
+READ_ONLY_DERIVED_FIELDS_BY_VIEW = {
+    "off_process_cost": frozenset({"op_paid_amount"}),
+    "worker_roster": frozenset({"wk_applied_amount"}),
 }
 
 VIEW_ALIASES = {
@@ -185,9 +203,20 @@ def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
             raise ValueError("non-object runtime snapshot cannot be paginated")
         return first
     merged = dict(first)
-    collections = PAGED_COLLECTIONS.get(canonical_view_key(view_key), ())
+    clean_view = canonical_view_key(view_key)
+    collections = PAGED_COLLECTIONS.get(clean_view, ())
+    seen_collection_identities: dict[str, set[tuple[str, ...]]] = {
+        key: set() for key in collections
+    }
     for key in collections:
-        merged[key] = list(first.get(key) or [])
+        merged[key] = []
+        _extend_unique_collection(
+            merged[key],
+            first.get(key) or [],
+            view_key=clean_view,
+            collection_key=key,
+            seen=seen_collection_identities[key],
+        )
     expected_revision = str(first.get("projection_revision") or "")
     expected_contract_links = first.get("contract_links")
     for page in pages[1:]:
@@ -198,15 +227,17 @@ def merge_runtime_pages(view_key: str, pages: Sequence[Any]) -> Any:
         if page.get("contract_links") != expected_contract_links:
             raise ValueError("runtime snapshot contract links changed during pagination")
         for key in collections:
-            values = page.get(key) or []
-            if not isinstance(values, list):
-                raise ValueError(f"runtime snapshot collection {key!r} is not a list")
-            merged[key].extend(values)
+            _extend_unique_collection(
+                merged[key],
+                page.get(key) or [],
+                view_key=clean_view,
+                collection_key=key,
+                seen=seen_collection_identities[key],
+            )
     merged["has_more"] = False
     merged["next_cursor"] = ""
     merged["complete"] = True
     merged.pop("canonical_hash", None)
-    clean_view = canonical_view_key(view_key)
     if clean_view == "project_budget":
         widget_payload = project_budget_widget_payload(merged)
         merged["widget_payload"] = widget_payload
@@ -221,6 +252,7 @@ def attach_financial_contract(
     *,
     scope_key: str,
     project_ids: Sequence[str],
+    allow_financial_project_subset: bool = False,
 ) -> dict[str, Any]:
     """Bind one authorized financial definition to a complete runtime payload."""
     bound = validate_financial_contract(contract)
@@ -229,9 +261,14 @@ def attach_financial_contract(
         {str(project_id or "").strip() for project_id in project_ids if str(project_id or "").strip()}
     )
     actual_projects = sorted(str(item or "").strip() for item in contract_scope.get("project_ids") or ())
+    projects_match = (
+        set(actual_projects).issubset(expected_projects)
+        if allow_financial_project_subset
+        else actual_projects == expected_projects
+    )
     if (
         str(contract_scope.get("scope_key") or "").strip() != str(scope_key or "").strip()
-        or actual_projects != expected_projects
+        or not projects_match
     ):
         raise ValueError("financial contract scope mismatch")
     projection_revision = str(payload.get("projection_revision") or "").strip()
@@ -263,6 +300,7 @@ def normalize_runtime_snapshot(
         native["widget_payload"] = cost_report_widget_payload(native)
     source_rows = _source_rows(clean_view, native)
     rows = [_normalize_row(clean_view, row, native) for row in source_rows]
+    rows = list(validate_runtime_presentation_rows(clean_view, rows))
     pref = dict(preferences or {})
     pref_payload = _json_object(pref.get("preferences") or pref.get("preferences_json"))
     presentation = _presentation(clean_view, native)
@@ -322,6 +360,12 @@ def _normalize_row(
             if display_field not in values and canonical_field in values:
                 values[display_field] = values[canonical_field]
     row_key = _row_key(view_key, row, values)
+    presentation, values = normalize_runtime_presentation_row(
+        view_key,
+        row_key=row_key,
+        raw=row,
+        values=values,
+    )
     entity_type, entity_id = _entity_identity(view_key, row, values, row_key)
     row_revision = _row_revision(view_key, row, native, entity_id)
     mutations = _field_mutations(
@@ -333,6 +377,12 @@ def _normalize_row(
         row_revision=row_revision,
         native=native,
     )
+    read_only_derived = READ_ONLY_DERIVED_FIELDS_BY_VIEW.get(view_key, frozenset())
+    mutations = {
+        field_key: descriptor
+        for field_key, descriptor in mutations.items()
+        if field_key not in read_only_derived
+    }
     mutations = {
         field_key: {**descriptor, "field_key": field_key}
         for field_key, descriptor in mutations.items()
@@ -350,6 +400,7 @@ def _normalize_row(
         native=native,
     )
     return {
+        **presentation,
         "row_key": row_key,
         "values": values,
         "entity_type": entity_type,
@@ -363,6 +414,11 @@ def _normalize_row(
 
 
 def _row_key(view_key: str, row: Mapping[str, Any], values: Mapping[str, Any]) -> str:
+    if view_key == "source_transactions":
+        source_key = str(row.get("source_key", values.get("source_key")) or "").strip()
+        record_key = str(row.get("record_key", values.get("record_key")) or "").strip()
+        if source_key and record_key:
+            return f"{source_key}:{record_key}"
     candidates = {
         "contract_ledger": ("row_key", "id"),
         "cost_code_dict": ("row_key", "code"),
@@ -380,6 +436,66 @@ def _row_key(view_key: str, row: Mapping[str, Any], values: Mapping[str, Any]) -
         if str(value or "").strip():
             return str(value).strip()
     raise ValueError(f"runtime {view_key!r} row has no stable identity")
+
+
+def _extend_unique_collection(
+    target: list[Any],
+    values: Any,
+    *,
+    view_key: str,
+    collection_key: str,
+    seen: set[tuple[str, ...]],
+) -> None:
+    if not isinstance(values, list):
+        raise ValueError(f"runtime snapshot collection {collection_key!r} is not a list")
+    for raw in values:
+        if not isinstance(raw, Mapping):
+            raise ValueError(
+                f"runtime snapshot collection {collection_key!r} contains a malformed row"
+            )
+        identity = _provider_collection_identity(
+            view_key,
+            collection_key,
+            raw,
+        )
+        if identity in seen:
+            raise ValueError(
+                f"runtime snapshot collection {collection_key!r} contains a duplicate identity"
+            )
+        seen.add(identity)
+        target.append(raw)
+
+
+def _provider_collection_identity(
+    view_key: str,
+    collection_key: str,
+    row: Mapping[str, Any],
+) -> tuple[str, ...]:
+    row_key = str(row.get("row_key") or "").strip()
+    if row_key:
+        return ("row_key", row_key)
+    source_key = str(row.get("source_key") or "").strip()
+    record_key = str(row.get("record_key") or "").strip()
+    source_row_id = str(row.get("row_id") or "").strip()
+    if source_key and record_key and source_row_id:
+        return ("source_row", source_key, record_key, source_row_id)
+    if source_key and record_key:
+        return ("source_record", source_key, record_key)
+    for field in (
+        "id",
+        "version_id",
+        "code",
+        "project_uid",
+        "vendor_uid",
+        "project_id",
+        "record_key",
+    ):
+        value = str(row.get(field) or "").strip()
+        if value:
+            return (field, value)
+    raise ValueError(
+        f"runtime {view_key!r} collection {collection_key!r} row has no stable identity"
+    )
 
 
 def _entity_identity(

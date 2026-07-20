@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import os
 import re
 import statistics
@@ -38,11 +39,14 @@ from business_api.job_control import (  # noqa: E402
     bind_job_runtime_control,
     reset_job_runtime_control,
 )
+from business_api.performance_evidence_binding import (  # noqa: E402
+    load_business_performance_binding,
+)
 from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_DOUBLE_HARD_SECONDS,
     FLOW_PROJECTION_DOUBLE_TARGET_SECONDS,
+    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
     FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES,
-    FLOW_PROJECTION_EXPECTED_SPLIT_REFERENCE_ROWS,
     FLOW_PROJECTION_MEASUREMENT_CPU_COUNT,
     FLOW_PROJECTION_MEASUREMENT_MEMORY_BYTES,
     FLOW_PROJECTION_PRODUCTION_HARD_SECONDS,
@@ -64,8 +68,10 @@ from costflow.services import budget_recognition  # noqa: E402
 SCHEMA = "costflow.staging_machine_evidence.v1"
 EVIDENCE_TYPE = "performance"
 RELEASE_VERSION = FLOW_PROJECTION_RELEASE_VERSION
+EXPECTED_PRODUCTION_SOURCE_COUNTS = dict(
+    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS
+)
 EXPECTED_PRODUCTION_SOURCES = FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES
-EXPECTED_SPLIT_REFERENCE_ROWS = FLOW_PROJECTION_EXPECTED_SPLIT_REFERENCE_ROWS
 PRODUCTION_TARGET_SECONDS = FLOW_PROJECTION_PRODUCTION_TARGET_SECONDS
 PRODUCTION_HARD_SECONDS = FLOW_PROJECTION_PRODUCTION_HARD_SECONDS
 DOUBLE_TARGET_SECONDS = FLOW_PROJECTION_DOUBLE_TARGET_SECONDS
@@ -142,9 +148,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dsn-env", default="PHASE9_STAGING_DATABASE_URL")
     parser.add_argument("--expected-database", required=True)
-    parser.add_argument("--commit", required=True)
-    parser.add_argument("--tree", required=True)
-    parser.add_argument("--source-archive-sha256", required=True)
+    parser.add_argument("--business-scenario", type=Path, required=True)
+    parser.add_argument("--business-gate", type=Path, required=True)
     parser.add_argument("--image-digest", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cpu-max-path", type=Path, default=linux_cgroup_cpu_max_path())
@@ -168,28 +173,232 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _validate_binding(args: argparse.Namespace) -> None:
-    if not _HEX40.fullmatch(args.commit):
-        raise ValueError("--commit must be a lowercase 40-character Git SHA")
-    if not _HEX40.fullmatch(args.tree):
-        raise ValueError("--tree must be a lowercase 40-character Git tree SHA")
-    if not _HEX64.fullmatch(args.source_archive_sha256):
-        raise ValueError("--source-archive-sha256 must be a lowercase SHA-256")
     if not _IMAGE_DIGEST.fullmatch(args.image_digest):
         raise ValueError("--image-digest must be sha256:<64 lowercase hex characters>")
     if not args.i_understand_disposable_database:
         raise ValueError("--i-understand-disposable-database is required")
 
 
-def _image_source_binding(args: argparse.Namespace) -> tuple[dict[str, str], list[str]]:
+def validate_projection_performance_evidence(
+    payload: Any,
+    *,
+    expected_binding: dict[str, str],
+    expected_business_evidence: dict[str, Any],
+) -> list[str]:
+    """Independently validate the raw projection/server collector artifact."""
+    failures: list[str] = []
+    root = payload if isinstance(payload, dict) else {}
+    if (
+        root.get("schema") != SCHEMA
+        or root.get("evidence_type") != EVIDENCE_TYPE
+        or root.get("release_version") != RELEASE_VERSION
+        or root.get("terminal_status") != "passed"
+        or root.get("ready") is not True
+        or root.get("binding") != expected_binding
+        or root.get("business_evidence") != expected_business_evidence
+        or root.get("blocking_failures") != []
+    ):
+        failures.append("projection performance envelope is incomplete or drifted")
+    source_image = root.get("source_image")
+    source_image = source_image if isinstance(source_image, dict) else {}
+    embedded_source = source_image.get("embedded_source")
+    embedded_source = embedded_source if isinstance(embedded_source, dict) else {}
+    expected_embedded = {
+        field: expected_binding.get(field)
+        for field in ("commit", "tree", "source_archive_sha256")
+    }
+    if (
+        _IMAGE_DIGEST.fullmatch(str(source_image.get("image_digest") or "")) is None
+        or embedded_source != expected_embedded
+    ):
+        failures.append("projection source image binding is incomplete or drifted")
+
+    performance = root.get("performance")
+    performance = performance if isinstance(performance, dict) else {}
+    if performance.get("passed") is not True:
+        failures.append("projection performance payload did not pass")
+    environment = performance.get("environment")
+    environment = environment if isinstance(environment, dict) else {}
+    failures.extend(_environment_failures(environment))
+    if not isinstance(performance.get("database_connection"), dict) or not isinstance(
+        performance.get("database_config"),
+        dict,
+    ):
+        failures.append("projection database identity is missing")
+    if not performance.get("planner_statistics_refreshed") or not performance.get(
+        "planner_statistics_refreshed_after_double"
+    ):
+        failures.append("projection planner statistics proof is missing")
+
+    datasets = performance.get("datasets")
+    datasets = datasets if isinstance(datasets, dict) else {}
+    if set(datasets) != {"production", "synthetic_2x"}:
+        failures.append("projection dataset matrix is incomplete")
+
+    def validate_dataset(
+        name: str,
+        *,
+        expected_source_rows: int,
+    ) -> tuple[int, int]:
+        row = datasets.get(name)
+        row = row if isinstance(row, dict) else {}
+        projection_rows = row.get("projection_rows")
+        measured_seconds = row.get("measured_seconds")
+        measured_nanoseconds = row.get("measured_nanoseconds")
+        if (
+            row.get("source_rows") != expected_source_rows
+            or not isinstance(projection_rows, int)
+            or isinstance(projection_rows, bool)
+            or projection_rows < 1
+            or not isinstance(row.get("warmup_seconds"), (int, float))
+            or isinstance(row.get("warmup_seconds"), bool)
+            or not math.isfinite(float(row["warmup_seconds"]))
+            or float(row["warmup_seconds"]) < 0
+            or not isinstance(measured_seconds, list)
+            or len(measured_seconds) != 3
+            or any(
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(float(value))
+                or float(value) <= 0
+                for value in measured_seconds
+            )
+            or row.get("median_seconds") != sorted(measured_seconds)[1]
+            or not isinstance(measured_nanoseconds, list)
+            or len(measured_nanoseconds) != 3
+            or any(
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or value <= 0
+                for value in measured_nanoseconds
+            )
+            or row.get("median_nanoseconds") != sorted(measured_nanoseconds)[1]
+            or _HEX64.fullmatch(str(row.get("projection_sha256") or "")) is None
+            or not isinstance(row.get("measured_run_observations"), list)
+            or len(row["measured_run_observations"]) != 3
+            or any(
+                not isinstance(item, dict)
+                for item in row["measured_run_observations"]
+            )
+        ):
+            failures.append(f"projection {name} measurement contract is incomplete")
+        measured_hashes = row.get("measured_projection_sha256")
+        measured_rows = row.get("measured_projection_rows")
+        if (
+            not isinstance(measured_hashes, list)
+            or measured_hashes
+            != [row.get("projection_sha256"), row.get("projection_sha256"), row.get("projection_sha256")]
+            or not isinstance(measured_rows, list)
+            or measured_rows != [projection_rows, projection_rows, projection_rows]
+        ):
+            failures.append(
+                f"projection {name} measured hashes or rows drifted"
+            )
+        return (
+            projection_rows if isinstance(projection_rows, int) else 0,
+            row.get("median_nanoseconds")
+            if isinstance(row.get("median_nanoseconds"), int)
+            else 0,
+        )
+
+    production_rows, production_median = validate_dataset(
+        "production",
+        expected_source_rows=EXPECTED_PRODUCTION_SOURCES,
+    )
+    doubled_rows, doubled_median = validate_dataset(
+        "synthetic_2x",
+        expected_source_rows=EXPECTED_PRODUCTION_SOURCES * 2,
+    )
+    if production_rows < 1 or doubled_rows != production_rows * 2:
+        failures.append("projection synthetic_2x row parity is not exact")
+
+    distribution = performance.get("source_distribution")
+    distribution = distribution if isinstance(distribution, dict) else {}
+    if (
+        distribution.get("production_source_rows") != EXPECTED_PRODUCTION_SOURCES
+        or distribution.get("production_source_counts")
+        != EXPECTED_PRODUCTION_SOURCE_COUNTS
+        or distribution.get("expected_production_source_counts")
+        != EXPECTED_PRODUCTION_SOURCE_COUNTS
+        or distribution.get("synthetic_2x_source_rows")
+        != EXPECTED_PRODUCTION_SOURCES * 2
+        or distribution.get("independent_primary_keys") is not True
+        or distribution.get(
+            "source_field_project_cost_code_distribution_preserved"
+        )
+        is not True
+        or _HEX64.fullmatch(
+            str(distribution.get("production_distribution_sha256") or "")
+        )
+        is None
+        or _HEX64.fullmatch(
+            str(distribution.get("synthetic_2x_distribution_sha256") or "")
+        )
+        is None
+    ):
+        failures.append("projection source distribution proof is incomplete")
+
+    parity = performance.get("parity")
+    parity = parity if isinstance(parity, dict) else {}
+    split_inventory = parity.get("existing_split_inventory")
+    split_inventory = (
+        split_inventory if isinstance(split_inventory, dict) else {}
+    )
+    if (
+        parity.get("unoptimized_oracle_rows") != production_rows
+        or _HEX64.fullmatch(
+            str(parity.get("unoptimized_oracle_sha256") or "")
+        )
+        is None
+        or parity.get("production_full_field_oracle_hash_match") is not True
+        or parity.get("synthetic_2x_normalized_double_oracle_hash_match")
+        is not True
+        or parity.get("production_measured_hashes_stable") is not True
+        or parity.get("synthetic_2x_measured_hashes_stable") is not True
+        or not isinstance(split_inventory.get("active_rows"), int)
+        or isinstance(split_inventory.get("active_rows"), bool)
+        or split_inventory.get("active_rows", 0) < 1
+        or not isinstance(split_inventory.get("total_rows_including_deleted"), int)
+        or split_inventory.get("total_rows_including_deleted", 0)
+        < split_inventory.get("active_rows", 0)
+        or _HEX64.fullmatch(
+            str(split_inventory.get("active_sha256") or "")
+        )
+        is None
+        or not isinstance(
+            split_inventory.get("reconciliation_to_current_rule_oracle"),
+            dict,
+        )
+    ):
+        failures.append("projection parity proof is incomplete")
+
+    gates = performance.get("gates")
+    gates = gates if isinstance(gates, dict) else {}
+    if (
+        gates.get("status") != "green"
+        or gates.get("ratio_status") != "green"
+        or gates.get("passed") is not True
+        or gates.get("release_allowed") is not True
+        or gates.get("target_met") is not True
+        or gates.get("production_median_nanoseconds") != production_median
+        or gates.get("synthetic_2x_median_nanoseconds") != doubled_median
+        or gates.get("warnings") != []
+    ):
+        failures.append("projection performance gates are not GREEN")
+    return failures
+
+
+def _image_source_binding(
+    requested_binding: dict[str, str],
+) -> tuple[dict[str, str], list[str]]:
     embedded = {
         "commit": os.environ.get("COSTFLOW_IMAGE_SOURCE_COMMIT", ""),
         "tree": os.environ.get("COSTFLOW_IMAGE_SOURCE_TREE", ""),
         "source_archive_sha256": os.environ.get("COSTFLOW_IMAGE_SOURCE_ARCHIVE_SHA256", ""),
     }
     requested = {
-        "commit": args.commit,
-        "tree": args.tree,
-        "source_archive_sha256": args.source_archive_sha256,
+        field: str(requested_binding.get(field) or "")
+        for field in ("commit", "tree", "source_archive_sha256")
     }
     failures = [
         f"embedded image {field} does not match requested binding"
@@ -319,6 +528,18 @@ async def _source_distribution(cur: Any) -> tuple[list[str], str]:
     )
     lines = [_canonical_line(dict(row)) for row in await cur.fetchall()]
     return lines, _lines_sha256(lines)
+
+
+async def _active_source_counts(cur: Any) -> dict[str, int]:
+    await cur.execute(
+        """select source_key,count(*) as row_count
+        from source_transactions where coalesce(is_deleted,0)=0
+        group by source_key order by source_key"""
+    )
+    return {
+        str(row["source_key"]): int(row["row_count"])
+        for row in await cur.fetchall()
+    }
 
 
 def _doubled_distribution_matches(production: list[str], doubled: list[str]) -> bool:
@@ -739,6 +960,12 @@ def _gate_payload(
 
 
 async def _collect(args: argparse.Namespace) -> dict[str, Any]:
+    business = load_business_performance_binding(
+        args.business_scenario,
+        args.business_gate,
+    )
+    binding = dict(business["binding"])
+    business_evidence = dict(business["business_evidence"])
     try:
         import psycopg
         from psycopg.rows import dict_row
@@ -755,7 +982,7 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
     )
     environment.update(_source_mount_evidence(args.mountinfo_path, ROOT))
     failures = _environment_failures(environment)
-    image_source_binding, image_binding_failures = _image_source_binding(args)
+    image_source_binding, image_binding_failures = _image_source_binding(binding)
     failures.extend(image_binding_failures)
     os.environ["COSTFLOW_PROJECTION_WORKERS"] = str(EXPECTED_CPU_COUNT)
     connection = await psycopg.AsyncConnection.connect(dsn, row_factory=dict_row)
@@ -779,15 +1006,20 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
                 failures.append(
                     f"active source count is {source_rows}, expected {EXPECTED_PRODUCTION_SOURCES}"
                 )
-            if split_rows != EXPECTED_SPLIT_REFERENCE_ROWS:
+            source_counts = await _active_source_counts(cur)
+            if source_counts != EXPECTED_PRODUCTION_SOURCE_COUNTS:
                 failures.append(
-                    f"split reference count is {split_rows}, expected {EXPECTED_SPLIT_REFERENCE_ROWS}"
+                    "active source partitions do not match the 2.2.2 release snapshot"
                 )
             production_distribution, production_distribution_sha256 = await _source_distribution(
                 cur
             )
             existing_split_lines = await _authoritative_split_lines(cur)
             existing_split_sha256 = _lines_sha256(existing_split_lines)
+            if not existing_split_lines or split_rows < len(existing_split_lines):
+                failures.append(
+                    "existing split inventory count/hash binding is incomplete"
+                )
             oracle_nanoseconds, oracle_rows, oracle_lines = await _oracle_projection(cur)
             oracle_sha256 = _lines_sha256(oracle_lines)
             os.environ["COSTFLOW_PROJECTION_WORKERS"] = str(EXPECTED_CPU_COUNT)
@@ -850,12 +1082,11 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
         "schema": SCHEMA,
         "evidence_type": EVIDENCE_TYPE,
         "release_version": RELEASE_VERSION,
-        "binding": {
-            "commit": args.commit,
-            "tree": args.tree,
-            "source_archive_sha256": args.source_archive_sha256,
+        "binding": binding,
+        "business_evidence": business_evidence,
+        "source_image": {
             "image_digest": args.image_digest,
-            "embedded_image_source": image_source_binding,
+            "embedded_source": image_source_binding,
         },
         "terminal_status": "passed" if ready else "failed",
         "ready": ready,
@@ -874,6 +1105,8 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
             },
             "source_distribution": {
                 "production_source_rows": source_rows,
+                "production_source_counts": source_counts,
+                "expected_production_source_counts": EXPECTED_PRODUCTION_SOURCE_COUNTS,
                 "synthetic_2x_source_rows": doubled_sources,
                 "independent_primary_keys": independent_primary_keys,
                 "source_field_project_cost_code_distribution_preserved": distribution_preserved,
@@ -909,6 +1142,8 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     _validate_binding(args)
+    if args.output.exists():
+        raise ValueError(f"--output must not already exist: {args.output}")
     payload = asyncio.run(_collect(args))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(

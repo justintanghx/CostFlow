@@ -1,99 +1,73 @@
 # Permissions, Audit and Conflict Policy
 
-This document defines roles, approval, permissions, audit details and conflict
-behavior for the CostFlow redesign.
+This document defines CostFlow 2.2.2 roles, approval, permissions, audit
+details and optimistic-concurrency behavior. PostgreSQL policies and server API
+authorization are authoritative. Desktop visibility is defense in depth, never
+the permission boundary.
 
 ## Roles
 
+The only roles assignable in the 2.2.2 UI are:
+
+- `super_admin`
+- `editor`
+- `guest`
+
+Stored legacy values remain accepted only as compatibility aliases:
+
+- `admin` canonicalizes to `super_admin`;
+- `special_editor` canonicalizes to `editor`.
+
+They are not separate choices in role assignment, filtering, documentation or
+evidence.
+
 ### Super Admin
 
-Full access:
-
-- Configure Supabase.
-- Manage admins.
-- Manage users and guests.
-- Manage permissions.
-- Manage system settings.
-- Manage templates.
-- Edit all business data.
-- Repair data.
-- View all audit and conflict logs.
-
-### Admin
-
-Operational administrator:
-
-- Approve account requests.
-- Manage user project permissions.
-- Manage templates.
-- Manage custom columns.
-- Manage master data imports.
-- Manage report schedules.
-- Edit business data.
-
-Admins cannot remove super admins or change protected system configuration.
-
-### Special Editor
-
-Business power user:
-
-- Edit all business data.
-- Import budgets.
-- Import contract ledgers.
-- Confirm project and vendor mappings.
-- Edit labor recognition results.
-- Generate reports.
-
-Special editors cannot manage users, permissions or system settings.
+Full administrative and business access, including user approval, permissions,
+system configuration, templates, master data, reports, repairs and audit.
 
 ### Editor
 
-Project/scope user:
-
-- View authorized projects.
-- Edit authorized project business data.
-- Generate reports for authorized scopes if granted.
-- Use right-click translate/download/AI if granted.
+Can perform the ordinary business operations granted by the frozen PRODUCT
+manifest. Project and operation scope limits editing only; it never limits
+reading non-hidden business data.
 
 ### Guest
 
-Approved scoped read-only user by default:
+Read-only by default. An explicit per-user rule may grant a normal business
+operation listed by the frozen PRODUCT manifest. It cannot grant protected
+system administration.
 
-- Must be approved before access.
-- Can view only approved scopes.
-- Cannot edit unless future explicit permission is granted.
+### Reading and Editing Baseline
+
+- Every active user reads all non-hidden business data.
+- Edit scope and per-user rules restrict writes and ordinary business
+  operations only.
+- Hidden/system data remains protected by the server contract.
+- UI hiding/disablement and server rejection are determined by the frozen
+  PRODUCT operation manifest.
+- A rejected action always returns a visible reason; denial is never a silent
+  no-op.
 
 ## Permission Matrix
 
-| Action | Super Admin | Admin | Special Editor | Editor | Guest |
-| --- | --- | --- | --- | --- | --- |
-| View all projects | Yes | Yes | Yes | No | No |
-| View authorized projects | Yes | Yes | Yes | Yes | Yes |
-| Edit all business data | Yes | Yes | Yes | No | No |
-| Edit authorized business data | Yes | Yes | Yes | Yes | No |
-| Manage users | Yes | Yes | No | No | No |
-| Manage permissions | Yes | Yes | No | No | No |
-| Manage system config | Yes | No | No | No | No |
-| Import budget | Yes | Yes | Yes | Optional | No |
-| Import contract ledger | Yes | Yes | Yes | Optional | No |
-| Edit project mapping | Yes | Yes | Yes | Optional | No |
-| Edit vendor mapping | Yes | Yes | Yes | Optional | No |
-| Insert custom columns | Yes | Yes | Yes | Optional | No |
-| Delete custom columns | Yes | Yes | Optional | No | No |
-| Generate reports | Yes | Yes | Yes | Optional | No |
-| View reports | Yes | Yes | Yes | Yes | Optional |
-| Use AI analysis | Yes | Yes | Yes | Optional | No |
-| Download attachments | Yes | Yes | Yes | Optional | Optional |
-| View audit logs | Yes | Yes | Optional | Own scope | No |
+| Action | Super Admin | Editor | Guest |
+| --- | --- | --- | --- |
+| View all non-hidden business data | Yes | Yes | Yes |
+| Edit ordinary business data | Yes | PRODUCT operation + edit scope | Explicit per-user rule only |
+| Import / mapping / report / AI operations | Yes | Frozen PRODUCT manifest + edit scope | Explicit per-user rule only |
+| Manage users and permissions | Yes | No | No |
+| Manage protected system configuration | Yes | No | No |
 
-Optional permissions are granted through `user_project_permissions` or future
-scope-level permissions.
+The concrete operation list is frozen by the PRODUCT manifest. Per-user and
+project rules may narrow or grant ordinary business operations, but they do not
+remove the baseline read access to non-hidden business data.
 
 ## Account Approval
 
 1. User submits account request.
 2. Request is stored in `account_requests`.
-3. Admin or super admin approves.
+3. A super admin approves; a legacy `admin` account is canonicalized first.
 4. Profile status changes to `active`.
 5. Role and project permissions are assigned.
 
@@ -101,15 +75,17 @@ Guest access must also be approved. Unapproved guests cannot enter the system.
 
 ## UI Permission Rules
 
-- Hidden actions are better than disabled actions for users without permission,
-  except when an explanation is useful.
-- Guests and users without edit permission do not see edit actions.
-- Special editors see business edit actions but not user/permission management.
-- Admins see user and template management.
-- Super admins see protected system settings.
-- Existing source fields from imported flows are admin-only in grid editing:
+- Action hiding or disablement follows the frozen PRODUCT manifest; a disabled
+  action exposes the denial reason.
+- Guests are read-only unless an explicit per-user rule grants the exact
+  ordinary business operation.
+- Editors see only the edit actions allowed by their operation and edit scope.
+- Super admins see user, permission and protected system settings.
+- Existing source fields from imported flows are super-admin-only in grid
+  editing:
   flow project, flow Cost Code, flow amount, payer and payee stay read-only for
-  non-admin users. Recognized/split fields keep their normal business edit rules.
+  other users. A legacy `admin` value canonicalizes to `super_admin`.
+  Recognized/split fields keep their normal business edit rules.
 
 ## Audit Log Requirements
 
@@ -140,7 +116,8 @@ Audit payload:
 - Timestamp.
 - Source window/scope.
 - Client id.
-- Sync state.
+- Base and accepted PostgreSQL revision.
+- Idempotency key and authoritative readback hash where applicable.
 
 ## Cell Modify Details
 
@@ -185,39 +162,44 @@ Show:
 
 ## Conflict Policy
 
-Default sync policy is non-realtime, cloud-authoritative display with retained
-local drafts.
+There is no shipping local conflict inbox, local pending-business draft,
+write-behind overwrite or `sync_queue`. Every mutation carries base revision
+and idempotency evidence. The server rejects stale or unauthorized writes
+before any business change; the client then fetches the authoritative revision
+and asks the user to reapply an intended edit explicitly.
 
-When remote data differs from a local pending edit:
+Source import uses server preview/confirm:
 
-1. Do not silently discard local data.
-2. Record `conflict_log`.
-3. Present conflict if it affects visible business cells.
-4. Display the current cloud value after sync.
-5. Allow accepting cloud, copying the local draft, or creating a new overwrite
-   only through an explicit user action.
+- preview identifies exact existing, new, changed, retired, ambiguous and
+  manual-overlay impacts;
+- confirmation revalidates the file hash, preview token, base/collection
+  revision and locked overlay state;
+- unresolved ambiguity makes `confirm_allowed=false`;
+- imports never overwrite user-authored overlays;
+- source retirement tombstones facts and makes overlays inactive historical
+  state rather than deleting them; and
+- every accepted action is append-only audited in PostgreSQL.
 
-The conflict inbox action **Use mine to overwrite cloud** requires normal
-business edit permission (`edit_business_data`). Guests/read-only users may
-review conflicts, accept the cloud value, and copy the local draft, but cannot
-queue a new cloud overwrite.
-
-Source refresh conflicts:
-
-- If source changes a field that the user never manually edited, auto-apply.
-- If source changes a user-edited cell, prompt before overwrite.
-- Always retain rollback data in source import version history.
+For Ramp, explicit ambiguity resolution may pair an incoming/old row, treat the
+incoming row as new, or cancel. Amount-only overlay rebasing requires the
+strict identity/conservation conditions and explicit preview confirmation in
+`SOURCE_VERSIONING.md`. There is no generic “use local to overwrite cloud”
+action.
 
 ## RLS Requirements
 
 Every Supabase table includes `org_id`.
 
-Project-scoped data must check:
+Project-scoped mutations must check:
 
 - User role.
 - `user_project_permissions`.
 - Deleted state.
 
-System tables require admin or super admin permissions.
+Read policies allow every active user to read all non-hidden business rows;
+project permission rows do not narrow that baseline read contract.
+
+System tables require `super_admin`; a legacy `admin` value is canonicalized
+before authorization.
 
 Audit rows are append-only. Users cannot edit audit records.

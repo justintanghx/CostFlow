@@ -1,137 +1,116 @@
-# Cloud Migration Readiness
+# Cloud Migration Readiness — Historical Inventory Only
 
-This window does not execute the final cloud cutover. It prepares the data and
-architecture so the later cloud window can migrate with less guesswork and less
-risk.
+> **DO NOT EXECUTE THIS DOCUMENT AS A COSTFLOW 2.2.2 CUTOVER PLAN.**
+>
+> This document now preserves the intent of the earlier local-to-cloud
+> inventory tooling. The unique executable release authority is
+> [`docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`](plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md).
+> Its Phase 0–9 ordering, evidence bindings and production stop conditions take
+> precedence.
 
-## What is already locked
+## Current 2.2.2 Authority
 
-- `project_id` / `vendor_id` are hidden technical UIDs.
-- `project_number` / `vendor_number` are display-only fields.
-- Project and vendor names are business identity.
-- Display-number edits must not trigger re-recognition, re-key ownership,
-  history migration or split rebuild.
+- PostgreSQL is the sole shared-business authority.
+- Shipping shared-business SQLite read/write/fallback, `SyncEngine`,
+  `sync_queue`, dead queue and conflict inbox are zero.
+- Project/address, vendor-name and cost-code recognition use the frozen 2.1.27
+  profile. Other default calculation/feature semantics use mature 2.2.0 P1,
+  followed by approved 2.2.2 changes.
+- Source rows, manual overlays, splits, budgets, contracts, revisions, audits,
+  reports and recovery history are PostgreSQL authority.
+- Ramp is `complete_form` with two adapters, one unified collection, identity
+  v2, persistent occurrence and form-scoped tombstones.
 
-## Readiness Report
+No current release step may import local SQLite as “newer truth”, repair
+PostgreSQL from local values, or restore a former fallback path.
 
-Generated reports come from:
+## What the Historical Readiness Report Is For
 
-- service: `costflow/services/cloud_migration_readiness.py`
-- script: `scripts/cloud_migration_readiness.py`
-- outputs: `data/diagnostics/cloud_migration_readiness_<timestamp>.json`
-  and `.md`
+The read-only service/script:
 
-Each table report records:
+- `costflow/services/cloud_migration_readiness.py`
+- `scripts/cloud_migration_readiness.py`
 
-- row count
-- primary key and logical key
-- duplicate-key group count
-- orphan-reference count
-- tombstone count
-- pending sync count
-- unresolved conflict count
-- content-hash availability
-- recommended future cloud target
-- whether RLS / OCC / audit are required
-- blocker level
+may inventory legacy local tables during migration analysis. Its row counts,
+duplicate/orphan/tombstone/sync/conflict findings are diagnostic evidence only.
+They do not prove final authority, authorize production mutation or replace the
+same-H BUSINESS/PRODUCT/FULL-CLOUD terminals.
 
-For `cell_state`, orphan detection follows the current runtime identity rule:
-`record_id` is the stable hash of `flow_transactions.record_key`, so readiness
-checks compare against active source `record_key` values instead of a nonexistent
-`flow_transactions.record_id` column.
+Historical classifications mean:
 
-## Classification Meanings
-
-| Classification | Meaning |
+| Classification | Historical meaning in the inventory |
 | --- | --- |
-| `cloud_authoritative_now` | Already modeled as cloud-owned business data. |
-| `future_cloud_authoritative` | Will become cloud-owned at full cutover, but current desktop path still stages or caches it locally. |
-| `local_cache_rebuildable` | Rebuildable from authoritative data; should not be migrated as user truth. |
-| `local_runtime_private` | Per-machine or runtime-local state; curate before migrating. |
-| `migration_required_user_data` | User-authored state that must be preserved exactly. |
-| `do_not_migrate` | Useful locally, but not part of durable cloud business truth. |
+| `cloud_authoritative_now` | The row family was already modeled as cloud-owned. |
+| `future_cloud_authoritative` | Migration work remained when the report was designed; for 2.2.2 it must now be PostgreSQL authority or the terminal is RED. |
+| `local_cache_rebuildable` | Never migrate as business truth. |
+| `local_runtime_private` | Candidate for the explicit local field/table allowlist only. |
+| `migration_required_user_data` | Must already be preserved in PostgreSQL with count/hash/audit proof before release. |
+| `do_not_migrate` | Historical/local artifact, never shared-business truth. |
 
-## Data That Must Be Preserved Exactly
+## Legacy User Data That Required Preservation
 
-These are the highest-risk user-data surfaces before full cloud cutover:
+Before final cutover evidence can pass, authoritative PostgreSQL history must
+preserve:
 
-- `cell_state` user edits and manual recognition overrides
-- manual `split_rows`
-- `cloud_project_mapping` / `cloud_vendor_mapping`
-- `cloud_project_profile`
-- `cloud_project_cost_overrides`
-- `cloud_project_budget_versions`, `cloud_project_budget_tabs`, `cloud_budget_rows`
-- `cloud_contract_ledger`, `cloud_contract_ledger_lines`
-- `cloud_off_process_cost`
-- `cloud_report_versions`, `cloud_report_snapshots`, `cloud_report_revision_versions`
-- `audit_log`
-- `conflict_log`
-- `cloud_rescue_requests`
-- pending or dead `sync_queue` rows
+- user edits and manual recognition overrides;
+- manual split rows and adjustments;
+- project/vendor mapping and master/profile state;
+- budget versions/rows and current-version identity;
+- contract ledger/lines and attributed payments;
+- off-process cost parents/payment children;
+- report definitions, revisions and snapshots;
+- source artifacts/batches/transactions;
+- audit/change events and recoverable tombstones.
 
-## Data That Should Not Be Treated As Durable Authority
+Legacy `sync_queue`, dead queue, conflict inbox/rescue rows and local cache
+contents are not migrated as active authority. If a historical row contains
+user-authored business state, it requires an explicit audited migration into
+the corresponding PostgreSQL entity—not queue replay or local-wins overwrite.
 
-- `presenter_cache`
-- `split_cache_meta`
-- rebuildable auto-generated `split_rows`
-- `downloads_index`
-- local browser/session state
-- temporary export files
-- `translation_cache`
-- `ocr_text_cache`
-- `cost_code_embeddings`
+## Local Persistence Allowlist
 
-## Future Cloud Source Model
+Local storage is limited to:
 
-The later full-cloud window should converge source data around these logical
-targets:
+- device settings, language and window layout;
+- credential references and encrypted verification metadata;
+- redacted diagnostics and updater metadata; and
+- explicit user downloads/exports.
 
-- `source_artifacts`
-- `source_import_batches`
-- `source_transactions`
-- `source_row_fingerprints`
-- `source_attachment_refs`
+`translation_cache` and `downloads_index` are allowed only after field-level
+proof that they contain no shared-business content. `presenter_cache`,
+`split_cache_meta`, `flow_transactions`, local split/recognition/financial
+tables and OCR/AI caches are not accepted as shared authority.
 
-Each future `source_transactions` row should preserve at least:
+## Current Source Targets
 
-- `org_id`
-- `source_key`
-- `record_key`
-- `source_row`
-- `source_record_id`
-- `request_no`
-- normalized business fields
-- original `raw_json`
-- `source_artifact_id`
-- `import_batch_id`
-- `recognized_project_uid`
-- `recognized_project_name_snapshot`
-- `recognized_vendor_uid`
-- `recognized_vendor_name_snapshot`
-- `content_hash`
-- `revision`
-- `is_deleted`
+Authoritative PostgreSQL source lineage includes:
 
-## Source Identity Rule
+- `source_artifacts`;
+- `source_import_batches`;
+- `source_transactions`;
+- source attachment references;
+- revision/idempotency/audit evidence; and
+- server-generated recognition, split and projection outputs.
 
-The future cloud source model may preserve raw source numbers exactly as text,
-but raw project or vendor numbers must never become automatic business
-identity. Recognition may come from:
+Migration 042 adds Ramp `source_form_key`, `identity_version`,
+`transaction_parent_hash`, `canonical_fingerprint`, persisted
+`occurrence_ordinal`, `raw_row_hash`, `canonical_content_hash` and
+`retirement_reason`, plus import receipt/multiset fields and identity/retirement
+indexes. It is additive/idempotent and does not physically delete source or
+manual history.
 
-- names
-- addresses
-- door numbers
-- explicit user mapping
-- explicit user selection
+## Final Readiness Proof
 
-UIDs remain technical ownership keys. Numbers remain display fields.
+Readiness for release comes only from the current plan’s same-identity evidence:
 
-## How to run the report
+- 30,685-row canonical snapshot and source archive;
+- migration ledger through 042;
+- BUSINESS, PRODUCT and FULL-CLOUD GREEN;
+- application-level restore;
+- formal performance GREEN;
+- release-final full quality gate;
+- signed assets and actual launched-image GUI acceptance; and
+- Phase 9 production/readback/feed/tag/GitHub Release terminal binding.
 
-```bash
-python scripts/cloud_migration_readiness.py
-python scripts/cloud_migration_readiness.py --db path\\to\\costflow.db
-```
-
-The report is read-only. It does not upload anything and does not mutate
-business tables.
+A legacy readiness report can help locate a migration defect, but cannot waive
+or substitute any of these gates.

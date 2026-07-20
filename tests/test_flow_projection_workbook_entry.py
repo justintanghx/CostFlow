@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 import time
 
@@ -24,22 +26,37 @@ def _wait_until(qapp, predicate, timeout: float = 3) -> bool:
 
 
 def _source_envelope(record_key: str = "source-r-1") -> dict:
+    payload = {
+        "schema_version": "source_transactions.v2",
+        "rows": [
+            {
+                "source_key": "speed_lark",
+                "record_key": record_key,
+                "flow_type": "Speed Request",
+                "request_no": "REQ-1",
+                "source_row": 1,
+            }
+        ],
+        "limit": 500,
+        "has_more": False,
+        "next_cursor": "",
+        "source_keys": [],
+        "projection_revision": "source:7",
+        "aggregate_hash": "aggregate-hash-7",
+    }
+    payload["canonical_hash"] = hashlib.sha256(
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
     return {
         "read_model": "source_transactions",
         "snapshot_version": "source:7",
-        "payload": {
-            "rows": [
-                {
-                    "source_key": "speed_lark",
-                    "record_key": record_key,
-                    "flow_type": "Speed Request",
-                    "request_no": "REQ-1",
-                    "source_row": 1,
-                }
-            ],
-            "has_more": False,
-            "source_keys": [],
-        },
+        "content_hash": "aggregate-hash-7",
+        "payload": payload,
     }
 
 
@@ -88,10 +105,12 @@ class _LiveClient:
     def is_available(self) -> bool:
         return True
 
-    def read_model_conditional(self, path, *, params=None, etag=""):
-        assert path == "/read-models/source-transactions"
+    def read_source_transactions(self, *, source_keys=(), limit=500, cursor=""):
+        assert source_keys == ()
+        assert limit == 500
+        assert cursor == ""
         self.source_calls += 1
-        return ConditionalReadResult(_source_envelope(), 200, '"source-etag"', False)
+        return _source_envelope()
 
     def read_flow_projection_page(self, *, project_ids=(), limit=200, cursor="", etag=""):
         self.projection_calls += 1
@@ -158,7 +177,7 @@ def test_workbook_cloud_entry_loads_projection_off_thread_and_repaints_authorita
     assert client.projection_calls >= 1
 
 
-def test_workbook_projection_stale_cache_is_visible_read_only_and_never_local(
+def test_workbook_projection_stale_cache_is_hidden_and_never_local(
     main_window, monkeypatch, qapp
 ) -> None:
     window = main_window
@@ -189,12 +208,12 @@ def test_workbook_projection_stale_cache_is_visible_read_only_and_never_local(
 
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_flow_projection_state", "") == "api_cache_stale",
+        lambda: getattr(window, "_business_api_flow_projection_state", "")
+        == read_models.API_UNAVAILABLE_SOURCE,
     )
     rows = window._v2_dyn_grid.grid_model().rows()
-    assert [row.raw_cells["record_key"] for row in rows] == ["stale-r-1"]
-    assert all(row.readonly_override for row in rows)
-    assert "stale" in window.lbl_excel_status.text().casefold()
+    assert rows == []
+    assert "unavailable" in window.lbl_excel_status.text().casefold()
     assert "read-only" in window.lbl_excel_status.text().casefold()
 
 

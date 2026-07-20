@@ -29,6 +29,10 @@ def _write_json(path: Path, payload: dict, *, newline: bool = False) -> dict[str
 
 
 def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
+    expected_table_count = mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
+        "business_table_count"
+    ]
+    expected_table_manifest_sha256 = mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
     table_hash = "1" * 64
     role_hash = "2" * 64
     rls_table_hash = "3" * 64
@@ -44,10 +48,13 @@ def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
         "expected_manifest": {
             "evidence_type": "costflow.business_restore_expected.v1",
             "sha256": expected_manifest_sha256,
+            "business_table_count": expected_table_count,
+            "business_table_manifest_sha256": expected_table_manifest_sha256,
+            "migration_last": "042",
         },
         "business_tables": {
-            "expected_count": 43,
-            "actual_count": 43,
+            "expected_count": expected_table_count,
+            "actual_count": expected_table_count,
             "expected_identity_sha256": table_hash,
             "actual_identity_sha256": table_hash,
             "expected_aggregate_sha256": table_hash,
@@ -94,7 +101,9 @@ def _business_restore_verify_payload(expected_manifest_sha256: str) -> dict:
         },
         "failure_codes": [],
         "summary": {
-            "business_table_count": 43,
+            "business_table_count": expected_table_count,
+            "business_table_manifest_sha256": expected_table_manifest_sha256,
+            "migration_last": "042",
             "all_table_data_match": True,
             "costflow_roles_verified": True,
             "costflow_business_login_least_privilege": True,
@@ -112,21 +121,26 @@ def _restore_artifact(
     binding: dict[str, str],
     terminal_status: str,
 ) -> dict[str, str]:
+    expected_table_count = mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
+        "business_table_count"
+    ]
+    expected_table_manifest_sha256 = mod.EXPECTED_BUSINESS_TABLE_MANIFEST["sha256"]
     dump_sha256 = "b" * 64
     expected_manifest_ref = _write_json(
         tmp_path / "restore-expected-manifest.json",
         {
             "schema_version": 1,
             "evidence_type": "costflow.business_restore_expected.v1",
+            "business_table_manifest": mod.EXPECTED_BUSINESS_TABLE_MANIFEST,
             "business_tables": [
                 {
-                    "name": f"business_{index:02d}",
+                    "name": name,
                     "row_count": index,
                     "content_sha256": f"{index + 1:064x}",
                     "rls_enabled": True,
                     "rls_forced": False,
                 }
-                for index in range(43)
+                for index, name in enumerate(mod.EXPECTED_BUSINESS_TABLES)
             ],
             "roles": [],
             "role_memberships": [],
@@ -142,6 +156,8 @@ def _restore_artifact(
         "commit": binding["commit"],
         "tree": binding["tree"],
         "source_archive_sha256": binding["source_archive_sha256"],
+        "canonical_snapshot_sha256": binding["canonical_snapshot_sha256"],
+        "active_source_count": 30_685,
     }
     capture_binding = {
         "dump_sha256": dump_sha256,
@@ -164,7 +180,9 @@ def _restore_artifact(
             },
             "capture_spec": {
                 "sha256": capture_spec_sha256,
-                "business_table_count": 43,
+                "business_table_count": expected_table_count,
+                "business_table_manifest_sha256": expected_table_manifest_sha256,
+                "migration_last": "042",
                 "permission_probe_count": 303,
             },
             "transaction": {
@@ -182,7 +200,7 @@ def _restore_artifact(
                 "sha256": _canonical_object_sha256(capture_binding),
             },
             "summary": {
-                "business_table_count": 43,
+                "business_table_count": expected_table_count,
                 "role_count": 1,
                 "role_membership_count": 0,
                 "policy_count": 1,
@@ -258,8 +276,8 @@ def _restore_artifact(
                 "database_exact_match": True,
             },
             "migration_catalog": {
-                "versions": {"first": "013", "last": "035"},
-                "count": 23,
+                "versions": {"first": "013", "last": "042"},
+                "count": 30,
                 "sha256": "9" * 64,
             },
             "contract_sha256": {
@@ -369,7 +387,9 @@ def _restore_artifact(
             "application_restore_verified": True,
             "production_untouched": True,
             "restore_zero_errors": True,
-            "business_table_count": 43,
+            "business_table_count": expected_table_count,
+            "business_table_manifest_sha256": expected_table_manifest_sha256,
+            "migration_last": "042",
             "costflow_roles_verified": True,
             "row_security_contract_verified": True,
             "account_uuid_mfa_verified": True,
@@ -511,6 +531,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
         "commit": "a" * 40,
         "tree": "b" * 40,
         "source_archive_sha256": _sha256(source_archive),
+        "canonical_snapshot_sha256": "c" * 64,
     }
     sections = {
         "restore_parity": {
@@ -518,7 +539,13 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             "application_restore_verified": True,
             "production_untouched": True,
             "production_rollback_bound": True,
-            "business_table_count": 43,
+            "business_table_count": mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
+                "business_table_count"
+            ],
+            "business_table_manifest_sha256": mod.EXPECTED_BUSINESS_TABLE_MANIFEST[
+                "sha256"
+            ],
+            "migration_last": "042",
             "restore_zero_errors": True,
             "table_parity": True,
             "ledger_complete": True,
@@ -680,18 +707,19 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
             },
             "scale_runs": {
                 "production": {
-                    "source_input_rows": 30141,
-                    "active_source_rows": 30141,
+                    "source_input_rows": 30685,
+                    "active_source_rows": 30685,
                     "active_source_rows_by_source": {
                         "speed_lark": 24295,
-                        "ramp": 3076,
+                        "ramp": 3620,
                         "payment_lark": 2770,
                     },
                     "source_reconciliation": _valid_source_reconciliation(
-                        {"speed_lark": 24295, "ramp": 3076, "payment_lark": 2770}
+                        {"speed_lark": 24295, "ramp": 3620, "payment_lark": 2770}
                     ),
-                    "existing_split_rows": 43315,
-                    "actual_projection_rows": 43315,
+                    "existing_split_rows": 44_321,
+                    "existing_split_sha256": "f" * 64,
+                    "actual_projection_rows": 45_678,
                     "golden_fixture_rows": 4,
                     "golden_fixture_excluded": True,
                     "golden_fixture_cleanup_verified": True,
@@ -708,21 +736,22 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                     "median_ms": 15000,
                     "warmup_runs": 1,
                     "measured_runs_ms": [14000, 15000, 16000],
-                    "parity": _valid_projection_parity(43315, revision=20),
+                    "parity": _valid_projection_parity(45_678, revision=20),
                 },
                 "synthetic_2x": {
-                    "source_input_rows": 60282,
-                    "active_source_rows": 60282,
+                    "source_input_rows": 61370,
+                    "active_source_rows": 61370,
                     "active_source_rows_by_source": {
                         "speed_lark": 48590,
-                        "ramp": 6152,
+                        "ramp": 7240,
                         "payment_lark": 5540,
                     },
                     "source_reconciliation": _valid_source_reconciliation(
-                        {"speed_lark": 48590, "ramp": 6152, "payment_lark": 5540}
+                        {"speed_lark": 48590, "ramp": 7240, "payment_lark": 5540}
                     ),
-                    "existing_split_rows": 86630,
-                    "actual_projection_rows": 86630,
+                    "existing_split_rows": 88_642,
+                    "existing_split_sha256": "e" * 64,
+                    "actual_projection_rows": 91_356,
                     "elapsed_ms": 30000,
                     "median_ms": 30000,
                     "warmup_runs": 1,
@@ -734,7 +763,7 @@ def _staging_manifest(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                     "real_distribution_preserved": True,
                     "independent_primary_keys": True,
                     "duplicate_key_cache_advantage": False,
-                    "parity": _valid_projection_parity(86630, revision=21),
+                    "parity": _valid_projection_parity(91_356, revision=21),
                 },
             },
             "query_plans": {
@@ -1014,10 +1043,10 @@ def test_cli_staging_performance_fails_closed_on_wrong_scale_and_accepts_exact_e
 
     assert red_exit == 2
     assert red["ready"] is False
-    assert "production active_source_rows must equal 30141" in red["blocking_failures"]
+    assert "production active_source_rows must equal 30685" in red["blocking_failures"]
     assert red["evidence_manifest_sha256"] == _sha256(evidence_path)
 
-    evidence["performance"]["scale_runs"]["production"]["active_source_rows"] = 30_141
+    evidence["performance"]["scale_runs"]["production"]["active_source_rows"] = 30_685
     evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
     green_out = tmp_path / "performance-green-verdict.json"
     green_exit = mod.main(
@@ -1116,8 +1145,11 @@ def test_staging_performance_rejects_speed_only_production_scale(tmp_path: Path)
 
     failures = payload["section_status"]["performance"]["blocking_failures"]
     assert payload["ready"] is False
-    assert "production active_source_rows must equal 30141" in failures
-    assert "production existing_split_rows must equal 43315" in failures
+    assert "production active_source_rows must equal 30685" in failures
+    assert (
+        "production existing split inventory must bind a derived count and SHA-256"
+        in failures
+    )
     assert (
         "production source counts do not match the authoritative three-source baseline" in failures
     )
@@ -1274,7 +1306,7 @@ def test_staging_performance_requires_source_reconciliation_fixture_identities_a
     )
 
     failures = payload["section_status"]["performance"]["blocking_failures"]
-    assert "production source_input_rows must equal 30141" in failures
+    assert "production source_input_rows must equal 30685" in failures
     assert "production source reconciliation matrix mismatch" in failures
     assert "production source speed_lark local/staging count or hash does not match" in failures
     assert "production Golden fixture identities must match the four diagnosed records" in failures
@@ -1295,7 +1327,7 @@ def test_staging_performance_rejects_scale_runtime_and_projection_parity_reds(
     manifest, binding = _staging_manifest(tmp_path)
     raw = json.loads(manifest.read_text(encoding="utf-8"))
     mismatch = {
-        "rows": {"expected": 43_315, "actual": 43_314, "match": False},
+        "rows": {"expected": 45_678, "actual": 45_677, "match": False},
         "amounts": {"expected": "1" * 64, "actual": "2" * 64, "match": False},
         "recognition": {"expected": "3" * 64, "actual": "4" * 64, "match": False},
         "revision": {"expected": 20, "actual": 19, "match": False},
@@ -1303,13 +1335,14 @@ def test_staging_performance_rejects_scale_runtime_and_projection_parity_reds(
     }
     raw["sections"]["performance"]["scale_runs"] = {
         "production": {
-            "active_source_rows": 30_141,
+            "active_source_rows": 30_685,
             "active_source_rows_by_source": {
                 "speed_lark": 24_295,
-                "ramp": 3_076,
+                "ramp": 3_620,
                 "payment_lark": 2_770,
             },
-            "existing_split_rows": 43_315,
+            "existing_split_rows": 44_321,
+            "existing_split_sha256": "f" * 64,
             "golden_fixture_rows": 4,
             "golden_fixture_excluded": True,
             "golden_fixture_cleanup_verified": True,
@@ -1317,13 +1350,14 @@ def test_staging_performance_rejects_scale_runtime_and_projection_parity_reds(
             "parity": mismatch,
         },
         "synthetic_2x": {
-            "active_source_rows": 60_282,
+            "active_source_rows": 61_370,
             "active_source_rows_by_source": {
                 "speed_lark": 48_590,
-                "ramp": 6_151,
+                "ramp": 7_239,
                 "payment_lark": 5_540,
             },
-            "existing_split_rows": 86_630,
+            "existing_split_rows": 88_642,
+            "existing_split_sha256": "e" * 64,
             "elapsed_ms": 60_001,
             "near_linear": False,
             "parity": mismatch,
@@ -1814,6 +1848,30 @@ def test_staging_performance_does_not_conflate_existing_splits_with_rebuilt_proj
     assert not any("actual_projection_rows" in failure for failure in failures)
 
 
+def test_staging_performance_binds_runtime_derived_split_count_and_hash(
+    tmp_path: Path,
+) -> None:
+    manifest, binding = _staging_manifest(tmp_path)
+    raw = json.loads(manifest.read_text(encoding="utf-8"))
+    scale_runs = raw["sections"]["performance"]["scale_runs"]
+    scale_runs["production"]["existing_split_rows"] = 50_123
+    scale_runs["production"]["existing_split_sha256"] = "1" * 64
+    scale_runs["synthetic_2x"]["existing_split_rows"] = 100_246
+    scale_runs["synthetic_2x"]["existing_split_sha256"] = "2" * 64
+    manifest.write_text(json.dumps(raw), encoding="utf-8")
+
+    payload = mod.collect_staging_terminal_evidence(
+        manifest,
+        expected_commit=binding["commit"],
+        expected_tree=binding["tree"],
+        expected_source_archive_sha256=binding["source_archive_sha256"],
+    )
+
+    failures = payload["section_status"]["performance"]["blocking_failures"]
+    assert payload["ready"] is True
+    assert not any("existing split inventory" in failure for failure in failures)
+
+
 def test_staging_performance_requires_query_plans_and_set_based_projection_write(
     tmp_path: Path,
 ) -> None:
@@ -1943,7 +2001,10 @@ def test_query_plan_contract_rejects_unbound_statement_evidence() -> None:
     )
 
 
-def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -> None:
+def test_query_plan_collector_uses_bound_business_identity_and_rolls_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Cursor:
         def __init__(self, *, one=None, many=None) -> None:
             self._one = one
@@ -2017,6 +2078,21 @@ def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -
         "PHASE9_QUERY_PLAN_TEST_DSN",
         "postgresql://fixture:secret@127.0.0.1/costflow_staging",
     )
+    binding = _source_performance_binding()
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "6" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "7" * 64},
+        "producer_inputs": {},
+    }
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": binding,
+            "business_evidence": business_evidence,
+            "host_validation": {"producer_files": {}},
+        },
+    )
     connection = Connection()
     captured: list[str] = []
 
@@ -2024,17 +2100,29 @@ def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -
         captured.append(dsn)
         return connection
 
+    def git_output(command: list[str]) -> str:
+        if command[-1] == "HEAD":
+            return binding["commit"] + "\n"
+        if command[-1] == "HEAD^{tree}":
+            return binding["tree"] + "\n"
+        if command[1:3] == ["status", "--porcelain"]:
+            return ""
+        raise AssertionError(f"unexpected git command: {command}")
+
     payload = mod.collect_staging_query_plan_evidence(
         dataset="production",
         dsn_env="PHASE9_QUERY_PLAN_TEST_DSN",
-        commit="1" * 40,
-        tree="2" * 40,
-        source_archive_sha256="3" * 64,
+        business_scenario=tmp_path / "scenario.json",
+        business_gate=tmp_path / "gate.json",
         connection_factory=connection_factory,
+        git_output=git_output,
     )
 
     assert captured == ["postgresql://fixture:secret@127.0.0.1/costflow_staging"]
     assert payload["ready"] is True
+    assert payload["release_version"] == "2.2.2"
+    assert payload["binding"] == binding
+    assert payload["business_evidence"] == business_evidence
     assert payload["target"] == {
         "database": "costflow_staging",
         "dsn_env": "PHASE9_QUERY_PLAN_TEST_DSN",
@@ -2062,6 +2150,48 @@ def test_query_plan_collector_uses_env_staging_dsn_and_rolls_back(monkeypatch) -
     assert "mutation.audit_id=events.audit_id" in sse_plans[0]
 
 
+def test_query_plan_collector_rejects_dirty_checkout_before_connect(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv(
+        "PHASE9_QUERY_PLAN_TEST_DSN",
+        "postgresql://fixture:secret@127.0.0.1/costflow_staging",
+    )
+    binding = _source_performance_binding()
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": binding,
+            "business_evidence": {},
+            "host_validation": {},
+        },
+    )
+
+    def git_output(command: list[str]) -> str:
+        if command[-1] == "HEAD":
+            return binding["commit"] + "\n"
+        if command[-1] == "HEAD^{tree}":
+            return binding["tree"] + "\n"
+        if command[1:3] == ["status", "--porcelain"]:
+            return " M scripts/phase9_acceptance_evidence.py\n"
+        raise AssertionError(f"unexpected git command: {command}")
+
+    def forbidden_connection(_dsn: str):
+        raise AssertionError("must reject a dirty checkout before connecting")
+
+    with pytest.raises(ValueError, match="source checkout is not clean"):
+        mod.collect_staging_query_plan_evidence(
+            dataset="production",
+            dsn_env="PHASE9_QUERY_PLAN_TEST_DSN",
+            business_scenario=tmp_path / "scenario.json",
+            business_gate=tmp_path / "gate.json",
+            connection_factory=forbidden_connection,
+            git_output=git_output,
+        )
+
+
 def test_query_plan_collector_rejects_non_staging_dsn_before_connect(
     monkeypatch,
 ) -> None:
@@ -2077,9 +2207,8 @@ def test_query_plan_collector_rejects_non_staging_dsn_before_connect(
         mod.collect_staging_query_plan_evidence(
             dataset="production",
             dsn_env="PHASE9_QUERY_PLAN_TEST_DSN",
-            commit="1" * 40,
-            tree="2" * 40,
-            source_archive_sha256="3" * 64,
+            business_scenario=Path("scenario.json"),
+            business_gate=Path("gate.json"),
             connection_factory=forbidden_connection,
         )
     except ValueError as exc:
@@ -2482,3 +2611,448 @@ def test_restore_gate_binds_rollback_to_captured_production_identity(
     failures = payload["section_status"]["restore_parity"]["blocking_failures"]
     assert payload["ready"] is False
     assert any("production identity" in item for item in failures)
+
+
+def _source_performance_binding() -> dict[str, str]:
+    return {
+        "release_version": "2.2.2",
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+        "source_archive_path": "C:/tmp/source.tar",
+        "source_archive_sha256": "c" * 64,
+        "migration_ledger_hash": "d" * 64,
+        "canonical_snapshot_sha256": "e" * 64,
+        "fixture_manifest_sha256": "f" * 64,
+        "runtime_manifest_sha256": "1" * 64,
+        "oracle_profile_hash": "2" * 64,
+        "database_fingerprint": "3" * 64,
+    }
+
+
+def _source_performance_descriptor(path: Path) -> dict[str, object]:
+    return {
+        "path": str(path.resolve()),
+        "bytes": path.stat().st_size,
+        "sha256": _sha256(path),
+    }
+
+
+def _source_performance_measurements() -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for dataset in ("production", "synthetic_2x"):
+        for network in ("normal", "3mbps"):
+            rows.append(
+                {
+                    "dataset": dataset,
+                    "network": network,
+                    "load_kind": "hot",
+                    "feedback_ms": 20,
+                    "progress_shown": False,
+                    "stable_ms": 100,
+                    "stable_p95_ms": 100,
+                    "stable_max_ms": 100,
+                    "event_loop_p95_gap_ms": 10,
+                    "event_loop_max_gap_ms": 20,
+                    "http_request_count": 1,
+                    "http_bytes": 100,
+                    "server_query_job_ms": 20,
+                    "server_query_job_p95_ms": 20,
+                    "server_query_job_max_ms": 20,
+                    "affected_records": 1,
+                    "affected_projections": 1,
+                    "repaint_count": 1,
+                    "local_business_writes": 0,
+                    "triggered_full_table_read": False,
+                    "triggered_full_rebuild": False,
+                    "sync_engine": False,
+                    "sync_queue": False,
+                    "polling": False,
+                    "ui_thread_io": False,
+                    "atomic_snapshot": True,
+                    "generation_id": "generation-1",
+                    "cancellation_token": "cancel-1",
+                    "revision_before": "1",
+                    "revision_after": "1",
+                    "content_hash_before": "4" * 64,
+                    "content_hash_after": "4" * 64,
+                    "second_client_visible_ms": 0,
+                    "second_client_visible_p95_ms": 0,
+                    "second_client_visible_max_ms": 0,
+                    "incremental_projection_p95_ms": 0,
+                    "incremental_projection_max_ms": 0,
+                    "progress_interval_ms": 0,
+                    "cloud_path": {
+                        "qt_entry": True,
+                        "cloud_runtime": True,
+                        "api_client": True,
+                        "https": True,
+                        "business_api": True,
+                        "postgres_or_job": True,
+                        "sse": True,
+                        "verified_cache": True,
+                        "atomic_repaint": True,
+                    },
+                }
+            )
+    return rows
+
+
+def _source_performance_contract() -> dict[str, object]:
+    return {
+        "datasets": ["production", "synthetic_2x"],
+        "networks": ["normal", "3mbps"],
+        "feedback_or_progress_max_ms": 100,
+        "event_loop_p95_gap_max_ms": 50,
+        "event_loop_max_gap_max_ms": 150,
+        "hot_stable_p95_max_ms": 1000,
+        "cold_stable_p95_max_ms": 3000,
+        "cold_stable_max_ms": 5000,
+        "mutation_stable_p95_max_ms": 500,
+        "mutation_stable_max_ms": 1000,
+        "mutation_server_p95_max_ms": 400,
+        "mutation_server_max_ms": 800,
+        "incremental_projection_p95_max_ms": 500,
+        "incremental_projection_max_ms": 1000,
+        "second_client_visible_p95_max_ms": 800,
+        "second_client_visible_max_ms": 1500,
+        "long_task_progress_interval_max_ms": 500,
+        "top_n": 20,
+    }
+
+
+def _source_performance_product_receipt(
+    tmp_path: Path,
+    *,
+    binding: dict[str, str],
+    business_evidence: dict[str, object],
+) -> dict[str, object]:
+    inventory_path = tmp_path / "entry-inventory.json"
+    inventory_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_behavior_entry_inventory.v1",
+                "binding": {
+                    "commit": binding["commit"],
+                    "tree": binding["tree"],
+                },
+                "ready": True,
+                "operations": [
+                    {
+                        "operation_id": "view:flow:enter",
+                        "scenario_id": "view.flow.structure",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    source_asset = tmp_path / "CostFlow.py"
+    source_asset.write_text("# exact source candidate\n", encoding="utf-8")
+    fixture = tmp_path / "product-fixture.json"
+    fixture.write_text('{"schema":"costflow.product_behavior_fixture.v1"}', encoding="utf-8")
+    contract = _source_performance_contract()
+    real_ui_driver = ROOT / "scripts" / "phase9_product_behavior_real_ui.py"
+    driver_descriptor = _source_performance_descriptor(real_ui_driver)
+    driver = {
+        "kind": "tracked_costflow_source_runtime",
+        "path": driver_descriptor["path"],
+        "sha256": driver_descriptor["sha256"],
+    }
+    return {
+        "schema": "costflow.product_operation_performance.runner.v1",
+        "runner_kind": "current",
+        "runner_phase": "product_operation_performance",
+        "evidence_type": "product_operation_performance",
+        "release_version": "2.2.2",
+        "release_binding": binding,
+        "business_evidence": business_evidence,
+        "source_asset": {
+            "source_commit_binding": "BOUND",
+            "usage": "SOURCE_OPERATION_PERFORMANCE",
+            "commit": binding["commit"],
+            "tree": binding["tree"],
+            "executable": _source_performance_descriptor(source_asset),
+        },
+        "fixture": _source_performance_descriptor(fixture),
+        "entry_inventory": {
+            **_source_performance_descriptor(inventory_path),
+            "binding": {
+                "commit": binding["commit"],
+                "tree": binding["tree"],
+            },
+        },
+        "runtime_required_manifest": None,
+        "harness": {
+            "module": "scripts.phase9_product_behavior_real_ui",
+            "path": driver_descriptor["path"],
+            "bytes": driver_descriptor["bytes"],
+            "sha256": driver_descriptor["sha256"],
+            "cwd": str(ROOT),
+            "command_sha256": "5" * 64,
+            "exit_code": 0,
+            "structured_real_ui": True,
+        },
+        "runtime_binding": binding,
+        "driver": driver,
+        "performance_contract": contract,
+        "performance_contract_sha256": _canonical_object_sha256(contract),
+        "entry_operations": [
+            {
+                "operation_id": "view:flow:enter",
+                "scenario_id": "view.flow.structure",
+                "status": "GREEN",
+                "ui_entrypoint": "main_window.view.flow",
+                "semantic_control_id": "view:flow:enter",
+                "state": {"visible_record_ids": ["row-1"]},
+                "measurements": _source_performance_measurements(),
+            }
+        ],
+        "entry_operation_summary": {
+            "expected_count": 1,
+            "observed_count": 1,
+            "green_count": 1,
+            "red_count": 0,
+            "slowest_top_n": [
+                {"operation_id": "view:flow:enter", "stable_ms": 100.0}
+            ],
+            "performance_target": "2.2.2_exact_h",
+            "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
+        },
+    }
+
+
+def _source_performance_query_receipt(
+    dataset: str,
+    *,
+    binding: dict[str, str],
+    business_evidence: dict[str, object],
+) -> dict[str, object]:
+    plans = {
+        "views": [
+            _valid_query_plan(view_key=view_key)
+            for view_key in sorted(mod.EXPECTED_STAGING_VIEW_KEYS)
+        ],
+        "mutation": _valid_query_plan(),
+        "sse": _valid_query_plan(),
+        "job": _valid_query_plan(),
+    }
+    return {
+        "schema": mod.STAGING_QUERY_PLAN_SCHEMA,
+        "release_version": "2.2.2",
+        "dataset": dataset,
+        "binding": binding,
+        "business_evidence": business_evidence,
+        "target": {
+            "database": "costflow_staging",
+            "dsn_env": "COSTFLOW_STAGING_PERFORMANCE_DSN",
+            "rollback_verified": True,
+            "production_mutation": False,
+        },
+        "query_plans": plans,
+        "ready": True,
+    }
+
+
+def test_current_source_performance_fans_in_sha_bound_raw_receipts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    binding = _source_performance_binding()
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "6" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "7" * 64},
+        "producer_inputs": {},
+    }
+    monkeypatch.setattr(
+        mod,
+        "load_business_performance_binding",
+        lambda _scenario, _gate: {
+            "binding": binding,
+            "business_evidence": business_evidence,
+            "host_validation": {"producer_files": {}},
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "validate_projection_performance_evidence",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(
+        mod,
+        "validate_client_performance_evidence",
+        lambda *_args, **_kwargs: [],
+    )
+    paths: dict[str, Path] = {}
+    payloads = {
+        "projection_server": {
+            "binding": binding,
+            "business_evidence": business_evidence,
+        },
+        "qt_client": {
+            "binding": binding,
+            "business_evidence": business_evidence,
+        },
+        "query_plan_production": _source_performance_query_receipt(
+            "production",
+            binding=binding,
+            business_evidence=business_evidence,
+        ),
+        "query_plan_synthetic_2x": _source_performance_query_receipt(
+            "synthetic_2x",
+            binding=binding,
+            business_evidence=business_evidence,
+        ),
+        "product_operations": _source_performance_product_receipt(
+            tmp_path,
+            binding=binding,
+            business_evidence=business_evidence,
+        ),
+    }
+    for label, payload in payloads.items():
+        path = tmp_path / f"{label}.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        paths[label] = path
+
+    result = mod.collect_current_source_performance_evidence(
+        business_scenario=tmp_path / "scenario.json",
+        business_gate=tmp_path / "gate.json",
+        projection_server_evidence=paths["projection_server"],
+        qt_client_evidence=paths["qt_client"],
+        production_query_plan_evidence=paths["query_plan_production"],
+        synthetic_2x_query_plan_evidence=paths["query_plan_synthetic_2x"],
+        product_operation_evidence=paths["product_operations"],
+    )
+
+    assert result["schema"] == "costflow.current_source_performance.v1"
+    assert result["evidence_type"] == "current_source_performance"
+    assert result["binding"] == binding
+    assert result["ready"] is True
+    assert result["blocking_failures"] == []
+    assert result["receipts"]["projection_server"]["sha256"] == _sha256(
+        paths["projection_server"]
+    )
+    assert all(
+        receipt["ready"] is True
+        for receipt in (
+            result["receipts"]["projection_server"],
+            result["receipts"]["qt_client"],
+            result["receipts"]["query_plans"]["production"],
+            result["receipts"]["query_plans"]["synthetic_2x"],
+            result["receipts"]["product_operations"],
+        )
+    )
+
+    def invalid_projection_validator(*_args, **_kwargs):
+        raise ValueError("malformed raw receipt")
+
+    monkeypatch.setattr(
+        mod,
+        "validate_projection_performance_evidence",
+        invalid_projection_validator,
+    )
+    red = mod.collect_current_source_performance_evidence(
+        business_scenario=tmp_path / "scenario.json",
+        business_gate=tmp_path / "gate.json",
+        projection_server_evidence=paths["projection_server"],
+        qt_client_evidence=paths["qt_client"],
+        production_query_plan_evidence=paths["query_plan_production"],
+        synthetic_2x_query_plan_evidence=paths["query_plan_synthetic_2x"],
+        product_operation_evidence=paths["product_operations"],
+    )
+    assert red["ready"] is False
+    assert any(
+        "projection_server:receipt validator failed closed:ValueError" in item
+        for item in red["blocking_failures"]
+    )
+
+
+def test_current_source_performance_rejects_query_and_product_matrix_gaps(
+    tmp_path: Path,
+) -> None:
+    binding = _source_performance_binding()
+    business_evidence = {
+        "scenario": {"path": "scenario.json", "bytes": 1, "sha256": "6" * 64},
+        "gate": {"path": "gate.json", "bytes": 1, "sha256": "7" * 64},
+        "producer_inputs": {},
+    }
+    query = _source_performance_query_receipt(
+        "production",
+        binding=binding,
+        business_evidence=business_evidence,
+    )
+    query["query_plans"]["views"].pop()
+    query_failures = mod.validate_query_plan_performance_evidence(
+        query,
+        dataset="production",
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "production query-plan view matrix mismatch" in query_failures
+
+    product = _source_performance_product_receipt(
+        tmp_path,
+        binding=binding,
+        business_evidence=business_evidence,
+    )
+    product["entry_operations"][0]["measurements"].pop()
+    product_failures = mod.validate_product_operation_performance_evidence(
+        product,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert any("performance dimensions" in item for item in product_failures)
+
+    fixed_driver_product = _source_performance_product_receipt(
+        tmp_path,
+        binding=binding,
+        business_evidence=business_evidence,
+    )
+    fixed_driver_product["harness"]["module"] = "caller.selected.harness"
+    fixed_driver_failures = mod.validate_product_operation_performance_evidence(
+        fixed_driver_product,
+        expected_binding=binding,
+        expected_business_evidence=business_evidence,
+    )
+    assert "PRODUCT real-UI harness proof is incomplete" in fixed_driver_failures
+
+
+def test_cli_current_source_performance_writes_only_a_new_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {
+        "schema": mod.CURRENT_SOURCE_PERFORMANCE_SCHEMA,
+        "evidence_type": "current_source_performance",
+        "ready": True,
+    }
+    monkeypatch.setattr(
+        mod,
+        "collect_current_source_performance_evidence",
+        lambda **_kwargs: payload,
+    )
+    out = tmp_path / "current-source-performance.json"
+    argv = [
+        "current-source-performance",
+        "--business-scenario",
+        str(tmp_path / "scenario.json"),
+        "--business-gate",
+        str(tmp_path / "gate.json"),
+        "--projection-server-evidence",
+        str(tmp_path / "projection.json"),
+        "--qt-client-evidence",
+        str(tmp_path / "qt.json"),
+        "--production-query-plan-evidence",
+        str(tmp_path / "production-query.json"),
+        "--synthetic-2x-query-plan-evidence",
+        str(tmp_path / "synthetic-query.json"),
+        "--product-operation-evidence",
+        str(tmp_path / "product.json"),
+        "--json-out",
+        str(out),
+    ]
+
+    assert mod.main(argv) == 0
+    assert json.loads(out.read_text(encoding="utf-8")) == payload
+
+    with pytest.raises(SystemExit, match="2"):
+        mod.main(argv)

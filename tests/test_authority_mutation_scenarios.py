@@ -19,6 +19,7 @@ from scripts.phase9_authority_mutation_scenarios import (
     PREPARE_RECEIPT_SCHEMA,
     RealFixturePreparer,
     TerminalExecutionError,
+    TerminalInputError,
     _setup_driver,
     run_mutation_terminal,
 )
@@ -62,7 +63,8 @@ def _scenario() -> Scenario:
         imports=[],
         mutations=[],
         jobs=[],
-        ui_driver=("python", "driver.py"),
+        ui_driver_binding={},
+        ramp_receipts={},
     )
 
 
@@ -78,6 +80,8 @@ def _authority_trace() -> list[dict]:
                 "fallbacks": 0,
                 "outbox_rows": 0,
                 "shared_compute": 0,
+                "sync_engine_calls": 0,
+                "local_compute_calls": 0,
                 "offline_old_data_displayed": 0,
                 "offline_edit_enabled": False,
                 "sqlite_write_guard": True,
@@ -171,11 +175,13 @@ def test_identity_sensitive_requests_are_stable_and_source_owned() -> None:
     }
 
 
-def test_tracked_setup_driver_replaces_missing_external_driver() -> None:
-    command = _setup_driver(
-        {"mutation_setup_driver": ["python", "Z:/missing/setup-driver.py"]}
-    )
+def test_setup_driver_rejects_caller_command_and_uses_tracked_driver() -> None:
+    with pytest.raises(TerminalInputError, match="caller_mutation_setup_driver_forbidden"):
+        _setup_driver(
+            {"mutation_setup_driver": ["python", "Z:/missing/setup-driver.py"]}
+        )
 
+    command = _setup_driver({})
     assert Path(command[1]).name == "phase9_authority_mutation_setup.py"
     assert Path(command[1]).is_file()
 

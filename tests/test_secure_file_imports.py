@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from dataclasses import asdict
 from io import BytesIO
 
 import pytest
@@ -12,8 +14,16 @@ from business_api.file_imports import (
     ParsedImportFile,
     apply_business_file_import,
 )
-from business_api.models import ImpactRule, SourceImportRequest, UserContext
-from business_api.repository import InMemoryBusinessRepository
+from business_api.models import (
+    ImpactRule,
+    SourceImportRequest,
+    SourceMetaRecord,
+    UserContext,
+)
+from business_api.repository import (
+    InMemoryBusinessRepository,
+    StoredSourceImport,
+)
 from business_api.secure_file_imports import (
     IMPORT_MANIFEST,
     POLICY_REQUIRED_IMPORT_TYPES,
@@ -21,6 +31,9 @@ from business_api.secure_file_imports import (
     ImportConflictError,
     ImportRequest,
     SecureImportService,
+    _parsed_fingerprint,
+    _phase3_ramp_staging_contract_from_environment,
+    _validated_ramp_resolutions,
 )
 from costflow.constants import SOURCE_SPEED_LARK
 from costflow.integrations.source_ingestion import SOURCE_TO_EXPECTED_SHEETS
@@ -55,7 +68,145 @@ def _request(*, key: str = "import-1", revision: int = 0) -> ImportRequest:
     )
 
 
+def test_ramp_resolution_payload_is_normalized_and_bounded() -> None:
+    value = [
+        {
+            "ambiguity_id": "A" * 64,
+            "pairs": [
+                {
+                    "existing_record_key": " old-1 ",
+                    "incoming_index": 2,
+                }
+            ],
+            "as_new_incoming_indexes": [3],
+            "retire_existing_record_keys": [" old-2 "],
+        }
+    ]
+
+    assert _validated_ramp_resolutions(value) == [
+        {
+            "ambiguity_id": "a" * 64,
+            "pairs": [
+                {
+                    "existing_record_key": "old-1",
+                    "incoming_index": 2,
+                }
+            ],
+            "as_new_incoming_indexes": [3],
+            "retire_existing_record_keys": ["old-2"],
+        }
+    ]
+
+
+def test_ramp_resolution_payload_rejects_unbound_fields() -> None:
+    with pytest.raises(ImportConflictError, match="resolution payload"):
+        _validated_ramp_resolutions(
+            [
+                {
+                    "ambiguity_id": "a" * 64,
+                    "pairs": [],
+                    "as_new_incoming_indexes": [],
+                    "retire_existing_record_keys": [],
+                    "passed": True,
+                }
+            ]
+        )
+
+
+def test_phase3_ramp_staging_contract_is_explicitly_opt_in(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv(
+        "COSTFLOW_PHASE3_RAMP_STAGING_CONTRACT",
+        raising=False,
+    )
+    monkeypatch.delenv(
+        "COSTFLOW_PHASE3_RAMP_LEGACY_SNAPSHOT_SHA256",
+        raising=False,
+    )
+    assert _phase3_ramp_staging_contract_from_environment() == {}
+
+    monkeypatch.setenv(
+        "COSTFLOW_PHASE3_RAMP_STAGING_CONTRACT",
+        "costflow.2.2.2.ramp.phase3.v1",
+    )
+    monkeypatch.setenv(
+        "COSTFLOW_PHASE3_RAMP_LEGACY_SNAPSHOT_SHA256",
+        "a" * 64,
+    )
+    assert _phase3_ramp_staging_contract_from_environment() == {
+        "contract_id": "costflow.2.2.2.ramp.phase3.v1",
+        "legacy_snapshot_sha256": "a" * 64,
+    }
+
+
+def test_phase3_ramp_staging_contract_uses_existing_preview_seam() -> None:
+    captured = {}
+
+    class Repository:
+        async def preview_source_import(self, **kwargs):
+            captured.update(kwargs)
+            return {
+                "confirm_allowed": False,
+                "counts": {"ambiguous": 1},
+                "ambiguous_matches": [{"reason": "fixture"}],
+            }
+
+    service = SecureImportService(
+        repository=Repository(),
+        org_id="org-1",
+        ramp_staging_contract={
+            "contract_id": "costflow.2.2.2.ramp.phase3.v1",
+            "legacy_snapshot_sha256": "a" * 64,
+        },
+    )
+    parsed = ParsedImportFile(
+        import_type="source_ramp",
+        entity_type="source_rows",
+        source_kind="source_rows",
+        source_key="ramp",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+        rows=[{"record_key": "ramp:provisional:one"}],
+    )
+    request = ImportRequest(
+        import_type="source_ramp",
+        filename="other.csv",
+        org_id="org-1",
+        import_mode="snapshot",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+    )
+    payload = b"phase3-ramp"
+
+    asyncio.run(
+        service._preview_report(
+            request=request,
+            parsed=parsed,
+            payload=payload,
+        )
+    )
+
+    assert captured["file_sha256"] == hashlib.sha256(payload).hexdigest()
+    assert captured["staging_contract"] == {
+        "contract_id": "costflow.2.2.2.ramp.phase3.v1",
+        "legacy_snapshot_sha256": "a" * 64,
+    }
+    assert captured["source_key"] == "ramp"
+    assert captured["form_key"] == "other_ramp"
+
+
 def _request_for(import_type: str, *, key: str = "import-1", revision: int = 0) -> ImportRequest:
+    fields = {}
+    if import_type == "source_ramp":
+        fields = {
+            "import_mode": "snapshot",
+            "form_key": "other_ramp",
+            "snapshot_mode": "complete_form",
+            "identity_version": "ramp.identity.v2",
+        }
     return ImportRequest(
         import_type=import_type,
         filename="fixture.xlsx",
@@ -63,6 +214,7 @@ def _request_for(import_type: str, *, key: str = "import-1", revision: int = 0) 
         actor_session_id="session-1",
         idempotency_key=key,
         base_revision=revision,
+        **fields,
     )
 
 
@@ -86,6 +238,11 @@ def _source_apply(repository: InMemoryBusinessRepository, user: UserContext):
                 rows=parsed.rows,
                 rows_skipped=parsed.rows_skipped,
                 import_mode=run.request.import_mode,
+                form_key=run.request.form_key,
+                snapshot_mode=run.request.snapshot_mode,
+                identity_version=run.request.identity_version,
+                file_sha256=run.file_hash,
+                reconciliation_plan_hash=run.reconciliation_plan_hash,
             ),
             user=user,
             impact=ImpactRule(
@@ -106,6 +263,566 @@ def _source_apply(repository: InMemoryBusinessRepository, user: UserContext):
 
 async def _chunks(payload: bytes):
     yield payload
+
+
+def test_ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -> None:
+    asyncio.run(_ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch))
+
+
+async def _ramp_contract_is_persisted_in_durable_preview_metadata(monkeypatch) -> None:
+    captured = {}
+
+    class _Lifecycle:
+        async def find_idempotent_preview(self, **_kwargs):
+            return None
+
+        async def persist_preview(self, **kwargs):
+            captured.update(kwargs)
+            return {
+                "_created": True,
+                "run_id": "run-ramp",
+                "status": "awaiting_confirmation",
+                "preview_report": kwargs["preview_report"],
+            }
+
+    def parse(**kwargs):
+        assert kwargs["form_key"] == "construction_ramp"
+        assert kwargs["snapshot_mode"] == "complete_form"
+        assert kwargs["identity_version"] == "ramp.identity.v2"
+        return ParsedImportFile(
+            import_type="source_ramp",
+            entity_type="source_rows",
+            source_kind="source_rows",
+            source_key="ramp",
+            form_key="construction_ramp",
+            snapshot_mode="complete_form",
+            identity_version="ramp.identity.v2",
+            rows=[
+                {
+                    "record_key": "ramp:provisional:one",
+                    "record_key_provisional": True,
+                    "transaction_parent_hash": "a" * 64,
+                    "canonical_fingerprint": "b" * 64,
+                    "canonical_content_hash": "c" * 64,
+                    "raw_row_hash": "d" * 64,
+                    "canonical_fields": {"amount": "1.00", "memo": "fixture"},
+                    "amount": "1.00",
+                }
+            ],
+        )
+
+    monkeypatch.setattr("business_api.secure_file_imports.parse_import_path", parse)
+    repository = InMemoryBusinessRepository()
+    repository.revisions["source_rows:ramp"] = 12
+    service = SecureImportService(
+        repository=repository,
+        org_id="org-1",
+        lifecycle_store=_Lifecycle(),
+    )
+    request = ImportRequest(
+        import_type="source_ramp",
+        filename="construction.csv",
+        org_id="org-1",
+        actor_session_id="session-1",
+        idempotency_key="ramp-import-1",
+        base_revision=12,
+        import_mode="snapshot",
+        form_key="construction_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+    )
+
+    preview = await service.preview_async_stream(
+        user=UserContext(user_id="u1", role="editor"),
+        request=request,
+        stream=_chunks(b"ramp"),
+        apply=_apply,
+    )
+
+    assert preview["status"] == "awaiting_confirmation"
+    persisted_request = captured["preview_metadata"]["request"]
+    assert persisted_request["form_key"] == "construction_ramp"
+    assert persisted_request["snapshot_mode"] == "complete_form"
+    assert persisted_request["identity_version"] == "ramp.identity.v2"
+    assert persisted_request["base_revision"] == 12
+    assert persisted_request["idempotency_key"] == "ramp-import-1"
+    assert captured["parsed_state"]["form_key"] == "construction_ramp"
+    reconciliation = captured["preview_report"]["identity_reconciliation"]
+    assert reconciliation["source_revision"] == 12
+    assert len(reconciliation["reconciliation_plan_hash"]) == 64
+
+
+@pytest.mark.parametrize(
+    ("tamper", "error"),
+    [
+        (
+            lambda claimed: claimed.update(
+                {"upload_payload": b"payloae"}
+            ),
+            "durable_import_payload_hash_mismatch",
+        ),
+        (
+            lambda claimed: claimed.update({"file_bytes": 99}),
+            "durable_import_payload_size_mismatch",
+        ),
+        (
+            lambda claimed: claimed["parsed_state"]["rows"][0].update(
+                {"amount": "999.00"}
+            ),
+            "durable_import_parsed_fingerprint_mismatch",
+        ),
+    ],
+)
+def test_durable_ramp_confirm_revalidates_payload_and_parsed_binding(
+    tamper,
+    error: str,
+) -> None:
+    request = ImportRequest(
+        import_type="source_ramp",
+        filename="other.csv",
+        org_id="org-1",
+        actor_session_id="session-1",
+        idempotency_key="ramp-durable-binding",
+        base_revision=0,
+        import_mode="snapshot",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+    )
+    parsed = ParsedImportFile(
+        import_type="source_ramp",
+        entity_type="source_rows",
+        source_kind="source_rows",
+        source_key="ramp",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+        rows=[
+            {
+                "record_key": "ramp:provisional:one",
+                "transaction_parent_hash": "a" * 64,
+                "canonical_fingerprint": "b" * 64,
+                "canonical_content_hash": "c" * 64,
+                "raw_row_hash": "d" * 64,
+                "amount": "1.00",
+            }
+        ],
+    )
+    payload = b"payload"
+    claimed = {
+        "run_id": "run-tampered",
+        "org_id": "org-1",
+        "user_id": "u1",
+        "status": "applying",
+        "apply_claim_id": "claim-1",
+        "file_hash": hashlib.sha256(payload).hexdigest(),
+        "file_bytes": len(payload),
+        "parser_version": "parser-v1",
+        "created_at": "2026-07-20T00:00:00+00:00",
+        "preview_report": {
+            "identity_reconciliation": {
+                "confirm_allowed": True,
+                "ambiguous_matches": [],
+                "source_revision": 0,
+                "reconciliation_plan_hash": "e" * 64,
+            }
+        },
+        "preview_metadata": {
+            "request": asdict(request),
+            "parsed_fingerprint": _parsed_fingerprint(parsed),
+        },
+        "upload_payload": payload,
+        "parsed_state": asdict(parsed),
+        "result": None,
+    }
+    tamper(claimed)
+
+    class Lifecycle:
+        lease_seconds = 30
+
+        def __init__(self) -> None:
+            self.failed = []
+
+        async def claim_confirmation(self, **_kwargs):
+            return claimed
+
+        async def mark_failed(self, **kwargs):
+            self.failed.append(kwargs)
+
+    lifecycle = Lifecycle()
+    applied = []
+
+    async def apply(*_args):
+        applied.append(True)
+        return {"ok": True}
+
+    service = SecureImportService(
+        repository=InMemoryBusinessRepository(),
+        org_id="org-1",
+        lifecycle_store=lifecycle,
+    )
+
+    with pytest.raises(RuntimeError, match=error):
+        asyncio.run(
+            service.confirm(
+                run_id="run-tampered",
+                token="token",
+                base_revision=0,
+                user=UserContext(user_id="u1"),
+                org_id="org-1",
+                apply=apply,
+            )
+        )
+
+    assert applied == []
+    assert lifecycle.failed
+    assert error in lifecycle.failed[0]["error"]
+
+
+def test_ramp_confirm_returns_bound_plan_and_authoritative_readback(
+    monkeypatch,
+) -> None:
+    asyncio.run(
+        _ramp_confirm_returns_bound_plan_and_authoritative_readback(
+            monkeypatch
+        )
+    )
+
+
+async def _ramp_confirm_returns_bound_plan_and_authoritative_readback(
+    monkeypatch,
+) -> None:
+    row = {
+        "record_key": "ramp:provisional:one",
+        "record_key_provisional": True,
+        "transaction_parent_hash": "a" * 64,
+        "canonical_fingerprint": "b" * 64,
+        "canonical_content_hash": "c" * 64,
+        "raw_row_hash": "d" * 64,
+        "canonical_fields": {"amount": "1.00", "memo": "fixture"},
+        "amount": "1.00",
+        "raw_json": {"unknown": "audit"},
+    }
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.parse_import_path",
+        lambda **_kwargs: ParsedImportFile(
+            import_type="source_ramp",
+            entity_type="source_rows",
+            source_kind="source_rows",
+            source_key="ramp",
+            form_key="other_ramp",
+            snapshot_mode="complete_form",
+            identity_version="ramp.identity.v2",
+            rows=[row],
+        ),
+    )
+    repository = InMemoryBusinessRepository()
+    user = UserContext(user_id="u1", role="editor")
+    service = SecureImportService(repository=repository, org_id="org-1")
+    request = ImportRequest(
+        import_type="source_ramp",
+        filename="other.csv",
+        org_id="org-1",
+        actor_session_id="session-1",
+        idempotency_key="ramp-bound-confirm",
+        base_revision=0,
+        import_mode="snapshot",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+    )
+
+    preview = await service.preview_async_stream(
+        user=user,
+        request=request,
+        stream=_chunks(b"ramp"),
+        apply=_source_apply(repository, user),
+    )
+    plan_hash = preview["report"]["identity_reconciliation"][
+        "reconciliation_plan_hash"
+    ]
+    result = await service.confirm(
+        run_id=preview["run_id"],
+        token=preview["preview_token"],
+        base_revision=0,
+    )
+
+    assert result["ramp_reconciliation"][
+        "preview_reconciliation_plan_hash"
+    ] == plan_hash
+    assert result["ramp_reconciliation"]["receipt_version"] == (
+        "ramp.import-receipt.v2"
+    )
+    assert result["ramp_reconciliation"]["source_batch_id"] == (
+        result["source_batch_id"]
+    )
+    assert result["ramp_reconciliation"]["base_revision"] == 0
+    assert result["ramp_reconciliation"]["result_revision"] == 1
+    assert len(result["ramp_reconciliation"]["file_sha256"]) == 64
+    assert result["ramp_reconciliation"]["reconciliation_plan_hash"]
+    assert result["authoritative_readback"]["collection_active_count"] == 1
+    assert result["authoritative_readback"]["form_active_counts"] == {
+        "other_ramp": 1
+    }
+    assert len(
+        result["authoritative_readback"]["collection_snapshot_hash"]
+    ) == 64
+
+
+def test_ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply(
+    monkeypatch,
+) -> None:
+    asyncio.run(
+        _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply(
+            monkeypatch
+        )
+    )
+
+
+async def _ambiguous_ramp_resolution_returns_a_second_bound_preview_before_apply(
+    monkeypatch,
+) -> None:
+    parent = "a" * 64
+    fingerprint = "b" * 64
+
+    def existing(
+        ordinal: int,
+        *,
+        content_hash: str,
+        amount: str,
+        manual: bool = False,
+    ) -> dict[str, object]:
+        record_key = (
+            f"ramp:txn:{parent}:line:{fingerprint}:occ:{ordinal}"
+        )
+        return {
+            "record_key": record_key,
+            "source_form_key": "other_ramp",
+            "identity_version": "ramp.identity.v2",
+            "transaction_parent_hash": parent,
+            "canonical_fingerprint": fingerprint,
+            "occurrence_ordinal": ordinal,
+            "canonical_content_hash": content_hash,
+            "raw_row_hash": content_hash,
+            "canonical_fields": {"amount": amount, "memo": "same"},
+            "amount": amount,
+            "has_manual_overlay": manual,
+            "has_manual_amount_tree": manual,
+            "manual_overlay_hash": ("e" * 64 if manual else ""),
+            "manual_rows": (
+                [
+                    {
+                        "row_id": "leaf-a",
+                        "parent_row_id": "",
+                        "sort_order": 1,
+                        "split_amount": "4.00",
+                    },
+                    {
+                        "row_id": "leaf-b",
+                        "parent_row_id": "",
+                        "sort_order": 2,
+                        "split_amount": "6.00",
+                    },
+                ]
+                if manual
+                else []
+            ),
+        }
+
+    def incoming(
+        *,
+        content_hash: str,
+        amount: str,
+    ) -> dict[str, object]:
+        return {
+            "record_key": "ramp:provisional:untrusted",
+            "record_key_provisional": True,
+            "transaction_parent_hash": parent,
+            "canonical_fingerprint": fingerprint,
+            "canonical_content_hash": content_hash,
+            "raw_row_hash": content_hash,
+            "canonical_fields": {"amount": amount, "memo": "same"},
+            "amount": amount,
+            "raw_json": {"amount": amount},
+        }
+
+    old_manual = existing(
+        1,
+        content_hash="1" * 64,
+        amount="10.00",
+        manual=True,
+    )
+    old_plain = existing(
+        2,
+        content_hash="2" * 64,
+        amount="30.00",
+    )
+    incoming_rows = [
+        incoming(content_hash="3" * 64, amount="20.00"),
+        incoming(content_hash="4" * 64, amount="40.00"),
+    ]
+    monkeypatch.setattr(
+        "business_api.secure_file_imports.parse_import_path",
+        lambda **_kwargs: ParsedImportFile(
+            import_type="source_ramp",
+            entity_type="source_rows",
+            source_kind="source_rows",
+            source_key="ramp",
+            form_key="other_ramp",
+            snapshot_mode="complete_form",
+            identity_version="ramp.identity.v2",
+            rows=incoming_rows,
+        ),
+    )
+
+    repository = InMemoryBusinessRepository()
+    repository.source_imports["ramp"] = StoredSourceImport(
+        source_kind="source_rows",
+        source_key="ramp",
+        source_batch_id="seed",
+        rows_by_record_key={
+            str(old_manual["record_key"]): old_manual,
+            str(old_plain["record_key"]): old_plain,
+        },
+        source_meta=SourceMetaRecord(source_key="ramp"),
+    )
+    repository.revisions["source_rows:ramp"] = 7
+    user = UserContext(user_id="u1", role="editor")
+    service = SecureImportService(repository=repository, org_id="org-1")
+    request = ImportRequest(
+        import_type="source_ramp",
+        filename="other.csv",
+        org_id="org-1",
+        actor_session_id="session-1",
+        idempotency_key="ramp-two-step",
+        base_revision=7,
+        import_mode="snapshot",
+        form_key="other_ramp",
+        snapshot_mode="complete_form",
+        identity_version="ramp.identity.v2",
+    )
+    apply_calls: list[str] = []
+
+    async def apply(parsed, run, _idempotency_key):
+        apply_calls.append(run.reconciliation_plan_hash)
+        response = await repository.import_source(
+            SourceImportRequest(
+                source_kind=parsed.source_kind,
+                source_key=parsed.source_key,
+                base_revision=run.request.base_revision,
+                client_import_id=run.request.idempotency_key,
+                actor_session_id=run.request.actor_session_id,
+                idempotency_key=run.request.idempotency_key,
+                rows=parsed.rows,
+                import_mode=run.request.import_mode,
+                form_key=run.request.form_key,
+                snapshot_mode=run.request.snapshot_mode,
+                identity_version=run.request.identity_version,
+                file_sha256=run.file_hash,
+                reconciliation_plan_hash=run.reconciliation_plan_hash,
+                ramp_resolutions=list(run.ramp_resolutions),
+            ),
+            user=user,
+            impact=ImpactRule(
+                operation="import",
+                entity_type="source_rows",
+                direct_tables=["source_transactions"],
+                read_models=[],
+                compute_jobs=[],
+                cache_scopes=[],
+            ),
+            operation_id="op-two-step",
+            diagnostics_id="diag-two-step",
+        )
+        return response.model_dump()
+
+    preview = await service.preview_async_stream(
+        user=user,
+        request=request,
+        stream=_chunks(b"ramp"),
+        apply=apply,
+    )
+    reconciliation = preview["report"]["identity_reconciliation"]
+    assert reconciliation["confirm_allowed"] is False
+    ambiguity = reconciliation["ambiguous_matches"][0]
+    resolutions = [
+        {
+            "ambiguity_id": ambiguity["ambiguity_id"],
+            "pairs": [
+                {
+                    "existing_record_key": old_manual["record_key"],
+                    "incoming_index": 0,
+                },
+                {
+                    "existing_record_key": old_plain["record_key"],
+                    "incoming_index": 1,
+                },
+            ],
+            "as_new_incoming_indexes": [],
+            "retire_existing_record_keys": [],
+        }
+    ]
+
+    with pytest.raises(
+        ImportConflictError,
+        match="requires a new confirmable preview",
+    ):
+        await service.confirm(
+            run_id=preview["run_id"],
+            token=preview["preview_token"],
+            base_revision=7,
+        )
+    assert apply_calls == []
+    assert repository.revisions["source_rows:ramp"] == 7
+
+    resolved_preview = await service.confirm(
+        run_id=preview["run_id"],
+        token=preview["preview_token"],
+        base_revision=7,
+        ramp_resolutions=resolutions,
+    )
+
+    assert resolved_preview["status"] == "awaiting_confirmation"
+    assert resolved_preview["preview_token"] != preview["preview_token"]
+    assert apply_calls == []
+    assert repository.revisions["source_rows:ramp"] == 7
+    resolved = resolved_preview["report"]["identity_reconciliation"]
+    assert resolved["confirm_allowed"] is True
+    assert resolved["reconciliation_plan_hash"] != (
+        reconciliation["reconciliation_plan_hash"]
+    )
+    rebase = resolved["manual_overlay_impacts"][0][
+        "manual_rebase_plan"
+    ]
+    assert rebase["old_amount"] == "10.00"
+    assert rebase["new_amount"] == "20.00"
+    assert rebase["ratio"] == "2"
+    assert rebase["leaves"] == [
+        {
+            "row_id": "leaf-a",
+            "sort_order": 1,
+            "old_amount": "4.00",
+            "new_amount": "8.00",
+        },
+        {
+            "row_id": "leaf-b",
+            "sort_order": 2,
+            "old_amount": "6.00",
+            "new_amount": "12.00",
+        },
+    ]
+
+    result = await service.confirm(
+        run_id=preview["run_id"],
+        token=resolved_preview["preview_token"],
+        base_revision=7,
+    )
+
+    assert result["revision"] == 8
+    assert apply_calls == [resolved["reconciliation_plan_hash"]]
+    assert result["ramp_reconciliation"][
+        "preview_reconciliation_plan_hash"
+    ] == resolved["reconciliation_plan_hash"]
 
 
 def test_secure_import_golden_parse_apply_and_idempotency() -> None:

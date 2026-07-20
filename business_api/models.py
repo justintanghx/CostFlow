@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, NonNegativeInt, computed_field, model_validator
 
 from .currency import normalize_currency_mapping, validate_explicit_currency_mapping
+from .source_identity import SOURCE_RAMP, validate_source_import_contract
 
 
 class ApiError(BaseModel):
@@ -158,9 +159,31 @@ class SourceImportRequest(BaseModel):
     rows: list[dict[str, Any]] = Field(default_factory=list, min_length=1)
     rows_skipped: int = Field(default=0, ge=0)
     import_mode: Literal["incremental", "snapshot"] = "incremental"
+    form_key: str = ""
+    snapshot_mode: str = ""
+    identity_version: str = ""
+    file_sha256: str = ""
+    reconciliation_plan_hash: str = ""
+    ramp_resolutions: list[dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def inherit_currency_authority(self) -> SourceImportRequest:
+        (
+            self.import_mode,
+            self.form_key,
+            self.snapshot_mode,
+            self.identity_version,
+        ) = validate_source_import_contract(
+            import_type="source_ramp" if self.source_key == SOURCE_RAMP else self.source_key,
+            import_mode=self.import_mode,
+            form_key=self.form_key,
+            snapshot_mode=self.snapshot_mode,
+            identity_version=self.identity_version,
+        )
+        if self.ramp_resolutions and self.identity_version != "ramp.identity.v2":
+            raise ValueError(
+                "ramp_resolutions require a Ramp identity.v2 source import"
+            )
         self.rows = [normalize_currency_mapping(row) for row in self.rows]
         return self
 
@@ -193,6 +216,10 @@ class SourceImportResponse(BaseModel):
     diagnostics_id: str
     impacted: ImpactRule
     queued_jobs: list[QueuedJob] = Field(default_factory=list)
+    business_changed: bool = True
+    receipt_status: str = "applied"
+    ramp_reconciliation: dict[str, Any] = Field(default_factory=dict)
+    authoritative_readback: dict[str, Any] = Field(default_factory=dict)
 
 
 class ClientDiagnosticRequest(BaseModel):
@@ -443,6 +470,10 @@ class ReportSnapshotListResponse(BaseModel):
     limit: int = 50
     offset: int = 0
     has_more: bool = False
+
+
+class ProjectMappingsBatchRequest(BaseModel):
+    source_project_tokens: list[str] = Field(min_length=1, max_length=50_000)
 
 
 class ReadModelEnvelope(BaseModel):

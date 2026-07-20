@@ -24,7 +24,7 @@ which only brokers AI calls.
 SUPABASE_URL=http://kong:8000
 SUPABASE_ANON_KEY=
 BUSINESS_DB_DSN=postgresql://costflow_business:***@db:5432/postgres
-MIN_CLIENT_VERSION=2.2.1
+MIN_CLIENT_VERSION=2.2.2
 BUSINESS_API_VERSION=0.1.0
 VERIFY_TLS=1
 BUSINESS_API_POSTGRES_ASYNC_POOL_MIN_SIZE=1
@@ -56,6 +56,12 @@ paths, and keys are not exposed to callers.
 
 ## 2.2.2 cloud runtime authority
 
+PostgreSQL is the sole shared-business authority. The shipping desktop has no
+shared-business SQLite read/write/fallback path, does not construct
+`SyncEngine`, and does not enqueue `sync_queue`; local persistence is limited
+to the explicit device-private allowlist. Business snapshots remain blank and
+edits disabled until the online revision/hash binding is verified.
+
 Migration `031_cloud_runtime_authority.sql` closes the server side of the final
 cloud-only desktop runtime:
 
@@ -63,7 +69,9 @@ cloud-only desktop runtime:
 - `/runtime/snapshots` publishes one complete, revision-bound
   `cloud_ui_snapshot.v1` envelope instead of exposing a partial 500-row page.
   Organization scope covers all 14 desktop views, and project-budget rows and
-  widget payloads retain their exact project identities;
+  widget payloads retain their exact project identities. Every row crosses the
+  single `runtime_presentation.v1` identity/hierarchy/merge/footer validator;
+  duplicate, orphaned or structurally drifting rows fail closed;
 - `/events` replays durable PostgreSQL change events from `Last-Event-ID` and
   streams new `LISTEN/NOTIFY` events without proxy buffering. Organization
   subscriptions combine only `__org__` events and the caller's authorized
@@ -81,12 +89,15 @@ cloud-only desktop runtime:
   revision, rebuilds projections, and emits one durable event per affected
   project. Authorized project scope comes from the authenticated user context,
   not the client job payload;
-- the four composite desktop widgets receive explicit JSON presentation
-  payloads. Retained metrics edits carry typed cloud mutation descriptors and
-  never write a local dictionary or SQLite row;
+- payment and metrics publish their own native runtime rows; project-budget and
+  cost-report publish their own JSON widget payloads. None may substitute a
+  shared cost-summary record. Retained metrics edits carry typed cloud mutation
+  descriptors and never write a local dictionary or SQLite row;
 - all async PostgreSQL components share one bounded pool and report pool-wait
   metrics; source transaction pages use revision-bound keyset cursors and
-  reject the retired nonzero offset;
+  reject the retired nonzero offset. Derived analysis rows are bounded and
+  reused only for the same organization/view/exact projection revision/scope
+  hash after per-page metadata validation;
 - source snapshot manifests and their rows are read in the same repeatable-read
   transaction. Migration 031 backfills manifests for existing source snapshots;
 - change-event history and diagnostics are pruned at 180 days by the single
@@ -114,6 +125,28 @@ cloud-only desktop runtime:
   snapshot, with PostgreSQL contract id/name/preview/download URLs and an exact
   link revision. Pagination fails closed if those links change mid-snapshot;
   desktop callers never consult a local contract DAO.
+
+Migration `042_ramp_identity_v2.sql` adds the approved full-form Ramp contract:
+
+- `other_ramp` and `construction_ramp` each validate their own headers, then
+  normalize into one Ramp business collection;
+- `Receipts Link` is the required parent identity; an optional
+  `Transaction Link` must be byte-for-byte equal when present;
+- stable fingerprint, persistent occurrence ordinal, canonical-content hash
+  and raw-row audit hash have separate roles;
+- preview/confirm is collection-revision bound and unresolved duplicate
+  ambiguity cannot write;
+- exact full-file retransmission may create an audit receipt but creates no
+  source row, business revision, projection or compute job;
+- form-scoped retirement preserves source history and manual overlays rather
+  than physically deleting them.
+
+Formal 2.2.2 BUSINESS evidence uses the composite Oracle: exact 2.1.27 only
+for project/vendor/Cost Code recognition, exact 2.2.0 P1 for other calculation
+and user behavior, then approved 2.2.2 overrides. It compares the raw,
+revision-bound shipping surfaces for all fourteen views—including the four
+widget presentations—rather than treating producer-synthesized view JSON as
+runtime proof.
 
 Migration 031 is deliberately an additive release migration, not a replacement
 for the approved production business-schema baseline. It creates only the

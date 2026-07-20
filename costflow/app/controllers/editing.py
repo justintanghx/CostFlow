@@ -505,8 +505,14 @@ class EditingMixin:
         if (
             hasattr(self, "_v2_cloud_authority_active")
             and self._v2_cloud_authority_active()
-            and self._v2_submit_authoritative_cell_edit(row_id, col_key, old, new)
         ):
+            submitted = self._v2_submit_authoritative_cell_edit(
+                row_id, col_key, old, new
+            )
+            if not submitted:
+                self._v2_reject_local_business_authority(
+                    "Cloud session is unavailable; edit rejected."
+                )
             return
         import time as _t
 
@@ -673,6 +679,15 @@ class EditingMixin:
         ``value`` = 要写入的值; ``prev_value`` = 被它替换掉的旧值(供需要 old/new 的保存函数
         正确记「修改记录」)。派发逻辑与 ``_v2_on_cell_edited`` 历史上各主数据/覆盖分支保持
         逐字一致(只把 old→prev_value, new→value)。"""
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            self._v2_reject_local_business_authority(
+                "Legacy undo/edit state is not authoritative in cloud mode; "
+                "edit rejected."
+            )
+            return
         rid = str(row_id or "")
         if rid.startswith("project-info-"):
             if rid.startswith("project-info-draft-"):
@@ -1020,10 +1035,9 @@ class EditingMixin:
         if not project_id or self._costflow_db is None:
             return
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
 
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
+            decision = self._v2_permission_decision(
                 ACTION_EDIT_BUSINESS,
                 scope={"project_id": project_id},
             )
@@ -1161,10 +1175,11 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
 
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(), ACTION_EDIT_BUSINESS, scope={"project_id": project_id}
+            decision = self._v2_permission_decision(
+                ACTION_EDIT_BUSINESS,
+                scope={"project_id": project_id},
             )
             if not decision.allowed:
                 QMessageBox.warning(self, "项目信息表", f"当前用户无编辑权限：\n{decision.reason}")
@@ -1300,11 +1315,9 @@ class EditingMixin:
             self._v2_refresh_grid()
             return
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
 
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(), ACTION_EDIT_BUSINESS
-            )
+            decision = self._v2_permission_decision(ACTION_EDIT_BUSINESS)
             if not decision.allowed:
                 QMessageBox.warning(self, "供应商视角", f"当前用户无编辑权限：\n{decision.reason}")
                 self._v2_refresh_grid()
@@ -1486,11 +1499,9 @@ class EditingMixin:
             return
         try:
             from costflow.services.business_api_master_mutations import (
+                BusinessApiPermissionReadAdapter,
                 BusinessApiProjectRepositoryAdapter,
                 NoopBusinessMutationAdapter,
-            )
-            from costflow.services.business_api_read_models import (
-                business_api_read_models_enabled,
             )
             from costflow.services.repository_adapters import (
                 RecordingCacheStatusAdapter,
@@ -1503,19 +1514,28 @@ class EditingMixin:
                 ProjectMasterEditUseCase,
             )
 
-            if business_api_read_models_enabled(self._costflow_db):
+            if self._v2_business_api_mode():
+                from costflow.services.permission_contract import ACTION_EDIT_MAPPING
+
                 repo = BusinessApiProjectRepositoryAdapter(
                     self._costflow_db,
                     getattr(self, "_costflow_cloud", None),
                 )
+                permissions = BusinessApiPermissionReadAdapter(
+                    lambda project_id: self._v2_permission_decision(
+                        ACTION_EDIT_MAPPING,
+                        scope={"project_id": project_id},
+                    )
+                )
                 business = NoopBusinessMutationAdapter()
             else:
                 repo = SQLiteProjectRepositoryAdapter(self._costflow_db)
+                permissions = SQLitePermissionReadAdapter(self._costflow_db)
                 business = SQLiteBusinessMutationAdapter(self._costflow_db)
             result = ProjectMasterEditUseCase(
                 projects=repo,
                 mutations=repo,
-                permissions=SQLitePermissionReadAdapter(self._costflow_db),
+                permissions=permissions,
                 business=business,
                 cache=RecordingCacheStatusAdapter(),
             ).execute(
@@ -1561,11 +1581,9 @@ class EditingMixin:
         row_cells = getattr(row, "cells", {}) or {}
         try:
             from costflow.services.business_api_master_mutations import (
+                BusinessApiPermissionReadAdapter,
                 BusinessApiVendorRepositoryAdapter,
                 NoopBusinessMutationAdapter,
-            )
-            from costflow.services.business_api_read_models import (
-                business_api_read_models_enabled,
             )
             from costflow.services.repository_adapters import (
                 RecordingCacheStatusAdapter,
@@ -1575,19 +1593,28 @@ class EditingMixin:
             )
             from costflow.services.use_cases import VendorMasterEditCommand, VendorMasterEditUseCase
 
-            if business_api_read_models_enabled(self._costflow_db):
+            if self._v2_business_api_mode():
+                from costflow.services.permission_contract import ACTION_EDIT_MAPPING
+
                 repo = BusinessApiVendorRepositoryAdapter(
                     self._costflow_db,
                     getattr(self, "_costflow_cloud", None),
                 )
+                permissions = BusinessApiPermissionReadAdapter(
+                    lambda _project_id: self._v2_permission_decision(
+                        ACTION_EDIT_MAPPING,
+                        scope={},
+                    )
+                )
                 business = NoopBusinessMutationAdapter()
             else:
                 repo = SQLiteVendorRepositoryAdapter(self._costflow_db)
+                permissions = SQLitePermissionReadAdapter(self._costflow_db)
                 business = SQLiteBusinessMutationAdapter(self._costflow_db)
             result = VendorMasterEditUseCase(
                 vendors=repo,
                 mutations=repo,
-                permissions=SQLitePermissionReadAdapter(self._costflow_db),
+                permissions=permissions,
                 business=business,
                 cache=RecordingCacheStatusAdapter(),
             ).execute(
@@ -2873,10 +2900,9 @@ class EditingMixin:
         if not project_id or project_id.startswith("unconfirmed"):
             return
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
 
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
+            decision = self._v2_permission_decision(
                 ACTION_EDIT_BUSINESS,
                 scope={"project_id": project_id},
             )

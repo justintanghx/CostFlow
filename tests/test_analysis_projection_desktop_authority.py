@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from costflow.app.controllers.filtering import FilteringMixin
+from costflow.app.controllers.grid_controller import GridMixin
 from costflow.db import SettingsDAO, open_db
 from costflow.services import business_api_read_models as read_models
 from costflow.services.business_api_client import (
@@ -14,6 +18,8 @@ from costflow.services.business_api_client import (
     ConditionalReadResult,
 )
 from costflow.services.business_api_read_cache import BusinessApiReadCache
+from costflow.views.grid_columns import ViewMode, visible_columns
+from costflow.views.presenter import build_footer_row
 
 
 class _TestProtector:
@@ -51,15 +57,55 @@ def _canonical_hash(payload: dict) -> str:
 
 
 def _row(row_key: str, *, amount: float = 10.0) -> dict:
+    cost_code = row_key.removeprefix("scope:")
     return {
         "row_key": row_key,
         "section": "confirmed",
-        "group_key": row_key.removeprefix("scope:"),
+        "group_key": cost_code,
         "values": {
-            "scope_cost_code": row_key.removeprefix("scope:"),
+            "row_kind": "header",
+            "parent_row_key": "",
+            "cost_code_level": 3,
+            "is_group": True,
+            "merge_group": f"cc-{cost_code}",
+            "scope_cost_code": cost_code,
+            "cost_code_description": "Scope",
+            "cost_code_description_zh": "范围",
+            "bg_amount": "100.00",
+            "subject_dynamic_cost": "100.00",
+            "subject_incurred_dynamic_cost": f"{amount:,.2f}",
+            "subject_unincurred_dynamic_cost": f"{100 - amount:,.2f}",
+            "subject_budget_overrun": "0.00",
+            "subject_budget_surplus": f"{100 - amount:,.2f}",
+            "subject_contract_names": "",
+            "subject_contract_amount": "",
+            "subject_contract_commitment": 0.0,
+            "footer_own": {
+                "bg_amount": 100.0,
+                "subject_incurred_dynamic_cost": amount,
+                "subject_unincurred_dynamic_cost": 100 - amount,
+                "subject_dynamic_cost": 100.0,
+                "subject_budget_overrun": 0.0,
+                "subject_budget_surplus": 100 - amount,
+                "subject_contract_amount": 0.0,
+            },
             "flow_count": 1,
-            "split_amount": amount,
-            "flow_cost_codes": row_key.removeprefix("scope:"),
+            "flow_amount": f"{amount:,.2f}",
+            "split_amount": f"{amount:,.2f}",
+            "source_key": "",
+            "record_key": "",
+            "row_id": "",
+            "record_id": 0,
+            "project_id": "",
+            "project_name": "",
+            "request_no": "",
+            "flow_type": "",
+            "flow_status": "",
+            "vendor_name": "",
+            "flow_reason": "",
+            "flow_details": "",
+            "flow_cost_code": "",
+            "contract_ids": [],
         },
     }
 
@@ -79,13 +125,15 @@ def _envelope(
 ) -> dict:
     components = component_revisions or {
         "flow": 7,
+        "project_rollup": 8,
+        "contract_rollup": 9,
         "cost_code_count": 3,
         "cost_code_revision_sum": 9,
         "project_count": 1,
         "project_revision_sum": 2,
     }
     payload = {
-        "schema_version": "analysis_projection.v1",
+        "schema_version": "analysis_projection.v2",
         "view_key": view_key,
         "projection_revision": revision,
         "component_revisions": components,
@@ -113,6 +161,36 @@ def _envelope(
 
 def _etag(envelope: dict) -> str:
     return f'"{envelope["payload"]["canonical_hash"]}"'
+
+
+def _legacy_v1_aggregate() -> dict:
+    payload = {
+        "schema_version": "analysis_projection.v1",
+        "view_key": "cost_code",
+        "projection_revision": "projection-v1",
+        "component_revisions": {"flow": 6},
+        "generated_at": "2026-07-10T00:00:00+00:00",
+        "project_ids": ["P-1"],
+        "rows": [],
+        "limit": 2,
+        "has_more": False,
+        "next_cursor": "",
+        "page_canonical_hashes": ["v1-page"],
+        "complete": True,
+    }
+    payload["aggregate_hash"] = _canonical_hash(payload)
+    return {
+        "read_model": "analysis_projection",
+        "snapshot_version": "analysis_projection:projection-v1",
+        "generated_at": payload["generated_at"],
+        "scope": {
+            "view_key": "cost_code",
+            "project_ids": ["P-1"],
+            "limit": 2,
+            "cursor": "",
+        },
+        "payload": payload,
+    }
 
 
 class _PagedClient:
@@ -266,7 +344,167 @@ def test_analysis_projection_304_revalidates_complete_encrypted_cache(
     ]
 
 
-def test_analysis_projection_transport_failure_uses_only_complete_stale_cache(
+def test_v1_verified_cache_is_never_displayed_and_forces_online_v2_revalidation(
+    tmp_path, monkeypatch
+) -> None:
+    db = _db(tmp_path)
+    cache = _cache(tmp_path)
+    key = read_models.analysis_projection_cache_key_for_desktop(
+        None,
+        view_key="cost_code",
+        project_ids=("P-1",),
+        page_size=2,
+    )
+    cache.put(key, _legacy_v1_aggregate(), etag='"v1-etag"')
+    page = _envelope(rows=[_row("scope:v2")], has_more=False)
+    client = _PagedClient(
+        [ConditionalReadResult(page, 200, _etag(page), False)]
+    )
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: client,
+    )
+
+    result = read_models.load_analysis_projection_for_desktop(
+        db,
+        None,
+        view_key="cost_code",
+        project_ids=("P-1",),
+        page_size=2,
+        cache=cache,
+    )
+
+    assert result.source == "api_live"
+    assert result.rows == (_row("scope:v2"),)
+    assert client.calls[0]["etag"] == '"v1-etag"'
+
+
+def test_v1_cache_is_fail_closed_when_online_revalidation_is_unavailable(
+    tmp_path, monkeypatch
+) -> None:
+    db = _db(tmp_path)
+    cache = _cache(tmp_path)
+    key = read_models.analysis_projection_cache_key_for_desktop(
+        None,
+        view_key="cost_code",
+        project_ids=("P-1",),
+        page_size=2,
+    )
+    cache.put(key, _legacy_v1_aggregate(), etag='"v1-etag"')
+
+    class _OfflineClient:
+        def is_available(self) -> bool:
+            return True
+
+        def read_analysis_projection_page(self, **_kwargs):
+            raise BusinessApiUnavailable("network offline")
+
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: _OfflineClient(),
+    )
+
+    result = read_models.load_analysis_projection_for_desktop(
+        db,
+        None,
+        view_key="cost_code",
+        project_ids=("P-1",),
+        page_size=2,
+        cache=cache,
+    )
+
+    assert result.source == "api_unavailable"
+    assert result.rows == ()
+    assert "incomplete" in result.diagnostic
+
+
+def test_cost_code_footer_uses_header_own_facts_and_never_detail_copies() -> None:
+    header = _row("scope:01-00-0010", amount=30.0)
+    first_detail = deepcopy(header)
+    first_detail["row_key"] = "detail:speed:record-1:leaf-1"
+    first_detail["values"].update(
+        {
+            "row_kind": "detail",
+            "parent_row_key": "scope:01-00-0010",
+            "cost_code_level": 4,
+            "is_group": False,
+            "footer_own": {},
+            "subject_contract_commitment": 0.0,
+            "bg_amount": "",
+            "flow_amount": "100.00",
+            "split_amount": "10.00",
+            "source_key": "speed",
+            "record_key": "record-1",
+            "row_id": "leaf-1",
+            "record_id": 77,
+        }
+    )
+    second_detail = deepcopy(first_detail)
+    second_detail["row_key"] = "detail:speed:record-1:leaf-2"
+    second_detail["values"]["row_id"] = "leaf-2"
+    second_detail["values"]["split_amount"] = "20.00"
+    result = SimpleNamespace(
+        rows=(header, first_detail, second_detail),
+        view_key="cost_code",
+        source="api_cache",
+    )
+    harness = SimpleNamespace(
+        _business_api_analysis_projection_result=result,
+        _business_api_analysis_projection_state="api_cache",
+        _v2_view_mode=ViewMode.COST_CODE,
+    )
+
+    rows = GridMixin._v2_cloud_analysis_projection_rows(harness)
+    footer = build_footer_row(
+        rows,
+        visible_columns(ViewMode.COST_CODE),
+        ViewMode.COST_CODE,
+    )
+
+    assert footer is not None
+    assert footer.cells["bg_amount"] == "100.00"
+    assert footer.cells["subject_incurred_dynamic_cost"] == "30.00"
+    assert footer.cells["subject_dynamic_cost"] == "100.00"
+    assert footer.cells["flow_amount"] == "100.00"
+    assert footer.cells["split_amount"] == "30.00"
+    assert rows[1].raw_cells["__footer_own"] == {}
+    assert "footer_own" not in rows[1].cells
+
+
+def test_verified_v2_rows_sort_locally_without_another_api_read() -> None:
+    result = SimpleNamespace(
+        rows=(
+            _row("scope:02", amount=20.0),
+            _row("scope:01", amount=10.0),
+        ),
+        view_key="cost_code",
+        source="api_cache",
+    )
+
+    class _NoNetwork:
+        def read_analysis_projection_page(self, **_kwargs):
+            raise AssertionError("verified-revision sorting must not access the network")
+
+    harness = SimpleNamespace(
+        _business_api_analysis_projection_result=result,
+        _business_api_analysis_projection_state="api_cache",
+        _v2_view_mode=ViewMode.COST_CODE,
+        _v2_grid_header_filters={},
+        _v2_grid_header_sorts={"cc_code": "asc"},
+        _v2_dyn_grid=None,
+        _business_api_client=_NoNetwork(),
+        _v2_keep_just_added_ledger_rows=lambda _all, filtered: filtered,
+    )
+
+    rows = GridMixin._v2_cloud_analysis_projection_rows(harness)
+    sorted_rows = FilteringMixin._v2_apply_header_filters_to_rows(harness, rows)
+
+    assert [row.cells["cc_code"] for row in sorted_rows] == ["01", "02"]
+
+
+def test_analysis_projection_transport_failure_hides_persisted_cache(
     tmp_path, monkeypatch
 ) -> None:
     db = _db(tmp_path)
@@ -313,8 +551,8 @@ def test_analysis_projection_transport_failure_uses_only_complete_stale_cache(
         cache=cache,
     )
 
-    assert result.source == "api_cache_stale"
-    assert result.stale is True
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.stale is False
     assert result.rows == ()
     assert "network offline" in result.diagnostic
 

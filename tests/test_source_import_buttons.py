@@ -122,6 +122,7 @@ def test_manual_import_cancelled_is_noop(loaded_window, monkeypatch):
 
     window = loaded_window
     window._manual_import_done = False
+    monkeypatch.setattr(window, "_choose_ramp_form", lambda: "other_ramp")
     # 用户取消选择文件 → 返回 False, 不标记导入。
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
     assert window._import_source_artifact_manual(SOURCE_RAMP) is False
@@ -133,7 +134,7 @@ def test_flow_api_adapter_builder_when_enabled(loaded_window, monkeypatch):
     captured = {}
 
     class _FakeAdapter:
-        def __init__(self, db, cloud):
+        def __init__(self, db, cloud, **_kwargs):
             captured["db"] = db
             captured["cloud"] = cloud
 

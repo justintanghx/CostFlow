@@ -578,6 +578,36 @@ class AnalysisMixin:
     def _v2_open_scoped_project_type_picker(self) -> None:
         self._v2_open_scoped_profile_picker("project_type")
 
+    def _v2_scoped_workbench_authority_available(self) -> bool:
+        """Expose why a scoped workbench cannot use authoritative business data."""
+        if (
+            hasattr(self, "_v2_cloud_authority_active")
+            and self._v2_cloud_authority_active()
+        ):
+            runtime = getattr(self, "_v2_cloud_runtime_instance", lambda: None)()
+            if runtime is not None:
+                return True
+            message = "Cloud session is unavailable; scoped business data is hidden."
+            self.lbl_table_hint.setText(message)
+            self.lbl_table_hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            QMessageBox.warning(self, "Cloud scope unavailable", message)
+            return False
+        if self._costflow_db is None:
+            QMessageBox.warning(self, "独立作用域窗口", "数据库未初始化。")
+            return False
+        from costflow.recovery.runtime_mode import local_flow_recovery_explicitly_enabled
+
+        if not local_flow_recovery_explicitly_enabled(self._costflow_db):
+            message = (
+                "Scoped workbench requires a verified cloud scope snapshot; "
+                "stale or local business-data fallback is disabled."
+            )
+            self.lbl_table_hint.setText(message)
+            self.lbl_table_hint.setStyleSheet("color: #b3261e; font-weight: bold;")
+            QMessageBox.warning(self, "Cloud scope unavailable", message)
+            return False
+        return True
+
     def _v2_open_scoped_profile_picker(self, field_key: str) -> None:
         from costflow.services.i18n import label as _label
         from costflow.services.i18n import t
@@ -587,18 +617,42 @@ class AnalysisMixin:
             "project_type": "nav.project_type",
         }.get(field_key, "dlg.scoped.scope.project_id")
         title = t("dlg.scoped.picker.title").format(scope=t(scope_key))
-        if self._costflow_db is None:
-            QMessageBox.warning(self, title, _label("数据库未初始化。"))
-            return
-        rows = self._costflow_db.fetchall(
-            f"""
-            SELECT DISTINCT {field_key} AS value
-            FROM cloud_project_profile
-            WHERE org_id='local' AND is_deleted=0 AND COALESCE({field_key}, '') <> ''
-            ORDER BY {field_key}
-            """
-        )
-        values = [str(row["value"]) for row in rows if str(row["value"] or "").strip()]
+        if self._v2_cloud_authority_active():
+            catalog = dict(getattr(self, "_nav_cloud_project_catalog", {}) or {})
+            revision = str(
+                getattr(self, "_nav_cloud_project_catalog_revision", "") or ""
+            ).strip()
+            if not catalog or not revision:
+                QMessageBox.warning(
+                    self,
+                    title,
+                    "Verified cloud project catalog is unavailable; local fallback is disabled.",
+                )
+                return
+            values = sorted(
+                {
+                    str(item.get(field_key) or "").strip()
+                    for item in catalog.values()
+                    if str(item.get(field_key) or "").strip()
+                }
+            )
+        else:
+            if self._costflow_db is None:
+                QMessageBox.warning(self, title, _label("数据库未初始化。"))
+                return
+            rows = self._costflow_db.fetchall(
+                f"""
+                SELECT DISTINCT {field_key} AS value
+                FROM cloud_project_profile
+                WHERE org_id='local' AND is_deleted=0 AND COALESCE({field_key}, '') <> ''
+                ORDER BY {field_key}
+                """
+            )
+            values = [
+                str(row["value"])
+                for row in rows
+                if str(row["value"] or "").strip()
+            ]
         if not values:
             QMessageBox.information(self, title, "当前没有可选择的值。")
             return
@@ -687,11 +741,9 @@ class AnalysisMixin:
         if self._costflow_db is None:
             return False
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
 
-            # Phase 1.5 权限闸: 用真实操作者(离线/未登录仍是 local=super_admin)。
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
+            decision = self._v2_permission_decision(
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
@@ -1041,11 +1093,9 @@ class AnalysisMixin:
         if self._costflow_db is None:
             return False
         try:
-            from costflow.services.permissions import ACTION_EDIT_BUSINESS, PermissionService
+            from costflow.services.permission_contract import ACTION_EDIT_BUSINESS
 
-            # Phase 1.5 权限闸: 用真实操作者(离线/未登录仍是 local=super_admin)。
-            decision = PermissionService(self._costflow_db).check(
-                self._current_user_id(),
+            decision = self._v2_permission_decision(
                 ACTION_EDIT_BUSINESS,
                 scope={},
             )
@@ -1562,6 +1612,23 @@ class AnalysisMixin:
             self._v2_open_ai_cost_summary()
             return
 
+        if action_id == "manual_import.format_help":
+            from costflow.services.i18n import t
+
+            try:
+                from costflow.views.import_help_dialog import ImportHelpDialog
+
+                ImportHelpDialog(self).exec()
+            except Exception as exc:  # noqa: BLE001 — user action must fail visibly
+                QMessageBox.warning(
+                    self,
+                    t("dlg.import_help.open_failed_title", "导入格式说明"),
+                    t("dlg.import_help.open_failed", "无法打开导入格式说明：\n{error}").format(
+                        error=str(exc)
+                    ),
+                )
+            return
+
         # --- 自动更新数据库 ---
         if action_id == "auto_update.speed_lark":
             self.start_lark_data_refresh(sources={SOURCE_SPEED_LARK})
@@ -1930,10 +1997,17 @@ class AnalysisMixin:
         self._apply_business_api_analysis_projection_result(result)
         self._v2_refresh_grid()
 
-    def _on_business_api_analysis_projection_failed(self, generation: int, error: str) -> None:
+    def _on_business_api_analysis_projection_failed(self, generation: int, error: object) -> None:
         guard = getattr(self, "_business_api_analysis_projection_guard", None)
         if guard is None or not guard.is_current(generation):
             return
+        from costflow.services.business_api_client import BusinessApiAuthError
+
+        if isinstance(error, BusinessApiAuthError):
+            session_lost = getattr(self, "_v2_queue_business_api_session_lost", None)
+            if callable(session_lost):
+                session_lost(error)
+                return
         view_key = self._v2_analysis_projection_view_key()
         if not view_key:
             return
@@ -1955,22 +2029,22 @@ class AnalysisMixin:
 
     def _apply_business_api_analysis_projection_result(self, result) -> None:
         source = str(getattr(result, "source", "") or "")
-        if source == "api_unavailable":
+        if source == "api_unavailable" or source == "api_cache_stale" or bool(
+            getattr(result, "stale", False)
+        ):
             self._set_business_api_analysis_projection_unavailable(
                 str(getattr(result, "view_key", "") or ""),
                 str(getattr(result, "diagnostic", "") or ""),
             )
             return
-        if source not in {"api_live", "api_cache", "api_cache_stale"}:
+        if source not in {"api_live", "api_cache"}:
             self._set_business_api_analysis_projection_unavailable(
                 str(getattr(result, "view_key", "") or ""),
                 "Business API analysis projection returned an invalid source",
             )
             return
         self._business_api_analysis_projection_result = result
-        self._business_api_analysis_projection_state = (
-            "api_cache_stale" if bool(getattr(result, "stale", False)) else source
-        )
+        self._business_api_analysis_projection_state = source
         self._business_api_analysis_projection_view_key = str(result.view_key or "")
         self._business_api_analysis_projection_read_only = True
         self._business_api_analysis_projection_error = str(result.diagnostic or "")
@@ -2737,6 +2811,7 @@ class AnalysisMixin:
         failed = 0
         imported = 0
         skipped = 0
+        close_cancelled = False
         self._v2_business_import_batch_active = True
         try:
             for file_path in paths:
@@ -2746,6 +2821,9 @@ class AnalysisMixin:
                     file_path=file_path,
                     title=title,
                 )
+                if status == "close_cancelled":
+                    close_cancelled = True
+                    break
                 if status == "confirmed":
                     confirmed += 1
                     response = payload if isinstance(payload, dict) else {}
@@ -2768,6 +2846,8 @@ class AnalysisMixin:
         finally:
             self._v2_business_import_batch_active = False
 
+        if close_cancelled:
+            return
         if confirmed:
             try:
                 self._v2_refresh_after_business_import(import_type)
@@ -2851,6 +2931,8 @@ class AnalysisMixin:
 
         if worker is not getattr(self, "_v2_business_import_worker", None):
             return
+        if bool(getattr(worker, "close_cancel_requested", False)):
+            return
         try:
             decision = QMessageBox.question(
                 self,
@@ -2872,6 +2954,8 @@ class AnalysisMixin:
     def _v2_on_business_import_confirmed(self, worker, response: dict) -> None:
         if worker is not getattr(self, "_v2_business_import_worker", None):
             return
+        if bool(getattr(worker, "close_cancel_requested", False)):
+            return
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("confirmed", response)
         self._v2_quit_business_import_loop()
@@ -2879,12 +2963,16 @@ class AnalysisMixin:
     def _v2_on_business_import_cancelled(self, worker, response: dict) -> None:
         if worker is not getattr(self, "_v2_business_import_worker", None):
             return
+        if bool(getattr(worker, "close_cancel_requested", False)):
+            return
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("cancelled", response)
         self._v2_quit_business_import_loop()
 
     def _v2_on_business_import_failed(self, worker, error: Exception) -> None:
         if worker is not getattr(self, "_v2_business_import_worker", None):
+            return
+        if bool(getattr(worker, "close_cancel_requested", False)):
             return
         self._v2_business_import_terminal = True
         self._v2_business_import_result = ("failed", error)
@@ -2894,6 +2982,11 @@ class AnalysisMixin:
         if worker is not getattr(self, "_v2_business_import_worker", None):
             return
         if not getattr(self, "_v2_business_import_terminal", False):
+            if bool(getattr(worker, "close_cancel_requested", False)):
+                self._v2_business_import_terminal = True
+                self._v2_business_import_result = ("close_cancelled", None)
+                self._v2_quit_business_import_loop()
+                return
             failure = getattr(worker, "failure", None)
             if failure is not None:
                 self._v2_on_business_import_failed(worker, failure)
@@ -2924,7 +3017,7 @@ class AnalysisMixin:
             self._v2_refresh_all_views()
 
     def _v2_import_contract_ledger(self) -> None:
-        from costflow.services.permissions import ACTION_IMPORT_CONTRACT_LEDGER
+        from costflow.services.permission_contract import ACTION_IMPORT_CONTRACT_LEDGER
 
         if self._v2_guard_import(ACTION_IMPORT_CONTRACT_LEDGER, "contract ledger import"):
             self._v2_upload_import_file_to_cloud(
@@ -2933,7 +3026,7 @@ class AnalysisMixin:
             )
 
     def _v2_import_project_areas(self) -> None:
-        from costflow.services.permissions import ACTION_IMPORT_PROJECT_AREA
+        from costflow.services.permission_contract import ACTION_IMPORT_PROJECT_AREA
 
         if self._v2_guard_import(ACTION_IMPORT_PROJECT_AREA, "project area import"):
             self._v2_upload_import_file_to_cloud(
@@ -2942,7 +3035,7 @@ class AnalysisMixin:
             )
 
     def _v2_import_worker_roster(self) -> None:
-        from costflow.services.permissions import ACTION_IMPORT_WORKER_ROSTER
+        from costflow.services.permission_contract import ACTION_IMPORT_WORKER_ROSTER
 
         if self._v2_guard_import(ACTION_IMPORT_WORKER_ROSTER, "worker roster import"):
             self._v2_upload_import_file_to_cloud(
@@ -2951,7 +3044,7 @@ class AnalysisMixin:
             )
 
     def _v2_import_off_process_cost(self) -> None:
-        from costflow.services.permissions import ACTION_IMPORT_OFF_PROCESS_COST
+        from costflow.services.permission_contract import ACTION_IMPORT_OFF_PROCESS_COST
 
         if self._v2_guard_import(ACTION_IMPORT_OFF_PROCESS_COST, "off-process cost import"):
             self._v2_upload_import_file_to_cloud(
@@ -2977,7 +3070,7 @@ class AnalysisMixin:
             return
         if kind == "project":
             from costflow.services.i18n import t
-            from costflow.services.permissions import ACTION_IMPORT_PROJECT_MASTER
+            from costflow.services.permission_contract import ACTION_IMPORT_PROJECT_MASTER
 
             choice = QMessageBox(self)
             choice.setObjectName("project_info_import_choice_dialog")
@@ -3007,7 +3100,7 @@ class AnalysisMixin:
                 )
             return
         if kind == "vendor":
-            from costflow.services.permissions import ACTION_IMPORT_VENDOR_MASTER
+            from costflow.services.permission_contract import ACTION_IMPORT_VENDOR_MASTER
 
             if self._v2_guard_import(ACTION_IMPORT_VENDOR_MASTER, "vendor master import"):
                 self._v2_upload_import_file_to_cloud(
@@ -3018,7 +3111,7 @@ class AnalysisMixin:
         QMessageBox.information(self, "Import", "This view has no supported cloud file import.")
 
     def _v2_import_scope_file(self) -> None:
-        from costflow.services.permissions import ACTION_IMPORT_COST_CODE_DICT
+        from costflow.services.permission_contract import ACTION_IMPORT_COST_CODE_DICT
 
         if self._v2_guard_import(ACTION_IMPORT_COST_CODE_DICT, "cost-code dictionary import"):
             self._v2_upload_import_file_to_cloud(
@@ -3028,7 +3121,7 @@ class AnalysisMixin:
 
     def _v2_import_project_budget(self) -> None:
         """Import budget workbooks through the authoritative version mutation seam."""
-        from costflow.services.permissions import ACTION_IMPORT_BUDGET
+        from costflow.services.permission_contract import ACTION_IMPORT_BUDGET
 
         if not self._v2_guard_import(ACTION_IMPORT_BUDGET, "project budget import"):
             return
@@ -5395,6 +5488,9 @@ class AnalysisMixin:
             return set()
 
     def _v2_analysis_overrides(self) -> dict:
+        self._v2_assert_local_analysis_authority_allowed(
+            "read local analysis overrides"
+        )
         try:
             scope_key = self._v2_active_scope_single_project_id()
             if not scope_key:
@@ -5409,6 +5505,9 @@ class AnalysisMixin:
         """两路合并: 新表 cloud_cost_code_overrides (当前 scope 单项目时, 含 lazy 迁移) 覆盖在
         旧 settings.analysis_overrides JSON blob (其它范围/历史数据) 之上。owner 2026-06-24 大改造:
         新表为权威源, 旧 blob 作过渡期兜底; M5 阶段彻底切干净。"""
+        self._v2_assert_local_analysis_authority_allowed(
+            "read uncached local analysis overrides"
+        )
         if self._costflow_db is None:
             return {}
         merged: dict = {}
@@ -5443,6 +5542,9 @@ class AnalysisMixin:
         return merged
 
     def _v2_save_analysis_override(self, row_id: str, col_key: str, value: str) -> None:
+        self._v2_assert_local_analysis_authority_allowed(
+            "write local analysis overrides"
+        )
         if self._costflow_db is None:
             return
         try:
@@ -5484,8 +5586,25 @@ class AnalysisMixin:
             return None
         return None
 
+    def _v2_assert_local_analysis_authority_allowed(self, operation: str) -> None:
+        """Keep the legacy recovery/dev seam unreachable from shipping cloud UI."""
+        authority_active = getattr(self, "_v2_cloud_authority_active", None)
+        if not callable(authority_active) or not authority_active():
+            return
+        detail = (
+            "Local analysis authority is disabled while cloud authority is active: "
+            f"{str(operation or 'business access')}."
+        )
+        reject = getattr(self, "_v2_reject_local_business_authority", None)
+        if callable(reject):
+            reject(detail)
+        raise RuntimeError(detail)
+
     def _v2_cost_code_override_service(self):
         """惰性初始化 CostCodeOverrideService 单例(与 main_window 同生命周期)。"""
+        self._v2_assert_local_analysis_authority_allowed(
+            "open local cost-code override service"
+        )
         if self._costflow_db is None:
             return None
         svc = getattr(self, "_cost_code_override_service", None)
@@ -5529,6 +5648,9 @@ class AnalysisMixin:
         若该码在 cost_codes 字典里有后代 → set_parent(级联软删后代叶子覆盖); 否则 set_leaf
         (顺手作废祖先覆盖)。两者在 CostCodeOverrideService 内部统一审计 + 同步入队。
         """
+        self._v2_assert_local_analysis_authority_allowed(
+            "write local cost-code override"
+        )
         try:
             rid = str(row_id or "")
             if not rid.startswith("cc-"):

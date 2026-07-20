@@ -39,6 +39,17 @@ class VendorFuzzyMatchTest(unittest.TestCase):
         self.assertEqual(r.vendor_name, "Armando Paz")
         self.assertEqual(r.method, "exact_name")
 
+    def test_equal_vendor_scores_keep_2_1_27_ambiguous_state(self):
+        idx = _idx(["Acme Supply East", "Acme Supply West"])
+
+        r = idx.resolve_one("Acme Supply")
+
+        self.assertEqual(r.vendor_id, "")
+        self.assertEqual(r.vendor_name, "")
+        self.assertEqual(r.method, "tokens")
+        self.assertEqual(r.state, "ambiguous")
+        self.assertEqual(r.score, 1.0)
+
     def test_short_tokens_not_fuzzed(self):
         # 短 token(<4)不做模糊: Li/Lu 不算近似, 仅 Wang 对上(1/2)→ 不匹配。
         idx = _idx(["Li Wang", "Other Co"])

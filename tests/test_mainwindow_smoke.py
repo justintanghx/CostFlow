@@ -11,9 +11,19 @@ between ``CostFlow.py`` and the ``costflow`` package, one of these fails.
 from __future__ import annotations
 
 import re
+import threading
+import time
+from types import MappingProxyType, SimpleNamespace
 
-from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtWidgets import QDialog, QLabel, QLineEdit, QPushButton
+from PyQt6.QtCore import QPoint, Qt, QThread
+from PyQt6.QtWidgets import (
+    QDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+)
 
 from costflow.views.grid_columns import ViewMode
 
@@ -35,6 +45,51 @@ def _record_rows(window):
 def _select_projects(window, projects):
     window._v2_project_filter.set_confirmed_names(projects, emit=False)
     window._v2_apply_filters(immediate=True)
+
+
+def _wait_until(qapp, predicate, timeout: float = 2.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        qapp.processEvents()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    qapp.processEvents()
+    return bool(predicate())
+
+
+def _permission_snapshot_result(
+    read_models,
+    *,
+    user_id: str,
+    project_uids: tuple[str, ...],
+    allowed: bool,
+    reason: str,
+):
+    from costflow.services.permission_contract import RULE_OVERRIDABLE_ACTIONS
+
+    decisions = {
+        (project_uid, action): read_models.EditBusinessPermissionResult(
+            allowed=allowed,
+            reason=reason,
+            source="api_live",
+            snapshot_version="permission_self:test",
+        )
+        for project_uid in ("", *project_uids)
+        for action in RULE_OVERRIDABLE_ACTIONS
+    }
+    return read_models.BusinessPermissionSnapshotReadResult(
+        user_id=user_id,
+        project_uids=project_uids,
+        decisions=MappingProxyType(decisions),
+        source="api_live",
+        snapshot_versions=MappingProxyType(
+            {
+                project_uid: "permission_self:test"
+                for project_uid in ("", *project_uids)
+            }
+        ),
+    )
 
 
 def _first_filterable_section(window):
@@ -64,6 +119,44 @@ def test_construct_main_window(main_window):
     # (AI 大清洗: 原 test_local_ai_wiring_end_to_end 的文档抽取器接线已退役删除,
     # 此处保留通用「无选中→空列表」的冒烟断言。)
     assert main_window._v2_selected_records() == []
+
+
+def test_scoped_workbench_without_authority_fails_visibly(main_window, monkeypatch):
+    warnings: list[tuple[str, str]] = []
+    monkeypatch.setattr(main_window, "_v2_cloud_authority_active", lambda: False)
+    monkeypatch.setattr(
+        "costflow.recovery.runtime_mode.local_flow_recovery_explicitly_enabled",
+        lambda _db: False,
+    )
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(
+            lambda _parent, title, message, *args, **kwargs: warnings.append(
+                (str(title), str(message))
+            )
+            or QMessageBox.StandardButton.Ok
+        ),
+    )
+    monkeypatch.setattr(
+        main_window,
+        "_v2_prepare_scoped_workbench_data",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("unverified authority reached local scoped preparation")
+        ),
+    )
+
+    result = main_window._v2_open_scoped_cost_summary_window("project_id", "P-1")
+
+    assert result is None
+    assert warnings == [
+        (
+            "Cloud scope unavailable",
+            "Scoped workbench requires a verified cloud scope snapshot; "
+            "stale or local business-data fallback is disabled.",
+        )
+    ]
+    assert main_window.lbl_table_hint.text() == warnings[0][1]
 
 
 def test_language_toggle_retranslates_view_bar(main_window):
@@ -585,7 +678,11 @@ def test_cost_summary_applies_service_column_preferences(loaded_window):
     ]
 
 
-def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window, monkeypatch):
+def test_cost_summary_permission_denies_edit_visibility_and_save(
+    loaded_window,
+    monkeypatch,
+    qapp,
+):
     from costflow.db import SettingsDAO
     from costflow.services import business_api_read_models as read_models
     from costflow.services.project_views import PresentedRow, PresentedView
@@ -593,6 +690,7 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window, 
     window = loaded_window
     db = window._costflow_db
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window.session.apply_login(user_id="cost-summary-guest", roles=("guest",))
     db.execute(
         """
         INSERT OR REPLACE INTO cloud_profiles(
@@ -656,16 +754,22 @@ def test_cost_summary_permission_denies_edit_visibility_and_save(loaded_window, 
     )
     monkeypatch.setattr(
         read_models,
-        "load_edit_business_permission_for_desktop",
-        lambda db, cloud, user_id, project_uid: read_models.EditBusinessPermissionResult(
+        "load_business_permission_snapshot_for_desktop",
+        lambda _db, _cloud, *, user_id, project_uids:
+        _permission_snapshot_result(
+            read_models,
+            user_id=user_id,
+            project_uids=project_uids,
             allowed=False,
             reason="api denied",
-            source="api_live",
-            snapshot_version="permissions:permission-denied",
         ),
     )
 
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_v2_permission_snapshot_state") == "ready",
+    )
     row = next(r for r in _grid_rows(window) if r.raw_cells.get("project_id") == "RO-1")
     assert "summary_pending_cost" not in row.editable_override
 
@@ -931,18 +1035,22 @@ def test_project_info_permission_denies_edit_visibility_and_save(loaded_window):
     window = loaded_window
     db = window._costflow_db
     SettingsDAO(db).set(SETTING_BUSINESS_API_READ_MODELS, "0")
+    window.session.apply_login(user_id="pinfo-guest", roles=("guest",))
     db.execute(
         """
         INSERT OR REPLACE INTO cloud_profiles(
             user_id, org_id, display_name, email, status, created_at, updated_at
-        ) VALUES('local', 'local', 'Read Only Local', 'local@example.test', 'active', '1', '1')
+        ) VALUES(
+            'pinfo-guest', 'local', 'Read Only Guest',
+            'pinfo-guest@example.test', 'active', '1', '1'
+        )
         """
     )
     db.execute(
         """
         INSERT OR REPLACE INTO cloud_user_roles(
             user_id, org_id, role, created_at, updated_at, is_deleted
-        ) VALUES('local', 'local', 'guest', '1', '1', 0)
+        ) VALUES('pinfo-guest', 'local', 'guest', '1', '1', 0)
         """
     )
     db.execute(
@@ -958,7 +1066,10 @@ def test_project_info_permission_denies_edit_visibility_and_save(loaded_window):
             user_id, org_id, project_id, can_view, can_edit_profile,
             can_edit_mapping, can_import_budget, can_edit_contracts,
             can_generate_reports, created_at, updated_at, is_deleted
-        ) VALUES('local', 'local', 'PINFO-RO', 1, 0, 0, 0, 0, 0, '1', '1', 0)
+        ) VALUES(
+            'pinfo-guest', 'local', 'PINFO-RO',
+            1, 0, 0, 0, 0, 0, '1', '1', 0
+        )
         """
     )
 
@@ -981,7 +1092,7 @@ def test_project_info_permission_denies_edit_visibility_and_save(loaded_window):
     assert saved is None
 
 
-def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch):
+def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch, qapp):
     from PyQt6.QtWidgets import QDialog, QListWidget, QPushButton
 
     from costflow.db import FlowTransactionDAO, SettingsDAO, SyncQueueDAO
@@ -1170,6 +1281,7 @@ def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch
         QDialog.exec = capture_exec
         try:
             window._v2_open_mapping_editor(summary_row.row_id)
+            assert _wait_until(qapp, lambda: bool(captured_dialogs))
         finally:
             QDialog.exec = original_exec
         assert captured_dialogs
@@ -1214,6 +1326,442 @@ def test_project_mapping_editor_commits_service_layer(loaded_window, monkeypatch
     finally:
         set_language("zh")
         window._v2_retranslate_ui()
+
+
+def test_non_cloud_project_mapping_client_keeps_legacy_reference_seam(
+    loaded_window,
+    monkeypatch,
+):
+    window = loaded_window
+    window._v2_cloud_runtime = None
+    monkeypatch.setattr(
+        "costflow.services.business_api_client.build_business_api_client_from_cloud",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("non-cloud seam must not construct an authority client")
+        ),
+    )
+
+    assert window._v2_project_mapping_business_api_client() is None
+
+
+def test_cloud_project_mapping_editor_uses_one_verified_batch_and_zero_sqlite_reads(
+    loaded_window,
+    monkeypatch,
+    qapp,
+):
+    from costflow.services import business_api_read_models as read_models
+
+    window = loaded_window
+    target_row = SimpleNamespace(
+        row_id="summary-P1",
+        raw_cells={
+            "project_key": "P1",
+            "project_id": "P1",
+            "project_name": "Project One",
+            "filter_names": ["Token One"],
+        },
+        cells={"summary_project_name": "Project One"},
+    )
+    other_row = SimpleNamespace(
+        row_id="summary-P2",
+        raw_cells={
+            "project_key": "P2",
+            "project_id": "P2",
+            "project_name": "Project Two",
+            "filter_names": ["Token Two"],
+        },
+        cells={"summary_project_name": "Project Two"},
+    )
+
+    class _Model:
+        def rows(self):
+            return (target_row, other_row)
+
+    class _Grid:
+        def grid_model(self):
+            return _Model()
+
+    window._v2_dyn_grid = _Grid()
+    window._v2_cloud_runtime = object()
+    monkeypatch.setattr(window, "_v2_cost_summary_mapping_allowed", lambda _key: True)
+    monkeypatch.setattr(window, "_v2_get_cost_summary_token_overrides", lambda: {})
+
+    calls = []
+    frozen = MappingProxyType(
+        {
+            "token one": MappingProxyType(
+                {
+                    "source_project_token": "Token One",
+                    "mapping_state": "manual_override",
+                    "mapping_method": "manual",
+                    "confidence": 1,
+                    "flow_count": 2,
+                    "split_amount_total": 25,
+                }
+            ),
+            "token two": MappingProxyType(
+                {
+                    "source_project_token": "Token Two",
+                    "mapping_state": "unmatched",
+                    "mapping_method": "system",
+                    "confidence": 0,
+                    "flow_count": 1,
+                    "split_amount_total": 10,
+                }
+            ),
+        }
+    )
+
+    def load_snapshot(_db, _cloud, *, source_project_tokens):
+        calls.append(source_project_tokens)
+        return read_models.ProjectMappingSnapshotReadResult(
+            metadata=frozen,
+            source="api_live",
+            snapshot_version="project_mappings:4:abcdef",
+            canonical_hash="a" * 64,
+        )
+
+    monkeypatch.setattr(read_models, "load_project_mapping_snapshot_for_desktop", load_snapshot)
+    opened = []
+    monkeypatch.setattr(
+        QDialog,
+        "exec",
+        lambda dialog: opened.append(dialog) or QDialog.DialogCode.Rejected,
+    )
+    window._costflow_db.enable_cloud_authority_write_guard()
+
+    window._v2_open_mapping_editor(target_row.row_id)
+    assert _wait_until(qapp, lambda: bool(opened))
+
+    counters = window._costflow_db.cloud_authority_runtime_counters()
+    assert calls == [("Token One", "Token Two")]
+    assert len(opened) == 1
+    assert counters["shared_business_reads"] == 0
+    assert counters["shared_business_writes"] == 0
+    assert counters["local_fallback_attempts"] == 0
+
+
+def test_cloud_project_mapping_editor_fails_visibly_before_dialog_without_sqlite(
+    loaded_window,
+    monkeypatch,
+    qapp,
+):
+    from costflow.services import business_api_read_models as read_models
+
+    window = loaded_window
+    target_row = SimpleNamespace(
+        row_id="summary-P1",
+        raw_cells={
+            "project_key": "P1",
+            "project_id": "P1",
+            "project_name": "Project One",
+            "filter_names": ["Token One"],
+        },
+        cells={"summary_project_name": "Project One"},
+    )
+
+    class _Model:
+        def rows(self):
+            return (target_row,)
+
+    class _Grid:
+        def grid_model(self):
+            return _Model()
+
+    window._v2_dyn_grid = _Grid()
+    window._v2_cloud_runtime = object()
+    monkeypatch.setattr(window, "_v2_cost_summary_mapping_allowed", lambda _key: True)
+    monkeypatch.setattr(window, "_v2_get_cost_summary_token_overrides", lambda: {})
+    monkeypatch.setattr(
+        read_models,
+        "load_project_mapping_snapshot_for_desktop",
+        lambda *_args, **_kwargs: read_models.ProjectMappingSnapshotReadResult(
+            metadata=MappingProxyType({}),
+            source=read_models.API_UNAVAILABLE_SOURCE,
+            diagnostic="snapshot hash mismatch",
+        ),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, message: warnings.append((title, message))),
+    )
+    monkeypatch.setattr(
+        QDialog,
+        "exec",
+        lambda _dialog: (_ for _ in ()).throw(AssertionError("dialog must not open")),
+    )
+    window._costflow_db.enable_cloud_authority_write_guard()
+
+    window._v2_open_mapping_editor(target_row.row_id)
+    assert _wait_until(qapp, lambda: bool(warnings))
+
+    counters = window._costflow_db.cloud_authority_runtime_counters()
+    assert warnings
+    assert "snapshot hash mismatch" in warnings[0][1]
+    assert counters["shared_business_reads"] == 0
+    assert counters["shared_business_writes"] == 0
+    assert counters["local_fallback_attempts"] == 0
+
+
+def test_project_mapping_auth_failures_invalidate_the_cloud_session(
+    loaded_window,
+    monkeypatch,
+):
+    from costflow.services.business_api_client import BusinessApiAuthError
+    from costflow.services.cloud_runtime import CloudRuntimeAuthError
+    from costflow.workers.business_api_read_worker import ReadGenerationGuard
+
+    window = loaded_window
+    lost = []
+    warnings = []
+    monkeypatch.setattr(window, "_v2_on_cloud_session_lost", lost.append)
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda *_args: warnings.append(_args)),
+    )
+
+    read_guard = ReadGenerationGuard()
+    read_generation = read_guard.begin()
+    window._v2_project_mapping_read_guard = read_guard
+    window._v2_on_project_mapping_snapshot_failed(
+        read_generation,
+        BusinessApiAuthError("expired mapping read"),
+    )
+
+    mutation_guard = ReadGenerationGuard()
+    mutation_generation = mutation_guard.begin()
+    mutation_worker = object()
+    aborted = []
+    window._v2_project_mapping_mutation_guard = mutation_guard
+    window._v2_project_mapping_mutation_worker = mutation_worker
+    window._v2_project_mapping_mutation_context = {
+        "generation": mutation_generation,
+        "worker": mutation_worker,
+        "completed": lambda _result: None,
+        "failed": lambda error: (_ for _ in ()).throw(
+            AssertionError(f"auth failure reached ordinary failure callback: {error}")
+        ),
+        "aborted": aborted.append,
+    }
+    window._v2_on_project_mapping_mutation_failed(
+        mutation_generation,
+        CloudRuntimeAuthError("expired mapping write", code="token_expired"),
+    )
+
+    assert lost == ["expired mapping read", "expired mapping write"]
+    assert aborted == ["expired mapping write"]
+    assert warnings == []
+    assert window._v2_project_mapping_mutation_worker is None
+
+
+def test_cloud_project_mapping_never_reads_or_writes_local_overrides(
+    loaded_window,
+    monkeypatch,
+):
+    window = loaded_window
+
+    class _TrapCache:
+        def get_user_pref(self, *_args, **_kwargs):
+            raise AssertionError("cloud mapping must not read a device-local business override")
+
+        def set_user_pref(self, *_args, **_kwargs):
+            raise AssertionError("cloud mapping must not write a device-local business override")
+
+    monkeypatch.setattr(window, "_v2_business_api_mode", lambda: True)
+    monkeypatch.setattr(window, "_costflow_cache", _TrapCache())
+
+    assert window._v2_get_cost_summary_token_overrides() == {}
+    window._v2_set_cost_summary_token_overrides({"token one": "P1"})
+
+
+def test_cloud_project_mapping_apply_is_async_and_refreshes_authority(
+    loaded_window,
+    monkeypatch,
+    qapp,
+):
+    window = loaded_window
+    target_row = SimpleNamespace(
+        row_id="summary-P1",
+        raw_cells={
+            "project_key": "P1",
+            "project_id": "P1",
+            "project_name": "Project One",
+            "filter_names": ["Token One"],
+        },
+        cells={"summary_project_name": "Project One"},
+    )
+    other_row = SimpleNamespace(
+        row_id="summary-P2",
+        raw_cells={
+            "project_key": "P2",
+            "project_id": "P2",
+            "project_name": "Project Two",
+            "filter_names": ["Token Two"],
+        },
+        cells={"summary_project_name": "Project Two"},
+    )
+
+    class _Model:
+        def rows(self):
+            return (target_row, other_row)
+
+    class _Grid:
+        def grid_model(self):
+            return _Model()
+
+    window._v2_dyn_grid = _Grid()
+    monkeypatch.setattr(window, "_v2_business_api_mode", lambda: True)
+    monkeypatch.setattr(window, "_v2_get_cost_summary_token_overrides", lambda: {})
+    local_override_writes = []
+    monkeypatch.setattr(
+        window,
+        "_v2_set_cost_summary_token_overrides",
+        lambda value: local_override_writes.append(value),
+    )
+    refreshed = []
+    refresh_threads = []
+
+    def request_authoritative_view():
+        refreshed.append(True)
+        refresh_threads.append(QThread.currentThread())
+
+    monkeypatch.setattr(
+        window,
+        "_v2_request_authoritative_view",
+        request_authoritative_view,
+    )
+
+    started = threading.Event()
+    release = threading.Event()
+    mutation_threads = []
+
+    def commit_changes(*_args, **_kwargs):
+        mutation_threads.append(QThread.currentThread())
+        started.set()
+        assert release.wait(3)
+        return []
+
+    monkeypatch.setattr(
+        window,
+        "_v2_commit_project_mapping_service_changes",
+        commit_changes,
+    )
+    metadata = MappingProxyType(
+        {
+            "token one": MappingProxyType(
+                {
+                    "source_project_token": "Token One",
+                    "project_id": "P1",
+                    "mapping_state": "manual_override",
+                    "mapping_method": "manual",
+                }
+            ),
+            "token two": MappingProxyType(
+                {
+                    "source_project_token": "Token Two",
+                    "project_id": "P2",
+                    "mapping_state": "manual_override",
+                    "mapping_method": "manual",
+                }
+            ),
+        }
+    )
+    captured = []
+    monkeypatch.setattr(
+        QDialog,
+        "exec",
+        lambda dialog: captured.append(dialog) or QDialog.DialogCode.Rejected,
+    )
+
+    window._v2_show_mapping_editor_from_snapshot(target_row.row_id, metadata)
+    dialog = captured[-1]
+    own_list = dialog.findChildren(QListWidget)[0]
+    own_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+    apply_button = next(
+        button
+        for button in dialog.findChildren(QPushButton)
+        if button.text() in {"应用并刷新", "Apply and refresh"}
+    )
+
+    apply_button.click()
+    assert _wait_until(qapp, started.is_set)
+    assert not dialog.isEnabled()
+    assert mutation_threads[0] is not qapp.thread()
+    assert refreshed == []
+    assert local_override_writes == []
+
+    release.set()
+    assert _wait_until(
+        qapp,
+        lambda: dialog.result() == QDialog.DialogCode.Accepted and refreshed == [True],
+    )
+    assert refresh_threads == [qapp.thread()]
+    assert local_override_writes == []
+
+
+def test_cloud_right_click_uses_verified_permissions_without_local_services(
+    loaded_window,
+    monkeypatch,
+):
+    from costflow.services.right_click_actions import (
+        ACTION_DOWNLOAD,
+        ACTION_MODIFY_DETAILS,
+        ACTION_TRANSLATE,
+        SelectionCell,
+        SelectionContext,
+        SelectionRow,
+    )
+
+    window = loaded_window
+    window._v2_cloud_runtime = object()
+    monkeypatch.setattr(
+        window,
+        "_v2_permission_decision",
+        lambda *_args, **_kwargs: SimpleNamespace(allowed=True, reason=""),
+    )
+    monkeypatch.setattr(
+        "costflow.services.permissions.PermissionService.__init__",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("cloud right-click reached local PermissionService")
+        ),
+    )
+    monkeypatch.setattr(
+        "costflow.services.right_click_actions.RightClickActionService.__init__",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("cloud right-click reached local action service")
+        ),
+    )
+    cell = SelectionCell(
+        row_id="cloud-row",
+        record_id=-1,
+        field_key="amount",
+        display_text="10.00",
+        record_key="record-1",
+        source_key="ramp",
+        project_id="project-1",
+        flow_url="https://app.ramp.com/details/receipt/one",
+        lineage={"formula": "server"},
+    )
+    row = SelectionRow(
+        row_id="cloud-row",
+        record_id=-1,
+        record_key="record-1",
+        source_key="ramp",
+        project_id="project-1",
+        flow_url=cell.flow_url,
+    )
+    context = SelectionContext("flow", (cell,), (row,), cell)
+
+    actions = window._v2_cloud_right_click_actions(context)
+
+    assert {action.action_id for action in actions if action.allowed} == {
+        ACTION_TRANSLATE,
+        ACTION_DOWNLOAD,
+        ACTION_MODIFY_DETAILS,
+    }
 
 
 def test_scoped_window_and_right_click_service_integration(loaded_window, sample_projects):
@@ -1499,9 +2047,14 @@ def test_scoped_window_resolves_project_count_from_ui_overrides(loaded_window, s
 
 
 def test_scoped_window_header_filter_and_context_menu(loaded_window, sample_projects):
+    from costflow.db import SettingsDAO
     from costflow.views.excel_header_menu import HeaderFilterSpec
 
     window = loaded_window
+    # This test exercises the widget's local header/filter mechanics.  The
+    # default cloud path correctly refuses to open without a verified runtime
+    # snapshot (covered by test_scoped_workbench_without_authority_fails_visibly).
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "0")
     _select_projects(window, sample_projects)
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
     summary_row = window._v2_dyn_grid.grid_model().rows()[0]

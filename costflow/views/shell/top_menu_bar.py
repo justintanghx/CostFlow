@@ -41,12 +41,20 @@ def build_menus(window, parent) -> list:
 
     def add(menu: QMenu, label: str, aid: str) -> QAction:
         action = QAction(label, menu)
+        action.setProperty("costflow_action_id", aid)
         action.triggered.connect(emit(aid))
         menu.addAction(action)
         return action
 
-    def add_call(menu: QMenu, label: str, method_name: str) -> QAction:
+    def add_call(
+        menu: QMenu,
+        label: str,
+        method_name: str,
+        *,
+        action_id: str,
+    ) -> QAction:
         action = QAction(label, menu)
+        action.setProperty("costflow_action_id", action_id)
         fn = getattr(window, method_name, None)
         if fn is not None:
             action.triggered.connect(lambda _checked=False, f=fn: f())
@@ -59,7 +67,18 @@ def build_menus(window, parent) -> list:
     add(sub_auto, "Ramp", "auto_update.ramp")
     add(sub_auto, "Payment Lark", "auto_update.payment_lark")
     m_data.addSeparator()
-    add_call(m_data, _t("menu.refresh_source", "Import Lark/Ramp file"), "ask_manual_data_refresh")
+    add_call(
+        m_data,
+        _t("menu.refresh_source", "Import Lark/Ramp file"),
+        "ask_manual_data_refresh",
+        action_id="manual_import.source_file",
+    )
+    help_action = add(
+        m_data,
+        _t("menu.import_help", "Import format help…"),
+        "manual_import.format_help",
+    )
+    help_action.setProperty("costflow_action_id", "manual_import.format_help")
 
     m_exp = QMenu(_t("menu.export", "Export"), parent)
     add(m_exp, _t("menu.export.cur_xlsx", "Export current page (Excel)"), "export.current.xlsx")
@@ -84,6 +103,7 @@ def build_menus(window, parent) -> list:
         m_tools,
         _t("menu.legacy_panels", "Combined filter / batch download panels"),
         "_v2_toggle_legacy_panels",
+        action_id="panels.combined.toggle",
     )
     m_tools.addSeparator()
     add(m_tools, _t("tb.update.check", "Check for updates"), "update.check")
@@ -115,6 +135,7 @@ def build_top_menu_bar(window) -> QMenuBar:
         mb.addMenu(menu)
 
     action_language = QAction(_t("menu.language", "CN / EN"), mb)
+    action_language.setProperty("costflow_action_id", "language.toggle")
     fn_lang = getattr(window, "_v2_toggle_language", None)
     if fn_lang is not None:
         action_language.triggered.connect(lambda _checked=False, f=fn_lang: f())

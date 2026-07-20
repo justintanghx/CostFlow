@@ -24,11 +24,13 @@ from scripts.phase9_full_cloud_authority_terminal import (
     RealUiDriver,
     TerminalExecutionError,
     TerminalInputError,
+    _assert_clean_checkout,
     _job_rows_from_actual_receipts,
     _scope_off_process_payload,
     _validate_authority_trace,
     _view_receipts,
     load_scenario,
+    main,
     run_terminal,
     source_contract,
     unresolved_contract,
@@ -48,10 +50,18 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
     raw = {
         "schema": SCHEMA,
         "binding": {
+            "release_version": "2.2.2",
             "commit": "a" * 40,
             "tree": "b" * 40,
-            "source_archive": str(archive),
+            "source_archive_path": str(archive),
             "source_archive_sha256": _sha256(archive),
+            "migration_ledger_hash": "c" * 64,
+            "canonical_snapshot_sha256": "d" * 64,
+            "canonical_snapshot_row_count": 30_685,
+            "fixture_manifest_sha256": "e" * 64,
+            "runtime_manifest_sha256": "f" * 64,
+            "oracle_profile_hash": "1" * 64,
+            "database_fingerprint": "2" * 64,
         },
         "runtime": {
             "api_url": "http://127.0.0.1:8765",
@@ -62,8 +72,23 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
             "sessions": {"a": "session-a", "b": "session-b", "denied": "session-denied"},
             "project_id": "project-1",
         },
+        "ui_runtime": {},
         "imports": [
-            {"import_type": identity, "file": str(fixture), "sha256": _sha256(fixture)}
+            {
+                "import_type": identity,
+                "file": str(fixture),
+                "sha256": _sha256(fixture),
+                **(
+                    {
+                        "import_mode": "snapshot",
+                        "form_key": "other_ramp",
+                        "snapshot_mode": "complete_form",
+                        "identity_version": "ramp.identity.v2",
+                    }
+                    if identity == "source_ramp"
+                    else {}
+                ),
+            }
             for identity in contract["imports"]
         ],
         "mutations": [
@@ -73,8 +98,72 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
             {"job_type": identity, "request": {"job_type": identity}}
             for identity in contract["jobs"]
         ],
-        "ui_driver": ["python", "driver.py"],
     }
+    raw["shipping_registry"] = authority._shipping_registry_binding()
+    raw["ui_driver_binding"] = authority._fixed_ui_driver_descriptor()
+    ramp_contract_path = tmp_path / "phase3-ramp-staging-contract.json"
+    ramp_contract_path.write_text(
+        json.dumps(
+            {
+                "contract_id": authority.PHASE3_RAMP_STAGING_CONTRACT_ID,
+                "legacy_snapshot_sha256": "3" * 64,
+            }
+        ),
+        encoding="utf-8",
+    )
+    raw["ramp_staging_contract"] = authority._ramp_staging_contract_descriptor(
+        ramp_contract_path
+    )
+
+    def validate_test_receipt(*, payload, contract, binding, expected_form):
+        assert contract == {
+            "contract_id": authority.PHASE3_RAMP_STAGING_CONTRACT_ID,
+            "legacy_snapshot_sha256": "3" * 64,
+        }
+        assert payload["binding"] == binding
+        assert payload["form_key"] == expected_form
+        return payload
+
+    monkeypatch.setattr(
+        authority,
+        "_validate_ramp_focused_receipt",
+        validate_test_receipt,
+    )
+    raw["ramp_receipts"] = []
+    for form_key, expected in authority.RAMP_FORM_INPUTS.items():
+        receipt_path = tmp_path / f"{form_key}-receipt.json"
+        receipt_path.write_text(
+            json.dumps(
+                {
+                    "schema": authority.RAMP_FOCUSED_RECEIPT_SCHEMA,
+                    "ready": True,
+                    "form_key": form_key,
+                    "import_type": "source_ramp",
+                    "source_key": "ramp",
+                    "snapshot_mode": "complete_form",
+                    "identity_version": "ramp.identity.v2",
+                    "receipt_status": "applied",
+                    "qt_api_postgres": True,
+                    "canonical_snapshot_sha256": raw["binding"][
+                        "canonical_snapshot_sha256"
+                    ],
+                    "binding": raw["binding"],
+                    "input_row_count": expected["row_count"],
+                    "input_file_sha256": expected["file_sha256"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        raw["ramp_receipts"].append(
+            authority._ramp_receipt_descriptor(
+                receipt_path,
+                expected_form=form_key,
+                binding=raw["binding"],
+                contract=authority._ramp_contract_payload(
+                    raw["ramp_staging_contract"]
+                ),
+            )
+        )
     monkeypatch.setenv("AUTHORITY_TEST_DSN", "postgresql://u:p@127.0.0.1/costflow_staging_gate")
     monkeypatch.setenv("AUTHORITY_TOKEN_A", "token-a")
     monkeypatch.setenv("AUTHORITY_TOKEN_B", "token-b")
@@ -100,6 +189,183 @@ def test_source_contract_is_derived_from_shipping_registries() -> None:
     assert contract["currency_authority"] == "USD"
 
 
+def test_shipping_reachability_receipt_mechanically_proves_cloud_entry_guards() -> None:
+    receipt = authority._shipping_reachability_receipt()
+
+    assert receipt["passed"] is True
+    assert receipt["sync_engine_shipping_reachable"] is False
+    assert receipt["local_authority_shipping_reachable"] is False
+    assert receipt["reachable_local_authority_modules"] == []
+    assert (
+        "costflow.services.cost_code_override_service"
+        in receipt["excluded_modules"]
+    )
+    entry = receipt["entry_authority"]
+    assert entry["passed"] is True
+    assert all(entry["checks"].values())
+    assert {
+        "cloud_edit_guard_precedes_local_edit",
+        "cloud_view_guard_precedes_local_grid",
+        "login_gate_precedes_window_show",
+        "AnalysisMixin._v2_analysis_overrides",
+        "AnalysisMixin._v2_analysis_overrides_uncached",
+        "AnalysisMixin._v2_save_analysis_override",
+        "AnalysisMixin._v2_cost_code_override_service",
+        "AnalysisMixin._v2_save_cost_code_override",
+        "GridMixin._v2_cost_code_overrides_fp",
+    } == set(entry["checks"])
+    assert all(source["bytes"] > 0 for source in entry["sources"])
+    assert all(len(source["sha256"]) == 64 for source in entry["sources"])
+    runtime_audit = receipt["runtime_authority_audit"]
+    assert runtime_audit["ready"] is True
+    assert runtime_audit["blocking_issues"] == []
+    assert runtime_audit["local_raw_source_findings"] == []
+    assert len(runtime_audit["contract_sha256"]) == 64
+
+
+def test_shipping_reachability_fails_when_entry_guard_receipt_is_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        authority,
+        "_shipping_entry_authority_receipt",
+        lambda _root: {"passed": False},
+    )
+
+    with pytest.raises(
+        TerminalExecutionError,
+        match="shipping_local_authority_reachable",
+    ):
+        authority._shipping_reachability_receipt()
+
+
+def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _path, raw = _scenario(tmp_path, monkeypatch)
+    seed = {
+        "schema": SCHEMA,
+        "binding": raw["binding"],
+        "runtime": raw["runtime"],
+        "ui_runtime": raw["ui_runtime"],
+        "prepare_inputs": {
+            "imports": {
+                row["import_type"]: {
+                    key: value
+                    for key, value in row.items()
+                    if key != "import_type"
+                }
+                for row in raw["imports"]
+            },
+            "mutations": {
+                authority._mutation_prepare_key(row["operation"], row["entity_type"]): {
+                    "request": row["request"]
+                }
+                for row in raw["mutations"]
+            },
+            "jobs": {
+                row["job_type"]: {"request": row["request"]}
+                for row in raw["jobs"]
+            },
+        },
+    }
+    seed_path = tmp_path / "prepare-seed.json"
+    seed_path.write_text(json.dumps(seed), encoding="utf-8")
+    output = tmp_path / "prepared-scenario.json"
+
+    prepared = authority.prepare_scenario(
+        seed_path,
+        output,
+        ramp_staging_contract_path=Path(
+            raw["ramp_staging_contract"]["path"]
+        ),
+        ramp_receipt_paths={
+            row["form_key"]: Path(row["path"])
+            for row in raw["ramp_receipts"]
+        },
+    )
+
+    assert prepared["shipping_registry"] == authority._shipping_registry_binding()
+    assert prepared["ui_driver_binding"] == authority._fixed_ui_driver_descriptor()
+    assert "ui_driver" not in prepared
+    assert len(prepared["imports"]) == 11
+    assert len(prepared["mutations"]) == 63
+    assert len(prepared["jobs"]) == 10
+    assert prepared["shipping_registry"]["cardinality"]["views"] == 14
+    assert set(load_scenario(output).ramp_receipts) == set(authority.RAMP_FORM_INPUTS)
+
+
+def test_scenario_rejects_caller_driver_and_missing_ramp_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+    raw["ui_driver"] = ["python", "untracked.py"]
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(TerminalInputError, match="caller_driver_command_forbidden"):
+        load_scenario(path)
+
+    raw.pop("ui_driver")
+    raw["ramp_receipts"].pop()
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(TerminalInputError, match="ramp_receipts_matrix_mismatch"):
+        load_scenario(path)
+
+
+def test_scenario_rejects_tampered_independent_ramp_staging_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+    contract_path = Path(raw["ramp_staging_contract"]["path"])
+    contract_path.write_text(
+        json.dumps(
+            {
+                "contract_id": authority.PHASE3_RAMP_STAGING_CONTRACT_ID,
+                "legacy_snapshot_sha256": "4" * 64,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        TerminalInputError,
+        match="ramp_staging_contract_binding_mismatch",
+    ):
+        load_scenario(path)
+
+
+def test_ramp_receipt_validation_delegates_to_phase3_validator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+
+    def validate(*, contract, receipt, expected_binding):
+        calls.append((contract, receipt, expected_binding))
+        return {**receipt, "validated": True}
+
+    monkeypatch.setattr(
+        authority,
+        "validate_phase3_ramp_focused_staging_receipt",
+        validate,
+    )
+    payload = {"form_key": "other_ramp"}
+    contract = {
+        "contract_id": authority.PHASE3_RAMP_STAGING_CONTRACT_ID,
+        "legacy_snapshot_sha256": "3" * 64,
+    }
+    binding = {"commit": "a" * 40}
+
+    assert authority._validate_ramp_focused_receipt(
+        payload=payload,
+        contract=contract,
+        binding=binding,
+        expected_form="other_ramp",
+    ) == {"form_key": "other_ramp", "validated": True}
+    assert calls == [(contract, payload, binding)]
+
+
 def test_project_bearing_terminal_views_bind_the_same_project_scope_as_direct_pg() -> None:
     project_scoped = {
         "contract_ledger",
@@ -122,6 +388,8 @@ def test_unresolved_contract_covers_every_identity_without_claiming_pass() -> No
 
     assert payload["ready"] is False
     assert payload["terminal_status"] == "unresolved"
+    assert payload["execution_performed"] is False
+    assert payload["evidence_role"] == "unresolved_contract_only"
     assert {row["import_type"] for row in payload["receipts"]["imports"]} == set(
         source_contract()["imports"]
     )
@@ -135,6 +403,153 @@ def test_unresolved_contract_covers_every_identity_without_claiming_pass() -> No
     )
 
 
+def test_unresolved_cli_never_returns_green_or_execution_evidence(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "unresolved.json"
+
+    exit_code = main(
+        [
+            "--write-unresolved-contract",
+            str(output),
+            "--unresolved-reason",
+            "fixture_not_ready",
+        ]
+    )
+    payload = json.loads(output.read_text(encoding="utf-8"))
+
+    assert exit_code == 1
+    assert payload["ready"] is False
+    assert payload["terminal_status"] == "unresolved"
+    assert payload["execution_performed"] is False
+    assert payload["evidence_role"] == "unresolved_contract_only"
+
+
+def test_formal_terminal_rejects_preexisting_output_before_loading_scenario(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario_path = tmp_path / "scenario.json"
+    scenario_path.write_text("{}", encoding="utf-8")
+    output_dir = tmp_path / "existing-output"
+    output_dir.mkdir()
+    loaded = False
+
+    def forbidden_load(_path: Path):
+        nonlocal loaded
+        loaded = True
+        raise AssertionError("scenario must not load when output exists")
+
+    monkeypatch.setattr(authority, "load_scenario", forbidden_load)
+
+    assert (
+        main(
+            [
+                "--scenario",
+                str(scenario_path),
+                "--output-dir",
+                str(output_dir),
+            ]
+        )
+        == 2
+    )
+    assert loaded is False
+    assert list(output_dir.iterdir()) == []
+
+
+def test_run_terminal_rejects_preexisting_output_before_any_runtime_call(
+    tmp_path: Path,
+) -> None:
+    output_dir = tmp_path / "existing-direct-output"
+    output_dir.mkdir()
+
+    with pytest.raises(TerminalInputError, match="terminal_output_exists"):
+        run_terminal(  # type: ignore[arg-type]
+            object(),
+            output_dir=output_dir,
+            http=object(),
+            postgres=object(),
+            ui=object(),
+        )
+
+
+def test_formal_cli_checks_checkout_before_runtime_or_output_creation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output_dir = tmp_path / "new-output"
+    scenario = SimpleNamespace(binding={"commit": "a" * 40, "tree": "b" * 40})
+    monkeypatch.setattr(authority, "load_scenario", lambda _path: scenario)
+    monkeypatch.setattr(
+        authority,
+        "_assert_clean_checkout",
+        lambda _binding: (_ for _ in ()).throw(
+            TerminalInputError("checkout_commit_mismatch")
+        ),
+    )
+    monkeypatch.setattr(
+        authority,
+        "run_terminal",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("runtime must not start")
+        ),
+    )
+
+    assert (
+        main(
+            [
+                "--scenario",
+                str(tmp_path / "scenario.json"),
+                "--output-dir",
+                str(output_dir),
+            ]
+        )
+        == 2
+    )
+    assert not output_dir.exists()
+
+
+def test_checkout_binding_requires_clean_exact_head_and_tree(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    binding = {"commit": "a" * 40, "tree": "b" * 40}
+    results = {
+        ("rev-parse", "HEAD"): "a" * 40 + "\n",
+        ("rev-parse", "HEAD^{tree}"): "b" * 40 + "\n",
+        ("status", "--porcelain=v1", "--untracked-files=all"): "",
+    }
+
+    def fake_run(command, **kwargs):
+        assert command[:2] == ["git", "-C"]
+        key = tuple(command[3:])
+        return SimpleNamespace(
+            returncode=0,
+            stdout=results[key],
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    _assert_clean_checkout(binding, root=tmp_path)
+
+    results[("status", "--porcelain=v1", "--untracked-files=all")] = (
+        " M tracked.py\n"
+    )
+    with pytest.raises(TerminalInputError, match="checkout_not_clean"):
+        _assert_clean_checkout(binding, root=tmp_path)
+
+    results[("status", "--porcelain=v1", "--untracked-files=all")] = ""
+    results[("rev-parse", "HEAD")] = "c" * 40 + "\n"
+    with pytest.raises(TerminalInputError, match="checkout_commit_mismatch"):
+        _assert_clean_checkout(binding, root=tmp_path)
+
+    results[("rev-parse", "HEAD")] = "a" * 40 + "\n"
+    results[("rev-parse", "HEAD^{tree}")] = "d" * 40 + "\n"
+    with pytest.raises(TerminalInputError, match="checkout_tree_mismatch"):
+        _assert_clean_checkout(binding, root=tmp_path)
+
+
 def test_scenario_requires_exact_matrix_and_loopback_targets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -145,6 +560,76 @@ def test_scenario_requires_exact_matrix_and_loopback_targets(
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(TerminalInputError, match="authority_target_not_loopback"):
         load_scenario(path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("snapshot_mode", ""),
+        ("snapshot_mode", "incremental"),
+        ("identity_version", ""),
+        ("identity_version", "ramp.identity.v1"),
+    ],
+)
+def test_scenario_requires_complete_ramp_v2_fixture_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    value: str,
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+    ramp = next(row for row in raw["imports"] if row["import_type"] == "source_ramp")
+    ramp[field] = value
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(TerminalInputError, match="import_fixture_invalid:source_ramp"):
+        load_scenario(path)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "release_version",
+        "commit",
+        "tree",
+        "source_archive_path",
+        "source_archive_sha256",
+        "migration_ledger_hash",
+        "canonical_snapshot_sha256",
+        "canonical_snapshot_row_count",
+        "fixture_manifest_sha256",
+        "runtime_manifest_sha256",
+        "oracle_profile_hash",
+        "database_fingerprint",
+    ],
+)
+def test_scenario_requires_complete_release_binding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+    raw["binding"].pop(field)
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    with pytest.raises(TerminalInputError, match="release_binding_invalid"):
+        load_scenario(path)
+
+
+def test_scenario_binds_exact_30685_snapshot_and_source_archive_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+
+    scenario = load_scenario(path)
+
+    assert scenario.binding == raw["binding"]
+    assert scenario.binding["canonical_snapshot_row_count"] == 30_685
+    assert (
+        scenario.binding["source_archive_path"]
+        == str(Path(raw["binding"]["source_archive_path"]).resolve())
+    )
 
 
 def test_real_postgres_accepts_terminal_disposable_prefixes_and_redacts_rejections() -> None:
@@ -216,6 +701,11 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
             json.dumps(
                 {
                     "schema": RECEIPT_SCHEMA,
+                    "driver": authority._fixed_ui_driver_descriptor(),
+                    "runtime_binding": {
+                        "commit": "a" * 40,
+                        "tree": "b" * 40,
+                    },
                     "import_type": "source_ramp",
                     "events": [
                         {"event": "preview_ready"},
@@ -234,15 +724,20 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    driver = RealUiDriver(("python", "driver.py"), scenario_path=scenario, work_dir=tmp_path)
+    driver = RealUiDriver(
+        scenario_path=scenario,
+        work_dir=tmp_path,
+        binding={"commit": "a" * 40, "tree": "b" * 40},
+    )
 
     receipt = driver.import_file({"import_type": "source_ramp"})
 
     assert receipt["source_batch_id"] == "batch-1"
     assert captured == [
         [
-            "python",
-            "driver.py",
+            authority.sys.executable,
+            "-m",
+            authority.REAL_UI_DRIVER_MODULE,
             "--action",
             "import",
             "--identity",
@@ -253,6 +748,43 @@ def test_real_ui_driver_dispatches_exact_action_and_identity(
             str(tmp_path / "ui-import-66558a59a09fa1d5.json"),
         ]
     ]
+
+
+def test_real_ui_driver_rejects_driver_or_checkout_receipt_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+
+    def fake_run(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(
+            json.dumps(
+                {
+                    "schema": RECEIPT_SCHEMA,
+                    "driver": {
+                        **authority._fixed_ui_driver_descriptor(),
+                        "sha256": "0" * 64,
+                    },
+                    "runtime_binding": {
+                        "commit": "a" * 40,
+                        "tree": "b" * 40,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    driver = RealUiDriver(
+        scenario_path=scenario,
+        work_dir=tmp_path,
+        binding={"commit": "a" * 40, "tree": "b" * 40},
+    )
+
+    with pytest.raises(TerminalExecutionError, match="ui_driver_identity_mismatch"):
+        driver.authority_trace()
 
 
 def test_real_postgres_verifies_business_import_by_audit_identity(monkeypatch) -> None:
@@ -313,6 +845,216 @@ def test_real_postgres_verifies_source_import_against_collection_revision(monkey
     assert captured["params"] == ("batch-1",)
 
 
+def _phase3_pg_receipts() -> dict[str, dict]:
+    forms = {
+        "other_ramp": {
+            "revision": 1,
+            "file_sha256": authority.RAMP_FORM_INPUTS["other_ramp"][
+                "file_sha256"
+            ],
+            "raw_hash": "1" * 64,
+            "canonical_hash": "2" * 64,
+            "collection_hash": "3" * 64,
+            "active": 3_100,
+            "forms": {"other_ramp": 3_100},
+            "record_key": "other-affected",
+            "deleted": True,
+            "retirement_reason": "complete_form_omission",
+        },
+        "construction_ramp": {
+            "revision": 2,
+            "file_sha256": authority.RAMP_FORM_INPUTS[
+                "construction_ramp"
+            ]["file_sha256"],
+            "raw_hash": "4" * 64,
+            "canonical_hash": "5" * 64,
+            "collection_hash": "6" * 64,
+            "active": 3_620,
+            "forms": {
+                "construction_ramp": 520,
+                "other_ramp": 3_100,
+            },
+            "record_key": "construction-affected",
+            "deleted": False,
+            "retirement_reason": "",
+        },
+    }
+    result = {}
+    for form_key, values in forms.items():
+        affected = {
+            "record_key": values["record_key"],
+            "source_form_key": form_key,
+            "identity_version": "ramp.identity.v2",
+            "occurrence_ordinal": 1,
+            "canonical_content_hash": "7" * 64,
+            "raw_row_hash": "8" * 64,
+            "is_deleted": values["deleted"],
+            "retirement_reason": values["retirement_reason"],
+            "manual_overlay_state": "none",
+        }
+        authoritative = {
+            "collection_active_count": values["active"],
+            "collection_retired_count": 1,
+            "form_active_counts": values["forms"],
+            "collection_snapshot_hash": values["collection_hash"],
+            "affected_rows": [affected],
+        }
+        result[form_key] = {
+            "validated_receipt": {
+                "phase3_staging_binding": {
+                    "file_sha256": values["file_sha256"]
+                },
+                "preview": {
+                    "raw_multiset_hash": values["raw_hash"],
+                    "canonical_multiset_hash": values["canonical_hash"],
+                },
+                "confirm": {
+                    "source_batch_id": f"batch-{form_key}",
+                    "result_revision": values["revision"],
+                    "authoritative_readback": authoritative,
+                },
+            }
+        }
+    return result
+
+
+def test_real_postgres_revalidates_phase3_batches_rows_and_final_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postgres = object.__new__(RealPostgres)
+    receipts = _phase3_pg_receipts()
+
+    def one(query, params):
+        assert "source_import_batches" in query
+        form_key = str(params[0]).removeprefix("batch-")
+        payload = receipts[form_key]["validated_receipt"]
+        return {
+            "source_batch_id": params[0],
+            "source_key": "ramp",
+            "source_form_key": form_key,
+            "file_sha256": payload["phase3_staging_binding"][
+                "file_sha256"
+            ],
+            "raw_multiset_hash": payload["preview"][
+                "raw_multiset_hash"
+            ],
+            "canonical_multiset_hash": payload["preview"][
+                "canonical_multiset_hash"
+            ],
+            "business_changed": True,
+            "receipt_status": "applied",
+            "revision": payload["confirm"]["result_revision"],
+            "raw_json": {
+                "receipt": {
+                    "authoritative_readback": payload["confirm"][
+                        "authoritative_readback"
+                    ]
+                }
+            },
+        }
+
+    monkeypatch.setattr(postgres, "_one", one)
+    monkeypatch.setattr(
+        postgres,
+        "_phase3_affected_rows",
+        lambda rows: [{**row, "manual_overlay_count": 0} for row in rows],
+    )
+    monkeypatch.setattr(
+        postgres,
+        "_phase3_collection_readback",
+        lambda: {
+            "source_revision": 2,
+            "collection_active_count": 3_620,
+            "collection_retired_count": 1,
+            "form_active_counts": {
+                "construction_ramp": 520,
+                "other_ramp": 3_100,
+            },
+            "collection_snapshot_hash": "6" * 64,
+        },
+    )
+
+    evidence = postgres.verify_phase3_ramp_receipts(receipts)
+
+    assert evidence["passed"] is True
+    assert len(evidence["batches"]) == 2
+    assert evidence["collection"]["source_revision"] == 2
+
+
+def test_real_postgres_recomputes_ramp_collection_hash_from_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postgres = object.__new__(RealPostgres)
+    active_identity = [
+        ("other-a", "a" * 64),
+        ("construction-b", "b" * 64),
+    ]
+    monkeypatch.setattr(
+        postgres,
+        "_one",
+        lambda _query, _params: {
+            "source_revision": 9,
+            "rows": [
+                {
+                    "record_key": active_identity[0][0],
+                    "source_form_key": "other_ramp",
+                    "canonical_content_hash": active_identity[0][1],
+                    "is_deleted": 0,
+                },
+                {
+                    "record_key": active_identity[1][0],
+                    "source_form_key": "construction_ramp",
+                    "canonical_content_hash": active_identity[1][1],
+                    "is_deleted": 0,
+                },
+                {
+                    "record_key": "retired",
+                    "source_form_key": "other_ramp",
+                    "canonical_content_hash": "c" * 64,
+                    "is_deleted": 1,
+                },
+            ],
+        },
+    )
+
+    receipt = postgres._phase3_collection_readback()
+
+    assert receipt == {
+        "source_revision": 9,
+        "collection_active_count": 2,
+        "collection_retired_count": 1,
+        "form_active_counts": {
+            "construction_ramp": 1,
+            "other_ramp": 1,
+        },
+        "collection_snapshot_hash": authority._canonical_sha(
+            ["ramp.authoritative-snapshot.v1", sorted(active_identity)]
+        ),
+    }
+
+
+def test_real_postgres_rejects_phase3_batch_drift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postgres = object.__new__(RealPostgres)
+    receipts = _phase3_pg_receipts()
+    monkeypatch.setattr(
+        postgres,
+        "_one",
+        lambda _query, params: {
+            "source_batch_id": params[0],
+            "source_key": "ramp",
+            "source_form_key": "wrong_form",
+        },
+    )
+
+    with pytest.raises(
+        TerminalExecutionError,
+        match="ramp_phase3_batch_readback_mismatch",
+    ):
+        postgres.verify_phase3_ramp_receipts(receipts)
+
+
 def test_off_process_direct_readback_uses_same_explicit_project_scope_as_api() -> None:
     payload = {
         "rows": [
@@ -328,6 +1070,36 @@ def test_off_process_direct_readback_uses_same_explicit_project_scope_as_api() -
     assert len(payload["rows"]) == 3
 
 
+def _zero_local_compute_probe() -> dict:
+    probe_contract = authority.local_compute_probe_contract()
+    return {
+        **probe_contract,
+        "instrumented_ids": list(probe_contract["expected_ids"]),
+        "uncovered_ids": [],
+        "covered_categories": sorted(probe_contract["required_categories"]),
+        "call_counts": {
+            probe_id: 0 for probe_id in probe_contract["expected_ids"]
+        },
+        "category_call_counts": {
+            category: 0 for category in probe_contract["required_categories"]
+        },
+    }
+
+
+def _zero_import_authority_counters() -> dict:
+    return {
+        "shared_business_reads": 0,
+        "shared_business_writes": 0,
+        "fallbacks": 0,
+        "outbox_rows": 0,
+        "shared_compute": 0,
+        "sync_engine_calls": 0,
+        "local_compute_calls": 0,
+        "sqlite_write_guard": True,
+        "local_compute_probe": _zero_local_compute_probe(),
+    }
+
+
 def _authority_trace() -> list[dict]:
     content_hash = "c" * 64
     return [
@@ -340,9 +1112,12 @@ def _authority_trace() -> list[dict]:
                 "fallbacks": 0,
                 "outbox_rows": 0,
                 "shared_compute": 0,
+                "sync_engine_calls": 0,
+                "local_compute_calls": 0,
                 "offline_old_data_displayed": 0,
                 "offline_edit_enabled": False,
                 "sqlite_write_guard": True,
+                "local_compute_probe": _zero_local_compute_probe(),
             },
         },
         {
@@ -388,9 +1163,17 @@ def _authority_trace() -> list[dict]:
 
 def test_authority_trace_requires_explicit_zero_counter_schema() -> None:
     trace = _authority_trace()
-    dual, local = _validate_authority_trace(trace)
+    dual, local, runtime_counters = _validate_authority_trace(trace)
     assert dual["same_revision"] is True
     assert local["shared_business_reads"] == 0
+    assert runtime_counters == {
+        "sync_engine_calls": 0,
+        "local_compute_calls": 0,
+        "sync_queue_rows": 0,
+        "local_compute_probe": trace[1]["counters"]["local_compute_probe"],
+        "passed": True,
+        "trace_sha256": local["trace_sha256"],
+    }
 
     trace_without_counters = [
         row for row in trace if row.get("event") != "authority_counter_snapshot"
@@ -402,6 +1185,63 @@ def test_authority_trace_requires_explicit_zero_counter_schema() -> None:
     forged[1]["counters"]["shared_business_reads"] = 1
     with pytest.raises(TerminalExecutionError, match="local_authority_counter_nonzero"):
         _validate_authority_trace(forged)
+
+
+def test_authority_trace_rejects_incomplete_or_drifted_compute_probe() -> None:
+    uncovered = _authority_trace()
+    probe = uncovered[1]["counters"]["local_compute_probe"]
+    probe["instrumented_ids"].pop()
+    probe["uncovered_ids"] = [probe["expected_ids"][-1]]
+    with pytest.raises(
+        TerminalExecutionError,
+        match="local_compute_probe_coverage_incomplete",
+    ):
+        _validate_authority_trace(uncovered)
+
+    drifted = _authority_trace()
+    drifted[1]["counters"]["local_compute_probe"]["registry_sha256"] = "0" * 64
+    with pytest.raises(
+        TerminalExecutionError,
+        match="local_compute_probe_contract_drift",
+    ):
+        _validate_authority_trace(drifted)
+
+
+def test_authority_trace_rejects_specific_compute_call_with_forged_zero_total() -> None:
+    trace = _authority_trace()
+    probe = trace[1]["counters"]["local_compute_probe"]
+    probe_id = probe["expected_ids"][0]
+    category = probe["registry"][0]["category"]
+    probe["call_counts"][probe_id] = 1
+    probe["category_call_counts"][category] = 1
+    trace[1]["counters"]["local_compute_calls"] = 0
+
+    with pytest.raises(TerminalExecutionError, match="local_compute_callable_nonzero"):
+        _validate_authority_trace(trace)
+
+
+def test_import_authority_counters_require_full_zero_callable_coverage() -> None:
+    counters = _zero_import_authority_counters()
+
+    assert authority._validate_import_authority_counters(counters) == counters
+
+    uncovered = _zero_import_authority_counters()
+    probe = uncovered["local_compute_probe"]
+    probe["instrumented_ids"].pop()
+    probe["uncovered_ids"] = [probe["expected_ids"][-1]]
+    with pytest.raises(
+        TerminalExecutionError,
+        match="local_compute_probe_coverage_incomplete",
+    ):
+        authority._validate_import_authority_counters(uncovered)
+
+    called = _zero_import_authority_counters()
+    called["local_compute_calls"] = 1
+    with pytest.raises(
+        TerminalExecutionError,
+        match="import_local_authority_counter_nonzero",
+    ):
+        authority._validate_import_authority_counters(called)
 
 
 def test_view_matrix_rejects_api_revision_not_bound_to_postgres(
@@ -536,6 +1376,9 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
         def verify_import(self, receipt):
             return {"revision": receipt["revision"]}
 
+        def verify_phase3_ramp_receipts(self, _receipts):
+            return {"passed": True}
+
         def verify_mutation(self, receipt):
             return {"authoritative_result": {"revision": receipt["revision"]}}
 
@@ -548,6 +1391,7 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
                 "import_type": row["import_type"],
                 "revision": 1,
                 "second_client_revision": 1,
+                "authority_counters": _zero_import_authority_counters(),
             }
 
         def authority_trace(self):
@@ -577,6 +1421,14 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert len(section["mutations"]) == 63
     assert len(section["jobs"]) == 10
     assert all(row["passed"] for row in section["jobs"])
+    assert result["sections"]["shipping_reachability"]["passed"] is True
+    assert result["sections"]["runtime_authority_counters"][
+        "sync_engine_calls"
+    ] == 0
+    assert result["sections"]["runtime_authority_counters"][
+        "local_compute_calls"
+    ] == 0
+    assert result["sections"]["ramp_focused_receipts"]["passed"] is True
     assert len(calls) == 1
 
 
@@ -601,12 +1453,16 @@ def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sect
         def verify_import(self, receipt):
             return {"revision": receipt["revision"]}
 
+        def verify_phase3_ramp_receipts(self, _receipts):
+            return {"passed": True}
+
     class Ui:
         def import_file(self, row):
             return {
                 "import_type": row["import_type"],
                 "revision": 1,
                 "second_client_revision": 1,
+                "authority_counters": _zero_import_authority_counters(),
             }
 
         def authority_trace(self):

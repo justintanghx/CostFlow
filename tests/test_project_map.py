@@ -29,7 +29,7 @@ def make_index():
 
 
 class ProjectFamilyCollapseTest(unittest.TestCase):
-    def test_name_authority_prefers_exact_normalized_address_without_order_tiebreak(self):
+    def test_normalized_hits_keep_2_1_27_master_order_without_exact_preemption(self):
         projects = [
             Project(
                 "S0205",
@@ -43,23 +43,28 @@ class ProjectFamilyCollapseTest(unittest.TestCase):
                 is_parent=True,
             ),
         ]
-        for ordered in (projects, list(reversed(projects))):
-            match = ProjectIndex(ordered).resolve_one("N Capitol Ave, San Jose")
-            self.assertIsNotNone(match.matched)
-            self.assertEqual(match.matched.project_id, "S0143")
-            self.assertEqual(match.method, "norm_core")
+        hits = ProjectIndex(projects)._normalized_core_hits("N Capitol Ave, San Jose")
 
-    def test_equal_name_fuzzy_scores_fail_closed_instead_of_using_candidate_order(self):
-        first = Project("uuid-a", "Alpha Court East", is_parent=True)
-        second = Project("uuid-b", "Alpha Court West", is_parent=True)
+        self.assertEqual([project.project_id for project in hits], ["S0205", "S0143"])
+
+    def test_equal_name_fuzzy_scores_keep_2_1_27_first_candidate_and_state(self):
+        first = Project(
+            "uuid-a", "Alpha Court East", is_parent=True, project_number="S1000"
+        )
+        second = Project(
+            "uuid-b", "Alpha Court West", is_parent=True, project_number="S2000"
+        )
         index = ProjectIndex([first, second])
 
-        self.assertIsNone(
-            index._fuzzy_lookup(
-                "Alpha Court",
-                choices=[("alpha court east", first), ("alpha court west", second)],
-            )
-        )
+        match = index.resolve_one("Alpha Court")
+        resolution = ProjectResolver(index).resolve_token("Alpha Court")
+
+        self.assertIs(match.matched, first)
+        self.assertEqual(match.method, "fuzzy")
+        self.assertEqual(match.score, 0.95)
+        self.assertEqual(resolution.project_id, "uuid-a")
+        self.assertEqual(resolution.method, "fuzzy")
+        self.assertEqual(resolution.state, "confirmed")
 
     def test_parent_with_children_collapses_to_parent_not_ambiguous(self):
         # 同门牌号的 父 + -00 + 子项目 → 视为一个项目家族，识别到父项目(不标多义)。

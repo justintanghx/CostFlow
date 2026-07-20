@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,19 +28,23 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from business_api.currency import BASE_CURRENCY  # noqa: E402
+from business_api.financial_consistency import validate_financial_contract  # noqa: E402
 from business_api.semantic_parity import (  # noqa: E402
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
     SEMANTIC_COMPARISON_FIELDS,
     complex_financial_golden_fixture,
+    oracle_rule_audit_metadata,
 )
 from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_FIXTURE_EVIDENCE,
     CLOUD_OPERATION_METHOD,
     CLOUD_OPERATION_PATH,
     CLOUD_RULE_EVIDENCE,
-    CLOUD_VIEW_PATHS,
+    CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH,
+    CLOUD_RUNTIME_SNAPSHOT_PATH,
     PROJECT_AREA_PARITY_FIELDS,
+    PROJECT_BUDGET_PARITY_PROJECT_ID,
     ProducerInputError,
     build_cloud_operation_requests,
     build_reference_views,
@@ -49,14 +54,34 @@ from business_api.semantic_parity_producers import (  # noqa: E402
     normalize_project_budget_view,
     project_budget_parity_view_path,
     reject_caller_control,
+    resolve_runtime_snapshot_paths,
     resolve_view_paths,
     semantic_record_from_input,
     tracked_execution_contract,
     validate_operation_inputs,
-    verify_legacy_root,
+)
+from business_api.semantic_view_surface import (  # noqa: E402
+    SemanticViewSurfaceError,
+    build_actual_view_evidence,
+    rebuild_actual_view_surface,
 )
 from costflow import __version__  # noqa: E402
+from costflow.services.cloud_financial_display import (  # noqa: E402
+    build_cloud_financial_display,
+    validate_cloud_composite_financial_metrics,
+)
+from costflow.services.cloud_runtime import (  # noqa: E402
+    CLOUD_UI_SNAPSHOT_SCHEMA,
+    COMPOSITE_WIDGET_VIEW_KEYS,
+    canonical_preferences_hash,
+    canonical_snapshot_content_hash,
+)
+from costflow.views.grid_columns import ViewMode, visible_columns  # noqa: E402
 from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
+    SOURCE_COUNTS,
+    SOURCE_TOTAL,
+    _bound_oracle_root,
+    _validate_oracle_profile_hash,
     copy_bound_sqlite_triplet,
     load_canonical_input,
 )
@@ -85,7 +110,7 @@ _MASTER_FIXTURE_VIEW_PATHS = {
     "supplier": "/read-models/analysis/supplier",
     "off_process_cost": "/read-models/off-process-costs",
 }
-_LEGACY_VIEW_KEYS = frozenset({"flow", "cost_code", "supplier", "fee_category"})
+_CALCULATION_VIEW_KEYS = frozenset({"flow", "cost_code", "supplier", "fee_category"})
 _FINANCE_VIEW_KEYS = frozenset(
     {"cost_summary", "metrics", "payment", "cost_report", "off_process_cost"}
 )
@@ -203,6 +228,20 @@ def _response_revision(response: Mapping[str, Any]) -> str:
     return revision
 
 
+def _cross_account_view_payload(response: Mapping[str, Any]) -> dict[str, Any]:
+    """Compare business snapshot identity while excluding user presentation preferences."""
+    normalized = {
+        key: value for key, value in response.items() if key != "generated_at"
+    }
+    payload = normalized.get("payload")
+    if isinstance(payload, Mapping):
+        business_payload = dict(payload)
+        business_payload.pop("generated_at", None)
+        business_payload.pop("preferences", None)
+        normalized["payload"] = business_payload
+    return normalized
+
+
 def _path_with_cursor(path: str, cursor: str) -> str:
     parsed = urllib.parse.urlsplit(path)
     query = dict(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
@@ -212,39 +251,321 @@ def _path_with_cursor(path: str, cursor: str) -> str:
     )
 
 
-def _view_evidence(response: Mapping[str, Any]) -> dict[str, Any]:
+def _runtime_snapshot_scope_key(view_key: str, runtime_scope: Mapping[str, Any]) -> str:
+    if view_key == "project_budget":
+        return PROJECT_BUDGET_PARITY_PROJECT_ID
+    scope_key = str(runtime_scope.get("project_id") or "").strip()
+    if not scope_key:
+        raise ProducerInputError("runtime_scope_project_id_missing")
+    return scope_key
+
+
+def _validate_runtime_snapshot_pair(
+    manifest_response: Mapping[str, Any],
+    snapshot_response: Mapping[str, Any],
+    *,
+    view_key: str,
+    scope_key: str,
+) -> dict[str, Any]:
+    """Mirror the shipping manifest/download verification before evidence use."""
+    if str(manifest_response.get("scope_key") or "") != scope_key:
+        raise ProducerInputError("cloud_runtime_manifest_scope_mismatch")
+    projections = manifest_response.get("projections")
+    if not isinstance(projections, list) or len(projections) != 1:
+        raise ProducerInputError("cloud_runtime_manifest_projection_invalid")
+    projection = projections[0]
+    if not isinstance(projection, Mapping) or str(projection.get("view_key") or "") != view_key:
+        raise ProducerInputError("cloud_runtime_manifest_view_mismatch")
+    expected = {
+        "revision": str(projection.get("revision") or ""),
+        "content_hash": str(projection.get("content_hash") or ""),
+        "event_sequence": int(projection.get("event_sequence") or 0),
+    }
+    if (
+        not expected["revision"]
+        or len(expected["content_hash"]) != 64
+        or any(character not in "0123456789abcdef" for character in expected["content_hash"].lower())
+        or expected["event_sequence"] < 0
+    ):
+        raise ProducerInputError("cloud_runtime_manifest_identity_invalid")
+    for field, expected_value in expected.items():
+        manifest_value = (
+            str(manifest_response.get(field) or "")
+            if field != "event_sequence"
+            else int(manifest_response.get(field) or 0)
+        )
+        if manifest_value != expected_value:
+            raise ProducerInputError("cloud_runtime_manifest_projection_mismatch")
+    if (
+        str(snapshot_response.get("view_key") or "") != view_key
+        or str(snapshot_response.get("scope_key") or "") != scope_key
+    ):
+        raise ProducerInputError("cloud_runtime_snapshot_scope_mismatch")
+    for field, expected_value in expected.items():
+        snapshot_value = (
+            str(snapshot_response.get(field) or "")
+            if field != "event_sequence"
+            else int(snapshot_response.get(field) or 0)
+        )
+        if snapshot_value != expected_value:
+            raise ProducerInputError("cloud_runtime_snapshot_manifest_mismatch")
+    payload = snapshot_response.get("payload")
+    if (
+        not isinstance(payload, Mapping)
+        or payload.get("schema_version") != CLOUD_UI_SNAPSHOT_SCHEMA
+        or str(payload.get("view_key") or "") != view_key
+        or payload.get("complete") is not True
+        or not str(payload.get("projection_revision") or "").strip()
+        or not isinstance(payload.get("rows"), list)
+        or not isinstance(payload.get("presentation"), Mapping)
+        or not isinstance(payload.get("preferences"), Mapping)
+    ):
+        raise ProducerInputError("cloud_runtime_snapshot_payload_invalid")
+    rows = payload["rows"]
+    if any(
+        not isinstance(row, Mapping)
+        or not all(
+            str(row.get(field) or "").strip()
+            for field in ("row_key", "entity_type", "entity_id")
+        )
+        or row.get("row_revision") is None
+        or not isinstance(row.get("values"), Mapping)
+        for row in rows
+    ):
+        raise ProducerInputError("cloud_runtime_snapshot_row_invalid")
+    presentation = dict(payload["presentation"])
+    if (
+        str(presentation.get("kind") or "") != view_key
+        or not str(presentation.get("source_schema_version") or "").strip()
+        or not isinstance(presentation.get("metadata"), Mapping)
+    ):
+        raise ProducerInputError("cloud_runtime_snapshot_presentation_invalid")
+    if view_key in COMPOSITE_WIDGET_VIEW_KEYS:
+        if not isinstance(presentation.get("widget_payload"), Mapping):
+            raise ProducerInputError("cloud_runtime_snapshot_widget_missing")
+    elif "widget_payload" in presentation:
+        raise ProducerInputError("cloud_runtime_snapshot_widget_unexpected")
+    preferences = dict(payload["preferences"])
+    preference_revision = preferences.get("revision")
+    if (
+        str(preferences.get("view_key") or "") != view_key
+        or not isinstance(preferences.get("preferences"), Mapping)
+        or (
+            not (
+                isinstance(preference_revision, int)
+                and not isinstance(preference_revision, bool)
+                and preference_revision >= 0
+            )
+            and not (
+                isinstance(preference_revision, str)
+                and bool(preference_revision.strip())
+            )
+        )
+        or str(preferences.get("content_hash") or "")
+        != canonical_preferences_hash(preferences)
+    ):
+        raise ProducerInputError("cloud_runtime_snapshot_preferences_invalid")
+    if canonical_snapshot_content_hash(payload) != expected["content_hash"]:
+        raise ProducerInputError("cloud_runtime_snapshot_content_hash_mismatch")
+    return dict(snapshot_response)
+
+
+def _runtime_presentation_metadata(response: Mapping[str, Any]) -> dict[str, Any]:
+    payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
+    presentation = payload.get("presentation") if isinstance(payload, Mapping) else None
+    metadata = presentation.get("metadata") if isinstance(presentation, Mapping) else None
+    if not isinstance(metadata, Mapping):
+        raise ProducerInputError("cloud_runtime_presentation_metadata_missing")
+    return dict(metadata)
+
+
+def _runtime_grid_rows(response: Mapping[str, Any]) -> list[SimpleNamespace]:
+    payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
+    rows = payload.get("rows") if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list):
+        raise ProducerInputError("cloud_runtime_view_rows_invalid")
+    normalized: list[SimpleNamespace] = []
+    for index, raw in enumerate(rows):
+        if not isinstance(raw, Mapping):
+            raise ProducerInputError("cloud_runtime_view_row_invalid")
+        values = raw.get("values")
+        if not isinstance(values, Mapping):
+            raise ProducerInputError("cloud_runtime_view_values_invalid")
+        normalized.append(
+            SimpleNamespace(
+                row_id=str(raw.get("row_key") or raw.get("entity_id") or f"row-{index}"),
+                record_id=int(raw.get("record_id") or -1),
+                level=int(raw.get("level") or 0),
+                is_group=bool(raw.get("is_group")),
+                cells=dict(values),
+                raw_cells=dict(values),
+                shared_columns=set(),
+                merge_group="",
+                span_overrides={},
+            )
+        )
+    return normalized
+
+
+def _view_evidence(
+    response: Mapping[str, Any],
+    *,
+    manifest_response: Mapping[str, Any],
+    view_key: str,
+    scope_key: str,
+) -> dict[str, Any]:
     payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
     payload = dict(payload)
-    details = next(
-        (
-            payload[key]
-            for key in ("details", "rows", "contracts", "versions", "snapshots")
-            if isinstance(payload.get(key), list)
+    details = list(payload.get("rows") or [])
+    financial = _financial_contract_from_view(response)
+    presentation = dict(payload.get("presentation") or {})
+    metadata = _runtime_presentation_metadata(response)
+    grid_rows = _runtime_grid_rows(response)
+    footer_rows = (
+        ()
+        if view_key in {"payment", "project_budget", "metrics", "cost_report"}
+        else grid_rows
+    )
+    display = build_cloud_financial_display(
+        rows=footer_rows,
+        columns=visible_columns(ViewMode(view_key), set()),
+        view_key=view_key,
+        scope_key=scope_key,
+        snapshot_revision=str(response.get("revision") or ""),
+        financial_contract=financial,
+    )
+    if view_key in COMPOSITE_WIDGET_VIEW_KEYS:
+        validate_cloud_composite_financial_metrics(
+            display,
+            presentation.get("widget_payload"),
+        )
+    footer = dict(display.footer_raw_cells)
+    summary = {
+        "record_count": len(details),
+        **dict(financial.get("metrics") or {}),
+        "financial_revision": display.contract_revision,
+        "financial_content_hash": display.contract_hash,
+        "visible_detail_count": display.visible_detail_count,
+        "detail_amount_key": display.detail_amount_key,
+        "detail_amount_total": display.detail_amount_total,
+        "native_summary": (
+            dict(metadata.get("summary") or {})
+            if isinstance(metadata.get("summary"), Mapping)
+            else {}
         ),
-        [],
-    )
-    financial = payload.get("financial_contract")
-    summary = (
-        dict(financial.get("metrics") or {})
-        if isinstance(financial, Mapping)
-        else dict(payload.get("summary") or {})
-    )
-    revision = str(
-        response.get("snapshot_version")
-        or payload.get("projection_revision")
-        or payload.get("revision")
-        or ""
-    )
-    content_hash = str(
-        response.get("content_hash") or payload.get("content_hash") or canonical_hash(payload)
-    )
+        "presentation_metadata": {
+            key: value
+            for key, value in metadata.items()
+            if key != "financial_contract"
+        },
+        "widget_payload": (
+            dict(presentation.get("widget_payload") or {})
+            if isinstance(presentation.get("widget_payload"), Mapping)
+            else {}
+        ),
+    }
+    revision = str(response.get("revision") or payload.get("projection_revision") or "")
     if not revision:
         raise ProducerInputError("cloud_view_revision_missing")
+    return build_actual_view_evidence(
+        view_key=view_key,
+        scope_key=scope_key,
+        snapshot_response=response,
+        manifest_response=manifest_response,
+        footer=footer,
+        summary=summary,
+    )
+
+
+def _financial_contract_from_view(response: Mapping[str, Any]) -> dict[str, Any]:
+    contract = _runtime_presentation_metadata(response).get("financial_contract")
+    if not isinstance(contract, Mapping):
+        raise ProducerInputError("cloud_view_financial_contract_missing")
+    validated = validate_financial_contract(contract)
+    if "paid_amount" not in dict(validated.get("metrics") or {}):
+        raise ProducerInputError("cloud_view_financial_contract_incomplete")
+    return validated
+
+
+def _financial_records_from_cost_summary(
+    response: Mapping[str, Any],
+    *,
+    revision: int,
+) -> list[dict[str, Any]]:
+    payload = response.get("payload") if isinstance(response.get("payload"), Mapping) else response
+    rows = payload.get("rows") if isinstance(payload, Mapping) else None
+    if not isinstance(rows, list) or not rows:
+        raise ProducerInputError("cloud_cost_summary_rows_missing")
+    records: list[dict[str, Any]] = []
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            raise ProducerInputError("cloud_cost_summary_row_invalid")
+        values = raw.get("values")
+        if not isinstance(values, Mapping):
+            raise ProducerInputError("cloud_cost_summary_values_missing")
+        identity = str(
+            values.get("summary_project_id")
+            or raw.get("row_key")
+            or ""
+        ).strip()
+        if not identity:
+            raise ProducerInputError("cloud_cost_summary_identity_missing")
+        dynamic = Decimal(str(values.get("summary_dynamic_cost") or 0))
+        paid = Decimal(str(values.get("summary_paid_amount") or 0))
+        records.append(
+            semantic_record_from_input(
+                {
+                    "record_identity": f"cost_summary:{identity}",
+                    "project": identity,
+                    "amount": dynamic,
+                    "incurred_cost": values.get("summary_incurred_cost"),
+                    "paid_amount": paid,
+                    "pending_cost": values.get("summary_pending_cost"),
+                    "dynamic_cost": dynamic,
+                    "remaining_unpaid": max(dynamic - paid, Decimal("0")),
+                    "budget_overrun": values.get("summary_budget_overrun"),
+                },
+                revision=revision,
+            )
+        )
+    return records
+
+
+def _semantic_view_from_actual(
+    view_key: str,
+    actual_view: Mapping[str, Any],
+    *,
+    revision: int,
+) -> dict[str, Any]:
+    """Rebuild one native runtime surface instead of cloning cost-summary rows."""
+
+    try:
+        surface = rebuild_actual_view_surface(view_key, actual_view)
+    except SemanticViewSurfaceError as exc:
+        raise ProducerInputError(
+            f"cloud_native_view_surface_invalid:{view_key}:{exc.code}"
+        ) from exc
+    details = [
+        semantic_record_from_input(row, revision=revision)
+        for row in surface["details"]
+    ]
+    footer_raw = surface["footer"]
+    footer: Mapping[str, Any] | list[Any]
+    if isinstance(footer_raw, Mapping):
+        footer = dict(footer_raw)
+    elif isinstance(footer_raw, list):
+        footer = [dict(row) for row in footer_raw]
+    else:
+        raise ProducerInputError(f"cloud_native_view_footer_invalid:{view_key}")
+    summary = dict(surface["summary"])
     return {
         "details": details,
+        "footer": footer,
         "summary": summary,
-        "revision": revision,
-        "content_hash": content_hash,
+        "revision": str(revision),
+        "content_hash": canonical_hash(
+            {"details": details, "footer": footer, "summary": summary}
+        ),
     }
 
 
@@ -295,7 +616,7 @@ def _semantic_records_from_cloud_pg(pg: Mapping[str, Any]) -> list[dict[str, Any
                 revision=int(raw.get("revision") or 0),
             )
         )
-    if len(records) != 30_141 or leaves_by_parent:
+    if len(records) != SOURCE_TOTAL or leaves_by_parent:
         raise ProducerInputError("cloud_semantic_view_parent_set_mismatch")
     return records
 
@@ -307,6 +628,8 @@ def _semantic_view_records(
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for cell in cells:
+        if str(cell.get("row_id") or "") == "__totals__":
+            continue
         metric = str(cell.get("metric") or "")
         value = cell.get("value")
         semantic: dict[str, Any] = {
@@ -331,6 +654,20 @@ def _semantic_view_records(
     return records
 
 
+def _semantic_view_footer(cells: list[Mapping[str, Any]]) -> dict[str, Any]:
+    footer: dict[str, Any] = {}
+    for cell in cells:
+        if str(cell.get("row_id") or "") != "__totals__":
+            continue
+        metric = str(cell.get("metric") or "").strip()
+        if not metric or metric in footer:
+            raise ProducerInputError("cloud_semantic_view_footer_invalid")
+        footer[metric] = cell.get("value")
+    if not footer:
+        raise ProducerInputError("cloud_semantic_view_footer_missing")
+    return footer
+
+
 def _cloud_view_oracle_cells(
     *,
     producer: Mapping[str, Any],
@@ -339,10 +676,13 @@ def _cloud_view_oracle_cells(
 ) -> dict[str, list[dict[str, Any]]]:
     canonical = producer.get("canonical_raw")
     database = producer.get("legacy_oracle_db")
-    legacy_root = Path(str(producer.get("legacy_root") or ""))
     if not isinstance(canonical, Mapping) or not isinstance(database, Mapping):
         raise ProducerInputError("cloud_view_oracle_binding_missing")
-    verify_legacy_root(legacy_root)
+    calculation_root, _identity = _bound_oracle_root(
+        producer,
+        binding_key="calculation_root",
+        profile_id="calculation_2_2_0_p1",
+    )
     artifact_path = Path(str(canonical.get("path") or ""))
     load_canonical_input(artifact_path, str(canonical.get("sha256") or ""))
     with tempfile.TemporaryDirectory(prefix="costflow-cloud-view-oracle-") as temp_dir:
@@ -368,8 +708,8 @@ def _cloud_view_oracle_cells(
                 str(artifact_path),
                 "--legacy-db",
                 str(db_path),
-                "--legacy-root",
-                str(legacy_root),
+                "--oracle-root",
+                str(calculation_root),
                 "--project-id",
                 project_id,
                 "--projection",
@@ -377,7 +717,7 @@ def _cloud_view_oracle_cells(
                 "--output",
                 str(output_path),
             ],
-            cwd=legacy_root,
+            cwd=calculation_root,
             check=False,
             capture_output=True,
             timeout=7200,
@@ -386,7 +726,7 @@ def _cloud_view_oracle_cells(
             raise ProducerInputError("cloud_view_oracle_execution_failed")
         payload = json.loads(output_path.read_text(encoding="utf-8"))
     cells = payload.get("view_amount_cells") if isinstance(payload, Mapping) else None
-    if not isinstance(cells, Mapping) or set(cells) != set(_LEGACY_VIEW_KEYS):
+    if not isinstance(cells, Mapping) or set(cells) != set(_CALCULATION_VIEW_KEYS):
         raise ProducerInputError("cloud_view_oracle_output_invalid")
     return {
         str(view): [dict(row) for row in rows]
@@ -399,40 +739,70 @@ def _semantic_cloud_views(
     *,
     pg: Mapping[str, Any],
     raw_views: Mapping[str, Mapping[str, Any]],
+    runtime_views: Mapping[str, Mapping[str, Any]],
+    actual_views: Mapping[str, Mapping[str, Any]],
     oracle_cells: Mapping[str, list[Mapping[str, Any]]],
-    finance_records: list[dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     source_records = _semantic_records_from_cloud_pg(pg)
     source_revision = max(int(row["revision"]) for row in source_records)
     views = build_reference_views(source_records, revision=source_revision)
-    for view in _LEGACY_VIEW_KEYS:
+    for view in _CALCULATION_VIEW_KEYS:
+        cells = list(oracle_cells.get(view) or ())
         details = _semantic_view_records(
-            list(oracle_cells.get(view) or ()),
+            cells,
             revision=source_revision,
         )
         summary = {"record_count": len(details)}
+        footer = _semantic_view_footer(cells)
         views[view] = {
             "details": details,
+            "footer": footer,
             "summary": summary,
             "revision": str(source_revision),
-            "content_hash": canonical_hash({"details": details, "summary": summary}),
-        }
-    views["project_budget"] = _project_budget_view_evidence(raw_views["project_budget"])
-    finance = complex_financial_golden_fixture()
-    if len(finance_records) != 1:
-        raise ProducerInputError("cloud_finance_view_record_invalid")
-    finance_summary = dict(finance["expected"])
-    finance_revision = str(finance_records[0]["revision"])
-    for view in _FINANCE_VIEW_KEYS:
-        details = [dict(finance_records[0])]
-        views[view] = {
-            "details": details,
-            "summary": finance_summary,
-            "revision": finance_revision,
             "content_hash": canonical_hash(
-                {"details": details, "summary": finance_summary}
+                {"details": details, "footer": footer, "summary": summary}
             ),
         }
+    views["project_budget"] = _project_budget_view_evidence(raw_views["project_budget"])
+    finance_contracts = {
+        view: _financial_contract_from_view(runtime_views[view])
+        for view in _FINANCE_VIEW_KEYS
+    }
+    authority_contract = finance_contracts["cost_summary"]
+    if any(contract != authority_contract for contract in finance_contracts.values()):
+        raise ProducerInputError("cloud_view_financial_contract_mismatch")
+    finance_records = _financial_records_from_cost_summary(
+        runtime_views["cost_summary"],
+        revision=source_revision,
+    )
+    finance_summary = {
+        "record_count": len(finance_records),
+        **dict(authority_contract["metrics"]),
+    }
+    details = [dict(record) for record in finance_records]
+    footer = dict(authority_contract["metrics"])
+    views["cost_summary"] = {
+        "details": details,
+        "footer": footer,
+        "summary": finance_summary,
+        "revision": str(source_revision),
+        "content_hash": canonical_hash(
+            {
+                "details": details,
+                "footer": footer,
+                "summary": finance_summary,
+            }
+        ),
+    }
+    for view in ("payment", "metrics", "cost_report", "off_process_cost"):
+        actual_view = actual_views.get(view)
+        if not isinstance(actual_view, Mapping):
+            raise ProducerInputError(f"cloud_native_view_missing:{view}")
+        views[view] = _semantic_view_from_actual(
+            view,
+            actual_view,
+            revision=source_revision,
+        )
     return views
 
 
@@ -694,6 +1064,7 @@ def _cloud_master_fixture_records(
                 "project": str(row.get("project_id") or row.get("project_name") or ""),
                 "cost_code": str(row.get("cost_code") or ""),
                 "amount": row.get("amount") or 0,
+                "paid_amount": row.get("op_paid_amount") or 0,
                 "split_result": _selected(
                     row,
                     (
@@ -853,7 +1224,11 @@ def _resolve_fixed_evidence(selector: tuple[str, ...], runtime: Mapping[str, Any
 
 def _producer_label(selector: tuple[str, ...]) -> str:
     if selector[0].startswith("view"):
-        return f"GET:{CLOUD_VIEW_PATHS[selector[1]]}"
+        return (
+            f"GET:{CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH}"
+            f"+GET:{CLOUD_RUNTIME_SNAPSHOT_PATH}"
+            f":{selector[1]}"
+        )
     if selector[0].startswith("operation"):
         return f"{CLOUD_OPERATION_METHOD}:{CLOUD_OPERATION_PATH}"
     return "postgresql:tracked_readback"
@@ -1186,12 +1561,88 @@ def _assert_clean_fixture_scope(dsn: str) -> None:
                  and coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window'
                      ='semantic_parity') as contract_overrides,
               (select count(*) from cloud_contract_ledger
-               where org_id='local' and id like 'semantic-%%') as contracts""",
+               where org_id='local' and id like 'semantic-%%') as contracts,
+              (select count(*) from cloud_off_process_cost
+               where org_id='local'
+                 and coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window'
+                     ='semantic_parity') as off_process_rows""",
             (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
         counts = dict(cur.fetchone() or {})
-    if any(int(counts.get(field) or 0) for field in ("source_rows", "contract_overrides", "contracts")):
+    if any(
+        int(counts.get(field) or 0)
+        for field in (
+            "source_rows",
+            "contract_overrides",
+            "contracts",
+            "off_process_rows",
+        )
+    ):
         raise ProducerInputError("stale_semantic_fixture_contamination")
+
+
+def _cleanup_off_process_operation_fixtures(
+    dsn: str,
+    *,
+    parent_ids: list[str],
+) -> dict[str, int]:
+    """Remove only off-process rows created by this semantic producer run."""
+    clean_ids = sorted({str(value).strip() for value in parent_ids if str(value).strip()})
+    if not clean_ids:
+        return {"payment_rows": 0, "parent_rows": 0}
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select off_process_cost_id from cloud_off_process_cost
+            where org_id='local' and off_process_cost_id=any(%s::uuid[])
+              and coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window'
+                  ='semantic_parity'
+            order by off_process_cost_id""",
+            (clean_ids,),
+        )
+        observed = [str(row["off_process_cost_id"]) for row in cur.fetchall()]
+        if observed != clean_ids:
+            raise ProducerInputError("cloud_off_process_fixture_cleanup_identity_invalid")
+        cur.execute(
+            """delete from cloud_off_process_payments
+            where org_id='local' and off_process_cost_id=any(%s::uuid[])""",
+            (clean_ids,),
+        )
+        payment_rows = int(cur.rowcount)
+        cur.execute(
+            """delete from cloud_off_process_cost
+            where org_id='local' and off_process_cost_id=any(%s::uuid[])
+              and coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window'
+                  ='semantic_parity'""",
+            (clean_ids,),
+        )
+        parent_rows = int(cur.rowcount)
+        connection.commit()
+    if parent_rows != len(clean_ids):
+        raise ProducerInputError("cloud_off_process_fixture_cleanup_failed")
+    return {"payment_rows": payment_rows, "parent_rows": parent_rows}
+
+
+def _authoritative_rollup_project_ids(dsn: str) -> list[str]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select distinct project_id from business_project_rollup_rows
+            where org_id='local' and project_id<>''
+            order by project_id"""
+        )
+        project_ids = [str(row["project_id"]).strip() for row in cur.fetchall()]
+    if not project_ids or any(not project_id for project_id in project_ids):
+        raise ProducerInputError("cloud_project_master_unavailable")
+    return project_ids
 
 
 def _run_baseline_projection_jobs(
@@ -1206,8 +1657,17 @@ def _run_baseline_projection_jobs(
     """Refresh the complete authoritative projection once, in dependency order."""
     receipts: list[dict[str, Any]] = []
     seen_job_ids: set[str] = set()
+    project_ids: list[str] | None = None
     for index, job_type in enumerate(_BASELINE_JOB_TYPES, start=1):
-        operation_id = f"{run_id}:baseline:{index}:{job_type}"
+        job_identity = f"{run_id}:baseline:{index}:{job_type}"
+        operation_scope = (
+            "vendor_supplier"
+            if job_type in {"rebuild_vendor_resolution", "recalculate_supplier_rollups"}
+            else f"{index}:{job_type}"
+        )
+        operation_id = f"{run_id}:baseline:{operation_scope}"
+        if job_type == "capture_cost_report_snapshot" and project_ids is None:
+            project_ids = _authoritative_rollup_project_ids(dsn)
         started = time.perf_counter()
         status, response, _headers = _http_json(
             api_url,
@@ -1220,11 +1680,11 @@ def _run_baseline_projection_jobs(
                 "job_type": job_type,
                 "scope": {},
                 "payload": {},
-                "client_job_id": operation_id,
-                "project_ids": [],
+                "client_job_id": job_identity,
+                "project_ids": project_ids or [],
                 "source_key": "",
                 "source_batch_id": "",
-                "idempotency_key": operation_id,
+                "idempotency_key": job_identity,
             },
         )
         job_id = str(response.get("job_id") or "").strip()
@@ -1849,7 +2309,15 @@ def _pg_readback(
         )
         source_rows = [_pg_evidence_row(row) for row in cur.fetchall()]
         source = _source_partition_evidence(source_rows)
-    if source_count != 30_141 or not mutations or not jobs:
+    source_partition_counts = {
+        source_key: int(item.get("row_count") or 0) for source_key, item in source.items()
+    }
+    if (
+        source_count != SOURCE_TOTAL
+        or source_partition_counts != SOURCE_COUNTS
+        or not mutations
+        or not jobs
+    ):
         raise ProducerInputError("cloud_postgres_execution_incomplete")
     if not contract_target:
         raise ProducerInputError("contract_authoritative_readback_missing")
@@ -2197,9 +2665,17 @@ def main(argv: list[str] | None = None) -> int:
             raise ProducerInputError("producer_inputs_missing")
         reject_caller_control(producer)
         tracked_execution_contract()
+        profile_hash = _validate_oracle_profile_hash(producer, scenario)
         operation_inputs = validate_operation_inputs(producer.get("operation_inputs"))
         view_paths = resolve_view_paths(producer.get("runtime_scope"))
         view_paths["project_budget"] = project_budget_parity_view_path()
+        runtime_view_paths = resolve_runtime_snapshot_paths(
+            producer.get("runtime_scope")
+        )
+        runtime_manifest_paths = resolve_runtime_snapshot_paths(
+            producer.get("runtime_scope"),
+            manifest=True,
+        )
         api_url = _loopback_url(
             os.environ.get("COSTFLOW_SEMANTIC_API_URL", ""), schemes={"http", "https"}
         )
@@ -2211,9 +2687,12 @@ def main(argv: list[str] | None = None) -> int:
         parent_amounts = scenario.get("parent_amounts")
         if not isinstance(parent_amounts, Mapping) or not parent_amounts:
             raise ProducerInputError("parent_amounts_missing")
+        source_parent_amounts = scenario.get("source_parent_amounts")
+        if not isinstance(source_parent_amounts, Mapping) or not source_parent_amounts:
+            raise ProducerInputError("source_parent_amounts_missing")
         source_amount_binding = _validate_staging_parent_amounts(
             dsn,
-            parent_amounts=parent_amounts,
+            parent_amounts=source_parent_amounts,
         )
         tokens = {
             "account_a": os.environ.get("COSTFLOW_SEMANTIC_ACCOUNT_A_TOKEN", ""),
@@ -2366,10 +2845,18 @@ def main(argv: list[str] | None = None) -> int:
                 revision=int(offprocess_operation_records[0]["revision"]),
             )
         finally:
-            finance_fixture_cleanup = _cleanup_complex_financial_fixture(
-                dsn,
-                fixture=finance_fixture,
-            )
+            try:
+                finance_fixture_cleanup = _cleanup_complex_financial_fixture(
+                    dsn,
+                    fixture=finance_fixture,
+                )
+            finally:
+                off_process_fixture_cleanup = (
+                    _cleanup_off_process_operation_fixtures(
+                        dsn,
+                        parent_ids=off_process_parent_ids,
+                    )
+                )
         raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}
         for account, token in tokens.items():
             raw_views: dict[str, Mapping[str, Any]] = {}
@@ -2394,29 +2881,83 @@ def main(argv: list[str] | None = None) -> int:
                 response = _collect_paginated_view_response(str(path), fetch_page)
                 raw_views[str(view)] = response
             raw_client_views[account] = raw_views
+        runtime_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}
+        runtime_client_manifests: dict[str, dict[str, Mapping[str, Any]]] = {}
+        for account, token in tokens.items():
+            account_views: dict[str, Mapping[str, Any]] = {}
+            account_manifests: dict[str, Mapping[str, Any]] = {}
+            for view in runtime_view_paths:
+                _status, manifest_response, _headers = _http_json(
+                    api_url,
+                    method="GET",
+                    path=runtime_manifest_paths[view],
+                    token=token,
+                    actor_session_id=sessions[account],
+                    operation_id=f"{run_id}:runtime-manifest:{account}:{view}",
+                )
+                _status, snapshot_response, _headers = _http_json(
+                    api_url,
+                    method="GET",
+                    path=runtime_view_paths[view],
+                    token=token,
+                    actor_session_id=sessions[account],
+                    operation_id=f"{run_id}:runtime-snapshot:{account}:{view}",
+                )
+                scope_key = _runtime_snapshot_scope_key(view, runtime_scope)
+                account_views[view] = _validate_runtime_snapshot_pair(
+                    manifest_response,
+                    snapshot_response,
+                    view_key=view,
+                    scope_key=scope_key,
+                )
+                account_manifests[view] = dict(manifest_response)
+            runtime_client_views[account] = account_views
+            runtime_client_manifests[account] = account_manifests
         for view in view_paths:
             account_hashes = {
-                canonical_hash(raw_client_views[account][str(view)])
+                canonical_hash(
+                    _cross_account_view_payload(raw_client_views[account][str(view)])
+                )
                 for account in raw_client_views
             }
             if len(account_hashes) != 1:
                 raise ProducerInputError("cloud_view_cross_account_mismatch")
+        for view in runtime_view_paths:
+            account_hashes = {
+                canonical_hash(
+                    _cross_account_view_payload(runtime_client_views[account][view])
+                )
+                for account in runtime_client_views
+            }
+            if len(account_hashes) != 1:
+                raise ProducerInputError("cloud_runtime_view_cross_account_mismatch")
         oracle_cells = _cloud_view_oracle_cells(
             producer=producer,
             projection_rows=list(pg["projection_rows"]),
             project_id=str(runtime_scope.get("project_id") or ""),
         )
-        clients = {
-            account: {
+        clients = {}
+        for account, raw_views in raw_client_views.items():
+            runtime_views = runtime_client_views[account]
+            actual_views = {
+                view: _view_evidence(
+                    response,
+                    manifest_response=runtime_client_manifests[account][view],
+                    view_key=view,
+                    scope_key=_runtime_snapshot_scope_key(view, runtime_scope),
+                )
+                for view, response in runtime_views.items()
+            }
+            clients[account] = {
                 "views": _semantic_cloud_views(
                     pg=pg,
                     raw_views=raw_views,
+                    runtime_views=runtime_views,
+                    actual_views=actual_views,
                     oracle_cells=oracle_cells,
-                    finance_records=finance_fixture_records,
-                )
+                ),
+                "actual_views": actual_views,
             }
-            for account, raw_views in raw_client_views.items()
-        }
         raw_account_a_views = raw_client_views["account_a"]
         _status, project_response, _headers = _http_json(
             api_url,
@@ -2525,6 +3066,7 @@ def main(argv: list[str] | None = None) -> int:
                     "status": "passed",
                     "selector": list(selector),
                     "producer": _producer_label(selector),
+                    **oracle_rule_audit_metadata(rule_id),
                     "result_hash": canonical_hash(selected),
                 }
             )
@@ -2539,11 +3081,13 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": SCHEMA_VERSION,
             "execution_path": "cloud_api_job_postgres",
             "input_binding": binding,
+            "oracle_profile_hash": profile_hash,
             "rule_invocations": rule_invocations,
             "differential_fixtures": fixtures,
             "leaf_rows": pg["leaf_rows"],
             "operations": operation_evidence,
             "views": clients["account_a"]["views"],
+            "actual_views": clients["account_a"]["actual_views"],
             "clients": clients,
             "execution_trace": {
                 "api_requests": api_trace,
@@ -2566,17 +3110,30 @@ def main(argv: list[str] | None = None) -> int:
                     for row in baseline_jobs
                 ],
                 "finance_fixture_cleanup": finance_fixture_cleanup,
+                "off_process_fixture_cleanup": off_process_fixture_cleanup,
                 "contract_fixture_cleanup": contract_fixture_cleanup,
                 "source_amount_binding": source_amount_binding,
                 "raw_view_receipts": {
                     account: {
                         view: {
                             "revision": _response_revision(response),
-                            "content_hash": canonical_hash(response),
+                            "content_hash": str(response.get("content_hash") or ""),
+                            "response_hash": canonical_hash(response),
                         }
                         for view, response in views.items()
                     }
-                    for account, views in raw_client_views.items()
+                    for account, views in runtime_client_views.items()
+                },
+                "runtime_manifest_receipts": {
+                    account: {
+                        view: {
+                            "revision": str(manifest.get("revision") or ""),
+                            "content_hash": str(manifest.get("content_hash") or ""),
+                            "manifest_hash": canonical_hash(manifest),
+                        }
+                        for view, manifest in manifests.items()
+                    }
+                    for account, manifests in runtime_client_manifests.items()
                 },
             },
             "postgres_readback_hash": canonical_hash(pg_evidence),

@@ -14,10 +14,12 @@ This script is intentionally safe by default:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -33,10 +35,47 @@ if str(ROOT / "scripts") not in sys.path:
 from costflow import __version__  # noqa: E402
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
+from release_promotion_manifest import _normalized_release_binding  # noqa: E402
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
 DEFAULT_CLIENT_VERSION = __version__
+DOMAIN_HEALTH_PATHS = {
+    "supabase_auth": "/auth/v1/health",
+    "business_api": "/business-api/health",
+    "admin_api": "/admin-api/health",
+    "ai_gateway": "/ai/health",
+}
+DOMAIN_HEALTH_URLS = {
+    name: f"https://api.costflowx.com{path}" for name, path in DOMAIN_HEALTH_PATHS.items()
+}
+FORMAL_SMOKE_REQUIRED_STATIC_CHECKS = frozenset(
+    {
+        *(f"entry:{name}" for name in DOMAIN_HEALTH_PATHS),
+        "public:health",
+        "tls:system_public_ca",
+        "tls:hostname_verified",
+        "public:version",
+        "security:docs_disabled",
+        "security:openapi_disabled",
+        "security:old_client_rejected",
+        "security:missing_version_rejected",
+        "security:missing_bearer_rejected",
+        "security:invalid_login_lockout",
+        "auth:admin_me",
+        "read:impact_manifest",
+        "write:mutation_validate",
+        "auth:editor_me",
+        "read:permissions_self",
+        "read:projects",
+        "read:vendors",
+        "read:project_info",
+        "read:cost_summary",
+        "read:off_process_costs",
+        "write:diagnostics",
+    }
+)
+_INVALID_LOGIN_ATTEMPT_PREFIX = "security:invalid_login_attempt_"
 
 
 @dataclass(frozen=True)
@@ -61,6 +100,7 @@ class SmokeReport:
     ready: bool
     admin_username: str
     editor_username: str
+    full_entry_smoke: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -94,7 +134,9 @@ def _request(
     if json_body is not None:
         payload = json.dumps(json_body).encode("utf-8")
         request_headers.setdefault("Content-Type", "application/json")
-    request = urllib.request.Request(url, data=payload, headers=request_headers, method=method.upper())
+    request = urllib.request.Request(
+        url, data=payload, headers=request_headers, method=method.upper()
+    )
     try:
         with urllib.request.urlopen(request, context=ssl_context, timeout=timeout) as response:
             return HttpResult(
@@ -191,6 +233,17 @@ def _base_url(values: dict[str, str], explicit_base_url: str) -> str:
     return f"{supabase_url}/business-api"
 
 
+def _public_health_urls(base_url: str, explicit_public_origin: str = "") -> dict[str, str]:
+    if explicit_public_origin.strip():
+        origin = explicit_public_origin.strip().rstrip("/")
+    else:
+        parsed = urllib.parse.urlsplit(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("business_api base URL must include an HTTP(S) origin")
+        origin = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
+    return {name: f"{origin}{path}" for name, path in DOMAIN_HEALTH_PATHS.items()}
+
+
 def _version_headers(version: str, *, token: str = "") -> dict[str, str]:
     headers = {"X-CostFlow-Client-Version": version}
     if token:
@@ -271,19 +324,60 @@ def build_smoke_report(
     editor_password: str,
     client_version: str,
     invalid_login_limit: int,
+    public_origin: str = "",
+    system_public_ca: bool = True,
+    hostname_verified: bool = True,
     ssl_context: ssl.SSLContext | None = None,
     skip_credentialed: bool = False,
     skip_lockout_check: bool = False,
 ) -> SmokeReport:
     checks: list[SmokeCheck] = []
-
+    public_urls = _public_health_urls(base_url, public_origin)
+    public_results: dict[str, HttpResult] = {}
+    observed_at = _utc_now().isoformat()
+    for entry_name, url in public_urls.items():
+        result = _request("GET", url, ssl_context=ssl_context)
+        public_results[entry_name] = result
+        checks.append(
+            _check(
+                f"entry:{entry_name}",
+                result,
+                expect_status=200,
+                detail_ok=f"{entry_name} public entry is healthy",
+                detail_fail=f"{entry_name} public entry is not healthy",
+            )
+        )
     checks.append(
         _check(
             "public:health",
-            _request("GET", f"{base_url}/health", ssl_context=ssl_context),
+            public_results["business_api"],
             expect_status=200,
             detail_ok="health endpoint is public",
             detail_fail="health endpoint is not public",
+        )
+    )
+    checks.append(
+        SmokeCheck(
+            name="tls:system_public_ca",
+            status="pass" if system_public_ca else "fail",
+            detail=(
+                "public smoke uses the system public CA store"
+                if system_public_ca
+                else "public smoke did not prove use of the system public CA store"
+            ),
+            expected="true",
+        )
+    )
+    checks.append(
+        SmokeCheck(
+            name="tls:hostname_verified",
+            status="pass" if hostname_verified else "fail",
+            detail=(
+                "public smoke verifies the requested hostname"
+                if hostname_verified
+                else "public smoke did not enable hostname verification"
+            ),
+            expected="true",
         )
     )
     checks.append(
@@ -373,6 +467,15 @@ def build_smoke_report(
                         name=f"security:invalid_login_attempt_{attempt}",
                         status="pass",
                         detail=f"login lockout observed on attempt {attempt}",
+                        status_code=result.status_code,
+                        expected=f"429 within {invalid_attempts} attempts",
+                    )
+                )
+                checks.append(
+                    SmokeCheck(
+                        name="security:invalid_login_lockout",
+                        status="pass",
+                        detail=f"login lockout was observed on attempt {attempt}",
                         status_code=result.status_code,
                         expected=f"429 within {invalid_attempts} attempts",
                     )
@@ -605,6 +708,20 @@ def build_smoke_report(
         )
 
     blocking = tuple(check.name for check in checks if check.status == "fail")
+    full_entry_smoke = {
+        "urls": public_urls,
+        "system_public_ca": system_public_ca,
+        "hostname_verified": hostname_verified,
+        "observed_at": observed_at,
+        "results": {
+            name: {
+                "url": public_urls[name],
+                "status_code": result.status_code,
+                "passed": result.status_code == 200,
+            }
+            for name, result in public_results.items()
+        },
+    }
     return SmokeReport(
         generated_at=_utc_now().isoformat(),
         target=target,
@@ -614,19 +731,133 @@ def build_smoke_report(
         ready=not blocking,
         admin_username=admin_username,
         editor_username=editor_username,
+        full_entry_smoke=full_entry_smoke,
     )
+
+
+def _formal_smoke_failures(report: SmokeReport) -> tuple[str, ...]:
+    failures: list[str] = []
+    if report.target != "prod":
+        failures.append("formal smoke target must equal prod")
+    if not report.admin_username or not report.editor_username:
+        failures.append("formal smoke must identify both credentialed accounts")
+    required = {
+        *FORMAL_SMOKE_REQUIRED_STATIC_CHECKS,
+        f"login:{report.admin_username}",
+        f"login:{report.editor_username}",
+    }
+    by_name: dict[str, SmokeCheck] = {}
+    duplicates: set[str] = set()
+    invalid_attempts = 0
+    for check in report.checks:
+        if check.name in by_name:
+            duplicates.add(check.name)
+        by_name[check.name] = check
+        if check.name.startswith(_INVALID_LOGIN_ATTEMPT_PREFIX):
+            suffix = check.name.removeprefix(_INVALID_LOGIN_ATTEMPT_PREFIX)
+            if suffix.isdigit() and int(suffix) >= 1:
+                invalid_attempts += 1
+            else:
+                failures.append(f"formal smoke has invalid lockout attempt name: {check.name}")
+        elif check.name not in required:
+            failures.append(f"formal smoke has unexpected check: {check.name}")
+    if duplicates:
+        failures.append(
+            "formal smoke has duplicate checks: " + ",".join(sorted(duplicates))
+        )
+    missing = required - set(by_name)
+    if missing:
+        failures.append("formal smoke is missing checks: " + ",".join(sorted(missing)))
+    if invalid_attempts < 1:
+        failures.append("formal smoke has no invalid-login attempt evidence")
+    for name, check in sorted(by_name.items()):
+        if check.status != "pass":
+            failures.append(f"formal smoke check is not pass: {name}")
+    if report.blocking_failures:
+        failures.append("formal smoke report contains blocking failures")
+    if report.ready is not True:
+        failures.append("formal smoke report is not ready")
+    return tuple(dict.fromkeys(failures))
 
 
 def write_report(report: SmokeReport, *, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    output_path.write_text(
+        json.dumps(report.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     return output_path
 
 
-def main() -> int:
+def write_release_report(
+    report: SmokeReport,
+    *,
+    output_path: Path,
+    business_scenario_path: Path,
+) -> Path:
+    if report.target != "prod":
+        raise ValueError("release smoke evidence requires target=prod")
+    scenario = json.loads(business_scenario_path.resolve().read_text(encoding="utf-8"))
+    binding = _normalized_release_binding(
+        scenario.get("release_identity") if isinstance(scenario, dict) else None,
+        label="production smoke BUSINESS scenario release_identity",
+        require_archive_file=True,
+    )
+    output = output_path.resolve()
+    machine = output.with_name(f"{output.stem}.machine.json")
+    if output.exists() or machine.exists():
+        raise ValueError("production smoke evidence outputs must not already exist")
+    machine.parent.mkdir(parents=True, exist_ok=True)
+    formal_failures = _formal_smoke_failures(report)
+    machine_payload = report.to_dict()
+    machine_payload["formal_validation"] = {
+        "schema": "costflow.production_smoke_machine.v1",
+        "required_static_checks": sorted(FORMAL_SMOKE_REQUIRED_STATIC_CHECKS),
+        "passed": not formal_failures,
+        "failures": list(formal_failures),
+    }
+    machine_payload["blocking_failures"] = list(
+        dict.fromkeys((*report.blocking_failures, *formal_failures))
+    )
+    machine_payload["ready"] = not machine_payload["blocking_failures"]
+    machine.write_text(
+        json.dumps(machine_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    machine_sha = hashlib.sha256(machine.read_bytes()).hexdigest()
+    payload = {
+        "schema": "costflow.release_evidence.v1",
+        "evidence_type": "production_smoke",
+        "release_version": "2.2.2",
+        "binding": binding,
+        "terminal_status": "passed" if machine_payload["ready"] else "failed",
+        "ready": machine_payload["ready"],
+        "generated_at": report.generated_at,
+        "full_entry_smoke": report.full_entry_smoke,
+        "blocking_failures": machine_payload["blocking_failures"],
+        "artifacts": [
+            {
+                "label": "production_smoke_machine_result",
+                "path": str(machine),
+                "size": machine.stat().st_size,
+                "sha256": machine_sha,
+            }
+        ],
+    }
+    output.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return output
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run safe smoke checks against business_api.")
-    parser.add_argument("--target", default="current", help="Label for the current route under test.")
+    parser.add_argument(
+        "--target", default="current", help="Label for the current route under test."
+    )
     parser.add_argument("--base-url", default="", help="Explicit business_api base URL.")
+    parser.add_argument(
+        "--public-origin",
+        default="",
+        help="Explicit shared public origin for Auth/Business/Admin/AI health checks.",
+    )
     parser.add_argument(
         "--env-file",
         default=str(DEFAULT_ENV_PATH),
@@ -662,20 +893,54 @@ def main() -> int:
         default="",
         help="Optional JSON output path. Defaults to the active plan artifacts directory.",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--business-scenario",
+        type=Path,
+        default=None,
+        help="Formal BUSINESS scenario whose complete release identity binds prod smoke.",
+    )
+    args = parser.parse_args(argv)
 
     env_values = _parse_env(Path(args.env_file))
     base_url = _base_url(env_values, args.base_url)
+    admin_username = args.admin_username or str(
+        env_values.get("PHASE9_ADMIN_USERNAME") or ""
+    ).strip()
+    admin_password = args.admin_password or str(
+        env_values.get("PHASE9_ADMIN_RESET_PASSWORD") or ""
+    ).strip()
+    editor_username = args.editor_username or str(
+        env_values.get("PHASE9_TEST_EDITOR_USERNAME") or ""
+    ).strip()
+    editor_password = args.editor_password or str(
+        env_values.get("PHASE9_TEST_EDITOR_PASSWORD") or ""
+    ).strip()
+    if args.business_scenario is not None:
+        formal_input_failures = []
+        if args.target != "prod":
+            formal_input_failures.append("--target must equal prod")
+        if args.skip_credentialed or args.skip_lockout_check:
+            formal_input_failures.append("formal smoke does not allow skip flags")
+        if not all((admin_username, admin_password, editor_username, editor_password)):
+            formal_input_failures.append(
+                "formal smoke requires admin/editor usernames and passwords"
+            )
+        if formal_input_failures:
+            parser.error("; ".join(formal_input_failures))
+    ssl_context = _cloud_ssl_context()
     report = build_smoke_report(
         base_url=base_url,
+        public_origin=args.public_origin,
         target=args.target,
-        admin_username=args.admin_username or str(env_values.get("PHASE9_ADMIN_USERNAME") or "").strip(),
-        admin_password=args.admin_password or str(env_values.get("PHASE9_ADMIN_RESET_PASSWORD") or "").strip(),
-        editor_username=args.editor_username or str(env_values.get("PHASE9_TEST_EDITOR_USERNAME") or "").strip(),
-        editor_password=args.editor_password or str(env_values.get("PHASE9_TEST_EDITOR_PASSWORD") or "").strip(),
+        admin_username=admin_username,
+        admin_password=admin_password,
+        editor_username=editor_username,
+        editor_password=editor_password,
         client_version=args.client_version,
         invalid_login_limit=args.invalid_login_limit,
-        ssl_context=_cloud_ssl_context(),
+        system_public_ca=True,
+        hostname_verified=bool(getattr(ssl_context, "check_hostname", False)),
+        ssl_context=ssl_context,
         skip_credentialed=args.skip_credentialed,
         skip_lockout_check=args.skip_lockout_check,
     )
@@ -685,9 +950,19 @@ def main() -> int:
         if args.json_out
         else DEFAULT_ARTIFACT_DIR / f"phase9_business_api_smoke_{args.target}_{stamp}.json"
     )
-    write_report(report, output_path=output_path)
+    if args.business_scenario is not None:
+        release_output = write_release_report(
+            report,
+            output_path=output_path,
+            business_scenario_path=args.business_scenario,
+        )
+        release_payload = json.loads(release_output.read_text(encoding="utf-8"))
+        ready = release_payload.get("ready") is True
+    else:
+        write_report(report, output_path=output_path)
+        ready = report.ready
     print(output_path)
-    return 0
+    return 0 if ready else 1
 
 
 if __name__ == "__main__":

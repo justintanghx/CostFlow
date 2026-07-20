@@ -64,6 +64,9 @@ class ScopedWorkbenchDialog(QDialog):
         on_context_request: Callable[[str, str, object], None] | None = None,
         on_header_menu_request: Callable[[str, object], None] | None = None,
         on_module_action: Callable[[str], None] | None = None,
+        cloud_authority: bool = False,
+        authoritative_project_ids: Sequence[str] = (),
+        on_authority_refresh: Callable[[], None] | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -80,8 +83,15 @@ class ScopedWorkbenchDialog(QDialog):
         self.db = db
         self.scope = scope
         self.cost_codes = cost_codes or CostCodeIndex([])
-        self._service = ScopedViewService(db)
-        self._project_ids = self._service.project_ids_for_scope(scope)
+        self._cloud_authority = bool(cloud_authority)
+        self._service = None if self._cloud_authority else ScopedViewService(db)
+        self._project_ids = {
+            str(value or "").strip()
+            for value in authoritative_project_ids
+            if str(value or "").strip()
+        }
+        if self._service is not None:
+            self._project_ids = self._service.project_ids_for_scope(scope)
         self._hidden_by_mode: dict[ViewMode, set[str]] = {}
         self._base_rows: list[GridRow] = []
         self._header_filters_by_mode: dict[ViewMode, dict] = {}
@@ -97,6 +107,13 @@ class ScopedWorkbenchDialog(QDialog):
         self._summary_rows_provider = summary_rows_provider
         self._project_info_rows_provider = project_info_rows_provider
         self._metrics_rows_provider = metrics_rows_provider
+        self._on_authority_refresh = on_authority_refresh
+        self._authority_ready = not self._cloud_authority
+        self._authority_message = ""
+        self._authority_revision = ""
+        self._authority_rows_by_mode: dict[ViewMode, list[GridRow]] = {}
+        self._authority_columns_by_mode: dict[ViewMode, list] = {}
+        self._authority_context_by_mode: dict[ViewMode, dict[str, Any]] = {}
         self._rows_cache: dict[tuple, list[GridRow]] = {}
         self._i18n_listener = self.retranslate
         self._module_buttons: dict[str, QPushButton] = {}
@@ -106,7 +123,12 @@ class ScopedWorkbenchDialog(QDialog):
 
         self.setWindowTitle(t("dlg.scoped.title").format(scope=self.scope_label()))
         self._build_ui(dropdown_provider)
-        self.reload_rows()
+        if self._cloud_authority:
+            self.set_authority_loading(
+                "Loading verified cloud scope snapshots; local fallback is disabled."
+            )
+        else:
+            self.reload_rows()
 
     def scope_label(self) -> str:
         labels = {
@@ -174,7 +196,7 @@ class ScopedWorkbenchDialog(QDialog):
         self.btn_reset_columns.clicked.connect(self.reset_hidden_columns)
         self.btn_refresh = QPushButton(t("dlg.scoped.btn.refresh"), self)
         self.btn_refresh.setObjectName("scoped_workbench_refresh_btn")
-        self.btn_refresh.clicked.connect(self.reload_rows)
+        self.btn_refresh.clicked.connect(self._request_reload)
         for widget in (
             self.search_edit,
             self.filter_status,
@@ -218,17 +240,129 @@ class ScopedWorkbenchDialog(QDialog):
         self._load_header_state_for_mode(mode)
         self.reload_rows()
 
+    @property
+    def current_mode(self) -> ViewMode:
+        return self._mode
+
+    def authority_context(self, mode: ViewMode | None = None) -> dict[str, Any]:
+        return dict(self._authority_context_by_mode.get(mode or self._mode, {}))
+
+    def _request_reload(self) -> None:
+        if self._cloud_authority:
+            if self._on_authority_refresh is None:
+                self.set_authority_unavailable(
+                    "Cloud scoped refresh is unavailable; local fallback remains disabled."
+                )
+                return
+            self.set_authority_loading(
+                "Refreshing verified cloud scope snapshots; stale rows are hidden."
+            )
+            self._on_authority_refresh()
+            return
+        self.reload_rows()
+
+    def set_authority_loading(self, message: str) -> None:
+        if not self._cloud_authority:
+            return
+        self._authority_ready = False
+        self._authority_message = str(message or "")
+        self._authority_rows_by_mode = {}
+        self._authority_columns_by_mode = {}
+        self._authority_context_by_mode = {}
+        self._rows_cache.clear()
+        self._set_authority_controls_enabled(False)
+        self.reload_rows()
+
+    def set_authority_unavailable(self, message: str) -> None:
+        if not self._cloud_authority:
+            return
+        self._authority_ready = False
+        self._authority_message = str(message or "Cloud authority is unavailable.")
+        self._authority_rows_by_mode = {}
+        self._authority_columns_by_mode = {}
+        self._authority_context_by_mode = {}
+        self._rows_cache.clear()
+        self._set_authority_controls_enabled(False)
+        self.reload_rows()
+
+    def set_authoritative_bundle(
+        self,
+        *,
+        rows_by_mode: dict[ViewMode, Sequence[GridRow]],
+        columns_by_mode: dict[ViewMode, Sequence] | None,
+        context_by_mode: dict[ViewMode, dict[str, Any]],
+        project_ids: Sequence[str],
+        revision: str,
+    ) -> None:
+        if not self._cloud_authority:
+            raise RuntimeError("authoritative bundle requires cloud-authority mode")
+        required = {mode for mode, _label_key in VIEW_BUTTONS}
+        if set(rows_by_mode) != required or set(context_by_mode) != required:
+            raise ValueError("scoped authority bundle is incomplete")
+        self._authority_rows_by_mode = {
+            mode: list(rows_by_mode[mode]) for mode in required
+        }
+        self._authority_columns_by_mode = {
+            mode: list(columns)
+            for mode, columns in dict(columns_by_mode or {}).items()
+            if mode in required
+        }
+        self._authority_context_by_mode = {
+            mode: dict(context_by_mode[mode]) for mode in required
+        }
+        self._project_ids = {
+            str(value or "").strip()
+            for value in project_ids
+            if str(value or "").strip()
+        }
+        self._authority_revision = str(revision or "")
+        if not self._authority_revision:
+            raise ValueError("scoped authority bundle revision binding is required")
+        self._authority_message = ""
+        self._authority_ready = True
+        self._rows_cache.clear()
+        self._set_authority_controls_enabled(True)
+        self.reload_rows()
+
+    def _set_authority_controls_enabled(self, enabled: bool) -> None:
+        for button in self._buttons.values():
+            button.setEnabled(bool(enabled))
+        for button in self._module_buttons.values():
+            button.setEnabled(bool(enabled))
+        self.search_edit.setEnabled(bool(enabled))
+        self.btn_view_filters.setEnabled(bool(enabled))
+        self.btn_clear_filters.setEnabled(bool(enabled))
+        self.btn_clear_sorts.setEnabled(bool(enabled))
+        self.btn_hide_column.setEnabled(bool(enabled))
+        self.btn_reset_columns.setEnabled(bool(enabled))
+        self.btn_refresh.setEnabled(True)
+
     def reload_rows(self) -> None:
-        self._project_ids = self._service.project_ids_for_scope(self.scope)
+        if self._service is not None:
+            self._project_ids = self._service.project_ids_for_scope(self.scope)
         rows = self._rows_for_mode(self._mode)
         self._base_rows = rows
         hidden = self._hidden_by_mode.setdefault(self._mode, set())
-        if self._mode in {ViewMode.COST_SUMMARY, ViewMode.PROJECT_INFO}:
+        authority_columns = self._authority_columns_by_mode.get(self._mode)
+        if authority_columns is not None:
+            self.grid.set_matrix_columns(
+                [
+                    column
+                    for column in authority_columns
+                    if column.key not in hidden
+                ]
+            )
+        elif self._mode in {ViewMode.COST_SUMMARY, ViewMode.PROJECT_INFO}:
             self.grid.set_view_mode(self._mode, hidden_keys=hidden)
         else:
             self.grid.set_matrix_columns(_readonly_columns(self._mode, hidden))
         self.apply_local_filter()
         self.scope_label_widget.setText(self._scope_banner_text())
+        if self._cloud_authority and not self._authority_ready:
+            self.status_label.setText(self._authority_message)
+            self.status_label.setStyleSheet("color:#b3261e;font-weight:bold;")
+        else:
+            self.status_label.setStyleSheet("")
 
     def apply_local_filter(self) -> None:
         rows = self._apply_header_state_to_rows(list(self._base_rows))
@@ -362,13 +496,20 @@ class ScopedWorkbenchDialog(QDialog):
                 sort_parts.append(f"{i}.{label(label_by_key.get(key, key))}{arrow}")
             self.sort_status.setText(t("dlg.scoped.sort.active").format(parts=" → ".join(sort_parts)))
             self.sort_status.setStyleSheet("color:#1A3A6C;font-weight:bold;")
-        self.status_label.setText(
-            t("dlg.scoped.status").format(
-                view=t(f"view.{self._mode.value}", self._mode.value),
-                visible=visible_count,
-                total=len(self._base_rows),
+        if not (self._cloud_authority and not self._authority_ready):
+            suffix = (
+                f" / revision {self._authority_revision}"
+                if self._cloud_authority
+                else ""
             )
-        )
+            self.status_label.setText(
+                t("dlg.scoped.status").format(
+                    view=t(f"view.{self._mode.value}", self._mode.value),
+                    visible=visible_count,
+                    total=len(self._base_rows),
+                )
+                + suffix
+            )
 
     def _show_filter_summary(self) -> None:
         lines: list[str] = []
@@ -515,6 +656,10 @@ class ScopedWorkbenchDialog(QDialog):
         ColumnPreferenceService(self.db).set_hidden_columns("local", view_key, hidden)
 
     def _rows_for_mode(self, mode: ViewMode) -> list[GridRow]:
+        if self._cloud_authority:
+            if not self._authority_ready:
+                return []
+            return list(self._authority_rows_by_mode.get(mode, ()))
         from costflow.services.cache_coordinator import CacheCoordinator
 
         revision = CacheCoordinator(self.db).current_revision("scoped")
@@ -527,6 +672,8 @@ class ScopedWorkbenchDialog(QDialog):
         return rows
 
     def _build_rows_for_mode(self, mode: ViewMode) -> list[GridRow]:
+        if self._cloud_authority:
+            return list(self._authority_rows_by_mode.get(mode, ()))
         if mode == ViewMode.COST_SUMMARY:
             if self._summary_rows_provider is not None:
                 return self._summary_rows_provider(self.scope)
@@ -559,6 +706,8 @@ class ScopedWorkbenchDialog(QDialog):
         }.get(mode)
         if method is None:
             return []
+        if self._service is None:
+            return []
         view = self._service.analysis_view(self.scope, presenter, method)
         rows = [_analysis_to_grid_row(row, mode) for row in _flatten_analysis_rows(view.rows)]
         return rows
@@ -574,7 +723,8 @@ class ScopedWorkbenchDialog(QDialog):
     def _cell_edited(self, row_id: str, col_key: str, old: str, new: str) -> None:
         if self._on_cell_edited is not None:
             self._on_cell_edited(row_id, col_key, old, new)
-            self.reload_rows()
+            if not self._cloud_authority:
+                self.reload_rows()
 
     def _context_requested(self, row_id: str, col_key: str, pos: object) -> None:
         if self._on_context_request is not None:
@@ -583,6 +733,12 @@ class ScopedWorkbenchDialog(QDialog):
     def _trigger_module_action(self, action_id: str) -> None:
         if self._on_module_action is not None:
             self._on_module_action(action_id)
+            return
+        QMessageBox.information(
+            self,
+            t("dlg.scoped.title").format(scope=self.scope_label()),
+            f"{action_id}: no registered operation",
+        )
 
 
 def _scoped_confirmed_summary_rows(rows: Sequence[GridRow]) -> list[GridRow]:
@@ -640,8 +796,30 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
         common.update(
             {
                 "cc_code": str(values.get("scope_cost_code") or ""),
-                "cc_desc": str(values.get("flow_cost_codes") or ""),
-                "subject_dynamic_cost": _display(values.get("split_amount")),
+                "cc_desc": str(values.get("cost_code_description") or ""),
+                "cc_desc_zh": str(values.get("cost_code_description_zh") or ""),
+                "bg_amount": _display(values.get("bg_amount")),
+                "subject_dynamic_cost": _display(
+                    values.get("subject_dynamic_cost")
+                ),
+                "subject_incurred_dynamic_cost": _display(
+                    values.get("subject_incurred_dynamic_cost")
+                ),
+                "subject_unincurred_dynamic_cost": _display(
+                    values.get("subject_unincurred_dynamic_cost")
+                ),
+                "subject_budget_overrun": _display(
+                    values.get("subject_budget_overrun")
+                ),
+                "subject_budget_surplus": _display(
+                    values.get("subject_budget_surplus")
+                ),
+                "subject_contract_names": str(
+                    values.get("subject_contract_names") or ""
+                ),
+                "subject_contract_amount": str(
+                    values.get("subject_contract_amount") or ""
+                ),
             }
         )
     elif mode == ViewMode.SUPPLIER:
@@ -670,7 +848,25 @@ def _aliases_for_mode(values: dict[str, Any], mode: ViewMode) -> dict[str, str]:
             {
                 "fee_category": str(values.get("fee_category") or ""),
                 "fee_cc_code": str(values.get("scope_cost_code") or ""),
-                "fee_dynamic_cost": _display(values.get("split_amount")),
+                "fee_cc_desc_zh": str(
+                    values.get("cost_code_description_zh") or ""
+                ),
+                "fee_budget_amount": _display(
+                    values.get("fee_budget_amount")
+                ),
+                "fee_incurred_dynamic_cost": _display(
+                    values.get("fee_incurred_dynamic_cost")
+                ),
+                "fee_unincurred_dynamic_cost": _display(
+                    values.get("fee_unincurred_dynamic_cost")
+                ),
+                "fee_dynamic_cost": _display(values.get("fee_dynamic_cost")),
+                "fee_budget_overrun": _display(
+                    values.get("fee_budget_overrun")
+                ),
+                "fee_budget_surplus": _display(
+                    values.get("fee_budget_surplus")
+                ),
             }
         )
     return common

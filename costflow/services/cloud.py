@@ -293,14 +293,14 @@ class CloudClient:
 
     # ---- config ----
     def _setting(self, key: str) -> Optional[str]:
-        row = self.db.fetchone("SELECT value FROM settings WHERE key=?", (key,))
-        return row["value"] if row else None
+        from ..db import SettingsDAO
+
+        return SettingsDAO(self.db).get(key)
 
     def _save_setting(self, key: str, value: str) -> None:
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)",
-            (key, value),
-        )
+        from ..db import SettingsDAO
+
+        SettingsDAO(self.db).set(key, value)
 
     def _load_config(self) -> None:
         url = self._setting(CONFIG_KEYS["url"])

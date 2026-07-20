@@ -218,7 +218,11 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     )
     assert lifecycle.preview()["status"] == "awaiting_confirmation"
     assert events == ["preview"]
-    assert lifecycle.confirm() == {"ok": True, "rows_imported": 2}
+    assert lifecycle.confirm() == {
+        "ok": True,
+        "rows_imported": 2,
+        "status": "succeeded",
+    }
     assert events == ["preview", "confirm", "invalidate"]
     request = requests[-1]
     assert request.import_type == "worker_roster"
@@ -236,3 +240,73 @@ def test_business_adapter_explicit_lifecycle_invalidates_only_after_confirm(
     cancel_lifecycle.preview()
     cancel_lifecycle.cancel_preview()
     assert events[-2:] == ["preview", "cancel"]
+
+
+def test_ramp_adapter_builds_fixed_complete_form_request(tmp_path, monkeypatch) -> None:
+    from costflow.services import business_api_source_imports as module
+
+    path = tmp_path / "ramp.csv"
+    path.write_bytes(b"ramp")
+    requests = []
+    builder_kwargs = []
+
+    class _RawClient:
+        def upload(self, request, **_kwargs):
+            requests.append(request)
+            return {
+                "run_id": "run-ramp",
+                "preview_token": "token-ramp",
+                "status": "awaiting_confirmation",
+                "report": {"rows": 1},
+            }
+
+    monkeypatch.setattr(
+        module,
+        "build_raw_file_import_client_from_cloud",
+        lambda _db, _cloud, **kwargs: (
+            builder_kwargs.append(dict(kwargs)),
+            _RawClient(),
+        )[1],
+    )
+    revision_client = _Client({}, revision=19)
+    monkeypatch.setattr(
+        module,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: revision_client,
+    )
+    cloud = type("Cloud", (), {"session_id": lambda self: "session-ramp"})()
+    adapter = module.BusinessApiFlowSourceImportAdapter(
+        object(),
+        cloud,
+        org_id="org-cloud",
+    )
+
+    lifecycle = adapter.begin_import(
+        source_key="ramp",
+        file_path=str(path),
+        form_key="other_ramp",
+        import_mode="incremental",
+    )
+    assert lifecycle.preview()["status"] == "awaiting_confirmation"
+
+    request = requests[-1]
+    assert request.import_type == "source_ramp"
+    assert request.form_key == "other_ramp"
+    assert request.snapshot_mode == "complete_form"
+    assert request.identity_version == "ramp.identity.v2"
+    assert request.import_mode == "snapshot"
+    assert request.base_revision == 19
+    assert request.idempotency_key.startswith("source_ramp-")
+    assert builder_kwargs == [
+        {
+            "confirm_timeout_seconds": (
+                module.SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS
+            )
+        }
+    ]
+    assert revision_client.calls == [
+        {"source_kind": "source_rows", "source_key": "ramp"}
+    ]
+
+    with pytest.raises(ValueError, match="form_key"):
+        adapter.begin_import(source_key="ramp", file_path=str(path))

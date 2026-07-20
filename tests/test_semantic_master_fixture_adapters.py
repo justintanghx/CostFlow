@@ -55,6 +55,8 @@ class _FakeDb:
                     "is_deleted": 0,
                 }
             ]
+        if "cloud_off_process_payments" in query:
+            return [{"off_process_cost_id": "O-1", "amount": 5}]
         raise AssertionError(query)
 
 
@@ -296,6 +298,7 @@ def _cloud_responses():
                         "payee": "Vendor One",
                         "pay_date": "2026-01-02",
                         "include_in_dynamic": "是",
+                        "op_paid_amount": 5,
                         "revision": 9,
                     }
                 ]

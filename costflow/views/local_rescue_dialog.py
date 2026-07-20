@@ -1,4 +1,4 @@
-"""Local data rescue dialog."""
+"""Retired local-data rescue dialog retained for migration/test tooling only."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from ..services.local_rescue_service import LocalRescueService
 
 
 class LocalRescueDialog(QDialog):
-    """Submit or approve project-scoped local rescue requests."""
+    """Legacy UI for migration/test rescue requests; not shipping-reachable."""
 
     PROJECT_COL_KEYS = [
         "dlg.local_rescue.project_col.id",

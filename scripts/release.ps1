@@ -7,17 +7,20 @@
   1. 验证仓库干净且已提交版本号与参数一致
   2. PyInstaller 重建 dist/CostFlow/
   3. vpk pack 签名打更新包 (Velopack)
-  4. (可选) 重打 Full Setup 给新用户
+  4. 同一构建 invocation 必须重打 Full Setup 给新用户
   5. coscmd 上传 release_out/ 到 COS
   6. 自动校验产物可访问
 
-  2.2.2 uses four explicit fail-closed phases. PreFreeze runs the only
+  2.2.2 uses five explicit fail-closed phases. PreFreeze runs the only
   automated plan-compliance check against the exact staging hard-gate matrix
   and source identity. Build creates and signs local bytes only.
-  PrepareAndPromote requires plan-compliance, full-gate, staging, signed-GUI,
-  deployed-source, production-smoke and public-8443-ingress-cutover evidence
-  before publishing the feed last. Terminal runs only after post-promote smoke,
-  main and annotated tag.
+  PrepareAndPromote requires explicit BUSINESS, candidate-behavior, FULL-CLOUD,
+  application-restore, current-source-performance, full-gate, signed-build,
+  launched-image, signed-GUI, deployed-source, production-smoke and
+  public-8443-ingress-cutover evidence before publishing the feed last.
+  Terminal runs only after post-promote smoke,
+  Finalize fast-forwards main, creates the annotated tag and publishes/readbacks
+  GitHub Release. Terminal then binds that immutable GitHub evidence.
 
   一次性准备 (仅做一次):
   - winget install Microsoft.DotNet.SDK.8
@@ -30,11 +33,8 @@
   新版本号 (e.g., 2.1.13). 必填.
 
 .PARAMETER FullSetup
-  也重建 Full Setup .exe (~1.4GB, 仅在 bundles 或 CA 变化时需要).
-  普通发版不传这个, 老用户走 Velopack 增量更新即可.
-
-.PARAMETER SkipBuild
-  跳过 PyInstaller (复用现有 dist, 仅 vpk pack + 上传).
+  2.2.2 正式 Build 的显式确认开关。Full Setup 是必需资产；缺少该
+  开关会在产生任何构建字节前 fail-closed。
 
 .PARAMETER PfxPath
   代码签名 PFX 路径. 默认 C:\CostFlowSigningCerts\code-signing.pfx.
@@ -62,23 +62,37 @@ param(
     [string]$Version,
 
     [switch]$FullSetup,
-    [switch]$SkipBuild,
     [switch]$DryRun,
 
-    [ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "Terminal")]
+    [ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]
     [string]$ReleasePhase = "Build",
 
     [string]$PlanComplianceEvidence = "",
     [string]$PreFreezeCompletionMatrix = "",
     [string]$SourceArchivePath = "",
+    [string]$BusinessScenarioEvidence = "",
+    [string]$BusinessGateEvidence = "",
+    [string]$ReleaseWorkspace = "",
     [string]$FullGateEvidence = "",
-    [string]$StagingEvidence = "",
-    [string]$SignedGuiEvidence = "",
+    [string]$BusinessTerminalEvidence = "",
+    [string]$CandidateBehaviorEvidence = "",
+    [string]$FullCloudAuthorityEvidence = "",
+    [string]$ApplicationRestoreEvidence = "",
+    [string]$CurrentSourcePerformanceEvidence = "",
+    [string]$SignedGuiAcceptanceEvidence = "",
     [string]$DeployedSourceEvidence = "",
     [string]$ProductionSmokeEvidence = "",
     [string]$PublicIngressCutoverEvidence = "",
     [string]$PreparedManifest = "",
+    [string]$FeedPromotionReadback = "",
+    [string]$MinClientFloorEvidence = "",
     [string]$PostPromoteEvidence = "",
+    [string]$GitHubReleaseEvidence = "",
+    [string]$ReleaseFinalizationArtifactDir = "",
+    [string]$ReleaseOperatorIdentity = "",
+    [switch]$ApplyReleaseFinalization,
+    [switch]$ApplyMinClientFloor,
+    [string]$Phase9EnvPath = "",
     [string]$ReleaseTag = "v2.2.2",
     [string]$MainRef = "main",
 
@@ -125,6 +139,8 @@ if ($ReleasePhase -eq "PreFreeze") {
         --source-archive $SourceArchivePath `
         --source-commit $preFreezeCommit `
         --source-tree $preFreezeTree `
+        --business-scenario $BusinessScenarioEvidence `
+        --business-gate $BusinessGateEvidence `
         --json-out $PlanComplianceEvidence
     if ($LASTEXITCODE -ne 0) { throw "pre-freeze plan compliance is not ready" }
     $preFreezePayload = Get-Content -LiteralPath $PlanComplianceEvidence -Raw | ConvertFrom-Json
@@ -137,12 +153,116 @@ if ($ReleasePhase -eq "PreFreeze") {
 
 $preparedEvidence = @{
     PlanCompliance = $PlanComplianceEvidence
+    BusinessTerminal = $BusinessTerminalEvidence
+    CandidateBehavior = $CandidateBehaviorEvidence
+    FullCloudAuthority = $FullCloudAuthorityEvidence
+    ApplicationRestore = $ApplicationRestoreEvidence
+    CurrentSourcePerformance = $CurrentSourcePerformanceEvidence
     FullGate = $FullGateEvidence
-    Staging = $StagingEvidence
-    SignedGui = $SignedGuiEvidence
+    SignedGuiAcceptance = $SignedGuiAcceptanceEvidence
     DeployedSource = $DeployedSourceEvidence
     ProductionSmoke = $ProductionSmokeEvidence
     PublicIngressCutover = $PublicIngressCutoverEvidence
+}
+
+if ($ReleasePhase -eq "PostPromoteFloor") {
+    Step "post-promote-floor" "Raise MIN_CLIENT_VERSION only after immutable feed readback"
+    if ($Version -ne "2.2.2") {
+        throw "MIN_CLIENT_VERSION promotion is locked to version 2.2.2"
+    }
+    if (-not $ApplyMinClientFloor) {
+        throw "PostPromoteFloor requires -ApplyMinClientFloor"
+    }
+    if (-not $PreparedManifest -or -not (Test-Path -LiteralPath $PreparedManifest -PathType Leaf)) {
+        throw "prepared manifest is missing: $PreparedManifest"
+    }
+    if (-not $FeedPromotionReadback -or -not (Test-Path -LiteralPath $FeedPromotionReadback -PathType Leaf)) {
+        throw "feed promotion readback is missing: $FeedPromotionReadback"
+    }
+    if (-not $MinClientFloorEvidence) {
+        throw "PostPromoteFloor requires a new -MinClientFloorEvidence path"
+    }
+    if (Test-Path -LiteralPath $MinClientFloorEvidence) {
+        throw "MIN_CLIENT_VERSION evidence path already exists: $MinClientFloorEvidence"
+    }
+    if (-not $ReleaseOperatorIdentity) {
+        throw "PostPromoteFloor requires -ReleaseOperatorIdentity"
+    }
+    $floorArgs = @(
+        "scripts\phase9_business_api_deploy.py",
+        "--target", "prod",
+        "--promote-min-client-floor",
+        "--prepared-manifest", $PreparedManifest,
+        "--feed-promotion-readback", $FeedPromotionReadback,
+        "--operator-identity", $ReleaseOperatorIdentity,
+        "--json-out", $MinClientFloorEvidence,
+        "--apply",
+        "--i-understand-min-client-floor"
+    )
+    if ($Phase9EnvPath) {
+        $floorArgs += @("--path", $Phase9EnvPath)
+    }
+    & python $floorArgs
+    if ($LASTEXITCODE -ne 0) { throw "MIN_CLIENT_VERSION production promotion failed" }
+    $floorEvidence = Get-Content -LiteralPath $MinClientFloorEvidence -Raw | ConvertFrom-Json
+    if (
+        $floorEvidence.schema -ne "costflow.min_client_floor_promotion.v1" -or
+        $floorEvidence.ready -ne $true -or
+        $floorEvidence.min_client_floor.before -ne "2.2.1" -or
+        $floorEvidence.min_client_floor.remote_env_readback -ne "2.2.2" -or
+        $floorEvidence.min_client_floor.business_api_readback -ne "2.2.2"
+    ) {
+        throw "MIN_CLIENT_VERSION evidence did not prove the one-time 2.2.2 promotion"
+    }
+    Write-Host "MIN_CLIENT_VERSION 2.2.2 READY: $MinClientFloorEvidence" -ForegroundColor Green
+    return
+}
+
+if ($ReleasePhase -eq "Finalize") {
+    Step "finalize" "Fast-forward main, create annotated tag, publish and read back GitHub Release"
+    if ($Version -ne "2.2.2") {
+        throw "release finalization is locked to version 2.2.2"
+    }
+    if (-not $ApplyReleaseFinalization) {
+        throw "Finalize requires -ApplyReleaseFinalization"
+    }
+    if (-not $PreparedManifest) {
+        $PreparedManifest = "release_out\promotion-prepared-$Version.json"
+    }
+    if (-not (Test-Path -LiteralPath $PreparedManifest -PathType Leaf)) {
+        throw "prepared manifest is missing: $PreparedManifest"
+    }
+    if (-not $PostPromoteEvidence -or -not (Test-Path -LiteralPath $PostPromoteEvidence -PathType Leaf)) {
+        throw "post-promote evidence is missing: $PostPromoteEvidence"
+    }
+    if (-not $ReleaseOperatorIdentity) {
+        throw "Finalize requires -ReleaseOperatorIdentity"
+    }
+    if (-not $ReleaseFinalizationArtifactDir) {
+        $ReleaseFinalizationArtifactDir = "release_out\github-release-finalization-$Version"
+    }
+    if (-not $GitHubReleaseEvidence) {
+        $GitHubReleaseEvidence = "release_out\github-release-$Version.json"
+    }
+    python scripts\release_promotion_manifest.py finalize `
+        --prepared-manifest $PreparedManifest `
+        --post-promote-evidence $PostPromoteEvidence `
+        --operator-identity $ReleaseOperatorIdentity `
+        --artifact-dir $ReleaseFinalizationArtifactDir `
+        --json-out $GitHubReleaseEvidence `
+        --apply `
+        --i-understand-github-release
+    if ($LASTEXITCODE -ne 0) { throw "release finalization failed" }
+    $githubPayload = Get-Content -LiteralPath $GitHubReleaseEvidence -Raw | ConvertFrom-Json
+    if (
+        $githubPayload.ready -ne $true -or
+        $githubPayload.evidence_type -ne "github_release" -or
+        $githubPayload.github_release.target_commit -ne $githubPayload.binding.commit
+    ) {
+        throw "GitHub Release evidence did not bind the release-final H"
+    }
+    Write-Host "GitHub Release READY: $GitHubReleaseEvidence" -ForegroundColor Green
+    return
 }
 
 if ($ReleasePhase -eq "Terminal") {
@@ -156,10 +276,14 @@ if ($ReleasePhase -eq "Terminal") {
     if (-not $PostPromoteEvidence -or -not (Test-Path -LiteralPath $PostPromoteEvidence -PathType Leaf)) {
         throw "post-promote evidence is missing: $PostPromoteEvidence"
     }
+    if (-not $GitHubReleaseEvidence -or -not (Test-Path -LiteralPath $GitHubReleaseEvidence -PathType Leaf)) {
+        throw "GitHub Release evidence is missing: $GitHubReleaseEvidence"
+    }
     $terminalManifest = "release_out\promotion-terminal-$Version.json"
     python scripts\release_promotion_manifest.py terminal `
         --prepared-manifest $PreparedManifest `
         --post-promote-evidence $PostPromoteEvidence `
+        --github-release-evidence $GitHubReleaseEvidence `
         --tag $ReleaseTag `
         --main-ref $MainRef `
         --json-out $terminalManifest
@@ -183,6 +307,62 @@ if ($ReleasePhase -eq "Build") {
     if (-not $PlanComplianceEvidence -or -not (Test-Path -LiteralPath $PlanComplianceEvidence -PathType Leaf)) {
         throw "PlanCompliance evidence is missing: $PlanComplianceEvidence"
     }
+    if (-not $BusinessScenarioEvidence -or -not (Test-Path -LiteralPath $BusinessScenarioEvidence -PathType Leaf)) {
+        throw "BUSINESS scenario evidence is missing: $BusinessScenarioEvidence"
+    }
+    if (-not $BusinessGateEvidence -or -not (Test-Path -LiteralPath $BusinessGateEvidence -PathType Leaf)) {
+        throw "BUSINESS Gate evidence is missing: $BusinessGateEvidence"
+    }
+    $preSignGateEvidence = @{
+        BusinessTerminal = $BusinessTerminalEvidence
+        CandidateBehavior = $CandidateBehaviorEvidence
+        FullCloudAuthority = $FullCloudAuthorityEvidence
+        ApplicationRestore = $ApplicationRestoreEvidence
+        CurrentSourcePerformance = $CurrentSourcePerformanceEvidence
+        FullGate = $FullGateEvidence
+    }
+    foreach ($entry in $preSignGateEvidence.GetEnumerator()) {
+        if (-not $entry.Value -or -not (Test-Path -LiteralPath $entry.Value -PathType Leaf)) {
+            throw "Build requires $($entry.Key) evidence before creating signed bytes: $($entry.Value)"
+        }
+    }
+}
+
+if ($ReleasePhase -in @("Build", "PrepareAndPromote")) {
+    if (-not $ReleaseWorkspace) {
+        throw "Build and PrepareAndPromote require -ReleaseWorkspace"
+    }
+    $releaseWorkspacePath = [System.IO.Path]::GetFullPath($ReleaseWorkspace)
+    $repoRootPath = [System.IO.Path]::GetFullPath($repoRoot)
+    $repoPrefix = $repoRootPath.TrimEnd('\') + '\'
+    if (
+        $releaseWorkspacePath -eq $repoRootPath -or
+        $releaseWorkspacePath.StartsWith($repoPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "release workspace must be outside the repository"
+    }
+    if ($ReleasePhase -eq "Build") {
+        if ($Version -eq "2.2.2" -and -not $FullSetup) {
+            throw "2.2.2 Build requires -FullSetup; Full Setup is a mandatory signed asset"
+        }
+        if (Test-Path -LiteralPath $releaseWorkspacePath) {
+            throw "release workspace must not already exist"
+        }
+        New-Item -ItemType Directory -Path $releaseWorkspacePath | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $releaseWorkspacePath "build") | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $releaseWorkspacePath "dist") | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $releaseWorkspacePath "release") | Out-Null
+        $buildInvocationId = [guid]::NewGuid().ToString("N")
+    } elseif (-not (Test-Path -LiteralPath $releaseWorkspacePath -PathType Container)) {
+        throw "release workspace does not exist: $releaseWorkspacePath"
+    }
+    $buildRoot = Join-Path $releaseWorkspacePath "build"
+    $distRoot = Join-Path $releaseWorkspacePath "dist"
+    $releaseDir = Join-Path $releaseWorkspacePath "release"
+    $appDistDir = Join-Path $distRoot "CostFlow"
+    $signedBuildManifest = Join-Path $releaseDir "signed-build-$Version.json"
+    $signedBuildPreflight = Join-Path $releaseDir "signed-build-preflight-$Version.json"
+    $feedPromotionReadback = Join-Path $releaseDir "feed-promotion-readback-$Version.json"
 }
 
 if ($ReleasePhase -eq "Build") {
@@ -230,12 +410,15 @@ if ($bakedVersion -ne $Version) {
 $sourceCommit = (git rev-parse HEAD).Trim()
 $sourceTree = (git rev-parse 'HEAD^{tree}').Trim()
 if ($LASTEXITCODE -ne 0) { throw "无法解析 source commit/tree" }
-$sourceArchive = Join-Path $env:TEMP "costflow-release-$sourceCommit.tar"
-Remove-Item -LiteralPath $sourceArchive -Force -ErrorAction SilentlyContinue
-git archive --format=tar --output=$sourceArchive HEAD
-if ($LASTEXITCODE -ne 0) { throw "git archive 失败" }
-$sourceArchiveSha256 = (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash
-Remove-Item -LiteralPath $sourceArchive -Force
+if (-not $SourceArchivePath -or -not (Test-Path -LiteralPath $SourceArchivePath -PathType Leaf)) {
+    throw "frozen source archive is missing: $SourceArchivePath"
+}
+$SourceArchivePath = [System.IO.Path]::GetFullPath($SourceArchivePath)
+$repoArchivePrefix = ([System.IO.Path]::GetFullPath($repoRoot)).TrimEnd('\') + '\'
+if ($SourceArchivePath.StartsWith($repoArchivePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "frozen source archive must be outside the repository"
+}
+$sourceArchiveSha256 = (Get-FileHash -LiteralPath $SourceArchivePath -Algorithm SHA256).Hash
 Write-Host "  source=$sourceCommit tree=$sourceTree archive_sha256=$sourceArchiveSha256"
 
 if ($ReleasePhase -eq "Build") {
@@ -251,48 +434,71 @@ if ($ReleasePhase -eq "Build") {
     ) {
         throw "Build source does not match the one pre-freeze plan-compliance evidence"
     }
+    python scripts\release_promotion_manifest.py signed-build `
+        --release-dir $releaseDir `
+        --version $Version `
+        --source-commit $sourceCommit `
+        --source-tree $sourceTree `
+        --build-invocation-id $buildInvocationId `
+        --business-scenario $BusinessScenarioEvidence `
+        --business-gate $BusinessGateEvidence `
+        --business-terminal-evidence $BusinessTerminalEvidence `
+        --candidate-behavior-evidence $CandidateBehaviorEvidence `
+        --full-cloud-authority-evidence $FullCloudAuthorityEvidence `
+        --application-restore-evidence $ApplicationRestoreEvidence `
+        --current-source-performance-evidence $CurrentSourcePerformanceEvidence `
+        --full-gate-evidence $FullGateEvidence `
+        --preflight-only `
+        --json-out $signedBuildPreflight
+    if ($LASTEXITCODE -ne 0) { throw "signed build gate preflight failed before build" }
+    $signedBuildPreflightPayload = Get-Content -LiteralPath $signedBuildPreflight -Raw | ConvertFrom-Json
+    if (
+        $signedBuildPreflightPayload.schema -ne "costflow.signed_build_preflight.v1" -or
+        $signedBuildPreflightPayload.ready -ne $true -or
+        $signedBuildPreflightPayload.binding.commit -ne $sourceCommit -or
+        $signedBuildPreflightPayload.binding.tree -ne $sourceTree
+    ) {
+        throw "signed build gate preflight identity mismatch"
+    }
 }
 
 # ============================================================================
 # [2/6] PyInstaller
 # ============================================================================
 if ($ReleasePhase -eq "Build") {
-if (-not $SkipBuild) {
     Step "2/6" "PyInstaller (~5-10 分钟)"
-    Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
-    python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN
+    python -m PyInstaller CostFlow.spec --noconfirm --log-level WARN `
+        --clean `
+        --workpath $buildRoot `
+        --distpath $distRoot
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller 失败 rc=$LASTEXITCODE" }
-} else {
-    Step "2/6" "SKIP PyInstaller (用现有 dist)"
-}
 
 # ============================================================================
 # [3/6] vpk pack (签名)
 # ============================================================================
 Step "3/6" "vpk pack (Velopack 打包 + 签名 + delta, ~30 秒)"
 
-# 不删 release_out, 让 vpk 算 delta 与上版
 $signParams = "/a /f `"$PfxPath`" /p `"$pfxPwd`" /td sha256 /fd sha256 /tr http://timestamp.digicert.com"
 & $vpk pack `
     --packId CostFlow `
     --packVersion $Version `
-    --packDir dist\CostFlow `
+    --packDir $appDistDir `
     --mainExe CostFlow.exe `
-    --outputDir release_out `
+    --outputDir $releaseDir `
     --packTitle "CostFlow" `
     --packAuthors "汤怀鑫·Cost工作室" `
     --signParams $signParams
 if ($LASTEXITCODE -ne 0) { throw "vpk pack 失败 rc=$LASTEXITCODE" }
 
-Get-ChildItem release_out -Filter "*$Version*" | Format-Table Name, @{N='Size_MB';E={[math]::Round($_.Length/1MB,2)}} -AutoSize
+Get-ChildItem $releaseDir -Filter "*$Version*" | Format-Table Name, @{N='Size_MB';E={[math]::Round($_.Length/1MB,2)}} -AutoSize
 
 # True Portable layout: the marker is a sibling of current/, never inside it.
-$portableStage = Join-Path "release_out" "portable-$Version"
-$portableZip = Join-Path "release_out" "CostFlow-win-Portable.zip"
+$portableStage = Join-Path $releaseDir "portable-$Version"
+$portableZip = Join-Path $releaseDir "CostFlow-win-Portable.zip"
 Remove-Item -LiteralPath $portableStage -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $portableZip -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path (Join-Path $portableStage "current") | Out-Null
-Copy-Item -Path "dist\CostFlow\*" -Destination (Join-Path $portableStage "current") -Recurse -Force
+Copy-Item -Path (Join-Path $appDistDir "*") -Destination (Join-Path $portableStage "current") -Recurse -Force
 New-Item -ItemType File -Force -Path (Join-Path $portableStage ".portable") | Out-Null
 $portableInputs = @(
     (Join-Path $portableStage ".portable"),
@@ -302,27 +508,27 @@ Compress-Archive -LiteralPath $portableInputs -DestinationPath $portableZip -Com
 Remove-Item -LiteralPath $portableStage -Recurse -Force
 
 # ============================================================================
-# [4/6] (可选) Full Setup
+# [4/6] 必需 Full Setup
 # ============================================================================
 if ($FullSetup) {
     Step "4/6" "Full Setup (Inno Setup + bundles ~1.4GB, ~10-15 分钟)"
     python scripts\build_full_setup.py $Version `
-        --velopack-setup release_out\CostFlow-win-Setup.exe `
+        --velopack-setup (Join-Path $releaseDir "CostFlow-win-Setup.exe") `
         --ca-cer $CaCerPath `
         --bundle-dir $BundleDir `
         --pfx $PfxPath `
         --pfx-password $pfxPwd
     if ($LASTEXITCODE -ne 0) { throw "Full Setup 构建失败 rc=$LASTEXITCODE" }
 } else {
-    Step "4/6" "SKIP Full Setup (无 -FullSetup 参数, 老用户走差量更新)"
+    throw "Full Setup is mandatory for the 2.2.2 signed asset set"
 }
 }
 
 # ============================================================================
 # [5/6] 生成 immutable promotion manifest；feed 强制最后发布
 # ============================================================================
-$mainExe = "dist\CostFlow\CostFlow.exe"
-$setupExe = "release_out\CostFlow-win-Setup.exe"
+$mainExe = Join-Path $appDistDir "CostFlow.exe"
+$setupExe = Join-Path $releaseDir "CostFlow-win-Setup.exe"
 $mainSignature = Get-AuthenticodeSignature -LiteralPath $mainExe
 $setupSignature = Get-AuthenticodeSignature -LiteralPath $setupExe
 if ($mainSignature.Status -ne "Valid" -or $setupSignature.Status -ne "Valid") {
@@ -332,7 +538,7 @@ $mainThumbprint = $mainSignature.SignerCertificate.Thumbprint
 $setupThumbprint = $setupSignature.SignerCertificate.Thumbprint
 if ($mainThumbprint -ne $setupThumbprint) { throw "主 EXE 与 Setup signer 不一致" }
 if ($FullSetup) {
-    $fullSetupExe = "release_out\CostFlow-Full-Setup-$Version.exe"
+    $fullSetupExe = Join-Path $releaseDir "CostFlow-Full-Setup-$Version.exe"
     $fullSetupSignature = Get-AuthenticodeSignature -LiteralPath $fullSetupExe
     if ($fullSetupSignature.Status -ne "Valid") { throw "Full Setup 必须 Authenticode=Valid" }
     if ($fullSetupSignature.SignerCertificate.Thumbprint -ne $mainThumbprint) {
@@ -341,13 +547,20 @@ if ($FullSetup) {
 }
 
 if ($ReleasePhase -eq "Build") {
-    $signedBuildManifest = Join-Path "release_out" "signed-build-$Version.json"
     python scripts\release_promotion_manifest.py signed-build `
-        --release-dir release_out `
+        --release-dir $releaseDir `
         --version $Version `
         --source-commit $sourceCommit `
         --source-tree $sourceTree `
-        --source-archive-sha256 $sourceArchiveSha256 `
+        --build-invocation-id $buildInvocationId `
+        --business-scenario $BusinessScenarioEvidence `
+        --business-gate $BusinessGateEvidence `
+        --business-terminal-evidence $BusinessTerminalEvidence `
+        --candidate-behavior-evidence $CandidateBehaviorEvidence `
+        --full-cloud-authority-evidence $FullCloudAuthorityEvidence `
+        --application-restore-evidence $ApplicationRestoreEvidence `
+        --current-source-performance-evidence $CurrentSourcePerformanceEvidence `
+        --full-gate-evidence $FullGateEvidence `
         --signer-thumbprint $mainThumbprint `
         --json-out $signedBuildManifest
     if ($LASTEXITCODE -ne 0) { throw "signed build manifest generation failed" }
@@ -363,9 +576,9 @@ if ($ReleasePhase -eq "Build") {
     return
 }
 
-$promotionManifest = "release_out\promotion-prepared-$Version.json"
+$promotionManifest = Join-Path $releaseDir "promotion-prepared-$Version.json"
 python scripts\release_promotion_manifest.py prepared `
-    --release-dir release_out `
+    --release-dir $releaseDir `
     --version $Version `
     --source-commit $sourceCommit `
     --source-tree $sourceTree `
@@ -373,8 +586,14 @@ python scripts\release_promotion_manifest.py prepared `
     --signer-thumbprint $mainThumbprint `
     --plan-compliance-evidence $PlanComplianceEvidence `
     --full-gate-evidence $FullGateEvidence `
-    --staging-evidence $StagingEvidence `
-    --signed-gui-evidence $SignedGuiEvidence `
+    --business-terminal-evidence $BusinessTerminalEvidence `
+    --candidate-behavior-evidence $CandidateBehaviorEvidence `
+    --full-cloud-authority-evidence $FullCloudAuthorityEvidence `
+    --application-restore-evidence $ApplicationRestoreEvidence `
+    --current-source-performance-evidence $CurrentSourcePerformanceEvidence `
+    --signed-build-manifest-evidence $signedBuildManifest `
+    --actual-launched-image-evidence $SignedGuiAcceptanceEvidence `
+    --signed-gui-acceptance-evidence $SignedGuiAcceptanceEvidence `
     --deployed-source-evidence $DeployedSourceEvidence `
     --production-smoke-evidence $ProductionSmokeEvidence `
     --public-ingress-cutover-evidence $PublicIngressCutoverEvidence `
@@ -390,8 +609,19 @@ if ($DryRun) {
         --manifest $promotionManifest `
         --prefix $CosPrefix `
         --base-url $cosBase `
+        --json-out $feedPromotionReadback `
         --i-understand-feed-promotion
     if ($LASTEXITCODE -ne 0) { throw "COS promotion 失败" }
+    $feedReadback = Get-Content -LiteralPath $feedPromotionReadback -Raw | ConvertFrom-Json
+    if (
+        $feedReadback.schema -ne "costflow.feed_promotion_readback.v1" -or
+        $feedReadback.ready -ne $true -or
+        $feedReadback.release_version -ne "2.2.2" -or
+        $feedReadback.feed_published_last -ne $true -or
+        $feedReadback.feed_readback.cache_bypassed -ne $true
+    ) {
+        throw "feed-last promotion did not produce an immutable no-cache readback"
+    }
 }
 
 # ============================================================================

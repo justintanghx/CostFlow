@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from .ai_analysis_jobs import (
@@ -23,6 +23,12 @@ from .authority_jobs import (
     capture_cost_report_snapshot,
     fingerprint_source_rows,
     recalculate_contract_rollups,
+)
+from .change_events import (
+    ORG_SCOPE_KEY,
+    canonical_content_hash,
+    projection_completion_event_id,
+    projection_completion_payload,
 )
 from .cost_code_projection_jobs import (
     COST_CODE_SCAN_JOB_TYPE,
@@ -76,6 +82,194 @@ ProjectionHandler = Callable[[Any, dict[str, Any]], Awaitable[ProjectionResult]]
 # receipt jobs. Shipping workers take the transaction-scoped shared form while
 # claiming, so the terminal can own exact targets without stopping a process.
 TERMINAL_JOB_RECEIPT_LOCK = 0x4346_4A52
+
+
+def _projection_change_event_scopes(job: Mapping[str, Any]) -> tuple[str, ...]:
+    cache_scopes = {
+        str(scope or "").strip()
+        for scope in _json_list_value(job.get("cache_scopes"))
+        if str(scope or "").strip()
+    }
+    if cache_scopes.intersection({"global", "source", "vendor"}):
+        return (ORG_SCOPE_KEY,)
+    project_ids = tuple(
+        dict.fromkeys(
+            str(project_id or "").strip()
+            for project_id in _json_list_value(job.get("project_ids"))
+            if str(project_id or "").strip()
+        )
+    )
+    return project_ids or (ORG_SCOPE_KEY,)
+
+
+def _projection_event_replay_matches(
+    row: Mapping[str, Any] | None,
+    *,
+    event_id: str,
+    expected: Mapping[str, Any],
+) -> bool:
+    if not isinstance(row, Mapping):
+        return False
+    authoritative = row.get("authoritative_result")
+    if isinstance(authoritative, str):
+        try:
+            authoritative = json.loads(authoritative or "{}")
+        except (TypeError, ValueError):
+            return False
+    expected_actor_id = str(row.get("expected_actor_id") or "").strip()
+    if not expected_actor_id:
+        return False
+    actual = {
+        "org_id": str(row.get("org_id") or ""),
+        "scope_key": str(row.get("scope_key") or ""),
+        "audit_id": str(row.get("audit_id") or ""),
+        "operation_id": str(row.get("operation_id") or ""),
+        "diagnostics_id": str(row.get("diagnostics_id") or ""),
+        "operation": str(row.get("operation") or ""),
+        "entity_type": str(row.get("entity_type") or ""),
+        "entity_id": str(row.get("entity_id") or ""),
+        "field_key": str(row.get("field_key") or ""),
+        "revision_scope": str(row.get("revision_scope") or ""),
+        "revision": int(row.get("revision") or 0),
+        "authoritative_result": authoritative,
+        "content_hash": str(row.get("content_hash") or ""),
+        "is_deleted": bool(row.get("is_deleted")),
+    }
+    return (
+        str(row.get("event_id") or "") == event_id
+        and actual == dict(expected)
+        and str(row.get("actor_id") or "") == expected_actor_id
+        and str(row.get("actor_display_name") or "") == expected_actor_id
+    )
+
+
+async def _append_projection_change_events(
+    cur: Any,
+    *,
+    job: dict[str, Any],
+    result: ProjectionResult,
+) -> None:
+    """Publish one atomic invalidation per affected authority scope."""
+
+    job_type = str(job.get("job_type") or "").strip()
+    if (
+        job_type == APPLY_AI_COST_ANALYSIS_JOB_TYPE
+        or result.output_revision <= 0
+        or (
+            isinstance(result, CostCodeProjectionScanResult)
+            and result.changed_records == 0
+        )
+    ):
+        # AI apply persists its own row-level events. A zero-revision scan did
+        # not publish a new projection and therefore has nothing to invalidate.
+        # A cost-code scan can also return an existing positive revision when it
+        # is superseded or finds no changes; that is not a new publication.
+        return
+
+    from psycopg.types.json import Jsonb
+
+    job_id = str(job.get("job_id") or "").strip()
+    if not job_id:
+        raise RuntimeError("projection change event requires a job id")
+    authoritative = projection_completion_payload(
+        job,
+        output_revision=int(result.output_revision),
+    )
+    content_hash = canonical_content_hash(authoritative)
+    original_audit_id = str(job.get("audit_id") or "").strip()
+    operation_id = str(job.get("operation_id") or "").strip()
+    diagnostics_id = str(job.get("diagnostics_id") or "").strip()
+    for scope_key in _projection_change_event_scopes(job):
+        event_id = projection_completion_event_id(
+            job_id=job_id,
+            output_revision=int(result.output_revision),
+            scope_key=scope_key,
+        )
+        synthetic_audit_id = f"job:{job_id}:{scope_key}"
+        expected = {
+            "org_id": "local",
+            "scope_key": scope_key,
+            "audit_id": synthetic_audit_id,
+            "operation_id": operation_id,
+            "diagnostics_id": diagnostics_id,
+            "operation": "projection_job_completed",
+            "entity_type": "compute_job",
+            "entity_id": job_id,
+            "field_key": job_type,
+            "revision_scope": "collection",
+            "revision": int(result.output_revision),
+            "authoritative_result": authoritative,
+            "content_hash": content_hash,
+            "is_deleted": False,
+        }
+        await cur.execute(
+            """
+            with actor as (
+              select coalesce(max(user_id), 'system') as actor_id
+              from business_mutations
+              where audit_id=%s
+            ),
+            inserted as (
+              insert into business_change_events(
+                event_id,org_id,scope_key,audit_id,operation_id,diagnostics_id,
+                operation,entity_type,entity_id,field_key,revision_scope,revision,
+                actor_id,actor_display_name,authoritative_result,content_hash,is_deleted
+              )
+              select
+                %s,'local',%s,%s,%s,%s,
+                'projection_job_completed','compute_job',%s,%s,'collection',%s,
+                actor.actor_id,actor.actor_id,%s,%s,false
+              from actor
+              on conflict(event_id) do nothing
+              returning event_sequence
+            )
+            select event_sequence,
+                   pg_notify(
+                     'costflow_business_events',
+                     event_sequence::text
+                   ) as notified
+            from inserted
+            """,
+            (
+                original_audit_id,
+                event_id,
+                scope_key,
+                synthetic_audit_id,
+                operation_id,
+                diagnostics_id,
+                job_id,
+                job_type,
+                int(result.output_revision),
+                Jsonb(authoritative),
+                content_hash,
+            ),
+        )
+        inserted = await cur.fetchone()
+        if inserted is not None:
+            continue
+        await cur.execute(
+            """
+            select event_id,org_id,scope_key,audit_id,operation_id,
+                   diagnostics_id,operation,entity_type,entity_id,field_key,
+                   revision_scope,revision,actor_id,actor_display_name,
+                   authoritative_result,content_hash,is_deleted,
+                   (
+                     select coalesce(max(user_id), 'system')
+                     from business_mutations
+                     where audit_id=%s
+                   ) as expected_actor_id
+            from business_change_events
+            where event_id=%s
+            """,
+            (original_audit_id, event_id),
+        )
+        existing = await cur.fetchone()
+        if not _projection_event_replay_matches(
+            existing,
+            event_id=event_id,
+            expected=expected,
+        ):
+            raise RuntimeError("projection change event replay mismatch")
 
 
 async def _monitor_compute_job_cancellation(
@@ -176,6 +370,75 @@ async def claim_compute_job(
     )
     row = await cur.fetchone()
     return dict(row) if row else None
+
+
+async def validate_compute_job_target_set(
+    cur: Any,
+    *,
+    target_job_ids: Sequence[str],
+    bypass_terminal_gate: bool = False,
+) -> bool:
+    """Read-only preflight for a caller-owned exact job set."""
+
+    clean_targets = tuple(
+        str(job_id or "").strip() for job_id in target_job_ids
+    )
+    if (
+        not clean_targets
+        or any(not job_id for job_id in clean_targets)
+        or len(set(clean_targets)) != len(clean_targets)
+        or len(clean_targets) > 200
+    ):
+        raise ValueError("target_job_ids must contain 1 to 200 unique job ids")
+    terminal_gate = (
+        "true"
+        if bypass_terminal_gate
+        else f"pg_try_advisory_xact_lock_shared({TERMINAL_JOB_RECEIPT_LOCK})"
+    )
+    await cur.execute(
+        f"""
+        with requested(job_id, ordinal) as (
+          select value::text, ordinal
+          from unnest(%s::text[]) with ordinality requested(value, ordinal)
+        ),
+        terminal_gate as (
+          select {terminal_gate} as allowed
+        )
+        select requested.job_id,
+               job.job_id is not null as job_exists,
+               coalesce(
+                 terminal_gate.allowed
+                 and job.attempts < job.max_attempts
+                 and job.cancel_requested_at is null
+                 and (
+                   (
+                     job.status in ('queued','failed')
+                     and job.not_before <= now()
+                   )
+                   or (
+                     job.status in ('leased','running')
+                     and job.lease_expires_at < now()
+                   )
+                 ),
+                 false
+               ) as claimable
+        from requested
+        cross join terminal_gate
+        left join business_compute_jobs job using(job_id)
+        order by requested.ordinal
+        """,
+        (list(clean_targets),),
+    )
+    rows = [dict(row) for row in await cur.fetchall()]
+    return (
+        len(rows) == len(clean_targets)
+        and tuple(str(row.get("job_id") or "") for row in rows)
+        == clean_targets
+        and all(
+            bool(row.get("job_exists")) and bool(row.get("claimable"))
+            for row in rows
+        )
+    )
 
 
 async def complete_compute_job(
@@ -415,6 +678,7 @@ async def complete_compute_job(
     )
     if cur.rowcount != 1:
         raise RuntimeError("compute job lease was lost before completion")
+    await _append_projection_change_events(cur, job=job, result=result)
 
 
 async def run_compute_projection_jobs(
@@ -427,25 +691,67 @@ async def run_compute_projection_jobs(
     handlers: Mapping[str, ProjectionHandler] | None = None,
     control: JobRuntimeControl | None = None,
     target_job_id: str = "",
+    target_job_ids: Sequence[str] = (),
     bypass_terminal_gate: bool = False,
 ) -> ComputeJobRunResponse:
     """Run all queued types through the explicit registry; unsupported types fail."""
     bounded_limit = max(0, min(int(max_jobs), 200))
     clean_worker_id = str(worker_id or "").strip() or f"worker-{uuid.uuid4().hex}"
     active_handlers = dict(PERSISTED_OUTPUT_HANDLERS if handlers is None else handlers)
-    items: list[ComputeJobRunItem] = []
-    for _index in range(bounded_limit):
+    clean_target = str(target_job_id or "").strip()
+    clean_targets = tuple(
+        str(job_id or "").strip() for job_id in target_job_ids
+    )
+    if clean_target and clean_targets:
+        raise ValueError("target_job_id and target_job_ids are mutually exclusive")
+    if clean_targets and (
+        any(not job_id for job_id in clean_targets)
+        or len(set(clean_targets)) != len(clean_targets)
+        or len(clean_targets) > bounded_limit
+    ):
+        raise ValueError(
+            "target_job_ids must be unique, non-empty and within max_jobs"
+        )
+    if clean_targets:
         async with connection.cursor() as cur:
-            await _dead_letter_expired_compute_jobs(cur)
-            job = await claim_compute_job(
+            targets_ready = await validate_compute_job_target_set(
                 cur,
-                worker_id=clean_worker_id,
-                lease_seconds=lease_seconds,
-                target_job_id=target_job_id,
+                target_job_ids=clean_targets,
                 bypass_terminal_gate=bypass_terminal_gate,
             )
         await connection.commit()
+        if not targets_ready:
+            return ComputeJobRunResponse()
+    items: list[ComputeJobRunItem] = []
+    loop_limit = len(clean_targets) if clean_targets else bounded_limit
+    for index in range(loop_limit):
+        async with connection.cursor() as cur:
+            if clean_targets:
+                target_job_id = clean_targets[index]
+                await _dead_letter_expired_compute_jobs(
+                    cur,
+                    target_job_ids=(target_job_id,),
+                )
+                job = await claim_compute_job(
+                    cur,
+                    worker_id=clean_worker_id,
+                    lease_seconds=lease_seconds,
+                    target_job_id=target_job_id,
+                    bypass_terminal_gate=bypass_terminal_gate,
+                )
+            else:
+                await _dead_letter_expired_compute_jobs(cur)
+                job = await claim_compute_job(
+                    cur,
+                    worker_id=clean_worker_id,
+                    lease_seconds=lease_seconds,
+                    target_job_id=clean_target,
+                    bypass_terminal_gate=bypass_terminal_gate,
+                )
+        await connection.commit()
         if job is None:
+            if clean_targets:
+                continue
             break
         job_id = str(job.get("job_id") or "")
         job_type = str(job.get("job_type") or "").strip()
@@ -555,16 +861,27 @@ async def run_compute_projection_jobs(
     )
 
 
-async def _dead_letter_expired_compute_jobs(cur: Any) -> None:
+async def _dead_letter_expired_compute_jobs(
+    cur: Any,
+    *,
+    target_job_ids: Sequence[str] = (),
+) -> None:
+    clean_targets = tuple(
+        str(job_id or "").strip() for job_id in target_job_ids
+    )
+    target_clause = "and job_id=any(%s::text[])" if clean_targets else ""
+    params: tuple[Any, ...] = (list(clean_targets),) if clean_targets else ()
     await cur.execute(
-        """
+        f"""
         update business_compute_jobs
         set status='dead',finished_at=now(),
             last_error='lease expired after maximum attempts',
             lease_owner=null,lease_token=null,lease_expires_at=null
         where status in ('leased','running') and cancel_requested_at is null
           and lease_expires_at < now() and attempts >= max_attempts
-        """
+          {target_clause}
+        """,
+        params,
     )
 
 

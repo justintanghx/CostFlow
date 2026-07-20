@@ -12,6 +12,7 @@ from costflow.services.right_click_actions import (
     ACTION_DOWNLOAD,
     ACTION_MODIFY_DETAILS,
     ACTION_TRANSLATE,
+    MenuAction,
     SelectionResolver,
 )
 from costflow.views.grid_context_menu import (
@@ -37,7 +38,9 @@ class GridInteractionMixin:
                 callback = partial(self._v2_open_project_source_data, action.project_id)
             else:
                 continue
-            menu_actions.append((_lbl(action.label), callback, action.enabled))
+            menu_actions.append(
+                (_lbl(action.label), callback, action.enabled, action.action_id)
+            )
         return menu_actions
 
     def _v2_selection_context_from_grid(
@@ -97,10 +100,6 @@ class GridInteractionMixin:
         *,
         view_mode=None,
     ):
-        if self._costflow_db is None:
-            return ()
-        from costflow.services.right_click_actions import RightClickActionService
-
         context = self._v2_selection_context_from_grid(
             grid,
             row_id,
@@ -116,7 +115,57 @@ class GridInteractionMixin:
                 return ()
         except Exception:
             pass
+        if self._v2_cloud_authority_active():
+            return self._v2_cloud_right_click_actions(context)
+        if self._costflow_db is None:
+            return ()
+        from costflow.services.right_click_actions import RightClickActionService
+
         return RightClickActionService(self._costflow_db).available_actions(context)
+
+    def _v2_cloud_right_click_actions(self, context):
+        """Build cloud actions from the verified permission snapshot only."""
+        from costflow.services.permission_contract import ACTION_VIEW
+
+        project_ids = tuple(
+            dict.fromkeys(
+                str(item.project_id or "").strip()
+                for item in (*context.rows, *context.cells)
+                if str(item.project_id or "").strip()
+            )
+        )
+        decisions = [
+            self._v2_permission_decision(
+                ACTION_VIEW,
+                scope={"project_id": project_id} if project_id else {},
+            )
+            for project_id in (project_ids or ("",))
+        ]
+        denied = next((decision for decision in decisions if not decision.allowed), None)
+        allowed = denied is None
+        reason = str(getattr(denied, "reason", "") or "")
+        has_cells = bool(context.cells)
+        has_download = any(str(row.flow_url or "").strip() for row in context.rows)
+        return (
+            MenuAction(
+                ACTION_TRANSLATE,
+                "Translate selected cells",
+                allowed and has_cells,
+                reason or ("" if has_cells else "no selected cell"),
+            ),
+            MenuAction(
+                ACTION_DOWNLOAD,
+                "Download selected rows",
+                allowed and has_download,
+                reason or ("" if has_download else "no authoritative download link"),
+            ),
+            MenuAction(
+                ACTION_MODIFY_DETAILS,
+                "Modify details",
+                allowed and has_cells,
+                reason or ("" if has_cells else "no selected cell"),
+            ),
+        )
 
     def _v2_dispatch_right_click_action(
         self,
@@ -136,8 +185,20 @@ class GridInteractionMixin:
                 view_mode=view_mode,
             )
         if action_id == ACTION_TRANSLATE:
-            self._v2_on_toolbar_action("translate.cell", {})
+            if self._v2_cloud_authority_active():
+                self.translate_cell_texts(
+                    [
+                        (index, cell.field_key, cell.display_text)
+                        for index, cell in enumerate(context.cells, start=1)
+                        if str(cell.display_text or "").strip()
+                    ]
+                )
+            else:
+                self._v2_on_toolbar_action("translate.cell", {})
         elif action_id == ACTION_DOWNLOAD:
+            if self._v2_cloud_authority_active():
+                self._v2_download_authoritative_selection(context)
+                return
             seen: set[int] = set()
             for row in context.rows:
                 rec_id = int(getattr(row, "record_id", -1))
@@ -146,6 +207,9 @@ class GridInteractionMixin:
                 seen.add(rec_id)
                 self._v2_download_single_row(rec_id)
         elif action_id == ACTION_MODIFY_DETAILS:
+            if self._v2_cloud_authority_active():
+                self._v2_show_cloud_right_click_details(context)
+                return
             self._v2_show_right_click_details(
                 row_id,
                 col_key,
@@ -153,6 +217,34 @@ class GridInteractionMixin:
                 view_mode=view_mode,
                 context=context,
             )
+
+    def _v2_show_cloud_right_click_details(self, context) -> None:
+        """Show only lineage/current values carried by the verified snapshot."""
+        from PyQt6.QtWidgets import QMessageBox
+
+        cell = context.anchor or (context.cells[0] if context.cells else None)
+        if cell is None:
+            QMessageBox.information(self, "Modify details", "No selected cell.")
+            return
+        details = (
+            {
+                "kind": "formula",
+                "field_key": cell.field_key,
+                "lineage": dict(cell.lineage),
+            }
+            if cell.lineage
+            else {
+                "kind": "authoritative",
+                "field_key": cell.field_key,
+                "current_value": cell.display_text,
+                "message": "No server-provided lineage is available for this field.",
+            }
+        )
+        QMessageBox.information(
+            self,
+            "Modify details",
+            self._v2_format_modify_details_payload({"details": details}),
+        )
 
     def _v2_build_grid_context_menu(
         self,
@@ -378,6 +470,10 @@ class GridInteractionMixin:
 
     def _v2_build_grid_context_extra_sections(self, row_id: str, col_key: str, *, grid=None):
         """View-specific entries that sit below the standard service/clipboard block."""
+        if self._v2_cloud_authority_active():
+            # Legacy extras depend on local records, audit tables or split engines.
+            # Cloud rows expose only server-verified standard actions above.
+            return []
         sections: list[GridContextMenuSection] = []
         summary_actions: list[tuple[str, Callable[[], None], bool]] = []
         if str(row_id or "").startswith("summary-"):
@@ -454,6 +550,7 @@ class GridInteractionMixin:
                         _lbl("打开此行链接"),
                         lambda: self._v2_on_row_double_clicked(row_id, "attachment"),
                         True,
+                        "source_row.open_link",
                     ),
                     (_lbl("下载此行附件"), lambda: self._v2_download_single_row(rec_id), True),
                     (_lbl("打开下载文件夹"), lambda: self._v2_open_row_folder(rec_id), True),
@@ -551,6 +648,7 @@ class GridInteractionMixin:
                                 grid, row_id, col_key, "preview_url"
                             ),
                             True,
+                            "contract.open_preview_link",
                         ),
                         (
                             _lbl("打开下载链接"),
@@ -558,6 +656,7 @@ class GridInteractionMixin:
                                 grid, row_id, col_key, "download_url"
                             ),
                             True,
+                            "contract.open_download_link",
                         ),
                     ],
                     separator_before=True,

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Protocol
@@ -42,6 +43,23 @@ from .models import (
     UserContext,
 )
 from .permissions import PermissionRule
+from .ramp_legacy_migration import (
+    RampLegacyMigrationError,
+    plan_initial_ramp_v2_migration,
+    verify_phase3_ramp_staging_binding,
+)
+from .ramp_reconciliation import (
+    RampReconciliationError,
+    bind_ramp_reconciliation_plan,
+    build_ramp_authoritative_readback,
+    plan_ramp_reconciliation,
+    scale_manual_leaf_amounts,
+    verify_ramp_reconciliation_plan,
+)
+from .source_identity import RAMP_IDENTITY_VERSION, SOURCE_RAMP
+
+RAMP_RECEIPT_APPLIED = "applied"
+RAMP_RECEIPT_AUDIT_ONLY = "audit_only"
 
 
 class RevisionConflict(Exception):
@@ -149,8 +167,13 @@ class BusinessRepository(Protocol):
         self,
         *,
         source_key: str,
-        incoming_record_keys: tuple[str, ...],
         import_mode: str,
+        incoming_record_keys: tuple[str, ...] = (),
+        incoming_rows: tuple[dict[str, object], ...] = (),
+        form_key: str = "",
+        ramp_resolutions: tuple[dict[str, object], ...] = (),
+        file_sha256: str = "",
+        staging_contract: Mapping[str, object] | None = None,
     ) -> dict[str, object]:
         """Compare an import candidate with cloud authority without mutating it."""
 
@@ -206,7 +229,12 @@ class BusinessRepository(Protocol):
     ) -> ComputeJobListResponse:
         """List compute jobs visible to the caller."""
 
-    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
+    async def run_queued_compute_jobs(
+        self,
+        *,
+        max_jobs: int = 50,
+        target_job_ids: tuple[str, ...] = (),
+    ) -> ComputeJobRunResponse:
         """Execute a bounded batch of queued server-side compute jobs."""
 
     async def create_report_snapshot(
@@ -325,6 +353,285 @@ class StoredSourceImport:
     source_batch_id: str = ""
     rows_by_record_key: dict[str, dict[str, object]] = field(default_factory=dict)
     source_meta: SourceMetaRecord = field(default_factory=lambda: SourceMetaRecord(source_key=""))
+
+
+def _ramp_repository_plan(
+    *,
+    existing_rows: list[dict[str, object]],
+    incoming_rows: list[dict[str, object]],
+    form_key: str,
+    resolutions: list[dict[str, object]] | tuple[dict[str, object], ...] = (),
+    file_sha256: str = "",
+    staging_contract: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Choose the initial legacy transition or normal Ramp v2 reconciliation."""
+
+    if not incoming_rows:
+        raise RampReconciliationError("ramp_incoming_rows_required")
+    active_legacy = [
+        dict(row)
+        for row in existing_rows
+        if str(row.get("identity_version") or "").strip() != RAMP_IDENTITY_VERSION
+        and not bool(row.get("is_deleted"))
+    ]
+    v2_rows = [
+        dict(row)
+        for row in existing_rows
+        if str(row.get("identity_version") or "").strip() == RAMP_IDENTITY_VERSION
+    ]
+    if active_legacy and v2_rows:
+        raise RampLegacyMigrationError("mixed_active_ramp_identity_versions")
+    if not active_legacy:
+        plan = plan_ramp_reconciliation(
+            existing_rows=v2_rows,
+            incoming_rows=incoming_rows,
+            form_key=form_key,
+            resolutions=resolutions,
+        )
+        plan["legacy_migration"] = False
+        if staging_contract is not None:
+            plan["phase3_staging_binding"] = (
+                verify_phase3_ramp_staging_binding(
+                    contract=staging_contract,
+                    form_key=form_key,
+                    file_sha256=file_sha256,
+                    existing_rows=existing_rows,
+                    incoming_rows=incoming_rows,
+                    plan=plan,
+                )
+            )
+        return plan
+    if str(form_key or "").strip() != "other_ramp":
+        raise RampLegacyMigrationError(
+            "initial_ramp_v2_migration_requires_other_ramp"
+        )
+
+    migration = plan_initial_ramp_v2_migration(
+        legacy_rows=active_legacy,
+        incoming_rows=incoming_rows,
+        resolutions=resolutions,
+    )
+    multiset = plan_ramp_reconciliation(
+        existing_rows=[],
+        incoming_rows=incoming_rows,
+        form_key=form_key,
+    )
+    actions: list[dict[str, object]] = [
+        dict(action) for action in migration["mappings"]
+    ]
+    actions.extend(dict(action) for action in migration["new_rows"])
+    actions.extend(dict(action) for action in migration["retired_legacy_rows"])
+    counts = {
+        "exact_existing": int(migration["migrated_count"]),
+        "new": int(migration["new_count"]),
+        "amount_only_change": 0,
+        "content_change": 0,
+        "retire": int(migration["retire_count"]),
+        "reactivate": 0,
+        "ambiguous": int(migration["ambiguous_count"]),
+    }
+    legacy_by_key = {
+        str(row.get("record_key") or ""): row for row in active_legacy
+    }
+    manual_impacts = [
+        {
+            "kind": str(action.get("kind") or ""),
+            "record_key": str(action.get("legacy_record_key") or ""),
+            "manual_overlay_hash": str(
+                action.get("manual_overlay_hash") or ""
+            ),
+            "manual_overlay_becomes_inactive": bool(
+                action.get("manual_overlay_becomes_inactive")
+            ),
+        }
+        for action in actions
+        if bool(action.get("has_manual_overlay"))
+        or str(action.get("manual_overlay_hash") or "").strip()
+        or bool(action.get("manual_overlay_becomes_inactive"))
+    ]
+    for ambiguity in migration["ambiguous_matches"]:
+        for record_key in ambiguity.get("existing_record_keys", ()):
+            legacy_row = legacy_by_key.get(str(record_key))
+            if not legacy_row or not (
+                bool(legacy_row.get("has_manual_overlay"))
+                or str(
+                    legacy_row.get("manual_overlay_hash") or ""
+                ).strip()
+            ):
+                continue
+            manual_impacts.append(
+                {
+                    "kind": "ambiguous_legacy",
+                    "record_key": str(record_key),
+                    "manual_overlay_hash": str(
+                        legacy_row.get("manual_overlay_hash") or ""
+                    ),
+                    "manual_overlay_becomes_inactive": False,
+                }
+            )
+    plan = {
+        "identity_version": RAMP_IDENTITY_VERSION,
+        "form_key": str(form_key),
+        "input_row_count": len(incoming_rows),
+        "confirm_allowed": bool(migration["confirm_allowed"]),
+        "business_changed": bool(actions),
+        "counts": counts,
+        "actions": actions,
+        "ambiguous_matches": list(migration["ambiguous_matches"]),
+        "resolved_ambiguities": list(
+            migration.get("resolved_ambiguities") or []
+        ),
+        "duplicate_multiset": list(multiset["duplicate_multiset"]),
+        "manual_overlay_impacts": manual_impacts,
+        "raw_multiset_hash": str(multiset["raw_multiset_hash"]),
+        "canonical_multiset_hash": str(multiset["canonical_multiset_hash"]),
+        "legacy_migration": True,
+    }
+    if staging_contract is not None:
+        plan["phase3_staging_binding"] = (
+            verify_phase3_ramp_staging_binding(
+                contract=staging_contract,
+                form_key=form_key,
+                file_sha256=file_sha256,
+                existing_rows=existing_rows,
+                incoming_rows=incoming_rows,
+                plan=plan,
+            )
+        )
+    return plan
+
+
+def _ramp_preview_payload(
+    *,
+    plan: dict[str, object],
+    existing_rows: list[dict[str, object]],
+    current_revision: int,
+) -> dict[str, object]:
+    """Expose the complete Ramp preview while retaining legacy report keys."""
+
+    plan = bind_ramp_reconciliation_plan(
+        plan=plan,
+        source_revision=current_revision,
+    )
+    counts = dict(plan.get("counts") or {})
+    actions = [dict(item) for item in list(plan.get("actions") or [])]
+    ambiguous = [
+        dict(item) for item in list(plan.get("ambiguous_matches") or [])
+    ]
+    retired_keys = [
+        str(
+            action.get("record_key")
+            or action.get("legacy_record_key")
+            or ""
+        )
+        for action in actions
+        if str(action.get("kind") or "") in {"retire", "retire_legacy"}
+    ]
+    unsafe = sorted(
+        {
+            str(key)
+            for item in ambiguous
+            for key in list(item.get("existing_record_keys") or [])
+            + list(item.get("legacy_record_keys") or [])
+            if str(key)
+        }
+    )
+    reliable = sum(
+        int(counts.get(name) or 0)
+        for name in (
+            "exact_existing",
+            "amount_only_change",
+            "content_change",
+            "reactivate",
+        )
+    )
+    return {
+        "existing_rows": sum(
+            1 for row in existing_rows if not bool(row.get("is_deleted"))
+        ),
+        "reliable_matches": reliable,
+        "new_rows": int(counts.get("new") or 0),
+        "missing_rows": int(counts.get("retire") or 0),
+        "missing_record_keys": retired_keys,
+        "unsafe_manual_state_migrations": unsafe,
+        "identity_version": str(plan.get("identity_version") or ""),
+        "form_key": str(plan.get("form_key") or ""),
+        "input_row_count": int(plan.get("input_row_count") or 0),
+        "confirm_allowed": bool(plan.get("confirm_allowed")),
+        "business_changed": bool(plan.get("business_changed")),
+        "exact_existing_count": int(counts.get("exact_existing") or 0),
+        "new_count": int(counts.get("new") or 0),
+        "amount_only_change_count": int(
+            counts.get("amount_only_change") or 0
+        ),
+        "content_change_count": int(counts.get("content_change") or 0),
+        "retire_count": int(counts.get("retire") or 0),
+        "reactivate_count": int(counts.get("reactivate") or 0),
+        "ambiguous_matches": ambiguous,
+        "resolved_ambiguities": list(
+            plan.get("resolved_ambiguities") or []
+        ),
+        "duplicate_multiset": list(plan.get("duplicate_multiset") or []),
+        "manual_overlay_impacts": list(
+            plan.get("manual_overlay_impacts") or []
+        ),
+        "raw_multiset_hash": str(plan.get("raw_multiset_hash") or ""),
+        "canonical_multiset_hash": str(
+            plan.get("canonical_multiset_hash") or ""
+        ),
+        "legacy_migration": bool(plan.get("legacy_migration")),
+        "phase3_staging_binding": dict(
+            plan.get("phase3_staging_binding") or {}
+        ),
+        "current_collection_revision": int(current_revision),
+        "source_revision": int(plan.get("source_revision") or 0),
+        "affected_record_keys": list(
+            plan.get("affected_record_keys") or []
+        ),
+        "manual_overlay_hashes": list(
+            plan.get("manual_overlay_hashes") or []
+        ),
+        "reconciliation_plan_hash": str(
+            plan.get("reconciliation_plan_hash") or ""
+        ),
+    }
+
+
+def _ramp_plan_receipt(plan: dict[str, object]) -> dict[str, object]:
+    return {
+        "identity_version": str(plan.get("identity_version") or ""),
+        "form_key": str(plan.get("form_key") or ""),
+        "input_row_count": int(plan.get("input_row_count") or 0),
+        "source_revision": int(plan.get("source_revision") or 0),
+        "confirm_allowed": bool(plan.get("confirm_allowed")),
+        "business_changed": bool(plan.get("business_changed")),
+        "counts": dict(plan.get("counts") or {}),
+        "ambiguous_matches": list(plan.get("ambiguous_matches") or []),
+        "resolved_ambiguities": list(
+            plan.get("resolved_ambiguities") or []
+        ),
+        "duplicate_multiset": list(plan.get("duplicate_multiset") or []),
+        "manual_overlay_impacts": list(
+            plan.get("manual_overlay_impacts") or []
+        ),
+        "raw_multiset_hash": str(plan.get("raw_multiset_hash") or ""),
+        "canonical_multiset_hash": str(
+            plan.get("canonical_multiset_hash") or ""
+        ),
+        "affected_record_keys": list(
+            plan.get("affected_record_keys") or []
+        ),
+        "manual_overlay_hashes": list(
+            plan.get("manual_overlay_hashes") or []
+        ),
+        "reconciliation_plan_hash": str(
+            plan.get("reconciliation_plan_hash") or ""
+        ),
+        "preview_reconciliation_plan_hash": str(
+            plan.get("preview_reconciliation_plan_hash") or ""
+        ),
+        "legacy_migration": bool(plan.get("legacy_migration")),
+    }
 
 
 def _entity_key(body: MutationDryRunRequest) -> str:
@@ -497,15 +804,11 @@ def _source_meta_record(
 
 
 def _user_can_access_report(project_ids: tuple[str, ...], user: UserContext) -> bool:
-    if str(user.role or "").strip() in {"super_admin", "admin"}:
-        return True
-    allowed = {
-        str(project_id or "").strip() for project_id in user.project_ids if str(project_id).strip()
-    }
-    requested = {
-        str(project_id or "").strip() for project_id in project_ids if str(project_id).strip()
-    }
-    return requested.issubset(allowed)
+    # Authentication/session enforcement happens before repository access.
+    # Project grants are edit-scope metadata and must never hide a non-hidden
+    # report snapshot from another active user.
+    del project_ids, user
+    return True
 
 
 def _user_can_access_compute_job(project_ids: tuple[str, ...], user: UserContext) -> bool:
@@ -855,12 +1158,14 @@ class InMemoryBusinessRepository:
         source_batch_id = uuid.uuid4().hex
         idempotency_key = str(body.idempotency_key or body.client_import_id or "").strip()
         rows_by_record_key: dict[str, dict[str, object]] = {}
-        for row in body.rows:
-            record_key = str(row.get("record_key") or "").strip()
-            if not record_key:
-                continue
-            rows_by_record_key[record_key] = dict(row)
-        rows_imported = len(rows_by_record_key)
+        authoritative_readback: dict[str, object] = {}
+        ramp_reconciliation_receipt: dict[str, object] = {}
+        if source_key != SOURCE_RAMP:
+            for row in body.rows:
+                record_key = str(row.get("record_key") or "").strip()
+                if not record_key:
+                    continue
+                rows_by_record_key[record_key] = dict(row)
         async with self._lock:
             if idempotency_key and idempotency_key in self._source_import_responses_by_idempotency_key:
                 return self._source_import_responses_by_idempotency_key[idempotency_key]
@@ -871,28 +1176,241 @@ class InMemoryBusinessRepository:
                     entity_key=entity_key,
                     expected_revision=int(body.base_revision),
                 )
-            next_revision = current_revision + 1
-            self.revisions[entity_key] = next_revision
+            stored = self.source_imports.get(source_key)
+            business_changed = True
+            receipt_status = RAMP_RECEIPT_APPLIED
+            if source_key == SOURCE_RAMP:
+                existing_rows = (
+                    [dict(row) for row in stored.rows_by_record_key.values()]
+                    if stored is not None
+                    else []
+                )
+                incoming_rows = [dict(row) for row in body.rows]
+                preview_plan = _ramp_repository_plan(
+                    existing_rows=existing_rows,
+                    incoming_rows=incoming_rows,
+                    form_key=str(body.form_key or ""),
+                    resolutions=[
+                        dict(item)
+                        for item in list(
+                            getattr(body, "ramp_resolutions", ()) or ()
+                        )
+                    ],
+                )
+                preview_plan = verify_ramp_reconciliation_plan(
+                    expected_plan_hash=str(
+                        body.reconciliation_plan_hash or ""
+                    ),
+                    plan=preview_plan,
+                    source_revision=current_revision,
+                )
+                plan = preview_plan
+                plan["preview_reconciliation_plan_hash"] = str(
+                    preview_plan["reconciliation_plan_hash"]
+                )
+                if not bool(plan.get("confirm_allowed")):
+                    raise RampReconciliationError(
+                        "ramp_reconciliation_ambiguous"
+                    )
+                business_changed = bool(plan.get("business_changed"))
+                receipt_status = (
+                    RAMP_RECEIPT_APPLIED
+                    if business_changed
+                    else RAMP_RECEIPT_AUDIT_ONLY
+                )
+                rows_by_record_key = {
+                    str(row.get("record_key") or ""): dict(row)
+                    for row in existing_rows
+                    if str(row.get("record_key") or "")
+                }
+                raw_audit_record_keys: list[str] = []
+                for action in list(plan.get("actions") or []):
+                    action = dict(action)
+                    kind = str(action.get("kind") or "")
+                    record_key = str(action.get("record_key") or "")
+                    old_row: dict[str, object] = {}
+                    if kind == "migrate_legacy":
+                        old_key = str(action.get("legacy_record_key") or "")
+                        old_row = dict(rows_by_record_key.get(old_key) or {})
+                        rows_by_record_key.pop(old_key, None)
+                    elif record_key:
+                        old_row = dict(rows_by_record_key.get(record_key) or {})
+                    if kind == "exact_existing":
+                        if bool(action.get("raw_audit_changed")):
+                            incoming = incoming_rows[
+                                int(action["input_index"])
+                            ]
+                            rows_by_record_key[record_key] = {
+                                **old_row,
+                                "raw_row_hash": incoming.get(
+                                    "raw_row_hash"
+                                ),
+                                "raw_json": incoming.get("raw_json"),
+                            }
+                            raw_audit_record_keys.append(record_key)
+                        continue
+                    if kind in {
+                        "new",
+                        "migrate_legacy",
+                        "amount_only_change",
+                        "content_change",
+                        "reactivate",
+                    }:
+                        input_index = int(action["input_index"])
+                        row = dict(incoming_rows[input_index])
+                        row.update(
+                            {
+                                "record_key": record_key,
+                                "record_key_provisional": False,
+                                "identity_authority": "repository_reconciliation",
+                                "source_form_key": str(body.form_key or ""),
+                                "form_key": str(body.form_key or ""),
+                                "identity_version": RAMP_IDENTITY_VERSION,
+                                "occurrence_ordinal": int(
+                                    action["occurrence_ordinal"]
+                                ),
+                                "is_deleted": False,
+                            }
+                        )
+                        for overlay_key in (
+                            "manual_rows",
+                            "has_manual_overlay",
+                            "manual_overlay_hash",
+                            "cell_state",
+                            "audit_history",
+                            "adjustment_history",
+                            "conflict_history",
+                        ):
+                            if overlay_key in old_row:
+                                row[overlay_key] = old_row[overlay_key]
+                        if bool(action.get("manual_rebase_required")):
+                            manual_rows = [
+                                dict(item)
+                                for item in list(old_row.get("manual_rows") or [])
+                            ]
+                            parent_ids = {
+                                str(item.get("parent_row_id") or "").strip()
+                                for item in manual_rows
+                                if str(item.get("parent_row_id") or "").strip()
+                            }
+                            leaves = [
+                                {
+                                    "row_id": str(item.get("row_id") or ""),
+                                    "sort_order": int(item.get("sort_order") or 0),
+                                    "amount": item.get("split_amount"),
+                                }
+                                for item in manual_rows
+                                if str(item.get("row_id") or "") not in parent_ids
+                            ]
+                            scaled = scale_manual_leaf_amounts(
+                                old_amount=old_row.get("amount"),
+                                new_amount=row.get("amount"),
+                                leaves=leaves,
+                            )
+                            if scaled != dict(
+                                action.get("manual_rebase_plan") or {}
+                            ):
+                                raise RampReconciliationError(
+                                    "ramp_reconciliation_stale_preview"
+                                )
+                            amount_by_row_id = {
+                                str(item["row_id"]): str(item["new_amount"])
+                                for item in list(scaled["leaves"])
+                            }
+                            for manual_row in manual_rows:
+                                row_id = str(manual_row.get("row_id") or "")
+                                if row_id in amount_by_row_id:
+                                    manual_row["split_amount"] = amount_by_row_id[row_id]
+                            row["manual_rows"] = manual_rows
+                        rows_by_record_key[record_key] = row
+                    elif kind in {"retire", "retire_legacy"}:
+                        old_key = str(
+                            action.get("record_key")
+                            or action.get("legacy_record_key")
+                            or ""
+                        )
+                        if old_key in rows_by_record_key:
+                            rows_by_record_key[old_key] = {
+                                **rows_by_record_key[old_key],
+                                "is_deleted": True,
+                                "retirement_reason": "complete_form_omission",
+                            }
+                rows_imported = sum(
+                    1
+                    for action in list(plan.get("actions") or [])
+                    if str(dict(action).get("kind") or "")
+                    in {
+                        "new",
+                        "migrate_legacy",
+                        "amount_only_change",
+                        "content_change",
+                        "reactivate",
+                    }
+                )
+                authoritative_readback = build_ramp_authoritative_readback(
+                    before_rows=existing_rows,
+                    after_rows=list(rows_by_record_key.values()),
+                    actions=[
+                        dict(action)
+                        for action in list(plan.get("actions") or [])
+                    ],
+                )
+                ramp_reconciliation_receipt = {
+                    **_ramp_plan_receipt(plan),
+                    "raw_audit_record_keys": sorted(
+                        set(raw_audit_record_keys)
+                    ),
+                    "authoritative_readback": authoritative_readback,
+                }
+            else:
+                rows_imported = len(rows_by_record_key)
+            next_revision = current_revision + (1 if business_changed else 0)
+            if source_key == SOURCE_RAMP:
+                ramp_reconciliation_receipt.update(
+                    {
+                        "receipt_version": "ramp.import-receipt.v2",
+                        "receipt_status": receipt_status,
+                        "source_key": SOURCE_RAMP,
+                        "source_batch_id": source_batch_id,
+                        "file_sha256": str(
+                            body.file_sha256 or ""
+                        ).strip(),
+                        "base_revision": current_revision,
+                        "result_revision": next_revision,
+                        "operation_id": operation_id,
+                        "diagnostics_id": diagnostics_id,
+                    }
+                )
+            if business_changed:
+                self.revisions[entity_key] = next_revision
             audit_id = uuid.uuid4().hex
             updated_at = datetime.now(UTC).timestamp()
-            source_meta = _source_meta_record(
-                source_key=source_key,
-                source_detail=body.source_detail,
-                rows_imported=rows_imported,
-                updated_at=updated_at,
-                source_kind=source_kind,
-            )
-            queued_jobs = [
-                QueuedJob(
-                    job_id=uuid.uuid4().hex,
-                    job_type=job_type,
-                    cache_scopes=list(impact.cache_scopes),
-                    project_ids=[],
+            source_meta = (
+                _source_meta_record(
                     source_key=source_key,
-                    source_batch_id=source_batch_id,
+                    source_detail=body.source_detail,
+                    rows_imported=rows_imported,
+                    updated_at=updated_at,
+                    source_kind=source_kind,
                 )
-                for job_type in impact.compute_jobs
-            ]
+                if business_changed or stored is None
+                else stored.source_meta
+            )
+            queued_jobs = (
+                [
+                    QueuedJob(
+                        job_id=uuid.uuid4().hex,
+                        job_type=job_type,
+                        cache_scopes=list(impact.cache_scopes),
+                        project_ids=[],
+                        source_key=source_key,
+                        source_batch_id=source_batch_id,
+                    )
+                    for job_type in impact.compute_jobs
+                ]
+                if business_changed
+                else []
+            )
             created_at = datetime.now(UTC).isoformat()
             self.jobs.extend(
                 StoredComputeJob(
@@ -915,17 +1433,28 @@ class InMemoryBusinessRepository:
                 )
                 for job in queued_jobs
             )
-            if body.import_mode == "incremental" and source_key in self.source_imports:
+            if (
+                source_key != SOURCE_RAMP
+                and body.import_mode == "incremental"
+                and source_key in self.source_imports
+            ):
                 existing_rows = dict(self.source_imports[source_key].rows_by_record_key)
                 existing_rows.update(rows_by_record_key)
                 rows_by_record_key = existing_rows
-            self.source_imports[source_key] = StoredSourceImport(
-                source_kind=body.source_kind,
-                source_key=source_key,
-                source_batch_id=source_batch_id,
-                rows_by_record_key=rows_by_record_key,
-                source_meta=source_meta,
-            )
+            if business_changed or (
+                source_key == SOURCE_RAMP and raw_audit_record_keys
+            ):
+                self.source_imports[source_key] = StoredSourceImport(
+                    source_kind=body.source_kind,
+                    source_key=source_key,
+                    source_batch_id=(
+                        source_batch_id
+                        if business_changed or stored is None
+                        else stored.source_batch_id
+                    ),
+                    rows_by_record_key=rows_by_record_key,
+                    source_meta=source_meta,
+                )
             response = SourceImportResponse(
                 revision=next_revision,
                 source_kind=body.source_kind,
@@ -938,6 +1467,14 @@ class InMemoryBusinessRepository:
                 diagnostics_id=diagnostics_id,
                 impacted=impact,
                 queued_jobs=queued_jobs,
+                business_changed=business_changed,
+                receipt_status=receipt_status,
+                ramp_reconciliation=(
+                    ramp_reconciliation_receipt
+                    if source_key == SOURCE_RAMP
+                    else {}
+                ),
+                authoritative_readback=authoritative_readback,
             )
             if idempotency_key:
                 self._source_import_responses_by_idempotency_key[idempotency_key] = response
@@ -952,9 +1489,40 @@ class InMemoryBusinessRepository:
         self,
         *,
         source_key: str,
-        incoming_record_keys: tuple[str, ...],
         import_mode: str,
+        incoming_record_keys: tuple[str, ...] = (),
+        incoming_rows: tuple[dict[str, object], ...] = (),
+        form_key: str = "",
+        ramp_resolutions: tuple[dict[str, object], ...] = (),
+        file_sha256: str = "",
+        staging_contract: Mapping[str, object] | None = None,
     ) -> dict[str, object]:
+        if str(source_key) == SOURCE_RAMP:
+            async with self._lock:
+                stored = self.source_imports.get(SOURCE_RAMP)
+                existing_rows = (
+                    [dict(row) for row in stored.rows_by_record_key.values()]
+                    if stored is not None
+                    else []
+                )
+                current_revision = int(
+                    self.revisions.get("source_rows:ramp", 0)
+                )
+            plan = _ramp_repository_plan(
+                existing_rows=existing_rows,
+                incoming_rows=[dict(row) for row in incoming_rows],
+                form_key=form_key,
+                resolutions=[
+                    dict(item) for item in ramp_resolutions
+                ],
+                file_sha256=file_sha256,
+                staging_contract=staging_contract,
+            )
+            return _ramp_preview_payload(
+                plan=plan,
+                existing_rows=existing_rows,
+                current_revision=current_revision,
+            )
         incoming = {str(key) for key in incoming_record_keys if str(key)}
         async with self._lock:
             stored = self.source_imports.get(str(source_key))
@@ -1164,13 +1732,43 @@ class InMemoryBusinessRepository:
             has_more=len(window) > bounded_limit,
         )
 
-    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
+    async def run_queued_compute_jobs(
+        self,
+        *,
+        max_jobs: int = 50,
+        target_job_ids: tuple[str, ...] = (),
+    ) -> ComputeJobRunResponse:
         bounded_limit = max(1, min(int(max_jobs or 50), 200))
+        clean_targets = tuple(
+            str(job_id or "").strip() for job_id in target_job_ids
+        )
+        if clean_targets and (
+            any(not job_id for job_id in clean_targets)
+            or len(set(clean_targets)) != len(clean_targets)
+            or len(clean_targets) > bounded_limit
+        ):
+            raise ValueError(
+                "target_job_ids must be unique, non-empty and within max_jobs"
+            )
         run_items: list[ComputeJobRunItem] = []
         async with self._lock:
-            queued_indexes = [
-                index for index, job in enumerate(self.jobs) if str(job.status or "") == "queued"
-            ][:bounded_limit]
+            if clean_targets:
+                queued_by_id = {
+                    str(job.job_id or ""): index
+                    for index, job in enumerate(self.jobs)
+                    if str(job.status or "") == "queued"
+                }
+                if any(job_id not in queued_by_id for job_id in clean_targets):
+                    return ComputeJobRunResponse()
+                queued_indexes = [
+                    queued_by_id[job_id] for job_id in clean_targets
+                ]
+            else:
+                queued_indexes = [
+                    index
+                    for index, job in enumerate(self.jobs)
+                    if str(job.status or "") == "queued"
+                ][:bounded_limit]
             for index in queued_indexes:
                 job = self.jobs[index]
                 result = execute_compute_job(job.job_type)

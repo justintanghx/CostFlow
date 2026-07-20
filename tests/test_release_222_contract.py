@@ -3,22 +3,64 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 
+from business_api.performance_evidence_binding import (
+    load_business_performance_binding,
+)
+
 ROOT = Path(__file__).resolve().parents[1]
 PREPARED_EVIDENCE_TYPES = (
     "plan_compliance",
+    "business_terminal",
+    "candidate_behavior",
+    "full_cloud_authority",
+    "application_restore",
+    "current_source_performance",
     "full_gate",
-    "staging",
-    "signed_gui",
+    "signed_build_manifest",
+    "actual_launched_image",
+    "signed_gui_acceptance",
     "deployed_source",
     "production_smoke",
     "public_ingress_cutover",
+)
+GENERIC_PREPARED_EVIDENCE_TYPES = tuple(
+    item
+    for item in PREPARED_EVIDENCE_TYPES
+    if item not in {"signed_build_manifest", "actual_launched_image", "signed_gui_acceptance"}
+)
+PRE_SIGN_EVIDENCE_TYPES = (
+    "business_terminal",
+    "candidate_behavior",
+    "full_cloud_authority",
+    "application_restore",
+    "current_source_performance",
+    "full_gate",
+)
+SIGNED_GUI_REQUIRED_MATRIX = (
+    "install_start_single_instance",
+    "full_setup_fresh_install_start_login",
+    "minimize_restore_taskbar",
+    "login",
+    "views_14",
+    "menus_toolbars_context",
+    "search_filter_sort",
+    "edit_delete_restore",
+    "link_copy",
+    "imports_11_export",
+    "ramp_forms_2_preview",
+    "languages_zh_en",
+    "revision_hash_sse",
+    "error_dialogs_diagnostics",
+    "lightweight_performance",
 )
 DOMAIN_HEALTH_URLS = {
     "supabase_auth": "https://api.costflowx.com/auth/v1/health",
@@ -26,6 +68,32 @@ DOMAIN_HEALTH_URLS = {
     "admin_api": "https://api.costflowx.com/admin-api/health",
     "ai_gateway": "https://api.costflowx.com/ai/health",
 }
+PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS = frozenset(
+    {
+        *(f"entry:{name}" for name in DOMAIN_HEALTH_URLS),
+        "public:health",
+        "tls:system_public_ca",
+        "tls:hostname_verified",
+        "public:version",
+        "security:docs_disabled",
+        "security:openapi_disabled",
+        "security:old_client_rejected",
+        "security:missing_version_rejected",
+        "security:missing_bearer_rejected",
+        "security:invalid_login_lockout",
+        "auth:admin_me",
+        "read:impact_manifest",
+        "write:mutation_validate",
+        "auth:editor_me",
+        "read:permissions_self",
+        "read:projects",
+        "read:vendors",
+        "read:project_info",
+        "read:cost_summary",
+        "read:off_process_costs",
+        "write:diagnostics",
+    }
+)
 COMPLETION_DEFINITION_CHECKS = (
     "postgres_single_authority",
     "zero_runtime_local_shared_business",
@@ -41,11 +109,122 @@ COMPLETION_DEFINITION_CHECKS = (
     "application_restore_recovery",
     "performance_gates_implemented",
 )
+
+
+def _signed_gui_checks() -> dict[str, object]:
+    return {
+        "startup_elapsed_ms": 250.0,
+        "high_risk_matrix": {
+            field: True for field in SIGNED_GUI_REQUIRED_MATRIX
+        },
+    }
+
+
+def _canonical_sha256(value: object) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _write_signed_gui_process_receipt(
+    tmp_path: Path,
+    *,
+    binding: dict,
+    image_path: str,
+    image_sha256: str,
+    pid: int,
+) -> Path:
+    challenge = "9" * 64
+    plan = tmp_path / "signed_gui_plan.json"
+    plan.write_text('{"schema":"costflow.signed_gui_acceptance.plan.v1"}\n', encoding="utf-8")
+    actions = [
+        {
+            "receipt_id": f"{category}-receipt",
+            "category": category,
+            "operation_id": f"operation:{category}",
+            "semantic_control_id": f"control:{category}",
+            "interaction": "click",
+            "signal_count": 1,
+            "repaint_count": 1,
+            "result": "PASS",
+        }
+        for category in SIGNED_GUI_REQUIRED_MATRIX
+        if category
+        not in {
+            "install_start_single_instance",
+            "full_setup_fresh_install_start_login",
+            "minimize_restore_taskbar",
+            "lightweight_performance",
+        }
+    ]
+    actions_sha256 = _canonical_sha256(actions)
+    plan_sha256 = hashlib.sha256(plan.read_bytes()).hexdigest()
+    response_payload = {
+        "challenge": challenge,
+        "plan_sha256": plan_sha256,
+        "pid": pid,
+        "image_sha256": image_sha256,
+        "actions_sha256": actions_sha256,
+    }
+    matrix = {
+        action["category"]: {
+            "required": [action["receipt_id"]],
+            "passed": [action["receipt_id"]],
+            "ready": True,
+        }
+        for action in actions
+    }
+    receipt = tmp_path / "signed_gui_process_receipt.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.signed_gui_process_receipt.v1",
+                "release_version": "2.2.2",
+                "ready": True,
+                "binding": binding,
+                "challenge": challenge,
+                "challenge_sha256": hashlib.sha256(
+                    challenge.encode("ascii")
+                ).hexdigest(),
+                "challenge_response_payload": response_payload,
+                "challenge_response": _canonical_sha256(response_payload),
+                "plan": {
+                    "path": str(plan.resolve()),
+                    "size": plan.stat().st_size,
+                    "sha256": plan_sha256,
+                },
+                "process": {
+                    "pid": pid,
+                    "image_path": image_path,
+                    "image_sha256": image_sha256,
+                    "frozen": True,
+                },
+                "candidate_endpoint": {
+                    "business_api_url": "http://127.0.0.1:18080/business-api",
+                    "supabase_url": "http://localhost:18080",
+                    "admin_api_url": "http://[::1]:18080/admin-api",
+                    "environment": "disposable",
+                    "production": False,
+                    "database_fingerprint": binding["database_fingerprint"],
+                },
+                "actions": actions,
+                "actions_sha256": actions_sha256,
+                "matrix": matrix,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return receipt
 FUTURE_GATE_SCHEDULE = (
-    "staging",
-    "final_full_gate",
+    "formal_performance",
+    "release_final_full_gate",
     "clean_signed_build",
-    "independent_gui_acceptance",
+    "signed_gui_acceptance",
     "production_deploy_smoke",
     "promotion_post_smoke",
 )
@@ -75,6 +254,9 @@ def _write_signed_build_assets(release_dir: Path) -> bytes:
     portable_exe = b"signed portable executable"
     (release_dir / "CostFlow-win-Setup.exe").write_bytes(b"signed setup")
     (release_dir / "CostFlow-2.2.2-full.nupkg").write_bytes(b"full package")
+    (release_dir / "CostFlow-Full-Setup-2.2.2.exe").write_bytes(
+        b"signed full setup"
+    )
     (release_dir / "releases.win.json").write_text(
         json.dumps(
             {
@@ -96,6 +278,522 @@ def _write_signed_build_assets(release_dir: Path) -> bytes:
     return portable_exe
 
 
+def _write_business_release_evidence(
+    tmp_path: Path,
+    *,
+    source_commit: str = "f" * 40,
+    source_tree: str = "e" * 40,
+) -> tuple[Path, Path, dict[str, str]]:
+    def descriptor(path: Path) -> dict[str, object]:
+        resolved = path.resolve()
+        return {
+            "path": str(resolved),
+            "bytes": resolved.stat().st_size,
+            "sha256": hashlib.sha256(resolved.read_bytes()).hexdigest(),
+        }
+
+    def canonical_hash(value: object) -> str:
+        raw = json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        return hashlib.sha256(raw).hexdigest()
+
+    canonical_raw = tmp_path / "canonical-raw.json"
+    source_archive = tmp_path / "source.tar"
+    migration_ledger = tmp_path / "migration.json"
+    canonical_snapshot = tmp_path / "snapshot.json"
+    fixture_manifest = tmp_path / "fixture.json"
+    runtime_manifest = tmp_path / "runtime.json"
+    operation_manifest = tmp_path / "operation-manifest.json"
+    oracle_profile = tmp_path / "oracle.json"
+    legacy_db = tmp_path / "legacy.sqlite3"
+    legacy_wal = tmp_path / "legacy.sqlite3-wal"
+    legacy_shm = tmp_path / "legacy.sqlite3-shm"
+    for path, content in (
+        (canonical_raw, b"canonical-raw"),
+        (source_archive, b"source"),
+        (migration_ledger, b"migration"),
+        (canonical_snapshot, b"snapshot"),
+        (oracle_profile, b"oracle"),
+        (legacy_db, b"legacy-db"),
+        (legacy_wal, b"legacy-wal"),
+        (legacy_shm, b"legacy-shm"),
+    ):
+        path.write_bytes(content)
+    import_types = {
+        "source_speed_lark",
+        "source_payment_lark",
+        "contract_ledger",
+        "cost_code_dict",
+        "off_process_cost",
+        "project_area",
+        "project_budget",
+        "project_master",
+        "vendor_master",
+        "worker_roster",
+    }
+    fixture_rows = []
+    identities = [
+        *((import_type, "") for import_type in sorted(import_types)),
+        ("source_ramp", "construction_ramp"),
+        ("source_ramp", "other_ramp"),
+    ]
+    for import_type, form_key in identities:
+        path = tmp_path / f"fixture-{import_type}-{form_key or 'default'}.csv"
+        path.write_text(f"{import_type},{form_key}\n", encoding="utf-8")
+        row = {
+            "import_type": import_type,
+            "file": path.name,
+            "size": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        if form_key:
+            row["form_key"] = form_key
+        fixture_rows.append(row)
+    fixture_manifest.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_behavior_fixture.v1",
+                "signed_gui_import_fixtures": fixture_rows,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    operation_manifest.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_behavior_entry_inventory.v1",
+                "binding": {"commit": source_commit, "tree": source_tree},
+                "operations": [],
+                "not_applicable_operations": [],
+                "scan_errors": [],
+                "ready": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime_manifest.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_behavior_runtime_required.v1",
+                "ready": True,
+                "errors": [],
+                "inputs": {
+                    "current_entry_inventory": {
+                        "path": str(operation_manifest.resolve()),
+                        "size": operation_manifest.stat().st_size,
+                        "sha256": hashlib.sha256(
+                            operation_manifest.read_bytes()
+                        ).hexdigest(),
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    legacy_components = {
+        "db": descriptor(legacy_db),
+        "wal": descriptor(legacy_wal),
+        "shm": descriptor(legacy_shm),
+    }
+    binding = {
+        "release_version": "2.2.2",
+        "commit": source_commit,
+        "tree": source_tree,
+        "source_archive_path": str(source_archive.resolve()),
+        "source_archive_sha256": hashlib.sha256(source_archive.read_bytes()).hexdigest(),
+        "migration_ledger_hash": hashlib.sha256(migration_ledger.read_bytes()).hexdigest(),
+        "canonical_snapshot_sha256": hashlib.sha256(canonical_snapshot.read_bytes()).hexdigest(),
+        "fixture_manifest_sha256": hashlib.sha256(fixture_manifest.read_bytes()).hexdigest(),
+        "runtime_manifest_sha256": hashlib.sha256(runtime_manifest.read_bytes()).hexdigest(),
+        "oracle_profile_hash": hashlib.sha256(oracle_profile.read_bytes()).hexdigest(),
+        "database_fingerprint": "3" * 64,
+    }
+    scenario = tmp_path / "business-scenario.json"
+    scenario.write_text(
+        json.dumps(
+            {
+                "release_identity": binding,
+                "all_active_source": True,
+                "active_source_manifest": {
+                    "record_count": 30_685,
+                    "source_counts": {
+                        "speed_lark": 24_295,
+                        "payment_lark": 2_770,
+                        "ramp": 3_620,
+                    },
+                    "content_hash": "4" * 64,
+                },
+                "producer_inputs": {
+                    "canonical_raw": descriptor(canonical_raw),
+                    "source_archive": descriptor(source_archive),
+                    "canonical_snapshot": descriptor(canonical_snapshot),
+                    "migration_ledger": descriptor(migration_ledger),
+                    "fixture_manifest": descriptor(fixture_manifest),
+                    "runtime_manifest": descriptor(runtime_manifest),
+                    "recognition_root": {
+                        "path": str((tmp_path / "recognition").resolve()),
+                        "profile_id": "recognition_2_1_27",
+                        "version": "2.1.27",
+                        "commit": "1" * 40,
+                        "tree": "2" * 40,
+                    },
+                    "calculation_root": {
+                        "path": str((tmp_path / "calculation").resolve()),
+                        "profile_id": "calculation_2_2_0_p1",
+                        "version": "2.2.0",
+                        "commit": "3" * 40,
+                        "tree": "4" * 40,
+                        "tag": "v2.2.0-phase9",
+                    },
+                    "oracle_profile_hash": binding["oracle_profile_hash"],
+                    "legacy_oracle_db": {
+                        "schema_version": "costflow.sqlite_wal_triplet.v1",
+                        "components": legacy_components,
+                        "binding_sha256": canonical_hash(legacy_components),
+                    },
+                    "operation_inputs": {"sha256": "5" * 64},
+                    "runtime_scope": {"sha256": "6" * 64},
+                },
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    gate = tmp_path / "business-gate.json"
+    gate.write_text(
+        json.dumps(
+            {
+                "gate": "BUSINESS_SEMANTIC_PARITY_GATE",
+                "ready": True,
+                "release_identity": binding,
+                "matrix": {"ready": True},
+                "leaf_multiset": {"ready": True},
+                "operation_differences": [],
+                "view_differences": [],
+                "uncovered": [],
+                "unauthorized_changes": 0,
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    return scenario, gate, binding
+
+
+def _write_application_restore_gate(
+    tmp_path: Path,
+    *,
+    scenario: Path,
+    gate: Path,
+    binding: dict[str, str],
+) -> Path:
+    formal = load_business_performance_binding(scenario, gate)
+    business_child = tmp_path / "application-restore-business.json"
+    migration_child = tmp_path / "application-restore-migration.json"
+    business_child.write_text('{"status":"passed"}\n', encoding="utf-8")
+    migration_child.write_text('{"status":"passed"}\n', encoding="utf-8")
+    path = tmp_path / "application_restore.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "evidence_type": "costflow.application_restore_gate.v1",
+                "status": "passed",
+                "ready": True,
+                "binding": binding,
+                "business_evidence": formal["business_evidence"],
+                "business_host_validation": formal["host_validation"],
+                "artifacts": {
+                    "business_verify": {
+                        "path": business_child.name,
+                        "bytes": business_child.stat().st_size,
+                        "sha256": hashlib.sha256(business_child.read_bytes()).hexdigest(),
+                    },
+                    "migration_rollback_reapply": {
+                        "path": migration_child.name,
+                        "bytes": migration_child.stat().st_size,
+                        "sha256": hashlib.sha256(migration_child.read_bytes()).hexdigest(),
+                    },
+                },
+                "checks": {
+                    "business_verify_passed": True,
+                    "migration_rollback_succeeded": True,
+                    "migration_reapply_succeeded": True,
+                    "migration_contract_pairs_equal": True,
+                    "same_instance": True,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_local_dump_restore_receipt(
+    tmp_path: Path,
+    *,
+    application_restore: Path,
+    binding: dict[str, str],
+) -> Path:
+    dump = tmp_path / "candidate.dump"
+    dump.write_bytes(b"PGDMP-current-candidate")
+    dump_sha = hashlib.sha256(dump.read_bytes()).hexdigest()
+    application_sha = hashlib.sha256(application_restore.read_bytes()).hexdigest()
+    image_digest = "7" * 64
+    image_ref = f"supabase/postgres@sha256:{image_digest}"
+    receipt = tmp_path / "local-dump-restore.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "apply",
+                "status": "passed",
+                "production_touched": False,
+                "binding": {
+                    "release_version": "2.2.2",
+                    "commit": binding["commit"],
+                    "tree": binding["tree"],
+                    "source_archive_sha256": binding["source_archive_sha256"],
+                    "canonical_snapshot_sha256": binding[
+                        "canonical_snapshot_sha256"
+                    ],
+                    "active_source_count": 30_685,
+                },
+                "dump": {
+                    "path": str(dump.resolve()),
+                    "bytes": dump.stat().st_size,
+                    "expected_sha256": dump_sha,
+                    "actual_sha256": dump_sha,
+                },
+                "image": {
+                    "reference": image_ref,
+                    "expected_digest": image_digest,
+                    "local_image_id": "sha256:" + "8" * 64,
+                    "repo_digests": [image_ref],
+                    "provenance_verified": True,
+                },
+                "container": {
+                    "run_id": "20260719t000000z-deadbeef",
+                    "name": "costflow-restore-20260719t000000z-deadbeef",
+                    "id": "9" * 64,
+                    "loopback_binding": "127.0.0.1::5432",
+                    "host": "127.0.0.1",
+                    "port": 49152,
+                    "ownership_verified": True,
+                },
+                "restore": {
+                    "executor_role": "supabase_admin",
+                    "returncode": 0,
+                    "platform_event_triggers_disabled": 0,
+                },
+                "verification": {
+                    "requested": True,
+                    "status": "passed",
+                    "returncode": 0,
+                    "artifact_bytes": application_restore.stat().st_size,
+                    "artifact_sha256": application_sha,
+                },
+                "cleanup": {"status": "passed", "returncode": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return receipt
+
+
+def _write_pre_sign_evidence(
+    tmp_path: Path,
+    *,
+    scenario: Path,
+    gate: Path,
+    binding: dict[str, str],
+) -> dict[str, Path]:
+    def raw_performance_receipt(label: str) -> dict[str, object]:
+        path = tmp_path / f"raw-performance-{label}.json"
+        path.write_text(
+            json.dumps({"schema": f"test.{label}.v1", "ready": True}),
+            encoding="utf-8",
+        )
+        return {
+            "path": str(path.resolve()),
+            "bytes": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "ready": True,
+            "blocking_failures": [],
+        }
+
+    formal = load_business_performance_binding(scenario, gate)
+    candidate = tmp_path / "candidate-behavior.json"
+    candidate.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.product_candidate_behavior.report.v1",
+                "gate_name": "PRODUCT_CANDIDATE_BEHAVIOR_GATE",
+                "evidence_type": "candidate_behavior",
+                "evidence_phase": "candidate_behavior",
+                "release_version": "2.2.2",
+                "status": "GREEN",
+                "candidate_behavior_ready": True,
+                "ready": True,
+                "release_binding": binding,
+                "business_evidence": formal["business_evidence"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    full_cloud = tmp_path / "full-cloud-authority.json"
+    full_cloud_binding = dict(binding)
+    full_cloud_binding["canonical_snapshot_row_count"] = 30_685
+    runtime_authority_counters = {
+        "sync_engine_calls": 0,
+        "local_compute_calls": 0,
+        "sync_queue_rows": 0,
+        "passed": True,
+        "trace_sha256": "4" * 64,
+    }
+    shipping_spec = ROOT / "CostFlow.spec"
+    shipping_reachability = {
+        "passed": True,
+        "spec": {
+            "path": str(shipping_spec.resolve()),
+            "bytes": shipping_spec.stat().st_size,
+            "sha256": hashlib.sha256(shipping_spec.read_bytes()).hexdigest(),
+        },
+        "excluded_modules": [
+            "costflow.recovery",
+            "costflow.services.reconcile",
+            "costflow.services.sync_driver",
+            "costflow.services.sync_engine",
+            "costflow.views.conflict_inbox_dialog",
+            "costflow.views.reconcile_dialog",
+        ],
+        "collect_submodules_filter_bound": True,
+        "analysis_excludes_bound": True,
+        "sync_engine_shipping_reachable": False,
+        "local_authority_shipping_reachable": False,
+    }
+    full_cloud_artifacts: dict[str, dict[str, str]] = {}
+    for section_name, section in (
+        ("runtime_authority_counters", runtime_authority_counters),
+        ("shipping_reachability", shipping_reachability),
+    ):
+        machine = tmp_path / f"full-cloud-{section_name}.json"
+        machine.write_text(
+            json.dumps(
+                {
+                    "schema": "costflow.staging_machine_evidence.v1",
+                    "evidence_type": section_name,
+                    "release_version": "2.2.2",
+                    "terminal_status": "passed",
+                    "ready": True,
+                    "binding": full_cloud_binding,
+                    "section": section,
+                }
+            ),
+            encoding="utf-8",
+        )
+        full_cloud_artifacts[section_name] = {
+            "label": section_name,
+            "path": str(machine.resolve()),
+            "sha256": hashlib.sha256(machine.read_bytes()).hexdigest(),
+        }
+    full_cloud.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.full_cloud_authority_terminal.v1",
+                "ready": True,
+                "terminal_status": "passed",
+                "binding": full_cloud_binding,
+                "sections": {
+                    "runtime_authority_counters": runtime_authority_counters,
+                    "shipping_reachability": shipping_reachability,
+                },
+                "artifacts": full_cloud_artifacts,
+            }
+        ),
+        encoding="utf-8",
+    )
+    performance = tmp_path / "current-source-performance.json"
+    performance.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.current_source_performance.v1",
+                "evidence_type": "current_source_performance",
+                "release_version": "2.2.2",
+                "ready": True,
+                "blocking_failures": [],
+                "binding": binding,
+                "business_evidence": formal["business_evidence"],
+                "receipts": {
+                    "projection_server": raw_performance_receipt(
+                        "projection-server"
+                    ),
+                    "qt_client": raw_performance_receipt("qt-client"),
+                    "query_plans": {
+                        "production": raw_performance_receipt(
+                            "query-plan-production"
+                        ),
+                        "synthetic_2x": raw_performance_receipt(
+                            "query-plan-synthetic-2x"
+                        ),
+                    },
+                    "product_operations": raw_performance_receipt(
+                        "product-operations"
+                    ),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    full_gate = tmp_path / "full-quality-gate.json"
+    full_gate.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.full_quality_gate.v1",
+                "ready": True,
+                "terminal_status": "passed",
+                "worktree_clean": True,
+                "binding": binding,
+                "commands": [
+                    {
+                        "command": "python",
+                        "arguments": [
+                            "-m",
+                            "pytest",
+                            "-n",
+                            "8",
+                            "--dist",
+                            "loadfile",
+                            "-q",
+                        ],
+                        "exit_code": 0,
+                        "advisory": False,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return {
+        "business_terminal": gate,
+        "candidate_behavior": candidate,
+        "full_cloud_authority": full_cloud,
+        "application_restore": _write_application_restore_gate(
+            tmp_path,
+            scenario=scenario,
+            gate=gate,
+            binding=binding,
+        ),
+        "current_source_performance": performance,
+        "full_gate": full_gate,
+    }
+
+
 def _write_release_assets(release_dir: Path) -> None:
     release_dir.mkdir()
     with zipfile.ZipFile(release_dir / "CostFlow-win-Portable.zip", "w") as archive:
@@ -104,6 +802,7 @@ def _write_release_assets(release_dir: Path) -> None:
     for name, payload in {
         "CostFlow-2.2.2-full.nupkg": b"package",
         "CostFlow-win-Setup.exe": b"setup",
+        "CostFlow-Full-Setup-2.2.2.exe": b"full setup",
         "RELEASES": b"legacy-feed",
         "assets.win.json": json.dumps(
             [
@@ -134,9 +833,16 @@ def _write_bound_evidence(
     *,
     source_commit: str = "f" * 40,
     source_tree: str = "e" * 40,
-    source_archive_sha256: str = "a" * 64,
+    source_archive_sha256: str | None = None,
     signer_thumbprint: str = "B" * 40,
 ) -> Path:
+    _, _, common_binding = _write_business_release_evidence(
+        tmp_path,
+        source_commit=source_commit,
+        source_tree=source_tree,
+    )
+    if source_archive_sha256 is not None:
+        common_binding["source_archive_sha256"] = source_archive_sha256
     path = tmp_path / f"{evidence_type}.json"
     artifact = tmp_path / f"{evidence_type}.machine-artifact"
     artifact.write_bytes(f"{evidence_type} machine result".encode())
@@ -144,11 +850,7 @@ def _write_bound_evidence(
         "schema": "costflow.release_evidence.v1",
         "evidence_type": evidence_type,
         "release_version": "2.2.2",
-        "binding": {
-            "commit": source_commit,
-            "tree": source_tree,
-            "source_archive_sha256": source_archive_sha256,
-        },
+        "binding": common_binding,
         "terminal_status": "passed",
         "ready": True,
         "artifacts": [
@@ -159,15 +861,98 @@ def _write_bound_evidence(
             }
         ],
     }
-    if evidence_type == "signed_gui":
+    if evidence_type == "signed_gui_acceptance":
         payload["signer_thumbprint"] = signer_thumbprint
         payload["version_identity"] = {
             "about_version": "2.2.2",
             "installer_version": "2.2.2",
-            "feed_version": "2.2.2",
         }
+        payload["checks"] = _signed_gui_checks()
     if evidence_type == "deployed_source":
         payload["production_version"] = "2.2.2"
+        migration_path = ROOT / "business_api" / "sql" / "042_ramp_identity_v2.sql"
+        migration_raw = migration_path.read_bytes()
+        migration_canonical = (
+            migration_raw.decode("utf-8")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .encode("utf-8")
+        )
+        backup_receipt = tmp_path / "production-prewrite-backup.json"
+        backup_payload = {
+            "schema": "costflow.production_prewrite_backup.v1",
+            "release_version": "2.2.2",
+            "binding": common_binding,
+            "backups": {
+                name: {
+                    "reference": f"immutable://costflow/{name}",
+                    "bytes": index + 1,
+                    "sha256": f"{index + 3:x}" * 64,
+                    "readback_verified": True,
+                }
+                for index, name in enumerate(
+                    sorted(
+                        {
+                            "database",
+                            "source_image",
+                            "environment",
+                            "compose",
+                            "kong",
+                            "feed",
+                            "provider_firewall",
+                        }
+                    )
+                )
+            },
+            "production_identity_sha256": "a" * 64,
+            "captured_at": "2026-07-14T01:30:00+00:00",
+            "ready": True,
+        }
+        backup_receipt.write_text(json.dumps(backup_payload), encoding="utf-8")
+        backup_sha256 = hashlib.sha256(backup_receipt.read_bytes()).hexdigest()
+        payload["artifacts"].append(
+            {
+                "label": "production_prewrite_backup",
+                "path": str(backup_receipt),
+                "sha256": backup_sha256,
+            }
+        )
+        payload["production_prewrite_backup"] = {
+            "path": str(backup_receipt.resolve()),
+            "size": backup_receipt.stat().st_size,
+            "sha256": backup_sha256,
+            "production_identity_sha256": "a" * 64,
+            "binding": common_binding,
+            "backups": backup_payload["backups"],
+        }
+        payload["deployment_readback"] = {
+            "migration": {
+                "version": "042",
+                "filename": migration_path.name,
+                "migration_raw_sha256": hashlib.sha256(migration_raw).hexdigest(),
+                "migration_ledger_sha256": hashlib.sha256(
+                    migration_canonical
+                ).hexdigest(),
+                "ledger_readback_sha256": "b" * 64,
+                "schema_identity_sha256": "c" * 64,
+                "schema_identity_count": 17,
+                "verified": True,
+            },
+            "command_receipts": [
+                {
+                    "stage": stage,
+                    "command_sha256": f"{index + 4:x}" * 64,
+                    "exit_code": 0,
+                }
+                for index, stage in enumerate(
+                    (
+                        "migration:apply-042",
+                        "migration:ledger-readback",
+                        "migration:schema-readback",
+                    )
+                )
+            ],
+        }
     if evidence_type == "github_release":
         payload["artifacts"][0]["label"] = "github_release_api_result"
         payload["github_release"] = {
@@ -180,14 +965,63 @@ def _write_bound_evidence(
             "published": True,
             "url": ("https://github.com/justintanghx/CostFlow/releases/tag/v2.2.2"),
         }
+    if evidence_type == "post_promote_smoke":
+        payload["artifacts"] = []
+        for label in (
+            "feed_readback",
+            "min_client_floor_readback",
+            "post_promote_host_update",
+            "post_promote_sandbox_update",
+        ):
+            receipt = tmp_path / f"{label}.json"
+            receipt.write_text(json.dumps({"label": label, "ready": True}), encoding="utf-8")
+            payload["artifacts"].append(
+                {
+                    "label": label,
+                    "path": str(receipt),
+                    "sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+                }
+            )
+        payload["feed_readback"] = {
+            "release_version": "2.2.2",
+            "cache_bypassed": True,
+            "download_ready": True,
+            "sha256": "a" * 64,
+        }
+        payload["min_client_floor"] = {
+            "before": "2.2.1",
+            "requested": "2.2.2",
+            "remote_env_readback": "2.2.2",
+            "business_api_readback": "2.2.2",
+            "changed_after_feed_readback": True,
+            "service_restart_readback": True,
+        }
+        payload["client_update_matrix"] = {
+            context: {
+                "ready": True,
+                "source": "actual_production_feed",
+                "installed_version": "2.2.2",
+                "signature_valid": True,
+                "launch_ready": True,
+                "login_ready": True,
+                "views_14_ready": True,
+                "image_sha256": ("b" if context == "host" else "c") * 64,
+            }
+            for context in ("host", "windows_sandbox")
+        }
+        payload["production_smoke_ready"] = True
     if evidence_type == "plan_compliance":
         labels = (
             "completion_matrix",
             "application_restore",
+            "local_dump_restore",
+            "candidate_dump",
             "focused_static",
             "tracked_plan",
             "tracked_attestation",
             "source_archive",
+            "business_scenario",
+            "business_gate",
         )
         artifacts = []
         for label in labels:
@@ -213,8 +1047,9 @@ def _write_bound_evidence(
             "nonduplication_verified": True,
         }
     if evidence_type == "production_smoke":
+        observed_at = "2026-07-14T01:00:00Z"
         payload["full_entry_smoke"] = {
-            "observed_at": "2026-07-14T01:00:00Z",
+            "observed_at": observed_at,
             "urls": DOMAIN_HEALTH_URLS,
             "system_public_ca": True,
             "hostname_verified": True,
@@ -223,6 +1058,50 @@ def _write_bound_evidence(
                 for name, url in DOMAIN_HEALTH_URLS.items()
             },
         }
+        payload["generated_at"] = observed_at
+        payload["blocking_failures"] = []
+        checks = [
+            {"name": name, "status": "pass", "detail": "ok"}
+            for name in sorted(PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS)
+        ]
+        for check in checks:
+            if check["name"] == "security:invalid_login_lockout":
+                check["status_code"] = 429
+        checks.extend(
+            [
+                {"name": "login:admin", "status": "pass", "detail": "ok"},
+                {"name": "login:editor", "status": "pass", "detail": "ok"},
+                {
+                    "name": "security:invalid_login_attempt_1",
+                    "status": "pass",
+                    "detail": "lockout observed",
+                    "status_code": 429,
+                },
+            ]
+        )
+        machine = {
+            "generated_at": observed_at,
+            "target": "prod",
+            "base_url": "https://api.costflowx.com/business-api",
+            "checks": checks,
+            "blocking_failures": [],
+            "ready": True,
+            "admin_username": "admin",
+            "editor_username": "editor",
+            "full_entry_smoke": payload["full_entry_smoke"],
+            "formal_validation": {
+                "schema": "costflow.production_smoke_machine.v1",
+                "required_static_checks": sorted(
+                    PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS
+                ),
+                "passed": True,
+                "failures": [],
+            },
+        }
+        artifact.write_text(json.dumps(machine), encoding="utf-8")
+        payload["artifacts"][0]["sha256"] = hashlib.sha256(
+            artifact.read_bytes()
+        ).hexdigest()
     if evidence_type == "public_ingress_cutover":
         production_smoke = tmp_path / "production_smoke.json"
         assert production_smoke.is_file()
@@ -233,13 +1112,117 @@ def _write_bound_evidence(
                 "sha256": hashlib.sha256(production_smoke.read_bytes()).hexdigest(),
             }
         ]
-        for label in (
-            "before_snapshot",
-            "after_snapshot",
-            "post_close_probe",
-            "rollback_plan",
-            "rollback_validation",
+        sequence = [
+            {"stage": stage, "operation": operation}
+            for stage, operation in (
+                ("snapshot_before", "verify_reopened"),
+                ("close_initial", "close"),
+                ("readback_closed", "verify_reopened"),
+                ("reopen", "reopen"),
+                ("readback_reopened", "verify_reopened"),
+                ("close_final", "close"),
+                ("readback_final_closed", "verify_reopened"),
+            )
+        ]
+        provider = tmp_path / "public-ingress-provider_sequence.machine-artifact"
+        provider.write_text(
+            json.dumps(
+                {
+                    "schema": "costflow.public_8443_provider_sequence.v1",
+                    "sequence": sequence,
+                    "sequence_completed": True,
+                    "blocking_failures": [],
+                    "provider_state_interpreted": False,
+                    "requires_snapshot_probe_verifier": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        gate_artifacts.append(
+            {
+                "label": "provider_sequence",
+                "path": str(provider),
+                "sha256": hashlib.sha256(provider.read_bytes()).hexdigest(),
+            }
+        )
+        public_rules = [
+            {
+                "rule_identity": "legacy-public-https",
+                "sources": ["0.0.0.0/0", "::/0"],
+                "port": 8443,
+                "protocol": "tcp",
+                "enabled": True,
+            }
+        ]
+        closed_rules = [{**public_rules[0], "enabled": False}]
+        for label, phase, rules in (
+            ("before_snapshot", "before", public_rules),
+            ("initial_closed_snapshot", "initial_closed", closed_rules),
+            ("reopened_snapshot", "reopened", public_rules),
+            ("final_closed_snapshot", "final_closed", closed_rules),
         ):
+            gate_artifact = tmp_path / f"public-ingress-{label}.machine-artifact"
+            gate_artifact.write_text(
+                json.dumps(
+                    {
+                        "schema": "costflow.public_8443_ingress_snapshot.v1",
+                        "phase": phase,
+                        "public_ingress_rules": rules,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            gate_artifacts.append(
+                {
+                    "label": label,
+                    "path": str(gate_artifact),
+                    "sha256": hashlib.sha256(gate_artifact.read_bytes()).hexdigest(),
+                }
+            )
+        for label, reachable in (
+            ("initial_closed_probe", False),
+            ("reopened_probe", True),
+            ("final_closed_probe", False),
+        ):
+            gate_artifact = tmp_path / f"public-ingress-{label}.machine-artifact"
+            gate_artifact.write_text(
+                json.dumps(
+                    {
+                        "schema": "costflow.public_ingress_probe.v1",
+                        "terminal_status": "passed",
+                        "ready": True,
+                        "network_origin": "external",
+                        "legacy_tcp": {
+                            "host": "124.223.205.189",
+                            "port": 8443,
+                            "reachable": reachable,
+                        },
+                        "domain_https": {
+                            "observed_at": "2026-07-14T01:00:00Z",
+                            "urls": DOMAIN_HEALTH_URLS,
+                            "system_public_ca": True,
+                            "hostname_verified": True,
+                            "results": {
+                                name: {
+                                    "url": url,
+                                    "status_code": 200,
+                                    "passed": True,
+                                }
+                                for name, url in DOMAIN_HEALTH_URLS.items()
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            gate_artifacts.append(
+                {
+                    "label": label,
+                    "path": str(gate_artifact),
+                    "sha256": hashlib.sha256(gate_artifact.read_bytes()).hexdigest(),
+                }
+            )
+        for label in ("rollback_plan", "rollback_validation"):
             gate_artifact = tmp_path / f"public-ingress-{label}.machine-artifact"
             gate_artifact.write_text(label, encoding="utf-8")
             gate_artifacts.append(
@@ -261,6 +1244,12 @@ def _write_bound_evidence(
             "public_8443_open_after": False,
             "other_public_ingress_unchanged": True,
             "internal_container_network_unchanged": True,
+            "reopened_snapshot_matches_before": True,
+            "final_closed_snapshot_matches_initial": True,
+            "provider_sequence_completed": True,
+            "initial_close_unreachable": True,
+            "reopen_reachable": True,
+            "final_close_unreachable": True,
             "legacy_public_endpoint_reachable": False,
             "new_domain_full_entry_healthy": True,
             "failure_reopen_required": False,
@@ -274,7 +1263,94 @@ def _write_bound_evidence(
 
 
 def _prepared_evidence(tmp_path: Path) -> dict[str, Path]:
-    return {key: _write_bound_evidence(tmp_path, key) for key in PREPARED_EVIDENCE_TYPES}
+    release_dir = tmp_path / "release"
+    module = _load_promotion_module()
+    scenario, gate, binding = _write_business_release_evidence(tmp_path)
+    evidence = {
+        key: _write_bound_evidence(tmp_path, key)
+        for key in GENERIC_PREPARED_EVIDENCE_TYPES
+        if key not in PRE_SIGN_EVIDENCE_TYPES
+    }
+    pre_sign_evidence = _write_pre_sign_evidence(
+        tmp_path,
+        scenario=scenario,
+        gate=gate,
+        binding=binding,
+    )
+    evidence.update(pre_sign_evidence)
+    signed_build = release_dir / "signed-build-2.2.2.json"
+    signed_build.write_text(
+        json.dumps(
+            module.build_signed_build_manifest(
+                release_dir,
+                version="2.2.2",
+                source_commit=binding["commit"],
+                source_tree=binding["tree"],
+                build_invocation_id="1" * 32,
+                business_scenario_path=scenario,
+                business_gate_path=gate,
+                evidence_paths=pre_sign_evidence,
+                signer_thumbprint="B" * 40,
+            )
+        ),
+        encoding="utf-8",
+    )
+    with zipfile.ZipFile(release_dir / "CostFlow-win-Portable.zip") as archive:
+        launched_hash = hashlib.sha256(archive.read("current/CostFlow.exe")).hexdigest()
+    launched_path = "C:/Program Files/CostFlow/CostFlow.exe"
+    launched_pid = 1234
+    process_receipt = _write_signed_gui_process_receipt(
+        tmp_path,
+        binding=binding,
+        image_path=launched_path,
+        image_sha256=launched_hash,
+        pid=launched_pid,
+    )
+    signed_gui = tmp_path / "signed_gui_acceptance.json"
+    signed_gui.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.signed_gui_acceptance.v1",
+                "evidence_type": "signed_gui_acceptance",
+                "release_version": "2.2.2",
+                "terminal_status": "passed",
+                "ready": True,
+                "binding": binding,
+                "signer_thumbprint": "B" * 40,
+                "input_manifest": {
+                    "path": str(signed_build.resolve()),
+                    "sha256": hashlib.sha256(signed_build.read_bytes()).hexdigest(),
+                },
+                "version_identity": {
+                    "about_version": "2.2.2",
+                    "installer_version": "2.2.2",
+                },
+                "checks": _signed_gui_checks(),
+                "process_receipt": {
+                    "path": str(process_receipt.resolve()),
+                    "size": process_receipt.stat().st_size,
+                    "sha256": hashlib.sha256(process_receipt.read_bytes()).hexdigest(),
+                },
+                "launched_image": {
+                    "pid": launched_pid,
+                    "path": launched_path,
+                    "sha256": launched_hash,
+                    "expected_sha256": launched_hash,
+                    "path_matches_installed": True,
+                    "hash_matches_signed_manifest": True,
+                    "authenticode_status": "Valid",
+                    "signer_thumbprint": "B" * 40,
+                    "signature_valid": True,
+                    "error": None,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    evidence["signed_build_manifest"] = signed_build
+    evidence["signed_gui_acceptance"] = signed_gui
+    evidence["actual_launched_image"] = signed_gui
+    return evidence
 
 
 def test_check_ps1_runs_one_no_maxfail_eight_worker_suite() -> None:
@@ -282,8 +1358,352 @@ def test_check_ps1_runs_one_no_maxfail_eight_worker_suite() -> None:
 
     pytest_lines = [line.strip() for line in text.splitlines() if "python -m pytest" in line]
 
+    assert "python -m compileall -q business_api costflow scripts tests CostFlow.py" in text
     assert pytest_lines == ["python -m pytest -n 8 --dist loadfile -q --junit-xml=$pytestReport"]
     assert "maxfail" not in text.lower()
+    assert 'Write-Host "pytest process exited $pytestExit" -ForegroundColor Red' in text
+    assert "pytest process exited $pytestExit after all tests passed; continuing" not in text
+    assert "$pytestExit -ne 0" in text
+    assert "exit 1" not in text
+    assert "exit $aggregateExit" in text
+    assert "Quality gate FAILED after all sections completed." in text
+
+
+def test_check_ps1_writes_formal_quality_evidence_outside_repo() -> None:
+    text = (ROOT / "scripts" / "check.ps1").read_text(encoding="utf-8-sig")
+
+    for parameter in (
+        "$EvidenceDir",
+        "$SourceArchivePath",
+        "$CanonicalSnapshotPath",
+        "$MigrationLedgerPath",
+        "$FixtureManifestPath",
+        "$RuntimeManifestPath",
+        "$OracleProfilePath",
+        "$BusinessScenarioPath",
+        "$BusinessGatePath",
+    ):
+        assert parameter in text
+    assert "quality evidence directory must be outside the repository" in text
+    assert 'Join-Path $evidenceRoot "pytest.junit.xml"' in text
+    assert 'Join-Path $evidenceRoot "quality-gate.stdout.txt"' in text
+    assert 'schema = "costflow.full_quality_gate.v1"' in text
+    assert "commands = @($commandReceipts)" in text
+    assert "exit_code = $ExitCode" in text
+    assert "arguments = @($Arguments)" in text
+    assert "load_business_performance_binding" in text
+    assert text.index("load_business_performance_binding") < text.index("python -m compileall")
+    assert "$receiptHostValidation = $formalBusiness.host_validation" in text
+    assert "business_host_validation = $receiptHostValidation" in text
+    for field in (
+        "release_version",
+        "source_archive_path",
+        "source_archive_sha256",
+        "migration_ledger_hash",
+        "canonical_snapshot_sha256",
+        "fixture_manifest_sha256",
+        "runtime_manifest_sha256",
+        "oracle_profile_hash",
+        "database_fingerprint",
+    ):
+        assert field in text
+    assert "git rev-parse HEAD" in text
+    assert "git rev-parse 'HEAD^{tree}'" in text
+    assert "[System.Security.Cryptography.SHA256]::Create()" in text
+    assert "sha256 = File-Sha256 $resolved" in text
+    assert 'Join-Path $evidenceRoot "full-quality-gate.json"' in text
+    assert "New-Object System.Text.UTF8Encoding($false)" in text
+    assert "[System.IO.File]::WriteAllText($receiptPath, $receiptJson, $utf8NoBom)" in text
+    assert "Set-Content -LiteralPath $receiptPath -Encoding UTF8" not in text
+    assert "Remove-Item $pytestReport" not in text
+    for environment_variable in (
+        "COSTFLOW_QUALITY_EVIDENCE_DIR",
+        "COSTFLOW_QUALITY_SOURCE_ARCHIVE",
+        "COSTFLOW_QUALITY_CANONICAL_SNAPSHOT",
+        "COSTFLOW_QUALITY_MIGRATION_LEDGER",
+        "COSTFLOW_QUALITY_FIXTURE_MANIFEST",
+        "COSTFLOW_QUALITY_RUNTIME_MANIFEST",
+        "COSTFLOW_QUALITY_ORACLE_PROFILE",
+        "COSTFLOW_QUALITY_BUSINESS_SCENARIO",
+        "COSTFLOW_QUALITY_BUSINESS_GATE",
+    ):
+        assert environment_variable in text
+    assert "partial formal quality binding configuration" in text
+    assert "$formalMode = $true" in text
+    assert 'planned_command = "powershell -File scripts/check.ps1"' in text
+    assert "aggregate_exit_code = $aggregateExit" in text
+    assert "sections = @($sectionResults)" in text
+    assert "formal = $formalMode" in text
+    assert "ready = ($formalMode -and $aggregateExit -eq 0)" in text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 contract")
+def test_check_ps1_collects_all_failures_and_writes_nonformal_receipt(
+    tmp_path: Path,
+) -> None:
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    log_path = tmp_path / "python-commands.log"
+    evidence_dir = tmp_path / "quality-evidence"
+    fake_python = tmp_path / "fake_quality_python.py"
+    fake_python.write_text(
+        """
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path(os.environ["COSTFLOW_FAKE_QUALITY_LOG"]).open("a", encoding="utf-8") as handle:
+    handle.write(" ".join(args) + "\\n")
+
+if args and args[0].endswith("business-binding-preflight.py"):
+    Path(args[-1]).write_text(
+        os.environ["COSTFLOW_FAKE_PREFLIGHT_JSON"] + "\\n",
+        encoding="utf-8",
+    )
+    raise SystemExit(0)
+if args[:2] == ["-m", "pytest"]:
+    report_arg = next(item for item in args if item.startswith("--junit-xml="))
+    Path(report_arg.split("=", 1)[1]).write_text(
+        '<testsuites tests="1" failures="1" errors="0" skipped="0"></testsuites>\\n',
+        encoding="utf-8",
+    )
+    raise SystemExit(int(os.environ["COSTFLOW_FAKE_PYTEST_EXIT"]))
+if args[:2] == ["-m", "compileall"]:
+    raise SystemExit(int(os.environ["COSTFLOW_FAKE_COMPILE_EXIT"]))
+if args and args[0] == "scripts/ci_check_pytest.py":
+    raise SystemExit(int(os.environ["COSTFLOW_FAKE_JUNIT_EXIT"]))
+if args[:3] == ["-m", "ruff", "format"]:
+    raise SystemExit(int(os.environ["COSTFLOW_FAKE_RUFF_FORMAT_EXIT"]))
+if args[:4] == ["-m", "ruff", "check", "tests"]:
+    raise SystemExit(int(os.environ["COSTFLOW_FAKE_RUFF_CHECK_EXIT"]))
+if args and args[0] == "scripts/gen_docs.py":
+    raise SystemExit(int(os.environ["COSTFLOW_FAKE_DOCS_EXIT"]))
+if args[:4] == ["-m", "ruff", "check", "."]:
+    raise SystemExit(int(os.environ["COSTFLOW_FAKE_ADVISORY_EXIT"]))
+raise SystemExit(99)
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (fake_bin / "python.cmd").write_text(
+        f'@"{sys.executable}" "{fake_python}" %*\n',
+        encoding="utf-8",
+    )
+    fake_git = tmp_path / "fake_quality_git.py"
+    fake_git.write_text(
+        """
+from __future__ import annotations
+
+import os
+import sys
+
+args = sys.argv[1:]
+if args[:2] == ["status", "--porcelain"]:
+    raise SystemExit(0)
+if args == ["rev-parse", "HEAD"]:
+    print(os.environ["COSTFLOW_FAKE_HEAD"])
+    raise SystemExit(0)
+if len(args) == 2 and args[0] == "rev-parse" and args[1].startswith("HEAD"):
+    print(os.environ["COSTFLOW_FAKE_TREE"])
+    raise SystemExit(0)
+raise SystemExit(98)
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (fake_bin / "git.cmd").write_text(
+        f'@"{sys.executable}" "{fake_git}" %*\n',
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env.update(
+        {
+            "PATH": f"{fake_bin}{os.pathsep}{env['PATH']}",
+            "PSExecutionPolicyPreference": "Bypass",
+            "COSTFLOW_QUALITY_EVIDENCE_DIR": str(evidence_dir),
+            "COSTFLOW_FAKE_QUALITY_LOG": str(log_path),
+            "COSTFLOW_FAKE_COMPILE_EXIT": "11",
+            "COSTFLOW_FAKE_PYTEST_EXIT": "12",
+            "COSTFLOW_FAKE_JUNIT_EXIT": "13",
+            "COSTFLOW_FAKE_RUFF_CHECK_EXIT": "14",
+            "COSTFLOW_FAKE_RUFF_FORMAT_EXIT": "15",
+            "COSTFLOW_FAKE_DOCS_EXIT": "16",
+            "COSTFLOW_FAKE_ADVISORY_EXIT": "17",
+            "COSTFLOW_FAKE_HEAD": "a" * 40,
+            "COSTFLOW_FAKE_TREE": "b" * 40,
+        }
+    )
+
+    completed = subprocess.run(
+        ["powershell.exe", "-File", "scripts/check.ps1"],
+        cwd=ROOT,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    commands = log_path.read_text(encoding="utf-8")
+    for expected in (
+        "-m compileall",
+        "-m pytest",
+        "scripts/ci_check_pytest.py",
+        "-m ruff check tests",
+        "-m ruff format --check tests",
+        "scripts/gen_docs.py --check",
+        "-m ruff check . --statistics",
+    ):
+        assert expected in commands
+    receipt_path = evidence_dir / "full-quality-gate.json"
+    assert receipt_path.is_file(), completed.stdout + completed.stderr
+    receipt = json.loads(receipt_path.read_text("utf-8"))
+    assert receipt["schema"] == "costflow.full_quality_gate.v1"
+    assert receipt["formal"] is False
+    assert receipt["ready"] is False
+    assert receipt["terminal_status"] == "failed"
+    assert receipt["planned_command"] == "powershell -File scripts/check.ps1"
+    assert receipt["aggregate_exit_code"] == 1
+    sections = {item["name"]: item for item in receipt["sections"]}
+    assert sections["compile"]["exit_codes"] == {"compileall": 11}
+    assert sections["pytest"]["exit_codes"] == {"pytest": 12, "junit_validation": 13}
+    assert sections["ruff"]["exit_codes"] == {"check": 14, "format_check": 15}
+    assert sections["generated_docs"]["exit_codes"] == {"gen_docs_check": 16}
+    assert sections["advisory_lint"]["exit_codes"] == {"ruff_statistics": 17}
+    assert receipt["stdout"]["sha256"]
+    assert receipt["junit"]["sha256"]
+
+    artifacts = {
+        "COSTFLOW_QUALITY_SOURCE_ARCHIVE": tmp_path / "source.zip",
+        "COSTFLOW_QUALITY_CANONICAL_SNAPSHOT": tmp_path / "snapshot.json",
+        "COSTFLOW_QUALITY_MIGRATION_LEDGER": tmp_path / "migrations.json",
+        "COSTFLOW_QUALITY_FIXTURE_MANIFEST": tmp_path / "fixtures.json",
+        "COSTFLOW_QUALITY_RUNTIME_MANIFEST": tmp_path / "runtime.json",
+        "COSTFLOW_QUALITY_ORACLE_PROFILE": tmp_path / "oracle.json",
+        "COSTFLOW_QUALITY_BUSINESS_SCENARIO": tmp_path / "scenario.json",
+        "COSTFLOW_QUALITY_BUSINESS_GATE": tmp_path / "gate.json",
+    }
+    for index, artifact in enumerate(artifacts.values(), start=1):
+        artifact.write_bytes(f"formal-artifact-{index}\n".encode())
+    source_archive = artifacts["COSTFLOW_QUALITY_SOURCE_ARCHIVE"].resolve()
+    formal_binding = {
+        "release_version": "2.2.2",
+        "commit": env["COSTFLOW_FAKE_HEAD"],
+        "tree": env["COSTFLOW_FAKE_TREE"],
+        "source_archive_path": str(source_archive),
+        "source_archive_sha256": hashlib.sha256(source_archive.read_bytes()).hexdigest(),
+        "migration_ledger_hash": hashlib.sha256(
+            artifacts["COSTFLOW_QUALITY_MIGRATION_LEDGER"].read_bytes()
+        ).hexdigest(),
+        "canonical_snapshot_sha256": hashlib.sha256(
+            artifacts["COSTFLOW_QUALITY_CANONICAL_SNAPSHOT"].read_bytes()
+        ).hexdigest(),
+        "fixture_manifest_sha256": hashlib.sha256(
+            artifacts["COSTFLOW_QUALITY_FIXTURE_MANIFEST"].read_bytes()
+        ).hexdigest(),
+        "runtime_manifest_sha256": hashlib.sha256(
+            artifacts["COSTFLOW_QUALITY_RUNTIME_MANIFEST"].read_bytes()
+        ).hexdigest(),
+        "oracle_profile_hash": hashlib.sha256(
+            artifacts["COSTFLOW_QUALITY_ORACLE_PROFILE"].read_bytes()
+        ).hexdigest(),
+        "database_fingerprint": "d" * 64,
+    }
+    formal_evidence_dir = tmp_path / "formal-quality-evidence"
+    formal_env = env.copy()
+    formal_env.update({name: str(path) for name, path in artifacts.items()})
+    formal_env.update(
+        {
+            "COSTFLOW_QUALITY_EVIDENCE_DIR": str(formal_evidence_dir),
+            "COSTFLOW_FAKE_PREFLIGHT_JSON": json.dumps(
+                {
+                    "binding": formal_binding,
+                    "host_validation": {"ready": True},
+                }
+            ),
+            "COSTFLOW_FAKE_COMPILE_EXIT": "0",
+            "COSTFLOW_FAKE_PYTEST_EXIT": "0",
+            "COSTFLOW_FAKE_JUNIT_EXIT": "0",
+            "COSTFLOW_FAKE_RUFF_CHECK_EXIT": "0",
+            "COSTFLOW_FAKE_RUFF_FORMAT_EXIT": "0",
+            "COSTFLOW_FAKE_DOCS_EXIT": "0",
+            "COSTFLOW_FAKE_ADVISORY_EXIT": "0",
+        }
+    )
+
+    formal_completed = subprocess.run(
+        ["powershell.exe", "-File", "scripts/check.ps1"],
+        cwd=ROOT,
+        env=formal_env,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert formal_completed.returncode == 0, formal_completed.stdout + formal_completed.stderr
+    formal_receipt_path = formal_evidence_dir / "full-quality-gate.json"
+    assert formal_receipt_path.is_file()
+    formal_receipt = json.loads(formal_receipt_path.read_text(encoding="utf-8"))
+    assert formal_receipt["formal"] is True
+    assert formal_receipt["ready"] is True
+    assert formal_receipt["terminal_status"] == "passed"
+    assert formal_receipt["aggregate_exit_code"] == 0
+    assert formal_receipt["binding"] == formal_binding
+    assert formal_receipt["worktree_clean"] is True
+    formal_sections = {item["name"]: item for item in formal_receipt["sections"]}
+    assert formal_sections["binding_preflight"]["passed"] is True
+    assert formal_sections["binding_postflight"]["passed"] is True
+
+    partial_evidence_dir = tmp_path / "partial-quality-evidence"
+    partial_env = env.copy()
+    for name in artifacts:
+        partial_env.pop(name, None)
+    partial_env.update(
+        {
+            "COSTFLOW_QUALITY_EVIDENCE_DIR": str(partial_evidence_dir),
+            "COSTFLOW_QUALITY_SOURCE_ARCHIVE": str(source_archive),
+        }
+    )
+    partial_completed = subprocess.run(
+        ["powershell.exe", "-File", "scripts/check.ps1"],
+        cwd=ROOT,
+        env=partial_env,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert partial_completed.returncode == 1
+    assert "partial formal quality binding configuration" in (
+        partial_completed.stdout + partial_completed.stderr
+    )
+    assert not partial_evidence_dir.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 contract")
+def test_powershell_51_utf8_writer_emits_no_bom(tmp_path: Path) -> None:
+    output = tmp_path / "receipt.json"
+    escaped_output = str(output).replace("'", "''")
+    command = (
+        "$utf8NoBom = New-Object System.Text.UTF8Encoding($false); "
+        f"[System.IO.File]::WriteAllText('{escaped_output}', "
+        "'{\"ready\":true}', $utf8NoBom)"
+    )
+
+    completed = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-Command", command],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert output.read_bytes() == b'{"ready":true}'
+    assert not output.read_bytes().startswith(b"\xef\xbb\xbf")
 
 
 def test_promotion_manifest_requires_feed_last_and_hashes_every_asset(tmp_path: Path) -> None:
@@ -296,7 +1716,9 @@ def test_promotion_manifest_requires_feed_last_and_hashes_every_asset(tmp_path: 
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=_prepared_evidence(tmp_path),
     )
@@ -306,7 +1728,7 @@ def test_promotion_manifest_requires_feed_last_and_hashes_every_asset(tmp_path: 
     assert manifest["upload_order"][-1] == "releases.win.json"
     assert manifest["feed_upload_planned_last"] is True
     assert "feed_published_last" not in manifest
-    assert len(manifest["assets"]) == 6
+    assert len(manifest["assets"]) == 7
     assert all(item["size"] > 0 and len(item["sha256"]) == 64 for item in manifest["assets"])
     assert manifest["source"]["commit"] == "f" * 40
     assert set(manifest["evidence"]) == set(PREPARED_EVIDENCE_TYPES)
@@ -340,23 +1762,19 @@ def test_promotion_manifest_requires_feed_last_and_hashes_every_asset(tmp_path: 
 def test_promotion_manifest_rejects_metadata_that_references_missing_asset(tmp_path: Path) -> None:
     module = _load_promotion_module()
     release_dir = tmp_path / "release"
-    release_dir.mkdir()
-    for name, payload in {
-        "CostFlow-2.2.2-full.nupkg": b"package",
-        "CostFlow-win-Setup.exe": b"setup",
-        "CostFlow-win-Portable.zip": b"portable",
-        "RELEASES": b"legacy-feed",
-        "assets.win.json": b'[{"RelativeFileName":"missing.exe","Type":"Installer"}]',
-        "releases.win.json": b'{"Assets":[]}',
-    }.items():
-        (release_dir / name).write_bytes(payload)
+    _write_release_assets(release_dir)
+    (release_dir / "assets.win.json").write_bytes(
+        b'[{"RelativeFileName":"missing.exe","Type":"Installer"}]'
+    )
 
     manifest = module.build_promotion_manifest(
         release_dir,
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=_prepared_evidence(tmp_path),
     )
@@ -382,7 +1800,7 @@ def test_promotion_rejects_manifest_if_feed_is_not_last(tmp_path: Path) -> None:
         module.load_promotion_manifest(path)
 
 
-def test_optional_full_setup_has_a_distinct_promotion_role() -> None:
+def test_required_full_setup_has_a_distinct_promotion_role() -> None:
     module = _load_promotion_module()
 
     assert module._asset_role(Path("CostFlow-win-Setup.exe"), version="2.2.2") == "setup"
@@ -398,6 +1816,13 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
     sandbox = _load_sandbox_module()
     release_dir = tmp_path / "release"
     portable_exe = _write_signed_build_assets(release_dir)
+    business_scenario, business_gate, release_binding = _write_business_release_evidence(tmp_path)
+    pre_sign_evidence = _write_pre_sign_evidence(
+        tmp_path,
+        scenario=business_scenario,
+        gate=business_gate,
+        binding=release_binding,
+    )
     common = [
         "signed-build",
         "--release-dir",
@@ -408,11 +1833,22 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
         "f" * 40,
         "--source-tree",
         "e" * 40,
-        "--source-archive-sha256",
-        "a" * 64,
+        "--build-invocation-id",
+        "1" * 32,
+        "--business-scenario",
+        str(business_scenario),
+        "--business-gate",
+        str(business_gate),
         "--signer-thumbprint",
         "B" * 40,
     ]
+    for evidence_type in PRE_SIGN_EVIDENCE_TYPES:
+        common.extend(
+            [
+                f"--{evidence_type.replace('_', '-')}-evidence",
+                str(pre_sign_evidence[evidence_type]),
+            ]
+        )
     first = release_dir / "signed-build-2.2.2.json"
     second = release_dir / "signed-build-2.2.2-copy.json"
 
@@ -421,19 +1857,28 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
     assert first.read_bytes() == second.read_bytes()
 
     payload = json.loads(first.read_text(encoding="utf-8"))
+    formal_business = load_business_performance_binding(
+        business_scenario,
+        business_gate,
+    )
+    preflight = promotion.build_signed_build_preflight(
+        source_commit=release_binding["commit"],
+        source_tree=release_binding["tree"],
+        build_invocation_id="1" * 32,
+        business_scenario_path=business_scenario,
+        business_gate_path=business_gate,
+        evidence_paths=pre_sign_evidence,
+    )
     assert payload == {
         "schema": "costflow.signed_build.v1",
         "release_version": "2.2.2",
-        "binding": {
-            "commit": "f" * 40,
-            "tree": "e" * 40,
-            "source_archive_sha256": "a" * 64,
-        },
+        "build_invocation_id": "1" * 32,
+        "asset_set_sha256": payload["asset_set_sha256"],
+        "binding": release_binding,
+        "business_evidence": formal_business["business_evidence"],
+        "business_host_validation": formal_business["host_validation"],
+        "required_pre_sign_evidence": preflight["required_evidence"],
         "signer_thumbprint": "B" * 40,
-        "production_feed_url": (
-            "https://costflow-1443255891.cos.ap-shanghai.myqcloud.com/"
-            "costflow/velopack/releases.win.json"
-        ),
         "artifacts": [
             {
                 "label": "setup",
@@ -458,6 +1903,11 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
                 "sha256": hashlib.sha256(b"full package").hexdigest(),
             },
             {
+                "label": "full_setup",
+                "path": "CostFlow-Full-Setup-2.2.2.exe",
+                "sha256": hashlib.sha256(b"signed full setup").hexdigest(),
+            },
+            {
                 "label": "feed",
                 "path": "releases.win.json",
                 "sha256": hashlib.sha256(
@@ -466,13 +1916,29 @@ def test_signed_build_cli_emits_deterministic_sandbox_compatible_manifest(
             },
         ],
     }
+    assert payload["asset_set_sha256"] == _canonical_sha256(
+        {
+            "build_invocation_id": "1" * 32,
+            "artifacts": payload["artifacts"],
+        }
+    )
 
+    candidate_for_gui = tmp_path / "candidate-for-signed-gui.json"
+    candidate_payload = json.loads(
+        pre_sign_evidence["candidate_behavior"].read_text(encoding="utf-8")
+    )
+    candidate_payload["signed_gui_action_manifest"] = {"schema": "test-only"}
+    candidate_for_gui.write_text(json.dumps(candidate_payload), encoding="utf-8")
     output = sandbox.write_wsb_config(
         output_path=tmp_path / "CostFlow-2.2.2.wsb",
         repo_root=ROOT,
         release_dir=release_dir,
         evidence_dir=tmp_path / "evidence",
         signed_build_manifest=first,
+        candidate_behavior=candidate_for_gui,
+        fixture_manifest=tmp_path / "fixture.json",
+        runtime_manifest=tmp_path / "runtime.json",
+        operation_manifest=tmp_path / "operation-manifest.json",
     )
     assert output.is_file()
 
@@ -489,7 +1955,10 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert 'Join-Path $portableStage ".portable"' in text
     assert "Compress-Archive -LiteralPath $portableInputs" in text
     assert "$fullSetupSignature" in text
-    assert '[ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "Terminal")]' in text
+    assert (
+        '[ValidateSet("PreFreeze", "Build", "PrepareAndPromote", "PostPromoteFloor", "Finalize", "Terminal")]'
+        in text
+    )
     assert "--completion-matrix" in text
     assert "--plan-compliance-evidence" in text
     assert "--full-gate-evidence" in text
@@ -499,7 +1968,333 @@ def test_release_script_never_mutates_committed_version() -> None:
     assert "release_promotion_manifest.py signed-build" in text
     assert '"signed-build-$Version.json"' in text
     assert "--post-promote-evidence" in text
+    assert "--github-release-evidence" in text
+    assert "--feed-promotion-readback" in text
+    assert "--i-understand-min-client-floor" in text
+    assert "release_promotion_manifest.py finalize" in text
     assert 'throw "releases.win.json' in text
+
+
+def test_release_contract_replaces_staging_aggregate_with_explicit_hard_gates() -> None:
+    module = _load_promotion_module()
+
+    assert "staging" not in module.PREPARED_EVIDENCE_TYPES
+    assert {
+        "business_terminal",
+        "candidate_behavior",
+        "full_cloud_authority",
+        "application_restore",
+        "current_source_performance",
+        "full_gate",
+        "signed_build_manifest",
+        "actual_launched_image",
+        "signed_gui_acceptance",
+    }.issubset(module.PREPARED_EVIDENCE_TYPES)
+
+
+def test_prepared_manifest_accepts_each_explicit_raw_terminal_only_when_same_binding(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    signed_build_payload = json.loads(
+        evidence["signed_build_manifest"].read_text(encoding="utf-8")
+    )
+    binding = signed_build_payload["binding"]
+    business_gate = evidence["business_terminal"]
+    scenario = Path(signed_build_payload["business_evidence"]["scenario"]["path"])
+
+    manifest = module.build_promotion_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit=binding["commit"],
+        source_tree=binding["tree"],
+        source_archive_sha256=binding["source_archive_sha256"],
+        signer_thumbprint="B" * 40,
+        evidence_paths=evidence,
+    )
+
+    assert manifest["ready"] is True
+    assert manifest["binding"] == binding
+    assert manifest["evidence"]["business_terminal"]["path"] == str(business_gate.resolve())
+    assert manifest["evidence"]["candidate_behavior"]["schema"].endswith(
+        "candidate_behavior.report.v1"
+    )
+    assert manifest["evidence"]["current_source_performance"]["schema"] == (
+        "costflow.current_source_performance.v1"
+    )
+    assert (
+        Path(manifest["evidence"]["signed_build_manifest"]["path"])
+        == evidence["signed_build_manifest"].resolve()
+    )
+    assert manifest["evidence"]["actual_launched_image"]["launched_image"]["pid"] == 1234
+    assert Path(scenario).is_file()
+
+
+def test_prepared_manifest_requires_full_cloud_zero_runtime_and_shipping_sections(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    full_cloud = evidence["full_cloud_authority"]
+    payload = json.loads(full_cloud.read_text(encoding="utf-8"))
+    payload["sections"]["runtime_authority_counters"]["sync_engine_calls"] = 1
+    full_cloud.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="runtime authority counters"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+@pytest.mark.parametrize("mutation", ["tamper", "delete"])
+def test_prepared_manifest_reopens_all_raw_performance_receipts(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    performance = json.loads(
+        evidence["current_source_performance"].read_text(encoding="utf-8")
+    )
+    raw_path = Path(performance["receipts"]["query_plans"]["synthetic_2x"]["path"])
+    if mutation == "tamper":
+        raw_path.write_text('{"ready":false}', encoding="utf-8")
+    else:
+        raw_path.unlink()
+    signed_build = json.loads(
+        evidence["signed_build_manifest"].read_text(encoding="utf-8")
+    )
+
+    with pytest.raises(ValueError, match="raw receipts are missing, tampered, or RED"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit=signed_build["binding"]["commit"],
+            source_tree=signed_build["binding"]["tree"],
+            source_archive_sha256=signed_build["binding"][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_rejects_duplicated_signed_process_action_receipt(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    _write_release_assets(tmp_path / "release")
+    evidence = _prepared_evidence(tmp_path)
+    aggregate_path = evidence["signed_gui_acceptance"]
+    aggregate = json.loads(aggregate_path.read_text(encoding="utf-8"))
+    process_path = Path(aggregate["process_receipt"]["path"])
+    process = json.loads(process_path.read_text(encoding="utf-8"))
+    process["actions"].append(dict(process["actions"][0]))
+    process["actions_sha256"] = _canonical_sha256(process["actions"])
+    process_path.write_text(json.dumps(process), encoding="utf-8")
+    aggregate["process_receipt"] = {
+        "path": str(process_path.resolve()),
+        "size": process_path.stat().st_size,
+        "sha256": hashlib.sha256(process_path.read_bytes()).hexdigest(),
+    }
+    aggregate_path.write_text(json.dumps(aggregate), encoding="utf-8")
+    _, _, binding = _write_business_release_evidence(tmp_path)
+
+    with pytest.raises(
+        ValueError,
+        match="process action receipt is invalid",
+    ):
+        module.build_promotion_manifest(
+            tmp_path / "release",
+            version="2.2.2",
+            source_commit=binding["commit"],
+            source_tree=binding["tree"],
+            source_archive_sha256=binding["source_archive_sha256"],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_post_promote_evidence_requires_min_client_222_remote_readback(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    evidence = _write_bound_evidence(tmp_path, "post_promote_smoke")
+    payload = json.loads(evidence.read_text(encoding="utf-8"))
+    payload["min_client_floor"]["business_api_readback"] = "2.2.1"
+    evidence.write_text(json.dumps(payload), encoding="utf-8")
+    _, _, binding = _write_business_release_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="MIN_CLIENT_VERSION floor"):
+        module._load_bound_evidence(
+            evidence,
+            evidence_type="post_promote_smoke",
+            source=binding,
+        )
+
+
+def test_prepared_manifest_rejects_wrapped_application_restore_binding(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    evidence["application_restore"] = _write_bound_evidence(
+        tmp_path,
+        "application_restore",
+    )
+    _, _, binding = _write_business_release_evidence(tmp_path)
+
+    with pytest.raises(
+        ValueError,
+        match="original complete-binding gate artifact",
+    ):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit=binding["commit"],
+            source_tree=binding["tree"],
+            source_archive_sha256=binding["source_archive_sha256"],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_rehashes_application_restore_child_artifacts(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    restore = json.loads(evidence["application_restore"].read_text(encoding="utf-8"))
+    child = evidence["application_restore"].parent / restore["artifacts"]["business_verify"]["path"]
+    child.write_text("tampered\n", encoding="utf-8")
+    _, _, binding = _write_business_release_evidence(tmp_path)
+
+    with pytest.raises(
+        ValueError,
+        match="business_verify artifact (size|SHA-256) mismatch",
+    ):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit=binding["commit"],
+            source_tree=binding["tree"],
+            source_archive_sha256=binding["source_archive_sha256"],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_signed_build_manifest_requires_complete_release_binding(tmp_path: Path) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_signed_build_assets(release_dir)
+    business_scenario, business_gate, release_binding = _write_business_release_evidence(tmp_path)
+    pre_sign_evidence = _write_pre_sign_evidence(
+        tmp_path,
+        scenario=business_scenario,
+        gate=business_gate,
+        binding=release_binding,
+    )
+
+    payload = module.build_signed_build_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        build_invocation_id="2" * 32,
+        business_scenario_path=business_scenario,
+        business_gate_path=business_gate,
+        evidence_paths=pre_sign_evidence,
+        signer_thumbprint="B" * 40,
+    )
+
+    assert payload["binding"] == release_binding
+
+
+@pytest.mark.parametrize("mutation", ("missing", "red", "cross_h"))
+def test_signed_build_preflight_rejects_missing_red_or_cross_h_gate(
+    tmp_path: Path,
+    mutation: str,
+) -> None:
+    module = _load_promotion_module()
+    scenario, gate, binding = _write_business_release_evidence(tmp_path)
+    evidence = _write_pre_sign_evidence(
+        tmp_path,
+        scenario=scenario,
+        gate=gate,
+        binding=binding,
+    )
+    if mutation == "missing":
+        evidence.pop("full_gate")
+        expected = "evidence matrix is incomplete"
+    else:
+        candidate_path = evidence["candidate_behavior"]
+        candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+        if mutation == "red":
+            candidate["ready"] = False
+            expected = "candidate_behavior evidence is not GREEN"
+        else:
+            candidate["release_binding"]["commit"] = "0" * 40
+            expected = "candidate_behavior release binding mismatch"
+        candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=expected):
+        module.build_signed_build_preflight(
+            source_commit=binding["commit"],
+            source_tree=binding["tree"],
+            build_invocation_id="3" * 32,
+            business_scenario_path=scenario,
+            business_gate_path=gate,
+            evidence_paths=evidence,
+        )
+
+
+def test_release_build_is_no_cache_and_uses_frozen_source_archive() -> None:
+    text = (ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8-sig")
+
+    assert "SkipBuild" not in text
+    assert "$ReleaseWorkspace" in text
+    assert "release workspace must be outside the repository" in text
+    assert "release workspace must not already exist" in text
+    assert "--clean" in text
+    assert "2.2.2 Build requires -FullSetup" in text
+    assert "Full Setup is mandatory for the 2.2.2 signed asset set" in text
+    assert "--build-invocation-id $buildInvocationId" in text
+    assert "git archive --format=tar" not in text
+    assert "Get-FileHash -LiteralPath $SourceArchivePath" in text
+    assert "--source-archive $SourceArchivePath" in text
+    assert "--business-scenario $BusinessScenarioEvidence" in text
+    assert "--business-gate $BusinessGateEvidence" in text
+    for argument in (
+        "--business-terminal-evidence",
+        "--candidate-behavior-evidence",
+        "--full-cloud-authority-evidence",
+        "--application-restore-evidence",
+        "--current-source-performance-evidence",
+        "--full-gate-evidence",
+    ):
+        assert text.count(argument) >= 2
+    assert "--preflight-only" in text
+    assert text.index("--preflight-only") < text.index("python -m PyInstaller")
 
 
 def test_repository_release_version_contract_is_single_source_and_complete() -> None:
@@ -527,7 +2322,11 @@ def test_repository_release_version_contract_is_single_source_and_complete() -> 
     ("evidence_type", "field", "expected_message"),
     [
         ("deployed_source", "production_version", "production deployment version"),
-        ("signed_gui", "version_identity", "signed_gui version identity"),
+        (
+            "signed_gui_acceptance",
+            "version_identity",
+            "signed_gui version identity",
+        ),
     ],
 )
 def test_prepared_manifest_rejects_runtime_version_identity_drift(
@@ -551,7 +2350,35 @@ def test_prepared_manifest_rejects_runtime_version_identity_drift(
             version="2.2.2",
             source_commit="f" * 40,
             source_tree="e" * 40,
-            source_archive_sha256="a" * 64,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_rejects_deployed_migration_readback_drift(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    path = evidence["deployed_source"]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["deployment_readback"]["migration"]["schema_identity_count"] = 16
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="migration 042"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
             signer_thumbprint="B" * 40,
             evidence_paths=evidence,
         )
@@ -568,7 +2395,9 @@ def test_prepared_manifest_rejects_database_migration_identity_tampering(
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=_prepared_evidence(tmp_path),
     )
@@ -593,10 +2422,17 @@ def _write_pre_freeze_matrix(
     plan_sha = _load_promotion_module().canonical_text_sha256(plan).upper()
     attestation = tmp_path / "attestation.md"
     attestation.write_text(f"- Plan SHA-256: `{plan_sha}`\n", encoding="utf-8")
-    application_restore = _write_bound_evidence(
+    scenario, gate, binding = _write_business_release_evidence(tmp_path)
+    application_restore = _write_application_restore_gate(
         tmp_path,
-        "application_restore",
-        source_archive_sha256=archive_sha,
+        scenario=scenario,
+        gate=gate,
+        binding=binding,
+    )
+    local_dump_restore = _write_local_dump_restore_receipt(
+        tmp_path,
+        application_restore=application_restore,
+        binding=binding,
     )
     focused_static = _write_bound_evidence(
         tmp_path,
@@ -619,7 +2455,7 @@ def _write_pre_freeze_matrix(
                 or [
                     {
                         "name": name,
-                        "state": "passed" if name == "staging" else "scheduled",
+                        "state": "scheduled",
                         "max_runs": 1,
                     }
                     for name in FUTURE_GATE_SCHEDULE
@@ -634,6 +2470,10 @@ def _write_pre_freeze_matrix(
                 "application_restore_evidence": {
                     "path": application_restore.name,
                     "sha256": hashlib.sha256(application_restore.read_bytes()).hexdigest(),
+                },
+                "local_dump_restore_evidence": {
+                    "path": local_dump_restore.name,
+                    "sha256": hashlib.sha256(local_dump_restore.read_bytes()).hexdigest(),
                 },
                 "focused_static_evidence": {
                     "path": focused_static.name,
@@ -664,6 +2504,8 @@ def test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once(
         source_archive_path=archive,
         source_commit="f" * 40,
         source_tree="e" * 40,
+        business_scenario_path=_write_business_release_evidence(tmp_path)[0],
+        business_gate_path=_write_business_release_evidence(tmp_path)[1],
         plan_path=plan,
         attestation_path=attestation,
         git_run=git_run,
@@ -674,18 +2516,114 @@ def test_pre_freeze_plan_compliance_checks_matrix_and_exact_source_once(
     assert payload["plan_compliance"]["completion_definition_verified"] is True
     assert payload["plan_compliance"]["hard_gate_matrix_verified"] is True
     assert json.loads(matrix.read_text(encoding="utf-8"))["future_gate_schedule"][0] == {
-        "name": "staging",
-        "state": "passed",
+        "name": "formal_performance",
+        "state": "scheduled",
         "max_runs": 1,
     }
     assert {item["label"] for item in payload["artifacts"]} == {
         "completion_matrix",
         "application_restore",
+        "local_dump_restore",
+        "candidate_dump",
         "focused_static",
         "tracked_plan",
         "tracked_attestation",
         "source_archive",
+        "business_scenario",
+        "business_gate",
     }
+
+
+def _run_pre_freeze_plan_compliance(
+    module,
+    tmp_path: Path,
+    matrix: Path,
+    archive: Path,
+    plan: Path,
+    attestation: Path,
+):
+    return module.build_pre_freeze_plan_compliance(
+        matrix,
+        source_archive_path=archive,
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        business_scenario_path=_write_business_release_evidence(tmp_path)[0],
+        business_gate_path=_write_business_release_evidence(tmp_path)[1],
+        plan_path=plan,
+        attestation_path=attestation,
+        git_run=lambda args: {
+            ("rev-parse", "HEAD"): "f" * 40,
+            ("rev-parse", "HEAD^{tree}"): "e" * 40,
+            ("status", "--porcelain"): "",
+        }[tuple(args)],
+    )
+
+
+def test_pre_freeze_plan_compliance_requires_outer_dump_restore_receipt(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    matrix, archive, plan, attestation = _write_pre_freeze_matrix(tmp_path)
+    payload = json.loads(matrix.read_text(encoding="utf-8"))
+    payload.pop("local_dump_restore_evidence")
+    matrix.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="local_dump_restore evidence SHA-256"):
+        _run_pre_freeze_plan_compliance(
+            module,
+            tmp_path,
+            matrix,
+            archive,
+            plan,
+            attestation,
+        )
+
+
+def test_pre_freeze_plan_compliance_rejects_failed_dump_cleanup(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    matrix, archive, plan, attestation = _write_pre_freeze_matrix(tmp_path)
+    matrix_payload = json.loads(matrix.read_text(encoding="utf-8"))
+    receipt_path = matrix.parent / matrix_payload["local_dump_restore_evidence"]["path"]
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt["cleanup"] = {"status": "failed", "returncode": 1}
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    matrix_payload["local_dump_restore_evidence"]["sha256"] = hashlib.sha256(
+        receipt_path.read_bytes()
+    ).hexdigest()
+    matrix.write_text(json.dumps(matrix_payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="cleanup proof is incomplete"):
+        _run_pre_freeze_plan_compliance(
+            module,
+            tmp_path,
+            matrix,
+            archive,
+            plan,
+            attestation,
+        )
+
+
+def test_pre_freeze_plan_compliance_rehashes_candidate_dump(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    matrix, archive, plan, attestation = _write_pre_freeze_matrix(tmp_path)
+    matrix_payload = json.loads(matrix.read_text(encoding="utf-8"))
+    receipt_path = matrix.parent / matrix_payload["local_dump_restore_evidence"]["path"]
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    Path(receipt["dump"]["path"]).write_bytes(b"tampered-candidate-dump")
+
+    with pytest.raises(ValueError, match="candidate dump descriptor mismatch"):
+        _run_pre_freeze_plan_compliance(
+            module,
+            tmp_path,
+            matrix,
+            archive,
+            plan,
+            attestation,
+        )
 
 
 def test_pre_freeze_plan_compliance_rejects_incomplete_hard_gate_matrix(
@@ -695,11 +2633,11 @@ def test_pre_freeze_plan_compliance_rejects_incomplete_hard_gate_matrix(
     future = [
         {
             "name": name,
-            "state": "passed" if name == "staging" else "scheduled",
+            "state": "scheduled",
             "max_runs": 1,
         }
         for name in FUTURE_GATE_SCHEDULE
-        if name != "final_full_gate"
+        if name != "release_final_full_gate"
     ]
     matrix, archive, plan, attestation = _write_pre_freeze_matrix(
         tmp_path,
@@ -712,6 +2650,8 @@ def test_pre_freeze_plan_compliance_rejects_incomplete_hard_gate_matrix(
             source_archive_path=archive,
             source_commit="f" * 40,
             source_tree="e" * 40,
+            business_scenario_path=_write_business_release_evidence(tmp_path)[0],
+            business_gate_path=_write_business_release_evidence(tmp_path)[1],
             plan_path=plan,
             attestation_path=attestation,
             git_run=lambda args: {
@@ -737,6 +2677,8 @@ def test_pre_freeze_plan_compliance_rejects_intermediate_full_gui_acceptance(
             source_archive_path=archive,
             source_commit="f" * 40,
             source_tree="e" * 40,
+            business_scenario_path=_write_business_release_evidence(tmp_path)[0],
+            business_gate_path=_write_business_release_evidence(tmp_path)[1],
             plan_path=plan,
             attestation_path=attestation,
             git_run=lambda args: {
@@ -801,25 +2743,35 @@ def test_prepared_manifest_rejects_placeholder_or_cross_commit_evidence(
         encoding="utf-8",
     )
 
-    with pytest.raises(ValueError, match="full_gate evidence has no bound artifacts"):
+    with pytest.raises(
+        ValueError,
+        match="full_gate must be the original same-H gate artifact before signing",
+    ):
         module.build_promotion_manifest(
             release_dir,
             version="2.2.2",
             source_commit="f" * 40,
             source_tree="e" * 40,
-            source_archive_sha256="a" * 64,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
             signer_thumbprint="B" * 40,
             evidence_paths=evidence,
         )
 
     evidence["full_gate"] = _write_bound_evidence(tmp_path, "full_gate", source_commit="c" * 40)
-    with pytest.raises(ValueError, match="full_gate evidence commit"):
+    with pytest.raises(
+        ValueError,
+        match="full_gate must be the original same-H gate artifact before signing",
+    ):
         module.build_promotion_manifest(
             release_dir,
             version="2.2.2",
             source_commit="f" * 40,
             source_tree="e" * 40,
-            source_archive_sha256="a" * 64,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
             signer_thumbprint="B" * 40,
             evidence_paths=evidence,
         )
@@ -842,7 +2794,9 @@ def test_prepared_manifest_rejects_unlinked_or_incomplete_public_8443_cutover(
             version="2.2.2",
             source_commit="f" * 40,
             source_tree="e" * 40,
-            source_archive_sha256="a" * 64,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
             signer_thumbprint="B" * 40,
             evidence_paths=evidence,
         )
@@ -859,7 +2813,42 @@ def test_prepared_manifest_rejects_unlinked_or_incomplete_public_8443_cutover(
             version="2.2.2",
             source_commit="f" * 40,
             source_tree="e" * 40,
-            source_archive_sha256="a" * 64,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_reopens_reachable_probe_machine_artifact(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    ingress_path = evidence["public_ingress_cutover"]
+    ingress = json.loads(ingress_path.read_text(encoding="utf-8"))
+    descriptor = next(
+        item for item in ingress["artifacts"] if item["label"] == "reopened_probe"
+    )
+    probe_path = Path(descriptor["path"])
+    probe = json.loads(probe_path.read_text(encoding="utf-8"))
+    probe["legacy_tcp"]["reachable"] = False
+    probe_path.write_text(json.dumps(probe), encoding="utf-8")
+    descriptor["sha256"] = hashlib.sha256(probe_path.read_bytes()).hexdigest()
+    ingress_path.write_text(json.dumps(ingress), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="reopened_probe does not prove"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
             signer_thumbprint="B" * 40,
             evidence_paths=evidence,
         )
@@ -877,7 +2866,9 @@ def test_prepared_manifest_does_not_reintroduce_retired_access_audit_gate(
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=evidence,
     )
@@ -906,7 +2897,44 @@ def test_prepared_manifest_rejects_production_smoke_without_full_domain_entries(
             version="2.2.2",
             source_commit="f" * 40,
             source_tree="e" * 40,
-            source_archive_sha256="a" * 64,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
+            signer_thumbprint="B" * 40,
+            evidence_paths=evidence,
+        )
+
+
+def test_prepared_manifest_reopens_formal_smoke_machine_and_rejects_skip(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    evidence = _prepared_evidence(tmp_path)
+    outer_path = evidence["production_smoke"]
+    outer = json.loads(outer_path.read_text(encoding="utf-8"))
+    machine_path = Path(outer["artifacts"][0]["path"])
+    machine = json.loads(machine_path.read_text(encoding="utf-8"))
+    diagnostics = next(
+        item for item in machine["checks"] if item["name"] == "write:diagnostics"
+    )
+    diagnostics["status"] = "skip"
+    machine_path.write_text(json.dumps(machine), encoding="utf-8")
+    outer["artifacts"][0]["sha256"] = hashlib.sha256(
+        machine_path.read_bytes()
+    ).hexdigest()
+    outer_path.write_text(json.dumps(outer), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="machine check is not pass: write:diagnostics"):
+        module.build_promotion_manifest(
+            release_dir,
+            version="2.2.2",
+            source_commit="f" * 40,
+            source_tree="e" * 40,
+            source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+                "source_archive_sha256"
+            ],
             signer_thumbprint="B" * 40,
             evidence_paths=evidence,
         )
@@ -921,16 +2949,24 @@ def test_prepared_promotion_uploads_and_verifies_feed_last(tmp_path: Path) -> No
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=_prepared_evidence(tmp_path),
     )
     events: list[tuple[str, str]] = []
 
-    module.promote(
+    receipt = module.promote(
         prepared,
         upload=lambda _path, key: events.append(("upload", key)),
-        verify=lambda key, _size, _sha: events.append(("verify", key)),
+        verify=lambda key, _size, _sha: (
+            events.append(("verify", key))
+            or {
+                "cache_bypassed": True,
+                "verified_at": "2026-07-19T01:02:03+00:00",
+            }
+        ),
         prefix="costflow/velopack",
     )
 
@@ -942,6 +2978,10 @@ def test_prepared_promotion_uploads_and_verifies_feed_last(tmp_path: Path) -> No
         events[index][0] == "upload" and events[index + 1][0] == "verify"
         for index in range(0, len(events), 2)
     )
+    assert receipt["schema"] == "costflow.feed_promotion_readback.v1"
+    assert receipt["ready"] is True
+    assert receipt["feed_readback"]["release_version"] == "2.2.2"
+    assert receipt["feed_readback"]["cache_bypassed"] is True
 
 
 def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke(
@@ -955,7 +2995,9 @@ def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=_prepared_evidence(tmp_path),
     )
@@ -1023,6 +3065,362 @@ def test_terminal_manifest_is_new_file_bound_to_prepared_tag_main_and_post_smoke
     }
 
 
+def test_release_finalizer_fast_forwards_main_creates_annotated_tag_and_reads_github(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    prepared_payload = module.build_promotion_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
+        signer_thumbprint="B" * 40,
+        evidence_paths=_prepared_evidence(tmp_path),
+    )
+    prepared = tmp_path / "prepared.json"
+    prepared.write_text(json.dumps(prepared_payload), encoding="utf-8")
+    post_smoke = _write_bound_evidence(tmp_path, "post_promote_smoke")
+    events: list[tuple[str, list[str]]] = []
+    main_pushed = False
+    tag_created = False
+    tag_pushed = False
+    tag_message_text = ""
+
+    def completed(
+        args: list[str], returncode: int = 0, stdout: str = "", stderr: str = ""
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args,
+            returncode,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    def git_run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        nonlocal main_pushed, tag_created, tag_pushed, tag_message_text
+        events.append(("git", list(args)))
+        if args == ["status", "--porcelain"]:
+            return completed(args)
+        if args == ["rev-parse", "HEAD"]:
+            return completed(args, stdout="f" * 40 + "\n")
+        if args == ["rev-parse", "HEAD^{tree}"]:
+            return completed(args, stdout="e" * 40 + "\n")
+        if args == ["rev-parse", "refs/heads/main"]:
+            return completed(args, stdout="d" * 40 + "\n")
+        if args == ["fetch", "--no-tags", "origin", "refs/heads/main"]:
+            return completed(args)
+        if args == ["rev-parse", "FETCH_HEAD"]:
+            return completed(args, stdout="d" * 40 + "\n")
+        if args == ["ls-remote", "--heads", "origin", "refs/heads/main"]:
+            target = "f" * 40 if main_pushed else "d" * 40
+            return completed(args, stdout=f"{target}\trefs/heads/main\n")
+        if args[:2] == ["merge-base", "--is-ancestor"]:
+            return completed(args)
+        if args == ["show-ref", "--verify", "--quiet", "refs/tags/v2.2.2"]:
+            return completed(args, returncode=1)
+        if args == [
+            "ls-remote",
+            "--tags",
+            "origin",
+            "refs/tags/v2.2.2",
+            "refs/tags/v2.2.2^{}",
+        ]:
+            if tag_pushed:
+                return completed(
+                    args,
+                    stdout=(f"{'c' * 40}\trefs/tags/v2.2.2\n{'f' * 40}\trefs/tags/v2.2.2^{{}}\n"),
+                )
+            return completed(args)
+        if args == ["push", "origin", f"{'f' * 40}:refs/heads/main"]:
+            main_pushed = True
+            return completed(args)
+        if args == [
+            "update-ref",
+            "refs/heads/main",
+            "f" * 40,
+            "d" * 40,
+        ]:
+            return completed(args)
+        if args[:4] == ["tag", "-a", "v2.2.2", "f" * 40]:
+            assert args[4] == "-F"
+            assert Path(args[5]).is_file()
+            tag_message_text = Path(args[5]).read_text(encoding="utf-8")
+            tag_created = True
+            return completed(args)
+        if args == ["cat-file", "-t", "refs/tags/v2.2.2"]:
+            return completed(args, stdout="tag\n" if tag_created else "")
+        if args == ["rev-list", "-n", "1", "v2.2.2"]:
+            return completed(args, stdout="f" * 40 + "\n")
+        if args == [
+            "for-each-ref",
+            "--format=%(contents)",
+            "refs/tags/v2.2.2",
+        ]:
+            return completed(args, stdout=tag_message_text)
+        if args == ["push", "origin", "refs/tags/v2.2.2"]:
+            tag_pushed = True
+            return completed(args)
+        raise AssertionError(args)
+
+    github_created = False
+
+    def gh_run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        nonlocal github_created
+        events.append(("gh", list(args)))
+        if args[:3] == ["release", "create", "v2.2.2"]:
+            github_created = True
+            assert "--verify-tag" in args
+            assert "--target" in args
+            return completed(args, stdout=module.GITHUB_RELEASE_URL + "\n")
+        if args[:3] == ["release", "view", "v2.2.2"]:
+            if not github_created:
+                return completed(args, returncode=1, stderr="release not found")
+            return completed(
+                args,
+                stdout=json.dumps(
+                    {
+                        "tagName": "v2.2.2",
+                        "targetCommitish": "f" * 40,
+                        "isDraft": False,
+                        "isPrerelease": False,
+                        "url": module.GITHUB_RELEASE_URL,
+                        "publishedAt": "2026-07-19T12:00:00Z",
+                        "assets": [
+                            {
+                                "name": item["name"],
+                                "size": item["size"],
+                                "digest": f"sha256:{item['sha256']}",
+                            }
+                            for item in prepared_payload["assets"]
+                        ],
+                    }
+                ),
+            )
+        raise AssertionError(args)
+
+    evidence = module.finalize_release_identity(
+        prepared_manifest_path=prepared,
+        post_promote_evidence_path=post_smoke,
+        operator_identity="release-operator",
+        artifact_dir=tmp_path / "release-finalization",
+        git_run=git_run,
+        gh_run=gh_run,
+    )
+
+    assert evidence["ready"] is True
+    assert evidence["evidence_type"] == "github_release"
+    assert evidence["github_release"]["target_commit"] == "f" * 40
+    assert evidence["main_ref"]["fast_forward_only"] is True
+    assert evidence["annotated_tag"]["object_type"] == "tag"
+    assert evidence["github_asset_readback"]["verified"] is True
+    assert any(
+        tool == "git" and args == ["push", "origin", f"{'f' * 40}:refs/heads/main"]
+        for tool, args in events
+    )
+    assert any(
+        tool == "gh" and args[:3] == ["release", "create", "v2.2.2"] for tool, args in events
+    )
+    assert any(tool == "gh" and args[:3] == ["release", "view", "v2.2.2"] for tool, args in events)
+
+
+def test_release_finalizer_resumes_only_after_exact_main_tag_and_release_readback(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    prepared_payload = module.build_promotion_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
+        signer_thumbprint="B" * 40,
+        evidence_paths=_prepared_evidence(tmp_path),
+    )
+    prepared = tmp_path / "prepared.json"
+    prepared.write_text(json.dumps(prepared_payload), encoding="utf-8")
+    post_smoke = _write_bound_evidence(tmp_path, "post_promote_smoke")
+    artifact_dir = tmp_path / "release-finalization"
+    artifact_dir.mkdir()
+    events: list[tuple[str, list[str]]] = []
+
+    def completed(
+        args: list[str], returncode: int = 0, stdout: str = "", stderr: str = ""
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args,
+            returncode,
+            stdout=stdout,
+            stderr=stderr,
+        )
+
+    def git_run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        events.append(("git", list(args)))
+        if args == ["status", "--porcelain"]:
+            return completed(args)
+        if args == ["rev-parse", "HEAD"]:
+            return completed(args, stdout="f" * 40 + "\n")
+        if args == ["rev-parse", "HEAD^{tree}"]:
+            return completed(args, stdout="e" * 40 + "\n")
+        if args == ["rev-parse", "refs/heads/main"]:
+            return completed(args, stdout="f" * 40 + "\n")
+        if args == ["ls-remote", "--heads", "origin", "refs/heads/main"]:
+            return completed(args, stdout=f"{'f' * 40}\trefs/heads/main\n")
+        if args == ["fetch", "--no-tags", "origin", "refs/heads/main"]:
+            return completed(args)
+        if args == ["rev-parse", "FETCH_HEAD"]:
+            return completed(args, stdout="f" * 40 + "\n")
+        if args[:2] == ["merge-base", "--is-ancestor"]:
+            return completed(args)
+        if args == ["show-ref", "--verify", "--quiet", "refs/tags/v2.2.2"]:
+            return completed(args)
+        if args == [
+            "ls-remote",
+            "--tags",
+            "origin",
+            "refs/tags/v2.2.2",
+            "refs/tags/v2.2.2^{}",
+        ]:
+            return completed(
+                args,
+                stdout=(
+                    f"{'c' * 40}\trefs/tags/v2.2.2\n"
+                    f"{'f' * 40}\trefs/tags/v2.2.2^{{}}\n"
+                ),
+            )
+        if args == ["cat-file", "-t", "refs/tags/v2.2.2"]:
+            return completed(args, stdout="tag\n")
+        if args == ["rev-list", "-n", "1", "v2.2.2"]:
+            return completed(args, stdout="f" * 40 + "\n")
+        if args == [
+            "for-each-ref",
+            "--format=%(contents)",
+            "refs/tags/v2.2.2",
+        ]:
+            return completed(
+                args,
+                stdout=(artifact_dir / "v2.2.2-tag-message.txt").read_text(
+                    encoding="utf-8"
+                ),
+            )
+        raise AssertionError(args)
+
+    def gh_run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        events.append(("gh", list(args)))
+        if args[:3] != ["release", "view", "v2.2.2"]:
+            raise AssertionError(args)
+        return completed(
+            args,
+            stdout=json.dumps(
+                {
+                    "tagName": "v2.2.2",
+                    "targetCommitish": "f" * 40,
+                    "isDraft": False,
+                    "isPrerelease": False,
+                    "url": module.GITHUB_RELEASE_URL,
+                    "publishedAt": "2026-07-19T12:00:00Z",
+                    "assets": [
+                        {
+                            "name": item["name"],
+                            "size": item["size"],
+                            "digest": f"sha256:{item['sha256']}",
+                        }
+                        for item in prepared_payload["assets"]
+                    ],
+                }
+            ),
+        )
+
+    evidence = module.finalize_release_identity(
+        prepared_manifest_path=prepared,
+        post_promote_evidence_path=post_smoke,
+        operator_identity="release-operator",
+        artifact_dir=artifact_dir,
+        git_run=git_run,
+        gh_run=gh_run,
+    )
+
+    assert evidence["ready"] is True
+    assert evidence["resume_state"] == {
+        "remote_main_already_exact": True,
+        "local_main_already_exact": True,
+        "local_tag_created_now": False,
+        "remote_tag_already_exact": True,
+        "github_release_already_exact": True,
+    }
+    mutating_git = {"push", "update-ref", "tag"}
+    assert not any(tool == "git" and args and args[0] in mutating_git for tool, args in events)
+    assert not any(tool == "gh" and args[:3] == ["release", "create", "v2.2.2"] for tool, args in events)
+
+
+def test_release_finalizer_rejects_non_fast_forward_before_any_mutation(
+    tmp_path: Path,
+) -> None:
+    module = _load_promotion_module()
+    release_dir = tmp_path / "release"
+    _write_release_assets(release_dir)
+    prepared_payload = module.build_promotion_manifest(
+        release_dir,
+        version="2.2.2",
+        source_commit="f" * 40,
+        source_tree="e" * 40,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
+        signer_thumbprint="B" * 40,
+        evidence_paths=_prepared_evidence(tmp_path),
+    )
+    prepared = tmp_path / "prepared.json"
+    prepared.write_text(json.dumps(prepared_payload), encoding="utf-8")
+    post_smoke = _write_bound_evidence(tmp_path, "post_promote_smoke")
+    git_events: list[list[str]] = []
+
+    def git_run(args: list[str]) -> subprocess.CompletedProcess[str]:
+        git_events.append(list(args))
+        stdout = ""
+        returncode = 0
+        if args == ["rev-parse", "HEAD"]:
+            stdout = "f" * 40
+        elif args == ["rev-parse", "HEAD^{tree}"]:
+            stdout = "e" * 40
+        elif args == ["rev-parse", "refs/heads/main"]:
+            stdout = "d" * 40
+        elif args == ["fetch", "--no-tags", "origin", "refs/heads/main"]:
+            pass
+        elif args == ["rev-parse", "FETCH_HEAD"]:
+            stdout = "c" * 40
+        elif args == ["ls-remote", "--heads", "origin", "refs/heads/main"]:
+            stdout = f"{'c' * 40}\trefs/heads/main"
+        elif args == ["merge-base", "--is-ancestor", "d" * 40, "f" * 40]:
+            returncode = 1
+        return subprocess.CompletedProcess(
+            args,
+            returncode,
+            stdout=stdout,
+            stderr="",
+        )
+
+    with pytest.raises(ValueError, match="local main is not an ancestor"):
+        module.finalize_release_identity(
+            prepared_manifest_path=prepared,
+            post_promote_evidence_path=post_smoke,
+            operator_identity="release-operator",
+            artifact_dir=tmp_path / "release-finalization",
+            git_run=git_run,
+            gh_run=lambda args: pytest.fail(f"gh must not run: {args}"),
+        )
+
+    assert not any(args and args[0] in {"push", "update-ref", "tag"} for args in git_events)
+
+
 def test_terminal_manifest_rejects_lightweight_tag_or_unbound_tag_message(
     tmp_path: Path,
 ) -> None:
@@ -1034,7 +3432,9 @@ def test_terminal_manifest_rejects_lightweight_tag_or_unbound_tag_message(
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=_prepared_evidence(tmp_path),
     )
@@ -1085,7 +3485,9 @@ def test_terminal_manifest_rejects_github_release_version_or_commit_drift(
         version="2.2.2",
         source_commit="f" * 40,
         source_tree="e" * 40,
-        source_archive_sha256="a" * 64,
+        source_archive_sha256=_write_business_release_evidence(tmp_path)[2][
+            "source_archive_sha256"
+        ],
         signer_thumbprint="B" * 40,
         evidence_paths=_prepared_evidence(tmp_path),
     )
@@ -1123,7 +3525,7 @@ def test_prepared_cli_refuses_to_overwrite_immutable_manifest(tmp_path: Path) ->
         "--source-tree",
         "e" * 40,
         "--source-archive-sha256",
-        "a" * 64,
+        _write_business_release_evidence(tmp_path)[2]["source_archive_sha256"],
         "--signer-thumbprint",
         "B" * 40,
     ]

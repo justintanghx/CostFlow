@@ -42,6 +42,7 @@ class ReadGenerationGuard:
 
 FetchRead = Callable[[str], ConditionalReadResult]
 LoadProjection = Callable[[], object]
+RunMutation = Callable[[], object]
 
 
 class BusinessApiReadWorker(QThread):
@@ -125,7 +126,7 @@ class FlowProjectionReadWorker(QThread):
     """Run the complete B5a projection loader without blocking the Qt thread."""
 
     loaded = pyqtSignal(int, object)
-    failed = pyqtSignal(int, str)
+    failed = pyqtSignal(int, object)
 
     def __init__(
         self,
@@ -151,7 +152,7 @@ class FlowProjectionReadWorker(QThread):
                 self.loaded.emit(self._generation, result)
         except Exception as exc:  # noqa: BLE001 - worker exposes loader failures to the UI
             if self._may_publish():
-                self.failed.emit(self._generation, str(exc))
+                self.failed.emit(self._generation, exc)
 
     def _may_publish(self) -> bool:
         return not self._cancelled.is_set() and self._guard.is_current(self._generation)
@@ -159,3 +160,81 @@ class FlowProjectionReadWorker(QThread):
 
 class AnalysisProjectionReadWorker(FlowProjectionReadWorker):
     """Run one complete B5c analysis projection load off the Qt event loop."""
+
+
+class ProjectMappingReadWorker(QThread):
+    """Load one exact mapping snapshot while preserving structured failures."""
+
+    loaded = pyqtSignal(int, object)
+    failed = pyqtSignal(int, object)
+
+    def __init__(
+        self,
+        *,
+        generation: int,
+        guard: ReadGenerationGuard,
+        load: LoadProjection,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._generation = int(generation)
+        self._guard = guard
+        self._load = load
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def run(self) -> None:
+        if not self._may_publish():
+            return
+        try:
+            result = self._load()
+        except Exception as exc:  # noqa: BLE001 - preserve auth/conflict identity
+            if self._may_publish():
+                self.failed.emit(self._generation, exc)
+            return
+        if self._may_publish():
+            self.loaded.emit(self._generation, result)
+
+    def _may_publish(self) -> bool:
+        return not self._cancelled.is_set() and self._guard.is_current(self._generation)
+
+
+class ProjectMappingMutationWorker(QThread):
+    """Run one project-mapping mutation batch behind a guarded Qt boundary."""
+
+    completed = pyqtSignal(int, object)
+    failed = pyqtSignal(int, object)
+
+    def __init__(
+        self,
+        *,
+        generation: int,
+        guard: ReadGenerationGuard,
+        operation: RunMutation,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._generation = int(generation)
+        self._guard = guard
+        self._operation = operation
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def run(self) -> None:
+        if not self._may_publish():
+            return
+        try:
+            result = self._operation()
+        except Exception as exc:  # noqa: BLE001 - UI must surface authority failures
+            if self._may_publish():
+                self.failed.emit(self._generation, exc)
+            return
+        if self._may_publish():
+            self.completed.emit(self._generation, result)
+
+    def _may_publish(self) -> bool:
+        return not self._cancelled.is_set() and self._guard.is_current(self._generation)

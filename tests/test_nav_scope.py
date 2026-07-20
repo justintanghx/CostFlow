@@ -13,6 +13,7 @@
 """
 
 import unittest
+from types import SimpleNamespace
 
 from costflow.app.controllers.navigation import NavigationMixin
 from costflow.services.scoped_views import Scope
@@ -80,6 +81,31 @@ class _NavStub(NavigationMixin):
 class _Mode:
     def __init__(self, value):
         self.value = value
+
+
+class _CloudScopeSidebar:
+    def __init__(self):
+        self.items = {}
+
+    def set_scope_items(self, scope_type, items):
+        self.items[scope_type] = list(items)
+
+
+class _CloudNavStub(_NavStub):
+    def __init__(self):
+        super().__init__()
+        self._costflow_db = object()
+        self._v2_sidebar = _CloudScopeSidebar()
+        self._v2_cloud_project_id = "__org__"
+
+    def _v2_cloud_authority_active(self):
+        return True
+
+    def _nav_resolve_project_ids(self, scope):
+        return NavigationMixin._nav_resolve_project_ids(self, scope)
+
+    def _nav_project_names(self):
+        return NavigationMixin._nav_project_names(self)
 
 
 def _pinfo_row(pid):
@@ -177,6 +203,103 @@ class NavApplyScopedRoutingTest(unittest.TestCase):
         stub._nav_apply_scoped(Scope("cost_owner", "汤怀鑫"), "cost_summary")
         sf = stub._names_of("summary_filter")
         self.assertEqual(sf[0][1], {"cost_owners": {"汤怀鑫"}})
+
+
+class CloudNavAuthorityTest(unittest.TestCase):
+    @staticmethod
+    def _catalog_rows():
+        first = GridRow(row_id="P1", record_id=-1, level=0)
+        first.raw_cells.update(
+            {
+                "summary_project_id": "P1",
+                "summary_project_name": "Project One",
+                "summary_project_type": "SFH",
+                "summary_cost_owner": "Owner A",
+            }
+        )
+        second = GridRow(row_id="P2", record_id=-1, level=0)
+        second.raw_cells.update(
+            {
+                "summary_project_id": "P2",
+                "summary_project_name": "Project Two",
+                "summary_project_type": "ADU",
+                "summary_cost_owner": "Owner B",
+            }
+        )
+        return [first, second]
+
+    def test_dynamic_branch_uses_verified_cloud_catalog(self):
+        stub = _CloudNavStub()
+        snapshot = SimpleNamespace(
+            revision="rev-1",
+            scope=SimpleNamespace(view_key="cost_summary"),
+        )
+        stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
+
+        stub._nav_on_dynamic_branch("project_type")
+
+        self.assertEqual(
+            stub._v2_sidebar.items["project_type"],
+            [("ADU", "ADU"), ("SFH", "SFH")],
+        )
+        self.assertNotIn(("toolbar", "view.cost_summary"), stub.calls)
+
+    def test_missing_catalog_loads_cost_summary_then_completes_branch(self):
+        stub = _CloudNavStub()
+
+        stub._nav_on_dynamic_branch("cost_owner")
+
+        self.assertIn(("toolbar", "view.cost_summary"), stub.calls)
+        self.assertEqual(stub._nav_pending_dynamic_branch, "cost_owner")
+        snapshot = SimpleNamespace(
+            revision="rev-2",
+            scope=SimpleNamespace(view_key="cost_summary"),
+        )
+        stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
+        stub._nav_complete_pending_dynamic_branch()
+        self.assertEqual(
+            stub._v2_sidebar.items["cost_owner"],
+            [("Owner A", "Owner A"), ("Owner B", "Owner B")],
+        )
+
+    def test_cloud_scope_resolves_from_catalog_and_never_local_service(self):
+        stub = _CloudNavStub()
+        snapshot = SimpleNamespace(
+            revision="rev-3",
+            scope=SimpleNamespace(view_key="cost_summary"),
+        )
+        stub._nav_accept_cloud_catalog(self._catalog_rows(), snapshot)
+
+        self.assertEqual(
+            stub._nav_resolve_project_ids(Scope("project_type", "SFH")),
+            {"P1"},
+        )
+        self.assertEqual(
+            stub._nav_resolve_project_ids(Scope("cost_owner", "Owner B")),
+            {"P2"},
+        )
+        self.assertEqual(stub._nav_project_names()["P1"], "Project One")
+
+    def test_cloud_scoped_view_uses_cloud_scope_without_local_filters(self):
+        stub = _CloudNavStub()
+
+        stub._nav_apply_scoped(Scope("project_id", "P2"), "flow")
+
+        self.assertEqual(stub._v2_cloud_project_id, "P2")
+        self.assertIn(("toolbar", "view.flow"), stub.calls)
+        self.assertNotIn("set_confirmed_names", [call[0] for call in stub.calls])
+        self.assertNotIn("apply_filters", [call[0] for call in stub.calls])
+
+    def test_cloud_row_filter_fails_closed_when_scope_has_no_match(self):
+        stub = _CloudNavStub()
+        stub._nav_scope = Scope("project_type", "Unknown")
+        row = GridRow(row_id="P1", record_id=-1, level=0)
+        row.raw_cells["project_id"] = "P1"
+
+        self.assertEqual(
+            stub._nav_filter_cloud_authoritative_rows([row], _Mode("flow")),
+            [],
+        )
 
 
 class NavFilterMasterRowsTest(unittest.TestCase):

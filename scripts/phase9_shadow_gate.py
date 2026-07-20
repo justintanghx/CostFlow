@@ -31,11 +31,34 @@ TEST_DSN_ENV = "COSTFLOW_TEST_POSTGRES_DSN"
 TEST_ADMIN_DSN_ENV = "COSTFLOW_TEST_POSTGRES_ADMIN_DSN"
 TEST_TARGET_ENV = "COSTFLOW_TEST_POSTGRES_TARGET"
 TARGET_DATABASES = {"shadow": DEFAULT_SHADOW_DB, "staging": DEFAULT_STAGING_DB}
-MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 42))
+MIGRATION_VERSIONS = tuple(f"{number:03d}" for number in range(13, 43))
 LEGACY_LINE_ENDING_CHECKSUM_VERSIONS = frozenset(
     f"{number:03d}" for number in range(13, 36)
 )
-MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]|3[0-9]|4[01]))_.+[.]sql$")
+DEPLOYED_COMPATIBLE_SHA256 = {
+    "031_cloud_runtime_authority.sql": frozenset(
+        {"4855a3afc8ec386f9641668316169ba22c5454023da1dd31d9839922f8c82fec"}
+    ),
+    "036_project_rollup_snapshots.sql": frozenset(
+        {"57df20f215b92c3b23e596190089e7123ef27b165a727b7abdddb374558d08dc"}
+    ),
+    "037_off_process_parent_payments.sql": frozenset(
+        {"84bfc039192a1dc6ea95d9d6a3cc3f50e4960b4aef67ee01a712867004249c4c"}
+    ),
+    "038_source_fingerprint_output_identity.sql": frozenset(
+        {"ce501d0ed58f290a134bbc4a5d62a383f10903ea4e7396d911548a74b2d5048c"}
+    ),
+    "039_contract_attribution_projection.sql": frozenset(
+        {"a935b97161389e00959f8eec82ca95460e73fb29148ebdb0ea9e07467825879c"}
+    ),
+    "040_flow_leaf_semantic_metadata.sql": frozenset(
+        {"91ad02221ad1a60cced4fd3f90efa20d9f2d60ae951eb2d50e3cd2260f3627de"}
+    ),
+    "041_contract_project_identity_normalization.sql": frozenset(
+        {"6973247643950ee96f4f8a504fbe512bd148861e5efd28da063fcb87c300a074"}
+    ),
+}
+MIGRATION_NAME_RE = re.compile(r"^(?P<version>0(?:1[3-9]|2[0-9]|3[0-9]|4[0-2]))_.+[.]sql$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SQLSTATE_RE = re.compile(r"^[A-Za-z0-9]{5}$")
 SAFE_BASENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -156,23 +179,21 @@ def discover_migrations(root: Path = ROOT) -> tuple[Migration, ...]:
         sql = _canonical_sql_text(sql)
         canonical_payload = sql.encode("utf-8")
         crlf_payload = sql.replace("\n", "\r\n").encode("utf-8")
-        compatible_sha256 = ()
+        compatible_checksums = set(DEPLOYED_COMPATIBLE_SHA256.get(path.name, ()))
         if version in LEGACY_LINE_ENDING_CHECKSUM_VERSIONS:
-            compatible_sha256 = tuple(
-                sorted(
-                    {
-                        hashlib.sha256(payload).hexdigest(),
-                        hashlib.sha256(crlf_payload).hexdigest(),
-                    }
-                    - {hashlib.sha256(canonical_payload).hexdigest()}
-                )
+            compatible_checksums.update(
+                {
+                    hashlib.sha256(payload).hexdigest(),
+                    hashlib.sha256(crlf_payload).hexdigest(),
+                }
             )
+        compatible_checksums.discard(hashlib.sha256(canonical_payload).hexdigest())
         found[version] = Migration(
             version=version,
             filename=path.name,
             sha256=hashlib.sha256(canonical_payload).hexdigest(),
             sql=sql,
-            compatible_sha256=compatible_sha256,
+            compatible_sha256=tuple(sorted(compatible_checksums)),
         )
     missing = [version for version in MIGRATION_VERSIONS if version not in found]
     if missing:

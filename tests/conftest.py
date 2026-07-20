@@ -250,9 +250,27 @@ def main_window(qapp, tmp_path, monkeypatch):
     so the SQLite cache exists in ``tmp_path``.
     """
     import CostFlow
+    from costflow.services import cloud_diagnostics
 
     script_dir = str(tmp_path)
     monkeypatch.setattr(CostFlow.MainWindow, "script_dir", lambda self: script_dir)
+    # UI refreshes emit performance diagnostics.  Keep those writes inside the
+    # per-test directory and avoid invoking Windows DPAPI hundreds of times
+    # while exercising synthetic snapshots.
+    monkeypatch.setattr(
+        cloud_diagnostics,
+        "_queue_path",
+        lambda: str(tmp_path / "cloud_diagnostics_queue.jsonl"),
+    )
+    monkeypatch.setattr(
+        cloud_diagnostics,
+        "_machine_id_path",
+        lambda: str(tmp_path / "cloud_diagnostics_machine_id.txt"),
+    )
+    monkeypatch.setattr(cloud_diagnostics, "_MACHINE_ID", "pytest-machine")
+    monkeypatch.setattr(cloud_diagnostics, "_ACTIVE_CLIENT", None)
+    monkeypatch.setattr(cloud_diagnostics, "_PROTECTOR", lambda value: value)
+    monkeypatch.setattr(cloud_diagnostics, "_UNPROTECTOR", lambda value: value)
 
     window = CostFlow.MainWindow()
     window.ensure_costflow()

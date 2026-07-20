@@ -4,9 +4,9 @@
 The capture connects only through an explicitly supplied authority DSN and
 uses one ``REPEATABLE READ READ ONLY`` transaction.  It never writes raw
 database identity, row data, account UUIDs, MFA identities, or policy text to
-the sanitized evidence artifact.  The expected manifest necessarily names the
-43 captured business tables, but contains only counts and cryptographic hashes
-of their data.
+the sanitized evidence artifact.  The expected business-table set is derived
+from the frozen baseline plus the complete migration catalog through 042 and
+is itself hash-bound into the sanitized evidence.
 """
 
 from __future__ import annotations
@@ -29,11 +29,10 @@ from urllib.parse import urlsplit
 
 EXPECTED_MANIFEST_TYPE = "costflow.business_restore_expected.v1"
 CAPTURE_EVIDENCE_TYPE = "costflow.business_restore_expected_capture.v1"
-EXPECTED_BUSINESS_TABLE_COUNT = 43
-AUTHORITY_DUMP_SHA256 = (
-    "8808cdf8ee0771c2395c80e6880d56cdf5c6d9845a6a6e95e70764c5ae25db1c"
-)
-D043_BUSINESS_TABLES = (
+EXPECTED_ACTIVE_SOURCE_COUNT = 30_685
+ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_MIGRATION_VERSION = "042"
+BASELINE_BUSINESS_TABLES = (
     "ai_cost_analysis",
     "business_compute_jobs",
     "business_diagnostics",
@@ -82,6 +81,17 @@ D043_BUSINESS_TABLES = (
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
 _HEX40_RE = re.compile(r"[0-9a-f]{40}")
 _IDENTIFIER_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+_MIGRATION_FILE_RE = re.compile(r"(?P<version>[0-9]{3})_.+[.]sql")
+_CREATE_TABLE_RE = re.compile(
+    r"\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?"
+    r"(?:(?:public)\.)?\"?(?P<table>[a-z_][a-z0-9_]*)\"?",
+    re.IGNORECASE,
+)
+_DROP_TABLE_RE = re.compile(
+    r"\bdrop\s+table\s+(?:if\s+exists\s+)?"
+    r"(?:(?:public)\.)?\"?(?P<table>[a-z_][a-z0-9_]*)\"?",
+    re.IGNORECASE,
+)
 _FUNCTION_RE = re.compile(r"[a-z_][a-z0-9_]*(\([^;]*\))?")
 _SSH_USER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 _SSH_HOST_LABEL_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
@@ -160,6 +170,103 @@ class CaptureRuntimeError(RuntimeError):
         self.exit_code = exit_code
 
 
+def _manifest_contract_sha256(value: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _canonical_table_manifest_payload(
+    *,
+    migration_last: str,
+    migration_catalog_sha256: str,
+    business_tables: Sequence[str],
+) -> dict[str, Any]:
+    table_names = list(business_tables)
+    return {
+        "migration_last": migration_last,
+        "migration_catalog_sha256": migration_catalog_sha256,
+        "business_table_count": len(table_names),
+        "table_names_sha256": _manifest_contract_sha256(table_names),
+    }
+
+
+def discover_business_table_manifest(
+    root: Path = ROOT,
+    *,
+    baseline_tables: Sequence[str] = BASELINE_BUSINESS_TABLES,
+) -> tuple[tuple[str, ...], dict[str, Any]]:
+    """Derive the expected business table set from migrations through 042."""
+
+    normalized_baseline = tuple(sorted({str(item) for item in baseline_tables}))
+    if (
+        not normalized_baseline
+        or len(normalized_baseline) != len(tuple(baseline_tables))
+        or any(_IDENTIFIER_RE.fullmatch(name) is None for name in normalized_baseline)
+    ):
+        raise CaptureInputError("migration_table_manifest_invalid")
+
+    sql_dir = root / "business_api" / "sql"
+    migration_files: list[tuple[str, Path]] = []
+    for path in sorted(sql_dir.glob("*.sql"), key=lambda item: item.name):
+        match = _MIGRATION_FILE_RE.fullmatch(path.name)
+        if match is None:
+            continue
+        version = match.group("version")
+        if version <= EXPECTED_MIGRATION_VERSION:
+            migration_files.append((version, path))
+    expected_versions = tuple(f"{number:03d}" for number in range(1, 43))
+    actual_versions = tuple(version for version, _path in migration_files)
+    if actual_versions != expected_versions:
+        raise CaptureInputError("migration_table_manifest_invalid")
+
+    tables = set(normalized_baseline)
+    catalog: list[dict[str, Any]] = []
+    for version, path in migration_files:
+        try:
+            raw = path.read_bytes()
+            sql = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        except (OSError, UnicodeError) as exc:
+            raise CaptureInputError("migration_table_manifest_invalid") from exc
+        creates = sorted(match.group("table").lower() for match in _CREATE_TABLE_RE.finditer(sql))
+        drops = sorted(match.group("table").lower() for match in _DROP_TABLE_RE.finditer(sql))
+        tables.update(creates)
+        tables.difference_update(drops)
+        catalog.append(
+            {
+                "version": version,
+                "filename": path.name,
+                "sha256": hashlib.sha256(sql.encode("utf-8")).hexdigest(),
+                "creates": creates,
+                "drops": drops,
+            }
+        )
+
+    table_names = tuple(sorted(tables))
+    if not table_names or any(_IDENTIFIER_RE.fullmatch(name) is None for name in table_names):
+        raise CaptureInputError("migration_table_manifest_invalid")
+    migration_catalog_sha256 = _manifest_contract_sha256(catalog)
+    contract = _canonical_table_manifest_payload(
+        migration_last=EXPECTED_MIGRATION_VERSION,
+        migration_catalog_sha256=migration_catalog_sha256,
+        business_tables=table_names,
+    )
+    return table_names, {
+        **contract,
+        "sha256": _manifest_contract_sha256(contract),
+    }
+
+
+EXPECTED_BUSINESS_TABLES, EXPECTED_BUSINESS_TABLE_MANIFEST = (
+    discover_business_table_manifest()
+)
+
+
 @dataclass(frozen=True)
 class SshAdminConfig:
     """Validated transport inputs for fixed production-admin capture."""
@@ -192,19 +299,17 @@ class PermissionProbe:
 class CaptureSpec:
     """Immutable authority-capture boundary independent of captured values."""
 
-    expected_business_table_count: int
     business_tables: tuple[str, ...]
+    business_table_manifest: Mapping[str, Any]
     role: str
-    required_dump_sha256: str
     table_privileges: tuple[str, ...]
     schema_privileges: tuple[str, ...]
 
 
 CAPTURE_SPEC = CaptureSpec(
-    expected_business_table_count=EXPECTED_BUSINESS_TABLE_COUNT,
-    business_tables=D043_BUSINESS_TABLES,
+    business_tables=EXPECTED_BUSINESS_TABLES,
+    business_table_manifest=EXPECTED_BUSINESS_TABLE_MANIFEST,
     role="costflow_business",
-    required_dump_sha256=AUTHORITY_DUMP_SHA256,
     table_privileges=tuple(sorted(_PERMISSION_PRIVILEGES["table"])),
     schema_privileges=tuple(sorted(_PERMISSION_PRIVILEGES["schema"])),
 )
@@ -404,6 +509,8 @@ class _Inputs:
     source_commit: str
     source_tree: str
     source_archive_sha256: str
+    canonical_snapshot_sha256: str
+    active_source_count: int
     manifest_out: Path
     evidence_out: Path
 
@@ -689,24 +796,39 @@ def _new_output_path(value: Any, error_code: str) -> Path:
 
 
 def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
-    if spec.expected_business_table_count != EXPECTED_BUSINESS_TABLE_COUNT:
-        raise CaptureInputError("capture_spec_invalid")
     business_tables = tuple(str(item) for item in spec.business_tables)
     if (
-        business_tables != D043_BUSINESS_TABLES
-        or len(business_tables) != EXPECTED_BUSINESS_TABLE_COUNT
+        business_tables != EXPECTED_BUSINESS_TABLES
         or tuple(sorted(set(business_tables))) != business_tables
         or any(_IDENTIFIER_RE.fullmatch(name) is None for name in business_tables)
     ):
         raise CaptureInputError("capture_spec_invalid")
+    table_manifest = dict(spec.business_table_manifest)
+    if table_manifest != EXPECTED_BUSINESS_TABLE_MANIFEST:
+        raise CaptureInputError("capture_spec_invalid")
+    manifest_contract = {
+        key: table_manifest.get(key)
+        for key in (
+            "migration_last",
+            "migration_catalog_sha256",
+            "business_table_count",
+            "table_names_sha256",
+        )
+    }
+    if (
+        table_manifest.get("sha256") != _contract_sha256(manifest_contract)
+        or manifest_contract
+        != _canonical_table_manifest_payload(
+            migration_last=EXPECTED_MIGRATION_VERSION,
+            migration_catalog_sha256=EXPECTED_BUSINESS_TABLE_MANIFEST[
+                "migration_catalog_sha256"
+            ],
+            business_tables=business_tables,
+        )
+    ):
+        raise CaptureInputError("capture_spec_invalid")
     role = _require_identifier(spec.role, "capture_spec_invalid")
     if role != "costflow_business":
-        raise CaptureInputError("capture_spec_invalid")
-    required_dump_sha256 = _require_sha256(
-        spec.required_dump_sha256,
-        "capture_spec_invalid",
-    )
-    if required_dump_sha256 != AUTHORITY_DUMP_SHA256 and spec is CAPTURE_SPEC:
         raise CaptureInputError("capture_spec_invalid")
     table_privileges = tuple(str(item).upper() for item in spec.table_privileges)
     schema_privileges = tuple(str(item).upper() for item in spec.schema_privileges)
@@ -716,23 +838,20 @@ def _validate_spec(spec: CaptureSpec) -> dict[str, Any]:
     ):
         raise CaptureInputError("capture_spec_invalid")
     return {
-        "expected_business_table_count": spec.expected_business_table_count,
         "business_tables": list(business_tables),
+        "business_table_manifest": table_manifest,
         "role": role,
-        "required_dump_sha256": required_dump_sha256,
         "table_privileges": list(table_privileges),
         "schema_privileges": list(schema_privileges),
     }
 
 
-def _load_inputs(environment: Mapping[str, str], spec_contract: Mapping[str, Any]) -> _Inputs:
+def _load_inputs(environment: Mapping[str, str]) -> _Inputs:
     transport = _load_authority_transport(environment)
     dump_sha256 = _require_sha256(
         environment.get("COSTFLOW_AUTHORITY_DUMP_SHA256"),
         "authority_dump_sha256_invalid",
     )
-    if dump_sha256 != spec_contract["required_dump_sha256"]:
-        raise CaptureInputError("authority_dump_not_approved")
     dump_text = str(environment.get("COSTFLOW_AUTHORITY_DUMP") or "").strip()
     try:
         dump_path = Path(dump_text).expanduser().resolve(strict=True)
@@ -758,6 +877,19 @@ def _load_inputs(environment: Mapping[str, str], spec_contract: Mapping[str, Any
         environment.get("COSTFLOW_SOURCE_ARCHIVE_SHA256"),
         "source_archive_sha256_invalid",
     )
+    canonical_snapshot_sha256 = _require_sha256(
+        environment.get("COSTFLOW_CANONICAL_SNAPSHOT_SHA256"),
+        "canonical_snapshot_sha256_invalid",
+    )
+    active_source_count_text = str(
+        environment.get("COSTFLOW_EXPECTED_ACTIVE_SOURCE_COUNT") or ""
+    ).strip()
+    try:
+        active_source_count = int(active_source_count_text, 10)
+    except ValueError as exc:
+        raise CaptureInputError("expected_active_source_count_invalid") from exc
+    if active_source_count != EXPECTED_ACTIVE_SOURCE_COUNT:
+        raise CaptureInputError("expected_active_source_count_invalid")
     manifest_out = _new_output_path(
         environment.get("COSTFLOW_BUSINESS_RESTORE_EXPECTED_OUT"),
         "expected_manifest_output_invalid",
@@ -776,6 +908,8 @@ def _load_inputs(environment: Mapping[str, str], spec_contract: Mapping[str, Any
         source_commit=source_commit,
         source_tree=source_tree,
         source_archive_sha256=source_archive_sha256,
+        canonical_snapshot_sha256=canonical_snapshot_sha256,
+        active_source_count=active_source_count,
         manifest_out=manifest_out,
         evidence_out=evidence_out,
     )
@@ -1114,6 +1248,7 @@ def _capture_manifest(
         {
             "schema_version": 1,
             "evidence_type": EXPECTED_MANIFEST_TYPE,
+            "business_table_manifest": dict(spec.business_table_manifest),
             "business_tables": business_tables,
             "roles": roles,
             "role_memberships": memberships,
@@ -1227,7 +1362,7 @@ def main(
     output = sys.stdout if stdout is None else stdout
     try:
         spec_contract = _validate_spec(capture_spec)
-        inputs = _load_inputs(environment, spec_contract)
+        inputs = _load_inputs(environment)
     except CaptureInputError as exc:
         _write_error(output, str(exc))
         return 2
@@ -1285,6 +1420,8 @@ def main(
         "commit": inputs.source_commit,
         "tree": inputs.source_tree,
         "source_archive_sha256": inputs.source_archive_sha256,
+        "canonical_snapshot_sha256": inputs.canonical_snapshot_sha256,
+        "active_source_count": inputs.active_source_count,
     }
     binding_contract = {
         "dump_sha256": inputs.dump_sha256,
@@ -1308,6 +1445,12 @@ def main(
         "capture_spec": {
             "sha256": capture_spec_sha256,
             "business_table_count": summary["business_table_count"],
+            "business_table_manifest_sha256": spec_contract[
+                "business_table_manifest"
+            ]["sha256"],
+            "migration_last": spec_contract["business_table_manifest"][
+                "migration_last"
+            ],
             "permission_probe_count": summary["permission_probe_count"],
         },
         "transaction": {

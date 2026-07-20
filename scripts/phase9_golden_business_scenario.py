@@ -314,7 +314,12 @@ class _DesktopLocalAuthorityProbe:
 @lru_cache(maxsize=1)
 def _prove_desktop_sqlite_write_guard() -> None:
     """Exercise the real desktop DAO against the connection-level write guard."""
-    from costflow.db import CloudAuthorityLocalWriteError, Database, MasterDataMirrorDAO
+    from costflow.db import (
+        CloudAuthorityLocalReadError,
+        CloudAuthorityLocalWriteError,
+        Database,
+        MasterDataMirrorDAO,
+    )
 
     with tempfile.TemporaryDirectory(prefix="costflow-golden-guard-") as temp_dir:
         database = Database(str(Path(temp_dir) / "guard.db"))
@@ -330,7 +335,7 @@ def _prove_desktop_sqlite_write_guard() -> None:
             )
             try:
                 MasterDataMirrorDAO(database).replace_projects("local", [project])
-            except CloudAuthorityLocalWriteError:
+            except (CloudAuthorityLocalReadError, CloudAuthorityLocalWriteError):
                 return
             raise GoldenScenarioError("desktop SQLite write guard accepted a business DAO write")
         finally:
@@ -823,6 +828,14 @@ class HttpScenarioAdapter:
         response.raise_for_status()
         base_revision = int(response.json().get("revision") or 0)
         path.write_bytes(payload)
+        ramp_contract = {}
+        if import_type == "phase9_fixture_source_ramp":
+            ramp_contract = {
+                "import_mode": "snapshot",
+                "form_key": "other_ramp",
+                "snapshot_mode": "complete_form",
+                "identity_version": "ramp.identity.v2",
+            }
         request = RawImportRequest(
             import_type=import_type,
             file_path=str(path),
@@ -832,6 +845,7 @@ class HttpScenarioAdapter:
             project_ids=(config.project_id,),
             base_revision=base_revision,
             client_version=__version__,
+            **ramp_contract,
         )
         client = RawFileImportClient(
             base_url=self._base_url,

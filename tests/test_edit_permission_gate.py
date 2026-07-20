@@ -15,6 +15,8 @@ These tests pin the two invariants the rest of the batch depends on:
 from __future__ import annotations
 
 import time
+from threading import Event
+from types import MappingProxyType
 
 from costflow.services.permissions import (
     ROLE_EDITOR,
@@ -42,8 +44,12 @@ def _make_user(db, user_id: str, roles: set[str]) -> None:
     PermissionService(db).set_roles(user_id, set(roles))
 
 
-def test_guard_edit_allows_local_blocks_guest(loaded_window):
+def test_guard_edit_allows_local_blocks_guest(loaded_window, monkeypatch):
     window = loaded_window
+    # This test pins the legacy-role compatibility seam only.  A real cloud
+    # session always resolves the effective decision through the online
+    # permissions read model; it must not consult the local permission tables.
+    monkeypatch.setattr(window, "_v2_business_api_mode", lambda: False)
 
     # Default identity = offline local super-admin → allowed + counts as admin.
     assert window._v2_guard_edit("编辑") is True
@@ -116,16 +122,60 @@ def test_edit_scope_for_row_resolves_project_context(loaded_window):
         assert w._v2_edit_scope_for_row(rid) == {}
 
 
-def test_guard_import_respects_per_import_deny(loaded_window):
-    """权限重做 Step4: 导入分项闸 —— local 放行; 编辑者默认可导入; 单项 deny 后只关那一项。"""
+def test_guard_import_respects_per_import_deny(loaded_window, monkeypatch, qapp):
+    """云端权限分项闸：服务端可逐项 deny，客户端不回退本地权限表。"""
+    from types import MappingProxyType
+
+    from costflow.services import business_api_read_models
+    from costflow.services.permission_contract import RULE_OVERRIDABLE_ACTIONS
+
     w = loaded_window
     assert w._v2_guard_import("import_project_master", "x") is True  # local 超管
-    _make_user(w._costflow_db, "ed_imp", {ROLE_EDITOR})
     w.session.apply_login(user_id="ed_imp", roles=(ROLE_EDITOR,))
-    assert w._v2_guard_import("import_project_master", "x") is True  # 编辑者默认允许
-    PermissionService(w._costflow_db).set_permission_rule(
-        subject_id="ed_imp", action="import_project_master", effect="deny"
+
+    denied_actions: set[str] = set()
+
+    def _permission_snapshot(_db, _cloud, *, user_id, project_uids):
+        assert user_id == "ed_imp"
+        assert project_uids == ()
+        return business_api_read_models.BusinessPermissionSnapshotReadResult(
+            user_id=user_id,
+            project_uids=(),
+            decisions=MappingProxyType(
+                {
+                    ("", action): business_api_read_models.EditBusinessPermissionResult(
+                        allowed=action not in denied_actions,
+                        reason="online permission decision",
+                        source="api_live",
+                        snapshot_version="permission_self:test",
+                    )
+                    for action in RULE_OVERRIDABLE_ACTIONS
+                }
+            ),
+            source="api_live",
+            snapshot_versions=MappingProxyType({"": "permission_self:test"}),
+        )
+
+    monkeypatch.setattr(
+        business_api_read_models,
+        "load_business_permission_snapshot_for_desktop",
+        _permission_snapshot,
     )
+    # First real entry starts one worker and visibly fails closed while pending.
+    assert w._v2_guard_import("import_project_master", "x") is False
+    deadline = time.time() + 2
+    while w.__dict__.get("_v2_permission_snapshot_state") != "ready":
+        assert time.time() < deadline
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert w._v2_guard_import("import_project_master", "x") is True
+    denied_actions.add("import_project_master")
+    assert w._v2_prefetch_business_permissions(force=True)
+    deadline = time.time() + 2
+    while w.__dict__.get("_v2_permission_snapshot_state") != "ready":
+        assert time.time() < deadline
+        qapp.processEvents()
+        time.sleep(0.01)
     assert w._v2_guard_import("import_project_master", "x") is False  # 该项被禁
     assert w._v2_guard_import("import_cost_code_dict", "x") is True  # 其它导入不受影响
     w.session.reset_local()
@@ -152,3 +202,143 @@ def test_editor_scope_blocks_out_of_scope_flow_edit(loaded_window):
         w._v2_on_cell_edited(target.row_id, "flow_amount", old_amount, "222222")
         assert record.get("amount") == "222222"
     w.session.reset_local()
+
+
+def test_real_cell_edit_permission_pending_denied_and_error_are_async_fail_closed(
+    loaded_window,
+    monkeypatch,
+    qapp,
+):
+    """The visible cell-edit entry never blocks or consults local permissions."""
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QMessageBox
+
+    from costflow.db import SettingsDAO
+    from costflow.services import business_api_read_models
+    from costflow.services.permission_contract import RULE_OVERRIDABLE_ACTIONS
+    from costflow.services.permissions import PermissionService
+
+    window = loaded_window
+    SettingsDAO(window._costflow_db).set("cloud.business_api_read_models", "1")
+    _select_projects(window, ["100 Main St"])
+    target = next(
+        row
+        for row in window._v2_dyn_grid.grid_model().rows()
+        if getattr(row, "record_id", -1) >= 0
+    )
+    record = window._record_by_id(target.record_id)
+    old_amount = record.get("amount")
+    window.session.apply_login(user_id="online-editor", roles=(ROLE_EDITOR,))
+
+    started = Event()
+    release = Event()
+
+    def _snapshot(*_args, user_id, project_uids, **_kwargs):
+        started.set()
+        assert release.wait(2)
+        decisions = {
+            (project_uid, action): business_api_read_models.EditBusinessPermissionResult(
+                allowed=False,
+                reason="permission rule denies this action",
+                source="api_live",
+                snapshot_version="permission_self:test",
+            )
+            for project_uid in ("", *project_uids)
+            for action in RULE_OVERRIDABLE_ACTIONS
+        }
+        return business_api_read_models.BusinessPermissionSnapshotReadResult(
+            user_id=user_id,
+            project_uids=project_uids,
+            decisions=MappingProxyType(decisions),
+            source="api_live",
+            snapshot_versions=MappingProxyType(
+                {
+                    project_uid: "permission_self:test"
+                    for project_uid in ("", *project_uids)
+                }
+            ),
+        )
+
+    monkeypatch.setattr(
+        business_api_read_models,
+        "load_business_permission_snapshot_for_desktop",
+        _snapshot,
+    )
+    monkeypatch.setattr(
+        PermissionService,
+        "check",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("cloud permission path must not read local permission tables")
+        ),
+    )
+    warnings = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(
+            lambda _parent, title, message: warnings.append((title, message))
+        ),
+    )
+
+    ticked = []
+    QTimer.singleShot(0, lambda: ticked.append(True))
+    started_at = time.perf_counter()
+    window._v2_on_cell_edited(
+        target.row_id,
+        "flow_amount",
+        old_amount,
+        "999999",
+    )
+    elapsed = time.perf_counter() - started_at
+    assert elapsed < 0.2
+    assert started.wait(1)
+    qapp.processEvents()
+    assert ticked
+    assert record.get("amount") == old_amount
+    assert "正在验证" in warnings[-1][1]
+
+    release.set()
+    deadline = time.time() + 2
+    while window.__dict__.get("_v2_permission_snapshot_state") != "ready":
+        assert time.time() < deadline
+        qapp.processEvents()
+        time.sleep(0.01)
+    window._v2_on_cell_edited(
+        target.row_id,
+        "flow_amount",
+        old_amount,
+        "888888",
+    )
+    assert record.get("amount") == old_amount
+    assert "permission rule denies" in warnings[-1][1]
+
+    monkeypatch.setattr(
+        business_api_read_models,
+        "load_business_permission_snapshot_for_desktop",
+        lambda *_args, user_id, project_uids, **_kwargs:
+        business_api_read_models.BusinessPermissionSnapshotReadResult(
+            user_id=user_id,
+            project_uids=project_uids,
+            decisions=MappingProxyType({}),
+            source=business_api_read_models.API_UNAVAILABLE_SOURCE,
+            snapshot_versions=MappingProxyType({}),
+            diagnostic="network unavailable",
+        ),
+    )
+    assert window._v2_prefetch_business_permissions(
+        (window._v2_edit_scope_for_row(target.row_id)["project_id"],),
+        force=True,
+    )
+    deadline = time.time() + 2
+    while window.__dict__.get("_v2_permission_snapshot_state") != "unavailable":
+        assert time.time() < deadline
+        qapp.processEvents()
+        time.sleep(0.01)
+    window._v2_on_cell_edited(
+        target.row_id,
+        "flow_amount",
+        old_amount,
+        "777777",
+    )
+    assert record.get("amount") == old_amount
+    assert "network unavailable" in warnings[-1][1]

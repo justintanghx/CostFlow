@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import urllib.parse
 from collections.abc import Mapping
 from copy import deepcopy
 from decimal import Decimal
@@ -18,13 +19,18 @@ from typing import Any
 
 from .semantic_parity import (
     REQUIRED_OPERATION_SEQUENCE,
+    REQUIRED_ORACLE_PROFILES,
     REQUIRED_RULE_IDS,
     REQUIRED_VIEW_KEYS,
     SEMANTIC_COMPARISON_FIELDS,
+    composite_oracle_contract,
 )
 
 LEGACY_COMMIT = "08a6e0c0662752ee8797a8a0af288ae02d3932a2"
 LEGACY_TREE = "4edf410f21026441a88e772648a331e3187629db"
+CALCULATION_COMMIT = "265c93fef12035a72bce302b5893c74e7985a879"
+CALCULATION_TREE = "bf7be04e6233a6638cdacbd2206dafef0a1e9759"
+CALCULATION_TAG = "v2.2.0-phase9"
 
 # Paths and methods are deliberately code-owned.  Values inside mutation bodies
 # are supplied by the canonical scenario, but the caller cannot redirect them.
@@ -64,10 +70,13 @@ CLOUD_VIEW_PATHS = {
     "cost_report": "/read-models/cost-report?project_ids={project_id}",
     "off_process_cost": "/read-models/off-process-costs?project_ids={project_id}",
 }
+CLOUD_RUNTIME_SNAPSHOT_PATH = "/runtime/snapshots"
+CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH = "/runtime/snapshots/manifest"
 
-# The bound 2.1.27 SQLite snapshot and the disposable PostgreSQL restore both
-# contain this real project-budget version/tab.  It is code-owned so scenario
-# input cannot redirect parity to the unrelated runtime project (B001).
+# The SQLite snapshot shared by both bound historical profiles and the
+# disposable PostgreSQL restore contain this real project-budget version/tab.
+# It is code-owned so scenario input cannot redirect parity to the unrelated
+# runtime project (B001).
 PROJECT_BUDGET_PARITY_PROJECT_ID = "S0014"
 
 PROJECT_AREA_PARITY_FIELDS = (
@@ -183,6 +192,11 @@ def canonical_hash(value: Any) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def oracle_profile_contract_hash() -> str:
+    """Hash the exact code-owned composite oracle profile contract."""
+    return canonical_hash(composite_oracle_contract())
+
+
 def tracked_execution_contract() -> dict[str, Any]:
     """Return the immutable 22-rule/10-operation/14-view exact-H contract."""
     if set(CLOUD_VIEW_PATHS) != set(REQUIRED_VIEW_KEYS):
@@ -195,6 +209,8 @@ def tracked_execution_contract() -> dict[str, Any]:
         "operation_path": CLOUD_OPERATION_PATH,
         "operation_adapters": deepcopy(CLOUD_OPERATION_ADAPTERS),
         "views": dict(CLOUD_VIEW_PATHS),
+        "runtime_snapshot_path": CLOUD_RUNTIME_SNAPSHOT_PATH,
+        "runtime_snapshot_manifest_path": CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH,
         "rule_evidence": {key: list(value) for key, value in CLOUD_RULE_EVIDENCE.items()},
         "fixture_evidence": {key: list(value) for key, value in CLOUD_FIXTURE_EVIDENCE.items()},
     }
@@ -401,6 +417,32 @@ def resolve_view_paths(runtime_scope: Any) -> dict[str, str]:
     return {key: path.format(project_id=project_id) for key, path in CLOUD_VIEW_PATHS.items()}
 
 
+def resolve_runtime_snapshot_paths(runtime_scope: Any, *, manifest: bool = False) -> dict[str, str]:
+    """Bind all 14 UI views to the same shipping runtime-snapshot HTTP seam."""
+    if not isinstance(runtime_scope, Mapping):
+        raise ProducerInputError("runtime_scope_missing")
+    reject_caller_control(runtime_scope)
+    project_id = str(runtime_scope.get("project_id") or "").strip()
+    if not project_id:
+        raise ProducerInputError("runtime_scope_project_id_missing")
+    endpoint = (
+        CLOUD_RUNTIME_SNAPSHOT_MANIFEST_PATH
+        if manifest
+        else CLOUD_RUNTIME_SNAPSHOT_PATH
+    )
+    paths: dict[str, str] = {}
+    for view_key in CLOUD_VIEW_PATHS:
+        scope_key = (
+            PROJECT_BUDGET_PARITY_PROJECT_ID
+            if view_key == "project_budget"
+            else project_id
+        )
+        paths[view_key] = f"{endpoint}?{urllib.parse.urlencode(
+            {'view_key': view_key, 'scope_key': scope_key}
+        )}"
+    return paths
+
+
 def project_budget_parity_view_path() -> str:
     """Return the tracked actual-budget endpoint used by both parity sides."""
     return CLOUD_VIEW_PATHS["project_budget"].format(project_id=PROJECT_BUDGET_PARITY_PROJECT_ID)
@@ -518,18 +560,25 @@ def normalize_project_budget_view(
         "record_count": len(details),
         "budget_amount": _decimal_text(sum(Decimal(str(row["amount"])) for row in details)),
     }
+    footer = {"budget_amount": summary["budget_amount"]}
     revision = f"{max(int(row['revision']) for row in details)}:{tab_revision}"
-    content_hash = canonical_hash({"details": details, "summary": summary})
+    content_hash = canonical_hash(
+        {"details": details, "footer": footer, "summary": summary}
+    )
     return {
         "details": details,
+        "footer": footer,
         "summary": summary,
         "revision": revision,
         "content_hash": content_hash,
     }
 
 
-def verify_legacy_root(root: Path) -> dict[str, str]:
-    """Require the approved detached 2.1.27 oracle and a clean worktree."""
+def verify_oracle_root(root: Path, *, profile_id: str) -> dict[str, str]:
+    """Require one exact historical oracle profile in a clean detached worktree."""
+    profile = REQUIRED_ORACLE_PROFILES.get(profile_id)
+    if not isinstance(profile, Mapping) or profile.get("source_kind") != "EXACT_GIT_SOURCE":
+        raise ProducerInputError("oracle_profile_invalid")
     try:
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
@@ -548,11 +597,50 @@ def verify_legacy_root(root: Path) -> dict[str, str]:
             capture_output=True,
             text=True,
         ).stdout.strip()
+        symbolic = subprocess.run(
+            ["git", "symbolic-ref", "-q", "HEAD"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        tag = str(profile.get("tag") or "").strip()
+        tag_commit = (
+            subprocess.run(
+                ["git", "rev-parse", f"{tag}^{{commit}}"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            if tag
+            else ""
+        )
     except (OSError, subprocess.CalledProcessError) as exc:
-        raise ProducerInputError("legacy_root_unreadable") from exc
-    if commit != LEGACY_COMMIT or tree != LEGACY_TREE or status:
-        raise ProducerInputError("legacy_root_identity_mismatch")
-    return {"commit": commit, "tree": tree}
+        raise ProducerInputError("oracle_root_unreadable") from exc
+    if (
+        commit != profile.get("commit")
+        or tree != profile.get("tree")
+        or status
+        or symbolic.returncode != 1
+        or (tag and tag_commit != commit)
+    ):
+        raise ProducerInputError("oracle_root_identity_mismatch")
+    identity = {
+        "profile_id": profile_id,
+        "version": str(profile["version"]),
+        "commit": commit,
+        "tree": tree,
+    }
+    if tag:
+        identity["tag"] = tag
+    return identity
+
+
+def verify_legacy_root(root: Path) -> dict[str, str]:
+    """Compatibility wrapper for the exact recognition-only 2.1.27 root."""
+    identity = verify_oracle_root(root, profile_id="recognition_2_1_27")
+    return {"commit": identity["commit"], "tree": identity["tree"]}
 
 
 def semantic_record_from_input(
@@ -701,13 +789,19 @@ def build_reference_views(
             sum(Decimal(str(row["budget_overrun"])) for row in details)
         ),
     }
-    content_hash = canonical_hash({"details": details, "summary": summary})
+    footer = {
+        field: value for field, value in summary.items() if field != "record_count"
+    }
+    content_hash = canonical_hash(
+        {"details": details, "footer": footer, "summary": summary}
+    )
     return {
         view: {
             # The fixed reference is immutable evidence shared by all view
             # contracts.  Copying the complete production payload fourteen
             # times exhausts memory before the terminal can compare a row.
             "details": details,
+            "footer": footer,
             "summary": summary,
             "revision": str(revision),
             "content_hash": content_hash,

@@ -61,6 +61,7 @@ class ProjectBudgetWorkbookWidget(QWidget):
 
         bar = QHBoxLayout()
         self.btn_import = QPushButton(_t("wd.budget.import"), self)
+        self.btn_import.setProperty("costflow_action_id", "project_budget.import")
         self.btn_import.setToolTip(_lbl("批量导入一个或多个预算 Excel 文件"))
         self.btn_import.clicked.connect(self._on_import_clicked)
         bar.addWidget(self.btn_import)

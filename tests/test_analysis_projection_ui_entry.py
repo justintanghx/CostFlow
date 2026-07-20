@@ -29,9 +29,17 @@ def _row(view_key: str) -> dict:
             "section": "confirmed",
             "group_key": "01-00-0010",
             "values": {
+                "row_kind": "header",
+                "parent_row_key": "",
+                "cost_code_level": 3,
+                "is_group": True,
+                "merge_group": "cc-01-00-0010",
                 "scope_cost_code": "01-00-0010",
+                "cc_code": "01-00-0010",
+                "subject_dynamic_cost": "30.00",
+                "footer_own": {"subject_dynamic_cost": 30.0},
                 "flow_count": 2,
-                "split_amount": 30.0,
+                "split_amount": "30.00",
                 "flow_cost_codes": "01-00-0010 | 01-00-0011",
             },
         }
@@ -41,9 +49,16 @@ def _row(view_key: str) -> dict:
             "section": "confirmed",
             "group_key": "Material",
             "values": {
+                "row_kind": "header",
+                "parent_row_key": "",
+                "cost_code_level": 1,
+                "is_group": True,
+                "merge_group": "fee-Material",
                 "fee_category": "Material",
+                "fee_dynamic_cost": "45.00",
+                "footer_own": {"fee_dynamic_cost": 45.0},
                 "flow_count": 3,
-                "split_amount": 45.0,
+                "split_amount": "45.00",
             },
         }
     return {
@@ -181,11 +196,16 @@ def test_normal_cloud_analysis_actions_load_off_thread_and_repaint_without_local
 
 
 @pytest.mark.parametrize(
-    ("source", "expected_text", "expect_rows"),
+    ("source", "expected_state", "expected_text", "expect_rows"),
     [
-        ("api_cache", "cache", True),
-        ("api_cache_stale", "stale", True),
-        (read_models.API_UNAVAILABLE_SOURCE, "unavailable", False),
+        ("api_cache", "api_cache", "cache", True),
+        ("api_cache_stale", read_models.API_UNAVAILABLE_SOURCE, "unavailable", False),
+        (
+            read_models.API_UNAVAILABLE_SOURCE,
+            read_models.API_UNAVAILABLE_SOURCE,
+            "unavailable",
+            False,
+        ),
     ],
 )
 def test_cloud_analysis_ui_states_are_explicit_and_never_fall_back_locally(
@@ -193,6 +213,7 @@ def test_cloud_analysis_ui_states_are_explicit_and_never_fall_back_locally(
     monkeypatch,
     qapp,
     source,
+    expected_state,
     expected_text,
     expect_rows,
 ) -> None:
@@ -213,12 +234,10 @@ def test_cloud_analysis_ui_states_are_explicit_and_never_fall_back_locally(
 
     assert _wait_until(
         qapp,
-        lambda: getattr(window, "_business_api_analysis_projection_state", "") == source,
+        lambda: getattr(window, "_business_api_analysis_projection_state", "")
+        == expected_state,
     )
     rows = window._v2_dyn_grid.grid_model().rows()
     assert bool(rows) is expect_rows
-    if source == "api_cache_stale":
-        assert all(row.readonly_override for row in rows)
-        assert "stale" in rows[0].tooltips["cc_code"].casefold()
     assert expected_text in window.lbl_table_hint.text().casefold()
     assert "local" not in " ".join(row.row_id for row in rows).casefold()

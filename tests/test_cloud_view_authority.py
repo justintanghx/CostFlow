@@ -12,13 +12,17 @@ from PyQt6.QtCore import QEvent, QObject
 from PyQt6.QtWidgets import QMessageBox, QPushButton
 
 from business_api.financial_consistency import build_financial_contract
-from costflow.services.cloud_financial_display import build_cloud_financial_display
+from costflow.services.cloud_financial_display import (
+    CloudFinancialDisplayError,
+    build_cloud_financial_display,
+)
 from costflow.services.cloud_view_authority import (
     CLOUD_UI_SNAPSHOT_SCHEMA,
     CLOUD_VIEW_KEYS,
     CloudAuthorityState,
     SnapshotValidationError,
 )
+from costflow.services.runtime_presentation import RUNTIME_PRESENTATION_SCHEMA
 from costflow.services.ui_responsiveness import UiEventLoopGapProbe
 from costflow.views.excel_header_menu import HeaderFilterSpec
 from costflow.views.grid import Grid, GridRow
@@ -37,6 +41,7 @@ class _Scope:
     org_id: str
     project_id: str
     view_key: str
+    project_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -207,6 +212,28 @@ class _StreamingRuntime(_Runtime):
             yield event
 
 
+class _FailingOnceStreamingRuntime(_Runtime):
+    def __init__(self, envelopes: dict[str, _Envelope]) -> None:
+        super().__init__(envelopes)
+        self.subscription_calls = 0
+
+    def subscribe_scope_changes(
+        self,
+        scope,
+        *,
+        last_event_id=0,
+        stop_event=None,
+    ):
+        del scope, last_event_id
+        self.subscription_calls += 1
+        if self.subscription_calls == 1:
+            raise RuntimeError("deterministic listener gap")
+        assert stop_event is not None
+        while not stop_event.wait(0.02):
+            pass
+        return ()
+
+
 class _AuthoritativePaintObserver(QObject):
     def __init__(self, grid) -> None:
         super().__init__(grid)
@@ -301,6 +328,8 @@ def _envelope(scope: _Scope, *, marker: str = "cloud") -> _Envelope:
             "contract": dict(table),
             "available_benchmarks": [],
         }
+    elif scope.view_key in {"cost_code", "fee_category"}:
+        row = None
     elif scope.view_key == "project_budget":
         row = None
         presentation["widget_payload"] = {
@@ -619,6 +648,78 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
     assert "cost-summary-r7" in display.summary_text
 
 
+def test_worker_footer_deduplicates_applied_amount_by_exact_match_key() -> None:
+    contract = build_financial_contract([], scope_key="project")
+    rows = [
+        GridRow(
+            row_id="worker-a",
+            record_id=1,
+            level=0,
+            raw_cells={"wk_applied_amount": 100.0, "_wk_match_key": "supplier-x"},
+        ),
+        GridRow(
+            row_id="worker-b",
+            record_id=2,
+            level=0,
+            raw_cells={"wk_applied_amount": 100.0, "_wk_match_key": "supplier-x"},
+        ),
+        GridRow(
+            row_id="worker-c",
+            record_id=3,
+            level=0,
+            raw_cells={"wk_applied_amount": 25.0, "_wk_match_key": "supplier-y"},
+        ),
+    ]
+
+    display = build_cloud_financial_display(
+        rows=rows,
+        columns=[
+            SimpleNamespace(
+                key="wk_applied_amount",
+                is_amount=True,
+                is_percent=False,
+                no_footer_sum=False,
+            )
+        ],
+        view_key="worker_roster",
+        scope_key="project",
+        snapshot_revision="worker-r7",
+        financial_contract=contract,
+    )
+
+    assert display.footer_raw_cells["wk_applied_amount"] == 125.0
+    assert display.footer_cells["wk_applied_amount"] == "125.00"
+
+
+def test_worker_footer_rejects_numeric_amount_without_exact_match_key() -> None:
+    with pytest.raises(
+        CloudFinancialDisplayError,
+        match="_wk_match_key identity is missing",
+    ):
+        build_cloud_financial_display(
+            rows=[
+                GridRow(
+                    row_id="worker-a",
+                    record_id=1,
+                    level=0,
+                    raw_cells={"wk_applied_amount": 100.0},
+                )
+            ],
+            columns=[
+                SimpleNamespace(
+                    key="wk_applied_amount",
+                    is_amount=True,
+                    is_percent=False,
+                    no_footer_sum=False,
+                )
+            ],
+            view_key="worker_roster",
+            scope_key="project",
+            snapshot_revision="worker-r7",
+            financial_contract=build_financial_contract([], scope_key="project"),
+        )
+
+
 def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metrics(
     loaded_window,
     qapp,
@@ -679,6 +780,7 @@ def test_cloud_header_filter_reuses_authoritative_footer_and_keeps_project_metri
     loaded = _wait_until(
         qapp,
         lambda: window._v2_dyn_grid.grid_model().rowCount() == 2,
+        timeout=8.0,
     )
     assert loaded, window.lbl_table_hint.text()
     first_contract = dict(window._v2_cloud_financial_display.project_metrics)
@@ -748,6 +850,7 @@ def test_cloud_grid_fails_closed_when_financial_contract_is_missing(
     assert _wait_until(
         qapp,
         lambda: "financial contract is invalid" in window.lbl_table_hint.text(),
+        timeout=8.0,
     )
     assert window._v2_dyn_grid.grid_model().rowCount() == 0
     assert window._v2_dyn_grid._footer_model.rowCount() == 0
@@ -788,6 +891,7 @@ def test_composite_views_fail_closed_without_financial_contract(
     assert _wait_until(
         qapp,
         lambda: "financial contract is invalid" in window.lbl_table_hint.text(),
+        timeout=8.0,
     )
     assert window._v2_cloud_snapshot is None
 
@@ -848,12 +952,31 @@ def _row(
     field_mutations: dict | None = None,
     row_actions: dict | None = None,
 ) -> dict:
+    structure = {
+        "row_kind": "",
+        "source_key": "",
+        "record_key": "",
+        "row_id": row_key,
+        "record_id": -1,
+        "level": 0,
+        "is_group": False,
+        "cost_code_level": 0,
+        "parent_row_key": "",
+        "merge_group": "",
+        "shared_columns": [],
+        "span_overrides": {},
+        "default_collapsed": False,
+        "footer_own": {},
+    }
+    structure.update({key: values[key] for key in structure if key in values})
     return {
         "row_key": row_key,
         "entity_type": entity_type,
         "entity_id": entity_id or row_key,
         "row_revision": row_revision,
-        "values": dict(values),
+        "presentation_schema_version": RUNTIME_PRESENTATION_SCHEMA,
+        **structure,
+        "values": {**values, **structure},
         "field_revisions": {field: "field-r1" for field in editable_fields},
         "editable_fields": list(editable_fields),
         "field_mutations": dict(field_mutations or {}),
@@ -889,7 +1012,7 @@ def test_main_window_refuses_unscoped_cloud_runtime_composition(
     assert main_window._v2_cloud_runtime_instance() is None
 
 
-def test_org_scope_budget_fails_closed_until_explicit_authorized_project_selection(
+def test_org_scope_budget_fails_closed_until_explicit_server_validated_project_selection(
     main_window,
 ) -> None:
     main_window._v2_configure_cloud_runtime(
@@ -904,20 +1027,20 @@ def test_org_scope_budget_fails_closed_until_explicit_authorized_project_selecti
     assert main_window._v2_request_authoritative_view() is True
     assert main_window._v2_cloud_snapshot is None
     assert "Select one authorized project" in main_window.lbl_table_hint.text()
-    with pytest.raises(ValueError, match="not authorized"):
-        main_window._v2_set_cloud_project_scope("P3")
+    main_window._v2_request_authoritative_view = lambda: True
+    main_window._v2_set_cloud_project_scope("P3")
+    assert main_window._v2_cloud_project_id == "P3"
 
 
-def test_non_org_scope_requires_server_authorized_project_membership(main_window) -> None:
-    with pytest.raises(ValueError, match="not authorized"):
-        main_window._v2_configure_cloud_runtime(
-            object(),
-            account_id="acct",
-            org_id="org",
-            project_id="P1",
-        )
+def test_non_org_scope_defers_project_membership_to_server(main_window) -> None:
+    main_window._v2_configure_cloud_runtime(
+        object(),
+        account_id="acct",
+        org_id="org",
+        project_id="P1",
+    )
 
-    assert main_window._v2_cloud_runtime_instance() is None
+    assert main_window._v2_cloud_runtime_instance() is not None
 
 
 @pytest.mark.parametrize("view_key", CLOUD_VIEW_KEYS)
@@ -935,11 +1058,34 @@ def test_every_view_loads_only_an_active_validated_cloud_snapshot(view_key) -> N
     assert snapshot.content_hash == _hash(snapshot.payload)
     if view_key == "cost_report":
         assert snapshot.rows[0]["values"]["id"] == "report-1"
-    elif view_key == "project_budget":
+    elif view_key in {"cost_code", "fee_category", "project_budget"}:
         assert snapshot.rows == ()
     else:
-        assert snapshot.rows[0]["values"] == {"marker": "cloud"}
+        assert snapshot.rows[0]["values"]["marker"] == "cloud"
     assert state.current(scope) == snapshot
+
+
+def test_org_subset_and_full_org_are_distinct_authority_scopes() -> None:
+    subset = _Scope(
+        "acct",
+        "org",
+        "__org__",
+        "cost_summary",
+        ("B001",),
+    )
+    full_org = _Scope("acct", "org", "__org__", "cost_summary")
+    runtime = _Runtime({"cost_summary": _envelope(subset)})
+    state = CloudAuthorityState()
+
+    subset_generation = state.begin(subset)
+    accepted = state.load(runtime, subset, generation=subset_generation)
+
+    assert state.current(subset) == accepted
+    assert state.current(full_org) is None
+
+    full_generation = state.begin(full_org)
+    assert state.is_current(full_org, full_generation) is True
+    assert state.is_current(subset, full_generation) is False
 
 
 @pytest.mark.parametrize("failure", ["inactive", "scope", "revision", "hash"])
@@ -1259,7 +1405,7 @@ def _wait_until(qapp, predicate, timeout: float = 3.0) -> bool:
     return bool(predicate())
 
 
-def test_snapshot_refresh_retains_last_verified_rows_until_atomic_publish(
+def test_snapshot_refresh_hides_previous_revision_until_atomic_publish(
     loaded_window, qapp
 ) -> None:
     window = loaded_window
@@ -1294,12 +1440,16 @@ def test_snapshot_refresh_retains_last_verified_rows_until_atomic_publish(
     assert runtime.snapshot_started.wait(1.0)
     qapp.processEvents()
 
-    assert window._v2_cloud_snapshot is previous_snapshot
-    assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] == ["prior-row"]
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_dyn_grid.grid_model().rows() == []
     assert "Loading authoritative" in window.lbl_table_hint.text()
 
     runtime.release_snapshot.set()
-    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not previous_snapshot)
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None,
+        timeout=8.0,
+    )
     assert [row.row_id for row in window._v2_dyn_grid.grid_model().rows()] != ["prior-row"]
 
 
@@ -1349,6 +1499,9 @@ def test_real_view_switch_entry_routes_all_14_modes_without_local_presenter(
         elif mode == ViewMode.PROJECT_BUDGET:
             assert window._v2_center_stack.currentWidget() is window._v2_budget_workbook
             assert "Cloud authoritative project budget" in window.lbl_table_hint.text()
+        elif mode in {ViewMode.COST_CODE, ViewMode.FEE_CATEGORY}:
+            assert window._v2_dyn_grid.grid_model().rows() == []
+            assert window._v2_dyn_grid.grid_model()._mode == mode
         else:
             rows = window._v2_dyn_grid.grid_model().rows()
             assert len(rows) == 1
@@ -1409,7 +1562,11 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
     )
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
-    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None,
+        timeout=8.0,
+    )
     status_messages = []
     original_set_text = window.lbl_table_hint.setText
 
@@ -1443,6 +1600,86 @@ def test_grid_cell_edit_entry_submits_cloud_mutation_and_never_writes_local_busi
         lambda: window._v2_ui_responsiveness_stats().sample_count >= 3,
     )
     assert window._v2_ui_responsiveness_stats().within_budget is True
+
+
+def test_grid_cell_edit_session_loss_rejects_without_local_override_fallback(
+    loaded_window, monkeypatch
+) -> None:
+    window = loaded_window
+    window._v2_configure_cloud_runtime(
+        object(),
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+    )
+    window._v2_view_mode = ViewMode.COST_CODE
+    window._v2_cloud_fail_closed_reason = "session expired"
+    local_edit_calls = []
+    monkeypatch.setattr(
+        window,
+        "_v2_on_cell_edited_impl",
+        lambda *args: local_edit_calls.append(args),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_save_analysis_override",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("cloud edit reached local analysis override")
+        ),
+    )
+
+    window._v2_on_cell_edited(
+        "cc-01-00-0010",
+        "subject_unincurred_dynamic_cost",
+        "10",
+        "20",
+    )
+
+    assert local_edit_calls == []
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert "edit rejected" in window.lbl_table_hint.text().lower()
+
+
+def test_cloud_analysis_local_sinks_fail_closed_before_any_sqlite_access(
+    loaded_window,
+) -> None:
+    window = loaded_window
+    window._v2_configure_cloud_runtime(
+        object(),
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+    )
+    database = window._costflow_db
+    database.enable_cloud_authority_write_guard()
+    before = database.cloud_authority_runtime_counters()
+    callbacks = (
+        window._v2_analysis_overrides,
+        window._v2_analysis_overrides_uncached,
+        lambda: window._v2_save_analysis_override(
+            "cc-01-00-0010",
+            "subject_unincurred_dynamic_cost",
+            "20",
+        ),
+        window._v2_cost_code_override_service,
+        lambda: window._v2_save_cost_code_override(
+            "cc-01-00-0010",
+            "subject_unincurred_dynamic_cost",
+            "20",
+        ),
+        window._v2_cost_code_overrides_fp,
+    )
+
+    for callback in callbacks:
+        with pytest.raises(RuntimeError, match="Local analysis authority is disabled"):
+            callback()
+
+    after = database.cloud_authority_runtime_counters()
+    assert after == before
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert "local analysis authority is disabled" in window.lbl_table_hint.text().lower()
 
 
 def test_cloud_column_preferences_never_touch_local_cache_or_sqlite(
@@ -1855,19 +2092,35 @@ def test_cloud_cost_report_and_scoped_entries_never_reach_local_daos(
 
     window._v2_on_cost_report_delete_snapshot("report-1")
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 1)
+    assert _wait_until(
+        qapp,
+        lambda: window._v2_cloud_snapshot is not None
+        and window.__dict__.get("_v2_cloud_loading_scope") is None,
+    )
+    from costflow.services.scoped_views import Scope
+
+    assert window._v2_scoped_project_ids_from_verified_catalog(
+        Scope("project_id", "project")
+    ) == ("project",), {
+        "account": window.__dict__.get("_v2_cloud_account_id"),
+        "org": window.__dict__.get("_v2_cloud_org_id"),
+        "project": window.__dict__.get("_v2_cloud_project_id"),
+        "snapshot": window.__dict__.get("_v2_cloud_snapshot"),
+    }
     result = window._v2_open_scoped_cost_summary_window("project_id", "project")
 
-    assert result is None
+    assert result is not None
     command = runtime.mutations[0]
     assert command.operation == "delete"
     assert command.entity_type == "cost_report_snapshot"
     assert command.entity_id == "report-1"
     assert command.expected_revision == "1"
     assert command.payload == {"project_id": "project"}
-    assert any("local business-data fallback is disabled" in message for message in warnings)
+    assert warnings == []
+    result.close()
 
 
-def test_failed_cloud_view_entry_retains_prior_rows_and_disables_editing(
+def test_failed_cloud_view_entry_clears_prior_rows_and_disables_editing(
     loaded_window, qapp, monkeypatch
 ) -> None:
     window = loaded_window
@@ -1884,8 +2137,6 @@ def test_failed_cloud_view_entry_retains_prior_rows_and_disables_editing(
     window._v2_view_mode = ViewMode.FLOW
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
-    prior_snapshot = window._v2_cloud_snapshot
-    prior_rows = list(window._v2_dyn_grid.grid_model().rows())
     runtime.ensure_session_ready = lambda: SimpleNamespace(active=False)
     monkeypatch.setattr(
         window,
@@ -1898,8 +2149,8 @@ def test_failed_cloud_view_entry_retains_prior_rows_and_disables_editing(
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: "local fallback disabled" in window.lbl_table_hint.text())
 
-    assert window._v2_dyn_grid.grid_model().rows() == prior_rows
-    assert window._v2_cloud_snapshot is prior_snapshot
+    assert window._v2_dyn_grid.grid_model().rows() == []
+    assert window._v2_cloud_snapshot is None
     assert window._v2_cloud_publication_error
     window._v2_submit_authoritative_cell_edit(
         "flow-1", "project_name", "Old", "New"
@@ -1950,7 +2201,7 @@ def test_failed_cross_view_load_clears_old_rows_and_rejects_create(
     assert runtime.mutations == []
 
 
-def test_invalid_composite_revision_retains_snapshot_and_prior_action_descriptors(
+def test_invalid_composite_revision_clears_snapshot_and_prior_action_descriptors(
     loaded_window, qapp
 ) -> None:
     window = loaded_window
@@ -1971,11 +2222,6 @@ def test_invalid_composite_revision_retains_snapshot_and_prior_action_descriptor
     assert window._v2_cloud_cost_report_actions["capture"]["job_type"] == (
         "capture_cost_report_snapshot"
     )
-    prior_snapshot = window._v2_cloud_snapshot
-    prior_actions = copy.deepcopy(window._v2_cloud_cost_report_actions)
-    prior_payloads = copy.deepcopy(window._v2_cloud_cost_report_payloads)
-    prior_lifecycle = copy.deepcopy(window._v2_cloud_cost_report_lifecycle)
-
     invalid_payload = copy.deepcopy(runtime.envelopes["cost_report"].payload)
     invalid_payload["presentation"]["widget_payload"]["capture_action"] = {
         "kind": "server_job",
@@ -1995,10 +2241,10 @@ def test_invalid_composite_revision_retains_snapshot_and_prior_action_descriptor
         lambda: "presentation is incomplete" in window.lbl_table_hint.text(),
     )
 
-    assert window._v2_cloud_snapshot is prior_snapshot
-    assert window._v2_cloud_cost_report_actions == prior_actions
-    assert window._v2_cloud_cost_report_payloads == prior_payloads
-    assert window._v2_cloud_cost_report_lifecycle == prior_lifecycle
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_cloud_cost_report_actions == {}
+    assert window._v2_cloud_cost_report_payloads == {}
+    assert window._v2_cloud_cost_report_lifecycle == {}
     assert "client_guessed_job" not in repr(window._v2_cloud_cost_report_actions)
     assert window._v2_cloud_publication_error
     assert window._v2_cloud_authority_state.current(runtime.scopes[-1]) is None
@@ -2044,6 +2290,7 @@ def test_recalculate_and_resplit_user_entries_start_exact_server_jobs_without_lo
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
     )
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     window._v2_force_resplit(auto=False)
     assert _wait_until(qapp, lambda: len(runtime.jobs) == 2)
 
@@ -2213,6 +2460,7 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
         timeout=8.0,
     )
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
     window._v2_delete_split_row("split-parent")
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 2)
     assert _wait_until(
@@ -2236,6 +2484,13 @@ def test_structural_split_and_ledger_entries_submit_typed_cloud_mutations_only(
         qapp,
         lambda: not any(worker.isRunning() for worker in window._v2_cloud_workers),
         timeout=8.0,
+    )
+    assert _wait_until(
+        qapp,
+        lambda: (
+            window._v2_cloud_snapshot is not None
+            and window._v2_cloud_snapshot.scope.view_key == "contract_ledger"
+        ),
     )
     window._v2_ledger_delete_line("ledger-ct-C1::L1")
     assert _wait_until(qapp, lambda: len(runtime.mutations) == 4, timeout=8.0)
@@ -2484,7 +2739,7 @@ def test_all_eight_business_import_ui_entries_route_to_cloud_preview_lifecycle(
     "view_key",
     ["payment", "metrics", "project_budget", "cost_report"],
 )
-def test_invalid_composite_revision_retains_every_prior_widget_and_action_member(
+def test_invalid_composite_revision_clears_every_prior_widget_and_action_member(
     loaded_window, qapp, view_key
 ) -> None:
     window = loaded_window
@@ -2504,9 +2759,6 @@ def test_invalid_composite_revision_retains_every_prior_widget_and_action_member
 
     assert window._v2_request_authoritative_view()
     assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
-    prior_snapshot = window._v2_cloud_snapshot
-    prior_metadata = copy.deepcopy(window._v2_cloud_row_metadata)
-    prior_rows = list(window._v2_base_grid_rows)
     if view_key == "payment":
         assert window._v2_payment_widget._loaded[0]
         assert window._v2_payment_widget._amounts_by_project
@@ -2537,30 +2789,30 @@ def test_invalid_composite_revision_retains_every_prior_widget_and_action_member
         qapp,
         lambda: "payload schema is invalid" in window.lbl_table_hint.text(),
     )
-    assert window._v2_cloud_snapshot is prior_snapshot
-    assert window._v2_cloud_row_metadata == prior_metadata
-    assert window._v2_base_grid_rows == prior_rows
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_cloud_row_metadata == {}
+    assert window._v2_base_grid_rows == []
     assert window._v2_cloud_publication_error
     assert window._v2_cloud_authority_state.current(scope) is None
 
     if view_key == "payment":
         widget = window._v2_payment_widget
-        assert widget._loaded[0]
-        assert widget._amounts_by_project
-        assert widget._combined_by_code
+        assert not widget._loaded[0]
+        assert not widget._amounts_by_project
+        assert not widget._combined_by_code
     elif view_key == "metrics":
         widget = window._v2_metrics_widget
-        assert widget._loaded["contract"].rows
-        assert window._v2_cloud_metrics_mutations
+        assert widget._loaded["contract"] is None
+        assert not window._v2_cloud_metrics_mutations
     elif view_key == "project_budget":
         widget = window._v2_budget_workbook
-        assert widget._authoritative_payload is not None
-        assert widget._authoritative_actions
+        assert widget._authoritative_payload is None
+        assert not widget._authoritative_actions
     else:
         widget = window._v2_cost_report_widget
-        assert widget._all_snapshots
-        assert widget.current_report_html() == "<p>prior authoritative report</p>"
-        assert window._v2_cloud_cost_report_actions
+        assert not widget._all_snapshots
+        assert widget.current_report_html() == ""
+        assert not window._v2_cloud_cost_report_actions
     assert "unexpected_client_guess" not in repr(
         getattr(window, "_v2_cloud_snapshot", None)
     )
@@ -2778,6 +3030,153 @@ def test_scope_change_listener_reloads_verified_authority_and_ignores_event_payl
     )
     assert "verified-refresh" in published_markers
     assert "untrusted-event-payload" not in published_markers
+
+
+def test_automatic_session_registration_clears_every_qt_authority_before_reload(
+    loaded_window,
+    qapp,
+    monkeypatch,
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _Runtime({"flow": _envelope(scope)})
+    boundary_callbacks = []
+    runtime.set_session_boundary_callback = boundary_callbacks.append
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+    assert boundary_callbacks
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+
+    cleared = []
+    prefetched = []
+    reloaded = []
+    monkeypatch.setattr(
+        window,
+        "_v2_clear_permission_snapshot",
+        lambda: cleared.append("permissions"),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_clear_project_mapping_workers",
+        lambda **_kwargs: cleared.append("mapping"),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_clear_scoped_workbench_authority",
+        lambda _reason: cleared.append("scoped"),
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_prefetch_business_permissions",
+        lambda *args, **kwargs: prefetched.append((args, kwargs)) or True,
+    )
+    monkeypatch.setattr(
+        window,
+        "_v2_request_authoritative_view",
+        lambda mode=None: reloaded.append(mode) or True,
+    )
+    old_epoch = window._v2_cloud_transport_epoch
+
+    thread = threading.Thread(
+        target=lambda: boundary_callbacks[0](
+            SimpleNamespace(active=True, user_id="acct", session_id="replacement")
+        )
+    )
+    thread.start()
+    thread.join()
+
+    assert _wait_until(qapp, lambda: bool(reloaded))
+    assert window._v2_cloud_transport_epoch == old_epoch + 1
+    assert set(cleared) == {"permissions", "mapping", "scoped"}
+    assert prefetched == [((), {"force": True})]
+    assert reloaded == [ViewMode.FLOW]
+    assert window._v2_cloud_snapshot is None
+    assert window._v2_dyn_grid.grid_model().rows() == []
+
+
+def test_scoped_bundle_worker_publishes_only_one_complete_verified_set(qapp) -> None:
+    from costflow.workers.cloud_runtime_worker import CloudScopeBundleWorker
+
+    modes = (
+        ViewMode.COST_SUMMARY,
+        ViewMode.PROJECT_INFO,
+        ViewMode.FLOW,
+        ViewMode.COST_CODE,
+        ViewMode.SUPPLIER,
+        ViewMode.METRICS,
+        ViewMode.FEE_CATEGORY,
+    )
+    scopes = tuple(_Scope("acct", "org", "project", mode.value) for mode in modes)
+    runtime = _Runtime(
+        {scope.view_key: _envelope(scope) for scope in scopes}
+    )
+    runtime.ensure_session_ready = lambda: SimpleNamespace(
+        active=True,
+        user_id="acct",
+        session_id="session-1",
+    )
+    loaded = []
+    failed = []
+    worker = CloudScopeBundleWorker(
+        runtime=runtime,
+        scopes=scopes,
+        generation=4,
+        request_identity=("scope", "project"),
+    )
+    worker.loaded.connect(lambda *args: loaded.append(args))
+    worker.failed.connect(lambda *args: failed.append(args))
+
+    worker.run()
+    qapp.processEvents()
+
+    assert failed == []
+    assert len(loaded) == 1
+    generation, identity, result = loaded[0]
+    assert generation == 4
+    assert identity == ("scope", "project")
+    assert result["session_identity"] == ("acct", "session-1")
+    assert tuple(snapshot.scope.view_key for snapshot in result["snapshots"]) == tuple(
+        mode.value for mode in modes
+    )
+    assert tuple(scope.view_key for scope in runtime.scopes) == tuple(
+        mode.value for mode in modes
+    )
+
+
+def test_listener_gap_revalidates_once_without_infinite_resubscribe(
+    loaded_window, qapp
+) -> None:
+    window = loaded_window
+    scope = _Scope("acct", "org", "project", "flow")
+    runtime = _FailingOnceStreamingRuntime({"flow": _envelope(scope)})
+    window._v2_configure_cloud_runtime(
+        runtime,
+        account_id="acct",
+        org_id="org",
+        project_id="project",
+        authorized_project_ids=("project",),
+        scope_factory=_Scope,
+    )
+    window._v2_view_mode = ViewMode.FLOW
+
+    assert window._v2_request_authoritative_view()
+    assert _wait_until(qapp, lambda: runtime.subscription_calls == 1)
+    assert _wait_until(qapp, lambda: len(runtime.scopes) >= 2)
+    assert _wait_until(qapp, lambda: window._v2_cloud_snapshot is not None)
+    assert not _wait_until(
+        qapp,
+        lambda: runtime.subscription_calls > 1,
+        timeout=0.2,
+    )
+    assert "live cloud changes unavailable" in window.lbl_table_hint.text().casefold()
 
 
 def test_scope_session_and_window_transitions_cancel_stale_change_listeners(

@@ -1,28 +1,29 @@
-# Supabase and Local SQLite Data Foundation
+# PostgreSQL Shared-Business Authority and Local Private State
 
-This document defines the target cloud schema, local mirror strategy, sync keys,
-audit keys and migration rules for the CostFlow redesign.
+This document defines the CostFlow 2.2.2 PostgreSQL schema authority, revision
+and audit keys, Ramp identity v2, and the narrow local-private allowlist.
 
 ## Architecture Position
 
-Supabase stores shared business state. SQLite remains the desktop cache and
-source import store.
+PostgreSQL is the sole shared-business authority. Shipping clients access it
+through Business/Admin API read models, mutations and jobs. SQLite is not a
+shared-business cache, import store, write-behind queue or fallback.
 
 ```mermaid
 flowchart LR
-  sourceSites["Speed Lark / Payment Lark / Ramp"] --> localDownload["Client Download"]
-  localDownload --> sqliteFlow["SQLite flow_transactions"]
-  sqliteFlow --> localServices["Local Formula / Recognition Services"]
-  localServices --> sqliteMirror["SQLite Cloud Mirror Tables"]
-  sqliteMirror --> syncQueue["SQLite sync_queue"]
-  syncQueue --> supabase["Supabase Postgres"]
-  supabase --> otherClients["Other Client Mirrors"]
+  userFile["User-selected source artifact"] --> qt["Qt import entry"]
+  qt --> api["Business API preview / confirm"]
+  api --> postgres["Authoritative PostgreSQL"]
+  postgres --> jobs["Server recognition / split / projection jobs"]
+  jobs --> snapshots["Atomic revision-bound snapshots"]
+  snapshots --> clients["Verified client snapshots"]
 ```
 
-The default design does not upload full source tables to Supabase. It syncs
-version metadata, fingerprints, user edits, mappings, budgets, contracts,
-reports, permissions and audit history. Each client downloads source data from
-the original websites when a newer source version is detected.
+Full authoritative source rows, mappings, overlays, budgets, contracts,
+projections, reports, permissions, revisions and audit history live in
+PostgreSQL. A client may locally retain only allowlisted device/private state
+and explicit user exports. No shared-business `SyncEngine`, `sync_queue`,
+conflict inbox or local fallback is part of the shipping architecture.
 
 ## Global Columns
 
@@ -39,8 +40,8 @@ Every cloud business table must include:
 - `is_deleted boolean not null default false`.
 - `deleted_at timestamptz`.
 
-SQLite mirror tables should include the same logical columns. `uuid` can be
-stored as `TEXT`.
+UUIDs are the stable internal ownership keys. Project/vendor display numbers
+are not recognition or ownership keys.
 
 ## Identity and Permission Tables
 
@@ -56,7 +57,7 @@ Stores user profile and approval state.
 | `email` | text | Login email |
 | `status` | text | `pending`, `active`, `disabled` |
 | `created_at` | timestamptz |  |
-| `approved_by` | uuid | Admin approver |
+| `approved_by` | uuid | Super-admin approver; legacy `admin` is canonicalized |
 | `approved_at` | timestamptz |  |
 
 ### `user_roles`
@@ -65,18 +66,20 @@ Stores user profile and approval state.
 | --- | --- | --- |
 | `user_id` | uuid |  |
 | `org_id` | uuid |  |
-| `role` | text | `super_admin`, `admin`, `special_editor`, `editor`, `guest` |
+| `role` | text | Assignable: `super_admin`, `editor`, `guest`; legacy aliases canonicalize on read/write |
 
-Role order:
+Role contract:
 
-- `super_admin`: all permissions, including system configuration and admin
+- `super_admin`: all permissions, including system configuration and user
   management.
-- `admin`: user approval, permissions, templates, custom columns, master data,
-  reports. Cannot remove super admins or change system-level configuration.
-- `special_editor`: can edit all business data, cannot manage users,
-  permissions or system settings.
-- `editor`: can edit business data within assigned project/scope.
-- `guest`: approved scoped read-only access by default.
+- `editor`: ordinary business operations allowed by the frozen PRODUCT
+  manifest and edit scope.
+- `guest`: read-only by default; an explicit per-user rule may grant a normal
+  business operation.
+- legacy `admin` → `super_admin`; legacy `special_editor` → `editor`.
+
+Every active role reads all non-hidden business data. Project and operation
+scope restrict edits only.
 
 ### `user_project_permissions`
 
@@ -183,51 +186,58 @@ Maps raw payee names to Vendor master rows.
 
 Unique key: `(org_id, raw_vendor_name)`.
 
-## Source Version Tables
+## Authoritative Source Tables
 
-### `source_version_records`
+### `source_transactions`
 
-Cloud table used to notify clients of newer source exports.
+Stores complete authoritative normalized source facts. All source kinds retain
+their existing approved identity contract; Ramp additionally uses identity v2.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `source_key` | text | `speed_lark`, `payment_lark`, `ramp` |
-| `version_id` | text | Unique version identifier |
-| `source_updated_at` | timestamptz | Source/export timestamp |
-| `artifact_name` | text | Downloaded file name |
-| `artifact_hash` | text | Full file hash |
-| `row_count` | integer |  |
-| `insert_count` | integer | Difference summary |
-| `update_count` | integer | Difference summary |
-| `delete_or_missing_count` | integer | Review only, no hard delete |
-| `row_fingerprint_hash` | text | Hash of row fingerprint collection |
-| `created_by` | uuid | User that refreshed |
-
-Unique key: `(org_id, source_key, version_id)`.
-
-### `source_row_fingerprints`
-
-Stores row-level fingerprints, not full source rows.
-
-| Column | Type |
-| --- | --- |
 | `source_key` | text |
-| `version_id` | text |
 | `record_key` | text |
-| `row_hash` | text |
+| `source_form_key` | text | Ramp only: `other_ramp` or `construction_ramp`; adapter/provenance/retirement scope |
+| `identity_version` | text | Ramp: `ramp.identity.v2` |
+| `transaction_parent_hash` | text | SHA-256 of trimmed required Ramp `Receipts Link` |
+| `canonical_fingerprint` | text | Stable Ramp line match group; excludes amount and Link |
+| `occurrence_ordinal` | bigint | Persisted global Ramp ordinal; never renumbered/reused |
+| `raw_row_hash` | text | Full original header/value audit hash |
+| `canonical_content_hash` | text | Versioned canonical business content hash |
+| `raw_json` | jsonb | Complete source row |
+| `retirement_reason` | text | Tombstone reason; history is retained |
+| `revision` | bigint | Authoritative OCC/revision binding |
 
-### `source_import_versions`
+Ramp unique identity:
 
-Client import batch metadata and rollback anchor.
+```text
+(org_id, source_key, transaction_parent_hash,
+ canonical_fingerprint, occurrence_ordinal)
+```
 
-| Column | Type |
-| --- | --- |
-| `source_key` | text |
-| `version_id` | text |
-| `client_id` | text |
-| `imported_at` | timestamptz |
-| `affected_record_keys` | jsonb |
-| `rollback_payload_ref` | text |
+### `source_import_batches`
+
+Stores preview/confirm, idempotency and audit receipts:
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `source_key` | text | Source family |
+| `source_form_key` | text | Ramp form provenance |
+| `file_sha256` | text | Exact uploaded artifact |
+| `raw_multiset_hash` | text | Raw audit multiset |
+| `canonical_multiset_hash` | text | Canonical business multiset |
+| `base_revision` | bigint | Preview/confirm OCC base |
+| `idempotency_key` | text | Request idempotency |
+| `business_changed` | boolean | False for exact/no-business-change retransmission |
+| `receipt_status` | text | Preview/confirmed/rejected/audit-only |
+
+### Migration 042
+
+Migration 042 is additive and idempotent after migration 041. It adds the Ramp
+identity columns above to `source_transactions`, the receipt fields above to
+`source_import_batches`, and indexes for Ramp identity plus form-scoped
+retirement. It never physically deletes source rows, manual overlays, splits,
+revisions, audit or restoration history.
 
 ## Budget Tables
 
@@ -259,8 +269,10 @@ Client import batch metadata and rollback anchor.
 | `import_batch_id` | uuid |
 
 Unique key: `(org_id, project_id, scope_cost_code, import_batch_id)` for
-history. The active budget can be selected by latest non-deleted batch or by a
-separate active flag if needed.
+history. The authoritative version contract permits at most one current workbook
+budget per project/scope. Multiple current versions fail closed; no current
+workbook version falls back to active legacy rows, then zero. Code must not
+silently select the latest row.
 
 ## Cost Overrides and Custom Columns
 
@@ -411,39 +423,49 @@ Stores worker name, trade, rate and mapped scope cost code.
 | `resolved_by` | uuid |
 | `resolved_at` | timestamptz |
 
-## Local SQLite Mirror Strategy
+## Local Persistence Allowlist
 
-SQLite keeps:
+Shipping local persistence is an explicit field/table allowlist, not a mirror
+strategy:
 
-- `flow_transactions` as the local source fact table.
-- Physical `recognized_project_*` and `recognized_vendor_*` columns.
-- `cloud_*` mirror tables for Supabase business tables.
-- `sync_queue` for local-first reliable writes.
-- `audit_log` and `conflict_log` local copies.
+- device settings, language and window layout;
+- credential references (never plaintext credentials);
+- encrypted validation metadata for a server-verified revision;
+- redacted diagnostics and updater metadata; and
+- user-requested downloads/exports.
 
-Local writes follow this order:
+`translation_cache` and `downloads_index` are permitted only after field-level
+evidence proves they contain no shared-business content. A verified snapshot
+may remain in process for UI filtering/sorting/formatting within its verified
+revision; it is not durable offline authority.
 
-1. Write local business table.
-2. Write `audit_log`.
-3. Write `sync_queue`.
-4. Push to Supabase when online or when the user syncs.
+Shipping reachability and runtime counters must prove:
 
-Remote pulls follow this order:
+```text
+shared-business SQLite reads   = 0
+shared-business SQLite writes  = 0
+shared-business fallback       = 0
+SyncEngine / sync_queue        = 0
+local recognition/split/finance compute = 0
+```
 
-1. Pull changed rows by `updated_at` and `revision`.
-2. Detect conflicts against local pending changes.
-3. Apply non-conflicting changes.
-4. Record conflicts and present them to the user if needed.
+When session-ready, reconnecting, recovering an SSE gap or observing a revision
+change, the client verifies the online manifest/hash. If verification fails or
+the client is offline, stale shared-business data is not displayed and business
+editing/import confirmation is disabled.
 
 ## RLS Principles
 
-- Super admins can access all rows in their `org_id`.
-- Admins can manage users, templates, custom columns and business data, but not
-  super admin membership or system configuration.
-- Special editors can edit all business data but not users, permissions or
-  system configuration.
-- Editors can read/edit only assigned project scopes.
-- Guests can read only approved scopes.
+- Every active user can read all non-hidden business rows in the organization.
+- Super admins can manage users, permissions, templates, custom columns,
+  business data and protected system configuration.
+- Editors may mutate only operations and project scopes granted by the frozen
+  PRODUCT manifest and edit rules.
+- Guests are read-only by default; explicit per-user rules may grant ordinary
+  business operations, never protected administration.
+- Legacy `admin` and `special_editor` values are canonicalized before policy
+  evaluation.
 
 Every business table must include `org_id`, and project-scoped tables must be
-checked against `user_project_permissions`.
+checked against `user_project_permissions` for mutations. Those rows do not
+narrow the active-user read policy for non-hidden business data.

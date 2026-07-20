@@ -129,7 +129,11 @@ class SourceIngestionTest(unittest.TestCase):
             with zipfile.ZipFile(zip_path, "w") as archive:
                 archive.write(csv_path, "ramp.csv")
 
-            rows = transform_artifact_to_flow_rows(SOURCE_RAMP, zip_path)
+            rows = transform_artifact_to_flow_rows(
+                SOURCE_RAMP,
+                zip_path,
+                form_key="other_ramp",
+            )
 
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["source_key"], SOURCE_RAMP)
@@ -212,11 +216,20 @@ class SourceIngestionTest(unittest.TestCase):
                     stream.write(",".join(headers) + "\n")
                     stream.write(",".join(values) + "\n")
 
-            first = transform_artifact_to_flow_rows(SOURCE_RAMP, first_path)[0]
-            second = transform_artifact_to_flow_rows(SOURCE_RAMP, second_path)[0]
+            first = transform_artifact_to_flow_rows(
+                SOURCE_RAMP,
+                first_path,
+                form_key="other_ramp",
+            )[0]
+            second = transform_artifact_to_flow_rows(
+                SOURCE_RAMP,
+                second_path,
+                form_key="construction_ramp",
+            )[0]
 
-        self.assertEqual(first["record_key"], second["record_key"])
-        self.assertEqual(first["source_content_hash"], second["source_content_hash"])
+        self.assertEqual(first["canonical_fingerprint"], second["canonical_fingerprint"])
+        self.assertTrue(first["record_key_provisional"])
+        self.assertTrue(second["record_key_provisional"])
         self.assertEqual(first["desc_cost_code"], "04-02-0010 Concrete")
         self.assertEqual(first["desc_cost_code"], second["desc_cost_code"])
         self.assertEqual(first["sw_cost_code"], second["sw_cost_code"])
@@ -237,10 +250,10 @@ class SourceIngestionTest(unittest.TestCase):
             "Cost Code",
         ]
         second_headers = [
-            "Sage Intacct Cost Code",
+            "Cost Code",
             "Amount",
             "Merchant Name",
-            "Sage Intacct Cost Code ID",
+            "Cost Code ID",
             "Receipts Link",
             "Transaction Date",
             "Intacct Project",
@@ -296,7 +309,11 @@ class SourceIngestionTest(unittest.TestCase):
                 archive.write(first_path, "a/first.csv")
                 archive.write(second_path, "b/second.csv")
 
-            rows = transform_artifact_to_flow_rows(SOURCE_RAMP, zip_path)
+            rows = transform_artifact_to_flow_rows(
+                SOURCE_RAMP,
+                zip_path,
+                form_key="other_ramp",
+            )
 
         self.assertEqual(len(rows), 2)
         by_amount = {row["amount"]: row for row in rows}
@@ -340,11 +357,20 @@ class SourceIngestionTest(unittest.TestCase):
                 writer.writerow(headers)
                 writer.writerows([values, values, values])
 
-            rows = transform_artifact_to_flow_rows(SOURCE_RAMP, path)
+            rows = transform_artifact_to_flow_rows(
+                SOURCE_RAMP,
+                path,
+                form_key="other_ramp",
+            )
 
         self.assertEqual(len(rows), 3)
         self.assertEqual(len({row["record_key"] for row in rows}), 3)
-        self.assertEqual({row["occurrence_ordinal"] for row in rows}, {1, 2, 3})
+        self.assertEqual({row["occurrence_ordinal"] for row in rows}, {0})
+        self.assertEqual(
+            {row["provisional_occurrence_ordinal"] for row in rows},
+            {1, 2, 3},
+        )
+        self.assertEqual({row["record_key_provisional"] for row in rows}, {True})
         self.assertEqual(len({row["line_fingerprint"] for row in rows}), 1)
         self.assertEqual(len({row["source_content_hash"] for row in rows}), 1)
 
@@ -392,9 +418,17 @@ class SourceIngestionTest(unittest.TestCase):
                     writer.writerow(values)
 
             with self.assertRaisesRegex(ValueError, "conflicting aliases"):
-                transform_artifact_to_flow_rows(SOURCE_RAMP, conflict_path)
+                transform_artifact_to_flow_rows(
+                    SOURCE_RAMP,
+                    conflict_path,
+                    form_key="other_ramp",
+                )
             with self.assertRaisesRegex(ValueError, "duplicate headers"):
-                transform_artifact_to_flow_rows(SOURCE_RAMP, duplicate_path)
+                transform_artifact_to_flow_rows(
+                    SOURCE_RAMP,
+                    duplicate_path,
+                    form_key="other_ramp",
+                )
 
     def test_ramp_raw_provenance_is_not_part_of_record_identity(self):
         headers = [
@@ -432,8 +466,16 @@ class SourceIngestionTest(unittest.TestCase):
                     writer = csv.writer(stream)
                     writer.writerow(headers)
                     writer.writerow(values)
-            first = transform_artifact_to_flow_rows(SOURCE_RAMP, paths[0])[0]
-            second = transform_artifact_to_flow_rows(SOURCE_RAMP, paths[1])[0]
+            first = transform_artifact_to_flow_rows(
+                SOURCE_RAMP,
+                paths[0],
+                form_key="other_ramp",
+            )[0]
+            second = transform_artifact_to_flow_rows(
+                SOURCE_RAMP,
+                paths[1],
+                form_key="other_ramp",
+            )[0]
 
         self.assertEqual(first["record_key"], second["record_key"])
         self.assertEqual(first["source_content_hash"], second["source_content_hash"])

@@ -305,6 +305,73 @@ class PostgresImportLifecycleStore:
             raise RuntimeError("preview confirmation has an active apply lease")
         return self._run(row)
 
+    async def replace_preview(
+        self,
+        *,
+        run_id: str,
+        org_id: str,
+        user_id: str,
+        token: str,
+        base_revision: int,
+        replacement_token: str,
+        preview_report: dict[str, Any],
+        preview_metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Atomically replace an unresolved preview with a resolved preview."""
+
+        if not str(replacement_token or "").strip():
+            raise ValueError("replacement preview token is required")
+        conn = await self._connection()
+        async with conn:
+            async with conn.cursor() as cur:
+                row = await self._locked_run(
+                    cur,
+                    run_id,
+                    org_id=org_id,
+                    user_id=user_id,
+                )
+                if row is None:
+                    raise KeyError(run_id)
+                if str(row.get("status") or "") != "awaiting_confirmation":
+                    raise RuntimeError(
+                        "only an awaiting import preview can be replaced"
+                    )
+                if int(row.get("base_revision") or 0) != int(base_revision):
+                    raise RuntimeError("base revision is stale")
+                expected_hash = str(row.get("preview_token_hash") or "")
+                if not expected_hash or not secrets.compare_digest(
+                    expected_hash,
+                    self._token_hash(token),
+                ):
+                    raise RuntimeError("preview confirmation token is invalid")
+                await cur.execute(
+                    f"""
+                    /* lifecycle:replace_preview */
+                    update file_import_runs
+                    set preview_token_hash = %s,
+                        preview_report = %s,
+                        preview_metadata = %s,
+                        updated_at = now()
+                    where run_id = %s and org_id = %s and user_id = %s
+                      and status = 'awaiting_confirmation'
+                    returning {self._SELECT_COLUMNS}
+                    """,
+                    (
+                        self._token_hash(replacement_token),
+                        self._json_param(preview_report),
+                        self._json_param(preview_metadata),
+                        str(run_id),
+                        str(org_id),
+                        str(user_id),
+                    ),
+                )
+                row = await cur.fetchone()
+        if row is None:
+            raise RuntimeError(
+                "import state changed before preview replacement"
+            )
+        return self._run(row)
+
     async def renew_claim(
         self,
         *,

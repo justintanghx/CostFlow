@@ -100,6 +100,108 @@ def test_raw_import_sends_explicit_snapshot_mode(tmp_path) -> None:
     assert seen["X-CostFlow-Import-Mode"] == "snapshot"
 
 
+def test_raw_ramp_import_sends_complete_form_identity_contract(tmp_path) -> None:
+    path = tmp_path / "ramp.csv"
+    path.write_bytes(b"ramp")
+    seen = {}
+
+    def transport(_method, _url, headers, body_chunks, _timeout):
+        list(body_chunks)
+        seen.update(headers)
+        return 200, _preview_body()
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        transport=transport,
+    )
+    client.upload(
+        RawImportRequest(
+            import_type="source_ramp",
+            file_path=str(path),
+            org_id="org-1",
+            actor_session_id="session-1",
+            idempotency_key="ramp-import-1",
+            base_revision=23,
+            import_mode="snapshot",
+            form_key="construction_ramp",
+            snapshot_mode="complete_form",
+            identity_version="ramp.identity.v2",
+        )
+    )
+
+    assert seen["Idempotency-Key"] == "ramp-import-1"
+    assert seen["X-CostFlow-Base-Revision"] == "23"
+    assert seen["X-CostFlow-Import-Mode"] == "snapshot"
+    assert seen["X-CostFlow-Form-Key"] == "construction_ramp"
+    assert seen["X-CostFlow-Snapshot-Mode"] == "complete_form"
+    assert seen["X-CostFlow-Identity-Version"] == "ramp.identity.v2"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"form_key": ""},
+        {"form_key": "unknown"},
+        {"snapshot_mode": "incremental"},
+        {"identity_version": "ramp.identity.v1"},
+        {"import_mode": "incremental"},
+    ],
+)
+def test_raw_ramp_import_rejects_incomplete_identity_contract(
+    tmp_path,
+    overrides,
+) -> None:
+    path = tmp_path / "ramp.csv"
+    path.write_bytes(b"ramp")
+    request = {
+        "import_type": "source_ramp",
+        "file_path": str(path),
+        "org_id": "org-1",
+        "actor_session_id": "session-1",
+        "idempotency_key": "ramp-import-1",
+        "import_mode": "snapshot",
+        "form_key": "other_ramp",
+        "snapshot_mode": "complete_form",
+        "identity_version": "ramp.identity.v2",
+    }
+    request.update(overrides)
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        transport=lambda *_args: (_ for _ in ()).throw(
+            AssertionError("invalid Ramp request must not reach transport")
+        ),
+    )
+
+    with pytest.raises(ValueError, match="source_ramp"):
+        client.upload(RawImportRequest(**request))
+
+
+def test_non_ramp_request_rejects_ramp_only_contract_fields(tmp_path) -> None:
+    path = tmp_path / "speed.xlsx"
+    path.write_bytes(b"speed")
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        transport=lambda *_args: (_ for _ in ()).throw(
+            AssertionError("invalid non-Ramp request must not reach transport")
+        ),
+    )
+
+    with pytest.raises(ValueError, match="Ramp-only"):
+        client.upload(
+            RawImportRequest(
+                **{
+                    **_request(str(path)).__dict__,
+                    "form_key": "other_ramp",
+                    "snapshot_mode": "complete_form",
+                    "identity_version": "ramp.identity.v2",
+                }
+            )
+        )
+
+
 def test_raw_import_cancellation_stops_before_next_chunk(tmp_path) -> None:
     path = tmp_path / "upload.xlsx"
     path.write_bytes(b"abcdef")
@@ -218,6 +320,81 @@ def test_confirm_retries_stably_and_is_idempotent(tmp_path) -> None:
             separators=(",", ":"),
         ).encode()
     )
+
+
+def test_confirm_uses_dedicated_timeout_without_changing_upload_or_cancel(
+    tmp_path,
+) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    seen: list[tuple[str, float]] = []
+
+    def transport(_method, url, _headers, body_chunks, timeout):
+        list(body_chunks)
+        seen.append((url, timeout))
+        if url.endswith("/imports/files"):
+            return 200, _preview_body()
+        if url.endswith("/confirm"):
+            return 200, b'{"ok":true,"revision":8}'
+        return 200, b'{"run_id":"run-1","status":"cancelled"}'
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        transport=transport,
+        timeout_seconds=30.0,
+        confirm_timeout_seconds=300.0,
+    )
+    request = _request(str(path))
+
+    client.upload(request)
+    client.confirm(
+        request,
+        run_id="run-1",
+        preview_token="preview-token",
+    )
+    client.cancel(request, run_id="run-1")
+
+    assert [(url.rsplit("/", 1)[-1], timeout) for url, timeout in seen] == [
+        ("files", 30.0),
+        ("confirm", 300.0),
+        ("cancel", 30.0),
+    ]
+
+
+def test_confirm_binds_explicit_ramp_resolutions_to_request_body(tmp_path) -> None:
+    path = tmp_path / "ramp.csv"
+    path.write_bytes(b"ramp")
+    seen = []
+
+    def transport(method, url, headers, body_chunks, _timeout):
+        seen.append((method, url, dict(headers), b"".join(body_chunks)))
+        return 200, b'{"ok":true,"revision":8}'
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        transport=transport,
+    )
+    resolution = {
+        "ambiguity_id": "a" * 64,
+        "pairs": [{"existing_record_key": "old-1", "incoming_index": 3}],
+        "as_new_incoming_indexes": [4],
+        "retire_existing_record_keys": ["old-2"],
+    }
+
+    client.confirm(
+        _request(str(path), "ramp-resolution"),
+        run_id="run-ramp",
+        preview_token="token-ramp",
+        ramp_resolutions=[resolution],
+    )
+
+    assert json.loads(seen[0][3]) == {
+        "preview_token": "token-ramp",
+        "base_revision": 7,
+        "ramp_resolutions": [resolution],
+    }
 
 
 def test_cancel_preview_is_authenticated_and_idempotent(tmp_path) -> None:
@@ -359,6 +536,59 @@ def test_worker_is_explicit_preview_then_confirm_or_cancel(tmp_path) -> None:
     assert paths[-1].endswith("/imports/files/run-1/cancel")
 
 
+def test_worker_uses_replacement_token_for_second_ramp_confirmation(
+    tmp_path,
+) -> None:
+    path = tmp_path / "ramp.csv"
+    path.write_bytes(b"ramp")
+    confirmation_bodies: list[dict] = []
+
+    def transport(_method, url, _headers, body_chunks, _timeout):
+        body = b"".join(body_chunks)
+        if url.endswith("/imports/files"):
+            return 200, _preview_body(token="token-1")
+        confirmation_bodies.append(json.loads(body))
+        if len(confirmation_bodies) == 1:
+            return (
+                200,
+                _preview_body(token="token-2"),
+            )
+        return 200, b'{"status":"succeeded","revision":8}'
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        transport=transport,
+    )
+    worker = RawFileImportWorker(
+        client,
+        _request(str(path), "two-step-ramp"),
+    )
+    resolution = {
+        "ambiguity_id": "a" * 64,
+        "pairs": [{"existing_record_key": "old", "incoming_index": 0}],
+        "as_new_incoming_indexes": [],
+        "retire_existing_record_keys": [],
+    }
+
+    worker.preview()
+    assert worker.confirm(ramp_resolutions=[resolution])[
+        "preview_token"
+    ] == "token-2"
+    assert worker.confirm() == {"status": "succeeded", "revision": 8}
+    assert confirmation_bodies == [
+        {
+            "preview_token": "token-1",
+            "base_revision": 7,
+            "ramp_resolutions": [resolution],
+        },
+        {
+            "preview_token": "token-2",
+            "base_revision": 7,
+        },
+    ]
+
+
 def test_cloud_import_builder_uses_public_hostname_verifying_tls(tmp_path) -> None:
     db = open_db(str(tmp_path / "cloud.db"))
 
@@ -411,10 +641,145 @@ def test_raw_import_reregisters_session_unknown_and_retries_once(tmp_path) -> No
     ]
 
 
+@pytest.mark.parametrize("action", ["upload", "confirm", "cancel"])
+def test_raw_import_session_reregistration_publishes_boundary_before_retry(
+    tmp_path,
+    action: str,
+) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    tokens = ["token-before"]
+    events = []
+    auth_failures = []
+    registered = {
+        "active": True,
+        "session_id": "session-1",
+        "user_id": "user-1",
+        "org_id": "org-1",
+        "project_ids": ["p1", "p2"],
+    }
+
+    def transport(_method, url, headers, body_chunks, _timeout):
+        events.append(("transport", headers["Authorization"], b"".join(body_chunks)))
+        if len([event for event in events if event[0] == "transport"]) == 1:
+            return 401, b'{"detail":{"code":"session_unknown","message":"register"}}'
+        if url.endswith("/confirm"):
+            return 200, b'{"ok":true,"revision":8}'
+        if url.endswith("/cancel"):
+            return 200, b'{"run_id":"run-1","status":"cancelled"}'
+        return 200, _preview_body()
+
+    def register():
+        events.append(("register",))
+        tokens[0] = "token-after"
+        return registered
+
+    def publish_boundary(ready):
+        events.append(("boundary", ready))
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: tokens[0],
+        session_registrar=register,
+        session_boundary_callback=publish_boundary,
+        auth_failure_callback=auth_failures.append,
+        transport=transport,
+        retries=0,
+    )
+    request = _request(str(path))
+
+    if action == "upload":
+        expected_body = b"xlsx"
+        result = client.upload(request)
+        assert result["run_id"] == "run-1"
+    elif action == "confirm":
+        expected_body = json.dumps(
+            {"preview_token": "preview-token", "base_revision": 7},
+            separators=(",", ":"),
+        ).encode()
+        assert client.confirm(
+            request,
+            run_id="run-1",
+            preview_token="preview-token",
+        ) == {"ok": True, "revision": 8}
+    else:
+        expected_body = json.dumps(
+            {"base_revision": 7, "idempotency_key": "idem-1"},
+            separators=(",", ":"),
+        ).encode()
+        assert client.cancel(request, run_id="run-1") == {
+            "run_id": "run-1",
+            "status": "cancelled",
+        }
+
+    assert events == [
+        ("transport", "Bearer token-before", expected_body),
+        ("register",),
+        ("boundary", registered),
+        ("transport", "Bearer token-after", expected_body),
+    ]
+    assert auth_failures == []
+
+
+def test_raw_import_session_boundary_failure_stops_before_retry(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    calls = []
+    auth_failures = []
+
+    def transport(_method, _url, _headers, body_chunks, _timeout):
+        calls.append(b"".join(body_chunks))
+        return 401, b'{"code":"session_unknown"}'
+
+    def reject_boundary(_ready):
+        raise RuntimeError("Qt boundary unavailable")
+
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        session_registrar=lambda: {"active": True},
+        session_boundary_callback=reject_boundary,
+        auth_failure_callback=auth_failures.append,
+        transport=transport,
+        retries=0,
+    )
+
+    with pytest.raises(RawImportFailed) as caught:
+        client.upload(_request(str(path)))
+
+    assert caught.value.code == "session_boundary_unavailable"
+    assert calls == [b"xlsx"]
+    assert auth_failures == [caught.value]
+
+
+def test_raw_import_final_auth_failure_publishes_auth_failure(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    auth_failures = []
+    client = RawFileImportClient(
+        base_url="https://api.test",
+        token_provider=lambda: "token",
+        auth_failure_callback=auth_failures.append,
+        transport=lambda _method, _url, _headers, body_chunks, _timeout: (
+            list(body_chunks),
+            (401, b'{"code":"authentication_failed","message":"sign in again"}'),
+        )[1],
+        retries=0,
+    )
+
+    with pytest.raises(RawImportFailed) as caught:
+        client.upload(_request(str(path)))
+
+    assert caught.value.code == "authentication_failed"
+    assert auth_failures == [caught.value]
+
+
 def test_raw_import_does_not_reregister_repeated_session_unknown(tmp_path) -> None:
     path = tmp_path / "upload.xlsx"
     path.write_bytes(b"xlsx")
     registrations = []
+    boundaries = []
+    auth_failures = []
     calls = []
 
     def transport(_method, _url, _headers, body_chunks, _timeout):
@@ -425,6 +790,8 @@ def test_raw_import_does_not_reregister_repeated_session_unknown(tmp_path) -> No
         base_url="https://api.test",
         token_provider=lambda: "token",
         session_registrar=lambda: registrations.append("register") or {"active": True},
+        session_boundary_callback=boundaries.append,
+        auth_failure_callback=auth_failures.append,
         transport=transport,
         retries=2,
     )
@@ -434,6 +801,8 @@ def test_raw_import_does_not_reregister_repeated_session_unknown(tmp_path) -> No
 
     assert caught.value.code == "session_unknown"
     assert registrations == ["register"]
+    assert boundaries == [{"active": True}]
+    assert auth_failures == [caught.value]
     assert calls == [b"xlsx", b"xlsx"]
 
 
@@ -443,8 +812,13 @@ def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path
     db = open_db(str(tmp_path / "cloud.db"))
 
     class _Cloud:
-        token = "token-before"
-        registrations = 0
+        def __init__(self):
+            self.token = "token-before"
+            self.registrations = 0
+            self.boundaries = []
+            self.auth_failures = []
+            self._costflow_business_api_session_boundary_callback = self.boundaries.append
+            self._costflow_business_api_auth_failure_callback = self.auth_failures.append
 
         def _access_token(self):
             return self.token
@@ -453,7 +827,7 @@ def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path
             assert force is True
             self.registrations += 1
             self.token = "token-after"
-            return {"active": True}
+            return {"active": True, "session_id": "session-1", "user_id": "user-1"}
 
     cloud = _Cloud()
     calls = []
@@ -480,3 +854,45 @@ def test_cloud_raw_import_builder_injects_active_session_reregistration(tmp_path
         ("Bearer token-before", b"xlsx"),
         ("Bearer token-after", b"xlsx"),
     ]
+    assert cloud.boundaries == [
+        {"active": True, "session_id": "session-1", "user_id": "user-1"}
+    ]
+    assert cloud.auth_failures == []
+
+
+def test_cloud_raw_import_builder_inherits_auth_failure_callback(tmp_path) -> None:
+    path = tmp_path / "upload.xlsx"
+    path.write_bytes(b"xlsx")
+    db = open_db(str(tmp_path / "cloud.db"))
+
+    class _Cloud:
+        def __init__(self):
+            self.auth_failures = []
+            self._costflow_business_api_session_boundary_callback = lambda _ready: None
+            self._costflow_business_api_auth_failure_callback = self.auth_failures.append
+
+        @staticmethod
+        def _access_token():
+            return "token"
+
+        @staticmethod
+        def ensure_active_session(*, force):
+            raise AssertionError(f"unexpected session registration: {force}")
+
+    cloud = _Cloud()
+    try:
+        client = build_raw_file_import_client_from_cloud(
+            db,
+            cloud,
+            transport=lambda _method, _url, _headers, body_chunks, _timeout: (
+                list(body_chunks),
+                (401, b'{"code":"authentication_failed"}'),
+            )[1],
+            retries=0,
+        )
+        with pytest.raises(RawImportFailed) as caught:
+            client.upload(_request(str(path)))
+    finally:
+        db.close()
+
+    assert cloud.auth_failures == [caught.value]

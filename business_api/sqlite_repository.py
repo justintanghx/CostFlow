@@ -652,20 +652,53 @@ class SQLiteBusinessRepository:
             has_more=len(window) > bounded_limit,
         )
 
-    async def run_queued_compute_jobs(self, *, max_jobs: int = 50) -> ComputeJobRunResponse:
+    async def run_queued_compute_jobs(
+        self,
+        *,
+        max_jobs: int = 50,
+        target_job_ids: tuple[str, ...] = (),
+    ) -> ComputeJobRunResponse:
         bounded_limit = max(1, min(int(max_jobs or 50), 200))
-        rows = self.db.fetchall(
-            """
-            SELECT job_id, job_type
-            FROM business_compute_jobs
-            WHERE status='queued'
-            ORDER BY created_at, job_id
-            LIMIT ?
-            """,
-            (bounded_limit,),
+        clean_targets = tuple(
+            str(job_id or "").strip() for job_id in target_job_ids
         )
+        if clean_targets and (
+            any(not job_id for job_id in clean_targets)
+            or len(set(clean_targets)) != len(clean_targets)
+            or len(clean_targets) > bounded_limit
+        ):
+            raise ValueError(
+                "target_job_ids must be unique, non-empty and within max_jobs"
+            )
         items: list[ComputeJobRunItem] = []
         with self.db.transaction(suppress_outbox=True):
+            if clean_targets:
+                placeholders = ",".join("?" for _value in clean_targets)
+                rows = self.db.fetchall(
+                    f"""
+                    SELECT job_id, job_type
+                    FROM business_compute_jobs
+                    WHERE status='queued' AND job_id IN ({placeholders})
+                    """,
+                    clean_targets,
+                )
+                rows_by_id = {
+                    str(row["job_id"] or ""): row for row in rows
+                }
+                if set(rows_by_id) != set(clean_targets):
+                    return ComputeJobRunResponse()
+                rows = [rows_by_id[job_id] for job_id in clean_targets]
+            else:
+                rows = self.db.fetchall(
+                    """
+                    SELECT job_id, job_type
+                    FROM business_compute_jobs
+                    WHERE status='queued'
+                    ORDER BY created_at, job_id
+                    LIMIT ?
+                    """,
+                    (bounded_limit,),
+                )
             for row in rows:
                 result = execute_compute_job(str(row["job_type"] or ""))
                 job_id = str(row["job_id"] or "")

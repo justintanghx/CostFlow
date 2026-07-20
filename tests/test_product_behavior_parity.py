@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts import phase9_product_behavior_parity as gate
+from scripts import phase9_product_behavior_runner as product_runner
 from scripts.product_behavior_runtime_required import canonical_sha256
 
 
@@ -44,7 +46,7 @@ def history_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     (repo / "costflow" / "views").mkdir(parents=True)
     (repo / "tests").mkdir()
-    (repo / "costflow" / "__init__.py").write_text('__version__ = "2.1.27"\n', encoding="utf-8")
+    (repo / "costflow" / "__init__.py").write_text('__version__ = "2.2.0"\n', encoding="utf-8")
     (repo / "costflow" / "views" / "unchanged.py").write_text(
         "def build_unchanged():\n"
         "    stable_button = QPushButton('Stable')\n"
@@ -90,11 +92,45 @@ def history_repo(tmp_path: Path) -> tuple[Path, str, str, str, str]:
     return repo, old_commit, old_tree, current_commit, current_tree
 
 
-def _mini_contract() -> dict:
+def _mini_contract(repo: Path | None = None, ref: str | None = None) -> dict:
+    if repo is not None and ref is not None:
+        baseline_commit = _git(repo, "rev-parse", f"{ref}^{{commit}}")
+        baseline_tree = _git(repo, "rev-parse", f"{baseline_commit}^{{tree}}")
+        baseline_tag = None
+    else:
+        baseline_commit = "265c93fef12035a72bce302b5893c74e7985a879"
+        baseline_tree = "bf7be04e6233a6638cdacbd2206dafef0a1e9759"
+        baseline_tag = "v2.2.0-phase9"
     return {
         "schema": "costflow.product_behavior_parity.contract.v1",
-        "expected_oracle_version": "2.1.27",
-        "forbidden_oracle_versions": ["2.2.0", "2.2.1"],
+        "feature_baseline": {
+            "role": "PRODUCT_FEATURE_BASELINE",
+            "evidence_mode": "STATIC_REFERENCE_ONLY",
+            "version": "2.2.0",
+            "tag": baseline_tag,
+            "commit": baseline_commit,
+            "tree": baseline_tree,
+        },
+        "recognition_provenance": {
+            "role": "RECOGNITION_ONLY",
+            "version": "2.1.27",
+            "commit": "08a6e0c0662752ee8797a8a0af288ae02d3932a2",
+            "tree": "4edf410f21026441a88e772648a331e3187629db",
+            "rule_ids": [
+                "recognition.project",
+                "recognition.vendor",
+                "recognition.cost_code",
+            ],
+            "cost_code_scope": "includes_final_automatic_contract_alignment",
+            "reference_evidence": {
+                "role": "RECOGNITION_ONLY",
+                "file_name": "old-reference-observations-r2.json",
+                "sha256": (
+                    "EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627"
+                ),
+            },
+        },
+        "forbidden_product_feature_baseline_versions": ["2.1.27", "2.2.1"],
         "inventory_categories": [
             "view_mode",
             "qaction",
@@ -170,8 +206,10 @@ def _confirmed_identity(repo: Path, old_commit: str, old_tree: str, asset: Path)
     return {
         "schema": "costflow.product_behavior_oracle_identity.v1",
         "status": "CONFIRMED_BY_USER",
-        "confirmation_ref": "user-decision-2.1.27-oracle-A",
-        "version": "2.1.27",
+        "confirmation_ref": "user-decision-2.2.0-feature-baseline",
+        "role": "PRODUCT_FEATURE_BASELINE",
+        "evidence_mode": "STATIC_REFERENCE_ONLY",
+        "version": "2.2.0",
         "commit": old_commit,
         "tree": old_tree,
         "tag": None,
@@ -276,11 +314,11 @@ def _load_entry_inventory(evidence: dict) -> dict:
     return json.loads(Path(evidence["entry_inventory"]["path"]).read_text(encoding="utf-8"))
 
 
-def test_runtime_required_manifest_skips_only_exact_static_equivalence(
+def test_runtime_required_manifest_keeps_v2_2_0_inventory_reference_only(
     history_repo: tuple[Path, str, str, str, str], tmp_path: Path
 ) -> None:
     repo, old_commit, _old_tree, current_commit, _current_tree = history_repo
-    contract = _mini_contract()
+    contract = _mini_contract(repo, old_commit)
     old_path, current_path, decisions_path, evidence_map_path = (
         _write_runtime_manifest_inputs(
             tmp_path,
@@ -303,19 +341,91 @@ def test_runtime_required_manifest_skips_only_exact_static_equivalence(
     )
 
     assert manifest["ready"] is True
-    assert "view:flow:enter" in manifest["runtime_required"]["old"]["operation_ids"]
-    assert "view.flow.structure" in manifest["runtime_required"]["old"]["scenario_ids"]
+    assert manifest["runtime_required"]["old"] == {
+        "operation_ids": [],
+        "scenario_ids": [],
+    }
+    assert "view:flow:enter" in manifest["runtime_required"]["current"]["operation_ids"]
+    assert "view.flow.structure" in manifest["runtime_required"]["current"]["scenario_ids"]
     skipped = {row["identity"] for row in manifest["satisfied_without_runtime"]}
     assert any(":stable:" in identity for identity in skipped)
-    old_required = set(manifest["runtime_required"]["old"]["operation_ids"])
-    assert all(f"inventory:{identity}" not in old_required for identity in skipped)
+    current_required = set(manifest["runtime_required"]["current"]["operation_ids"])
+    assert all(f"inventory:{identity}" not in current_required for identity in skipped)
+
+
+def _formal_business_binding(
+    root: Path,
+    *,
+    commit: str,
+    tree: str,
+) -> tuple[dict[str, str], dict[str, object]]:
+    input_files = {
+        "source_archive": root / "source.tar",
+        "canonical_snapshot": root / "canonical-snapshot.json",
+        "migration_ledger": root / "migration-ledger.json",
+        "fixture_manifest": root / "fixture-manifest.json",
+        "runtime_manifest": root / "runtime-manifest.json",
+    }
+    descriptors: dict[str, dict[str, object]] = {}
+    for name, path in input_files.items():
+        path.write_bytes(f"{name}\n".encode())
+        descriptors[name] = {
+            "path": str(path.resolve()),
+            "bytes": path.stat().st_size,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+    identity = {
+        "release_version": "2.2.2",
+        "commit": commit,
+        "tree": tree,
+        "source_archive_path": str(input_files["source_archive"].resolve()),
+        "source_archive_sha256": str(descriptors["source_archive"]["sha256"]),
+        "migration_ledger_hash": str(descriptors["migration_ledger"]["sha256"]),
+        "canonical_snapshot_sha256": str(
+            descriptors["canonical_snapshot"]["sha256"]
+        ),
+        "fixture_manifest_sha256": str(descriptors["fixture_manifest"]["sha256"]),
+        "runtime_manifest_sha256": str(descriptors["runtime_manifest"]["sha256"]),
+        "oracle_profile_hash": "e" * 64,
+        "database_fingerprint": "f" * 64,
+    }
+    scenario = root / "business-scenario.json"
+    scenario.write_text(
+        json.dumps(
+            {
+                "release_identity": identity,
+                "producer_inputs": {
+                    **descriptors,
+                    "oracle_profile_hash": identity["oracle_profile_hash"],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    business_gate = root / "business-gate.json"
+    business_gate.write_text(
+        json.dumps(
+            {
+                "gate": "BUSINESS_SEMANTIC_PARITY_GATE",
+                "ready": True,
+                "release_identity": identity,
+            }
+        ),
+        encoding="utf-8",
+    )
+    actual_identity, evidence = product_runner.bind_formal_business_evidence(
+        scenario,
+        business_gate,
+        expected_source={"commit": commit, "tree": tree},
+    )
+    return actual_identity, evidence
 
 
 def test_runtime_required_manifest_rejects_shrinking_and_forged_evidence_hash(
     history_repo: tuple[Path, str, str, str, str], tmp_path: Path
 ) -> None:
     repo, old_commit, _old_tree, current_commit, _current_tree = history_repo
-    contract = _mini_contract()
+    contract = _mini_contract(repo, old_commit)
     old_path, current_path, decisions_path, evidence_map_path = (
         _write_runtime_manifest_inputs(
             tmp_path,
@@ -336,7 +446,7 @@ def test_runtime_required_manifest_rejects_shrinking_and_forged_evidence_hash(
         evidence_map_path=evidence_map_path,
     )
     shrunk = json.loads(json.dumps(manifest))
-    shrunk["runtime_required"]["old"]["operation_ids"].pop()
+    shrunk["runtime_required"]["current"]["operation_ids"].pop()
     unsigned = dict(shrunk)
     unsigned.pop("content_fingerprint")
     shrunk["content_fingerprint"] = canonical_sha256(unsigned)
@@ -376,7 +486,7 @@ def test_runtime_required_gap_missing_from_runner_stays_unresolved(
     history_repo: tuple[Path, str, str, str, str], tmp_path: Path
 ) -> None:
     repo, old_commit, old_tree, current_commit, current_tree = history_repo
-    contract = _mini_contract()
+    contract = _mini_contract(repo, old_commit)
     old_asset = _write_old_asset(tmp_path / "CostFlow-2.1.27-full.nupkg")
     current_asset = tmp_path / "CostFlow-2.2.2.exe"
     current_asset.write_bytes(b"signed-current")
@@ -696,7 +806,7 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
         runtime_asset=asset,
         kind="old",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -705,7 +815,7 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
         runtime_asset=current_asset,
         kind="current",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
     current_evidence["scenarios"][0]["state"]["screenshot"] = "new.png"
 
@@ -717,7 +827,7 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
         old_evidence=old_evidence,
         current_evidence=current_evidence,
         decisions={"approved_changes": [], "known_bug_fixes": []},
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     assert preview["ready"] is False
@@ -758,7 +868,7 @@ def test_gate_classifies_static_and_runtime_differences_fail_closed(
         old_evidence=old_evidence,
         current_evidence=current_evidence,
         decisions=decisions,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     assert classified["counts"]["APPROVED_CHANGE"] >= 2
@@ -785,7 +895,7 @@ def test_gate_requires_structured_actual_operation_evidence(
         runtime_asset=asset,
         kind="old",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -794,7 +904,7 @@ def test_gate_requires_structured_actual_operation_evidence(
         runtime_asset=current_asset,
         kind="current",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
     current_evidence["scenarios"][1]["state"]["operations"]["filter"].pop("visible_record_ids")
 
@@ -815,7 +925,7 @@ def test_gate_requires_structured_actual_operation_evidence(
             ],
             "known_bug_fixes": [],
         },
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     assert report["ready"] is False
@@ -829,12 +939,12 @@ def test_gate_requires_structured_actual_operation_evidence(
 @pytest.mark.parametrize(
     ("status", "version"),
     [
-        ("UNRESOLVED", "2.1.27"),
-        ("CONFIRMED_BY_USER", "2.2.0"),
+        ("UNRESOLVED", "2.2.0"),
+        ("CONFIRMED_BY_USER", "2.1.27"),
         ("CONFIRMED_BY_USER", "2.2.1"),
     ],
 )
-def test_gate_rejects_unconfirmed_or_migration_era_oracle(
+def test_gate_rejects_unconfirmed_or_nonbaseline_feature_oracle(
     history_repo: tuple[Path, str, str, str, str],
     tmp_path: Path,
     status: str,
@@ -851,11 +961,93 @@ def test_gate_rejects_unconfirmed_or_migration_era_oracle(
         repo=repo,
         old_ref=old_commit,
         identity=identity,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     assert result["valid"] is False
     assert result["errors"]
+
+
+def test_release_product_contract_uses_exact_v2_2_0_static_feature_baseline() -> None:
+    repo = Path(__file__).parents[1]
+    contract = json.loads(
+        (repo / "scripts" / "product_behavior_parity_contract_v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    baseline = contract["feature_baseline"]
+    recognition = contract["recognition_provenance"]
+
+    assert baseline == {
+        "role": "PRODUCT_FEATURE_BASELINE",
+        "evidence_mode": "STATIC_REFERENCE_ONLY",
+        "version": "2.2.0",
+        "tag": "v2.2.0-phase9",
+        "commit": "265c93fef12035a72bce302b5893c74e7985a879",
+        "tree": "bf7be04e6233a6638cdacbd2206dafef0a1e9759",
+    }
+    assert recognition == {
+        "role": "RECOGNITION_ONLY",
+        "version": "2.1.27",
+        "commit": "08a6e0c0662752ee8797a8a0af288ae02d3932a2",
+        "tree": "4edf410f21026441a88e772648a331e3187629db",
+        "rule_ids": [
+            "recognition.project",
+            "recognition.vendor",
+            "recognition.cost_code",
+        ],
+        "cost_code_scope": "includes_final_automatic_contract_alignment",
+        "reference_evidence": {
+            "role": "RECOGNITION_ONLY",
+            "file_name": "old-reference-observations-r2.json",
+            "sha256": (
+                "EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627"
+            ),
+        },
+    }
+    identity = {
+        "schema": "costflow.product_behavior_oracle_identity.v1",
+        "status": "CONFIRMED_BY_USER",
+        "confirmation_ref": "user-approved-composite-oracle-2026-07-19",
+        **baseline,
+        "assets": [],
+    }
+
+    result = gate.validate_oracle_identity(
+        repo=repo,
+        old_ref="v2.2.0-phase9",
+        identity=identity,
+        contract=contract,
+    )
+    inventory = gate.build_entry_inventory(
+        repo=repo,
+        ref="v2.2.0-phase9",
+        contract=contract,
+    )
+
+    assert result["valid"] is True
+    assert inventory["binding"] == {
+        "commit": baseline["commit"],
+        "tree": baseline["tree"],
+    }
+    assert inventory["reference_role"] == "PRODUCT_FEATURE_BASELINE"
+
+    invalid = gate.validate_oracle_identity(
+        repo=repo,
+        old_ref=recognition["commit"],
+        identity={
+            "schema": "costflow.product_behavior_oracle_identity.v1",
+            "status": "CONFIRMED_BY_USER",
+            "confirmation_ref": "recognition-provenance-only",
+            **recognition,
+            "tag": None,
+            "tag_status": "ABSENT_CONFIRMED",
+            "assets": [],
+        },
+        contract=contract,
+    )
+    assert invalid["valid"] is False
+    assert any("product feature baseline" in error for error in invalid["errors"])
 
 
 def test_write_report_is_canonical_and_cli_red_exit_is_one(
@@ -877,7 +1069,7 @@ def test_write_report_is_canonical_and_cli_red_exit_is_one(
             runtime_asset=asset,
             kind="old",
             repo=repo,
-            contract=_mini_contract(),
+            contract=_mini_contract(repo, old_commit),
         ),
         "current": _runner_evidence(
             current_commit,
@@ -886,10 +1078,10 @@ def test_write_report_is_canonical_and_cli_red_exit_is_one(
             runtime_asset=current_asset,
             kind="current",
             repo=repo,
-            contract=_mini_contract(),
+            contract=_mini_contract(repo, old_commit),
         ),
         "decisions": {"approved_changes": [], "known_bug_fixes": []},
-        "contract": _mini_contract(),
+        "contract": _mini_contract(repo, old_commit),
     }.items():
         path = tmp_path / f"{name}.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
@@ -955,7 +1147,7 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
         runtime_asset=old_asset,
         kind="old",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
     old_evidence["scenarios"][0]["state"].pop("columns")
     current_evidence = _runner_evidence(
@@ -965,7 +1157,7 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
         runtime_asset=current_asset,
         kind="current",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     report = gate.evaluate_product_behavior(
@@ -976,7 +1168,7 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
         old_evidence=old_evidence,
         current_evidence=current_evidence,
         decisions={"approved_changes": [], "known_bug_fixes": []},
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     assert report["ready"] is False
@@ -997,7 +1189,7 @@ def test_gate_keeps_old_runtime_asset_unbound_and_requires_complete_old_state(
         old_evidence=old_evidence,
         current_evidence=current_evidence,
         decisions={"approved_changes": [], "known_bug_fixes": []},
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
     assert {
         "scenario": "<runtime_asset>",
@@ -1046,7 +1238,11 @@ def test_entry_inventory_expands_every_view_operation_and_static_ui_entry(
     history_repo: tuple[Path, str, str, str, str],
 ) -> None:
     repo, old_commit, old_tree, _current_commit, _current_tree = history_repo
-    inventory = gate.build_entry_inventory(repo=repo, ref=old_commit, contract=_mini_contract())
+    inventory = gate.build_entry_inventory(
+        repo=repo,
+        ref=old_commit,
+        contract=_mini_contract(repo, old_commit),
+    )
     operation_ids = {row["operation_id"] for row in inventory["operations"]}
 
     assert inventory["binding"] == {"commit": old_commit, "tree": old_tree}
@@ -1063,11 +1259,114 @@ def test_entry_inventory_expands_every_view_operation_and_static_ui_entry(
     assert all(len(row["static_fingerprint"]) == 64 for row in static_rows)
 
 
+def test_static_inventory_uses_explicit_qaction_semantic_id() -> None:
+    source = (
+        "def build(menu):\n"
+        "    action = QAction('Translated label', menu)\n"
+        "    action.setProperty('costflow_action_id', 'language.toggle')\n"
+        "    return action\n"
+    )
+    visitor = gate._InventoryVisitor(path="costflow/views/menu.py")
+    visitor.visit(ast.parse(source))
+
+    matching = [
+        row.as_dict()
+        for row in visitor.entries
+        if row.category == "qaction"
+        and row.attributes.get("action_id") == "language.toggle"
+    ]
+    assert len(matching) == 1
+    assert ":language.toggle:occurrence-" in matching[0]["id"]
+
+
+def test_static_inventory_excludes_synthetic_test_qt_controls(monkeypatch) -> None:
+    monkeypatch.setattr(
+        gate,
+        "_git_python_sources",
+        lambda _repo, _ref: iter(
+            [
+                (
+                    "tests/test_fake_ui.py",
+                    "def test_fake():\n"
+                    "    fake = QPushButton('Not product')\n"
+                    "    fake.setObjectName('fake_control')\n",
+                ),
+                (
+                    "costflow/views/real.py",
+                    "def build():\n"
+                    "    real = QPushButton('Product')\n"
+                    "    real.setObjectName('real_control')\n",
+                ),
+            ]
+        ),
+    )
+
+    inventory = gate.collect_static_inventory(
+        repo=Path("."),
+        ref="unused",
+        contract={"inventory_categories": ["button", "ui_test"]},
+    )
+
+    assert {
+        (row["category"], row["attributes"]["path"])
+        for row in inventory["entries"]
+    } == {
+        ("button", "costflow/views/real.py"),
+        ("ui_test", "tests/test_fake_ui.py"),
+    }
+
+
+def test_static_inventory_expands_declared_menu_helper_action_ids(monkeypatch) -> None:
+    monkeypatch.setattr(
+        gate,
+        "_git_python_sources",
+        lambda _repo, _ref: iter(
+            [
+                (
+                    "costflow/views/shell/top_menu_bar.py",
+                    "def build_menus(window, parent):\n"
+                    "    add(menu, 'Help', 'manual_import.format_help')\n"
+                    "    add_call(menu, 'Import', 'ask_manual_data_refresh', "
+                    "action_id='manual_import.source_file')\n",
+                ),
+                (
+                    "costflow/views/grid_context_menu.py",
+                    "def build(menu):\n"
+                    "    copy_action = menu.addAction('Copy')\n"
+                    "    copy_action.setProperty('costflow_action_id', "
+                    "'clipboard.copy_cell')\n"
+                    "    return GridContextMenuSection(actions=[\n"
+                    "        ('Open link', callback, True, 'source_row.open_link'),\n"
+                    "    ])\n",
+                ),
+            ]
+        ),
+    )
+
+    inventory = gate.collect_static_inventory(
+        repo=Path("."),
+        ref="unused",
+        contract={"inventory_categories": ["qaction", "context_menu"]},
+    )
+    action_ids = {
+        row["attributes"].get("action_id")
+        for row in inventory["entries"]
+        if row["attributes"].get("action_id")
+    }
+
+    assert action_ids == {
+        "manual_import.format_help",
+        "manual_import.source_file",
+        "clipboard.copy_cell",
+        "source_row.open_link",
+    }
+
+
 def test_entry_inventory_marks_only_confirmed_read_only_crud_not_applicable(
     history_repo: tuple[Path, str, str, str, str],
 ) -> None:
     repo, old_commit, _old_tree, _current_commit, _current_tree = history_repo
-    contract = _mini_contract()
+    contract = _mini_contract(repo, old_commit)
     contract["entry_operation_templates"] = [
         "enter",
         "create",
@@ -1196,7 +1495,7 @@ def test_not_applicable_operations_remain_explicit_in_terminal_matrix(
     history_repo: tuple[Path, str, str, str, str], tmp_path: Path
 ) -> None:
     repo, old_commit, old_tree, current_commit, current_tree = history_repo
-    contract = _mini_contract()
+    contract = _mini_contract(repo, old_commit)
     contract["entry_operation_templates"] = [
         "enter",
         "filter",
@@ -1313,7 +1612,7 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
         runtime_asset=old_asset,
         kind="old",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
     current_evidence = _runner_evidence(
         current_commit,
@@ -1322,7 +1621,7 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
         runtime_asset=current_asset,
         kind="current",
         repo=repo,
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     report = gate.evaluate_product_behavior(
@@ -1333,7 +1632,7 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
         old_evidence=old_evidence,
         current_evidence=current_evidence,
         decisions={"approved_changes": [], "known_bug_fixes": []},
-        contract=_mini_contract(),
+        contract=_mini_contract(repo, old_commit),
     )
 
     assert report["ready"] is False
@@ -1343,7 +1642,7 @@ def test_gate_rejects_different_fixture_bytes_between_runners(
     } in report["runtime_evidence_errors"]
 
 
-def test_prefreeze_behavior_closes_drift_without_claiming_performance(
+def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or_performance(
     history_repo: tuple[Path, str, str, str, str], tmp_path: Path
 ) -> None:
     repo, old_commit, old_tree, current_commit, current_tree = history_repo
@@ -1351,16 +1650,7 @@ def test_prefreeze_behavior_closes_drift_without_claiming_performance(
     current_asset = tmp_path / "CostFlow.py"
     current_asset.write_text("# exact current source candidate\n", encoding="utf-8")
     fixture = _write_fixture(tmp_path / "fixture.json")
-    contract = _mini_contract()
-    old_evidence = _runner_evidence(
-        old_commit,
-        old_tree,
-        fixture=fixture,
-        runtime_asset=old_asset,
-        kind="old",
-        repo=repo,
-        contract=contract,
-    )
+    contract = _mini_contract(repo, old_commit)
     current_evidence = _runner_evidence(
         current_commit,
         current_tree,
@@ -1370,13 +1660,23 @@ def test_prefreeze_behavior_closes_drift_without_claiming_performance(
         repo=repo,
         contract=contract,
     )
-    current_evidence["runner_phase"] = "behavior"
-    current_evidence["runtime_asset"].update(
-        {
-            "usage": "SOURCE_CANDIDATE_REAL_UI",
-            "signature": {"status": "NOT_APPLICABLE_PRE_FREEZE", "thumbprint": ""},
-        }
+    current_evidence["schema"] = "costflow.product_candidate_behavior.runner.v1"
+    current_evidence["runner_phase"] = "candidate_behavior"
+    current_evidence["evidence_type"] = "candidate_behavior"
+    current_evidence["source_asset"] = {
+        key: value
+        for key, value in current_evidence.pop("runtime_asset").items()
+        if key != "signature"
+    }
+    current_evidence["source_asset"]["usage"] = "SOURCE_CANDIDATE_REAL_UI"
+    release_binding, business_evidence = _formal_business_binding(
+        tmp_path,
+        commit=current_commit,
+        tree=current_tree,
     )
+    current_evidence["release_version"] = "2.2.2"
+    current_evidence["release_binding"] = release_binding
+    current_evidence["business_evidence"] = business_evidence
     for operation in current_evidence["entry_operations"]:
         operation.pop("measurements", None)
     count = len(current_evidence["entry_operations"])
@@ -1385,9 +1685,7 @@ def test_prefreeze_behavior_closes_drift_without_claiming_performance(
         "observed_count": count,
         "green_count": count,
         "red_count": 0,
-        "slowest_top_n": [],
-        "performance_target": "PENDING_FINAL_H",
-        "oracle_performance_usage": "REFERENCE_ONLY_NOT_MEASURED",
+        "coverage_percent": 100,
     }
     decisions = {
         "approved_changes": [
@@ -1415,17 +1713,71 @@ def test_prefreeze_behavior_closes_drift_without_claiming_performance(
         repo=repo,
         old_ref=old_commit,
         current_ref=current_commit,
-        oracle_identity=_confirmed_identity(repo, old_commit, old_tree, old_asset),
-        old_evidence=old_evidence,
+        oracle_identity={
+            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
+            "assets": [],
+        },
+        old_evidence={},
         current_evidence=current_evidence,
         decisions=decisions,
         contract=contract,
     )
 
     assert report["counts"]["MISSING_OR_DRIFTED"] == 0
-    assert report["behavior_ready"] is True
-    assert report["performance_ready"] is False
-    assert report["ready"] is False
-    assert report["performance_target"] == "PENDING_FINAL_H"
+    assert report["counts"]["UNRESOLVED"] == 0
+    assert report["schema"] == "costflow.product_candidate_behavior.report.v1"
+    assert report["gate_name"] == "PRODUCT_CANDIDATE_BEHAVIOR_GATE"
+    assert report["evidence_type"] == "candidate_behavior"
+    assert report["evidence_phase"] == "candidate_behavior"
+    assert report["status"] == "GREEN"
+    assert report["candidate_behavior_ready"] is True
+    assert report["ready"] is True
+    assert report["release_version"] == "2.2.2"
+    assert report["release_binding"] == release_binding
+    assert report["business_evidence"] == business_evidence
+    assert report["coverage"]["operations"]["percent"] == 100
+    assert report["coverage"]["scenarios"]["percent"] == 100
+    assert report["references"]["feature_inventory"]["version"] == "2.2.0"
+    assert report["references"]["feature_inventory"]["evidence_mode"] == (
+        "STATIC_REFERENCE_ONLY"
+    )
+    assert report["references"]["recognition"]["version"] == "2.1.27"
+    assert report["references"]["recognition"]["rule_ids"] == [
+        "recognition.project",
+        "recognition.vendor",
+        "recognition.cost_code",
+    ]
     assert all("stable_ms" not in row for row in report["entry_operation_matrix"])
-    assert report["slowest_top_n"] == []
+    candidate_keys = {
+        str(key)
+        for value in (report, *report["classifications"], *report["entry_operation_matrix"])
+        if isinstance(value, dict)
+        for key in value
+    }
+    assert "signature" not in candidate_keys
+    assert "measurements" not in candidate_keys
+    assert "performance_ready" not in candidate_keys
+    assert "performance_target" not in candidate_keys
+    assert "slowest_top_n" not in candidate_keys
+
+    Path(
+        business_evidence["producer_inputs"]["canonical_snapshot"]["path"]
+    ).write_bytes(b"tampered\n")
+    tampered = gate.evaluate_product_behavior(
+        repo=repo,
+        old_ref=old_commit,
+        current_ref=current_commit,
+        oracle_identity={
+            **_confirmed_identity(repo, old_commit, old_tree, old_asset),
+            "assets": [],
+        },
+        old_evidence={},
+        current_evidence=current_evidence,
+        decisions=decisions,
+        contract=contract,
+    )
+    assert tampered["ready"] is False
+    assert {
+        "scenario": "<formal_business_binding>",
+        "missing_path": "release_binding.actual_input_bytes",
+    } in tampered["runtime_evidence_errors"]

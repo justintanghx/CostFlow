@@ -252,6 +252,63 @@ def test_shadow_migrations_through_035_are_ready(shadow_admin_dsn: str) -> None:
     assert "where (is_leaf = true)" in normalized_index
 
 
+def test_historical_031_fingerprint_identity_converges_through_038(
+    shadow_admin_dsn: str,
+) -> None:
+    from scripts.phase9_shadow_gate import discover_migrations
+
+    schema = f"phase9_031_038_{uuid.uuid4().hex}"
+    migration_038 = {
+        migration.version: migration for migration in discover_migrations()
+    }["038"]
+    with _connect(shadow_admin_dsn, autocommit=True) as connection:
+        try:
+            connection.execute(f'create schema "{schema}"')
+            connection.execute(
+                f"""
+                create table "{schema}".business_source_fingerprint_outputs (
+                  output_revision bigint primary key,
+                  job_id text not null unique,
+                  source_key text not null default '',
+                  source_batch_id text not null default '',
+                  row_count bigint not null default 0
+                )
+                """
+            )
+            connection.execute(
+                migration_038.sql.replace("public.", f'"{schema}".')
+            )
+            constraints = connection.execute(
+                """
+                select contype, pg_get_constraintdef(oid)
+                from pg_constraint
+                where conrelid=%s::regclass
+                order by contype, pg_get_constraintdef(oid)
+                """,
+                (f"{schema}.business_source_fingerprint_outputs",),
+            ).fetchall()
+            scope_index = connection.execute(
+                """
+                select indexdef
+                from pg_indexes
+                where schemaname=%s
+                  and tablename='business_source_fingerprint_outputs'
+                  and indexname='idx_business_source_fingerprint_scope_revision'
+                """,
+                (schema,),
+            ).fetchone()
+        finally:
+            connection.execute(f'drop schema if exists "{schema}" cascade')
+
+    assert ("p", "PRIMARY KEY (job_id)") in constraints
+    assert all(
+        definition != "PRIMARY KEY (output_revision)"
+        for _kind, definition in constraints
+    )
+    assert scope_index is not None
+    assert "(source_key, output_revision)" in scope_index[0]
+
+
 def test_shadow_mapping_write_role_denies_delete_but_keeps_typed_operations(
     shadow_admin_dsn: str,
 ) -> None:

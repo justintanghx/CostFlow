@@ -18,6 +18,11 @@ SOURCE_SPEED_LARK = "speed_lark"
 SOURCE_PAYMENT_LARK = "payment_lark"
 SOURCE_RAMP = "ramp"
 SOURCE_PROJECT = "project"
+RAMP_FORM_KEYS = ("other_ramp", "construction_ramp")
+RAMP_SNAPSHOT_MODE = "complete_form"
+RAMP_IDENTITY_VERSION = "ramp.identity.v2"
+SOURCE_IMPORT_CONFIRM_TIMEOUT_SECONDS = 300.0
+COMPUTE_JOB_RUN_TIMEOUT_SECONDS = 300.0
 SOURCE_LABELS = {
     SOURCE_SPEED_LARK: "Speed Lark",
     SOURCE_PAYMENT_LARK: "Payment Lark",
@@ -50,10 +55,44 @@ DISPLAY_TYPE_MAP = {
 # state that cannot change another user's business result.
 CLOUD_AUTHORITY_LOCAL_WRITE_ALLOWLIST = frozenset(
     {
-        "downloads_index",
         "settings",
-        "translation_cache",
     }
+)
+
+# ``settings`` is the sole table that remains locally writable after the
+# PostgreSQL authority barrier.  It is still not a free-form escape hatch:
+# only device/runtime configuration keys that cannot change shared business
+# results are readable or writable in cloud-authority mode.
+CLOUD_AUTHORITY_DEVICE_SETTING_ALLOWLIST = frozenset(
+    {
+        "ai.gateway_url",
+        "ai.vision_source",
+        "cloud.admin_api_url",
+        "cloud.business_api_read_models",
+        "cloud.business_api_url",
+        "cloud.force_password_change",
+        "cloud.last_online_auth_ts",
+        "cloud.machine_id",
+        "cloud.password_enc",
+        "cloud.remember",
+        "cloud.remember_pw",
+        "cloud.supabase_anon_key",
+        "cloud.supabase_url",
+        "cloud.user_email",
+        "cloud.user_id",
+        "cloud.username",
+        "local_ai_base_url",
+        "local_ai_enabled",
+        "local_ai_model",
+        "ui_language",
+    }
+)
+CLOUD_AUTHORITY_DEVICE_SETTING_PREFIX_ALLOWLIST = (
+    "diagnostics.",
+    "perf.",
+    "ui.",
+    "update.",
+    "window.",
 )
 
 # Authoritative flow-projection runtime and exact staging-performance contract.
@@ -62,8 +101,14 @@ FLOW_PROJECTION_COPY_BUFFER_BYTES = 1024 * 1024
 FLOW_PROJECTION_PARALLEL_THRESHOLD = 2_000
 FLOW_PROJECTION_WORKER_LIMIT = 4
 FLOW_PROJECTION_RELEASE_VERSION = "2.2.2"
-FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES = 30_141
-FLOW_PROJECTION_EXPECTED_SPLIT_REFERENCE_ROWS = 43_315
+FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS = {
+    SOURCE_SPEED_LARK: 24_295,
+    SOURCE_PAYMENT_LARK: 2_770,
+    SOURCE_RAMP: 3_620,
+}
+FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCES = sum(
+    FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS.values()
+)
 FLOW_PROJECTION_PRODUCTION_TARGET_SECONDS = 15.0
 FLOW_PROJECTION_PRODUCTION_HARD_SECONDS = 30.0
 FLOW_PROJECTION_DOUBLE_TARGET_SECONDS = 30.0

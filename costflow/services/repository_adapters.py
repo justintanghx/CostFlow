@@ -1,4 +1,8 @@
-"""SQLite-backed adapters for architecture ports."""
+"""Retired SQLite business adapters retained for migration and tests only.
+
+They are not shipping-reachable in CostFlow 2.2.2; shared-business mutations
+must traverse the typed cloud API and PostgreSQL authority.
+"""
 
 from __future__ import annotations
 

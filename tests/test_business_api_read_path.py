@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -26,6 +27,33 @@ def _canonical_hash(value) -> str:
             separators=(",", ":"),
         ).encode("utf-8")
     ).hexdigest()
+
+
+def _denied_permission_snapshot(*_args, user_id, project_uids, **_kwargs):
+    from costflow.services.permission_contract import RULE_OVERRIDABLE_ACTIONS
+
+    decisions = {
+        (project_uid, action): read_models.EditBusinessPermissionResult(
+            allowed=False,
+            reason="api denied",
+            source="api_live",
+            snapshot_version="permission_self:test",
+        )
+        for project_uid in ("", *project_uids)
+        for action in RULE_OVERRIDABLE_ACTIONS
+    }
+    return read_models.BusinessPermissionSnapshotReadResult(
+        user_id=user_id,
+        project_uids=project_uids,
+        decisions=MappingProxyType(decisions),
+        source="api_live",
+        snapshot_versions=MappingProxyType(
+            {
+                project_uid: "permission_self:test"
+                for project_uid in ("", *project_uids)
+            }
+        ),
+    )
 
 
 def _source_page(
@@ -305,7 +333,9 @@ def test_load_master_indexes_for_desktop_prefers_live_api_and_caches(tmp_path, m
     assert SettingsDAO(db).get("business_api.read_model_cache.projects") is None
 
 
-def test_load_master_indexes_for_desktop_uses_cached_api_envelopes(tmp_path, monkeypatch) -> None:
+def test_load_master_indexes_for_desktop_hides_unvalidated_cached_api_envelopes(
+    tmp_path, monkeypatch
+) -> None:
     db = _open_test_db(tmp_path)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     read_models.cache_read_model_envelope(
@@ -352,13 +382,10 @@ def test_load_master_indexes_for_desktop_uses_cached_api_envelopes(tmp_path, mon
         fallback_vendors=VendorIndex([]),
     )
 
-    assert result.source == "api_cache"
-    assert result.snapshot_versions == {
-        "projects": "projects:snap-cache",
-        "vendors": "vendors:snap-cache",
-    }
-    assert [project.display for project in result.projects.all] == ["P-CACHED  Cached Project"]
-    assert [vendor.display for vendor in result.vendors.all] == ["V-CACHED  Cached Vendor"]
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.snapshot_versions == {}
+    assert result.projects.all == []
+    assert result.vendors.all == []
 
 
 def test_business_api_read_models_fail_closed_without_local_master_fallback(
@@ -497,13 +524,15 @@ def test_load_project_info_view_for_desktop_uses_live_then_cached_api(
         "build_business_api_client_from_cloud",
         lambda db, cloud: _FakeClient(available=False),
     )
-    cached = read_models.load_project_info_view_for_desktop(db, object())
-    assert cached.source == "api_cache"
-    assert cached.view is not None
-    assert cached.view.rows[0].values["project_number"] == "API-PINFO"
+    unavailable = read_models.load_project_info_view_for_desktop(db, object())
+    assert unavailable.source == read_models.API_UNAVAILABLE_SOURCE
+    assert unavailable.view is not None
+    assert unavailable.view.rows == ()
 
 
-def test_load_cost_summary_view_for_desktop_uses_scoped_cache(tmp_path, monkeypatch) -> None:
+def test_load_cost_summary_view_for_desktop_hides_unvalidated_scoped_cache(
+    tmp_path, monkeypatch
+) -> None:
     db = _open_test_db(tmp_path)
     SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
     filters = CostSummaryFilter(project_ids=frozenset({"CS-1"}))
@@ -559,19 +588,19 @@ def test_load_cost_summary_view_for_desktop_uses_scoped_cache(tmp_path, monkeypa
         "build_business_api_client_from_cloud",
         lambda db, cloud: _FakeClient(available=False),
     )
-    cached = read_models.load_cost_summary_view_for_desktop(
+    unavailable = read_models.load_cost_summary_view_for_desktop(
         db,
         object(),
         filters=filters,
         user_id="tester",
         include_unconfirmed=False,
     )
-    assert cached.source == "api_cache"
-    assert cached.view is not None
-    assert cached.view.rows[0].values["summary_incurred_cost"] == 321.0
+    assert unavailable.source == read_models.API_UNAVAILABLE_SOURCE
+    assert unavailable.view is not None
+    assert unavailable.view.rows == ()
 
 
-def test_load_edit_business_permission_for_desktop_uses_live_then_cached_api(
+def test_load_edit_business_permission_for_desktop_fails_closed_when_offline(
     tmp_path, monkeypatch
 ) -> None:
     db = _open_test_db(tmp_path)
@@ -618,18 +647,103 @@ def test_load_edit_business_permission_for_desktop_uses_live_then_cached_api(
         "build_business_api_client_from_cloud",
         lambda db, cloud: offline,
     )
-    cached = read_models.load_edit_business_permission_for_desktop(
+    unavailable = read_models.load_edit_business_permission_for_desktop(
         db,
         object(),
         user_id="tester",
         project_uid="P-1",
     )
-    assert cached.source == "api_cache"
-    assert not cached.allowed
-    assert cached.reason == "api denied"
+    assert unavailable.source == read_models.API_UNAVAILABLE_SOURCE
+    assert not unavailable.allowed
+    assert unavailable.reason == "business API permission read is unavailable"
 
 
-def test_load_off_process_costs_for_desktop_uses_live_then_cached_api(
+def test_permission_snapshot_loader_validates_complete_user_scope_and_revision(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from costflow.services.permission_contract import RULE_OVERRIDABLE_ACTIONS
+
+    db = _open_test_db(tmp_path)
+    SettingsDAO(db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "0")
+    calls = []
+
+    class _PermissionClient:
+        def is_available(self):
+            return True
+
+        def read_self_permissions(self, *, project_uid=""):
+            calls.append(project_uid)
+            scope = {"project_uid": project_uid}
+            payload = {
+                "user_id": "permission-user",
+                "project_uid": project_uid,
+                "actions": {
+                    action: {"allowed": action != "edit_mapping", "reason": "server"}
+                    for action in RULE_OVERRIDABLE_ACTIONS
+                },
+            }
+            canonical = {
+                "read_model": "permission_self",
+                "scope": scope,
+                "payload": payload,
+            }
+            version = (
+                "permission_self:"
+                + hashlib.sha256(
+                    json.dumps(
+                        canonical,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                ).hexdigest()[:16]
+            )
+            return {
+                **canonical,
+                "snapshot_version": version,
+            }
+
+    client = _PermissionClient()
+    monkeypatch.setattr(
+        read_models,
+        "build_business_api_client_from_cloud",
+        lambda _db, _cloud: client,
+    )
+
+    result = read_models.load_business_permission_snapshot_for_desktop(
+        db,
+        object(),
+        user_id="permission-user",
+        project_uids=("P-2", "P-1", "P-1"),
+    )
+
+    assert result.source == "api_live"
+    assert result.project_uids == ("P-1", "P-2")
+    assert calls == ["", "P-1", "P-2"]
+    assert result.decisions[("P-1", "edit_mapping")].allowed is False
+    assert result.decisions[("P-2", "edit_business_data")].allowed is True
+
+    original = client.read_self_permissions
+
+    def _tampered(*, project_uid=""):
+        envelope = original(project_uid=project_uid)
+        envelope["snapshot_version"] = "permission_self:tampered"
+        return envelope
+
+    client.read_self_permissions = _tampered
+    tampered = read_models.load_business_permission_snapshot_for_desktop(
+        db,
+        object(),
+        user_id="permission-user",
+        project_uids=("P-1",),
+    )
+    assert tampered.source == read_models.API_UNAVAILABLE_SOURCE
+    assert dict(tampered.decisions) == {}
+    assert "revision hash" in tampered.diagnostic
+
+
+def test_load_off_process_costs_for_desktop_hides_unvalidated_cached_api(
     tmp_path, monkeypatch
 ) -> None:
     db = _open_test_db(tmp_path)
@@ -666,10 +780,10 @@ def test_load_off_process_costs_for_desktop_uses_live_then_cached_api(
         "build_business_api_client_from_cloud",
         lambda db, cloud: _FakeClient(available=False),
     )
-    cached = read_models.load_off_process_costs_for_desktop(db, object())
+    unavailable = read_models.load_off_process_costs_for_desktop(db, object())
 
-    assert cached.source == "api_cache"
-    assert cached.rows[0]["project_name"] == "Alpha"
+    assert unavailable.source == read_models.API_UNAVAILABLE_SOURCE
+    assert unavailable.rows == []
 
 
 def test_load_source_transactions_for_desktop_reads_paginated_api_without_flow_dao(
@@ -937,7 +1051,7 @@ def test_source_transactions_rejects_invalid_keyset_terminal_contract(
     assert message in result.diagnostic
 
 
-def test_load_source_transactions_for_desktop_uses_cached_api_without_local_fallback(
+def test_load_source_transactions_for_desktop_hides_unverified_cache_without_local_fallback(
     tmp_path, monkeypatch
 ) -> None:
     db = _open_test_db(tmp_path)
@@ -990,9 +1104,34 @@ def test_load_source_transactions_for_desktop_uses_cached_api_without_local_fall
         page_size=1,
     )
 
-    assert result.source == "api_cache"
-    assert result.snapshot_version == "source_transactions:snap-cache"
-    assert [record.record_key for record in result.records] == ["speed-cache-1"]
+    assert result.source == read_models.API_UNAVAILABLE_SOURCE
+    assert result.snapshot_version == ""
+    assert result.records == []
+
+
+def test_flow_view_hides_previous_projection_until_online_validation(
+    main_window, monkeypatch
+) -> None:
+    window = main_window
+    SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window._v2_view_mode = ViewMode.FLOW
+    window._business_api_flow_projection_state = "api_cache"
+    window._business_api_flow_projection_result = object()
+    window._business_api_flow_projection_read_only = False
+    calls: list[str] = []
+    monkeypatch.setattr(window, "_v2_refresh_grid", lambda: calls.append("hide"))
+    monkeypatch.setattr(
+        window,
+        "_start_business_api_flow_projection_refresh",
+        lambda: calls.append("validate"),
+    )
+
+    assert window._load_business_api_flow_projection_snapshot() is True
+
+    assert window._business_api_flow_projection_state == "loading"
+    assert window._business_api_flow_projection_result is None
+    assert window._business_api_flow_projection_read_only is True
+    assert calls == ["hide", "validate"]
 
 
 def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
@@ -1072,7 +1211,7 @@ def test_load_default_excel_uses_cloud_source_transactions_without_flow_dao(
     assert client.source_transaction_calls == [{"source_keys": (), "limit": 500}]
 
 
-def test_load_default_excel_uses_validated_cache_without_local_source_authority(
+def test_load_default_excel_hides_persisted_cache_when_online_validation_fails(
     main_window, monkeypatch, qapp
 ) -> None:
     window = main_window
@@ -1117,12 +1256,15 @@ def test_load_default_excel_uses_validated_cache_without_local_source_authority(
 
     window.load_default_excel(startup=True)
 
-    assert _wait_until(qapp, lambda: bool(window._costflow_records))
+    assert _wait_until(
+        qapp,
+        lambda: window._business_api_source_runtime_state == "unavailable",
+    )
 
-    assert [record.record_key for record in window._costflow_records] == ["speed-cache-window-1"]
-    assert window._business_api_source_runtime_state == "api_cache"
-    assert window._business_api_source_read_only is False
-    assert "cached source rows loaded" in window.lbl_excel_status.text()
+    assert window._costflow_records == []
+    assert window.all_records == []
+    assert window._business_api_source_read_only is True
+    assert "unavailable" in window.lbl_excel_status.text().casefold()
 
 
 def test_workbook_hides_unvalidated_cache_then_atomically_publishes_background_recovery(
@@ -1513,6 +1655,41 @@ def test_on_v2_loaded_explicit_silent_flag_controls_completion_popup(
     assert len(popups) == 1
 
 
+def test_cloud_source_snapshot_is_hidden_when_master_snapshot_is_unavailable(
+    main_window, sample_source_bundle, monkeypatch
+) -> None:
+    window = main_window
+    bundle = sample_source_bundle
+    monkeypatch.setattr(
+        read_models,
+        "load_master_indexes_for_desktop",
+        lambda *_args, **_kwargs: read_models.MasterIndexReadResult(
+            projects=ProjectIndex([]),
+            vendors=VendorIndex([]),
+            source=read_models.API_UNAVAILABLE_SOURCE,
+        ),
+    )
+
+    window._on_v2_loaded(
+        "business-api://source-transactions",
+        bundle.records,
+        bundle.cost_codes,
+        bundle.projects,
+        bundle.vendors,
+        bundle.warnings,
+        split_engine=None,
+        silent=True,
+        start_split_precompute=False,
+    )
+
+    assert window._business_api_source_runtime_state == "unavailable"
+    assert window._business_api_source_read_only is True
+    assert window._costflow_records == []
+    assert window.all_records == []
+    assert window._costflow_projects.all == []
+    assert window._costflow_vendors.all == []
+
+
 def test_project_info_view_uses_business_api_presented_view_when_flag_enabled(
     loaded_window, monkeypatch
 ) -> None:
@@ -1643,10 +1820,11 @@ def test_cost_summary_view_uses_business_api_presented_view_when_flag_enabled(
 
 
 def test_cost_summary_permission_uses_business_api_snapshot_when_flag_enabled(
-    loaded_window, monkeypatch
+    loaded_window, monkeypatch, qapp
 ) -> None:
     window = loaded_window
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window.session.apply_login(user_id="api-perm-user", roles=("editor",))
     api_view = PresentedView(
         view_key="cost_summary",
         rows=(
@@ -1674,16 +1852,15 @@ def test_cost_summary_permission_uses_business_api_snapshot_when_flag_enabled(
     )
     monkeypatch.setattr(
         read_models,
-        "load_edit_business_permission_for_desktop",
-        lambda db, cloud, user_id, project_uid: read_models.EditBusinessPermissionResult(
-            allowed=False,
-            reason="api denied",
-            source="api_live",
-            snapshot_version="permissions:snap-grid",
-        ),
+        "load_business_permission_snapshot_for_desktop",
+        _denied_permission_snapshot,
     )
 
     window._v2_on_view_mode_changed(ViewMode.COST_SUMMARY)
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_v2_permission_snapshot_state") == "ready",
+    )
 
     row = next(
         r for r in window._v2_dyn_grid.grid_model().rows() if r.row_id == "summary-CS-PERM-1"
@@ -1890,10 +2067,11 @@ def test_master_edit_refresh_hint_invalidates_business_api_caches_on_current_row
 
 
 def test_project_info_permission_uses_business_api_snapshot_when_flag_enabled(
-    loaded_window, monkeypatch
+    loaded_window, monkeypatch, qapp
 ) -> None:
     window = loaded_window
     SettingsDAO(window._costflow_db).set(read_models.SETTING_BUSINESS_API_READ_MODELS, "1")
+    window.session.apply_login(user_id="api-perm-user", roles=("editor",))
     api_view = PresentedView(
         view_key="project_info",
         rows=(
@@ -1920,16 +2098,15 @@ def test_project_info_permission_uses_business_api_snapshot_when_flag_enabled(
     )
     monkeypatch.setattr(
         read_models,
-        "load_edit_business_permission_for_desktop",
-        lambda db, cloud, user_id, project_uid: read_models.EditBusinessPermissionResult(
-            allowed=False,
-            reason="api denied",
-            source="api_live",
-            snapshot_version="permissions:snap-grid",
-        ),
+        "load_business_permission_snapshot_for_desktop",
+        _denied_permission_snapshot,
     )
 
     window._v2_on_view_mode_changed(ViewMode.PROJECT_INFO)
+    assert _wait_until(
+        qapp,
+        lambda: window.__dict__.get("_v2_permission_snapshot_state") == "ready",
+    )
 
     row = next(
         r

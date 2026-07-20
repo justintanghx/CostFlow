@@ -18,7 +18,13 @@ import time
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
-from costflow.constants import SAVE_MODE_DIRECT, SOURCE_PAYMENT_LARK, SOURCE_SPEED_LARK
+from costflow.constants import (
+    SAVE_MODE_DIRECT,
+    SOURCE_LABELS,
+    SOURCE_PAYMENT_LARK,
+    SOURCE_RAMP,
+    SOURCE_SPEED_LARK,
+)
 from costflow.integrations import DownloadWorker
 from costflow.text_utils import build_task_dir, clean_text, parse_int
 
@@ -143,6 +149,150 @@ class DownloadMixin:
             return True
         QMessageBox.information(self, "打开链接", result.message or "该流程没有有效链接。")
         return False
+
+    def _v2_download_authoritative_selection(self, context) -> None:
+        """Download verified cloud-row links without consulting local business DAOs."""
+        from costflow.services.link_opening import normalize_authoritative_url
+
+        if self.download_active:
+            QMessageBox.information(
+                self,
+                "正在下载",
+                "当前已有下载任务运行，请完成或取消后再下载所选行。",
+            )
+            return
+
+        target_dir = str(getattr(self, "save_dir", "") or "").strip()
+        if not target_dir:
+            target_dir = QFileDialog.getExistingDirectory(
+                self,
+                "选择所选行附件保存文件夹",
+            )
+            if not target_dir:
+                return
+
+        try:
+            save_mode = self.cmb_save_mode.currentData()
+        except (AttributeError, RuntimeError):
+            save_mode = SAVE_MODE_DIRECT
+        try:
+            show_browser = bool(self.chk_show_browser.isChecked())
+        except (AttributeError, RuntimeError):
+            show_browser = False
+
+        supported_sources = {SOURCE_SPEED_LARK, SOURCE_PAYMENT_LARK, SOURCE_RAMP}
+        worker_data = []
+        seen_urls: set[str] = set()
+        rejected = 0
+        for row in tuple(getattr(context, "rows", ()) or ()):
+            source_key = clean_text(getattr(row, "source_key", ""))
+            url = normalize_authoritative_url(getattr(row, "flow_url", ""))
+            if source_key not in supported_sources or not url:
+                rejected += 1
+                continue
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            values = dict(getattr(row, "values", {}) or {})
+            request_no = clean_text(getattr(row, "request_no", ""))
+            record_key = clean_text(getattr(row, "record_key", ""))
+            task = {
+                "record_id": getattr(row, "record_id", -1),
+                "record_key": record_key,
+                "source_key": source_key,
+                "request_no": request_no,
+                "process_id": request_no or record_key,
+                "source_type": "Ramp" if source_key == SOURCE_RAMP else "Lark",
+                "display_type": SOURCE_LABELS[source_key],
+                "link": url,
+                "url": url,
+                "attachment_count": parse_int(
+                    getattr(row, "attachment_count", "")
+                ),
+                "payer": clean_text(
+                    values.get("payer")
+                    or values.get("merchant_name")
+                    or values.get("vendor_name")
+                ),
+                "payee": clean_text(
+                    values.get("payee")
+                    or values.get("merchant_name")
+                    or values.get("vendor_name")
+                ),
+                "cost_code": clean_text(
+                    values.get("cost_code") or values.get("cost_code_name")
+                ),
+                "row_idx": len(worker_data),
+                "save_mode": save_mode or SAVE_MODE_DIRECT,
+            }
+            worker_data.append(task)
+
+        if not worker_data:
+            QMessageBox.information(
+                self,
+                "无法下载",
+                "所选权威行没有受支持且有效的下载链接。",
+            )
+            return
+        if rejected:
+            QMessageBox.warning(
+                self,
+                "部分行无法下载",
+                f"{rejected} 行缺少有效权威链接或来源类型不受支持，已跳过。",
+            )
+
+        worker = DownloadWorker(worker_data, target_dir, show_browser)
+        self.download_active = True
+        self.worker = worker
+        self._v2_authoritative_download_worker = worker
+        try:
+            self.btn_start.setEnabled(False)
+            self.btn_cancel.setEnabled(True)
+        except (AttributeError, RuntimeError):
+            pass
+        worker.require_login_signal.connect(
+            self._v2_show_authoritative_download_login_warning
+        )
+        worker.log_msg.connect(self._v2_show_authoritative_download_status)
+        worker.finished_signal.connect(
+            lambda active=worker: self._v2_on_authoritative_download_finished(active)
+        )
+        worker.start()
+
+    def _v2_show_authoritative_download_login_warning(self) -> None:
+        QMessageBox.information(
+            self,
+            "需要授权",
+            "请在弹出的浏览器窗口中完成对应服务登录，程序会自动继续下载。",
+        )
+
+    def _v2_show_authoritative_download_status(self, message: str) -> None:
+        try:
+            self.statusBar().showMessage(str(message or ""), 5000)
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _v2_on_authoritative_download_finished(self, worker) -> None:
+        if self.__dict__.get("_v2_authoritative_download_worker") is not worker:
+            return
+        self._v2_authoritative_download_worker = None
+        if self.__dict__.get("worker") is worker:
+            self.worker = None
+        self.download_active = False
+        try:
+            self.btn_cancel.setEnabled(False)
+            self.check_ready()
+        except (AttributeError, RuntimeError):
+            pass
+        failed = int(getattr(worker, "failed_tasks", 0) or 0)
+        if failed:
+            QMessageBox.warning(
+                self,
+                "部分任务未完成",
+                f"{failed} 个权威链接未能完整下载，请查看状态消息中的失败原因。",
+            )
+            return
+        QMessageBox.information(self, "完成", "所选权威行的附件下载已完成。")
 
     def _v2_persist_resolved_record_link(self, record, url: str, count: str = "") -> None:
         return
@@ -410,8 +560,13 @@ class DownloadMixin:
             self.btn_resume.setEnabled(False)
 
     def cancel_download(self, silent=False):
+        authoritative_worker = self.__dict__.get("_v2_authoritative_download_worker")
+        if authoritative_worker is not None and self.__dict__.get("worker") is authoritative_worker:
+            self._v2_authoritative_download_worker = None
         if self.worker:
             self.worker.stop()
+        if self.__dict__.get("worker") is authoritative_worker:
+            self.worker = None
         self.download_active = False
         self.btn_pause.setEnabled(False)
         self.btn_resume.setEnabled(False)

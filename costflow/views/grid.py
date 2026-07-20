@@ -147,6 +147,13 @@ class GridRow:
     # 科目视角重做 Step B: 该行作为可折叠开关时是否「默认收起」(如预算明细子节默认收起、可展开
     # 对比)。仅当本行恰好是 compute_outline_groups 算出的开关行才生效; 其余行此标记无效。
     default_collapsed: bool = False
+    # Cloud runtime identity/hierarchy is carried independently from ``row_id``
+    # (the stable display key used by selection/edit metadata).
+    source_key: str = ""
+    record_key: str = ""
+    source_row_id: str = ""
+    parent_row_key: str = ""
+    footer_own: Dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

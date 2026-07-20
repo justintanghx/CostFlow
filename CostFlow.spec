@@ -73,11 +73,37 @@ try:
 except Exception:
     pass
 
+_CLOUD_AUTHORITY_SHIPPING_EXCLUDES = (
+    "costflow.recovery",
+    "costflow.services.cost_code_override_service",
+    "costflow.services.local_rescue_service",
+    "costflow.services.reconcile",
+    "costflow.services.sync_driver",
+    "costflow.services.sync_engine",
+    "costflow.views.conflict_inbox_dialog",
+    "costflow.views.dead_queue_dialog",
+    "costflow.views.local_rescue_dialog",
+    "costflow.views.reconcile_dialog",
+)
+
+
+def _include_shipping_submodule(name):
+    return not any(
+        name == prefix or name.startswith(prefix + ".")
+        for prefix in _CLOUD_AUTHORITY_SHIPPING_EXCLUDES
+    )
+
+
 hiddenimports = []
-hiddenimports += collect_submodules("costflow")  # 动态导入的控制器/服务都收进来
+hiddenimports += collect_submodules(
+    "costflow",
+    filter=_include_shipping_submodule,
+)  # 动态导入的云端控制器/服务都收进来；本地权威恢复/同步模块不进入发布包
 # keyring 在 Windows 上动态选后端(win32 凭据库); 这些子模块/原生依赖 PyInstaller 静态分析常漏。
 hiddenimports += collect_submodules("keyring.backends")
 hiddenimports += [
+    "PyQt6.QtTest",
+    "costflow.app.signed_gui_acceptance",
     "httpx",
     "openpyxl",
     "et_xmlfile",
@@ -96,7 +122,15 @@ hiddenimports += [
 
 # 体积优化: 不打包测试 / 开发库 / 已分家的数据库。playwright / xlwings 是 owner 要用的
 # (Lark/Ramp 抓取 + Excel COM 导出), 浏览器内核留在本机不打进包, 故不 exclude。
-excludes = ["pytest", "_pytest", "tests", "ruff", "pandas.tests", "numpy.tests"]
+excludes = [
+    "pytest",
+    "_pytest",
+    "tests",
+    "ruff",
+    "pandas.tests",
+    "numpy.tests",
+    *_CLOUD_AUTHORITY_SHIPPING_EXCLUDES,
+]
 
 a = Analysis(
     ["CostFlow.py"],

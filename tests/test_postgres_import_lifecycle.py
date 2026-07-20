@@ -107,6 +107,30 @@ class _FakeCursor:
                 self.result = dict(row)
             else:
                 self.result = None
+        elif "lifecycle:replace_preview" in sql:
+            token_hash = str(params[0])
+            preview_report = dict(_plain(params[1]))
+            preview_metadata = dict(_plain(params[2]))
+            run_id, org_id, user_id = (
+                str(value) for value in params[3:]
+            )
+            row = self._owned_row(
+                run_id,
+                org_id=org_id,
+                user_id=user_id,
+            )
+            if (
+                row is not None
+                and row["status"] == "awaiting_confirmation"
+            ):
+                row.update(
+                    preview_token_hash=token_hash,
+                    preview_report=preview_report,
+                    preview_metadata=preview_metadata,
+                )
+                self.result = dict(row)
+            else:
+                self.result = None
         elif "lifecycle:renew_apply_lease" in sql:
             lease_seconds = int(params[0])
             run_id, org_id, user_id, claim_id = (str(value) for value in params[1:])
@@ -478,6 +502,62 @@ def test_postgres_store_locks_claim_and_persists_confirmation_result() -> None:
             "ok": True,
             "revision": 5,
         }
+
+    asyncio.run(scenario())
+
+
+def test_postgres_store_replaces_preview_and_invalidates_old_token() -> None:
+    async def scenario() -> None:
+        database = _FakeDatabase()
+        store = _store(database)
+        preview = await _persist(store, key="resolve-preview")
+
+        replaced = await store.replace_preview(
+            run_id=preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+            token="preview-token",
+            base_revision=4,
+            replacement_token="resolved-token",
+            preview_report={
+                "rows": 1,
+                "identity_reconciliation": {
+                    "confirm_allowed": True,
+                    "reconciliation_plan_hash": "a" * 64,
+                },
+            },
+            preview_metadata={
+                "filename": "projects.xlsx",
+                "ramp_resolutions": [{"ambiguity_id": "b" * 64}],
+            },
+        )
+
+        assert replaced["status"] == "awaiting_confirmation"
+        assert replaced["preview_report"]["identity_reconciliation"][
+            "confirm_allowed"
+        ] is True
+        assert replaced["preview_metadata"]["ramp_resolutions"] == [
+            {"ambiguity_id": "b" * 64}
+        ]
+        with pytest.raises(
+            RuntimeError,
+            match="preview confirmation token is invalid",
+        ):
+            await store.claim_confirmation(
+                run_id=preview["run_id"],
+                org_id="local",
+                user_id="user-1",
+                token="preview-token",
+                base_revision=4,
+            )
+        claim = await store.claim_confirmation(
+            run_id=preview["run_id"],
+            org_id="local",
+            user_id="user-1",
+            token="resolved-token",
+            base_revision=4,
+        )
+        assert claim["status"] == "applying"
 
     asyncio.run(scenario())
 

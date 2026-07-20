@@ -217,7 +217,7 @@ def test_provider_project_page_uses_exact_project_and_revision_bound_cursor() ->
         )
 
 
-def test_router_enforces_project_permission_and_allows_unassigned_visible_row() -> None:
+def test_router_allows_non_hidden_cross_project_read_and_enforces_org_identity() -> None:
     assigned = _source_row()
     provider = PostgresSourceDataProvider(query_runner=_Runner([assigned]))
     user = UserContext(user_id="u-1", role="editor", org_id="local", project_ids=["p-2"])
@@ -229,10 +229,12 @@ def test_router_enforces_project_permission_and_allows_unassigned_visible_row() 
     app.include_router(create_source_data_router(provider, require_user=require_user))
     client = TestClient(app)
 
-    denied = client.get("/read-models/source-data/rows/speed_lark/speed_lark%3Arequest%3Acf-1")
-    assert denied.status_code == 403
-    project_denied = client.get("/read-models/source-data/projects/p-1")
-    assert project_denied.status_code == 403
+    cross_project = client.get(
+        "/read-models/source-data/rows/speed_lark/speed_lark%3Arequest%3Acf-1"
+    )
+    assert cross_project.status_code == 200
+    project_visible = client.get("/read-models/source-data/projects/p-1")
+    assert project_visible.status_code == 200
 
     provider._query_runner = _Runner([_source_row(recognition_rows=[])])
     allowed = client.get("/read-models/source-data/rows/speed_lark/speed_lark%3Arequest%3Acf-1")

@@ -40,10 +40,11 @@
     "duplicate_paths": [
       {
         "entry": "costflow.services.master_data_edit:MasterDataEditService.save_project_field",
-        "status": "compat_fallback"
+        "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "postgresql_api_only"
   },
   {
     "feature_id": "vendor_master",
@@ -86,10 +87,11 @@
     "duplicate_paths": [
       {
         "entry": "costflow.services.master_data_edit:MasterDataEditService.save_vendor_field",
-        "status": "compat_fallback"
+        "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "postgresql_api_only"
   },
   {
     "feature_id": "recognition",
@@ -137,20 +139,22 @@
       },
       {
         "entry": "costflow.app.controllers.editing:EditingMixin._v2_set_recognized_vendor",
-        "status": "compat_fallback"
+        "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "postgresql_api_only; recognition_2_1_27 server job"
   },
   {
     "feature_id": "source_import",
     "display_name": "Source import and refresh",
-    "user_entry": "Manual source import or browser refresh",
+    "user_entry": "Manual source import, import-format help, or browser refresh",
     "primary_controller": "costflow.app.controllers.refresh:RefreshMixin._import_source_artifact_manual",
     "primary_use_case": "business_api.app:/imports/files",
     "read_model": "business_api.read_models:source_transactions read models",
     "repositories": [
       "costflow.integrations.source_ingestion:ingest_source_artifact",
+      "business_api.ramp_reconciliation:plan_ramp_reconciliation",
       "business_api.postgres_repository:PostgresBusinessRepository.import_source",
       "business_api.sqlite_repository:SQLiteBusinessRepository.import_source"
     ],
@@ -166,6 +170,10 @@
     ],
     "tests": [
       "tests/test_source_ingestion.py",
+      "tests/test_ramp_identity_v2.py",
+      "tests/test_ramp_reconciliation.py",
+      "tests/test_postgres_ramp_reconciliation.py",
+      "tests/test_import_help_dialog.py",
       "tests/test_business_api_contracts.py",
       "tests/test_source_import_buttons.py"
     ],
@@ -178,7 +186,9 @@
       "project_uid": "recognized_project_uid is a snapshot attached after import, not part of source authority",
       "project_number": "raw source numbers may be preserved as text only",
       "vendor_uid": "recognized_vendor_uid is a snapshot attached after import, not part of source authority",
-      "vendor_number": "raw source numbers may be preserved as text only"
+      "vendor_number": "raw source numbers may be preserved as text only",
+      "ramp_parent": "Receipts Link hash is required parent evidence; different Links never auto-match",
+      "ramp_line": "nine-field canonical fingerprint plus persistent occurrence ordinal; amount is not identity"
     },
     "duplicate_paths": [
       {
@@ -186,7 +196,8 @@
         "status": "retired"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "postgresql_api_only; Ramp complete_form identity v2"
   },
   {
     "feature_id": "split_cache",
@@ -229,7 +240,8 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "postgresql_api_only; listed local split paths are migration_or_test_only"
   },
   {
     "feature_id": "cost_summary",
@@ -273,7 +285,8 @@
         "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "verified_snapshot_client"
   },
   {
     "feature_id": "project_info",
@@ -318,7 +331,8 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "verified_snapshot_client; writes are postgresql_api_only"
   },
   {
     "feature_id": "cost_code_view",
@@ -362,7 +376,8 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "verified_snapshot_client"
   },
   {
     "feature_id": "supplier_view",
@@ -407,7 +422,8 @@
         "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "verified_snapshot_client"
   },
   {
     "feature_id": "payment_view",
@@ -452,7 +468,8 @@
         "status": "test_only"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "verified_snapshot_client"
   },
   {
     "feature_id": "metrics_view",
@@ -496,7 +513,8 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "verified_snapshot_client"
   },
   {
     "feature_id": "project_budget",
@@ -536,10 +554,11 @@
     "duplicate_paths": [
       {
         "entry": "costflow.app.controllers.analysis:AnalysisMixin._v2_import_budget_file",
-        "status": "compat_fallback"
+        "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "postgresql_api_only; client workbook is presentation/import selection only"
   },
   {
     "feature_id": "contract_ledger",
@@ -582,7 +601,8 @@
         "status": "blocked_do_not_touch"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "postgresql_api_only"
   },
   {
     "feature_id": "off_process_cost",
@@ -623,7 +643,8 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "postgresql_api_only"
   },
   {
     "feature_id": "reports_snapshots",
@@ -663,10 +684,11 @@
     "duplicate_paths": [
       {
         "entry": "costflow.app.main_window:MainWindow._v2_export_project_hierarchy",
-        "status": "compat_fallback"
+        "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "postgresql_api_only; exported rendering may be client-local"
   },
   {
     "feature_id": "permissions_accounts",
@@ -708,7 +730,8 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "postgresql_api_only; client visibility is defense_in_depth"
   },
   {
     "feature_id": "sync_conflict_audit",
@@ -748,10 +771,11 @@
     "duplicate_paths": [
       {
         "entry": "costflow.services.conflict_resolution:force_local_over_cloud",
-        "status": "compat_fallback"
+        "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "ready"
+    "cloud_readiness": "ready",
+    "shipping_authority": "retired_local_architecture; PostgreSQL OCC audit and revision events replace sync/conflict"
   },
   {
     "feature_id": "download_export",
@@ -789,10 +813,11 @@
     "duplicate_paths": [
       {
         "entry": "costflow.app.main_window:MainWindow._v2_export_payment_sheet",
-        "status": "compat_fallback"
+        "status": "legacy_pending_removal"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "local_private_allowlist; business source is a verified PostgreSQL snapshot"
   },
   {
     "feature_id": "ai_document_intel",
@@ -835,7 +860,8 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "partial"
+    "cloud_readiness": "partial",
+    "shipping_authority": "postgresql_api_only; local caches require non-business field proof"
   },
   {
     "feature_id": "translation_i18n",
@@ -876,6 +902,7 @@
         "status": "keep_primary"
       }
     ],
-    "cloud_readiness": "blocked"
+    "cloud_readiness": "blocked",
+    "shipping_authority": "local_private_allowlist; translation cache requires non-business field proof"
   }
 ]

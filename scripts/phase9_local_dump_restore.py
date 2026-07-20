@@ -244,6 +244,8 @@ def _validated_request(
     expected_commit: str,
     expected_tree: str,
     expected_source_archive_sha256: str,
+    expected_canonical_snapshot_sha256: str,
+    expected_active_source_count: int,
 ) -> tuple[dict[str, Any], Path, Path | None]:
     image_match = IMMUTABLE_IMAGE_RE.fullmatch(image)
     if image_match is None:
@@ -282,11 +284,18 @@ def _validated_request(
     if container_name == FORBIDDEN_CONTAINER_NAME or len(container_name) > 128:
         raise RestoreFailure("container_name_invalid")
     binding = {
+        "release_version": "2.2.2",
         "commit": str(expected_commit or "").strip().lower(),
         "tree": str(expected_tree or "").strip().lower(),
         "source_archive_sha256": str(expected_source_archive_sha256 or "")
         .strip()
         .lower(),
+        "canonical_snapshot_sha256": str(
+            expected_canonical_snapshot_sha256 or ""
+        )
+        .strip()
+        .lower(),
+        "active_source_count": expected_active_source_count,
     }
     if GIT_OID_RE.fullmatch(binding["commit"]) is None:
         raise RestoreFailure("binding_commit_invalid")
@@ -294,6 +303,10 @@ def _validated_request(
         raise RestoreFailure("binding_tree_invalid")
     if re.fullmatch(r"[0-9a-f]{64}", binding["source_archive_sha256"]) is None:
         raise RestoreFailure("binding_source_archive_invalid")
+    if re.fullmatch(r"[0-9a-f]{64}", binding["canonical_snapshot_sha256"]) is None:
+        raise RestoreFailure("binding_canonical_snapshot_invalid")
+    if binding["active_source_count"] != 30_685:
+        raise RestoreFailure("binding_active_source_count_invalid")
     try:
         dump_path = dump.expanduser().resolve(strict=True)
     except OSError as exc:
@@ -1234,6 +1247,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
     parser.add_argument("--expected-source-archive-sha256", required=True)
+    parser.add_argument("--expected-canonical-snapshot-sha256", required=True)
+    parser.add_argument("--expected-active-source-count", type=int, required=True)
     parser.add_argument("--json-out", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--no-owner", action="store_true")
@@ -1303,6 +1318,10 @@ def main(
             expected_commit=args.expected_commit,
             expected_tree=args.expected_tree,
             expected_source_archive_sha256=args.expected_source_archive_sha256,
+            expected_canonical_snapshot_sha256=(
+                args.expected_canonical_snapshot_sha256
+            ),
+            expected_active_source_count=args.expected_active_source_count,
         )
     except RestoreFailure as exc:
         fallback_manifest["error_code"] = exc.error_code

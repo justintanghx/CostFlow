@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from business_api.app import create_app
+from business_api.app import _runtime_complete_snapshot_payload, create_app
 from business_api.change_events import (
     InMemoryChangeEventStore,
     PostgresChangeEventStore,
@@ -15,6 +15,7 @@ from business_api.change_events import (
 )
 from business_api.config import Settings
 from business_api.models import ChangeEventItem, ComputeJobStartRequest, TokenResponse, UserContext
+from business_api.read_models import ReadModelUnavailable
 from business_api.repository import InMemoryBusinessRepository, MutationRejected
 from costflow.services.cloud_runtime import CloudScope, _iter_sse_events
 
@@ -146,6 +147,7 @@ class _Provider:
     ) -> dict:
         from business_api.financial_consistency import build_financial_contract
 
+        effective_project_ids = project_ids or ("p1",)
         return build_financial_contract(
             [
                 {
@@ -153,7 +155,7 @@ class _Provider:
                     "output_revision": 1,
                     "values": {},
                 }
-                for project_id in project_ids
+                for project_id in effective_project_ids
             ],
             scope_key=scope_key,
         )
@@ -254,6 +256,118 @@ def test_runtime_manifest_and_snapshot_hash_exact_payload_json() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["/runtime/snapshots/manifest", "/runtime/snapshots"],
+)
+def test_runtime_snapshot_cursor_is_captured_before_projection_payload(
+    path: str,
+) -> None:
+    order: list[str] = []
+
+    class OrderingStore(InMemoryChangeEventStore):
+        async def latest_event_sequence(
+            self,
+            *,
+            scope_key: str,
+            scope_keys=(),
+        ) -> int:
+            order.append("cursor")
+            return await super().latest_event_sequence(
+                scope_key=scope_key,
+                scope_keys=scope_keys,
+            )
+
+    class OrderingProvider(_Provider):
+        def project_master(self) -> list[dict]:
+            order.append("payload")
+            return super().project_master()
+
+    client = _client(
+        OrderingStore([_event()]),
+        provider=OrderingProvider(),
+    )
+
+    response = client.get(
+        path,
+        params={"scope_key": "p1", "view_key": "project_master"},
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    assert order[:2] == ["cursor", "payload"]
+
+
+def test_runtime_snapshot_honors_repeated_explicit_project_subset() -> None:
+    class RecordingProvider(_Provider):
+        def __init__(self) -> None:
+            self.requested = []
+
+        def project_master(self) -> list[dict]:
+            return [
+                {"project_uid": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_uid": "p2", "project_name": "Beta", "revision": 7},
+            ]
+
+        def cost_summary(self, *, user: UserContext, project_ids: tuple[str, ...]) -> dict:
+            del user
+            self.requested.append(project_ids)
+            return {
+                "rows": [
+                    {
+                        "row_key": project_id,
+                        "project_id": project_id,
+                        "project_name": project_id.upper(),
+                        "revision": 7,
+                    }
+                    for project_id in project_ids
+                ],
+                "project_ids": list(project_ids),
+            }
+
+    provider = RecordingProvider()
+    client = _client(
+        InMemoryChangeEventStore(
+            [
+                _event(43, scope_key="p2"),
+                _event(44, scope_key="__org__"),
+                _event(45, scope_key="p1"),
+            ]
+        ),
+        provider=provider,
+        auth_backend=_MultiProjectAuth(),
+    )
+
+    response = client.get(
+        "/runtime/snapshots",
+        params=[
+            ("scope_key", "__org__"),
+            ("view_key", "cost_summary"),
+            ("project_ids", "p2"),
+        ],
+        headers=_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["event_sequence"] == 45
+    assert provider.requested == [("p2",)]
+    payload = response.json()["payload"]
+    assert payload["presentation"]["metadata"]["project_ids"] == ["p2"]
+    assert [row["values"]["project_id"] for row in payload["rows"]] == ["p2"]
+
+    rejected = client.get(
+        "/runtime/snapshots",
+        params=[
+            ("scope_key", "__org__"),
+            ("view_key", "cost_summary"),
+            ("project_ids", "unknown-project"),
+        ],
+        headers=_headers(),
+    )
+    assert rejected.status_code == 400
+    assert "unknown project" in str(rejected.json()).casefold()
+
+
 def test_runtime_business_hash_is_stable_across_user_preferences() -> None:
     from business_api.runtime_snapshots import normalize_runtime_snapshot
     from costflow.services.cloud_runtime import canonical_snapshot_content_hash
@@ -323,17 +437,63 @@ def test_runtime_snapshot_aggregates_every_keyset_page_before_hashing() -> None:
     assert manifest.json()["content_hash"] == snapshot.json()["content_hash"]
 
 
-def test_runtime_scope_is_plain_project_id_and_fail_closed_for_other_project() -> None:
+def test_runtime_snapshot_rejects_nonadjacent_cursor_cycle() -> None:
+    class CyclicProvider(_Provider):
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def cost_code_dict(self, *, limit: int, cursor: str = "") -> dict:
+            del limit
+            self.calls.append(cursor)
+            if len(self.calls) > 3:
+                raise AssertionError("runtime followed a known cursor cycle")
+            next_cursor = {"": "cursor-a", "cursor-a": "cursor-b", "cursor-b": "cursor-a"}[
+                cursor
+            ]
+            return {
+                "schema_version": "cost_code_dict.v1",
+                "projection_revision": "11",
+                "generated_at": "2026-07-13T00:00:00Z",
+                "rows": [
+                    {
+                        "code": f"CC-{len(self.calls)}",
+                        "description": "Code",
+                        "revision": 11,
+                    }
+                ],
+                "has_more": True,
+                "next_cursor": next_cursor,
+            }
+
+    provider = CyclicProvider()
+    user = UserContext(user_id="u1", role="editor", project_ids=["p1"])
+
+    with pytest.raises(ReadModelUnavailable, match="pagination did not advance"):
+        asyncio.run(
+            _runtime_complete_snapshot_payload(
+                provider,
+                view_key="cost_code_dict",
+                scope_key="__org__",
+                user=user,
+                limit=1,
+            )
+        )
+
+    assert provider.calls == ["", "cursor-a", "cursor-b"]
+
+
+def test_runtime_read_scope_is_not_limited_by_legacy_edit_project_ids() -> None:
     client = _client(InMemoryChangeEventStore())
 
-    denied = client.get(
+    response = client.get(
         "/runtime/snapshots",
         params={"scope_key": "p2", "view_key": "project_master"},
         headers=_headers(),
     )
 
-    assert denied.status_code == 403
-    assert denied.json()["code"] == "project_access_denied"
+    assert response.status_code == 200
+    assert response.json()["scope_key"] == "p2"
+    assert response.json()["payload"]["presentation"]["metadata"]["project_id"] == "p2"
 
 
 def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity() -> None:
@@ -367,12 +527,25 @@ def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity
     assert {view: response.status_code for view, response in snapshots.items()} == {
         view: 200 for view in views
     }
+    financial_contracts = []
     for response in snapshots.values():
         body = response.json()
         assert body["scope_key"] == "__org__"
         assert body["payload"]["schema_version"] == "cloud_ui_snapshot.v1"
         assert body["payload"]["complete"] is True
-        assert body["payload"]["presentation"]["metadata"]["project_ids"] == ["p1"]
+        metadata = body["payload"]["presentation"]["metadata"]
+        assert metadata["project_ids"] == ["p1"]
+        financial_contract = metadata["financial_contract"]
+        assert financial_contract["scope"] == {
+            "scope_key": "__org__",
+            "project_ids": ["p1"],
+        }
+        assert len(financial_contract["content_hash"]) == 64
+        financial_contracts.append(financial_contract)
+    assert all(
+        contract == financial_contracts[0]
+        for contract in financial_contracts[1:]
+    )
 
     budget_row = snapshots["project_budget"].json()["payload"]["rows"][0]
     assert budget_row["values"]["project_id"] == "p1"
@@ -382,6 +555,68 @@ def test_runtime_org_scope_covers_all_cloud_ui_views_with_exact_project_identity
     assert budget_widget["project_id"] == "__org__"
     assert budget_widget["project_ids"] == ["p1"]
     assert budget_widget["versions"][0]["project_id"] == "p1"
+
+
+def test_runtime_org_scope_keeps_view_projects_broader_than_financial_projects() -> None:
+    class MixedScopeProvider(_Provider):
+        def project_master(self) -> list[dict]:
+            return [
+                {"project_uid": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_uid": "p2", "project_name": "Beta", "revision": 7},
+            ]
+
+        def project_info(self) -> list[dict]:
+            return [
+                {"project_id": "p1", "project_name": "Alpha", "revision": 7},
+                {"project_id": "p2", "project_name": "Beta", "revision": 7},
+            ]
+
+    client = _client(InMemoryChangeEventStore(), provider=MixedScopeProvider())
+    views = (
+        "cost_summary",
+        "project_info",
+        "cost_code",
+        "flow",
+        "supplier",
+        "metrics",
+        "fee_category",
+        "project_budget",
+        "contract_ledger",
+        "worker_roster",
+        "payment",
+        "cost_report",
+        "off_process_cost",
+        "cost_code_dict",
+    )
+
+    snapshots = {
+        view: client.get(
+            "/runtime/snapshots",
+            params={"scope_key": "__org__", "view_key": view},
+            headers=_headers(),
+        )
+        for view in views
+    }
+
+    assert {view: response.status_code for view, response in snapshots.items()} == {
+        view: 200 for view in views
+    }
+    contracts = []
+    for response in snapshots.values():
+        metadata = response.json()["payload"]["presentation"]["metadata"]
+        assert metadata["project_ids"] == ["p1", "p2"]
+        contract = metadata["financial_contract"]
+        assert contract["scope"] == {
+            "scope_key": "__org__",
+            "project_ids": ["p1"],
+        }
+        contracts.append(contract)
+    assert all(contract == contracts[0] for contract in contracts[1:])
+
+    cost_summary_rows = snapshots["cost_summary"].json()["payload"]["rows"]
+    assert [row["values"]["project_id"] for row in cost_summary_rows] == ["p1"]
+    project_info_rows = snapshots["project_info"].json()["payload"]["rows"]
+    assert {row["values"]["project_id"] for row in project_info_rows} == {"p1", "p2"}
 
 
 def test_sse_replays_last_event_id_with_durable_sequence() -> None:
@@ -404,6 +639,19 @@ def test_sse_replays_last_event_id_with_durable_sequence() -> None:
     assert event.revision == "8"
     assert event.event_type == "business-change"
     assert event.payload == {"project_id": "p1", "value": "new"}
+    assert event.event_id == "evt-42"
+    assert event.scope_key == "p1"
+    assert event.audit_id == "audit-1"
+    assert event.operation_id == "op-1"
+    assert event.diagnostics_id == "diag-1"
+    assert event.operation == "upsert"
+    assert event.entity_type == "project_profile"
+    assert event.entity_id == "p1"
+    assert event.field_key == "latest_progress"
+    assert event.revision_scope == "field"
+    assert event.actor_id == "u1"
+    assert event.actor_display_name == "Tester"
+    assert event.is_deleted is False
     assert '"scope_key":"p1"' in frame
     assert '"client_mutation_id":"client-1"' in frame
 
@@ -630,6 +878,36 @@ def test_org_sse_replays_org_and_authorized_project_events_without_cross_project
 
     first, second = asyncio.run(scenario())
 
+    assert first.startswith("id: 42\nevent: business-change\n")
+    assert '"scope_key":"p1"' in first
+    assert second.startswith("id: 44\nevent: business-change\n")
+    assert '"scope_key":"__org__"' in second
+    assert '"scope_key":"p2"' not in first + second
+
+
+def test_project_manifest_and_sse_include_org_events_without_cross_project_leak() -> None:
+    store = InMemoryChangeEventStore(
+        [
+            _event(42, scope_key="p1"),
+            _event(43, scope_key="p2"),
+            _event(44, scope_key="__org__"),
+        ]
+    )
+    client = _client(store)
+    manifest = client.get(
+        "/runtime/snapshots/manifest",
+        params={"scope_key": "p1", "view_key": "project_master"},
+        headers=_headers(),
+    )
+
+    async def frames() -> tuple[str, str]:
+        stream = sse_event_stream(store, scope_key="p1", after_event_id=41)
+        return await anext(stream), await anext(stream)
+
+    first, second = asyncio.run(frames())
+
+    assert manifest.status_code == 200
+    assert manifest.json()["event_sequence"] == 44
     assert first.startswith("id: 42\nevent: business-change\n")
     assert '"scope_key":"p1"' in first
     assert second.startswith("id: 44\nevent: business-change\n")

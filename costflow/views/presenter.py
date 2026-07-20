@@ -18,7 +18,7 @@ import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..cost_logic import (
     FEE_CATEGORIES,
@@ -50,6 +50,9 @@ from ..text_utils import attachment_display
 from ..project_map import normalize_address_core
 from .grid import GridRow
 from .grid_columns import ViewMode
+
+if TYPE_CHECKING:
+    from costflow.services.project_views import PresentedView
 
 
 # Status -> short text for the download_info cell.
@@ -149,15 +152,19 @@ def build_project_info_rows(db, *, presented_view: PresentedView | None = None) 
     view = presented_view or ProjectInfoPresenter(db).build_view()
     custom_columns = list(view.custom_columns or ())
     hidden_columns = tuple(view.hidden_columns or ())
-    custom_values = {
-        (str(row["row_key"]), str(row["column_key"])): str(row["value"] or "")
-        for row in db.fetchall(
-            """
-            SELECT row_key, column_key, value FROM cloud_custom_cell_values
-            WHERE org_id='local' AND view_key='project_info' AND is_deleted=0
-            """
-        )
-    }
+    custom_values = (
+        {}
+        if presented_view is not None
+        else {
+            (str(row["row_key"]), str(row["column_key"])): str(row["value"] or "")
+            for row in db.fetchall(
+                """
+                SELECT row_key, column_key, value FROM cloud_custom_cell_values
+                WHERE org_id='local' AND view_key='project_info' AND is_deleted=0
+                """
+            )
+        }
+    )
     rows: List[GridRow] = []
     for presented in view.rows:
         values = dict(presented.values)
@@ -179,7 +186,11 @@ def build_project_info_rows(db, *, presented_view: PresentedView | None = None) 
             column_key = str(custom_col.get("column_key") or "")
             if not column_key:
                 continue
-            row.cells[column_key] = custom_values.get((project_id, column_key), "")
+            row.cells[column_key] = (
+                str(values.get(column_key) or "")
+                if presented_view is not None
+                else custom_values.get((project_id, column_key), "")
+            )
             row.editable_override.add(column_key)
         row.editable_override.update(_PROJECT_INFO_EDITABLE_GRID_KEYS)
         lineage = dict(presented.lineage or {})
@@ -660,15 +671,19 @@ def build_cost_summary_rows(
     )
     custom_columns = list(view.custom_columns or ())
     hidden_columns = tuple(view.hidden_columns or ())
-    custom_values = {
-        (str(row["row_key"]), str(row["column_key"])): str(row["value"] or "")
-        for row in db.fetchall(
-            """
-            SELECT row_key, column_key, value FROM cloud_custom_cell_values
-            WHERE org_id='local' AND view_key='cost_summary' AND is_deleted=0
-            """
-        )
-    }
+    custom_values = (
+        {}
+        if presented_view is not None
+        else {
+            (str(row["row_key"]), str(row["column_key"])): str(row["value"] or "")
+            for row in db.fetchall(
+                """
+                SELECT row_key, column_key, value FROM cloud_custom_cell_values
+                WHERE org_id='local' AND view_key='cost_summary' AND is_deleted=0
+                """
+            )
+        }
+    )
     confirmed = sorted(
         (row for row in view.rows if row.section == "confirmed"),
         key=lambda row: (
@@ -719,7 +734,11 @@ def build_cost_summary_rows(
             column_key = str(custom_col.get("column_key") or "")
             if not column_key:
                 continue
-            row.cells[column_key] = custom_values.get((row_key, column_key), "")
+            row.cells[column_key] = (
+                str(values.get(column_key) or "")
+                if presented_view is not None
+                else custom_values.get((row_key, column_key), "")
+            )
             row.editable_override.add(column_key)
         if project_id:
             row.editable_override.update(
