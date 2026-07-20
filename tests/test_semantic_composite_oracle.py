@@ -293,6 +293,62 @@ def test_frozen_recognition_overlay_is_strict_and_manual_state_wins() -> None:
         legacy._apply_frozen_recognition(context, {"1-L1": overlay["1-L1"]})
 
 
+def test_frozen_recognition_is_materialized_for_database_presenters() -> None:
+    split = _row("1-L1", 1)
+    split.recognized_project_id = "project-1"
+    split.recognized_project_name = "Project One"
+    split.recognized_project_state = "confirmed"
+    split.recognized_cost_code = "03-10-0020"
+    split.recognized_cost_code_desc = "Concrete"
+    split.recognized_cost_code_state = "suggested"
+    record = SimpleNamespace(
+        record_id=1,
+        record_key="record-1",
+        derived={
+            "recognized_vendor_id": "vendor-1",
+            "recognized_vendor_name": "Vendor One",
+            "recognized_vendor_state": "confirmed",
+        },
+    )
+    calls: list[tuple[str, list[tuple[object, ...]]]] = []
+
+    class Cursor:
+        def executemany(self, sql, params):
+            calls.append((sql, list(params)))
+
+    class Transaction:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *_args):
+            return False
+
+    context = SimpleNamespace(
+        records=[record],
+        engine=SimpleNamespace(all_rows={"1-L1": split}),
+        db=SimpleNamespace(transaction=lambda: Transaction()),
+    )
+
+    legacy._materialize_frozen_recognition_for_presenters(context)
+
+    assert "update split_rows" in calls[0][0].lower()
+    assert calls[0][1] == [
+        (
+            "project-1",
+            "Project One",
+            "confirmed",
+            "03-10-0020",
+            "Concrete",
+            "suggested",
+            "1-L1",
+        )
+    ]
+    assert "update flow_transactions" in calls[1][0].lower()
+    assert calls[1][1] == [
+        ("vendor-1", "Vendor One", "confirmed", "record-1")
+    ]
+
+
 def test_cloud_historical_cells_are_calculation_profile_not_global_legacy() -> None:
     assert cloud._CALCULATION_VIEW_KEYS == frozenset(
         {"flow", "cost_code", "supplier", "fee_category"}
@@ -490,6 +546,145 @@ def test_payment_runtime_oracle_rows_are_derived_from_bound_widget_payload() -> 
             },
         }
     ]
+
+
+def test_payment_runtime_oracle_preserves_unrecognized_timeline_code() -> None:
+    receipt = {
+        "payload": {
+            "timelines": {
+                "project-1": {
+                    "project_id": "project-1",
+                    "months": ["26M7"],
+                    "by_code": {"(未识别)": {"26M7": 25}},
+                    "code_total": {"(未识别)": 25},
+                }
+            },
+            "amounts_by_project": {"project-1": {}},
+            "project_names": {"project-1": "Project"},
+            "desc_by_code": {},
+            "combined_by_code": {},
+            "incurred_total_by_project": {"project-1": 60},
+        }
+    }
+
+    assert legacy._legacy_payment_runtime_semantics(receipt) == [
+        {
+            "record_identity": (
+                "payment:project-1\x1f(未识别)\x1f2026-07-01"
+            ),
+            "project": "project-1",
+            "cost_code": "(未识别)",
+            "amount": 25.0,
+            "paid_amount": 25.0,
+            "incurred_cost": 60.0,
+            "dynamic_cost": 0.0,
+            "split_result": {
+                "project_id": "project-1",
+                "project_name": "Project",
+                "cost_code": "(未识别)",
+                "cost_code_description": "",
+                "cost_code_description_zh": "",
+                "budget_amount": 0.0,
+                "dynamic_cost": 0.0,
+                "incurred_cost": 60.0,
+                "period_start": "2026-07-01",
+                "period_label": "26M7",
+                "payment_amount": 25.0,
+            },
+        }
+    ]
+
+
+def test_payment_widget_payload_indexes_month_timeline_by_project(
+    tmp_path, monkeypatch
+) -> None:
+    month_timeline = {
+        "project_id": "project-1",
+        "months": ["26M7"],
+        "by_code": {"01-00-0000": {"26M7": 25}},
+        "code_total": {"01-00-0000": 25},
+    }
+    timelines = {
+        "month": month_timeline,
+        "week": {**month_timeline, "months": ["26W27"]},
+        "half_month": {**month_timeline, "months": ["26M7H1"]},
+        "quarter": {**month_timeline, "months": ["26Q3"]},
+    }
+    timeline_receipt = {
+        "split_rows": [],
+        "off_process_rows": [],
+        "module_receipts": [],
+    }
+
+    class ProjectBudgetVersionDAO:
+        def __init__(self, _db) -> None:
+            pass
+
+        def current_for_project(self, _user_id, _project_id):
+            return {"budget_amount": 100}
+
+    legacy_db = SimpleNamespace(ProjectBudgetVersionDAO=ProjectBudgetVersionDAO)
+    project_views = SimpleNamespace()
+    monkeypatch.setattr(
+        legacy.importlib,
+        "import_module",
+        lambda name: (
+            legacy_db
+            if name == "costflow.db"
+            else (
+                project_views
+                if name == "costflow.services.project_views"
+                else pytest.fail(f"unexpected import: {name}")
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_timelines",
+        lambda *_args, **_kwargs: (timelines, timeline_receipt),
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_cost_summary_values",
+        lambda *_args, **_kwargs: {"summary_incurred_cost": 60},
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_bound_module_receipt",
+        lambda *_args, **_kwargs: {"symbols": []},
+    )
+    context = SimpleNamespace(
+        db=object(),
+        cost_codes=SimpleNamespace(
+            ordered=(
+                SimpleNamespace(
+                    code="01-00-0000",
+                    desc_zh="一般要求",
+                    combined="01-00-0000 General",
+                ),
+            )
+        ),
+    )
+
+    receipt = legacy._legacy_payment_widget_oracle(
+        context,
+        oracle_root=tmp_path,
+        project_id="project-1",
+        project_row={"project_name": "Project"},
+        subject_amounts={
+            "01-00-0000": {
+                "budget": 100,
+                "dynamic": 75,
+                "desc": "一般要求",
+            }
+        },
+        subject_inputs={},
+        subject_modules=[],
+        off_process_rows=[],
+    )
+
+    assert receipt["payload"]["timelines"] == {"project-1": month_timeline}
+    assert legacy._legacy_payment_runtime_semantics(receipt)
 
 
 def test_metrics_runtime_oracle_row_uses_exact_cost_summary_values(
@@ -1325,16 +1520,37 @@ def test_exact_2_2_0_lifecycle_receipt_executes_roundtrip(
         sort_order=1,
         parent_row_id=None,
         is_off_process=False,
+        is_user_modified=False,
+        level=0,
+        warning_flags=[],
     )
 
     class Engine:
+        _SNAPSHOT_FIELDS = (
+            "row_id",
+            "record_id",
+            "sort_order",
+            "is_user_modified",
+            "level",
+            "warning_flags",
+        )
+
         def __init__(self):
             self.all_rows = {row.row_id: row}
 
         def snapshot_subtree(self, row_id):
             if row_id not in self.all_rows:
                 return []
-            return [{"row_id": row_id, "record_id": 7, "sort_order": 1}]
+            return [
+                {
+                    "row_id": row_id,
+                    "record_id": 7,
+                    "sort_order": 1,
+                    "is_user_modified": row.is_user_modified,
+                    "level": row.level,
+                    "warning_flags": list(row.warning_flags),
+                }
+            ]
 
         def delete_row(self, row_id):
             self.all_rows.pop(row_id)
@@ -1343,8 +1559,21 @@ def test_exact_2_2_0_lifecycle_receipt_executes_roundtrip(
         def restore_rows(self, snapshot):
             if row.row_id in self.all_rows:
                 return []
+            row.is_user_modified = True
+            row.level = int(snapshot[0].get("level") or 1)
             self.all_rows[row.row_id] = row
             return [7]
+
+        @staticmethod
+        def _snapshot_to_row(snapshot):
+            return SimpleNamespace(
+                row_id=str(snapshot.get("row_id")),
+                record_id=int(snapshot.get("record_id")),
+                sort_order=int(snapshot.get("sort_order") or 0),
+                is_user_modified=True,
+                level=int(snapshot.get("level") or 1),
+                warning_flags=list(snapshot.get("warning_flags") or []),
+            )
 
     module = SimpleNamespace(
         __file__=str(module_path),
@@ -1361,6 +1590,8 @@ def test_exact_2_2_0_lifecycle_receipt_executes_roundtrip(
     assert receipt["roundtrip"] == "passed"
     assert receipt["restored_record_ids"] == [7]
     assert receipt["second_restore_record_ids"] == []
+    assert receipt["restore_forced_user_modified"] is True
+    assert receipt["restore_level_zero_to_one"] is True
     assert receipt["module_receipt"]["relative_path"] == "costflow/split_engine.py"
 
 

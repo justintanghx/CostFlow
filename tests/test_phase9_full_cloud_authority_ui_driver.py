@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import gc
 import hashlib
 import importlib.util
 import json
 import os
+import threading
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1948,6 +1951,56 @@ def test_each_shipping_import_identity_invokes_its_real_qt_entry() -> None:
         mod.invoke_import_ui_entry(window, fixture)
 
         assert window.calls == [expected_call]
+
+
+def test_phase3_source_import_timeout_contract_propagates_driver_timeout(
+    monkeypatch,
+) -> None:
+    mod = _load_module()
+    from costflow.services import business_api_source_imports
+
+    observed: list[dict] = []
+    sentinel = object()
+
+    def build_client(*_args, **kwargs):
+        observed.append(dict(kwargs))
+        return sentinel
+
+    monkeypatch.setattr(
+        business_api_source_imports,
+        "build_raw_file_import_client_from_cloud",
+        build_client,
+    )
+
+    with mod._phase3_source_import_timeout_contract(120.0):
+        defaulted = (
+            business_api_source_imports.build_raw_file_import_client_from_cloud(
+                object(),
+                object(),
+                confirm_timeout_seconds=300.0,
+            )
+        )
+        explicit = (
+            business_api_source_imports.build_raw_file_import_client_from_cloud(
+                object(),
+                object(),
+                timeout_seconds=45.0,
+                confirm_timeout_seconds=300.0,
+            )
+        )
+
+    assert defaulted is sentinel
+    assert explicit is sentinel
+    assert observed == [
+        {
+            "timeout_seconds": 120.0,
+            "confirm_timeout_seconds": 300.0,
+        },
+        {
+            "timeout_seconds": 45.0,
+            "confirm_timeout_seconds": 300.0,
+        },
+    ]
 
 
 def test_project_master_driver_clicks_real_combined_import_dialog(qapp, monkeypatch) -> None:
@@ -4816,6 +4869,7 @@ def test_replay_runner_uses_qt_entry_and_two_client_snapshots_with_fakes(
     recorded = {}
     closed = []
     quiesced = []
+    timeout_contracts = []
 
     class Window:
         pass
@@ -4869,6 +4923,22 @@ def test_replay_runner_uses_qt_entry_and_two_client_snapshots_with_fakes(
         lambda *_args, **_kwargs: _zero_authority_counters(mod),
     )
 
+    class TimeoutContract:
+        def __init__(self, timeout_seconds):
+            self.timeout_seconds = timeout_seconds
+
+        def __enter__(self):
+            timeout_contracts.append(self.timeout_seconds)
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(
+        mod,
+        "_phase3_source_import_timeout_contract",
+        TimeoutContract,
+    )
+
     def invoke(_window, _fixture):
         from PyQt6.QtWidgets import QMessageBox
 
@@ -4916,6 +4986,7 @@ def test_replay_runner_uses_qt_entry_and_two_client_snapshots_with_fakes(
         ("host", "ramp_replay_host_startup_worker_timeout"),
         ("second", "ramp_replay_second_startup_worker_timeout"),
     ]
+    assert timeout_contracts == [30]
     assert closed == ["second", "host", "factory"]
 
 
@@ -4926,10 +4997,15 @@ def test_controlled_runner_quiesces_unrelated_startup_workers(
     mod = _load_module()
     closed = []
     quiesced = []
+    diagnostics_quiesced = []
+    resources_released = []
     host = SimpleNamespace(close=lambda: closed.append("host"))
     second = SimpleNamespace(close=lambda: closed.append("second"))
     scenario = SimpleNamespace(
-        driver=SimpleNamespace(accounts=(object(), object())),
+        driver=SimpleNamespace(
+            accounts=(object(), object()),
+            timeout_seconds=30,
+        ),
         case=SimpleNamespace(case_id="controlled", steps=()),
         fixtures={},
     )
@@ -4955,6 +5031,16 @@ def test_controlled_runner_quiesces_unrelated_startup_workers(
     monkeypatch.setattr(mod, "_qt_app", lambda: object())
     monkeypatch.setattr(mod, "DesktopFactory", Factory)
     monkeypatch.setattr(mod, "AuthorityInstrumentation", Instrumentation)
+    monkeypatch.setattr(
+        mod,
+        "_quiesce_phase3_diagnostic_threads",
+        lambda *, timeout_seconds: diagnostics_quiesced.append(timeout_seconds),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_release_ui_runtime_resources",
+        lambda: resources_released.append(True),
+    )
     monkeypatch.setattr(
         mod,
         "_quiesce_live_desktop_for_phase3_action",
@@ -4991,6 +5077,116 @@ def test_controlled_runner_quiesces_unrelated_startup_workers(
         ("second", "ramp_controlled_second_startup_worker_timeout"),
     ]
     assert closed == ["second", "host", "factory"]
+    assert resources_released == [True]
+    assert diagnostics_quiesced == [30]
+
+
+def test_phase3_diagnostic_threads_are_joined_before_evidence_exit() -> None:
+    mod = _load_module()
+    release = threading.Event()
+    worker = threading.Thread(
+        target=release.wait,
+        name="CostFlowCloudDiagnostics",
+        daemon=True,
+    )
+    worker.start()
+    timer = threading.Timer(0.05, release.set)
+    timer.start()
+    try:
+        mod._quiesce_phase3_diagnostic_threads(timeout_seconds=1)
+    finally:
+        release.set()
+        worker.join(1)
+        timer.cancel()
+
+    assert not worker.is_alive()
+
+
+def test_controlled_runner_releases_desktops_before_qt_runtime_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _load_module()
+    desktop_refs = []
+    released_before_cleanup = []
+    scenario = SimpleNamespace(
+        driver=SimpleNamespace(
+            accounts=(object(), object()),
+            timeout_seconds=30,
+        ),
+        case=SimpleNamespace(case_id="controlled", steps=()),
+        fixtures={},
+    )
+
+    class Desktop:
+        def close(self):
+            return None
+
+    class Factory:
+        def __init__(self, _app):
+            return None
+
+        def build(self, **_kwargs):
+            desktop = Desktop()
+            desktop_refs.append(weakref.ref(desktop))
+            return desktop
+
+        def close(self):
+            return None
+
+    class Instrumentation:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(mod, "_qt_app", lambda: object())
+    monkeypatch.setattr(mod, "DesktopFactory", Factory)
+    monkeypatch.setattr(mod, "AuthorityInstrumentation", Instrumentation)
+    monkeypatch.setattr(
+        mod,
+        "_quiesce_live_desktop_for_phase3_action",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(mod, "_ramp_revision_for_desktop", lambda _desktop: 0)
+    monkeypatch.setattr(
+        mod,
+        "_second_client_ramp_readback",
+        lambda _desktop, *, expected_revision: _controlled_snapshot(
+            revision=expected_revision,
+            count=0,
+            marker="controlled-empty",
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_authority_runtime_counters",
+        lambda *_args, **_kwargs: _zero_authority_counters(mod),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_ramp_controlled_case_observation",
+        lambda **_kwargs: {"controlled": True},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_quiesce_phase3_diagnostic_threads",
+        lambda **_kwargs: None,
+    )
+
+    def release_resources():
+        gc.collect()
+        released_before_cleanup.append(
+            [reference() is None for reference in desktop_refs]
+        )
+
+    monkeypatch.setattr(mod, "_release_ui_runtime_resources", release_resources)
+
+    assert mod.run_ramp_controlled_case(scenario, tmp_path) == {
+        "controlled": True
+    }
+    assert released_before_cleanup == [[True, True]]
 
 
 def test_ramp_qt_entry_preserves_sanitized_worker_failure_code() -> None:

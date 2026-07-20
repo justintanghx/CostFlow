@@ -33,7 +33,12 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import (
+    ExitStack,
+    contextmanager,
+    redirect_stderr,
+    redirect_stdout,
+)
 from decimal import Decimal, InvalidOperation
 from io import StringIO
 from pathlib import Path
@@ -3221,6 +3226,28 @@ def _quiesce_live_desktop_for_phase3_action(
     desktop.app.processEvents()
 
 
+def _quiesce_phase3_diagnostic_threads(*, timeout_seconds: float) -> None:
+    """Join task-owned diagnostic uploads before the evidence process exits."""
+
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+    current = threading.current_thread()
+    while True:
+        workers = [
+            thread
+            for thread in threading.enumerate()
+            if thread is not current
+            and thread.name == "CostFlowCloudDiagnostics"
+            and thread.is_alive()
+        ]
+        if not workers:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeEvidenceError("phase3_diagnostics_shutdown_timeout")
+        for worker in workers:
+            worker.join(min(remaining, 0.25))
+
+
 class LiveDesktop:
     def __init__(
         self,
@@ -5769,6 +5796,26 @@ def invoke_import_ui_entry(window, fixture: ImportFixture) -> None:
         raise RuntimeEvidenceError(code)
 
 
+@contextmanager
+def _phase3_source_import_timeout_contract(timeout_seconds: float):
+    from costflow.services import business_api_source_imports
+
+    original = (
+        business_api_source_imports.build_raw_file_import_client_from_cloud
+    )
+
+    def build_client(*args, **kwargs):
+        kwargs.setdefault("timeout_seconds", float(timeout_seconds))
+        return original(*args, **kwargs)
+
+    with patch.object(
+        business_api_source_imports,
+        "build_raw_file_import_client_from_cloud",
+        new=build_client,
+    ):
+        yield
+
+
 def _invoke_ramp_ui_entry_result(
     window,
     fixture: ImportFixture,
@@ -5936,6 +5983,9 @@ def run_ramp_focused_replay(
                 ),
             ),
             patch.object(QMessageBox, "information", return_value=None),
+            _phase3_source_import_timeout_contract(
+                scenario.driver.timeout_seconds
+            ),
         ):
             invoke_import_ui_entry(host.window, fixture)
         if warnings:
@@ -6394,9 +6444,15 @@ def run_ramp_controlled_case(
     finally:
         if second is not None:
             second.close()
+            second = None
         if host is not None:
             host.close()
+            host = None
         factory.close()
+        _release_ui_runtime_resources()
+        _quiesce_phase3_diagnostic_threads(
+            timeout_seconds=scenario.driver.timeout_seconds
+        )
 
 
 def _run_import(
@@ -6520,6 +6576,9 @@ def _run_import(
                     QMessageBox,
                     "information",
                     return_value=None,
+                ),
+                _phase3_source_import_timeout_contract(
+                    contract.timeout_seconds
                 ),
             ):
                 invoke_import_ui_entry(window, fixture)

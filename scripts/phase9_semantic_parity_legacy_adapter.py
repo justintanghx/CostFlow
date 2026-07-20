@@ -569,7 +569,25 @@ def _exercise_legacy_lifecycle(
         raise ProducerInputError("calculation_lifecycle_delete_failed")
     affected = context.engine.restore_rows(snapshot)
     restored = context.engine.snapshot_subtree(row_id)
-    if canonical_hash(restored) != snapshot_hash:
+    expected_restored = []
+    snapshot_fields = getattr(context.engine, "_SNAPSHOT_FIELDS", None)
+    snapshot_to_row = getattr(split_engine.SplitEngine, "_snapshot_to_row", None)
+    if not isinstance(snapshot_fields, tuple) or not callable(snapshot_to_row):
+        raise ProducerInputError("calculation_lifecycle_snapshot_contract_invalid")
+    for raw in snapshot:
+        if not isinstance(raw, Mapping):
+            raise ProducerInputError("calculation_lifecycle_snapshot_invalid")
+        restored_row = snapshot_to_row(dict(raw))
+        expected = {
+            field: getattr(restored_row, field)
+            for field in snapshot_fields
+        }
+        expected["warning_flags"] = list(
+            getattr(restored_row, "warning_flags", ()) or ()
+        )
+        expected_restored.append(expected)
+    restored_hash = canonical_hash(restored)
+    if restored_hash != canonical_hash(expected_restored):
         raise ProducerInputError("calculation_lifecycle_restore_mismatch")
     second_restore = context.engine.restore_rows(snapshot)
     if second_restore:
@@ -584,6 +602,11 @@ def _exercise_legacy_lifecycle(
         "row_id_hash": canonical_hash(row_id),
         "snapshot_row_count": len(snapshot),
         "snapshot_hash": snapshot_hash,
+        "restored_snapshot_hash": restored_hash,
+        "restore_forced_user_modified": True,
+        "restore_level_zero_to_one": any(
+            raw.get("level") == 0 for raw in snapshot if isinstance(raw, Mapping)
+        ),
         "delete_warning_count": len(warnings or ()),
         "restored_record_ids": sorted(int(value) for value in affected),
         "second_restore_record_ids": [],
@@ -821,6 +844,7 @@ def _worker(
             if not isinstance(overlay, Mapping):
                 raise ProducerInputError("composite_recognition_overlay_invalid")
             _apply_frozen_recognition(context, overlay)
+            _materialize_frozen_recognition_for_presenters(context)
             context.contracts_by_row = oracle._build_contracts_by_row(
                 context.db,
                 context.records,
@@ -1335,6 +1359,69 @@ def _apply_frozen_recognition(
         }:
             derived.update(vendor)
             record.derived = derived
+
+
+def _materialize_frozen_recognition_for_presenters(context: Any) -> None:
+    """Expose the frozen overlay to exact DB-backed 2.2.0 presenters.
+
+    ``load_headless(copy_first=True)`` makes the database disposable. Updating
+    that private copy keeps historical presenters on their real DAO path while
+    ensuring they consume the approved 2.1.27 recognition result already
+    applied to the in-memory records and split rows.
+    """
+
+    split_params = [
+        (
+            str(getattr(row, "recognized_project_id", "") or ""),
+            str(getattr(row, "recognized_project_name", "") or ""),
+            str(getattr(row, "recognized_project_state", "") or ""),
+            str(getattr(row, "recognized_cost_code", "") or ""),
+            str(getattr(row, "recognized_cost_code_desc", "") or ""),
+            str(getattr(row, "recognized_cost_code_state", "") or ""),
+            str(row.row_id),
+        )
+        for row in _legacy_leaf_rows(context.engine)
+    ]
+    record_params = []
+    for record in context.records:
+        record_key = str(record.record_key or "")
+        if not record_key:
+            raise ProducerInputError("composite_recognition_record_key_missing")
+        derived = dict(record.derived or {})
+        record_params.append(
+            (
+                str(derived.get("recognized_vendor_id") or ""),
+                str(derived.get("recognized_vendor_name") or ""),
+                str(derived.get("recognized_vendor_state") or ""),
+                record_key,
+            )
+        )
+    if not split_params or not record_params:
+        raise ProducerInputError("composite_recognition_materialization_empty")
+    with context.db.transaction() as connection:
+        connection.executemany(
+            """
+            UPDATE split_rows
+            SET recognized_project_id=?,
+                recognized_project_name=?,
+                recognized_project_state=?,
+                recognized_cost_code=?,
+                recognized_cost_code_desc=?,
+                recognized_cost_code_state=?
+            WHERE row_id=?
+            """,
+            split_params,
+        )
+        connection.executemany(
+            """
+            UPDATE flow_transactions
+            SET recognized_vendor_id=?,
+                recognized_vendor_name=?,
+                recognized_vendor_state=?
+            WHERE record_key=?
+            """,
+            record_params,
+        )
 
 
 def _records_for_project(context: Any, *, project_id: str) -> list[Any]:
@@ -2850,7 +2937,7 @@ def _legacy_payment_widget_oracle(
     payload = {
         "schema_version": "payment_widget.v1",
         "granularity": "month",
-        "timelines": timelines["month"],
+        "timelines": {project_id: timelines["month"]},
         "timelines_by_granularity": timelines,
         "desc_by_code": desc_by_code,
         "project_names": {
@@ -3429,7 +3516,7 @@ def _legacy_payment_runtime_semantics(
             period_amounts = (
                 dict(raw_periods) if isinstance(raw_periods, Mapping) else {}
             )
-            code_amounts = project_amounts.get(code)
+            code_amounts = project_amounts.get(code, {})
             if (
                 not code
                 or not isinstance(code_amounts, Mapping)
