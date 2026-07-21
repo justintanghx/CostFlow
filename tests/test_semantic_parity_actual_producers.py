@@ -172,6 +172,44 @@ def test_cloud_job_barrier_rejects_duplicate_logical_job_on_retry() -> None:
         )
 
 
+def test_cloud_report_snapshot_scope_requires_current_budget_version(monkeypatch) -> None:
+    import psycopg
+
+    statements: list[str] = []
+
+    class Cursor:
+        def execute(self, statement):
+            statements.append(str(statement))
+
+        @staticmethod
+        def fetchall():
+            return [{"project_id": "S0014"}, {"project_id": "S0205"}]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    class Connection:
+        @staticmethod
+        def cursor():
+            return Cursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: Connection())
+
+    assert cloud._authoritative_rollup_project_ids("redacted") == ["S0014", "S0205"]
+    assert len(statements) == 1
+    assert "values->>'budget_version_id'" in statements[0]
+    assert "coalesce(" in statements[0]
+
+
 def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch) -> None:
     submitted: list[str] = []
     operation_ids: list[str] = []

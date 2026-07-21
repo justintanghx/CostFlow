@@ -1637,6 +1637,7 @@ def _authoritative_rollup_project_ids(dsn: str) -> list[str]:
         cur.execute(
             """select distinct project_id from business_project_rollup_rows
             where org_id='local' and project_id<>''
+              and coalesce(values->>'budget_version_id','')<>''
             order by project_id"""
         )
         project_ids = [str(row["project_id"]).strip() for row in cur.fetchall()]
