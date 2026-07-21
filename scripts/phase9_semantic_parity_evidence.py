@@ -78,6 +78,7 @@ PRODUCTION_PROJECT_MASTER_ACTIVE_ROWS = 438
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _SAFE_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
+_SAFE_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,127}")
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SENSITIVE_KEY = re.compile(r"(?:password|secret|token|dsn|private.?key)", re.I)
 _URL_CREDENTIAL = re.compile(r"(?:postgres(?:ql)?|https?)://[^\s/@:]+:[^\s/@]+@", re.I)
@@ -93,6 +94,10 @@ class EvidenceInputError(ValueError):
 
 class EvidenceRuntimeError(RuntimeError):
     """Raised for a sanitized adapter/database failure."""
+
+    def __init__(self, code: str, *, detail_code: str | None = None) -> None:
+        super().__init__(code)
+        self.detail_code = detail_code
 
 
 def _canonical_bytes(payload: Any) -> bytes:
@@ -684,7 +689,10 @@ def run_adapter(
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise EvidenceRuntimeError(f"{side}_adapter_execution_failed") from exc
     if completed.returncode != 0 or not output_path.is_file():
-        raise EvidenceRuntimeError(f"{side}_adapter_failed")
+        raise EvidenceRuntimeError(
+            f"{side}_adapter_failed",
+            detail_code=_safe_child_error_code(completed),
+        )
     try:
         with output_path.open(encoding="utf-8") as stream:
             payload = json.load(stream)
@@ -709,6 +717,26 @@ def run_adapter(
         "tracked_sha256": spec["tracked_sha256"],
     }
     return evidence
+
+
+def _safe_child_error_code(
+    completed: subprocess.CompletedProcess[str],
+) -> str | None:
+    for stream in (completed.stdout, completed.stderr):
+        for line in reversed(str(stream or "").splitlines()):
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(payload, Mapping):
+                continue
+            error_code = payload.get("error_code")
+            if (
+                isinstance(error_code, str)
+                and _SAFE_ERROR_CODE.fullmatch(error_code) is not None
+            ):
+                return error_code
+    return None
 
 
 def _validate_legacy_widget_oracles(evidence: Mapping[str, Any]) -> None:
@@ -1583,13 +1611,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
         return 0 if result["ready"] else 1
     except (EvidenceInputError, EvidenceRuntimeError) as exc:
+        error_payload = {
+            "schema_version": SCHEMA_VERSION,
+            "ready": False,
+            "error_code": str(exc).split(":", 1)[0],
+        }
+        if (
+            isinstance(exc, EvidenceRuntimeError)
+            and exc.detail_code is not None
+            and _SAFE_ERROR_CODE.fullmatch(exc.detail_code) is not None
+        ):
+            error_payload["detail_code"] = exc.detail_code
         print(
             json.dumps(
-                {
-                    "schema_version": SCHEMA_VERSION,
-                    "ready": False,
-                    "error_code": str(exc).split(":", 1)[0],
-                },
+                error_payload,
                 ensure_ascii=False,
                 sort_keys=True,
             )

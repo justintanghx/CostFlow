@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
@@ -19,6 +20,9 @@ from costflow.services.runtime_presentation import PRESENTATION_STRUCTURE_FIELDS
 from .financial_consistency import METRIC_FIELDS, validate_financial_contract
 
 SCHEMA_VERSION = "semantic_view_surface.v1"
+_QT_DISPLAY_DECIMAL = re.compile(
+    r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?"
+)
 COMPOSITE_VIEW_KEYS = frozenset(
     {"project_budget", "payment", "metrics", "cost_report"}
 )
@@ -1148,7 +1152,9 @@ def _semantic_details(
                 _semantic_record(
                     str(row["values"]["id"]),
                     cost_code=str(row["values"]["scope_cost_code"] or ""),
-                    paid_amount=row["values"]["wk_applied_amount"],
+                    paid_amount=_display_decimal_text(
+                        row["values"]["wk_applied_amount"]
+                    ),
                     split_result=_selected(
                         row["values"],
                         (
@@ -1559,7 +1565,7 @@ def _require_footer_total(
 
 def _sum_row_values(rows: list[dict[str, Any]], field: str) -> Decimal:
     return sum(
-        (Decimal(_decimal_text(row["values"][field])) for row in rows),
+        (Decimal(_display_decimal_text(row["values"][field])) for row in rows),
         Decimal(),
     )
 
@@ -1776,19 +1782,20 @@ def _correctness_identity(
 
 
 def _metric_record(identity: str, metric: str, value: Any) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {"amount": value}
+    display_value = _display_decimal_text(value)
+    kwargs: dict[str, Any] = {"amount": display_value}
     if "incurred" in metric and "unincurred" not in metric:
-        kwargs["incurred_cost"] = value
+        kwargs["incurred_cost"] = display_value
     elif "paid" in metric:
-        kwargs["paid_amount"] = value
+        kwargs["paid_amount"] = display_value
     elif "pending" in metric or "unincurred" in metric:
-        kwargs["pending_cost"] = value
+        kwargs["pending_cost"] = display_value
     elif "dynamic" in metric:
-        kwargs["dynamic_cost"] = value
+        kwargs["dynamic_cost"] = display_value
     elif "remaining" in metric:
-        kwargs["remaining_unpaid"] = value
+        kwargs["remaining_unpaid"] = display_value
     elif "overrun" in metric:
-        kwargs["budget_overrun"] = value
+        kwargs["budget_overrun"] = display_value
     return _semantic_record(identity, **kwargs)
 
 
@@ -1896,6 +1903,21 @@ def _decimal_text(value: Any) -> str:
     if decimal_value == 0:
         return "0"
     return format(decimal_value.normalize(), "f")
+
+
+def _display_decimal_text(value: Any) -> str:
+    """Normalize one numeric value emitted by the real Qt presentation layer."""
+
+    normalized = value
+    if isinstance(value, str):
+        display_text = value.strip()
+        if not display_text:
+            normalized = 0
+        elif _QT_DISPLAY_DECIMAL.fullmatch(display_text) is None:
+            _fail("actual_view_numeric_value_invalid")
+        else:
+            normalized = display_text.replace(",", "")
+    return _decimal_text(normalized)
 
 
 def _canonical(value: Any) -> Any:

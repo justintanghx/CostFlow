@@ -407,6 +407,69 @@ def test_adapter_execution_is_real_and_rejects_static_or_sensitive_output(tmp_pa
         )
 
 
+def test_adapter_failure_retains_only_safe_child_error_code(tmp_path) -> None:
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+    output = tmp_path / "cloud.json"
+    spec = {
+        "argv": ["{python}", "{adapter}", "--scenario", "{scenario}", "--output", "{output}"],
+        "timeout_seconds": 10,
+        "tracked_script": str(ROOT / "scripts" / "phase9_semantic_parity.py"),
+    }
+
+    def runner(_argv, **_kwargs):
+        return _Completed(
+            2,
+            stdout=(
+                '{"ready":false,'
+                '"error_code":"actual_view_numeric_value_invalid"}\n'
+            ),
+            stderr="postgresql://runner:private@127.0.0.1/db",
+        )
+
+    with pytest.raises(mod.EvidenceRuntimeError, match="cloud_adapter_failed") as caught:
+        mod.run_adapter(
+            spec,
+            scenario_path=scenario,
+            output_path=output,
+            side="cloud",
+            runner=runner,
+        )
+
+    assert caught.value.detail_code == "actual_view_numeric_value_invalid"
+    assert "private" not in str(caught.value)
+
+
+def test_adapter_failure_ignores_unsafe_child_error_text(tmp_path) -> None:
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+    output = tmp_path / "cloud.json"
+    spec = {
+        "argv": ["{python}", "{adapter}", "--scenario", "{scenario}", "--output", "{output}"],
+        "timeout_seconds": 10,
+        "tracked_script": str(ROOT / "scripts" / "phase9_semantic_parity.py"),
+    }
+
+    def runner(_argv, **_kwargs):
+        return _Completed(
+            2,
+            stdout='{"error_code":"postgresql://runner:private@127.0.0.1/db"}\n',
+            stderr="token=private",
+        )
+
+    with pytest.raises(mod.EvidenceRuntimeError) as caught:
+        mod.run_adapter(
+            spec,
+            scenario_path=scenario,
+            output_path=output,
+            side="cloud",
+            runner=runner,
+        )
+
+    assert caught.value.detail_code is None
+    assert str(caught.value) == "cloud_adapter_failed"
+
+
 def test_adapters_are_fixed_tracked_paths_not_caller_specs(monkeypatch) -> None:
     repo_path = mod.LEGACY_ADAPTER_PATH
     script_bytes = (mod.ROOT / repo_path).read_bytes()
@@ -650,10 +713,16 @@ def test_cloud_postgres_readback_rejects_source_or_job_drift() -> None:
 
 
 class _Completed:
-    def __init__(self, returncode: int) -> None:
+    def __init__(
+        self,
+        returncode: int,
+        *,
+        stdout: str = "",
+        stderr: str = "",
+    ) -> None:
         self.returncode = returncode
-        self.stdout = ""
-        self.stderr = ""
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 class _Cursor:
@@ -1316,7 +1385,113 @@ def _cost_code_display_oracle_fixture() -> dict[str, object]:
     }
 
 
-def _actual_runtime_view(view_key: str) -> dict[str, object]:
+def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
+    cost_code = _actual_runtime_view(
+        "cost_code",
+        value_overrides={
+            "bg_amount": "1,234.50",
+            "flow_amount": "",
+        },
+    )
+    fee_category = _actual_runtime_view(
+        "fee_category",
+        rows_override=[
+            {
+                "row_key": "fee-General",
+                "entity_type": "fee_category",
+                "entity_id": "General",
+                "row_revision": 9,
+                "values": {
+                    "fee_category": "General",
+                    "fee_budget_amount": "2,345.60",
+                    "fee_incurred_dynamic_cost": "",
+                    "fee_unincurred_dynamic_cost": "0",
+                    "fee_dynamic_cost": "2,345.60",
+                    "fee_budget_overrun": "",
+                    "fee_budget_surplus": "10.00",
+                },
+            }
+        ],
+    )
+    worker_roster = _actual_runtime_view(
+        "worker_roster",
+        rows_override=[
+            {
+                "row_key": "worker-1",
+                "entity_type": "worker_roster",
+                "entity_id": "worker-1",
+                "row_revision": 9,
+                "values": {
+                    "id": "worker-1",
+                    "worker_name": "Worker",
+                    "labor_trade": "",
+                    "day_rate": "",
+                    "hour_rate": "",
+                    "scope_cost_code": "",
+                    "recognized_name": "",
+                    "wk_applied_amount": "",
+                },
+            }
+        ],
+    )
+
+    assert cost_code["surface_error"] == ""
+    cost_details = {
+        row["record_identity"]: row
+        for row in cost_code["canonical_surface"]["details"]
+    }
+    assert cost_details["cc-01-00-0000:bg_amount"]["amount"] == "1234.5"
+    assert cost_details["cc-01-00-0000:flow_amount"]["amount"] == "0"
+
+    assert fee_category["surface_error"] == ""
+    fee_details = {
+        row["record_identity"]: row
+        for row in fee_category["canonical_surface"]["details"]
+    }
+    assert fee_details["fee-General:fee_budget_amount"]["amount"] == "2345.6"
+    assert (
+        fee_details["fee-General:fee_incurred_dynamic_cost"]["incurred_cost"]
+        == "0"
+    )
+
+    assert worker_roster["surface_error"] == ""
+    assert worker_roster["canonical_surface"]["details"][0]["paid_amount"] == "0"
+
+
+@pytest.mark.parametrize("invalid_amount", ["not-an-amount", "12,34"])
+def test_actual_view_surface_rejects_non_numeric_qt_display_amount(
+    invalid_amount,
+) -> None:
+    actual = _actual_runtime_view(
+        "fee_category",
+        rows_override=[
+            {
+                "row_key": "fee-General",
+                "entity_type": "fee_category",
+                "entity_id": "General",
+                "row_revision": 9,
+                "values": {
+                    "fee_category": "General",
+                    "fee_budget_amount": invalid_amount,
+                    "fee_incurred_dynamic_cost": "",
+                    "fee_unincurred_dynamic_cost": "0",
+                    "fee_dynamic_cost": "0",
+                    "fee_budget_overrun": "0",
+                    "fee_budget_surplus": "0",
+                },
+            }
+        ],
+    )
+
+    assert actual["surface_error"] == "actual_view_numeric_value_invalid"
+
+
+def _actual_runtime_view(
+    view_key: str,
+    *,
+    rows_override: list[dict[str, object]] | None = None,
+    value_overrides: dict[str, object] | None = None,
+) -> dict[str, object]:
     scope_key = "project-1"
     financial = build_financial_contract([], scope_key=scope_key)
     widget = _empty_widget(view_key)
@@ -1363,6 +1538,11 @@ def _actual_runtime_view(view_key: str) -> dict[str, object]:
                 "values": values,
             }
         ]
+    if rows_override is not None:
+        rows = deepcopy(rows_override)
+    if value_overrides:
+        assert len(rows) == 1
+        rows[0]["values"].update(value_overrides)
     payload = {
         "schema_version": "cloud_ui_snapshot.v1",
         "view_key": view_key,
