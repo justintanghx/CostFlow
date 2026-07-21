@@ -1185,6 +1185,48 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
         )
 
 
+def test_cloud_adapter_runtime_rows_preserve_qt_financial_structure() -> None:
+    rows = cloud._runtime_grid_rows(
+        {
+            "payload": {
+                "rows": [
+                    {
+                        "row_key": "scope:01-00-0010",
+                        "record_id": -1,
+                        "level": 0,
+                        "is_group": True,
+                        "merge_group": "scope:01-00-0010",
+                        "shared_columns": ["subject_contract_amount"],
+                        "span_overrides": {
+                            "subject_contract_amount": "scope:01-00-0010"
+                        },
+                        "footer_own": {"subject_contract_amount": 24700.0},
+                        "source_key": "speed",
+                        "record_key": "record-1",
+                        "values": {
+                            "subject_contract_amount": "24700.00 / —",
+                        },
+                    }
+                ]
+            }
+        }
+    )
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.footer_own == {"subject_contract_amount": 24700.0}
+    assert row.raw_cells["__footer_own"] == {
+        "subject_contract_amount": 24700.0
+    }
+    assert row.shared_columns == {"subject_contract_amount"}
+    assert row.merge_group == "scope:01-00-0010"
+    assert row.span_overrides == {
+        "subject_contract_amount": "scope:01-00-0010"
+    }
+    assert row.source_key == "speed"
+    assert row.record_key == "record-1"
+
+
 def test_project_budget_parity_uses_same_actual_version_tab_contract() -> None:
     version = {
         "project_id": PROJECT_BUDGET_PARITY_PROJECT_ID,

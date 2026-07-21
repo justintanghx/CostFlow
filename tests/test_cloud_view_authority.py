@@ -648,6 +648,66 @@ def test_cloud_financial_display_uses_one_authoritative_result_for_footer_and_su
     assert "cost-summary-r7" in display.summary_text
 
 
+def test_cost_code_footer_prefers_numeric_own_fact_over_x_slash_y_display() -> None:
+    contract = build_financial_contract([], scope_key="project")
+    rows = [
+        GridRow(
+            row_id="scope:01-00-0010",
+            record_id=-1,
+            level=0,
+            is_group=True,
+            cells={"subject_contract_amount": "24,700.00 / —"},
+            raw_cells={
+                "subject_contract_amount": "24700.00 / —",
+                "__footer_own": {"subject_contract_amount": 24700.0},
+            },
+            footer_own={"subject_contract_amount": 24700.0},
+        ),
+        GridRow(
+            row_id="detail:speed:record-1:leaf-1",
+            record_id=1,
+            level=1,
+            cells={"subject_contract_amount": "24,700.00 / —"},
+            raw_cells={"subject_contract_amount": "24700.00 / —"},
+        ),
+    ]
+
+    display = build_cloud_financial_display(
+        rows=rows,
+        columns=[
+            SimpleNamespace(
+                key="subject_contract_amount",
+                is_amount=True,
+                is_percent=False,
+                no_footer_sum=False,
+            )
+        ],
+        view_key="cost_code",
+        scope_key="project",
+        snapshot_revision="cost-code-r7",
+        financial_contract=contract,
+    )
+
+    assert display.footer_raw_cells["subject_contract_amount"] == 24700.0
+    assert display.footer_cells["subject_contract_amount"] == "24,700.00"
+    with pytest.raises(CloudFinancialDisplayError, match="invalid financial amount"):
+        build_cloud_financial_display(
+            rows=rows[1:],
+            columns=[
+                SimpleNamespace(
+                    key="subject_contract_amount",
+                    is_amount=True,
+                    is_percent=False,
+                    no_footer_sum=False,
+                )
+            ],
+            view_key="cost_code",
+            scope_key="project",
+            snapshot_revision="cost-code-r7",
+            financial_contract=contract,
+        )
+
+
 def test_worker_footer_deduplicates_applied_amount_by_exact_match_key() -> None:
     contract = build_financial_contract([], scope_key="project")
     rows = [

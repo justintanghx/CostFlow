@@ -164,6 +164,10 @@ values fail closed. Footer ownership follows exact 2.2.0 P1 hierarchy: an
 applicable L1 pending override owns the rollup ahead of L2; otherwise the
 eligible L2/leaf owner contributes once. The override receipt records its
 revision and `footer_own` amounts rather than asking the desktop to infer them.
+The Cost Code contract-amount cell is deliberately an `X / Y` display value;
+its numeric footer comes only from the authoritative `footer_own` fact.
+Display-only detail copies are not parsed as currency when such an owner
+exists, while malformed unowned numeric values still fail closed.
 
 ### Dynamic Cost
 

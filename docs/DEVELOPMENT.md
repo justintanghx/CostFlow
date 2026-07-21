@@ -855,6 +855,14 @@ The mature 2.2.0 P1 financial contract is evaluated per project and Cost Code:
 - rejected/recalled or otherwise ineligible lifecycle facts are excluded using
   one shared eligibility predicate.
 
+The Cost Code `subject_contract_amount` cell remains the approved
+`contract amount / paid amount` display string. Its footer is numeric and uses
+the server-provided `footer_own` fact. When any row owns that footer fact,
+display-only detail copies are not reparsed as amounts; without an
+authoritative owner, malformed numeric source values still fail closed. The
+semantic cloud adapter preserves the same row structure and `footer_own`
+metadata used by the real Qt path.
+
 Business edits stay outside presenters. Profile, mapping, budget, contract,
 manual overlay, preference and custom-column changes use typed Business API
 mutations with OCC, idempotency, PostgreSQL audit and revisioned readback.

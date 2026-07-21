@@ -391,6 +391,7 @@ def _runtime_grid_rows(response: Mapping[str, Any]) -> list[SimpleNamespace]:
         values = raw.get("values")
         if not isinstance(values, Mapping):
             raise ProducerInputError("cloud_runtime_view_values_invalid")
+        footer_own = dict(raw.get("footer_own") or {})
         normalized.append(
             SimpleNamespace(
                 row_id=str(raw.get("row_key") or raw.get("entity_id") or f"row-{index}"),
@@ -398,10 +399,22 @@ def _runtime_grid_rows(response: Mapping[str, Any]) -> list[SimpleNamespace]:
                 level=int(raw.get("level") or 0),
                 is_group=bool(raw.get("is_group")),
                 cells=dict(values),
-                raw_cells=dict(values),
-                shared_columns=set(),
-                merge_group="",
-                span_overrides={},
+                raw_cells={
+                    **dict(values),
+                    "__footer_own": footer_own,
+                    "lineage": dict(raw.get("lineage") or {}),
+                },
+                shared_columns={
+                    str(key) for key in raw.get("shared_columns", ()) if str(key)
+                },
+                merge_group=str(raw.get("merge_group") or ""),
+                span_overrides={
+                    str(key): str(value)
+                    for key, value in dict(raw.get("span_overrides") or {}).items()
+                },
+                source_key=str(raw.get("source_key") or ""),
+                record_key=str(raw.get("record_key") or ""),
+                footer_own=footer_own,
             )
         )
     return normalized

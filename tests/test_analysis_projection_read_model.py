@@ -1173,7 +1173,7 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
 
     snapshot = validate_view_snapshot(envelope, expected_scope=scope)
     window = SimpleNamespace(_v2_hidden_keys=set())
-    rows, flat_layout = CloudAuthorityMixin._v2_cloud_grid_rows(
+    rows, flat_layout, _metadata = CloudAuthorityMixin._v2_cloud_grid_rows_with_metadata(
         window,
         snapshot,
         ViewMode.COST_CODE,

@@ -186,19 +186,15 @@ def _sum_authoritative_column(
     key: str,
     view_key: str,
 ) -> Decimal:
-    candidates = [
+    eligible = [
         row
         for row in rows
         if str(getattr(row, "row_id", "") or "") != "__totals__"
         and not _row_is_deleted(row)
-        and (key in _footer_own(row) or _has_numeric_value(row, key))
     ]
-    if not candidates:
-        return Decimal()
-
     authoritative_own = [
         (row, own[key])
-        for row in candidates
+        for row in eligible
         if key in (own := _footer_own(row))
     ]
     if authoritative_own:
@@ -206,6 +202,10 @@ def _sum_authoritative_column(
             (_decimal(value) for _row, value in authoritative_own),
             Decimal(),
         ).quantize(Decimal("0.01"))
+
+    candidates = [row for row in eligible if _has_numeric_value(row, key)]
+    if not candidates:
+        return Decimal()
 
     if key == "split_amount":
         parent_ids = _split_parent_ids(candidates)
