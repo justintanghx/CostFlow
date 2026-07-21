@@ -1286,16 +1286,41 @@ def test_project_budget_parity_fails_closed_without_actual_tracked_evidence(
 def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> None:
     rows = []
     for source, count in legacy.SOURCE_COUNTS.items():
-        rows.extend(
-            {
+        for index in range(count):
+            row = {
                 "source_key": source,
                 "record_key": f"{source}:{index}",
                 "revision": index,
                 "is_deleted": False,
                 "canonical_fields": {"amount": index},
             }
-            for index in range(count)
-        )
+            if source == "ramp":
+                parent = hashlib.sha256(f"link:{index}".encode()).hexdigest()
+                fingerprint = hashlib.sha256(
+                    f"fingerprint:{index}".encode()
+                ).hexdigest()
+                form_key = "other_ramp" if index < 3_100 else "construction_ramp"
+                row.update(
+                    {
+                        "record_key": (
+                            f"ramp:txn:{parent}:line:{fingerprint}:occ:1"
+                        ),
+                        "source_form_key": form_key,
+                        "identity_version": "ramp.identity.v2",
+                        "transaction_parent_hash": parent,
+                        "canonical_fingerprint": fingerprint,
+                        "occurrence_ordinal": 1,
+                        "raw_row_hash": hashlib.sha256(
+                            f"raw:{index}".encode()
+                        ).hexdigest(),
+                        "canonical_content_hash": hashlib.sha256(
+                            f"content:{index}".encode()
+                        ).hexdigest(),
+                        "provenance": {"logical_row": index + 1},
+                    }
+                )
+                row["canonical_fields"]["currency"] = "USD"
+            rows.append(row)
     path = tmp_path / "canonical.json"
     path.write_text(
         json.dumps({"schema_version": "costflow.canonical_raw.v1", "records": rows}),
@@ -1312,6 +1337,118 @@ def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> 
     )
     with pytest.raises(ProducerInputError, match="identity_invalid"):
         legacy.load_canonical_input(path, legacy._sha256(path))
+
+
+def test_canonical_raw_input_rejects_incomplete_ramp_v2_identity(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(legacy, "SOURCE_COUNTS", {"ramp": 1})
+    monkeypatch.setattr(legacy, "SOURCE_TOTAL", 1)
+    monkeypatch.setattr(legacy, "RAMP_FORM_COUNTS", {"other_ramp": 1})
+    parent = "a" * 64
+    fingerprint = "b" * 64
+    row = {
+        "source_key": "ramp",
+        "record_key": f"ramp:txn:{parent}:line:{fingerprint}:occ:1",
+        "revision": 1,
+        "is_deleted": False,
+        "canonical_fields": {"amount": "10", "currency": "USD"},
+        "source_form_key": "other_ramp",
+        "identity_version": "ramp.identity.v2",
+        "transaction_parent_hash": parent,
+        "canonical_fingerprint": fingerprint,
+        "occurrence_ordinal": 1,
+        "raw_row_hash": "c" * 64,
+        "canonical_content_hash": "d" * 64,
+        "provenance": {"logical_row": 1},
+    }
+    path = tmp_path / "canonical.json"
+    payload = {"schema_version": "costflow.canonical_raw.v1", "records": [row]}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert legacy.load_canonical_input(path, legacy._sha256(path))["records"] == [row]
+
+    del row["canonical_fingerprint"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ProducerInputError, match="ramp_identity_metadata_invalid"):
+        legacy.load_canonical_input(path, legacy._sha256(path))
+
+
+def test_legacy_ramp_migration_plan_reuses_approved_identity_contract(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(legacy, "RAMP_FORM_COUNTS", {"other_ramp": 2})
+    monkeypatch.setattr(
+        legacy,
+        "RAMP_LEGACY_MIGRATION_COUNTS",
+        {"legacy": 1, "migrated": 1, "new": 1, "retired": 0},
+    )
+
+    def _ramp_row(link, fingerprint, amount, logical_row):
+        parent = hashlib.sha256(link.encode()).hexdigest()
+        return {
+            "source_key": "ramp",
+            "record_key": f"ramp:txn:{parent}:line:{fingerprint}:occ:1",
+            "canonical_fields": {
+                "amount": amount,
+                "currency": "USD",
+                "receipts_link": link,
+                "url": link,
+            },
+            "source_form_key": "other_ramp",
+            "identity_version": "ramp.identity.v2",
+            "transaction_parent_hash": parent,
+            "canonical_fingerprint": fingerprint,
+            "occurrence_ordinal": 1,
+            "raw_row_hash": hashlib.sha256(f"raw:{link}".encode()).hexdigest(),
+            "canonical_content_hash": hashlib.sha256(
+                f"content:{link}:{amount}".encode()
+            ).hexdigest(),
+            "provenance": {"logical_row": logical_row},
+        }
+
+    incoming = [
+        _ramp_row("https://ramp.test/a", "1" * 64, "10", 1),
+        _ramp_row("https://ramp.test/b", "2" * 64, "20", 2),
+    ]
+    old_record = types.SimpleNamespace(
+        record_id=17,
+        record_key="legacy-ramp-a",
+        raw={
+            "amount": "10",
+            "url": "https://ramp.test/a",
+            "desc_project": "",
+            "payee": "",
+            "payer": "",
+            "desc_reason": "",
+            "desc_details": "",
+            "desc_cost_code": "",
+        },
+    )
+
+    class _Db:
+        @staticmethod
+        def fetchall(sql, params=()):
+            if "from flow_transactions" in sql:
+                assert params == ("ramp",)
+                return [{"record_key": "legacy-ramp-a"}]
+            assert params == (17,)
+            return []
+
+    plan, ordered = legacy._legacy_ramp_migration_plan(
+        types.SimpleNamespace(records=[old_record], db=_Db()),
+        {"records": incoming},
+    )
+
+    assert plan["confirm_allowed"] is True
+    assert plan["migrated_count"] == 1
+    assert plan["new_count"] == 1
+    assert plan["retire_count"] == 0
+    assert plan["mappings"][0]["legacy_record_key"] == "legacy-ramp-a"
+    assert plan["mappings"][0]["record_key"] == incoming[0]["record_key"]
+    assert [row["record_key"] for row in ordered] == [
+        incoming[0]["record_key"],
+        incoming[1]["record_key"],
+    ]
 
 
 def test_legacy_oracle_records_are_hydrated_from_canonical_with_cell_overrides(
@@ -2435,6 +2572,112 @@ def test_legacy_cost_report_runtime_semantics_uses_native_snapshot_identity() ->
             },
         }
     ]
+
+
+def test_cost_report_oracle_fixture_uses_exact_builder_and_stable_identity(
+    monkeypatch,
+) -> None:
+    calls = []
+
+    class _SnapshotDao:
+        def __init__(self, _db):
+            pass
+
+        @staticmethod
+        def list_snapshots(_org_id, *, project_id):
+            assert project_id == "project-1"
+            return []
+
+    class _BudgetDao:
+        def __init__(self, _db):
+            pass
+
+        @staticmethod
+        def current_for_project(_org_id, project_id):
+            assert project_id == "project-1"
+            return {"version_id": "budget-1"}
+
+    class _Db:
+        @staticmethod
+        def execute(sql, params):
+            calls.append((sql, params))
+
+    def build_cost_snapshot(*args):
+        assert args[0] == "project-1"
+        assert args[1] == "Project"
+        assert args[2] == {"01-00-0000": {"dynamic": 75}}
+        assert args[4:] == (
+            "budget-1",
+            "semantic-parity-oracle",
+            "costflow.semantic_parity.cost_report.v1",
+        )
+        return {
+            "project_id": "project-1",
+            "totals": {"budget": 100, "dynamic": 75},
+        }
+
+    modules = {
+        "costflow.db": types.SimpleNamespace(
+            CostSnapshotDAO=_SnapshotDao,
+            ProjectBudgetVersionDAO=_BudgetDao,
+        ),
+        "costflow.services.cost_snapshot": types.SimpleNamespace(
+            build_cost_snapshot=build_cost_snapshot
+        ),
+    }
+    monkeypatch.setattr(
+        legacy.importlib,
+        "import_module",
+        lambda name: modules[name],
+    )
+
+    legacy._materialize_cost_report_oracle_fixture(
+        types.SimpleNamespace(db=_Db()),
+        project_id="project-1",
+        project_row={"project_name": "Project"},
+        subject_amounts={"01-00-0000": {"dynamic": 75}},
+    )
+
+    assert len(calls) == 1
+    params = calls[0][1]
+    assert params[0] == hashlib.sha256(
+        b"costflow.semantic_parity.cost_report.v1\0"
+        b"project-1\0"
+        b'{"project_id":"project-1","totals":{"budget":100,"dynamic":75}}'
+    ).hexdigest()[:32]
+    assert params[1:4] == ("local", "project-1", "")
+    assert params[7:9] == (100, 75)
+
+
+def test_contract_display_accepts_exact_2_2_0_multiline_scope_metadata() -> None:
+    result = legacy._display_contract_lines(
+        scope_text="Contract A　　合同金额 100.00\n供应商 Vendor A　承包方式 Fixed",
+        amount_text="100.00 / 25.00",
+    )
+
+    assert result["scope_lines"] == [
+        "Contract A　　合同金额 100.00",
+        "供应商 Vendor A　承包方式 Fixed",
+    ]
+    assert result["amount_lines"] == [
+        {
+            "ordinal": 1,
+            "contract_amount": "100.00",
+            "paid_amount": "25.00",
+            "display": "100.00 / 25.00",
+        }
+    ]
+
+
+def test_exact_2_2_0_off_process_fixture_allows_absent_later_payment_table() -> None:
+    class _Db:
+        @staticmethod
+        def fetchall(sql, params=()):
+            assert sql == "pragma table_info(cloud_off_process_payments)"
+            assert params == ()
+            return []
+
+    assert legacy._legacy_off_process_paid_by_parent(_Db()) == {}
 
 
 def test_rule_oracle_sources_record_baseline_and_approved_overrides() -> None:

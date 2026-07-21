@@ -1678,6 +1678,7 @@ def test_recognition_worker_emits_only_frozen_recognition_fields(
         "import_module",
         lambda _name: SimpleNamespace(__file__=str(module_path)),
     )
+    monkeypatch.setattr(legacy, "_reconcile_legacy_ramp_snapshot", lambda *_args: None)
     monkeypatch.setattr(legacy, "_hydrate_records_from_canonical", lambda *_args: None)
     monkeypatch.setattr(legacy, "_attach_contract_alignment_index", lambda *_args, **_kw: None)
     monkeypatch.setattr(legacy, "_rebuild_automatic_legacy_splits", lambda *_args, **_kw: None)

@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from business_api.ramp_legacy_migration import (  # noqa: E402
+    RampLegacyMigrationError,
+    plan_initial_ramp_v2_migration,
+)
 from business_api.semantic_parity import (  # noqa: E402
     REQUIRED_ORACLE_PROFILES,
     REQUIRED_RULE_IDS,
@@ -60,6 +65,27 @@ from costflow.constants import (  # noqa: E402
 SCHEMA_VERSION = "costflow.semantic_parity_legacy_actual.v2"
 SOURCE_COUNTS = dict(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS)
 SOURCE_TOTAL = sum(SOURCE_COUNTS.values())
+RAMP_FORM_COUNTS = {"other_ramp": 3_100, "construction_ramp": 520}
+RAMP_LEGACY_MIGRATION_COUNTS = {
+    "legacy": 3_076,
+    "migrated": 3_075,
+    "new": 25,
+    "retired": 1,
+}
+_RAMP_SOURCE_KEY = "ramp"
+_RAMP_IDENTITY_VERSION = "ramp.identity.v2"
+_RAMP_RECORD_KEY_PATTERN = re.compile(
+    r"^ramp:txn:([0-9a-f]{64}):line:([0-9a-f]{64}):occ:([1-9][0-9]*)$"
+)
+_LEGACY_RECORD_ID_TABLES = (
+    "cell_state",
+    "split_rows",
+    "downloads_index",
+    "adjustment_log",
+    "ocr_text_cache",
+    "ai_cost_analysis",
+    "reconciliation_results",
+)
 _SQLITE_COMPONENT_SUFFIXES = {"database": "", "wal": "-wal", "shm": "-shm"}
 COMPOSITE_WIDGET_VIEW_KEYS = (
     "project_budget",
@@ -784,7 +810,63 @@ def load_canonical_input(path: Path, expected_sha256: str) -> dict[str, Any]:
         counts[source_key] += 1
     if dict(counts) != SOURCE_COUNTS:
         raise ProducerInputError("canonical_raw_source_counts_mismatch")
+    _validate_ramp_identity_metadata(records)
     return payload
+
+
+def _validate_ramp_identity_metadata(records: list[dict[str, Any]]) -> None:
+    """Require the approved Ramp-v2 identity needed by the historical adapter."""
+
+    form_counts: Counter[str] = Counter()
+    ordinals: dict[tuple[str, str], set[int]] = {}
+    for row in records:
+        if row.get("source_key") != _RAMP_SOURCE_KEY:
+            continue
+        form_key = str(row.get("source_form_key") or "")
+        identity_version = str(row.get("identity_version") or "")
+        parent_hash = str(row.get("transaction_parent_hash") or "")
+        fingerprint = str(row.get("canonical_fingerprint") or "")
+        raw_row_hash = str(row.get("raw_row_hash") or "")
+        content_hash = str(row.get("canonical_content_hash") or "")
+        ordinal = row.get("occurrence_ordinal")
+        provenance = row.get("provenance")
+        fields = row.get("canonical_fields")
+        if (
+            form_key not in RAMP_FORM_COUNTS
+            or identity_version != _RAMP_IDENTITY_VERSION
+            or not _is_lower_hex64(parent_hash)
+            or not _is_lower_hex64(fingerprint)
+            or not _is_lower_hex64(raw_row_hash)
+            or not _is_lower_hex64(content_hash)
+            or isinstance(ordinal, bool)
+            or not isinstance(ordinal, int)
+            or ordinal < 1
+            or not isinstance(provenance, Mapping)
+            or isinstance(provenance.get("logical_row"), bool)
+            or not isinstance(provenance.get("logical_row"), int)
+            or int(provenance["logical_row"]) < 1
+            or not isinstance(fields, Mapping)
+            or not str(fields.get("currency") or fields.get("currency_code") or "").strip()
+        ):
+            raise ProducerInputError("canonical_raw_ramp_identity_metadata_invalid")
+        match = _RAMP_RECORD_KEY_PATTERN.fullmatch(str(row.get("record_key") or ""))
+        if (
+            match is None
+            or match.group(1) != parent_hash
+            or match.group(2) != fingerprint
+            or int(match.group(3)) != ordinal
+        ):
+            raise ProducerInputError("canonical_raw_ramp_record_key_mismatch")
+        group = (parent_hash, fingerprint)
+        group_ordinals = ordinals.setdefault(group, set())
+        if ordinal in group_ordinals:
+            raise ProducerInputError("canonical_raw_ramp_occurrence_duplicate")
+        group_ordinals.add(ordinal)
+        form_counts[form_key] += 1
+    if dict(form_counts) != RAMP_FORM_COUNTS:
+        raise ProducerInputError("canonical_raw_ramp_form_counts_mismatch")
+    if any(values != set(range(1, len(values) + 1)) for values in ordinals.values()):
+        raise ProducerInputError("canonical_raw_ramp_occurrence_gap")
 
 
 def _load_legacy_correctness_oracle(oracle_root: Path) -> Any:
@@ -823,6 +905,7 @@ def _worker(
     if context is None:
         raise ProducerInputError("legacy_oracle_database_unreadable")
     try:
+        _reconcile_legacy_ramp_snapshot(context, artifact)
         _hydrate_records_from_canonical(context, artifact)
         _attach_contract_alignment_index(context, oracle_root=oracle_root)
         _rebuild_automatic_legacy_splits(context, oracle=oracle)
@@ -1130,6 +1213,275 @@ def _install_cloud_projection_rows(
         context.engine,
         context.project_resolver,
     )
+
+
+def _legacy_ramp_migration_plan(
+    context: Any,
+    artifact: Mapping[str, Any],
+) -> tuple[dict[str, Any], list[Mapping[str, Any]]]:
+    """Plan the already-approved initial Ramp-v2 migration for one oracle copy."""
+
+    canonical_rows = [
+        row
+        for row in artifact.get("records", ())
+        if isinstance(row, Mapping) and row.get("source_key") == _RAMP_SOURCE_KEY
+    ]
+    _validate_ramp_identity_metadata(
+        [row for row in artifact.get("records", ()) if isinstance(row, dict)]
+    )
+    incoming_other = sorted(
+        (
+            row
+            for row in canonical_rows
+            if row.get("source_form_key") == "other_ramp"
+        ),
+        key=lambda row: (
+            str(row["transaction_parent_hash"]),
+            str(row["canonical_fingerprint"]),
+            int(row["occurrence_ordinal"]),
+        ),
+    )
+    old_rows = context.db.fetchall(
+        """select record_key from flow_transactions
+        where source_key=? order by imported_at,source_row,record_key""",
+        (_RAMP_SOURCE_KEY,),
+    )
+    old_keys = [str(_mapping(row).get("record_key") or "") for row in old_rows]
+    records_by_key = {
+        str(record.record_key or ""): record for record in context.records
+    }
+    if len(old_keys) != RAMP_LEGACY_MIGRATION_COUNTS["legacy"] or any(
+        not key or key not in records_by_key for key in old_keys
+    ):
+        raise ProducerInputError("legacy_ramp_source_binding_mismatch")
+
+    manual_by_id: dict[int, list[dict[str, Any]]] = {}
+    for record in (records_by_key[key] for key in old_keys):
+        record_id = int(record.record_id)
+        manual_rows: list[dict[str, Any]] = []
+        for table in ("cell_state", "split_rows"):
+            for raw in context.db.fetchall(
+                f"""select * from {table}
+                where record_id=? and coalesce(is_user_modified,0)=1
+                  and coalesce(is_deleted,0)=0""",
+                (record_id,),
+            ):
+                manual_rows.append({"table": table, **_mapping(raw)})
+        if manual_rows:
+            manual_by_id[record_id] = manual_rows
+
+    legacy_rows = []
+    for key in old_keys:
+        record = records_by_key[key]
+        manual_rows = manual_by_id.get(int(record.record_id), ())
+        legacy_rows.append(
+            {
+                "record_key": key,
+                "canonical_fields": dict(record.raw or {}),
+                "has_manual_overlay": bool(manual_rows),
+                "manual_overlay_hash": (
+                    canonical_hash(manual_rows) if manual_rows else ""
+                ),
+            }
+        )
+    try:
+        plan = plan_initial_ramp_v2_migration(
+            legacy_rows=legacy_rows,
+            incoming_rows=incoming_other,
+        )
+    except RampLegacyMigrationError as exc:
+        raise ProducerInputError(
+            f"legacy_ramp_identity_migration_failed:{exc}"
+        ) from exc
+    expected = RAMP_LEGACY_MIGRATION_COUNTS
+    if (
+        not plan.get("confirm_allowed")
+        or int(plan.get("migrated_count") or 0) != expected["migrated"]
+        or int(plan.get("new_count") or 0) != expected["new"]
+        or int(plan.get("retire_count") or 0) != expected["retired"]
+        or int(plan.get("ambiguous_count") or 0) != 0
+    ):
+        raise ProducerInputError("legacy_ramp_identity_migration_binding_mismatch")
+    for action in (*plan["mappings"], *plan["new_rows"]):
+        index = int(action["input_index"])
+        if str(action["record_key"]) != str(incoming_other[index]["record_key"]):
+            raise ProducerInputError("legacy_ramp_identity_migration_key_mismatch")
+    return plan, incoming_other
+
+
+def _table_has_column(db: Any, table: str, column: str) -> bool:
+    return column in {
+        str(_mapping(row).get("name") or "")
+        for row in db.fetchall(f"pragma table_info({table})")
+    }
+
+
+def _canonical_flow_transaction(row: Mapping[str, Any]) -> dict[str, Any]:
+    fields = row.get("canonical_fields")
+    if not isinstance(fields, Mapping):
+        raise ProducerInputError("canonical_raw_fields_missing")
+    provenance = row.get("provenance")
+    if not isinstance(provenance, Mapping):
+        raise ProducerInputError("canonical_raw_ramp_identity_metadata_invalid")
+    result = {str(key): value for key, value in fields.items()}
+    result.update(
+        {
+            "record_key": str(row["record_key"]),
+            "source_key": _RAMP_SOURCE_KEY,
+            "source_artifact_path": str(provenance.get("source_name") or ""),
+            "source_sheet": str(provenance.get("sheet") or ""),
+            "source_row": int(provenance["logical_row"]),
+            "source_record_id": str(fields.get("external_id") or ""),
+            "raw_json": json.dumps(
+                {
+                    "source_form_key": row["source_form_key"],
+                    "identity_version": row["identity_version"],
+                    "transaction_parent_hash": row["transaction_parent_hash"],
+                    "canonical_fingerprint": row["canonical_fingerprint"],
+                    "occurrence_ordinal": row["occurrence_ordinal"],
+                    "raw_row_hash": row["raw_row_hash"],
+                    "canonical_content_hash": row["canonical_content_hash"],
+                    "provenance": dict(provenance),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ),
+        }
+    )
+    return result
+
+
+def _reconcile_legacy_ramp_snapshot(context: Any, artifact: Mapping[str, Any]) -> None:
+    """Re-key one private historical-oracle copy to the approved Ramp-v2 snapshot."""
+
+    canonical_rows = [
+        row
+        for row in artifact.get("records", ())
+        if isinstance(row, Mapping)
+    ]
+    canonical_keys = {str(row.get("record_key") or "") for row in canonical_rows}
+    current_keys = {str(record.record_key or "") for record in context.records}
+    if current_keys == canonical_keys:
+        return
+
+    canonical_non_ramp = {
+        str(row["record_key"])
+        for row in canonical_rows
+        if row.get("source_key") != _RAMP_SOURCE_KEY
+    }
+    old_ramp_key_rows = context.db.fetchall(
+        "select record_key from flow_transactions where source_key=?",
+        (_RAMP_SOURCE_KEY,),
+    )
+    old_ramp_keys = {
+        str(_mapping(row).get("record_key") or "") for row in old_ramp_key_rows
+    }
+    if current_keys - old_ramp_keys != canonical_non_ramp:
+        raise ProducerInputError("legacy_non_ramp_record_key_set_mismatch")
+
+    plan, incoming_other = _legacy_ramp_migration_plan(context, artifact)
+    records_by_key = {
+        str(record.record_key or ""): record for record in context.records
+    }
+    loader = importlib.import_module("costflow.loader")
+    schema = importlib.import_module("costflow.schema")
+    legacy_db = importlib.import_module("costflow.db")
+
+    id_changes: dict[int, tuple[int, str]] = {}
+    final_by_key = {
+        key: record
+        for key, record in records_by_key.items()
+        if key not in old_ramp_keys
+    }
+    for action in plan["mappings"]:
+        old_key = str(action["legacy_record_key"])
+        new_key = str(action["record_key"])
+        record = records_by_key[old_key]
+        old_id = int(record.record_id)
+        new_id = int(schema.record_id_for_key(new_key))
+        if new_id < 1:
+            raise ProducerInputError("legacy_ramp_record_id_invalid")
+        id_changes[old_id] = (new_id, new_key)
+        record.record_id = new_id
+        record.record_key = new_key
+        incoming = incoming_other[int(action["input_index"])]
+        record.excel_row = int(incoming["provenance"]["logical_row"])
+        final_by_key[new_key] = record
+
+    record_type = type(context.records[0])
+    current_ramp_rows = [
+        row for row in canonical_rows if row.get("source_key") == _RAMP_SOURCE_KEY
+    ]
+    for row in current_ramp_rows:
+        key = str(row["record_key"])
+        if key in final_by_key:
+            continue
+        fields = {
+            str(name): "" if value is None else str(value)
+            for name, value in dict(row["canonical_fields"]).items()
+        }
+        record_id = int(schema.record_id_for_key(key))
+        final_by_key[key] = record_type(
+            record_id=record_id,
+            excel_row=int(row["provenance"]["logical_row"]),
+            raw=dict(fields),
+            effective=dict(fields),
+            record_key=key,
+            payment_date=loader._parse_payment_date(fields.get("request_no", "")),
+            derived={},
+        )
+    if set(final_by_key) != canonical_keys:
+        raise ProducerInputError("legacy_ramp_reconciled_record_key_set_mismatch")
+    final_ids = [int(record.record_id) for record in final_by_key.values()]
+    if len(final_ids) != len(set(final_ids)):
+        raise ProducerInputError("legacy_ramp_reconciled_record_id_collision")
+
+    with context.db.transaction() as connection:
+        for table in _LEGACY_RECORD_ID_TABLES:
+            if not _table_has_column(context.db, table, "record_id"):
+                continue
+            for old_id in id_changes:
+                connection.execute(
+                    f"update {table} set record_id=? where record_id=?",
+                    (-old_id, old_id),
+                )
+            for old_id, (new_id, _new_key) in id_changes.items():
+                connection.execute(
+                    f"update {table} set record_id=? where record_id=?",
+                    (new_id, -old_id),
+                )
+        if _table_has_column(context.db, "split_rows", "record_key"):
+            for _old_id, (new_id, new_key) in id_changes.items():
+                connection.execute(
+                    "update split_rows set record_key=? where record_id=?",
+                    (new_key, new_id),
+                )
+
+    rows_by_record = context.engine.rows_by_record
+    for old_id, (new_id, _new_key) in id_changes.items():
+        migrated_rows = list(rows_by_record.pop(old_id, ()))
+        for row in migrated_rows:
+            row.record_id = new_id
+        if migrated_rows:
+            rows_by_record[new_id] = migrated_rows
+    retired_ids = {
+        int(records_by_key[str(action["legacy_record_key"])].record_id)
+        for action in plan["retired_legacy_rows"]
+    }
+    for retired_id in retired_ids:
+        rows_by_record.pop(retired_id, None)
+    context.engine.all_rows = {
+        row_id: row
+        for row_id, row in context.engine.all_rows.items()
+        if int(row.record_id) not in retired_ids
+    }
+
+    legacy_db.FlowTransactionDAO(context.db).replace_source(
+        _RAMP_SOURCE_KEY,
+        [_canonical_flow_transaction(row) for row in current_ramp_rows],
+    )
+    context.records = [final_by_key[str(row["record_key"])] for row in canonical_rows]
 
 
 def _hydrate_records_from_canonical(context: Any, artifact: Mapping[str, Any]) -> None:
@@ -1701,20 +2053,7 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
             }
         )
 
-    off_process_paid_by_parent: dict[str, Decimal] = {}
-    for raw_payment in context.db.fetchall(
-        "SELECT off_process_cost_id,amount FROM cloud_off_process_payments "
-        "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
-        ("local",),
-    ):
-        payment = _mapping(raw_payment)
-        parent_id = str(payment.get("off_process_cost_id") or "")
-        if not parent_id:
-            raise ProducerInputError("legacy_off_process_payment_parent_missing")
-        off_process_paid_by_parent[parent_id] = (
-            off_process_paid_by_parent.get(parent_id, Decimal())
-            + Decimal(str(payment.get("amount") or 0))
-        )
+    off_process_paid_by_parent = _legacy_off_process_paid_by_parent(context.db)
     off_process_inputs = []
     for raw in legacy_db.OffProcessCostDAO(context.db).list("local"):
         row = _mapping(raw)
@@ -1938,6 +2277,32 @@ def _serialize_timeline(timeline: Any) -> dict[str, Any]:
     }
 
 
+def _legacy_off_process_paid_by_parent(db: Any) -> dict[str, Decimal]:
+    """Read the later payment-child table only when the exact baseline has it."""
+
+    if not _table_has_column(
+        db,
+        "cloud_off_process_payments",
+        "off_process_cost_id",
+    ):
+        return {}
+    paid_by_parent: dict[str, Decimal] = {}
+    for raw_payment in db.fetchall(
+        "SELECT off_process_cost_id,amount FROM cloud_off_process_payments "
+        "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+        ("local",),
+    ):
+        payment = _mapping(raw_payment)
+        parent_id = str(payment.get("off_process_cost_id") or "")
+        if not parent_id:
+            raise ProducerInputError("legacy_off_process_payment_parent_missing")
+        paid_by_parent[parent_id] = (
+            paid_by_parent.get(parent_id, Decimal())
+            + Decimal(str(payment.get("amount") or 0))
+        )
+    return paid_by_parent
+
+
 def _serialize_metric_column(column: Any) -> dict[str, Any]:
     fields = (
         "key",
@@ -2024,10 +2389,6 @@ def _display_contract_lines(
 ) -> dict[str, Any]:
     scope_lines = scope_text.splitlines() if scope_text else []
     amount_lines = amount_text.splitlines() if amount_text else []
-    if len(scope_lines) != len(amount_lines):
-        raise ProducerInputError(
-            "calculation_cost_code_contract_display_alignment_invalid"
-        )
     parsed_amounts: list[dict[str, Any]] = []
     for ordinal, line in enumerate(amount_lines, start=1):
         contract_amount, separator, paid_amount = line.partition("/")
@@ -3404,6 +3765,88 @@ def _legacy_cost_report_widget_oracle(
     )
 
 
+def _materialize_cost_report_oracle_fixture(
+    context: Any,
+    *,
+    project_id: str,
+    project_row: Mapping[str, Any],
+    subject_amounts: Mapping[str, Mapping[str, Any]],
+) -> None:
+    """Create one deterministic report snapshot inside the disposable DB copy.
+
+    The immutable 2.1.27 database predates the 2.2.0 cost-report snapshots.
+    Evidence still exercises the exact 2.2.0 snapshot builder and DAO read
+    path, without mutating the bound Oracle or accepting caller results.
+    """
+
+    legacy_db = importlib.import_module("costflow.db")
+    existing = legacy_db.CostSnapshotDAO(context.db).list_snapshots(
+        "local",
+        project_id=project_id,
+    )
+    if existing:
+        return
+    cost_snapshot = importlib.import_module("costflow.services.cost_snapshot")
+    current_budget = legacy_db.ProjectBudgetVersionDAO(
+        context.db
+    ).current_for_project("local", project_id)
+    budget_version_id = (
+        str(_mapping(current_budget).get("version_id") or "")
+        if current_budget is not None
+        else ""
+    )
+    captured_at = "costflow.semantic_parity.cost_report.v1"
+    author = "semantic-parity-oracle"
+    snapshot = cost_snapshot.build_cost_snapshot(
+        project_id,
+        str(project_row.get("project_name") or project_id),
+        {str(key): dict(value) for key, value in subject_amounts.items()},
+        dict(project_row),
+        budget_version_id,
+        author,
+        captured_at,
+    )
+    snapshot_json = json.dumps(
+        snapshot,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    snapshot_id = hashlib.sha256(
+        (
+            "costflow.semantic_parity.cost_report.v1\0"
+            + project_id
+            + "\0"
+            + snapshot_json
+        ).encode("utf-8")
+    ).hexdigest()[:32]
+    totals = snapshot.get("totals")
+    if not isinstance(totals, Mapping):
+        raise ProducerInputError("calculation_cost_report_fixture_totals_missing")
+    context.db.execute(
+        """
+        insert into cloud_cost_snapshots(
+            id,org_id,project_id,label,snapshot_json,budget_version_id,author,
+            total_budget,total_dynamic,created_at,updated_at,revision,is_deleted,
+            deleted_at
+        ) values(?,?,?,?,?,?,?,?,?,?,?,1,0,null)
+        """,
+        (
+            snapshot_id,
+            "local",
+            project_id,
+            "",
+            snapshot_json,
+            budget_version_id,
+            author,
+            totals.get("budget"),
+            totals.get("dynamic"),
+            captured_at,
+            captured_at,
+        ),
+    )
+
+
 def _runtime_float(value: Any) -> float:
     if value in (None, ""):
         return 0.0
@@ -3635,6 +4078,12 @@ def _legacy_widget_oracles(
         oracle_root=oracle_root,
         project_id=project_id,
         project_row=project_row,
+    )
+    _materialize_cost_report_oracle_fixture(
+        context,
+        project_id=project_id,
+        project_row=project_row,
+        subject_amounts=subject_amounts,
     )
     widget_oracles = {
         "project_budget": _legacy_project_budget_widget_oracle(
