@@ -2528,6 +2528,61 @@ def test_cloud_view_oracle_installs_pg_results_without_current_resolver() -> Non
     assert "oracle.view_snapshot" in source
 
 
+def test_cloud_view_worker_reconciles_ramp_identity_before_canonical_hydration(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    context = types.SimpleNamespace(
+        db=types.SimpleNamespace(close=lambda: None),
+        records=[],
+    )
+    oracle = types.SimpleNamespace(
+        load_headless=lambda *_args, **_kwargs: context,
+        view_snapshot=lambda *_args, **_kwargs: types.SimpleNamespace(
+            cells={view: {} for view in ("flow", "cost_code", "supplier", "fee_category")}
+        ),
+    )
+    artifact_path = tmp_path / "canonical.json"
+    artifact_path.write_text('{"records":[]}', encoding="utf-8")
+    projection_path = tmp_path / "projection.json"
+    projection_path.write_text('{"rows":[{"row_id":"row-1"}]}', encoding="utf-8")
+    output_path = tmp_path / "view-cells.json"
+
+    monkeypatch.setattr(legacy, "_load_legacy_correctness_oracle", lambda _root: oracle)
+
+    def reconcile(bound_context, _artifact):
+        bound_context.ramp_identity_reconciled = True
+
+    def hydrate(bound_context, _artifact):
+        if not getattr(bound_context, "ramp_identity_reconciled", False):
+            raise ProducerInputError("legacy_canonical_record_key_set_mismatch")
+
+    monkeypatch.setattr(legacy, "_reconcile_legacy_ramp_snapshot", reconcile)
+    monkeypatch.setattr(legacy, "_hydrate_records_from_canonical", hydrate)
+    monkeypatch.setattr(legacy, "_install_cloud_projection_rows", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(legacy, "_records_for_project", lambda *_args, **_kwargs: [])
+
+    assert (
+        legacy._cloud_view_worker(
+            artifact_path=artifact_path,
+            db_path=tmp_path / "oracle.sqlite",
+            projection_path=projection_path,
+            output=output_path,
+            oracle_root=tmp_path,
+            project_id="project-1",
+        )
+        == 0
+    )
+    assert json.loads(output_path.read_text(encoding="utf-8")) == {
+        "view_amount_cells": {
+            "cost_code": [],
+            "fee_category": [],
+            "flow": [],
+            "supplier": [],
+        }
+    }
+
+
 def test_cloud_semantic_view_cells_preserve_amount_metric_meaning() -> None:
     details = cloud._semantic_view_records(
         [

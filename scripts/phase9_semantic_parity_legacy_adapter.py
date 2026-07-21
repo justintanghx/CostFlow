@@ -1123,6 +1123,7 @@ def _cloud_view_worker(
     if context is None:
         raise ProducerInputError("legacy_oracle_database_unreadable")
     try:
+        _reconcile_legacy_ramp_snapshot(context, artifact)
         _hydrate_records_from_canonical(context, artifact)
         _install_cloud_projection_rows(context, rows, oracle=oracle)
         snapshot = oracle.view_snapshot(
