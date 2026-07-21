@@ -1448,8 +1448,8 @@ def test_2_2_0_cost_summary_stays_unmodified_until_approved_override(
 def test_legacy_view_footer_is_independent_and_part_of_content_hash() -> None:
     details, footer = legacy._legacy_view_records(
         [
-            {"row_id": "row-1", "metric": "split_amount", "value": "12.50"},
-            {"row_id": "__totals__", "metric": "split_amount", "value": "12.50"},
+            {"row_id": "row-1", "metric": "split_amount", "value": "1,012.50"},
+            {"row_id": "__totals__", "metric": "split_amount", "value": "1,012.50"},
         ],
         revision=9,
     )
@@ -1462,6 +1462,8 @@ def test_legacy_view_footer_is_independent_and_part_of_content_hash() -> None:
 
     assert [row["record_identity"] for row in details] == ["row-1:split_amount"]
     assert [row["record_identity"] for row in footer] == ["__totals__:split_amount"]
+    assert details[0]["amount"] == "1012.50"
+    assert footer[0]["amount"] == "1012.50"
     assert payload["content_hash"] == producers.canonical_hash(
         {
             "details": details,

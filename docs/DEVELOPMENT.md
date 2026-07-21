@@ -337,7 +337,9 @@ worker display rule, one normalized worker name carries its applied amount only
 on the first trade row while a hidden stable match key preserves footer
 de-duplication. When the same normalized worker already has real trade rows, its
 historical blank-trade master row remains stored but is not a presenter-visible
-fixture row; distinct workers and suppliers remain independent. Project Cost
+fixture row. Composite evidence canonicalizes presenter thousands separators at
+the adapter boundary without changing the stored amount; distinct workers and
+suppliers remain independent. Project Cost
 Code financial facts use the organization/project-scoped
 `costflow.project_cost_code_financial_fact.v2` override contract, including
 incurred reset, intentionally blank pending values, L1-over-L2 precedence,

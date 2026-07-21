@@ -1927,6 +1927,16 @@ def _legacy_supplier_view_amount_cells(
     return cells
 
 
+def _canonical_presenter_amount(value: Any, *, error_code: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        return format(Decimal(text.replace(",", "")), "f")
+    except (ArithmeticError, ValueError) as exc:
+        raise ProducerInputError(error_code) from exc
+
+
 def _legacy_worker_presenter_amounts(
     context: Any,
     *,
@@ -1950,18 +1960,10 @@ def _legacy_worker_presenter_amounts(
             continue
         if worker_id in amounts:
             raise ProducerInputError("calculation_worker_presenter_identity_duplicate")
-        display_amount = str(row.cells.get("wk_applied_amount") or "").strip()
-        if display_amount:
-            try:
-                display_amount = format(
-                    Decimal(display_amount.replace(",", "")),
-                    "f",
-                )
-            except (ArithmeticError, ValueError) as exc:
-                raise ProducerInputError(
-                    "calculation_worker_presenter_amount_invalid"
-                ) from exc
-        amounts[worker_id] = display_amount
+        amounts[worker_id] = _canonical_presenter_amount(
+            row.cells.get("wk_applied_amount"),
+            error_code="calculation_worker_presenter_amount_invalid",
+        )
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in worker_rows:
         grouped.setdefault(
@@ -4658,7 +4660,10 @@ def _legacy_view_records(
     footer = []
     for cell in cells:
         metric = str(cell.get("metric") or "")
-        value = cell.get("value")
+        value = _canonical_presenter_amount(
+            cell.get("value"),
+            error_code="calculation_view_presenter_amount_invalid",
+        )
         semantic: dict[str, Any] = {
             "record_identity": f"{cell.get('row_id')}:{metric}",
             "amount": value,
