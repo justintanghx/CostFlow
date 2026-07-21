@@ -2755,7 +2755,7 @@ def test_legacy_worker_amounts_use_exact_presenter_and_exclude_blank_add_row(
     presenter = types.SimpleNamespace(
         build_rows=lambda *_args, **_kwargs: [
             types.SimpleNamespace(
-                cells={"wk_applied_amount": "25.00"},
+                cells={"wk_applied_amount": "1,025.00"},
                 raw_cells={"worker_id": "worker-1"},
             ),
             types.SimpleNamespace(
@@ -2782,10 +2782,62 @@ def test_legacy_worker_amounts_use_exact_presenter_and_exclude_blank_add_row(
 
     amounts = legacy._legacy_worker_presenter_amounts(
         context,
-        worker_rows=[{"id": "worker-1"}, {"id": "worker-2"}],
+        worker_rows=[
+            {"id": "worker-1", "worker_name": "Alpha", "labor_trade": ""},
+            {"id": "worker-2", "worker_name": "Beta", "labor_trade": ""},
+        ],
     )
 
-    assert amounts == {"worker-1": "25.00", "worker-2": ""}
+    assert amounts == {"worker-1": "1025.00", "worker-2": ""}
+
+
+def test_legacy_worker_amounts_follow_exact_presenter_hidden_blank_trade_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ViewMode:
+        WORKER_ROSTER = "worker_roster"
+
+    presenter = types.SimpleNamespace(
+        build_rows=lambda *_args, **_kwargs: [
+            types.SimpleNamespace(
+                cells={"wk_applied_amount": "25.00"},
+                raw_cells={"worker_id": "worker-trade"},
+            ),
+            types.SimpleNamespace(cells={}, raw_cells={"worker_id": ""}),
+        ]
+    )
+    modules = {
+        "costflow.views.grid_columns": types.SimpleNamespace(ViewMode=ViewMode),
+        "costflow.views.presenter": presenter,
+    }
+    monkeypatch.setattr(
+        legacy.importlib,
+        "import_module",
+        lambda name: modules[name],
+    )
+    context = types.SimpleNamespace(
+        records=["record"],
+        engine="engine",
+        cost_codes="cost-codes",
+    )
+
+    amounts = legacy._legacy_worker_presenter_amounts(
+        context,
+        worker_rows=[
+            {
+                "id": "worker-empty",
+                "worker_name": "Alpha",
+                "labor_trade": "",
+            },
+            {
+                "id": "worker-trade",
+                "worker_name": "Alpha",
+                "labor_trade": "Carpentry",
+            },
+        ],
+    )
+
+    assert amounts == {"worker-trade": "25.00"}
 
 
 def test_legacy_view_scope_uses_only_project_bound_source_records() -> None:

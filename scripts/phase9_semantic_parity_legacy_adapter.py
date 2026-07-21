@@ -1950,8 +1950,33 @@ def _legacy_worker_presenter_amounts(
             continue
         if worker_id in amounts:
             raise ProducerInputError("calculation_worker_presenter_identity_duplicate")
-        amounts[worker_id] = row.cells.get("wk_applied_amount") or ""
-    expected = {str(row.get("id") or "") for row in worker_rows}
+        display_amount = str(row.cells.get("wk_applied_amount") or "").strip()
+        if display_amount:
+            try:
+                display_amount = format(
+                    Decimal(display_amount.replace(",", "")),
+                    "f",
+                )
+            except (ArithmeticError, ValueError) as exc:
+                raise ProducerInputError(
+                    "calculation_worker_presenter_amount_invalid"
+                ) from exc
+        amounts[worker_id] = display_amount
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in worker_rows:
+        grouped.setdefault(
+            str(row.get("worker_name") or "").strip().casefold(),
+            [],
+        ).append(row)
+    expected: set[str] = set()
+    for group in grouped.values():
+        real = [
+            row
+            for row in group
+            if str(row.get("labor_trade") or "").strip()
+        ]
+        visible = real if real else group[:1]
+        expected.update(str(row.get("id") or "") for row in visible)
     if set(amounts) != expected:
         raise ProducerInputError("calculation_worker_presenter_coverage_incomplete")
     return amounts
@@ -2053,6 +2078,8 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
     worker_inputs = []
     for row in worker_source_rows:
         worker_id = str(row.get("id") or "")
+        if worker_id not in worker_amounts:
+            continue
         worker_inputs.append(
             {
                 "record_identity": worker_id,

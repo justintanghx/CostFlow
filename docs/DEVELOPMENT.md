@@ -335,7 +335,9 @@ used by its typed mutation; worker recognized names are read from their durable
 worker JSON rather than reconstructed on the desktop. For the mature 2.2.0 P1
 worker display rule, one normalized worker name carries its applied amount only
 on the first trade row while a hidden stable match key preserves footer
-de-duplication; distinct workers and suppliers remain independent. Project Cost
+de-duplication. When the same normalized worker already has real trade rows, its
+historical blank-trade master row remains stored but is not a presenter-visible
+fixture row; distinct workers and suppliers remain independent. Project Cost
 Code financial facts use the organization/project-scoped
 `costflow.project_cost_code_financial_fact.v2` override contract, including
 incurred reset, intentionally blank pending values, L1-over-L2 precedence,
