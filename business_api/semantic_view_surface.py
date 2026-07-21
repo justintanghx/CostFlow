@@ -14,6 +14,8 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from costflow.services.runtime_presentation import PRESENTATION_STRUCTURE_FIELDS
+
 from .financial_consistency import METRIC_FIELDS, validate_financial_contract
 
 SCHEMA_VERSION = "semantic_view_surface.v1"
@@ -1582,7 +1584,7 @@ def _validate_composite_widget(
             or len(tabs) != 1
             or len(matches) != 1
             or current != matches[0]
-            or [dict(row["values"]) for row in rows] != versions
+            or _widget_source_values(rows) != versions
         ):
             _fail("actual_view_widget_source_mismatch:project_budget")
     elif view_key == "payment":
@@ -1603,8 +1605,25 @@ def _validate_composite_widget(
                 _fail(f"actual_view_widget_table_invalid:metrics:{table}")
     elif view_key == "cost_report":
         snapshots = _rows(widget.get("snapshots"), "cost_report_widget_snapshots_invalid")
-        if [dict(row["values"]) for row in rows] != snapshots:
+        if _widget_source_values(rows) != snapshots:
             _fail("actual_view_widget_source_mismatch:cost_report")
+
+
+def _widget_source_values(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Remove runtime-only presentation fields before binding native widget rows."""
+
+    presentation_fields = frozenset(PRESENTATION_STRUCTURE_FIELDS)
+    return [
+        {
+            key: value
+            for key, value in _mapping(
+                row.get("values"),
+                "actual_view_widget_row_values_invalid",
+            ).items()
+            if key not in presentation_fields
+        }
+        for row in rows
+    ]
 
 
 def _cost_summary_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

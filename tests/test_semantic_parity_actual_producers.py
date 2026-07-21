@@ -13,10 +13,12 @@ from pathlib import Path
 
 import pytest
 
+from business_api import semantic_view_surface
 from business_api.currency import BASE_CURRENCY
 from business_api.financial_consistency import build_financial_contract
 from business_api.impact import ImpactGraph
 from business_api.postgres_mutations import MUTATION_HANDLERS
+from business_api.runtime_snapshots import normalize_runtime_snapshot
 from business_api.semantic_parity import (
     REQUIRED_OPERATION_SEQUENCE,
     REQUIRED_RULE_IDS,
@@ -1183,6 +1185,140 @@ def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_rec
             view_key=view_key,
             scope_key=scope_key,
         )
+
+
+def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> None:
+    view_key = "cost_report"
+    scope_key = "project-1"
+    values = {
+        "summary_project_id": scope_key,
+        "summary_budget_amount": 100,
+        "summary_incurred_cost": 40,
+        "summary_paid_amount": 30,
+        "summary_pending_cost": 60,
+        "summary_dynamic_cost": 100,
+        "summary_remaining_payment": 70,
+        "summary_budget_overrun": 0,
+        "summary_budget_surplus": 0,
+    }
+    financial_contract = build_financial_contract(
+        [{"project_id": scope_key, "output_revision": 7, "values": values}],
+        scope_key=scope_key,
+    )
+    native_snapshot = {
+        "id": "snapshot-1",
+        "project_id": scope_key,
+        "label": "Current",
+        "snapshot_json": '{"rows":[]}',
+        "budget_version_id": "budget-1",
+        "author": "tester",
+        "total_budget": 100,
+        "total_dynamic": 100,
+        "created_at": "2026-07-19T00:00:00Z",
+        "updated_at": "2026-07-19T00:00:00Z",
+        "revision": 7,
+        "project_name": "Project One",
+    }
+    payload = normalize_runtime_snapshot(
+        view_key,
+        {
+            "schema_version": "cost_report.v1",
+            "project_id": scope_key,
+            "project_ids": [scope_key],
+            "projection_revision": "cost_report:7",
+            "generated_at": "2026-07-19T00:00:00Z",
+            "financial_contract": financial_contract,
+            "snapshots": [native_snapshot],
+        },
+    )
+    content_hash = cloud.canonical_snapshot_content_hash(payload)
+    manifest = {
+        "scope_key": scope_key,
+        "revision": "cost_report:7",
+        "content_hash": content_hash,
+        "event_sequence": 9,
+        "generated_at": "2026-07-19T00:00:00Z",
+        "projections": [
+            {
+                "view_key": view_key,
+                "revision": "cost_report:7",
+                "content_hash": content_hash,
+                "event_sequence": 9,
+            }
+        ],
+    }
+    snapshot = {
+        "view_key": view_key,
+        "scope_key": scope_key,
+        "revision": "cost_report:7",
+        "content_hash": content_hash,
+        "event_sequence": 9,
+        "generated_at": "2026-07-19T00:00:00Z",
+        "payload": payload,
+    }
+
+    validated = cloud._validate_runtime_snapshot_pair(
+        manifest,
+        snapshot,
+        view_key=view_key,
+        scope_key=scope_key,
+    )
+    receipt = cloud._view_evidence(
+        validated,
+        manifest_response=manifest,
+        view_key=view_key,
+        scope_key=scope_key,
+    )
+    surface = cloud._semantic_view_from_actual(view_key, receipt, revision=7)
+
+    assert receipt["surface_error"] == ""
+    assert surface["details"][0]["record_identity"] == "cost_report:snapshot-1"
+    assert surface["details"][0]["split_result"] == native_snapshot
+
+    forged_widget = deepcopy(payload["presentation"]["widget_payload"])
+    forged_widget["snapshots"][0]["label"] = "Forged"
+    with pytest.raises(
+        semantic_view_surface.SemanticViewSurfaceError,
+        match="actual_view_widget_source_mismatch:cost_report",
+    ):
+        semantic_view_surface._validate_composite_widget(
+            view_key,
+            forged_widget,
+            payload["rows"],
+        )
+
+
+def test_project_budget_widget_source_ignores_runtime_presentation_fields() -> None:
+    version = {
+        "version_id": "budget-1",
+        "project_id": "project-1",
+        "revision": 7,
+        "is_current": 1,
+        "budget_amount": 100,
+        "source_file_name": "budget.xlsx",
+        "source_sheet_name": "Budget",
+        "imported_at": "2026-07-19T00:00:00Z",
+        "imported_by": "tester",
+    }
+    payload = normalize_runtime_snapshot(
+        "project_budget",
+        {
+            "schema_version": "project_budget.v1",
+            "project_id": "project-1",
+            "project_ids": ["project-1"],
+            "projection_revision": "project_budget:7",
+            "versions": [version],
+            "tabs": [{"version_id": "budget-1", "tab_alias": "Current"}],
+        },
+    )
+
+    semantic_view_surface._validate_composite_widget(
+        "project_budget",
+        payload["presentation"]["widget_payload"],
+        payload["rows"],
+    )
+
+    assert payload["presentation"]["widget_payload"]["versions"] == [version]
 
 
 def test_cloud_adapter_runtime_rows_preserve_qt_financial_structure() -> None:
