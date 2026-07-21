@@ -65,6 +65,12 @@ legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
 cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
 
 
+def _ramp_oracle_flow_fields(**overrides):
+    fields = {key: "" for key in legacy._RAMP_ORACLE_FLOW_FIELDS}
+    fields.update(overrides)
+    return fields
+
+
 class _RetryRunJobCursor:
     def __init__(self, snapshots):
         self._snapshots = iter(snapshots)
@@ -119,15 +125,12 @@ def test_cloud_job_barrier_waits_for_retryable_failure_without_resubmit() -> Non
     assert jobs[0]["attempts"] == 2
     assert len(cursor.statements) == 2
     assert all(
-        statement.lstrip().lower().startswith("select ")
-        for statement, _ in cursor.statements
+        statement.lstrip().lower().startswith("select ") for statement, _ in cursor.statements
     )
 
 
 def test_cloud_job_barrier_rejects_exhausted_retry() -> None:
-    cursor = _RetryRunJobCursor(
-        [[_retry_run_job(status="failed", attempts=3, max_attempts=3)]]
-    )
+    cursor = _RetryRunJobCursor([[_retry_run_job(status="failed", attempts=3, max_attempts=3)]])
 
     with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
         cloud._wait_for_run_jobs(cursor, run_id="semantic-run", poll_seconds=0)
@@ -142,9 +145,7 @@ def test_cloud_job_barrier_rejects_terminal_failure(status) -> None:
 
 
 def test_cloud_job_barrier_rejects_success_without_output_revision() -> None:
-    cursor = _RetryRunJobCursor(
-        [[_retry_run_job(status="succeeded", output_revision=0)]]
-    )
+    cursor = _RetryRunJobCursor([[_retry_run_job(status="succeeded", output_revision=0)]])
 
     with pytest.raises(ProducerInputError, match="cloud_postgres_jobs_not_terminal"):
         cloud._wait_for_run_jobs(cursor, run_id="semantic-run", poll_seconds=0)
@@ -319,6 +320,8 @@ def test_cloud_fixture_scope_fails_closed_on_prior_semantic_rows(monkeypatch) ->
                 "contract_overrides": 0,
                 "contracts": 0,
                 "off_process_rows": 2,
+                "cost_code_rows": 0,
+                "cost_report_rows": 0,
             }
 
         def __enter__(self):
@@ -341,9 +344,54 @@ def test_cloud_fixture_scope_fails_closed_on_prior_semantic_rows(monkeypatch) ->
     monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: Connection())
 
     with pytest.raises(ProducerInputError, match="stale_semantic_fixture_contamination"):
-        cloud._assert_clean_fixture_scope(
-            "postgresql://127.0.0.1/costflow_semantic_test"
-        )
+        cloud._assert_clean_fixture_scope("postgresql://127.0.0.1/costflow_semantic_test")
+
+
+def test_cloud_fixture_scope_fails_closed_on_prior_cost_code_fixture(
+    monkeypatch,
+) -> None:
+    import psycopg
+
+    class Cursor:
+        def execute(self, sql, _params):
+            assert "cloud_cost_code_dict" in str(sql)
+            assert "golden_scenario" in str(sql)
+            assert "semantic_parity" in str(sql)
+            assert "cloud_cost_snapshots" in str(sql)
+            assert "captured_by_job_id" in str(sql)
+
+        @staticmethod
+        def fetchone():
+            return {
+                "source_rows": 0,
+                "contract_overrides": 0,
+                "contracts": 0,
+                "off_process_rows": 0,
+                "cost_code_rows": 1,
+                "cost_report_rows": 0,
+            }
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    class Connection:
+        @staticmethod
+        def cursor():
+            return Cursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: Connection())
+
+    with pytest.raises(ProducerInputError, match="stale_semantic_fixture_contamination"):
+        cloud._assert_clean_fixture_scope("postgresql://127.0.0.1/costflow_semantic_test")
 
 
 def test_legacy_project_identity_map_accepts_only_unique_exact_tokens() -> None:
@@ -801,6 +849,58 @@ def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readbac
     assert "finance_fixture_cleanup = _cleanup_complex_financial_fixture" in terminal_source
 
 
+def test_cloud_finance_source_facts_are_approved_p1_payments(monkeypatch) -> None:
+    import psycopg
+
+    statements: list[tuple[str, object]] = []
+
+    class Cursor:
+        def execute(self, statement, params=None):
+            statements.append((str(statement), params))
+
+        @staticmethod
+        def fetchone():
+            return {"count": 0}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    class Connection:
+        def cursor(self):
+            return Cursor()
+
+        @staticmethod
+        def commit():
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: Connection())
+
+    cloud._seed_finance_fixture_payment_leaves(
+        "redacted",
+        source_key="phase9.fixture.semantic.test",
+        project_id="project-1",
+        contract_payments=[("contract-a", "contract-a-id", cloud.Decimal("6000"))],
+        noncontract_payments=[],
+    )
+
+    source_insert = next(
+        statement
+        for statement, _params in statements
+        if "insert into source_transactions" in statement.lower()
+    )
+    assert "flow_type,status,amount" in "".join(source_insert.split())
+    assert "'Approved'" in source_insert
+
+
 def test_cloud_complex_finance_fixture_failure_cleans_run_scoped_partial_state(
     monkeypatch,
 ) -> None:
@@ -1049,8 +1149,7 @@ def test_view_paths_are_tracked_and_only_scope_value_is_supplied() -> None:
         manifest=True,
     )
     assert runtime_paths["cost_summary"] == (
-        f"{CLOUD_RUNTIME_SNAPSHOT_PATH}"
-        "?view_key=cost_summary&scope_key=project-1"
+        f"{CLOUD_RUNTIME_SNAPSHOT_PATH}?view_key=cost_summary&scope_key=project-1"
     )
     assert runtime_paths["project_budget"] == (
         f"{CLOUD_RUNTIME_SNAPSHOT_PATH}"
@@ -1063,9 +1162,7 @@ def test_view_paths_are_tracked_and_only_scope_value_is_supplied() -> None:
     with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
         resolve_view_paths({"project_id": "p", "view_paths": {"flow": "/forged"}})
     with pytest.raises(ProducerInputError, match="caller_execution_control_forbidden"):
-        resolve_runtime_snapshot_paths(
-            {"project_id": "p", "view_paths": {"flow": "/forged"}}
-        )
+        resolve_runtime_snapshot_paths({"project_id": "p", "view_paths": {"flow": "/forged"}})
 
 
 def test_runtime_snapshot_pair_uses_shipping_manifest_and_builds_actual_view_receipt() -> None:
@@ -1333,9 +1430,7 @@ def test_cloud_adapter_runtime_rows_preserve_qt_financial_structure() -> None:
                         "is_group": True,
                         "merge_group": "scope:01-00-0010",
                         "shared_columns": ["subject_contract_amount"],
-                        "span_overrides": {
-                            "subject_contract_amount": "scope:01-00-0010"
-                        },
+                        "span_overrides": {"subject_contract_amount": "scope:01-00-0010"},
                         "footer_own": {"subject_contract_amount": 24700.0},
                         "source_key": "speed",
                         "record_key": "record-1",
@@ -1351,14 +1446,10 @@ def test_cloud_adapter_runtime_rows_preserve_qt_financial_structure() -> None:
     assert len(rows) == 1
     row = rows[0]
     assert row.footer_own == {"subject_contract_amount": 24700.0}
-    assert row.raw_cells["__footer_own"] == {
-        "subject_contract_amount": 24700.0
-    }
+    assert row.raw_cells["__footer_own"] == {"subject_contract_amount": 24700.0}
     assert row.shared_columns == {"subject_contract_amount"}
     assert row.merge_group == "scope:01-00-0010"
-    assert row.span_overrides == {
-        "subject_contract_amount": "scope:01-00-0010"
-    }
+    assert row.span_overrides == {"subject_contract_amount": "scope:01-00-0010"}
     assert row.source_key == "speed"
     assert row.record_key == "record-1"
 
@@ -1512,26 +1603,25 @@ def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> 
             }
             if source == "ramp":
                 parent = hashlib.sha256(f"link:{index}".encode()).hexdigest()
-                fingerprint = hashlib.sha256(
-                    f"fingerprint:{index}".encode()
-                ).hexdigest()
+                fingerprint = hashlib.sha256(f"fingerprint:{index}".encode()).hexdigest()
                 form_key = "other_ramp" if index < 3_100 else "construction_ramp"
                 row.update(
                     {
-                        "record_key": (
-                            f"ramp:txn:{parent}:line:{fingerprint}:occ:1"
-                        ),
+                        "record_key": (f"ramp:txn:{parent}:line:{fingerprint}:occ:1"),
                         "source_form_key": form_key,
                         "identity_version": "ramp.identity.v2",
                         "transaction_parent_hash": parent,
                         "canonical_fingerprint": fingerprint,
                         "occurrence_ordinal": 1,
-                        "raw_row_hash": hashlib.sha256(
-                            f"raw:{index}".encode()
-                        ).hexdigest(),
+                        "raw_row_hash": hashlib.sha256(f"raw:{index}".encode()).hexdigest(),
                         "canonical_content_hash": hashlib.sha256(
                             f"content:{index}".encode()
                         ).hexdigest(),
+                        "flow_fields": _ramp_oracle_flow_fields(
+                            amount=str(index),
+                            flow_split_amount=str(index),
+                            sw_split_amount=str(index),
+                        ),
                         "provenance": {"logical_row": index + 1},
                     }
                 )
@@ -1555,9 +1645,44 @@ def test_canonical_raw_input_requires_full_active_multisource_rows(tmp_path) -> 
         legacy.load_canonical_input(path, legacy._sha256(path))
 
 
-def test_canonical_raw_input_rejects_incomplete_ramp_v2_identity(
-    tmp_path, monkeypatch
-) -> None:
+def test_canonical_raw_input_rejects_incomplete_ramp_v2_identity(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(legacy, "SOURCE_COUNTS", {"ramp": 1})
+    monkeypatch.setattr(legacy, "SOURCE_TOTAL", 1)
+    monkeypatch.setattr(legacy, "RAMP_FORM_COUNTS", {"other_ramp": 1})
+    parent = "a" * 64
+    fingerprint = "b" * 64
+    row = {
+        "source_key": "ramp",
+        "record_key": f"ramp:txn:{parent}:line:{fingerprint}:occ:1",
+        "revision": 1,
+        "is_deleted": False,
+        "canonical_fields": {"amount": "10", "currency": "USD"},
+        "source_form_key": "other_ramp",
+        "identity_version": "ramp.identity.v2",
+        "transaction_parent_hash": parent,
+        "canonical_fingerprint": fingerprint,
+        "occurrence_ordinal": 1,
+        "raw_row_hash": "c" * 64,
+        "canonical_content_hash": "d" * 64,
+        "flow_fields": _ramp_oracle_flow_fields(
+            amount="10",
+            flow_split_amount="10",
+            sw_split_amount="10",
+        ),
+        "provenance": {"logical_row": 1},
+    }
+    path = tmp_path / "canonical.json"
+    payload = {"schema_version": "costflow.canonical_raw.v1", "records": [row]}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert legacy.load_canonical_input(path, legacy._sha256(path))["records"] == [row]
+
+    del row["canonical_fingerprint"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ProducerInputError, match="ramp_identity_metadata_invalid"):
+        legacy.load_canonical_input(path, legacy._sha256(path))
+
+
+def test_canonical_raw_input_requires_ramp_transformer_flow_fields(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(legacy, "SOURCE_COUNTS", {"ramp": 1})
     monkeypatch.setattr(legacy, "SOURCE_TOTAL", 1)
     monkeypatch.setattr(legacy, "RAMP_FORM_COUNTS", {"other_ramp": 1})
@@ -1581,11 +1706,8 @@ def test_canonical_raw_input_rejects_incomplete_ramp_v2_identity(
     path = tmp_path / "canonical.json"
     payload = {"schema_version": "costflow.canonical_raw.v1", "records": [row]}
     path.write_text(json.dumps(payload), encoding="utf-8")
-    assert legacy.load_canonical_input(path, legacy._sha256(path))["records"] == [row]
 
-    del row["canonical_fingerprint"]
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(ProducerInputError, match="ramp_identity_metadata_invalid"):
+    with pytest.raises(ProducerInputError, match="canonical_raw_flow_fields_missing"):
         legacy.load_canonical_input(path, legacy._sha256(path))
 
 
@@ -1619,6 +1741,11 @@ def test_legacy_ramp_migration_plan_reuses_approved_identity_contract(
             "canonical_content_hash": hashlib.sha256(
                 f"content:{link}:{amount}".encode()
             ).hexdigest(),
+            "flow_fields": _ramp_oracle_flow_fields(
+                amount=amount,
+                flow_split_amount=amount,
+                sw_split_amount=amount,
+            ),
             "provenance": {"logical_row": logical_row},
         }
 
@@ -1764,6 +1891,7 @@ def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() ->
         "contract_ids_json": '["c-1"]',
         "vendor_id": "v-1",
         "vendor_name": "Vendor 1",
+        "vendor_state": "confirmed",
         "source_is_deleted": 0,
         "include_in_dynamic": "yes",
         "is_user_modified": True,
@@ -1784,12 +1912,34 @@ def test_cloud_leaf_evidence_uses_bound_parent_amount_and_authoritative_usd() ->
     assert bound_amount == "10.25"
     assert leaf["currency"] == BASE_CURRENCY == "USD"
     assert leaf["contract_attribution"] == ["c-1"]
-    assert leaf["vendor_attribution"] == {"vendor_id": "v-1", "vendor_name": "Vendor 1"}
+    assert leaf["vendor_attribution"] == {
+        "vendor_id": "v-1",
+        "vendor_name": "Vendor 1",
+        "vendor_state": "confirmed",
+    }
     assert leaf["manual_override_state"]["warning_flags"] == ["manual"]
     assert leaf["other_attribution"] == {"record_id": 17, "source_key": "ramp"}
     assert leaf["deleted"] is False
     assert leaf["effective"] is True
     assert leaf["rounding_delta"] == "0.25"
+
+
+def test_cloud_postgres_readback_selects_authoritative_vendor_state() -> None:
+    source = inspect.getsource(cloud._pg_readback)
+
+    assert "vendor.recognized_vendor_state" in source
+    assert "as vendor_state" in source
+
+
+def test_cost_code_correctness_identity_uses_stable_runtime_row_key() -> None:
+    assert (
+        semantic_view_surface._correctness_identity(
+            "cost_code",
+            {"row_key": "source-record-L1"},
+            {"scope_cost_code": "", "cost_code": ""},
+        )
+        == "source-record-L1"
+    )
 
 
 def test_legacy_contract_ids_read_mapping_values_not_mapping_keys() -> None:
@@ -1972,6 +2122,67 @@ def test_contract_cleanup_removes_only_run_created_fixture_rows(
     assert "raw_json" in statements[3]
     assert "business_revisions" in statements[4]
     assert "contract_ledger:semantic-" in statements[4]
+
+
+def test_cost_code_cleanup_removes_only_exact_run_created_fixture_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    class FakeCursor:
+        rowcount = 0
+
+        def __init__(self) -> None:
+            self.calls = []
+            self._rows = [{"code": "SEM-AAA"}, {"code": "SEM-BBB"}]
+            self._rowcounts = iter((2, 2))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, statement, params=None) -> None:
+            self.calls.append((str(statement), params))
+            if str(statement).lstrip().lower().startswith("delete"):
+                self.rowcount = next(self._rowcounts)
+
+        def fetchall(self):
+            return list(self._rows)
+
+    class FakeConnection:
+        def __init__(self) -> None:
+            self.cursor_value = FakeCursor()
+            self.commits = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def cursor(self):
+            return self.cursor_value
+
+        def commit(self) -> None:
+            self.commits += 1
+
+    connection = FakeConnection()
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: connection)
+
+    result = cloud._cleanup_cost_code_operation_fixtures(
+        "redacted",
+        codes=["SEM-BBB", "SEM-AAA", "SEM-BBB"],
+    )
+
+    assert result == {"cost_code_rows": 2, "revision_rows": 2}
+    assert connection.commits == 1
+    statements = [statement for statement, _params in connection.cursor_value.calls]
+    assert "source='semantic_parity'" in statements[0]
+    assert "source='semantic_parity'" in statements[1]
+    assert "business_revisions" in statements[2]
+    assert connection.cursor_value.calls[0][1] == (["SEM-AAA", "SEM-BBB"],)
 
 
 def test_cloud_source_amount_binding_fails_closed_on_contaminated_snapshot(
@@ -2369,6 +2580,7 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
                         "worker_name": "Worker",
                         "scope_cost_code": "03-10",
                         "recognized_name": None,
+                        "wk_applied_amount": 42.5,
                         "revision": 1,
                     }
                 ]
@@ -2445,7 +2657,135 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
     assert [row["record_identity"] for row in fixtures["import.off_process_cost.v1"]] == ["off-1"]
     assert fixtures["import.project_master.v1"][0]["split_result"]["is_sub_row"]
     assert fixtures["import.worker_roster.v1"][0]["split_result"]["recognized_name"] == ""
+    assert fixtures["import.worker_roster.v1"][0]["paid_amount"] == "42.5"
     assert len(fixtures["recognition.vendor.v1"]) == 1
+
+
+def test_legacy_supplier_cells_use_exact_presenter_and_keep_zero_amount_masters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ViewMode:
+        SUPPLIER = "supplier"
+
+    rows = [
+        types.SimpleNamespace(
+            row_id="supplier-v1",
+            cells={"split_amount": "12.50"},
+            raw_cells={"vendor_id": "v1"},
+        ),
+        types.SimpleNamespace(
+            row_id="supplier-v2",
+            cells={"split_amount": ""},
+            raw_cells={"vendor_id": "v2"},
+        ),
+        types.SimpleNamespace(
+            row_id="supplier-",
+            cells={"split_amount": ""},
+            raw_cells={"is_blank_add": True},
+        ),
+    ]
+    footer = types.SimpleNamespace(
+        row_id="__totals__",
+        cells={"split_amount": "12.50"},
+    )
+    calls = {}
+
+    class Presenter:
+        @staticmethod
+        def build_rows(records, engine, cost_codes, **kwargs):
+            calls["build"] = (records, engine, cost_codes, kwargs)
+            return rows
+
+        @staticmethod
+        def build_footer_row(actual_rows, columns, view_mode):
+            calls["footer"] = (actual_rows, columns, view_mode)
+            return footer
+
+    class ProjectMap:
+        class VendorResolver:
+            def __init__(self, vendors):
+                self.vendors = vendors
+
+    modules = {
+        "costflow.views.grid_columns": types.SimpleNamespace(
+            ViewMode=ViewMode,
+            visible_columns=lambda view_mode: [f"columns:{view_mode}"],
+        ),
+        "costflow.views.presenter": Presenter,
+        "costflow.project_map": ProjectMap,
+    }
+    monkeypatch.setattr(
+        legacy.importlib,
+        "import_module",
+        lambda name: modules[name],
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_records_for_project",
+        lambda context, project_id: [f"record:{project_id}"],
+    )
+    context = types.SimpleNamespace(
+        engine="engine",
+        cost_codes="cost-codes",
+        project_resolver="project-resolver",
+        vendors=["vendor"],
+        contracts_by_row={"row": "contract"},
+    )
+
+    cells = legacy._legacy_supplier_view_amount_cells(
+        context,
+        project_id="S0014",
+    )
+
+    assert cells == [
+        {"row_id": "supplier-v1", "metric": "split_amount", "value": "12.50"},
+        {"row_id": "supplier-v2", "metric": "split_amount", "value": ""},
+        {"row_id": "__totals__", "metric": "split_amount", "value": "12.50"},
+    ]
+    assert calls["build"][3]["vendor_resolver"].vendors == ["vendor"]
+    assert calls["footer"] == (rows, ["columns:supplier"], "supplier")
+
+
+def test_legacy_worker_amounts_use_exact_presenter_and_exclude_blank_add_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class ViewMode:
+        WORKER_ROSTER = "worker_roster"
+
+    presenter = types.SimpleNamespace(
+        build_rows=lambda *_args, **_kwargs: [
+            types.SimpleNamespace(
+                cells={"wk_applied_amount": "25.00"},
+                raw_cells={"worker_id": "worker-1"},
+            ),
+            types.SimpleNamespace(
+                cells={"wk_applied_amount": ""},
+                raw_cells={"worker_id": "worker-2"},
+            ),
+            types.SimpleNamespace(cells={}, raw_cells={"worker_id": ""}),
+        ]
+    )
+    modules = {
+        "costflow.views.grid_columns": types.SimpleNamespace(ViewMode=ViewMode),
+        "costflow.views.presenter": presenter,
+    }
+    monkeypatch.setattr(
+        legacy.importlib,
+        "import_module",
+        lambda name: modules[name],
+    )
+    context = types.SimpleNamespace(
+        records=["record"],
+        engine="engine",
+        cost_codes="cost-codes",
+    )
+
+    amounts = legacy._legacy_worker_presenter_amounts(
+        context,
+        worker_rows=[{"id": "worker-1"}, {"id": "worker-2"}],
+    )
+
+    assert amounts == {"worker-1": "25.00", "worker-2": ""}
 
 
 def test_legacy_view_scope_uses_only_project_bound_source_records() -> None:
@@ -2524,7 +2864,7 @@ def test_cloud_view_oracle_installs_pg_results_without_current_resolver() -> Non
 
     assert "_apply_approved_name_authority" not in source
     assert "ProjectResolver" not in source
-    assert "recognized_project_id=str(raw.get(\"recognized_project_id\")" in source
+    assert 'recognized_project_id=str(raw.get("recognized_project_id")' in source
     assert "oracle.view_snapshot" in source
 
 
@@ -2650,8 +2990,7 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
     }
     financial_contract["content_hash"] = cloud.canonical_hash(financial_identity)
     financial_contract["revision"] = (
-        "financial:"
-        + cloud.canonical_hash(financial_contract["project_revisions"])[:24]
+        "financial:" + cloud.canonical_hash(financial_contract["project_revisions"])[:24]
     )
     cost_summary_response = {
         "payload": {
@@ -2751,6 +3090,48 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
         ]
         for view in cloud._CALCULATION_VIEW_KEYS
     }
+    master_fixture_records = {
+        "import.project_master.v1": [
+            cloud.semantic_record_from_input(
+                {
+                    "record_identity": "project-master-1",
+                    "project": "project-master-1",
+                    "split_result": {"project_name": "Master Project"},
+                },
+                revision=4,
+            )
+        ],
+        "import.cost_code_dict.v1": [
+            cloud.semantic_record_from_input(
+                {
+                    "record_identity": "03-10",
+                    "cost_code": "03-10",
+                    "split_result": {"description": "Concrete"},
+                },
+                revision=4,
+            )
+        ],
+        "import.contract_ledger.v1": [
+            cloud.semantic_record_from_input(
+                {
+                    "record_identity": "contract-1",
+                    "amount": 15,
+                    "contract_attribution": ["contract-1"],
+                    "split_result": {"contract": {"id": "contract-1"}, "lines": []},
+                },
+                revision=4,
+            )
+        ],
+        "import.worker_roster.v1": [
+            cloud.semantic_record_from_input(
+                {
+                    "record_identity": "worker-1",
+                    "split_result": {"worker_name": "Worker"},
+                },
+                revision=4,
+            )
+        ],
+    }
 
     views = cloud._semantic_cloud_views(
         pg={},
@@ -2758,16 +3139,14 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
             "project_budget": {},
         },
         runtime_views={
-            **{
-                view: cost_summary_response
-                for view in cloud._FINANCE_VIEW_KEYS
-            },
+            **{view: cost_summary_response for view in cloud._FINANCE_VIEW_KEYS},
         },
         actual_views={
             view: {"native_view": view}
             for view in ("payment", "metrics", "cost_report", "off_process_cost")
         },
         oracle_cells=oracle_cells,
+        master_fixture_records=master_fixture_records,
     )
 
     assert set(views) == set(REQUIRED_VIEW_KEYS)
@@ -2775,25 +3154,50 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
         set(views[view]["details"][0]) == set(SEMANTIC_COMPARISON_FIELDS)
         for view in cloud._CALCULATION_VIEW_KEYS
     )
-    assert views["cost_summary"]["details"][0]["record_identity"] == (
-        "cost_summary:project-1"
-    )
+    assert views["cost_summary"]["details"][0]["record_identity"] == ("cost_summary:project-1")
     assert views["payment"]["details"][0]["record_identity"] == (
         "payment:project-1\x1f01-00-0000\x1f2026-07-01"
     )
     assert views["metrics"]["details"][0]["record_identity"] == "metrics:project-1"
-    assert views["cost_report"]["details"][0]["record_identity"] == (
-        "cost_report:snapshot-1"
+    assert views["cost_report"]["details"][0]["record_identity"] == ("cost_report:snapshot-1")
+    assert views["off_process_cost"]["details"][0]["record_identity"] == ("off-process-1")
+    assert views["project_info"]["details"][0]["record_identity"] == "project-master-1"
+    assert views["cost_code_dict"]["details"][0]["record_identity"] == "03-10"
+    assert views["contract_ledger"]["details"][0]["record_identity"] == "contract-1"
+    assert views["contract_ledger"]["footer"] == {"amount": "15"}
+    assert views["worker_roster"]["details"][0]["record_identity"] == "worker-1"
+    assert len({views[view]["content_hash"] for view in cloud._FINANCE_VIEW_KEYS}) == len(
+        cloud._FINANCE_VIEW_KEYS
     )
-    assert views["off_process_cost"]["details"][0]["record_identity"] == (
-        "off-process-1"
+
+
+def test_legacy_contract_ledger_view_uses_the_runtime_project_scope() -> None:
+    records = {
+        "import.contract_ledger.v1": [
+            {"record_identity": "contract-a", "project": "S0014"},
+            {"record_identity": "contract-b", "project": "S0015"},
+        ],
+        "import.project_master.v1": [
+            {"record_identity": "S0014", "project": "S0014"},
+            {"record_identity": "S0015", "project": "S0015"},
+        ],
+    }
+
+    assert legacy._fixture_view_records_for_runtime_scope(
+        records,
+        fixture_id="import.contract_ledger.v1",
+        view_key="contract_ledger",
+        project_id="S0014",
+    ) == [{"record_identity": "contract-a", "project": "S0014"}]
+    assert (
+        legacy._fixture_view_records_for_runtime_scope(
+            records,
+            fixture_id="import.project_master.v1",
+            view_key="project_info",
+            project_id="S0014",
+        )
+        == records["import.project_master.v1"]
     )
-    assert len(
-        {
-            views[view]["content_hash"]
-            for view in cloud._FINANCE_VIEW_KEYS
-        }
-    ) == len(cloud._FINANCE_VIEW_KEYS)
 
 
 def test_legacy_cost_report_runtime_semantics_uses_native_snapshot_identity() -> None:
@@ -2911,11 +3315,14 @@ def test_cost_report_oracle_fixture_uses_exact_builder_and_stable_identity(
 
     assert len(calls) == 1
     params = calls[0][1]
-    assert params[0] == hashlib.sha256(
-        b"costflow.semantic_parity.cost_report.v1\0"
-        b"project-1\0"
-        b'{"project_id":"project-1","totals":{"budget":100,"dynamic":75}}'
-    ).hexdigest()[:32]
+    assert (
+        params[0]
+        == hashlib.sha256(
+            b"costflow.semantic_parity.cost_report.v1\0"
+            b"project-1\0"
+            b'{"project_id":"project-1","totals":{"budget":100,"dynamic":75}}'
+        ).hexdigest()[:32]
+    )
     assert params[1:4] == ("local", "project-1", "")
     assert params[7:9] == (100, 75)
 
@@ -2959,12 +3366,8 @@ def test_rule_oracle_sources_record_baseline_and_approved_overrides() -> None:
 
 def test_fixture_oracle_sources_follow_their_actual_reference_path() -> None:
     view_sources = {
-        "supplier": {
-            "details": {"oracle_profile": "calculation_2_2_0_p1"}
-        },
-        "off_process_cost": {
-            "details": {"oracle_profile": "approved_2_2_2_override"}
-        },
+        "supplier": {"details": {"oracle_profile": "calculation_2_2_0_p1"}},
+        "off_process_cost": {"details": {"oracle_profile": "approved_2_2_2_override"}},
     }
 
     assert (

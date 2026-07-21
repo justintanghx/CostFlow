@@ -1763,10 +1763,10 @@ def _correctness_identity(
     if view_key == "flow":
         return str(row.get("row_key") or "")
     if view_key == "cost_code":
-        code = str(values.get("scope_cost_code") or values.get("cost_code") or "")
-        if not code:
+        row_key = str(row.get("row_key") or "")
+        if not row_key:
             _fail("actual_view_cost_code_identity_missing")
-        return f"cc-{code}"
+        return row_key
     if view_key == "supplier":
         vendor_id = str(values.get("vendor_id") or "")
         if vendor_id:

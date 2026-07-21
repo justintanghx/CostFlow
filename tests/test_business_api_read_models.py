@@ -1020,6 +1020,25 @@ def test_postgres_project_master_exposes_derived_parent_for_sub_rows() -> None:
     assert provider.project_master()[0]["explicit_parent_uid"] == "S0069-00"
 
 
+def test_postgres_project_info_uses_exact_2_2_0_leading_zero_subrow_convention() -> None:
+    from business_api.postgres_read_models import _project_is_sub_row
+
+    assert _project_is_sub_row(
+        {
+            "project_id": "S0069-01",
+            "project_number": "S0069-01",
+            "project_raw_json": {},
+        }
+    )
+    assert not _project_is_sub_row(
+        {
+            "project_id": "S0069-00",
+            "project_number": "S0069-00",
+            "project_raw_json": {},
+        }
+    )
+
+
 def test_postgres_source_transactions_use_revision_bound_keyset_pages() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
@@ -1382,9 +1401,7 @@ def test_postgres_read_model_provider_builds_presented_views_and_revisions() -> 
     assert not any("from split_rows" in query for query in observed_queries)
     assert any("business_project_rollup_snapshot_rows" in query for query in observed_queries)
     assert not any("from cloud_cost_snapshots" in query for query in observed_queries)
-    snapshot_queries = [
-        query for query, params in observed_calls if params == ("local",)
-    ]
+    snapshot_queries = [query for query, params in observed_calls if params == ("local",)]
     assert any("business_project_rollup_snapshot_rows" in query for query in snapshot_queries)
     assert cost_summary["hidden_columns"] == ["summary_budget_overrun"]
     assert cost_summary["entity_revisions"] == {
@@ -1411,9 +1428,7 @@ def test_postgres_cost_summary_reads_one_complete_immutable_projection() -> None
         "summary_budget_surplus": 1500.0,
         "summary_remaining_payment": 300.0,
     }
-    content_hash = canonical_content_hash(
-        [{"project_id": "project-1", "values": values}]
-    )
+    content_hash = canonical_content_hash([{"project_id": "project-1", "values": values}])
     observed: list[str] = []
 
     def runner(query: str, params: tuple) -> list[dict]:

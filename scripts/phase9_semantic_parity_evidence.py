@@ -20,6 +20,8 @@ import ast
 import hashlib
 import json
 import re
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -83,6 +85,7 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _SENSITIVE_KEY = re.compile(r"(?:password|secret|token|dsn|private.?key)", re.I)
 _URL_CREDENTIAL = re.compile(r"(?:postgres(?:ql)?|https?)://[^\s/@:]+:[^\s/@]+@", re.I)
 _SQLITE_COMPONENT_SUFFIXES = {"database": "", "wal": "-wal", "shm": "-shm"}
+_MATURE_PARENT_AMOUNT_SOURCES = frozenset({"payment_lark", "speed_lark"})
 _CURRENT_CLOUD_APPROVAL_REFERENCE = (
     "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
 )
@@ -292,6 +295,29 @@ def _sqlite_triplet_binding(db_path: Path) -> dict[str, Any]:
     }
 
 
+def _copy_bound_sqlite_triplet(
+    binding: Mapping[str, Any],
+    destination: Path,
+) -> Path:
+    components = binding.get("components")
+    if not isinstance(components, Mapping):
+        raise EvidenceInputError("legacy_oracle_binding_invalid")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    for name, suffix in _SQLITE_COMPONENT_SUFFIXES.items():
+        component = components.get(name)
+        if not isinstance(component, Mapping):
+            raise EvidenceInputError("legacy_oracle_binding_invalid")
+        source = Path(str(component.get("path") or "")).resolve(strict=False)
+        expected_sha256 = str(component.get("sha256") or "").strip().lower()
+        if not source.is_file() or _HEX64.fullmatch(expected_sha256) is None:
+            raise EvidenceInputError("legacy_oracle_binding_invalid")
+        target = Path(f"{destination}{suffix}")
+        shutil.copy2(source, target)
+        if _sha256_file(target) != expected_sha256:
+            raise EvidenceInputError(f"legacy_oracle_{name}_copy_mismatch")
+    return destination
+
+
 def _release_identity(
     commit: str,
     tree: str,
@@ -499,10 +525,92 @@ def build_scenario(
     return scenario
 
 
+def _mature_parent_amounts_from_legacy_db(
+    legacy_db_path: Path,
+    expected_identities: set[str],
+) -> tuple[dict[str, str], dict[str, Any]]:
+    resolved = legacy_db_path.resolve(strict=False)
+    if not resolved.is_file():
+        raise EvidenceInputError("legacy_parent_amount_database_missing")
+    db: sqlite3.Connection | None = None
+    try:
+        db = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)
+        db.row_factory = sqlite3.Row
+        transaction_rows = list(
+            db.execute(
+                """
+                SELECT source_key, record_key
+                  FROM flow_transactions
+                 WHERE source_key IN ('payment_lark', 'speed_lark')
+                 ORDER BY source_key, record_key
+                """
+            )
+        )
+        actual_identities = {
+            f"{str(row['source_key'])}:{str(row['record_key'])}"
+            for row in transaction_rows
+        }
+        if actual_identities != expected_identities:
+            raise EvidenceInputError("legacy_parent_amount_identity_mismatch")
+        amounts = {
+            identity: Decimal("0")
+            for identity in expected_identities
+        }
+        leaf_counts: Counter[str] = Counter()
+        leaf_rows = db.execute(
+            """
+            SELECT flow.source_key, flow.record_key, split.split_amount
+              FROM flow_transactions AS flow
+              JOIN split_rows AS split
+                ON split.record_key = flow.record_key
+             WHERE flow.source_key IN ('payment_lark', 'speed_lark')
+               AND split.is_deleted = 0
+               AND NOT EXISTS (
+                    SELECT 1
+                      FROM split_rows AS child
+                     WHERE child.parent_row_id = split.row_id
+                       AND child.is_deleted = 0
+               )
+             ORDER BY flow.source_key, flow.record_key, split.row_id
+            """
+        )
+        for row in leaf_rows:
+            identity = f"{str(row['source_key'])}:{str(row['record_key'])}"
+            try:
+                amount = Decimal(str(row["split_amount"]))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise EvidenceInputError("legacy_parent_amount_invalid") from exc
+            if not amount.is_finite():
+                raise EvidenceInputError("legacy_parent_amount_nonfinite")
+            amounts[identity] += amount
+            leaf_counts[identity] += 1
+    except sqlite3.Error as exc:
+        raise EvidenceInputError("legacy_parent_amount_database_invalid") from exc
+    finally:
+        if db is not None:
+            db.close()
+    if set(leaf_counts) != expected_identities:
+        raise EvidenceInputError("legacy_parent_amount_leaf_coverage_invalid")
+    normalized = {
+        identity: format(amounts[identity], "f")
+        for identity in sorted(expected_identities)
+    }
+    source_counts = Counter(identity.split(":", 1)[0] for identity in normalized)
+    return normalized, {
+        "schema_version": "costflow.mature_parent_amounts.v1",
+        "record_count": len(normalized),
+        "leaf_count": sum(leaf_counts.values()),
+        "source_counts": dict(sorted(source_counts.items())),
+        "effective_parent_amounts_sha256": canonical_hash(normalized),
+    }
+
+
 def build_parent_amount_binding(
     canonical_raw_path: Path,
     declared_parent_amounts: Mapping[str, Any],
-) -> dict[str, dict[str, str]]:
+    *,
+    legacy_db_path: Path | None = None,
+) -> dict[str, Any]:
     """Bind effective conservation amounts and raw source amounts separately.
 
     ``declared_parent_amounts`` comes from the mature business oracle and may
@@ -545,10 +653,27 @@ def build_parent_amount_binding(
             raise EvidenceInputError("canonical_parent_amount_nonfinite")
         source[identity] = format(source_value, "f")
         effective[identity] = format(effective_value, "f")
-    return {
+    result: dict[str, Any] = {
         "effective_parent_amounts": effective,
         "source_parent_amounts": source,
     }
+    if legacy_db_path is not None:
+        mature_identities = {
+            identity
+            for identity in expected_identities
+            if identity.split(":", 1)[0] in _MATURE_PARENT_AMOUNT_SOURCES
+        }
+        mature, receipt = _mature_parent_amounts_from_legacy_db(
+            legacy_db_path,
+            mature_identities,
+        )
+        receipt["declared_difference_count"] = sum(
+            Decimal(effective[identity]) != Decimal(amount)
+            for identity, amount in mature.items()
+        )
+        effective.update(mature)
+        result["mature_oracle_receipt"] = receipt
+    return result
 
 
 def _load_input_object(path: Path, *, error_code: str) -> dict[str, Any]:
@@ -1530,10 +1655,19 @@ def main(argv: list[str] | None = None) -> int:
         parent_amounts = json.loads(args.parent_amounts.read_text(encoding="utf-8"))
         if not isinstance(parent_amounts, Mapping):
             raise EvidenceInputError("parent_amounts_invalid")
-        parent_amount_binding = build_parent_amount_binding(
-            args.canonical_raw,
-            parent_amounts,
-        )
+        legacy_db_binding = _sqlite_triplet_binding(args.legacy_db)
+        with tempfile.TemporaryDirectory(
+            prefix="costflow-parent-amount-oracle-"
+        ) as parent_amount_temp:
+            parent_amount_db = _copy_bound_sqlite_triplet(
+                legacy_db_binding,
+                Path(parent_amount_temp) / "legacy.sqlite",
+            )
+            parent_amount_binding = build_parent_amount_binding(
+                args.canonical_raw,
+                parent_amounts,
+                legacy_db_path=parent_amount_db,
+            )
         producer_inputs = {
             "canonical_raw": {
                 "path": str(args.canonical_raw.resolve()),
@@ -1545,7 +1679,10 @@ def main(argv: list[str] | None = None) -> int:
             "fixture_manifest": fixture_manifest,
             "runtime_manifest": runtime_manifest,
             **oracle_binding,
-            "legacy_oracle_db": _sqlite_triplet_binding(args.legacy_db),
+            "legacy_oracle_db": legacy_db_binding,
+            "mature_parent_amounts": parent_amount_binding[
+                "mature_oracle_receipt"
+            ],
             "operation_inputs": _load_input_object(
                 args.operation_inputs, error_code="operation_inputs_unreadable"
             ),

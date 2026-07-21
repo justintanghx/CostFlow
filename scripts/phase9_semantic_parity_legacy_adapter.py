@@ -61,6 +61,9 @@ from business_api.semantic_parity_producers import (  # noqa: E402
 from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
 )
+from costflow.integrations.source_ingestion import (  # noqa: E402
+    FLOW_TRANSACTION_COLUMNS,
+)
 
 SCHEMA_VERSION = "costflow.semantic_parity_legacy_actual.v2"
 SOURCE_COUNTS = dict(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS)
@@ -76,6 +79,22 @@ _RAMP_SOURCE_KEY = "ramp"
 _RAMP_IDENTITY_VERSION = "ramp.identity.v2"
 _RAMP_RECORD_KEY_PATTERN = re.compile(
     r"^ramp:txn:([0-9a-f]{64}):line:([0-9a-f]{64}):occ:([1-9][0-9]*)$"
+)
+_RAMP_ORACLE_FLOW_FIELDS = tuple(
+    field
+    for field in FLOW_TRANSACTION_COLUMNS
+    if field
+    not in {
+        "record_key",
+        "source_key",
+        "source_artifact_path",
+        "source_sheet",
+        "source_row",
+        "source_record_id",
+        "imported_at",
+        "updated_at",
+        "raw_json",
+    }
 )
 _LEGACY_RECORD_ID_TABLES = (
     "cell_state",
@@ -831,6 +850,7 @@ def _validate_ramp_identity_metadata(records: list[dict[str, Any]]) -> None:
         ordinal = row.get("occurrence_ordinal")
         provenance = row.get("provenance")
         fields = row.get("canonical_fields")
+        flow_fields = row.get("flow_fields")
         if (
             form_key not in RAMP_FORM_COUNTS
             or identity_version != _RAMP_IDENTITY_VERSION
@@ -849,6 +869,10 @@ def _validate_ramp_identity_metadata(records: list[dict[str, Any]]) -> None:
             or not str(fields.get("currency") or fields.get("currency_code") or "").strip()
         ):
             raise ProducerInputError("canonical_raw_ramp_identity_metadata_invalid")
+        if not isinstance(flow_fields, Mapping) or any(
+            field not in flow_fields for field in _RAMP_ORACLE_FLOW_FIELDS
+        ):
+            raise ProducerInputError("canonical_raw_flow_fields_missing")
         match = _RAMP_RECORD_KEY_PATTERN.fullmatch(str(row.get("record_key") or ""))
         if (
             match is None
@@ -974,6 +998,10 @@ def _worker(
                 ]
                 for view, cells in snapshot.cells.items()
             }
+            view_amount_cells["supplier"] = _legacy_supplier_view_amount_cells(
+                context,
+                project_id=project_id,
+            )
             payload = {
                 "leaf_rows": leaves,
                 "source_records": source_records,
@@ -1317,14 +1345,31 @@ def _table_has_column(db: Any, table: str, column: str) -> bool:
     }
 
 
-def _canonical_flow_transaction(row: Mapping[str, Any]) -> dict[str, Any]:
-    fields = row.get("canonical_fields")
+def _oracle_flow_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+    is_ramp = (
+        str(row.get("source_key") or "") == _RAMP_SOURCE_KEY
+        or str(row.get("identity_version") or "") == _RAMP_IDENTITY_VERSION
+    )
+    field_name = (
+        "flow_fields"
+        if is_ramp
+        else "canonical_fields"
+    )
+    fields = row.get(field_name)
     if not isinstance(fields, Mapping):
+        raise ProducerInputError(f"canonical_raw_{field_name}_missing")
+    return {str(key): value for key, value in fields.items()}
+
+
+def _canonical_flow_transaction(row: Mapping[str, Any]) -> dict[str, Any]:
+    canonical_fields = row.get("canonical_fields")
+    if not isinstance(canonical_fields, Mapping):
         raise ProducerInputError("canonical_raw_fields_missing")
+    fields = _oracle_flow_fields(row)
     provenance = row.get("provenance")
     if not isinstance(provenance, Mapping):
         raise ProducerInputError("canonical_raw_ramp_identity_metadata_invalid")
-    result = {str(key): value for key, value in fields.items()}
+    result = dict(fields)
     result.update(
         {
             "record_key": str(row["record_key"]),
@@ -1332,9 +1377,10 @@ def _canonical_flow_transaction(row: Mapping[str, Any]) -> dict[str, Any]:
             "source_artifact_path": str(provenance.get("source_name") or ""),
             "source_sheet": str(provenance.get("sheet") or ""),
             "source_row": int(provenance["logical_row"]),
-            "source_record_id": str(fields.get("external_id") or ""),
+            "source_record_id": str(canonical_fields.get("external_id") or ""),
             "raw_json": json.dumps(
                 {
+                    "canonical_fields": dict(canonical_fields),
                     "source_form_key": row["source_form_key"],
                     "identity_version": row["identity_version"],
                     "transaction_parent_hash": row["transaction_parent_hash"],
@@ -1420,7 +1466,7 @@ def _reconcile_legacy_ramp_snapshot(context: Any, artifact: Mapping[str, Any]) -
             continue
         fields = {
             str(name): "" if value is None else str(value)
-            for name, value in dict(row["canonical_fields"]).items()
+            for name, value in _oracle_flow_fields(row).items()
         }
         record_id = int(schema.record_id_for_key(key))
         final_by_key[key] = record_type(
@@ -1516,9 +1562,7 @@ def _hydrate_records_from_canonical(context: Any, artifact: Mapping[str, Any]) -
 
     for record_id, record in record_by_id.items():
         canonical = canonical_by_key[str(record.record_key)]
-        fields = canonical.get("canonical_fields")
-        if not isinstance(fields, Mapping):
-            raise ProducerInputError("canonical_raw_fields_missing")
+        fields = _oracle_flow_fields(canonical)
         normalized = {
             str(key): "" if value is None else str(value) for key, value in fields.items()
         }
@@ -1538,16 +1582,24 @@ def _apply_approved_name_authority(context: Any, legacy_project_map: Any) -> Non
     project_identity_by_object: dict[int, str] = {}
     project_ids_by_name: dict[str, list[str]] = {}
     adapter_projects = []
-    for project in context.projects.all:
+    source_projects = list(context.projects.all)
+    opaque_id_by_stable_id: dict[str, str] = {}
+    for ordinal, project in enumerate(source_projects, start=1):
+        stable_id = str(getattr(project, "project_id", "") or "").strip()
+        if not stable_id or stable_id in opaque_id_by_stable_id:
+            raise ProducerInputError("name_authority_project_identity_invalid")
+        opaque_id_by_stable_id[stable_id] = f"__name_authority_{ordinal:08d}"
+    for project in source_projects:
+        stable_id = str(getattr(project, "project_id", "") or "").strip()
+        parent_id = str(getattr(project, "parent_id", "") or "").strip()
         adapter = legacy_project_map.Project(
-            project_id="",
+            project_id=opaque_id_by_stable_id[stable_id],
             name=str(getattr(project, "name", "") or ""),
             door_number=str(getattr(project, "door_number", "") or ""),
             street_tokens=list(getattr(project, "street_tokens", ()) or ()),
             is_parent=bool(getattr(project, "is_parent", True)),
-            parent_id=None,
+            parent_id=opaque_id_by_stable_id.get(parent_id),
         )
-        stable_id = str(getattr(project, "project_id", "") or "")
         project_identity_by_object[id(adapter)] = stable_id
         project_ids_by_name.setdefault(adapter.name.casefold(), []).append(stable_id)
         adapter_projects.append(adapter)
@@ -1602,7 +1654,10 @@ def _apply_approved_name_authority(context: Any, legacy_project_map: Any) -> Non
             "manual_override",
         }:
             continue
-        resolution = vendor_resolver.resolve(str(record.get("payee") or ""))
+        raw_vendor_name = str(
+            record.get("payee") or record.get("merchant_name") or ""
+        )
+        resolution = vendor_resolver.resolve(raw_vendor_name)
         identities = vendor_ids_by_name.get(str(resolution.vendor_name or "").casefold(), ())
         duplicate_name = len(identities) > 1
         derived["recognized_vendor_id"] = (
@@ -1827,6 +1882,81 @@ def _legacy_project_identity_by_token(context: Any) -> dict[str, str]:
     }
 
 
+def _legacy_supplier_view_amount_cells(
+    context: Any,
+    *,
+    project_id: str,
+) -> list[dict[str, Any]]:
+    """Read supplier rows from the exact 2.2.0 UI presenter."""
+
+    grid_columns = importlib.import_module("costflow.views.grid_columns")
+    presenter = importlib.import_module("costflow.views.presenter")
+    project_map = importlib.import_module("costflow.project_map")
+    rows = presenter.build_rows(
+        _records_for_project(context, project_id=project_id),
+        context.engine,
+        context.cost_codes,
+        view_mode=grid_columns.ViewMode.SUPPLIER,
+        contracts_by_row=context.contracts_by_row,
+        project_resolver=context.project_resolver,
+        vendor_resolver=project_map.VendorResolver(context.vendors),
+    )
+    cells = [
+        {
+            "row_id": str(row.row_id),
+            "metric": "split_amount",
+            "value": row.cells.get("split_amount") or "",
+        }
+        for row in rows
+        if not bool(dict(row.raw_cells).get("is_blank_add"))
+    ]
+    footer = presenter.build_footer_row(
+        rows,
+        grid_columns.visible_columns(grid_columns.ViewMode.SUPPLIER),
+        grid_columns.ViewMode.SUPPLIER,
+    )
+    if footer is None:
+        raise ProducerInputError("calculation_supplier_footer_missing")
+    cells.append(
+        {
+            "row_id": str(footer.row_id),
+            "metric": "split_amount",
+            "value": footer.cells.get("split_amount") or "",
+        }
+    )
+    return cells
+
+
+def _legacy_worker_presenter_amounts(
+    context: Any,
+    *,
+    worker_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Read worker applied amounts from the exact 2.2.0 UI presenter."""
+
+    grid_columns = importlib.import_module("costflow.views.grid_columns")
+    presenter = importlib.import_module("costflow.views.presenter")
+    rows = presenter.build_rows(
+        context.records,
+        context.engine,
+        context.cost_codes,
+        view_mode=grid_columns.ViewMode.WORKER_ROSTER,
+        worker_roster=worker_rows,
+    )
+    amounts: dict[str, Any] = {}
+    for row in rows:
+        worker_id = str(dict(row.raw_cells).get("worker_id") or "")
+        if not worker_id:
+            continue
+        if worker_id in amounts:
+            raise ProducerInputError("calculation_worker_presenter_identity_duplicate")
+        amounts[worker_id] = row.cells.get("wk_applied_amount") or ""
+    expected = {str(row.get("id") or "") for row in worker_rows}
+    if set(amounts) != expected:
+        raise ProducerInputError("calculation_worker_presenter_coverage_incomplete")
+    return amounts
+
+
 def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
     """Read each fixed fixture from the bound 2.2.0 DAO/presenter."""
     legacy_db = importlib.import_module("costflow.db")
@@ -1910,15 +2040,24 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
             }
         )
 
-    worker_inputs = []
+    worker_source_rows = []
     worker_dao = legacy_db.WorkerRosterDAO(context.db)
     for raw in worker_dao.list("local"):
         row = _mapping(raw)
+        row["recognized_name"] = str(worker_dao.recognized_name_of(row) or "")
+        worker_source_rows.append(row)
+    worker_amounts = _legacy_worker_presenter_amounts(
+        context,
+        worker_rows=worker_source_rows,
+    )
+    worker_inputs = []
+    for row in worker_source_rows:
         worker_id = str(row.get("id") or "")
         worker_inputs.append(
             {
                 "record_identity": worker_id,
                 "cost_code": str(row.get("scope_cost_code") or ""),
+                "paid_amount": worker_amounts[worker_id],
                 "split_result": {
                     **_selected(
                         row,
@@ -1931,7 +2070,7 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
                             "scope_cost_code",
                         ),
                     ),
-                    "recognized_name": worker_dao.recognized_name_of(row),
+                    "recognized_name": row["recognized_name"],
                 },
                 "revision": row.get("revision"),
                 "deleted": bool(row.get("is_deleted")),
@@ -4589,6 +4728,30 @@ def _semantic_records_view(
     )
 
 
+def _fixture_view_records_for_runtime_scope(
+    fixture_records: Mapping[str, Any],
+    *,
+    fixture_id: str,
+    view_key: str,
+    project_id: str,
+) -> list[dict[str, Any]]:
+    records = fixture_records.get(fixture_id)
+    if not isinstance(records, list) or any(
+        not isinstance(record, Mapping) for record in records
+    ):
+        raise ProducerInputError("calculation_view_fixture_missing")
+    normalized = [dict(record) for record in records]
+    if view_key == "contract_ledger":
+        normalized = [
+            record
+            for record in normalized
+            if str(record.get("project") or "").strip() == project_id
+        ]
+        if not normalized:
+            raise ProducerInputError("calculation_contract_view_scope_empty")
+    return normalized
+
+
 def _off_process_view_payload(
     records: list[Mapping[str, Any]],
     *,
@@ -4842,9 +5005,12 @@ def main(argv: list[str] | None = None) -> int:
             "worker_roster": ("import.worker_roster.v1", False),
         }
         for view_key, (fixture_id, amount_footer) in fixture_view_map.items():
-            records = fixture_records.get(fixture_id)
-            if not isinstance(records, list):
-                raise ProducerInputError("calculation_view_fixture_missing")
+            records = _fixture_view_records_for_runtime_scope(
+                fixture_records,
+                fixture_id=fixture_id,
+                view_key=view_key,
+                project_id=project_id,
+            )
             views[view_key] = _semantic_records_view(
                 records,
                 revision=view_revision,

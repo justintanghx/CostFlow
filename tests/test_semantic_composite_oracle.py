@@ -83,8 +83,7 @@ def _recognition_leaf(
 
 def test_complete_rule_profile_map_replaces_global_legacy_source() -> None:
     assert {
-        rule_id: legacy._oracle_source(rule_id)
-        for rule_id in REQUIRED_RULE_ORACLE_PROFILES
+        rule_id: legacy._oracle_source(rule_id) for rule_id in REQUIRED_RULE_ORACLE_PROFILES
     } == REQUIRED_RULE_ORACLE_PROFILES
     assert legacy._oracle_source("contract.attribution") == "calculation_2_2_0_p1"
     assert legacy._oracle_source("recognition.cost_code") == "recognition_2_1_27"
@@ -96,9 +95,7 @@ def test_oracle_profile_hash_binds_rules_approval_and_order(
     contract = composite_oracle_contract()
     assert contract["execution_order"] == list(COMPOSITE_ORACLE_EXECUTION_ORDER)
     finance = next(
-        item
-        for item in contract["rule_bindings"]
-        if item["rule_id"] == "finance.six_metrics"
+        item for item in contract["rule_bindings"] if item["rule_id"] == "finance.six_metrics"
     )
     assert finance == {
         "rule_id": "finance.six_metrics",
@@ -107,9 +104,7 @@ def test_oracle_profile_hash_binds_rules_approval_and_order(
         "oracle_commit": None,
         "oracle_tree": None,
         "reason": "APPROVED_2_2_2_OVERRIDE",
-        "approval_reference": (
-            "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
-        ),
+        "approval_reference": ("user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"),
         "override_order": [
             "calculation_2_2_0_p1",
             "approved_2_2_2_override",
@@ -124,9 +119,7 @@ def test_oracle_profile_hash_binds_rules_approval_and_order(
 
 def test_rule_oracle_audit_metadata_is_code_owned_and_profile_exact() -> None:
     contract = composite_oracle_contract()
-    by_rule = {
-        str(item["rule_id"]): item for item in contract["rule_bindings"]
-    }
+    by_rule = {str(item["rule_id"]): item for item in contract["rule_bindings"]}
     for profile_id in (
         "approved_2_2_2_override",
         "current_cloud_architecture",
@@ -166,9 +159,7 @@ def test_rule_oracle_audit_metadata_is_code_owned_and_profile_exact() -> None:
         "approval_reference": None,
         "override_order": ["current_cloud_architecture"],
     }
-    assert {
-        str(item["reason"]) for item in contract["rule_bindings"]
-    } == ORACLE_AUDIT_REASON_CODES
+    assert {str(item["reason"]) for item in contract["rule_bindings"]} == ORACLE_AUDIT_REASON_CODES
     assert all(
         set(item)
         == {
@@ -186,9 +177,7 @@ def test_rule_oracle_audit_metadata_is_code_owned_and_profile_exact() -> None:
 
     matrix = load_migration_matrix()
     recognition_rule = next(
-        item
-        for item in matrix["rules"]
-        if item["rule_id"] == "recognition.project"
+        item for item in matrix["rules"] if item["rule_id"] == "recognition.project"
     )
     recognition_rule.update(
         reason="CALLER_CONTROLLED",
@@ -201,11 +190,7 @@ def test_rule_oracle_audit_metadata_is_code_owned_and_profile_exact() -> None:
     assert oracle_rule_audit_metadata(
         "recognition.project",
         matrix=matrix,
-    ) == {
-        key: value
-        for key, value in by_rule["recognition.project"].items()
-        if key != "rule_id"
-    }
+    ) == {key: value for key, value in by_rule["recognition.project"].items() if key != "rule_id"}
     matrix["oracle_profiles"]["current_cloud_architecture"].update(
         version="caller",
         commit="0" * 40,
@@ -223,9 +208,7 @@ def test_rule_oracle_audit_metadata_is_code_owned_and_profile_exact() -> None:
 
 def test_approved_rule_metadata_fails_closed_without_approval_reference() -> None:
     matrix = load_migration_matrix()
-    matrix["oracle_profiles"]["approved_2_2_2_override"][
-        "approval_reference"
-    ] = ""
+    matrix["oracle_profiles"]["approved_2_2_2_override"]["approval_reference"] = ""
 
     with pytest.raises(
         SemanticParityError,
@@ -344,9 +327,7 @@ def test_frozen_recognition_is_materialized_for_database_presenters() -> None:
         )
     ]
     assert "update flow_transactions" in calls[1][0].lower()
-    assert calls[1][1] == [
-        ("vendor-1", "Vendor One", "confirmed", "record-1")
-    ]
+    assert calls[1][1] == [("vendor-1", "Vendor One", "confirmed", "record-1")]
 
 
 def test_cloud_historical_cells_are_calculation_profile_not_global_legacy() -> None:
@@ -356,9 +337,7 @@ def test_cloud_historical_cells_are_calculation_profile_not_global_legacy() -> N
     assert not hasattr(cloud, "_LEGACY_VIEW_KEYS")
 
 
-def test_composite_worker_executes_recognition_then_calculation(
-    tmp_path, monkeypatch
-) -> None:
+def test_composite_worker_executes_recognition_then_calculation(tmp_path, monkeypatch) -> None:
     artifact = tmp_path / "canonical.json"
     artifact.write_text("{}", encoding="utf-8")
     recognition_root = tmp_path / "recognition"
@@ -487,9 +466,7 @@ def _empty_reference_view() -> dict[str, object]:
         "footer": {},
         "summary": {},
         "revision": "1",
-        "content_hash": producers.canonical_hash(
-            {"details": [], "footer": {}, "summary": {}}
-        ),
+        "content_hash": producers.canonical_hash({"details": [], "footer": {}, "summary": {}}),
     }
 
 
@@ -522,9 +499,7 @@ def test_payment_runtime_oracle_rows_are_derived_from_bound_widget_payload() -> 
 
     assert legacy._legacy_payment_runtime_semantics(receipt) == [
         {
-            "record_identity": (
-                "payment:project-1\x1f01-00-0000\x1f2026-07-01"
-            ),
+            "record_identity": ("payment:project-1\x1f01-00-0000\x1f2026-07-01"),
             "project": "project-1",
             "cost_code": "01-00-0000",
             "amount": 25.0,
@@ -569,9 +544,7 @@ def test_payment_runtime_oracle_preserves_unrecognized_timeline_code() -> None:
 
     assert legacy._legacy_payment_runtime_semantics(receipt) == [
         {
-            "record_identity": (
-                "payment:project-1\x1f(未识别)\x1f2026-07-01"
-            ),
+            "record_identity": ("payment:project-1\x1f(未识别)\x1f2026-07-01"),
             "project": "project-1",
             "cost_code": "(未识别)",
             "amount": 25.0,
@@ -595,9 +568,7 @@ def test_payment_runtime_oracle_preserves_unrecognized_timeline_code() -> None:
     ]
 
 
-def test_payment_widget_payload_indexes_month_timeline_by_project(
-    tmp_path, monkeypatch
-) -> None:
+def test_payment_widget_payload_indexes_month_timeline_by_project(tmp_path, monkeypatch) -> None:
     month_timeline = {
         "project_id": "project-1",
         "months": ["26M7"],
@@ -733,13 +704,9 @@ def test_composite_widget_oracles_bind_exact_calculation_identity_and_inputs() -
         "tree": "3" * 40,
         "tag": "v2.2.0-phase9",
     }
-    views = {
-        view_key: _empty_reference_view()
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
-    }
+    views = {view_key: _empty_reference_view() for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS}
     worker_receipts = {
-        view_key: _widget_worker_receipt(view_key)
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
+        view_key: _widget_worker_receipt(view_key) for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
     }
 
     bindings = legacy._bind_widget_oracles(
@@ -762,9 +729,7 @@ def test_composite_widget_oracles_bind_exact_calculation_identity_and_inputs() -
             "path": str(legacy.ROOT.resolve()),
             **identity,
         }
-        assert binding["section_bindings"]["data"]["oracle_profile"] == (
-            "calculation_2_2_0_p1"
-        )
+        assert binding["section_bindings"]["data"]["oracle_profile"] == ("calculation_2_2_0_p1")
         assert binding["section_bindings"]["actions"]["oracle_profile"] == (
             "current_cloud_architecture"
         )
@@ -772,9 +737,7 @@ def test_composite_widget_oracles_bind_exact_calculation_identity_and_inputs() -
         assert binding["worker_receipt_hash"] == producers.canonical_hash(
             {
                 "input_hashes": worker_receipts[view_key]["input_hashes"],
-                "input_descriptors": worker_receipts[view_key][
-                    "input_descriptors"
-                ],
+                "input_descriptors": worker_receipts[view_key]["input_descriptors"],
                 "module_receipts": worker_receipts[view_key]["module_receipts"],
                 "payload_hash": producers.canonical_hash(worker_payload),
             }
@@ -789,13 +752,9 @@ def test_composite_widget_oracle_missing_input_is_technical_red() -> None:
         "tree": "3" * 40,
         "tag": "v2.2.0-phase9",
     }
-    views = {
-        view_key: _empty_reference_view()
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
-    }
+    views = {view_key: _empty_reference_view() for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS}
     receipts = {
-        view_key: _widget_worker_receipt(view_key)
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
+        view_key: _widget_worker_receipt(view_key) for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
     }
     receipts["payment"]["input_hashes"] = {}
 
@@ -819,19 +778,13 @@ def test_composite_widget_oracle_rejects_uppercase_sha256() -> None:
         "tree": "3" * 40,
         "tag": "v2.2.0-phase9",
     }
-    views = {
-        view_key: _empty_reference_view()
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
-    }
+    views = {view_key: _empty_reference_view() for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS}
     receipts = {
-        view_key: _widget_worker_receipt(view_key)
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
+        view_key: _widget_worker_receipt(view_key) for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
     }
     value = receipts["payment"]["input_hashes"]["calculation_input"].upper()
     receipts["payment"]["input_hashes"]["calculation_input"] = value
-    receipts["payment"]["input_descriptors"]["calculation_input"][
-        "sha256"
-    ] = value
+    receipts["payment"]["input_descriptors"]["calculation_input"]["sha256"] = value
 
     with pytest.raises(
         legacy.ProducerInputError,
@@ -853,13 +806,9 @@ def test_reference_widget_oracle_payload_tamper_is_fail_closed() -> None:
         "tree": "3" * 40,
         "tag": "v2.2.0-phase9",
     }
-    views = {
-        view_key: _empty_reference_view()
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
-    }
+    views = {view_key: _empty_reference_view() for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS}
     receipts = {
-        view_key: _widget_worker_receipt(view_key)
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
+        view_key: _widget_worker_receipt(view_key) for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
     }
     legacy._bind_widget_oracles(
         views,
@@ -888,12 +837,8 @@ def test_legacy_widget_oracles_are_reference_independent() -> None:
     assert "business_api.widget_projections" not in source
     assert "phase9_semantic_parity_cloud_adapter" not in source
     assert "actual_view" not in source
-    assert '"/jobs"' not in inspect.getsource(
-        legacy._legacy_cost_report_widget_oracle
-    )
-    assert "aggregate_monthly_payments" in inspect.getsource(
-        legacy._legacy_timelines
-    )
+    assert '"/jobs"' not in inspect.getsource(legacy._legacy_cost_report_widget_oracle)
+    assert "aggregate_monthly_payments" in inspect.getsource(legacy._legacy_timelines)
 
 
 def test_payment_timeline_executes_exact_builder_for_all_four_granularities(
@@ -936,9 +881,7 @@ def test_payment_timeline_executes_exact_builder_for_all_four_granularities(
             }
         )
         project_id = next(iter(project_ids))
-        return {
-            project_id: MonthlyPaymentTimeline(project_id, granularity)
-        }
+        return {project_id: MonthlyPaymentTimeline(project_id, granularity)}
 
     timeline_module = SimpleNamespace(
         __name__="costflow.services.payment_timeline",
@@ -1003,13 +946,9 @@ def test_evidence_validator_rejects_widget_identity_tamper(monkeypatch) -> None:
         "tree": "3" * 40,
         "tag": "v2.2.0-phase9",
     }
-    views = {
-        view_key: _empty_reference_view()
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
-    }
+    views = {view_key: _empty_reference_view() for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS}
     receipts = {
-        view_key: _widget_worker_receipt(view_key)
-        for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
+        view_key: _widget_worker_receipt(view_key) for view_key in legacy.COMPOSITE_WIDGET_VIEW_KEYS
     }
     bindings = legacy._bind_widget_oracles(
         views,
@@ -1027,15 +966,13 @@ def test_evidence_validator_rejects_widget_identity_tamper(monkeypatch) -> None:
     monkeypatch.setattr(
         evidence_runner,
         "verify_oracle_root",
-        lambda _root, *, profile_id: (
-            identity if profile_id == "calculation_2_2_0_p1" else {}
-        ),
+        lambda _root, *, profile_id: identity if profile_id == "calculation_2_2_0_p1" else {},
     )
     evidence_runner._validate_legacy_widget_oracles(legacy_evidence)
 
-    legacy_evidence["views"]["metrics"]["widget_oracle_binding"]["oracle_identity"][
-        "commit"
-    ] = "4" * 40
+    legacy_evidence["views"]["metrics"]["widget_oracle_binding"]["oracle_identity"]["commit"] = (
+        "4" * 40
+    )
     with pytest.raises(
         evidence_runner.EvidenceRuntimeError,
         match="legacy_widget_oracle_binding_mismatch:metrics",
@@ -1105,9 +1042,7 @@ def _cost_code_display_payload(
         _display_column(key, is_amount=key in amount_fields)
         for key in view_surface.COST_CODE_DISPLAY_FIELDS
     ]
-    header_cells = {
-        key: "" for key in view_surface.COST_CODE_DISPLAY_FIELDS
-    }
+    header_cells = {key: "" for key in view_surface.COST_CODE_DISPLAY_FIELDS}
     header_cells.update(
         {
             "cc_code": "01-00-0000 General",
@@ -1117,9 +1052,7 @@ def _cost_code_display_payload(
     )
     detail_cells = dict(header_cells)
     detail_cells["recognized_cost_code"] = "01-00-0000"
-    footer_cells = {
-        key: "" for key in view_surface.COST_CODE_DISPLAY_FIELDS
-    }
+    footer_cells = {key: "" for key in view_surface.COST_CODE_DISPLAY_FIELDS}
     footer_cells["subject_contract_amount"] = "100.00"
     rows = [
         _display_row(
@@ -1232,9 +1165,7 @@ def _cost_code_reference_view(
 def test_cost_code_display_oracle_preserves_full_cells_hierarchy_and_contract_lines() -> None:
     payload = _cost_code_display_payload()
 
-    assert payload["column_keys"] == list(
-        view_surface.COST_CODE_DISPLAY_FIELDS
-    )
+    assert payload["column_keys"] == list(view_surface.COST_CODE_DISPLAY_FIELDS)
     assert payload["rows"][0]["identity"] == "scope:01-00-0000"
     assert payload["rows"][1]["parent_identity"] == "scope:01-00-0000"
     assert payload["rows"][0]["contract_display"] == {
@@ -1252,12 +1183,8 @@ def test_cost_code_display_oracle_preserves_full_cells_hierarchy_and_contract_li
     }
     omissions = payload["legacy_numeric_oracle_omissions"]
     assert "subject_contract_names" in omissions["nonnumeric_display_fields"]
-    assert omissions["structured_display_fields"] == [
-        "subject_contract_amount"
-    ]
-    assert payload["footer"]["numeric_cells"][
-        "subject_contract_amount"
-    ] == "100.00"
+    assert omissions["structured_display_fields"] == ["subject_contract_amount"]
+    assert payload["footer"]["numeric_cells"]["subject_contract_amount"] == "100.00"
 
     surface = view_surface.reference_view_surface(
         "cost_code",
@@ -1271,9 +1198,7 @@ def test_cost_code_display_oracle_preserves_full_cells_hierarchy_and_contract_li
 
 
 def test_cost_code_display_oracle_accepts_two_scope_lines_per_amount() -> None:
-    payload = _cost_code_display_payload(
-        contract_scope_text="Contract A\nVendor A"
-    )
+    payload = _cost_code_display_payload(contract_scope_text="Contract A\nVendor A")
 
     assert payload["rows"][0]["contract_display"]["scope_lines"] == [
         "Contract A",
@@ -1289,9 +1214,7 @@ def test_cost_code_display_oracle_accepts_two_scope_lines_per_amount() -> None:
 def test_cost_code_display_identity_is_unique_per_stable_scope() -> None:
     payload = _cost_code_display_payload(duplicate_detail_in_second_scope=True)
 
-    detail_identities = [
-        row["identity"] for row in payload["rows"] if not row["is_group"]
-    ]
+    detail_identities = [row["identity"] for row in payload["rows"] if not row["is_group"]]
     assert detail_identities == [
         "detail:scope:01-00-0000:7-L1",
         "detail:scope:02-00-0000:7-L1",
@@ -1305,9 +1228,7 @@ def test_cost_code_display_identity_is_unique_per_stable_scope() -> None:
 
 def test_cost_code_display_oracle_tamper_is_fail_closed() -> None:
     view = _cost_code_reference_view(_cost_code_display_payload())
-    view["display_oracle"]["rows"][0]["cells"][
-        "subject_contract_amount"
-    ] = "forged"
+    view["display_oracle"]["rows"][0]["cells"]["subject_contract_amount"] = "forged"
 
     with pytest.raises(
         SemanticViewSurfaceError,
@@ -1342,19 +1263,11 @@ def test_actual_cost_code_display_reports_all_missing_coverage_fields() -> None:
 
 
 def test_cost_code_contract_amount_is_display_only_but_footer_numeric() -> None:
-    assert (
-        "subject_contract_amount"
-        not in view_surface.CORRECTNESS_VALUE_FIELDS["cost_code"]
-    )
-    assert (
-        "subject_contract_amount"
-        in view_surface.CORRECTNESS_FOOTER_FIELDS["cost_code"]
-    )
+    assert "subject_contract_amount" not in view_surface.CORRECTNESS_VALUE_FIELDS["cost_code"]
+    assert "subject_contract_amount" in view_surface.CORRECTNESS_FOOTER_FIELDS["cost_code"]
 
 
-def test_contract_alignment_index_uses_the_bound_historical_modules(
-    tmp_path, monkeypatch
-) -> None:
+def test_contract_alignment_index_uses_the_bound_historical_modules(tmp_path, monkeypatch) -> None:
     root = tmp_path / "oracle"
     project_module_path = root / "costflow" / "project_map.py"
     contract_module_path = root / "costflow" / "services" / "contract_index.py"
@@ -1714,9 +1627,119 @@ def test_exact_2_2_0_ai_receipt_executes_bound_callable(
     assert receipt["anchored_total"] == "25"
 
 
-def test_recognition_worker_emits_only_frozen_recognition_fields(
-    tmp_path, monkeypatch
-) -> None:
+def test_name_authority_adapter_keeps_distinct_same_address_projects_ambiguous() -> None:
+    from costflow import project_map
+
+    projects = [
+        SimpleNamespace(
+            project_id="S0002",
+            name="4146 Mitzi Dr, San Jose, CA 95117",
+            door_number="4146",
+            street_tokens=[],
+            is_parent=True,
+            parent_id=None,
+        ),
+        SimpleNamespace(
+            project_id="S0347",
+            name="4146 Mitzi Dr, San Jose, CA 95117",
+            door_number="4146",
+            street_tokens=[],
+            is_parent=True,
+            parent_id=None,
+        ),
+    ]
+    row = SimpleNamespace(
+        row_id="leaf-1",
+        parent_row_id=None,
+        is_off_process=False,
+        project_name="4146 Mitzi Drive",
+        recognized_project_id="",
+        recognized_project_name="",
+        recognized_project_state="unmatched",
+    )
+    context = SimpleNamespace(
+        projects=SimpleNamespace(all=projects),
+        vendors=SimpleNamespace(all=[]),
+        engine=SimpleNamespace(all_rows={"leaf-1": row}),
+        records=[],
+    )
+
+    legacy._apply_approved_name_authority(context, project_map)
+
+    assert row.recognized_project_id == ""
+    assert row.recognized_project_name == "4146 Mitzi Drive"
+    assert row.recognized_project_state == "ambiguous"
+
+
+def test_name_authority_adapter_uses_canonical_ramp_merchant_for_vendor() -> None:
+    from costflow import project_map
+
+    fields = {"merchant_name": "The Home Depot"}
+    record = SimpleNamespace(
+        derived={},
+        get=lambda key: fields.get(key),
+    )
+    context = SimpleNamespace(
+        projects=SimpleNamespace(all=[]),
+        vendors=SimpleNamespace(all=[SimpleNamespace(vendor_id="VEN-0011", name="Home Depot")]),
+        engine=SimpleNamespace(all_rows={}),
+        records=[record],
+    )
+
+    legacy._apply_approved_name_authority(context, project_map)
+
+    assert record.derived["recognized_vendor_id"] == "VEN-0011"
+    assert record.derived["recognized_vendor_name"] == "Home Depot"
+    assert record.derived["recognized_vendor_state"] == "confirmed"
+
+
+def test_canonical_ramp_oracle_uses_bound_transformer_flow_fields() -> None:
+    row = {
+        "record_key": "ramp:txn:a:line:b:occ:1",
+        "source_form_key": "other_ramp",
+        "identity_version": "ramp.identity.v2",
+        "transaction_parent_hash": "a" * 64,
+        "canonical_fingerprint": "b" * 64,
+        "occurrence_ordinal": 1,
+        "raw_row_hash": "c" * 64,
+        "canonical_content_hash": "d" * 64,
+        "canonical_fields": {
+            "project": "15549 Miller Ave Fontana SCA 92336 (15505-15589 Westpoint Ln)",
+            "cost_code_id": "06-10-0020",
+            "cost_code": "Rough Carpentry Materials",
+            "merchant_name": "The Home Depot",
+            "amount": "137.56",
+        },
+        "flow_fields": {
+            "desc_project": "15549 Miller Ave Fontana SCA 92336 (15505-15589 Westpoint Ln)",
+            "desc_project_addr": (
+                "15549 Miller Ave Fontana SCA 92336 | 15505 Westpoint Ln | 15589 Westpoint Ln"
+            ),
+            "sw_project_addr": (
+                "15549 Miller Ave Fontana SCA 92336 | 15505 Westpoint Ln | 15589 Westpoint Ln"
+            ),
+            "desc_cost_code": "06-10-0020 Rough Carpentry Materials",
+            "sw_cost_code": "06-10-0020 Rough Carpentry Materials",
+            "payee": "The Home Depot",
+            "amount": "137.56",
+            "flow_split_amount": "137.56",
+            "sw_split_amount": "137.56",
+        },
+        "provenance": {
+            "source_name": "download.csv",
+            "sheet": "Ramp",
+            "logical_row": 1,
+        },
+    }
+
+    result = legacy._canonical_flow_transaction(row)
+
+    assert result["desc_project_addr"].count("|") == 2
+    assert result["sw_cost_code"] == "06-10-0020 Rough Carpentry Materials"
+    assert result["payee"] == "The Home Depot"
+
+
+def test_recognition_worker_emits_only_frozen_recognition_fields(tmp_path, monkeypatch) -> None:
     root = tmp_path / "recognition"
     module_path = root / "costflow" / "project_map.py"
     module_path.parent.mkdir(parents=True)

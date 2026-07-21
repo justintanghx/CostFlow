@@ -6,7 +6,6 @@ import base64
 import binascii
 import hashlib
 import json
-import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -39,7 +38,6 @@ QueryRunner = Callable[[str, tuple[Any, ...]], Sequence[Mapping[str, Any]]]
 ORG_ID = "local"
 YES_VALUE = "是"
 NO_VALUE = "否"
-SUB_ROW_NUMBER_RE = re.compile(r"^S\d+-([1-9]\d*)$", re.IGNORECASE)
 
 PROFILE_NUMERIC_FIELDS = (
     "floor_count",
@@ -2104,8 +2102,10 @@ def _project_is_sub_row(row: Mapping[str, Any]) -> bool:
     raw = _json_dict(row.get("project_raw_json"))
     if "parent_id" in raw:
         return bool(_text(raw.get("parent_id")))
+    from costflow.project_map import derive_parent_id
+
     number = _text(row.get("project_number") or row.get("project_id"))
-    return bool(SUB_ROW_NUMBER_RE.match(number))
+    return bool(derive_parent_id(number))
 
 
 def _project_parent_uid(row: Mapping[str, Any]) -> str:

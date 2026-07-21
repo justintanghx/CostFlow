@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import sqlite3
 import subprocess
 from copy import deepcopy
 from pathlib import Path
@@ -63,11 +64,7 @@ def _bind_test_calculation_root(monkeypatch):
     monkeypatch.setattr(
         mod,
         "verify_oracle_root",
-        lambda _root, *, profile_id: (
-            dict(identity)
-            if profile_id == "calculation_2_2_0_p1"
-            else {}
-        ),
+        lambda _root, *, profile_id: dict(identity) if profile_id == "calculation_2_2_0_p1" else {},
     )
 
 
@@ -210,9 +207,7 @@ def test_formal_gate_receipt_carries_the_same_complete_release_identity() -> Non
         )
 
 
-def test_composite_oracle_roots_and_profile_hash_are_bound_together(
-    tmp_path, monkeypatch
-) -> None:
+def test_composite_oracle_roots_and_profile_hash_are_bound_together(tmp_path, monkeypatch) -> None:
     recognition_root = tmp_path / "recognition"
     calculation_root = tmp_path / "calculation"
     recognition_root.mkdir()
@@ -364,6 +359,84 @@ def test_parent_amount_binding_fails_closed_on_identity_drift(tmp_path) -> None:
         mod.build_parent_amount_binding(canonical, {"ramp:other": "10"})
 
 
+def test_parent_amount_binding_uses_mature_speed_payment_leaf_sums(
+    tmp_path,
+) -> None:
+    canonical = tmp_path / "canonical.json"
+    canonical.write_text(
+        json.dumps(
+            {
+                "records": [
+                    {
+                        "source_key": "payment_lark",
+                        "record_key": "payment-1",
+                        "canonical_fields": {"amount": "10.00"},
+                    },
+                    {
+                        "source_key": "speed_lark",
+                        "record_key": "speed-1",
+                        "canonical_fields": {"amount": "20.00"},
+                    },
+                    {
+                        "source_key": "ramp",
+                        "record_key": "ramp-1",
+                        "canonical_fields": {"amount": "30.00"},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    legacy_db = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(legacy_db) as db:
+        db.executescript(
+            """
+            create table flow_transactions (
+                record_key text primary key,
+                source_key text not null
+            );
+            create table split_rows (
+                row_id text primary key,
+                parent_row_id text,
+                record_key text,
+                split_amount real,
+                is_deleted integer not null
+            );
+            insert into flow_transactions values
+                ('payment-1', 'payment_lark'),
+                ('speed-1', 'speed_lark');
+            insert into split_rows values
+                ('payment-leaf-1', null, 'payment-1', 5.00, 0),
+                ('payment-leaf-2', null, 'payment-1', 5.01, 0),
+                ('speed-leaf-1', null, 'speed-1', 20.00, 0);
+            """
+        )
+
+    bound = mod.build_parent_amount_binding(
+        canonical,
+        {
+            "payment_lark:payment-1": "10.00",
+            "speed_lark:speed-1": "20.00",
+            "ramp:ramp-1": "30.00",
+        },
+        legacy_db_path=legacy_db,
+    )
+
+    assert bound["effective_parent_amounts"] == {
+        "payment_lark:payment-1": "10.01",
+        "speed_lark:speed-1": "20.0",
+        "ramp:ramp-1": "30.00",
+    }
+    assert bound["source_parent_amounts"] == {
+        "payment_lark:payment-1": "10.00",
+        "speed_lark:speed-1": "20.00",
+        "ramp:ramp-1": "30.00",
+    }
+    assert bound["mature_oracle_receipt"]["record_count"] == 2
+    assert bound["mature_oracle_receipt"]["declared_difference_count"] == 1
+    assert len(bound["mature_oracle_receipt"]["effective_parent_amounts_sha256"]) == 64
+
+
 def test_adapter_execution_is_real_and_rejects_static_or_sensitive_output(tmp_path) -> None:
     scenario = tmp_path / "scenario.json"
     scenario.write_text("{}", encoding="utf-8")
@@ -420,10 +493,7 @@ def test_adapter_failure_retains_only_safe_child_error_code(tmp_path) -> None:
     def runner(_argv, **_kwargs):
         return _Completed(
             2,
-            stdout=(
-                '{"ready":false,'
-                '"error_code":"actual_view_numeric_value_invalid"}\n'
-            ),
+            stdout=('{"ready":false,"error_code":"actual_view_numeric_value_invalid"}\n'),
             stderr="postgresql://runner:private@127.0.0.1/db",
         )
 
@@ -521,13 +591,16 @@ def test_adapter_binding_accepts_crlf_checkout_and_rejects_real_mutation(tmp_pat
         expected_commit=commit,
         root=repo,
     )
-    assert spec["tracked_git_blob"] == subprocess.run(
-        ["git", "rev-parse", f"{commit}:adapter.py"],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    assert (
+        spec["tracked_git_blob"]
+        == subprocess.run(
+            ["git", "rev-parse", f"{commit}:adapter.py"],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    )
 
     script.write_bytes(b"value = 2\r\nprint(value)\r\n")
     with pytest.raises(mod.EvidenceInputError, match="adapter_exact_h_binding_mismatch"):
@@ -547,9 +620,7 @@ def test_evidence_requires_every_rule_operation_view_and_real_cloud_trace() -> N
     mod.validate_adapter_evidence(cloud, side="cloud", scenario=scenario)
 
     account_preferences = deepcopy(cloud)
-    account_b_view = account_preferences["clients"]["account_b"]["actual_views"][
-        "cost_summary"
-    ]
+    account_b_view = account_preferences["clients"]["account_b"]["actual_views"]["cost_summary"]
     account_b_view["source"]["snapshot"]["payload"]["preferences"] = {
         "view_key": "cost_summary",
         "preferences": {"column_order": ["summary_dynamic_cost"]},
@@ -557,9 +628,9 @@ def test_evidence_requires_every_rule_operation_view_and_real_cloud_trace() -> N
     account_b_view["source"]["snapshot_hash"] = canonical_surface_hash(
         account_b_view["source"]["snapshot"]
     )
-    account_preferences["execution_trace"]["raw_view_receipts"]["account_b"][
-        "cost_summary"
-    ]["response_hash"] = account_b_view["source"]["snapshot_hash"]
+    account_preferences["execution_trace"]["raw_view_receipts"]["account_b"]["cost_summary"][
+        "response_hash"
+    ] = account_b_view["source"]["snapshot_hash"]
     mod.validate_adapter_evidence(
         account_preferences,
         side="cloud",
@@ -591,9 +662,9 @@ def test_evidence_requires_every_rule_operation_view_and_real_cloud_trace() -> N
         )
 
     invalid_raw_receipt = deepcopy(cloud)
-    invalid_raw_receipt["execution_trace"]["raw_view_receipts"]["account_b"][
-        "cost_summary"
-    ]["content_hash"] = "not-a-hash"
+    invalid_raw_receipt["execution_trace"]["raw_view_receipts"]["account_b"]["cost_summary"][
+        "content_hash"
+    ] = "not-a-hash"
     with pytest.raises(mod.EvidenceRuntimeError, match="raw_view_receipt_invalid"):
         mod.validate_adapter_evidence(
             invalid_raw_receipt,
@@ -602,9 +673,9 @@ def test_evidence_requires_every_rule_operation_view_and_real_cloud_trace() -> N
         )
 
     mismatched_raw_response = deepcopy(cloud)
-    mismatched_raw_response["execution_trace"]["raw_view_receipts"]["account_a"][
-        "cost_summary"
-    ]["response_hash"] = "0" * 64
+    mismatched_raw_response["execution_trace"]["raw_view_receipts"]["account_a"]["cost_summary"][
+        "response_hash"
+    ] = "0" * 64
     with pytest.raises(
         mod.EvidenceRuntimeError,
         match="runtime_manifest_snapshot_mismatch",
@@ -819,9 +890,7 @@ def test_adapter_evidence_rejects_rule_profile_reassignment() -> None:
     scenario = _scenario()
     evidence = _evidence(scenario, side="legacy")
     contract_rule = next(
-        item
-        for item in evidence["rule_invocations"]
-        if item["rule_id"] == "contract.attribution"
+        item for item in evidence["rule_invocations"] if item["rule_id"] == "contract.attribution"
     )
     contract_rule["oracle_profile"] = "recognition_2_1_27"
 
@@ -833,9 +902,7 @@ def test_adapter_evidence_rejects_public_base_profile_or_approval_drift() -> Non
     scenario = _scenario()
     evidence = _evidence(scenario, side="legacy")
     finance_rule = next(
-        item
-        for item in evidence["rule_invocations"]
-        if item["rule_id"] == "finance.six_metrics"
+        item for item in evidence["rule_invocations"] if item["rule_id"] == "finance.six_metrics"
     )
     finance_rule["base_oracle_profile"] = "calculation_2_2_0_p1"
 
@@ -844,9 +911,7 @@ def test_adapter_evidence_rejects_public_base_profile_or_approval_drift() -> Non
 
     evidence = _evidence(scenario, side="cloud")
     finance_rule = next(
-        item
-        for item in evidence["rule_invocations"]
-        if item["rule_id"] == "finance.six_metrics"
+        item for item in evidence["rule_invocations"] if item["rule_id"] == "finance.six_metrics"
     )
     finance_rule["approval_reference"] = "unapproved"
 
@@ -875,9 +940,7 @@ def test_adapter_evidence_rejects_code_owned_oracle_metadata_drift(
 ) -> None:
     scenario = _scenario()
     evidence = _evidence(scenario, side="cloud")
-    rule = next(
-        item for item in evidence["rule_invocations"] if item["rule_id"] == rule_id
-    )
+    rule = next(item for item in evidence["rule_invocations"] if item["rule_id"] == rule_id)
     rule[field] = replacement
 
     with pytest.raises(
@@ -919,9 +982,7 @@ def test_legacy_operations_bind_transport_not_business_oracle() -> None:
         mod.validate_adapter_evidence(evidence, side="legacy", scenario=scenario)
 
     legacy_field = _evidence(scenario, side="legacy")
-    legacy_field["operation_oracle_sources"] = legacy_field.pop(
-        "operation_transport_profiles"
-    )
+    legacy_field["operation_oracle_sources"] = legacy_field.pop("operation_transport_profiles")
     with pytest.raises(
         mod.EvidenceRuntimeError,
         match="legacy_operation_transport_profiles_incomplete",
@@ -936,9 +997,9 @@ def test_legacy_view_section_provenance_rejects_data_or_action_mislabel() -> Non
             "widget.data",
             {
                 "oracle_profile": "approved_2_2_2_override",
-                "approval_reference": REQUIRED_ORACLE_PROFILES[
-                    "approved_2_2_2_override"
-                ]["approval_reference"],
+                "approval_reference": REQUIRED_ORACLE_PROFILES["approved_2_2_2_override"][
+                    "approval_reference"
+                ],
             },
         ),
         (
@@ -954,10 +1015,7 @@ def test_legacy_view_section_provenance_rejects_data_or_action_mislabel() -> Non
         receipt.update(replacement)
         with pytest.raises(
             mod.EvidenceRuntimeError,
-            match=(
-                "legacy_view_oracle_section_receipt_invalid:"
-                f"cost_report:{section}"
-            ),
+            match=(f"legacy_view_oracle_section_receipt_invalid:cost_report:{section}"),
         ):
             mod.validate_adapter_evidence(
                 evidence,
@@ -1056,11 +1114,7 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
                 "status": "passed",
                 "result_hash": "d" * 64,
                 **oracle_rule_audit_metadata(rule_id),
-                **(
-                    {}
-                    if side == "legacy"
-                    else {"producer": "postgresql:tracked_readback"}
-                ),
+                **({} if side == "legacy" else {"producer": "postgresql:tracked_readback"}),
             }
             for rule_id in sorted(REQUIRED_RULE_IDS)
         ],
@@ -1100,24 +1154,24 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
         widget_receipts = {
             view_key: (
                 lambda worker_payload, input_payload, input_hash: {
-                "schema_version": "costflow.composite_widget_oracle_worker.v1",
-                "payload": worker_payload,
-                "input_hashes": {"fixture": input_hash},
-                "input_descriptors": {
-                    "fixture": {
-                        "schema_version": "costflow.canonical_oracle_input.v1",
-                        "payload": input_payload,
-                        "sha256": input_hash,
-                    }
-                },
-                "module_receipts": [
-                    {
-                        "module": "costflow.views.presenter",
-                        "relative_path": "costflow/views/presenter.py",
-                        "sha256": mod._sha256_file(module_path),
-                        "symbols": ["build_rows"],
-                    }
-                ],
+                    "schema_version": "costflow.composite_widget_oracle_worker.v1",
+                    "payload": worker_payload,
+                    "input_hashes": {"fixture": input_hash},
+                    "input_descriptors": {
+                        "fixture": {
+                            "schema_version": "costflow.canonical_oracle_input.v1",
+                            "payload": input_payload,
+                            "sha256": input_hash,
+                        }
+                    },
+                    "module_receipts": [
+                        {
+                            "module": "costflow.views.presenter",
+                            "relative_path": "costflow/views/presenter.py",
+                            "sha256": mod._sha256_file(module_path),
+                            "symbols": ["build_rows"],
+                        }
+                    ],
                 }
             )(
                 (
@@ -1135,9 +1189,7 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
                     else dict(_empty_widget(view_key) or {})
                 ),
                 {"view_key": view_key, "fixture": "exact-2.2.0"},
-                legacy_adapter.canonical_hash(
-                    {"view_key": view_key, "fixture": "exact-2.2.0"}
-                ),
+                legacy_adapter.canonical_hash({"view_key": view_key, "fixture": "exact-2.2.0"}),
             )
             for view_key in COMPOSITE_WIDGET_FIELDS
         }
@@ -1149,9 +1201,7 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
         )
         display_payload = _cost_code_display_oracle_fixture()
         cost_code_view = payload["views"]["cost_code"]
-        cost_code_view["footer"] = [
-            _record("__totals__:subject_contract_amount")
-        ]
+        cost_code_view["footer"] = [_record("__totals__:subject_contract_amount")]
         cost_code_view["content_hash"] = mod.canonical_hash(
             {
                 "details": cost_code_view["details"],
@@ -1165,17 +1215,13 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
                 "schema_version": "costflow.cost_code_display_oracle_worker.v1",
                 "payload": display_payload,
                 "input_hashes": {
-                    "fixture": legacy_adapter.canonical_hash(
-                        {"fixture": "cost-code-display"}
-                    )
+                    "fixture": legacy_adapter.canonical_hash({"fixture": "cost-code-display"})
                 },
                 "input_descriptors": {
                     "fixture": {
                         "schema_version": "costflow.canonical_oracle_input.v1",
                         "payload": {"fixture": "cost-code-display"},
-                        "sha256": legacy_adapter.canonical_hash(
-                            {"fixture": "cost-code-display"}
-                        ),
+                        "sha256": legacy_adapter.canonical_hash({"fixture": "cost-code-display"}),
                     }
                 },
                 "module_receipts": [
@@ -1196,25 +1242,21 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
             "cost_code_display_oracle": display_binding,
         }
         payload["operation_transport_profiles"] = {
-            operation: "current_cloud_architecture"
-            for operation in REQUIRED_OPERATION_SEQUENCE
+            operation: "current_cloud_architecture" for operation in REQUIRED_OPERATION_SEQUENCE
         }
-        payload["view_oracle_sources"] = (
-            legacy_adapter._view_oracle_section_sources(
-                payload["views"],
-                widget_bindings,
-                approved_finance_views={
-                    "cost_summary",
-                    "metrics",
-                    "payment",
-                    "cost_report",
-                    "off_process_cost",
-                },
-            )
+        payload["view_oracle_sources"] = legacy_adapter._view_oracle_section_sources(
+            payload["views"],
+            widget_bindings,
+            approved_finance_views={
+                "cost_summary",
+                "metrics",
+                "payment",
+                "cost_report",
+                "off_process_cost",
+            },
         )
         payload["fixture_oracle_sources"] = {
-            fixture_id: "calculation_2_2_0_p1"
-            for fixture_id in CLOUD_FIXTURE_EVIDENCE
+            fixture_id: "calculation_2_2_0_p1" for fixture_id in CLOUD_FIXTURE_EVIDENCE
         }
     if side == "cloud":
         payload["actual_views"] = {
@@ -1250,12 +1292,12 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
             "raw_view_receipts": {
                 account: {
                     view_key: {
-                        "revision": payload["actual_views"][view_key]["source"][
-                            "snapshot"
-                        ]["revision"],
-                        "content_hash": payload["actual_views"][view_key]["source"][
-                            "snapshot"
-                        ]["content_hash"],
+                        "revision": payload["actual_views"][view_key]["source"]["snapshot"][
+                            "revision"
+                        ],
+                        "content_hash": payload["actual_views"][view_key]["source"]["snapshot"][
+                            "content_hash"
+                        ],
                         "response_hash": payload["actual_views"][view_key]["source"][
                             "snapshot_hash"
                         ],
@@ -1267,12 +1309,12 @@ def _evidence(scenario: dict[str, object], *, side: str) -> dict[str, object]:
             "runtime_manifest_receipts": {
                 account: {
                     view_key: {
-                        "revision": payload["actual_views"][view_key]["source"][
-                            "manifest"
-                        ]["revision"],
-                        "content_hash": payload["actual_views"][view_key]["source"][
-                            "manifest"
-                        ]["content_hash"],
+                        "revision": payload["actual_views"][view_key]["source"]["manifest"][
+                            "revision"
+                        ],
+                        "content_hash": payload["actual_views"][view_key]["source"]["manifest"][
+                            "content_hash"
+                        ],
                         "manifest_hash": payload["actual_views"][view_key]["source"][
                             "manifest_hash"
                         ],
@@ -1437,22 +1479,17 @@ def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
 
     assert cost_code["surface_error"] == ""
     cost_details = {
-        row["record_identity"]: row
-        for row in cost_code["canonical_surface"]["details"]
+        row["record_identity"]: row for row in cost_code["canonical_surface"]["details"]
     }
-    assert cost_details["cc-01-00-0000:bg_amount"]["amount"] == "1234.5"
-    assert cost_details["cc-01-00-0000:flow_amount"]["amount"] == "0"
+    assert cost_details["scope:01-00-0000:bg_amount"]["amount"] == "1234.5"
+    assert cost_details["scope:01-00-0000:flow_amount"]["amount"] == "0"
 
     assert fee_category["surface_error"] == ""
     fee_details = {
-        row["record_identity"]: row
-        for row in fee_category["canonical_surface"]["details"]
+        row["record_identity"]: row for row in fee_category["canonical_surface"]["details"]
     }
     assert fee_details["fee-General:fee_budget_amount"]["amount"] == "2345.6"
-    assert (
-        fee_details["fee-General:fee_incurred_dynamic_cost"]["incurred_cost"]
-        == "0"
-    )
+    assert fee_details["fee-General:fee_incurred_dynamic_cost"]["incurred_cost"] == "0"
 
     assert worker_roster["surface_error"] == ""
     assert worker_roster["canonical_surface"]["details"][0]["paid_amount"] == "0"
@@ -1505,12 +1542,7 @@ def _actual_runtime_view(
     rows: list[dict[str, object]] = []
     if view_key == "cost_code":
         values = {key: "" for key in COST_CODE_DISPLAY_FIELDS}
-        values.update(
-            {
-                field: "0"
-                for field in CORRECTNESS_VALUE_FIELDS["cost_code"]
-            }
-        )
+        values.update({field: "0" for field in CORRECTNESS_VALUE_FIELDS["cost_code"]})
         values.update(
             {
                 "row_kind": "header",
@@ -1577,9 +1609,7 @@ def _actual_runtime_view(
         "generated_at": "2026-07-19T00:00:00Z",
         "payload": payload,
     }
-    footer = {
-        field: 0 for field in CORRECTNESS_FOOTER_FIELDS.get(view_key, ())
-    }
+    footer = {field: 0 for field in CORRECTNESS_FOOTER_FIELDS.get(view_key, ())}
     if view_key == "contract_ledger":
         footer = {
             "led_contract_amount": 0,
@@ -1621,9 +1651,7 @@ def _empty_widget(view_key: str) -> dict[str, object] | None:
             "summary": {},
         }
     if view_key == "payment":
-        timelines = {
-            key: {} for key in ("month", "week", "half_month", "quarter")
-        }
+        timelines = {key: {} for key in ("month", "week", "half_month", "quarter")}
         return {
             "schema_version": "payment_widget.v1",
             "granularity": "month",

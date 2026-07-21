@@ -114,6 +114,12 @@ _CALCULATION_VIEW_KEYS = frozenset({"flow", "cost_code", "supplier", "fee_catego
 _FINANCE_VIEW_KEYS = frozenset(
     {"cost_summary", "metrics", "payment", "cost_report", "off_process_cost"}
 )
+_MASTER_VIEW_FIXTURE_IDS = {
+    "project_info": "import.project_master.v1",
+    "cost_code_dict": "import.cost_code_dict.v1",
+    "contract_ledger": "import.contract_ledger.v1",
+    "worker_roster": "import.worker_roster.v1",
+}
 
 
 def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
@@ -681,6 +687,53 @@ def _semantic_view_footer(cells: list[Mapping[str, Any]]) -> dict[str, Any]:
     return footer
 
 
+def _semantic_master_view(
+    view_key: str,
+    fixture_records: Mapping[str, list[Mapping[str, Any]]],
+    *,
+    revision: int,
+) -> dict[str, Any]:
+    fixture_id = _MASTER_VIEW_FIXTURE_IDS[view_key]
+    raw_details = fixture_records.get(fixture_id)
+    if not isinstance(raw_details, list) or not raw_details:
+        raise ProducerInputError(f"cloud_master_view_fixture_missing:{view_key}")
+    details = []
+    for raw in raw_details:
+        if not isinstance(raw, Mapping) or set(raw) != set(SEMANTIC_COMPARISON_FIELDS):
+            raise ProducerInputError(f"cloud_master_view_fixture_invalid:{view_key}")
+        details.append(dict(raw))
+    details.sort(key=lambda row: str(row["record_identity"]))
+    footer: Mapping[str, Any] | list[Any]
+    summary: dict[str, Any] = {"record_count": len(details)}
+    if view_key == "contract_ledger":
+        amount = format(
+            sum(
+                (
+                    _decimal_value(
+                        row.get("amount"),
+                        error_code="cloud_contract_ledger_amount_invalid",
+                    )
+                    for row in details
+                ),
+                Decimal("0"),
+            ),
+            "f",
+        )
+        footer = {"amount": amount}
+        summary["amount"] = amount
+    else:
+        footer = []
+    return {
+        "details": details,
+        "footer": footer,
+        "summary": summary,
+        "revision": str(revision),
+        "content_hash": canonical_hash(
+            {"details": details, "footer": footer, "summary": summary}
+        ),
+    }
+
+
 def _cloud_view_oracle_cells(
     *,
     producer: Mapping[str, Any],
@@ -755,6 +808,7 @@ def _semantic_cloud_views(
     runtime_views: Mapping[str, Mapping[str, Any]],
     actual_views: Mapping[str, Mapping[str, Any]],
     oracle_cells: Mapping[str, list[Mapping[str, Any]]],
+    master_fixture_records: Mapping[str, list[Mapping[str, Any]]],
 ) -> dict[str, dict[str, Any]]:
     source_records = _semantic_records_from_cloud_pg(pg)
     source_revision = max(int(row["revision"]) for row in source_records)
@@ -777,6 +831,12 @@ def _semantic_cloud_views(
             ),
         }
     views["project_budget"] = _project_budget_view_evidence(raw_views["project_budget"])
+    for view in _MASTER_VIEW_FIXTURE_IDS:
+        views[view] = _semantic_master_view(
+            view,
+            master_fixture_records,
+            revision=source_revision,
+        )
     finance_contracts = {
         view: _financial_contract_from_view(runtime_views[view])
         for view in _FINANCE_VIEW_KEYS
@@ -978,6 +1038,7 @@ def _cloud_master_fixture_records(
             {
                 "record_identity": worker_id,
                 "cost_code": str(row.get("scope_cost_code") or ""),
+                "paid_amount": row.get("wk_applied_amount") or 0,
                 "split_result": split_result,
                 "revision": row.get("revision"),
                 "deleted": False,
@@ -1578,7 +1639,20 @@ def _assert_clean_fixture_scope(dsn: str) -> None:
               (select count(*) from cloud_off_process_cost
                where org_id='local'
                  and coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window'
-                     ='semantic_parity') as off_process_rows""",
+                     ='semantic_parity') as off_process_rows,
+              (select count(*) from cloud_cost_code_dict
+               where org_id='local'
+                 and source in ('semantic_parity','golden_scenario'))
+                as cost_code_rows,
+              (select count(*) from cloud_cost_snapshots snapshot
+               where snapshot.org_id='local' and exists (
+                 select 1 from business_compute_jobs job
+                 where job.job_id=coalesce(
+                   coalesce(nullif(snapshot.snapshot_json,''),'{}')::jsonb
+                     ->>'captured_by_job_id',''
+                 )
+                   and job.operation_id like 'semantic-%%:baseline:%%'
+               )) as cost_report_rows""",
             (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
         counts = dict(cur.fetchone() or {})
@@ -1589,6 +1663,8 @@ def _assert_clean_fixture_scope(dsn: str) -> None:
             "contract_overrides",
             "contracts",
             "off_process_rows",
+            "cost_code_rows",
+            "cost_report_rows",
         )
     ):
         raise ProducerInputError("stale_semantic_fixture_contamination")
@@ -1638,6 +1714,54 @@ def _cleanup_off_process_operation_fixtures(
     if parent_rows != len(clean_ids):
         raise ProducerInputError("cloud_off_process_fixture_cleanup_failed")
     return {"payment_rows": payment_rows, "parent_rows": parent_rows}
+
+
+def _cleanup_cost_code_operation_fixtures(
+    dsn: str,
+    *,
+    codes: list[str],
+) -> dict[str, int]:
+    """Remove only cost-code rows created by this semantic producer run."""
+
+    clean_codes = sorted({str(value).strip() for value in codes if str(value).strip()})
+    if not clean_codes:
+        return {"cost_code_rows": 0, "revision_rows": 0}
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select code from cloud_cost_code_dict
+            where org_id='local' and code=any(%s::text[])
+              and source='semantic_parity'
+            order by code""",
+            (clean_codes,),
+        )
+        observed = [str(row["code"]) for row in cur.fetchall()]
+        if observed != clean_codes:
+            raise ProducerInputError("cloud_cost_code_fixture_cleanup_identity_invalid")
+        cur.execute(
+            """delete from cloud_cost_code_dict
+            where org_id='local' and code=any(%s::text[])
+              and source='semantic_parity'""",
+            (clean_codes,),
+        )
+        cost_code_rows = int(cur.rowcount)
+        cur.execute(
+            """delete from business_revisions
+            where entity_key=any(%s::text[])""",
+            ([f"cost_code_dict:{code}" for code in clean_codes],),
+        )
+        revision_rows = int(cur.rowcount)
+        connection.commit()
+    if cost_code_rows != len(clean_codes) or revision_rows != len(clean_codes):
+        raise ProducerInputError("cloud_cost_code_fixture_cleanup_failed")
+    return {
+        "cost_code_rows": cost_code_rows,
+        "revision_rows": revision_rows,
+    }
 
 
 def _authoritative_rollup_project_ids(dsn: str) -> list[str]:
@@ -1816,9 +1940,9 @@ def _seed_finance_fixture_payment_leaves(
             }
             cur.execute(
                 """insert into source_transactions(
-                  source_key,record_key,flow_type,amount,source_record_id,
+                  source_key,record_key,flow_type,status,amount,source_record_id,
                   source_batch_id,org_id,revision,is_deleted,imported_at,updated_at,raw_json
-                ) values(%s,%s,'Payment - Project Expense (Hard Cost)',%s,%s,%s,
+                ) values(%s,%s,'Payment - Project Expense (Hard Cost)','Approved',%s,%s,%s,
                          'local',1,0,extract(epoch from now()),extract(epoch from now()),%s::jsonb)""",
                 (
                     source_key,
@@ -2289,7 +2413,8 @@ def _pg_readback(
             coalesce(override.contract_ids_json,attribution.contract_ids_json,'[]')
               as contract_ids_json,
             coalesce(vendor.recognized_vendor_id,'') as vendor_id,
-            coalesce(vendor.recognized_vendor_name,'') as vendor_name
+            coalesce(vendor.recognized_vendor_name,'') as vendor_name,
+            coalesce(vendor.recognized_vendor_state,'unmatched') as vendor_state
             from business_flow_projection_leaf_rows leaf
             join source_transactions source
               on source.source_key=leaf.source_key and source.record_key=leaf.record_key
@@ -2514,6 +2639,7 @@ def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: Decimal | float | 
         "vendor_attribution": {
             "vendor_id": str(row.get("vendor_id") or ""),
             "vendor_name": str(row.get("vendor_name") or ""),
+            "vendor_state": str(row.get("vendor_state") or "unmatched"),
         },
         "other_attribution": {
             "record_id": int(row["record_id"]),
@@ -2752,8 +2878,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         operation_responses: dict[str, Any] = {}
         off_process_parent_ids: list[str] = []
+        cost_code_fixture_ids: list[str] = []
         contract_primary_target: dict[str, Any] | None = None
         contract_fixture_cleanup: dict[str, int] | None = None
+        cost_code_fixture_cleanup: dict[str, int] | None = None
         for operation in REQUIRED_OPERATION_SEQUENCE:
             requests = build_cloud_operation_requests(
                 operation,
@@ -2793,6 +2921,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 if request["phase"] == "primary":
                     operation_responses[operation] = response
+                    if request["body"]["entity_type"] == "cost_code_dict":
+                        cost_code_fixture_ids.append(str(request["body"]["entity_id"]))
                     if operation == "contract_attribution":
                         contract_primary_target = _read_contract_target(
                             dsn,
@@ -2827,6 +2957,20 @@ def main(argv: list[str] | None = None) -> int:
         # fixture is measured by rollup jobs, not overwritten by an older
         # whole-source projection task.
         _wait_for_operation_jobs(dsn, run_id=run_id)
+        if contract_primary_target is None:
+            raise ProducerInputError("contract_authoritative_readback_missing")
+        try:
+            pg = _pg_readback(
+                dsn,
+                run_id=run_id,
+                contract_target=contract_primary_target,
+                parent_amounts=parent_amounts,
+            )
+        finally:
+            cost_code_fixture_cleanup = _cleanup_cost_code_operation_fixtures(
+                dsn,
+                codes=cost_code_fixture_ids,
+            )
         finance_fixture = _setup_complex_financial_fixture(
             dsn=dsn,
             api_url=api_url,
@@ -2836,18 +2980,10 @@ def main(argv: list[str] | None = None) -> int:
             api_trace=api_trace,
         )
         try:
-            if contract_primary_target is None:
-                raise ProducerInputError("contract_authoritative_readback_missing")
             # Mutation responses can precede their projection jobs.  Complete the
             # run-scoped job/readback barrier before any authoritative view read so
             # a clean database behaves identically to a retry after the worker has
             # caught up.
-            pg = _pg_readback(
-                dsn,
-                run_id=run_id,
-                contract_target=contract_primary_target,
-                parent_amounts=parent_amounts,
-            )
             offprocess_operation_records = _semantic_records(
                 operation_responses["offprocess_payments"],
                 source="operation:offprocess_payments",
@@ -2951,7 +3087,7 @@ def main(argv: list[str] | None = None) -> int:
             project_id=str(runtime_scope.get("project_id") or ""),
         )
         clients = {}
-        for account, raw_views in raw_client_views.items():
+        for account in raw_client_views:
             runtime_views = runtime_client_views[account]
             actual_views = {
                 view: _view_evidence(
@@ -2962,16 +3098,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 for view, response in runtime_views.items()
             }
-            clients[account] = {
-                "views": _semantic_cloud_views(
-                    pg=pg,
-                    raw_views=raw_views,
-                    runtime_views=runtime_views,
-                    actual_views=actual_views,
-                    oracle_cells=oracle_cells,
-                ),
-                "actual_views": actual_views,
-            }
+            clients[account] = {"actual_views": actual_views}
         raw_account_a_views = raw_client_views["account_a"]
         _status, project_response, _headers = _http_json(
             api_url,
@@ -3026,6 +3153,23 @@ def main(argv: list[str] | None = None) -> int:
                 fixture_path,
                 fetch_fixture_page,
             )
+        fixture_records = _cloud_master_fixture_records(
+            view_responses=fixture_view_responses,
+            project_response=project_response,
+            vendor_response=vendor_response,
+            excluded_contract_ids=tuple(contract_ids),
+            excluded_off_process_ids=tuple(off_process_parent_ids),
+            excluded_vendor_ids=_EXCLUDED_STAGING_VENDOR_IDS,
+        )
+        for account, raw_views in raw_client_views.items():
+            clients[account]["views"] = _semantic_cloud_views(
+                pg=pg,
+                raw_views=raw_views,
+                runtime_views=runtime_client_views[account],
+                actual_views=clients[account]["actual_views"],
+                oracle_cells=oracle_cells,
+                master_fixture_records=fixture_records,
+            )
         operation_evidence = {
             key: (
                 _contract_operation_records(
@@ -3050,14 +3194,6 @@ def main(argv: list[str] | None = None) -> int:
             "view": clients["account_a"]["views"],
             "postgres": pg_evidence,
         }
-        fixture_records = _cloud_master_fixture_records(
-            view_responses=fixture_view_responses,
-            project_response=project_response,
-            vendor_response=vendor_response,
-            excluded_contract_ids=tuple(contract_ids),
-            excluded_off_process_ids=tuple(off_process_parent_ids),
-            excluded_vendor_ids=_EXCLUDED_STAGING_VENDOR_IDS,
-        )
         fixtures = {
             fixture_id: (
                 fixture_records[fixture_id]
@@ -3126,6 +3262,7 @@ def main(argv: list[str] | None = None) -> int:
                 "finance_fixture_cleanup": finance_fixture_cleanup,
                 "off_process_fixture_cleanup": off_process_fixture_cleanup,
                 "contract_fixture_cleanup": contract_fixture_cleanup,
+                "cost_code_fixture_cleanup": cost_code_fixture_cleanup,
                 "source_amount_binding": source_amount_binding,
                 "raw_view_receipts": {
                     account: {
