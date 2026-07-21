@@ -671,12 +671,13 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
             project_ids=("project-1",),
             idempotency_key="concurrent-live",
             base_revision=0,
-            file_hash="c" * 64,
+            file_hash="1c980b22bca31941462855e560db3053e7772efb4b8bc7c4d5d8bb799a1abc6c",
             file_bytes=4,
             parser_version="parser-1",
             preview_token="preview-token",
             preview_report={"rows": 1},
             preview_metadata={
+                "parsed_fingerprint": "ea130915bbc952c1fe85abda05698e74eacfa233e619a7e51ef318b17138cd2b",
                 "request": {
                     "import_type": "project_master",
                     "filename": "projects.xlsx",
@@ -721,9 +722,14 @@ def test_concurrent_live_confirm_invokes_domain_apply_only_once() -> None:
         }
         first = asyncio.create_task(service.confirm(**arguments))
         await apply_started.wait()
-        with pytest.raises(RuntimeError, match="active apply lease"):
-            await service.confirm(**arguments)
-        release_apply.set()
+        try:
+            with pytest.raises(RuntimeError, match="active apply lease"):
+                await asyncio.wait_for(
+                    service.confirm(**arguments),
+                    timeout=1,
+                )
+        finally:
+            release_apply.set()
 
         assert (await first)["ok"] is True
         assert attempts == ["concurrent-live"]

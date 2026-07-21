@@ -878,7 +878,8 @@ def _validate_reference_cost_code_display_payload(
             != cells["subject_contract_amount"]
             or not isinstance(scope_lines, list)
             or not isinstance(amount_lines, list)
-            or len(scope_lines) != len(amount_lines)
+            or len(scope_lines)
+            not in {len(amount_lines), len(amount_lines) * 2}
             or any(
                 not isinstance(line, Mapping)
                 or line.get("ordinal") != ordinal

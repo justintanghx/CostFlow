@@ -1078,13 +1078,17 @@ def _display_row(
         cost_code_level=cost_code_level,
         default_collapsed=False,
         cells=cells,
-        raw_cells={"cc_code": "01-00-0000"} if is_group else {},
+        raw_cells={"cc_code": row_id.removeprefix("cc-")} if is_group else {},
         shared_columns={"cc_code", "subject_contract_amount"},
         span_overrides={"subject_contract_amount": merge_group},
     )
 
 
-def _cost_code_display_payload() -> dict[str, object]:
+def _cost_code_display_payload(
+    *,
+    contract_scope_text: str = "Contract A · Vendor A",
+    duplicate_detail_in_second_scope: bool = False,
+) -> dict[str, object]:
     amount_fields = {
         "bg_price",
         "bg_amount",
@@ -1107,7 +1111,7 @@ def _cost_code_display_payload() -> dict[str, object]:
     header_cells.update(
         {
             "cc_code": "01-00-0000 General",
-            "subject_contract_names": "Contract A · Vendor A",
+            "subject_contract_names": contract_scope_text,
             "subject_contract_amount": "100.00 / 40.00",
         }
     )
@@ -1117,23 +1121,47 @@ def _cost_code_display_payload() -> dict[str, object]:
         key: "" for key in view_surface.COST_CODE_DISPLAY_FIELDS
     }
     footer_cells["subject_contract_amount"] = "100.00"
+    rows = [
+        _display_row(
+            "cc-01-00-0000",
+            is_group=True,
+            cells=header_cells,
+            merge_group="cc-01-00-0000",
+            cost_code_level=1,
+        ),
+        _display_row(
+            "7-L1",
+            is_group=False,
+            cells=detail_cells,
+            merge_group="cc-01-00-0000",
+            cost_code_level=4,
+        ),
+    ]
+    if duplicate_detail_in_second_scope:
+        second_header_cells = dict(header_cells)
+        second_header_cells["cc_code"] = "02-00-0000 General"
+        second_detail_cells = dict(detail_cells)
+        second_detail_cells["recognized_cost_code"] = "02-00-0000"
+        rows.extend(
+            [
+                _display_row(
+                    "cc-02-00-0000",
+                    is_group=True,
+                    cells=second_header_cells,
+                    merge_group="cc-02-00-0000",
+                    cost_code_level=1,
+                ),
+                _display_row(
+                    "7-L1",
+                    is_group=False,
+                    cells=second_detail_cells,
+                    merge_group="cc-02-00-0000",
+                    cost_code_level=4,
+                ),
+            ]
+        )
     return legacy._serialize_cost_code_display(
-        [
-            _display_row(
-                "cc-01-00-0000",
-                is_group=True,
-                cells=header_cells,
-                merge_group="cc-01-00-0000",
-                cost_code_level=1,
-            ),
-            _display_row(
-                "7-L1",
-                is_group=False,
-                cells=detail_cells,
-                merge_group="cc-01-00-0000",
-                cost_code_level=4,
-            ),
-        ],
+        rows,
         columns,
         SimpleNamespace(cells=footer_cells),
     )
@@ -1236,10 +1264,43 @@ def test_cost_code_display_oracle_preserves_full_cells_hierarchy_and_contract_li
         _cost_code_reference_view(payload),
     )
     assert [row["record_identity"] for row in surface["details"]] == [
-        "display:detail:7-L1",
+        "display:detail:scope:01-00-0000:7-L1",
         "display:scope:01-00-0000",
     ]
     assert surface["summary"]["record_count"] == 2
+
+
+def test_cost_code_display_oracle_accepts_two_scope_lines_per_amount() -> None:
+    payload = _cost_code_display_payload(
+        contract_scope_text="Contract A\nVendor A"
+    )
+
+    assert payload["rows"][0]["contract_display"]["scope_lines"] == [
+        "Contract A",
+        "Vendor A",
+    ]
+    surface = view_surface.reference_view_surface(
+        "cost_code",
+        _cost_code_reference_view(payload),
+    )
+    assert surface["summary"]["record_count"] == 2
+
+
+def test_cost_code_display_identity_is_unique_per_stable_scope() -> None:
+    payload = _cost_code_display_payload(duplicate_detail_in_second_scope=True)
+
+    detail_identities = [
+        row["identity"] for row in payload["rows"] if not row["is_group"]
+    ]
+    assert detail_identities == [
+        "detail:scope:01-00-0000:7-L1",
+        "detail:scope:02-00-0000:7-L1",
+    ]
+    surface = view_surface.reference_view_surface(
+        "cost_code",
+        _cost_code_reference_view(payload),
+    )
+    assert surface["summary"]["record_count"] == 4
 
 
 def test_cost_code_display_oracle_tamper_is_fail_closed() -> None:

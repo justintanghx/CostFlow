@@ -41,6 +41,8 @@ def _area_values() -> dict[str, object]:
 
 class _FakeDb:
     def fetchall(self, query, _params):
+        if "pragma table_info(cloud_off_process_payments)" in query:
+            return [{"name": "off_process_cost_id"}]
         if "cloud_project_master" in query:
             return [{"project_id": "P-1", "revision": 2}]
         if "cloud_project_profile" in query:

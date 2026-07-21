@@ -1312,7 +1312,7 @@ def _legacy_ramp_migration_plan(
 def _table_has_column(db: Any, table: str, column: str) -> bool:
     return column in {
         str(_mapping(row).get("name") or "")
-        for row in db.fetchall(f"pragma table_info({table})")
+        for row in db.fetchall(f"pragma table_info({table})", ())
     }
 
 
@@ -2433,7 +2433,12 @@ def _cost_code_display_row_identity(row: Any) -> str:
         raise ProducerInputError(
             "calculation_cost_code_display_identity_missing"
         )
-    return f"detail:{row_id}"
+    parent_identity = _display_merge_identity(row.merge_group)
+    if not parent_identity:
+        raise ProducerInputError(
+            "calculation_cost_code_display_identity_missing"
+        )
+    return f"detail:{parent_identity}:{row_id}"
 
 
 def _cost_code_display_numeric_footer(
