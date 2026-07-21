@@ -2984,6 +2984,7 @@ def main(argv: list[str] | None = None) -> int:
             # run-scoped job/readback barrier before any authoritative view read so
             # a clean database behaves identically to a retry after the worker has
             # caught up.
+            _wait_for_operation_jobs(dsn, run_id=run_id)
             offprocess_operation_records = _semantic_records(
                 operation_responses["offprocess_payments"],
                 source="operation:offprocess_payments",

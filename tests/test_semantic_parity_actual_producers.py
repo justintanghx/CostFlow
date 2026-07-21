@@ -825,13 +825,19 @@ def test_cloud_readback_waits_only_for_current_run_jobs(monkeypatch) -> None:
 
 def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     source = inspect.getsource(cloud.main)
+    finance_setup = source.index("finance_fixture = _setup_complex_financial_fixture(")
+    finance_readback = source.index("finance_fixture_records = _read_complex_financial_fixture(")
+    view_reads = source.index("raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}")
+    wait_positions = [
+        index
+        for index in range(len(source))
+        if source.startswith("_wait_for_operation_jobs(", index)
+    ]
 
-    assert source.index("pg = _pg_readback(") < source.index(
-        "raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}"
-    )
-    assert source.index("_wait_for_operation_jobs(") < source.index(
-        "finance_fixture = _setup_complex_financial_fixture("
-    )
+    assert source.index("pg = _pg_readback(") < view_reads
+    assert len(wait_positions) == 2
+    assert wait_positions[0] < finance_setup
+    assert finance_setup < wait_positions[1] < finance_readback < view_reads
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:
