@@ -449,6 +449,7 @@ def _http_json(
     actor_session_id: str,
     operation_id: str,
     body: Mapping[str, Any] | None = None,
+    timeout_seconds: float = 30.0,
 ) -> tuple[int, dict[str, Any], dict[str, str]]:
     raw = None if body is None else json.dumps(dict(body), ensure_ascii=False).encode()
     request = urllib.request.Request(
@@ -464,7 +465,10 @@ def _http_json(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - loopback only
+        with urllib.request.urlopen(
+            request,
+            timeout=float(timeout_seconds),
+        ) as response:  # noqa: S310 - loopback only
             response_raw = response.read()
             status = int(response.status)
             headers = {str(key).lower(): str(value) for key, value in response.headers.items()}
@@ -2064,6 +2068,99 @@ def _authoritative_rollup_project_ids(dsn: str) -> list[str]:
     return project_ids
 
 
+def _execute_target_jobs(
+    *,
+    api_url: str,
+    token: str,
+    actor_session_id: str,
+    operation_id: str,
+    job_ids: list[str],
+    abstract_operation: str,
+    phase: str,
+    api_trace: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Run one exact response-bound job set before terminal readback."""
+
+    clean_job_ids = [str(job_id or "").strip() for job_id in job_ids]
+    if not clean_job_ids:
+        return []
+    if (
+        any(not job_id for job_id in clean_job_ids)
+        or len(set(clean_job_ids)) != len(clean_job_ids)
+        or len(clean_job_ids) > 200
+    ):
+        raise ProducerInputError("cloud_target_job_set_invalid")
+    execute_path = "/jobs/run-once?" + urllib.parse.urlencode(
+        [("max_jobs", str(len(clean_job_ids)))]
+        + [("job_ids", job_id) for job_id in clean_job_ids]
+    )
+    execute_operation_id = f"{operation_id}:run"
+    execute_started = time.perf_counter()
+    execute_status, execute_response, _execute_headers = _http_json(
+        api_url,
+        method="POST",
+        path=execute_path,
+        token=token,
+        actor_session_id=actor_session_id,
+        operation_id=execute_operation_id,
+        timeout_seconds=_RUN_JOB_WAIT_TIMEOUT_SECONDS,
+    )
+    execute_items = execute_response.get("items")
+    item_by_id = (
+        {
+            str(item.get("job_id") or "").strip(): dict(item)
+            for item in execute_items
+            if isinstance(item, Mapping)
+        }
+        if isinstance(execute_items, list)
+        else {}
+    )
+    if (
+        execute_status != 200
+        or execute_response.get("attempted") != len(clean_job_ids)
+        or execute_response.get("completed") != len(clean_job_ids)
+        or execute_response.get("failed") != 0
+        or not isinstance(execute_items, list)
+        or len(execute_items) != len(clean_job_ids)
+        or set(item_by_id) != set(clean_job_ids)
+        or any(
+            str(item.get("status") or "") != "succeeded"
+            for item in item_by_id.values()
+        )
+    ):
+        raise ProducerInputError("cloud_target_job_execution_invalid")
+    api_trace.append(
+        {
+            "method": "POST",
+            "path": execute_path,
+            "status_code": execute_status,
+            "operation_id": execute_operation_id,
+            "abstract_operation": abstract_operation,
+            "phase": phase,
+            "job_ids": clean_job_ids,
+            "response_hash": canonical_hash(execute_response),
+            "elapsed_ms": round((time.perf_counter() - execute_started) * 1000, 3),
+        }
+    )
+    return [item_by_id[job_id] for job_id in clean_job_ids]
+
+
+def _response_queued_job_ids(response: Mapping[str, Any]) -> list[str]:
+    queued_jobs = response.get("queued_jobs")
+    if not isinstance(queued_jobs, list) or any(
+        not isinstance(job, Mapping) for job in queued_jobs
+    ):
+        raise ProducerInputError("cloud_mutation_queued_jobs_invalid")
+    job_ids = [str(job.get("job_id") or "").strip() for job in queued_jobs]
+    if (
+        any(not job_id for job_id in job_ids)
+        or len(set(job_ids)) != len(job_ids)
+        or len(job_ids) > 200
+    ):
+        raise ProducerInputError("cloud_mutation_queued_jobs_invalid")
+    return job_ids
+
+
 def _run_baseline_projection_jobs(
     *,
     dsn: str,
@@ -2123,6 +2220,16 @@ def _run_baseline_projection_jobs(
                 "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
             }
         )
+        _execute_target_jobs(
+            api_url=api_url,
+            token=token,
+            actor_session_id=actor_session_id,
+            operation_id=job_identity,
+            job_ids=[job_id],
+            abstract_operation="baseline_projection_execution",
+            phase="baseline",
+            api_trace=api_trace,
+        )
         jobs = _wait_for_operation_jobs(dsn, run_id=run_id)
         matching = [row for row in jobs if str(row.get("job_id") or "") == job_id]
         if len(matching) != 1 or str(matching[0].get("status") or "") != "succeeded":
@@ -2176,6 +2283,16 @@ def _commit_finance_fixture_mutation(
             "response_hash": canonical_hash(response),
             "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
         }
+    )
+    _execute_target_jobs(
+        api_url=api_url,
+        token=token,
+        actor_session_id=actor_session_id,
+        operation_id=operation_id,
+        job_ids=_response_queued_job_ids(response),
+        abstract_operation="finance_complex_fixture_execution",
+        phase="fixture",
+        api_trace=api_trace,
     )
     return response
 
@@ -3214,6 +3331,16 @@ def main(argv: list[str] | None = None) -> int:
                         "response_hash": canonical_hash(response),
                         "elapsed_ms": round((time.perf_counter() - started) * 1000, 3),
                     }
+                )
+                _execute_target_jobs(
+                    api_url=api_url,
+                    token=tokens["account_a"],
+                    actor_session_id=sessions["account_a"],
+                    operation_id=request["operation_id"],
+                    job_ids=_response_queued_job_ids(response),
+                    abstract_operation=f"{operation}_execution",
+                    phase=request["phase"],
+                    api_trace=api_trace,
                 )
                 if request["phase"] == "primary":
                     operation_responses[operation] = response

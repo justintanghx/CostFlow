@@ -8,6 +8,7 @@ import json
 import sys
 import types
 import urllib.error
+import urllib.parse
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -216,12 +217,33 @@ def test_cloud_report_snapshot_scope_requires_current_budget_version(monkeypatch
 
 def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch) -> None:
     submitted: list[str] = []
+    executed: list[str] = []
+    execution_operation_ids: list[str] = []
+    execution_timeouts: list[float] = []
     operation_ids: list[str] = []
     idempotency_keys: list[str] = []
     submitted_project_ids: list[list[str]] = []
     waited: list[str] = []
 
-    def submit(_url, *, body, operation_id, **_kwargs):
+    def submit(_url, *, path, body=None, operation_id, **kwargs):
+        if path.startswith("/jobs/run-once?"):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+            assert query["max_jobs"] == ["1"]
+            assert len(query["job_ids"]) == 1
+            job_id = query["job_ids"][0]
+            executed.append(job_id)
+            execution_operation_ids.append(operation_id)
+            execution_timeouts.append(float(kwargs["timeout_seconds"]))
+            return (
+                200,
+                {
+                    "attempted": 1,
+                    "completed": 1,
+                    "failed": 0,
+                    "items": [{"job_id": job_id, "status": "succeeded"}],
+                },
+                {},
+            )
         job_type = str(body["job_type"])
         submitted.append(job_type)
         operation_ids.append(operation_id)
@@ -260,10 +282,24 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
     )
 
     assert submitted == list(cloud._BASELINE_JOB_TYPES)
+    assert executed == [f"job-{job_type}" for job_type in cloud._BASELINE_JOB_TYPES]
+    assert len(set(execution_operation_ids)) == len(cloud._BASELINE_JOB_TYPES)
+    assert execution_timeouts == [cloud._RUN_JOB_WAIT_TIMEOUT_SECONDS] * len(
+        cloud._BASELINE_JOB_TYPES
+    )
     assert len(waited) == len(cloud._BASELINE_JOB_TYPES)
     assert [row["job_type"] for row in receipts] == list(cloud._BASELINE_JOB_TYPES)
     assert len({row["job_id"] for row in receipts}) == len(receipts)
-    assert [row["job_type"] for row in trace] == list(cloud._BASELINE_JOB_TYPES)
+    assert [
+        row["job_type"]
+        for row in trace
+        if row["abstract_operation"] == "baseline_projection"
+    ] == list(cloud._BASELINE_JOB_TYPES)
+    assert [
+        row["job_ids"]
+        for row in trace
+        if row["abstract_operation"] == "baseline_projection_execution"
+    ] == [[f"job-{job_type}"] for job_type in cloud._BASELINE_JOB_TYPES]
     vendor_index = submitted.index("rebuild_vendor_resolution")
     supplier_index = submitted.index("recalculate_supplier_rollups")
     assert operation_ids[vendor_index] == operation_ids[supplier_index]
@@ -276,6 +312,54 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
         for index, project_ids in enumerate(submitted_project_ids)
         if index != report_index
     )
+
+
+def test_cloud_mutation_executes_exact_returned_job_set(monkeypatch) -> None:
+    observed: dict[str, object] = {}
+
+    def execute(_url, *, path, operation_id, timeout_seconds, **_kwargs):
+        observed.update(
+            path=path,
+            operation_id=operation_id,
+            timeout_seconds=timeout_seconds,
+        )
+        return (
+            200,
+            {
+                "attempted": 2,
+                "completed": 2,
+                "failed": 0,
+                "items": [
+                    {"job_id": "job-b", "status": "succeeded"},
+                    {"job_id": "job-a", "status": "succeeded"},
+                ],
+            },
+            {},
+        )
+
+    monkeypatch.setattr(cloud, "_http_json", execute)
+    response = {"queued_jobs": [{"job_id": "job-a"}, {"job_id": "job-b"}]}
+    trace: list[dict[str, object]] = []
+
+    receipts = cloud._execute_target_jobs(
+        api_url="http://127.0.0.1:8000",
+        token="token",
+        actor_session_id="session",
+        operation_id="mutation-1",
+        job_ids=cloud._response_queued_job_ids(response),
+        abstract_operation="contract_attribution_execution",
+        phase="primary",
+        api_trace=trace,
+    )
+
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(str(observed["path"])).query)
+    assert query == {"max_jobs": ["2"], "job_ids": ["job-a", "job-b"]}
+    assert observed["operation_id"] == "mutation-1:run"
+    assert observed["timeout_seconds"] == cloud._RUN_JOB_WAIT_TIMEOUT_SECONDS
+    assert [row["job_id"] for row in receipts] == ["job-a", "job-b"]
+    assert trace[0]["job_ids"] == ["job-a", "job-b"]
+    with pytest.raises(cloud.ProducerInputError, match="cloud_mutation_queued_jobs_invalid"):
+        cloud._response_queued_job_ids({"queued_jobs": [{"job_id": ""}]})
 
 
 def test_cloud_cross_account_view_equality_ignores_receipt_time_and_user_preferences() -> None:
