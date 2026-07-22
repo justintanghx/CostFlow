@@ -547,6 +547,15 @@ def reference_view_surface(
             reference_view.get("widget_oracle_binding"),
         )
     if view_key == "cost_code":
+        normalized_details = [
+            {
+                **row,
+                "record_identity": _reference_cost_code_identity(
+                    row["record_identity"]
+                ),
+            }
+            for row in normalized_details
+        ]
         display = reference_view.get("display_oracle")
         if not isinstance(display, Mapping):
             _fail("reference_view_cost_code_display_oracle_missing")
@@ -577,6 +586,17 @@ def reference_view_surface(
         "summary": summary,
         "widget": widget,
     }
+
+
+def _reference_cost_code_identity(value: Any) -> str:
+    """Map the desktop row id onto the cloud cost-code scope identity."""
+
+    identity = str(value or "")
+    parent, separator, metric = identity.partition(":")
+    if parent.startswith("cc-"):
+        parent = f"scope:{parent[3:]}"
+        return f"{parent}:{metric}" if separator else parent
+    return identity
 
 
 def _validate_reference_widget_binding(

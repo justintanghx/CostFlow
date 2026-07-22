@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from business_api import create_app
-from business_api.analysis_projections import read_analysis_projection
+from business_api.analysis_projections import _supplier_row, read_analysis_projection
 from business_api.config import Settings
 from business_api.financial_consistency import build_financial_contract
 from business_api.models import TokenResponse, UserContext
@@ -29,6 +29,22 @@ from costflow.services.cloud_view_authority import (
     validate_view_snapshot,
 )
 from costflow.views.grid_columns import ViewMode, visible_columns
+
+
+def test_supplier_projection_uses_exact_p1_display_rounding() -> None:
+    row = _supplier_row(
+        {
+            "sort_key": "0:vendor:v-1",
+            "group_key": "master:V-1",
+            "section": "confirmed",
+            "vendor_id": "V-1",
+            "vendor_name": "Vendor",
+            "flow_count": 198,
+            "split_amount": "117211.775",
+        }
+    )
+
+    assert row["values"]["split_amount"] == 117211.77
 
 
 class _Auth:
@@ -375,10 +391,7 @@ class _AnalysisRunner:
     def __call__(self, query: str, params: tuple[Any, ...]):
         normalized = " ".join(query.lower().split())
         self.calls.append((normalized, params))
-        if (
-            "from business_project_rollup_rows" in normalized
-            and "incurred_total" in normalized
-        ):
+        if "from business_project_rollup_rows" in normalized and "incurred_total" in normalized:
             return []
         if "from business_supplier_rollup_outputs" in normalized:
             row = dict(self.supplier_metadata)
@@ -407,8 +420,7 @@ class _AnalysisRunner:
                 set(),
             )
             return [
-                dict(self.project_financial_rows[project_id])
-                for project_id in sorted(project_ids)
+                dict(self.project_financial_rows[project_id]) for project_id in sorted(project_ids)
             ]
         if "from business_project_rollup_rows" in normalized:
             return self._page(self.metric_rows, params)
@@ -423,11 +435,7 @@ class _AnalysisRunner:
                 (set(value) for value in params if isinstance(value, list)),
                 set(),
             )
-            return [
-                dict(row)
-                for row in self.flow_rows
-                if row["project_id"] in project_ids
-            ]
+            return [dict(row) for row in self.flow_rows if row["project_id"] in project_ids]
         if any(
             table in normalized
             for table in (
@@ -652,9 +660,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert payload["rows"][0]["values"]["row_kind"] == "header"
     assert payload["rows"][0]["values"]["cost_code_level"] == 1
     assert payload["rows"][0]["values"]["subject_incurred_dynamic_cost"] == "50.00"
-    assert payload["rows"][0]["values"]["footer_own"][
-        "subject_incurred_dynamic_cost"
-    ] == 0.0
+    assert payload["rows"][0]["values"]["footer_own"]["subject_incurred_dynamic_cost"] == 0.0
 
     second = client.get(
         "/read-models/analysis/cost_code",
@@ -679,18 +685,10 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert detail["row_id"] == "leaf-labor-1"
     assert detail["bg_amount"] == ""
     assert detail["footer_own"] == {}
-    data_sql = [
-        sql
-        for sql, _params in runner.calls
-        if "business_flow_projection_leaf_rows" in sql
-    ]
+    data_sql = [sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql]
     assert len(data_sql) == 1
     assert (
-        sum(
-            "select project_id,values,output_revision" in sql
-            for sql, _params in runner.calls
-        )
-        == 1
+        sum("select project_id,values,output_revision" in sql for sql, _params in runner.calls) == 1
     )
     assert (
         sum(
@@ -728,11 +726,7 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
         != payload["base_projection_revision"]
     )
     assert (
-        sum(
-            "from business_flow_projection_leaf_rows" in sql
-            for sql, _params in runner.calls
-        )
-        == 2
+        sum("from business_flow_projection_leaf_rows" in sql for sql, _params in runner.calls) == 2
     )
 
 
@@ -754,16 +748,8 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
         classify_fee_category("01-00-0020", "Framing Material"),
         classify_fee_category("99-99-9999", "Unknown"),
     ]
-    headers = [
-        row["values"]
-        for row in payload["rows"]
-        if row["values"]["row_kind"] == "header"
-    ]
-    details = [
-        row["values"]
-        for row in payload["rows"]
-        if row["values"]["row_kind"] == "detail"
-    ]
+    headers = [row["values"] for row in payload["rows"] if row["values"]["row_kind"] == "header"]
+    details = [row["values"] for row in payload["rows"] if row["values"]["row_kind"] == "detail"]
     assert [row["fee_category"] for row in headers] == expected
     assert [row["fee_incurred_dynamic_cost"] for row in headers] == [
         "30.00",
@@ -778,9 +764,7 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     assert all(row["parent_row_key"].startswith("fee:") for row in details)
     assert FEE_SUBCONTRACTOR not in expected
     fee_sql = next(
-        sql
-        for sql, _params in runner.calls
-        if "business_flow_projection_leaf_rows" in sql
+        sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql
     )
     assert "cell.column='include_in_dynamic'" in fee_sql
     assert "not in ('rejected','recalled')" in fee_sql
@@ -805,9 +789,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
             "split_amount": 75,
         }
     ]
-    for fact in runner.project_financial_rows["project-1"]["values"][
-        "financial_by_cost_code"
-    ]:
+    for fact in runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"]:
         if fact["cost_code"] in {"01", "01-00", "01-00-0010"}:
             fact["contract_amount"] = 75.0
         if fact["cost_code"] == "01-00-0010":
@@ -823,10 +805,7 @@ def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer
     )
 
     assert response.status_code == 200
-    rows = {
-        row["row_key"]: row["values"]
-        for row in response.json()["payload"]["rows"]
-    }
+    rows = {row["row_key"]: row["values"] for row in response.json()["payload"]["rows"]}
     labor = rows["scope:01-00-0010"]
     assert labor["subject_contract_names"].startswith("Framing Contract")
     assert labor["subject_contract_amount"] == "75.00 / 30.00"
@@ -1069,9 +1048,7 @@ def test_payment_projection_uses_off_process_child_payments_only() -> None:
         "2026-01-01",
         "2026-02-01",
     ]
-    assert not any(
-        "from cloud_off_process_cost where" in query for query in queries
-    )
+    assert not any("from cloud_off_process_cost where" in query for query in queries)
 
 
 def test_payment_projection_parent_without_child_payment_is_zero() -> None:
@@ -1118,9 +1095,7 @@ def test_cost_scope_uses_current_contract_attribution_row_across_mixed_revisions
     )
 
     detail = next(
-        row
-        for row in payload["rows"]
-        if row["row_key"] == "detail:speed:record-labor:leaf-labor-1"
+        row for row in payload["rows"] if row["row_key"] == "detail:speed:record-labor:leaf-labor-1"
     )
     assert detail["values"]["contract_ids"] == ["contract-from-current-row"]
     attribution_query = next(
@@ -1191,11 +1166,7 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     assert len(rows) == len(native["rows"])
     assert all(set(COST_CODE_DISPLAY_FIELDS).issubset(row.raw_cells) for row in rows)
     labor_header = next(row for row in rows if row.row_id == "scope:01-00-0010")
-    labor_details = [
-        row
-        for row in rows
-        if row.parent_row_key == "scope:01-00-0010"
-    ]
+    labor_details = [row for row in rows if row.parent_row_key == "scope:01-00-0010"]
     assert labor_header.is_group is True
     assert labor_header.level == 0
     assert labor_header.cost_code_level == 3
@@ -1277,14 +1248,10 @@ def test_validated_cost_code_snapshot_rejects_identity_and_hierarchy_drift(
     )
     rows = payload["rows"]
     labor_header_index = next(
-        index
-        for index, row in enumerate(rows)
-        if row["row_key"] == "scope:01-00-0010"
+        index for index, row in enumerate(rows) if row["row_key"] == "scope:01-00-0010"
     )
     labor_detail_indexes = [
-        index
-        for index, row in enumerate(rows)
-        if row["parent_row_key"] == "scope:01-00-0010"
+        index for index, row in enumerate(rows) if row["parent_row_key"] == "scope:01-00-0010"
     ]
     assert len(labor_detail_indexes) == 2
     detail_index = labor_detail_indexes[0]
@@ -1302,9 +1269,7 @@ def test_validated_cost_code_snapshot_rejects_identity_and_hierarchy_drift(
     elif case == "reverse_parent":
         detail = rows.pop(detail_index)
         header_index = next(
-            index
-            for index, row in enumerate(rows)
-            if row["row_key"] == "scope:01-00-0010"
+            index for index, row in enumerate(rows) if row["row_key"] == "scope:01-00-0010"
         )
         rows.insert(header_index, detail)
     elif case == "invalid_level":

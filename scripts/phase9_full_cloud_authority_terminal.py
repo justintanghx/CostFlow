@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from business_api.authority_mutation_scenarios import mutation_scenarios  # noqa: E402
 from business_api.jobs import KNOWN_JOB_TYPES  # noqa: E402
 from business_api.models import UserContext  # noqa: E402
 from business_api.postgres_mutations import MUTATION_HANDLERS  # noqa: E402
@@ -826,23 +827,14 @@ def prepare_scenario(
     if not isinstance(inputs, dict):
         raise TerminalInputError("prepare_inputs_missing")
     import_inputs = inputs.get("imports")
-    mutation_inputs = inputs.get("mutations")
-    job_inputs = inputs.get("jobs")
-    if not all(isinstance(value, dict) for value in (import_inputs, mutation_inputs, job_inputs)):
+    if set(inputs) != {"imports"}:
+        raise TerminalInputError("prepare_inputs_invalid")
+    if not isinstance(import_inputs, dict):
         raise TerminalInputError("prepare_inputs_invalid")
     contract = source_contract()
     expected_imports = set(contract["imports"])
-    expected_mutations = {
-        _mutation_prepare_key(row["operation"], row["entity_type"])
-        for row in contract["mutations"]
-    }
-    expected_jobs = set(contract["jobs"])
     if set(import_inputs) != expected_imports:
         raise TerminalInputError("prepare_import_matrix_mismatch")
-    if set(mutation_inputs) != expected_mutations:
-        raise TerminalInputError("prepare_mutation_matrix_mismatch")
-    if set(job_inputs) != expected_jobs:
-        raise TerminalInputError("prepare_job_matrix_mismatch")
 
     imports: list[dict[str, Any]] = []
     for identity in contract["imports"]:
@@ -850,27 +842,30 @@ def prepare_scenario(
         if not isinstance(payload, dict) or set(payload) & _CALLER_RESULT_FIELDS:
             raise TerminalInputError(f"prepare_import_input_invalid:{identity}")
         imports.append({"import_type": identity, **dict(payload)})
-    mutations: list[dict[str, Any]] = []
-    for identity in contract["mutations"]:
-        key = _mutation_prepare_key(identity["operation"], identity["entity_type"])
-        payload = mutation_inputs[key]
-        if (
-            not isinstance(payload, dict)
-            or set(payload) != {"request"}
-            or not isinstance(payload.get("request"), dict)
-        ):
-            raise TerminalInputError(f"prepare_mutation_input_invalid:{key}")
-        mutations.append({**identity, "request": dict(payload["request"])})
-    jobs: list[dict[str, Any]] = []
-    for job_type in contract["jobs"]:
-        payload = job_inputs[job_type]
-        if (
-            not isinstance(payload, dict)
-            or set(payload) != {"request"}
-            or not isinstance(payload.get("request"), dict)
-        ):
-            raise TerminalInputError(f"prepare_job_input_invalid:{job_type}")
-        jobs.append({"job_type": job_type, "request": dict(payload["request"])})
+    mutation_registry = {
+        (str(row["operation"]), str(row["entity_type"])): row
+        for row in mutation_scenarios()
+    }
+    expected_mutation_keys = {
+        (row["operation"], row["entity_type"]) for row in contract["mutations"]
+    }
+    if set(mutation_registry) != expected_mutation_keys:
+        raise TerminalInputError("prepare_mutation_registry_mismatch")
+    mutations = [
+        {
+            **identity,
+            "request": dict(
+                mutation_registry[
+                    (identity["operation"], identity["entity_type"])
+                ]["request"]
+            ),
+        }
+        for identity in contract["mutations"]
+    ]
+    jobs = [
+        {"job_type": job_type, "request": {"job_type": job_type}}
+        for job_type in contract["jobs"]
+    ]
 
     if set(ramp_receipt_paths) != set(RAMP_FORM_INPUTS):
         raise TerminalInputError("ramp_receipts_matrix_mismatch")

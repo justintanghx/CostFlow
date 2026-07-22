@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import ROUND_HALF_EVEN, Decimal
 from functools import lru_cache
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -46,6 +47,41 @@ class AmountSplit:
 
     def as_money(self) -> str:
         return f"{self.amount:,.2f}"
+
+
+_CENT = Decimal("0.01")
+
+
+def _assign_cent_residual(
+    rows: list[AmountSplit],
+    total: float,
+) -> list[AmountSplit]:
+    """Keep calculated allocations currency-exact without changing their basis."""
+    if not rows:
+        return rows
+    target = Decimal(str(total or 0)).quantize(_CENT, rounding=ROUND_HALF_EVEN)
+    allocated = sum(
+        (
+            Decimal(str(row.amount or 0)).quantize(
+                _CENT,
+                rounding=ROUND_HALF_EVEN,
+            )
+            for row in rows
+        ),
+        Decimal(),
+    )
+    residual = target - allocated
+    if residual:
+        residual_cents = int(residual / _CENT)
+        step = _CENT if residual_cents > 0 else -_CENT
+        for offset in range(abs(residual_cents)):
+            index = len(rows) - 1 - (offset % len(rows))
+            rows[index].amount = float(
+                (
+                    Decimal(str(rows[index].amount or 0)) + step
+                ).quantize(_CENT, rounding=ROUND_HALF_EVEN)
+            )
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -636,21 +672,31 @@ def classify_and_split(
     # 2) ④ percentage split (the % most often lives in 流程描述PROJECT/归属列).
     pct = _percentage_amounts(reason, details, project_text, project_tokens, total)
     if pct:
-        return pct
+        return _assign_cent_residual(pct, total)
 
     # 3) ①②③⑤ door-number keyed 工天/工时 split.
     keyed = _keyed_amounts(reason, details, project_tokens, total)
     if keyed:
-        return keyed
+        return _assign_cent_residual(keyed, total)
 
     # 4) legacy by-position split (door-less synthetic tokens only).
     positional = _positional_amounts(reason, details, project_tokens, total)
     if positional:
-        return positional
+        return _assign_cent_residual(positional, total)
 
     # 5) 平均拆分 — no per-project breakdown found; equal split + red flag.
     even = round(total / n, 2) if total else 0.0
-    return [AmountSplit(project=project_tokens[i], amount=even, basis=BASIS_AVERAGE) for i in range(n)]
+    return _assign_cent_residual(
+        [
+            AmountSplit(
+                project=project_tokens[i],
+                amount=even,
+                basis=BASIS_AVERAGE,
+            )
+            for i in range(n)
+        ],
+        total,
+    )
 
 
 # ---------------------------------------------------------------------------

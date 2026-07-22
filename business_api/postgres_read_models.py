@@ -767,7 +767,27 @@ class PostgresReadModelProvider:
                      as recognized_name,
                    revision,updated_at
             from cloud_worker_master
-            where org_id=%s and coalesce(is_deleted,0)=0 {where}
+            where org_id=%s and coalesce(is_deleted,0)=0
+              and (
+                btrim(coalesce(labor_trade,''))<>''
+                or (
+                  not exists (
+                    select 1 from cloud_worker_master real
+                    where real.org_id=cloud_worker_master.org_id
+                      and lower(btrim(real.worker_name))=
+                          lower(btrim(cloud_worker_master.worker_name))
+                      and coalesce(real.is_deleted,0)=0
+                      and btrim(coalesce(real.labor_trade,''))<>''
+                  )
+                  and id=(
+                    select min(fallback.id) from cloud_worker_master fallback
+                    where fallback.org_id=cloud_worker_master.org_id
+                      and lower(btrim(fallback.worker_name))=
+                          lower(btrim(cloud_worker_master.worker_name))
+                      and coalesce(fallback.is_deleted,0)=0
+                  )
+                )
+              ) {where}
             order by worker_name,id
             limit %s
             """,
@@ -1266,17 +1286,23 @@ class PostgresReadModelProvider:
         self, *, project_ids: tuple[str, ...], limit: int = 200, cursor: str = ""
     ) -> dict[str, Any]:
         project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
+        scope_sql = " and project_id=any(%s)" if project_scope else ""
+        scope_params: tuple[Any, ...] = (
+            (self._org_id, list(project_scope))
+            if project_scope
+            else (self._org_id,)
+        )
         line_revision = self._fetchall(
-            """select coalesce(max(revision), 0) as revision
+            f"""select coalesce(max(revision), 0) as revision
                from cloud_contract_ledger_lines
-               where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0""",
-            (self._org_id, list(project_scope)),
+               where org_id=%s{scope_sql} and coalesce(is_deleted, 0)=0""",
+            scope_params,
         )[0]
         header_revision = self._fetchall(
-            """select coalesce(max(revision), 0) as revision
+            f"""select coalesce(max(revision), 0) as revision
                from cloud_contract_ledger
-               where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0""",
-            (self._org_id, list(project_scope)),
+               where org_id=%s{scope_sql} and coalesce(is_deleted, 0)=0""",
+            scope_params,
         )[0]
         payload = self._project_scoped_page(
             read_model="contract_ledger",
@@ -1303,13 +1329,17 @@ class PostgresReadModelProvider:
             [
                 _row_dict(row)
                 for row in self._fetchall(
-                    """select id, contract_id, project_id, scope_cost_code, split_amount,
+                    f"""select id, contract_id, project_id, scope_cost_code, split_amount,
                               revision, updated_at
                        from cloud_contract_ledger_lines
-                       where org_id=%s and project_id=any(%s) and contract_id=any(%s)
+                       where org_id=%s{scope_sql} and contract_id=any(%s)
                          and coalesce(is_deleted, 0)=0
                        order by contract_id, project_id, id""",
-                    (self._org_id, payload["project_ids"], contract_ids),
+                    (
+                        (self._org_id, payload["project_ids"], contract_ids)
+                        if project_scope
+                        else (self._org_id, contract_ids)
+                    ),
                 )
             ]
             if contract_ids
@@ -1361,12 +1391,18 @@ class PostgresReadModelProvider:
     ) -> dict[str, Any]:
         project_scope = tuple(sorted({_text(value) for value in project_ids if _text(value)}))
         clean_limit = max(1, min(int(limit or 200), 250))
+        scope_sql = " and project_id=any(%s)" if project_scope else ""
+        scope_params: tuple[Any, ...] = (
+            (self._org_id, list(project_scope))
+            if project_scope
+            else (self._org_id,)
+        )
         revision_row = self._fetchall(
             f"""select coalesce(max(revision), 0) as revision,
                        coalesce(max(updated_at::text), '') as generated_at
                 from {table}
-                where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0""",
-            (self._org_id, list(project_scope)),
+                where org_id=%s{scope_sql} and coalesce(is_deleted, 0)=0""",
+            scope_params,
         )[0]
         projection_revision = projection_revision or str(_int(revision_row.get("revision")))
         scope_hash = _a8_scope_hash(f"{read_model}:{','.join(project_scope)}")
@@ -1375,14 +1411,14 @@ class PostgresReadModelProvider:
         )
         first_column, second_column = cursor_columns
         where = ""
-        params: tuple[Any, ...] = (self._org_id, list(project_scope))
+        params = scope_params
         if after:
             where = f" and ({first_column}, {second_column}) > (%s, %s)"
             params += after
         rows = self._fetchall(
             f"""select {select}
                 from {table}
-                where org_id=%s and project_id=any(%s) and coalesce(is_deleted, 0)=0 {where}
+                where org_id=%s{scope_sql} and coalesce(is_deleted, 0)=0 {where}
                 order by {order_by}
                 limit %s""",
             params + (clean_limit + 1,),

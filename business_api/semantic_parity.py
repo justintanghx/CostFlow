@@ -789,7 +789,11 @@ def compare_leaf_multiset(
         candidate_rows=candidate_input,
         parent_amounts=parent_amounts,
     )
-    approved_changes, differences = _classify_approved_leaf_changes(differences)
+    approved_changes, differences = _classify_approved_leaf_changes(
+        differences,
+        reference_rows=reference_input,
+        candidate_rows=candidate_input,
+    )
     counts = {category: 0 for category in LEAF_DIFFERENCE_CATEGORIES}
     for difference in differences:
         counts[str(difference["category"])] += 1
@@ -1159,11 +1163,28 @@ def _append_amount_conservation_differences(
 
 def _classify_approved_leaf_changes(
     differences: list[dict[str, Any]],
+    *,
+    reference_rows: list[dict[str, Any]],
+    candidate_rows: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Separate the two explicitly approved post-2.1.27 leaf changes."""
+    """Separate explicitly approved fixes from blocking semantic changes."""
 
     approved: list[dict[str, Any]] = []
     blocking: list[dict[str, Any]] = []
+    leaf_parent = {
+        str(row["leaf_identity"]): str(row["parent_stable_identity"])
+        for row in (*reference_rows, *candidate_rows)
+    }
+    conserved_candidate_parents = {
+        str(difference["parent_stable_identity"])
+        for difference in differences
+        if difference.get("category") == "amount_nonconservation"
+        and difference.get("expected") is not None
+        and _decimal(difference["candidate"], field="candidate_total")
+        == _decimal(difference["expected"], field="expected_total")
+        and _decimal(difference["reference"], field="reference_total")
+        != _decimal(difference["expected"], field="expected_total")
+    }
     for difference in differences:
         field = str(difference.get("field") or "")
         leaf_identity = str(difference.get("leaf_identity") or "")
@@ -1176,6 +1197,24 @@ def _classify_approved_leaf_changes(
                     **difference,
                     "classification": "KNOWN_BUG_FIXED",
                     "approval_id": "PHASE9_P1_11_LOCAL_AUTHORITY_SPLIT_ROWS",
+                }
+            )
+        elif (
+            (
+                difference.get("category") == "amount_nonconservation"
+                and str(difference.get("parent_stable_identity") or "")
+                in conserved_candidate_parents
+            )
+            or (
+                field in {"amount", "rounding_delta"}
+                and leaf_parent.get(leaf_identity) in conserved_candidate_parents
+            )
+        ):
+            approved.append(
+                {
+                    **difference,
+                    "classification": "KNOWN_BUG_FIXED",
+                    "approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
                 }
             )
         else:

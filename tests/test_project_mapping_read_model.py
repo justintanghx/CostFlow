@@ -178,7 +178,7 @@ class _Runner:
         if "from cloud_contract_ledger_lines" in normalized:
             if "max(revision)" in normalized:
                 return [{"revision": 3}]
-            assert params == ("local", ["project-allowed"], ["contract-1"])
+            assert params == ("local", ["contract-1"])
             return [
                 {
                     "id": "line-1",
@@ -292,9 +292,7 @@ def test_project_mapping_batch_is_complete_revisioned_and_hash_bound() -> None:
     assert response.status_code == 200
     envelope = response.json()
     assert envelope["read_model"] == "project_mappings"
-    assert envelope["scope"] == {
-        "source_project_tokens": ["Project Two", "Unmapped"]
-    }
+    assert envelope["scope"] == {"source_project_tokens": ["Project Two", "Unmapped"]}
     payload = envelope["payload"]
     assert payload["schema_version"] == "project_mappings.v1"
     assert [row["source_project_token"] for row in payload["mappings"]] == [
@@ -429,10 +427,13 @@ def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() ->
         ).status_code
         == 304
     )
-    assert client.get(
-        "/read-models/project-budgets/project-other",
-        headers=_headers("allowed"),
-    ).status_code == 200
+    assert (
+        client.get(
+            "/read-models/project-budgets/project-other",
+            headers=_headers("allowed"),
+        ).status_code
+        == 200
+    )
 
     ledger = client.get("/read-models/contract-ledger", headers=_headers("allowed"))
     assert ledger.status_code == 200
@@ -454,10 +455,13 @@ def test_a8_project_read_models_are_scoped_cacheable_and_desktop_consumable() ->
     assert report.status_code == 200
     report_payload = report.json()["payload"]
     assert report_payload["snapshots"][0]["snapshot_json"] == {"codes": []}
-    assert client.get(
-        "/read-models/cost-report?project_ids=project-other",
-        headers=_headers("allowed"),
-    ).status_code == 200
+    assert (
+        client.get(
+            "/read-models/cost-report?project_ids=project-other",
+            headers=_headers("allowed"),
+        ).status_code
+        == 200
+    )
 
 
 def test_a8_child_revision_changes_budget_etag() -> None:

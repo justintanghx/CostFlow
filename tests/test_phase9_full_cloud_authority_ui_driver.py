@@ -5,6 +5,7 @@ import copy
 import gc
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import threading
@@ -111,12 +112,8 @@ def _ramp_focused_scenario(
     form_key: str = "other_ramp",
 ) -> Path:
     expected_hash = {
-        "other_ramp": (
-            "05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"
-        ),
-        "construction_ramp": (
-            "e0c16e200573ae6eaa5e371607c3b90e5184de5ee90c68bb3738ed58c4e095aa"
-        ),
+        "other_ramp": ("05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"),
+        "construction_ramp": ("e0c16e200573ae6eaa5e371607c3b90e5184de5ee90c68bb3738ed58c4e095aa"),
     }[form_key]
     fixture = tmp_path / f"{form_key}.csv"
     fixture.write_text("Receipts Link,Amount\nhttps://ramp.example/1,1\n", encoding="utf-8")
@@ -171,11 +168,7 @@ def _controlled_case_scenario(
     mod,
     case_id: str,
 ) -> Path:
-    case = next(
-        case
-        for case in mod._RAMP_CONTROLLED_CASE_REGISTRY
-        if case.case_id == case_id
-    )
+    case = next(case for case in mod._RAMP_CONTROLLED_CASE_REGISTRY if case.case_id == case_id)
     rows = []
     fixture_rows = mod._controlled_ramp_fixture_rows(case_id)
     for slot in sorted({step.fixture_slot for step in case.steps}):
@@ -256,16 +249,12 @@ def _ramp_prepare_contract(tmp_path: Path) -> Path:
             "candidate": {
                 "mode": "disposable_ramp_candidate",
                 "database_fingerprint": "c" * 64,
-                "database_fingerprint_env": (
-                    "CANDIDATE_DATABASE_FINGERPRINT"
-                ),
+                "database_fingerprint_env": ("CANDIDATE_DATABASE_FINGERPRINT"),
             },
             "controlled": {
                 "mode": "disposable_ramp_controlled_case",
                 "database_fingerprint": "d" * 64,
-                "database_fingerprint_env": (
-                    "CONTROLLED_DATABASE_FINGERPRINT"
-                ),
+                "database_fingerprint_env": ("CONTROLLED_DATABASE_FINGERPRINT"),
             },
         },
         "phase3_staging_contract": {
@@ -276,17 +265,13 @@ def _ramp_prepare_contract(tmp_path: Path) -> Path:
             {
                 "form_key": "other_ramp",
                 "file": str(other),
-                "sha256": (
-                    "05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"
-                ),
+                "sha256": ("05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"),
                 "input_row_count": 3_100,
             },
             {
                 "form_key": "construction_ramp",
                 "file": str(construction),
-                "sha256": (
-                    "e0c16e200573ae6eaa5e371607c3b90e5184de5ee90c68bb3738ed58c4e095aa"
-                ),
+                "sha256": ("e0c16e200573ae6eaa5e371607c3b90e5184de5ee90c68bb3738ed58c4e095aa"),
                 "input_row_count": 520,
             },
         ],
@@ -337,9 +322,7 @@ def _accept_test_phase3_input(mod, raw, *, expected_form_key):
         "form_key": expected_form_key,
         "file": str(Path(raw["file"]).resolve()),
         "sha256": raw["sha256"],
-        "input_row_count": mod._PHASE3_RAMP_FIXED_INPUTS[
-            expected_form_key
-        ]["input_row_count"],
+        "input_row_count": mod._PHASE3_RAMP_FIXED_INPUTS[expected_form_key]["input_row_count"],
     }
 
 
@@ -350,12 +333,8 @@ def _zero_authority_counters(mod) -> dict:
         "instrumented_ids": list(contract["expected_ids"]),
         "uncovered_ids": [],
         "covered_categories": sorted(contract["required_categories"]),
-        "call_counts": {
-            probe_id: 0 for probe_id in contract["expected_ids"]
-        },
-        "category_call_counts": {
-            category: 0 for category in contract["required_categories"]
-        },
+        "call_counts": {probe_id: 0 for probe_id in contract["expected_ids"]},
+        "category_call_counts": {category: 0 for category in contract["required_categories"]},
     }
     return {
         "shared_business_reads": 0,
@@ -440,9 +419,7 @@ def test_ramp_focused_contract_accepts_one_form_without_terminal_matrix(
             "form_key": expected_form_key,
             "file": str(Path(raw["file"]).resolve()),
             "sha256": raw["sha256"],
-            "input_row_count": mod._PHASE3_RAMP_FIXED_INPUTS[
-                expected_form_key
-            ]["input_row_count"],
+            "input_row_count": mod._PHASE3_RAMP_FIXED_INPUTS[expected_form_key]["input_row_count"],
         },
     )
 
@@ -467,9 +444,7 @@ def test_ramp_focused_contract_accepts_one_form_without_terminal_matrix(
             "ramp_focused_scenario_incomplete",
         ),
         (
-            lambda raw: raw["runtime"].update(
-                api_url="https://api.costflowx.com/business-api"
-            ),
+            lambda raw: raw["runtime"].update(api_url="https://api.costflowx.com/business-api"),
             "authority_target_not_loopback",
         ),
     ],
@@ -497,9 +472,7 @@ def test_ramp_focused_contract_fails_closed_without_exact_minimal_scope(
             "form_key": expected_form_key,
             "file": str(Path(raw["file"]).resolve()),
             "sha256": raw["sha256"],
-            "input_row_count": mod._PHASE3_RAMP_FIXED_INPUTS[
-                expected_form_key
-            ]["input_row_count"],
+            "input_row_count": mod._PHASE3_RAMP_FIXED_INPUTS[expected_form_key]["input_row_count"],
         },
     )
 
@@ -572,14 +545,8 @@ def test_phase3_loopback_api_factory_uses_strict_postgres_composition(
     assert app.state.repository._pool is app.state.async_postgres_pool
     assert app.state.account_security._pool is app.state.async_postgres_pool
     assert app.state.change_event_store._pool is app.state.async_postgres_pool
-    assert (
-        app.state.import_lifecycle_store._pool
-        is app.state.async_postgres_pool
-    )
-    assert (
-        app.state.secure_import_service._durable_lifecycle
-        is app.state.import_lifecycle_store
-    )
+    assert app.state.import_lifecycle_store._pool is app.state.async_postgres_pool
+    assert app.state.secure_import_service._durable_lifecycle is app.state.import_lifecycle_store
     assert app.state.async_postgres_pool._pool is None
     assert app.state.read_model_provider._pool is None
     assert app.state.read_model_provider._dsn == (
@@ -597,12 +564,8 @@ def test_phase3_loopback_api_factory_uses_strict_postgres_composition(
     assert app.state.read_model_provider._pool_timeout_seconds == (
         app.state.settings.postgres_read_pool_timeout_seconds
     )
-    context_a = asyncio.run(
-        app.state.auth_backend.user_from_bearer("phase3-secret-token-a")
-    )
-    context_b = asyncio.run(
-        app.state.auth_backend.user_from_bearer("phase3-secret-token-b")
-    )
+    context_a = asyncio.run(app.state.auth_backend.user_from_bearer("phase3-secret-token-a"))
+    context_b = asyncio.run(app.state.auth_backend.user_from_bearer("phase3-secret-token-b"))
     assert (
         context_a.user_id,
         context_a.role,
@@ -640,9 +603,7 @@ def test_phase3_loopback_api_factory_uses_strict_postgres_composition(
         "contract_id": "costflow.2.2.2.ramp.phase3.v1",
         "legacy_snapshot_sha256": "a" * 64,
     }
-    assert app.state.phase3_loopback_contract[
-        "full_cloud_denied_supported"
-    ] is False
+    assert app.state.phase3_loopback_contract["full_cloud_denied_supported"] is False
     assert app.state.phase3_loopback_contract["database"] == (
         "costflow_staging_phase3_candidate_cccccccccccccccc"
     )
@@ -661,15 +622,9 @@ def test_phase3_loopback_api_uses_selector_loop_factory() -> None:
     from uvicorn import Config
 
     loop_factory = Config(
-        (
-            "scripts.phase9_full_cloud_authority_ui_driver:"
-            "phase3_loopback_api_app_factory"
-        ),
+        ("scripts.phase9_full_cloud_authority_ui_driver:phase3_loopback_api_app_factory"),
         factory=True,
-        loop=(
-            "scripts.phase9_full_cloud_authority_ui_driver:"
-            "phase3_selector_loop_factory"
-        ),
+        loop=("scripts.phase9_full_cloud_authority_ui_driver:phase3_selector_loop_factory"),
     ).get_loop_factory()
     loop = loop_factory()
     try:
@@ -800,9 +755,7 @@ def test_phase3_loopback_api_factory_accepts_prepare_contract(
         "costflow.ramp_focused_staging.prepare.v1"
     )
     assert app.state.phase3_loopback_contract["formal_terminal"] is False
-    assert app.state.phase3_loopback_contract["scope"] == (
-        "phase3_focused_only"
-    )
+    assert app.state.phase3_loopback_contract["scope"] == ("phase3_focused_only")
 
 
 def test_phase3_loopback_api_factory_accepts_controlled_contract_without_staging_gate(
@@ -829,9 +782,7 @@ def test_phase3_loopback_api_factory_accepts_controlled_contract_without_staging
 
     app = mod.phase3_loopback_api_app_factory()
 
-    assert app.state.phase3_loopback_contract["scope"] == (
-        "phase3_controlled_only"
-    )
+    assert app.state.phase3_loopback_contract["scope"] == ("phase3_controlled_only")
     assert app.state.phase3_loopback_contract["database"] == (
         "costflow_staging_phase3_controlled_aaaaaaaaaaaaaaaa"
     )
@@ -943,9 +894,7 @@ def test_phase3_loopback_api_factory_rejects_resealed_controlled_fixture(
         "Receipts Link,Amount\nhttps://tampered.invalid,99\n",
         encoding="utf-8",
     )
-    raw["case_inputs"][0]["sha256"] = hashlib.sha256(
-        fixture_path.read_bytes()
-    ).hexdigest()
+    raw["case_inputs"][0]["sha256"] = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
     path.write_text(json.dumps(raw), encoding="utf-8")
     _configure_phase3_api_factory(
         mod=mod,
@@ -1050,9 +999,7 @@ def test_phase3_loopback_api_factory_rejects_remote_client_before_database_acces
                 "/read-models/projects",
                 headers={
                     "Authorization": "Bearer phase3-secret-token-a",
-                    "X-CostFlow-Actor-Session-Id": (
-                        "11111111-1111-4111-8111-111111111111"
-                    ),
+                    "X-CostFlow-Actor-Session-Id": ("11111111-1111-4111-8111-111111111111"),
                     "X-Forwarded-For": "127.0.0.1",
                 },
             )
@@ -1060,9 +1007,7 @@ def test_phase3_loopback_api_factory_rejects_remote_client_before_database_acces
     response = asyncio.run(request_from_remote_client())
 
     assert response.status_code == 403
-    assert response.json()["detail"]["code"] == (
-        "phase3_loopback_client_required"
-    )
+    assert response.json()["detail"]["code"] == ("phase3_loopback_client_required")
     assert calls == {"session": 0, "read_model": 0}
 
 
@@ -1142,9 +1087,7 @@ def test_phase3_loopback_api_factory_rejects_nonlocal_org(
     ("mutate_contract", "mutate_environment", "error"),
     [
         (
-            lambda raw: raw["runtime"].update(
-                token_a_env="CANDIDATE_DATABASE_FINGERPRINT"
-            ),
+            lambda raw: raw["runtime"].update(token_a_env="CANDIDATE_DATABASE_FINGERPRINT"),
             lambda monkeypatch: None,
             "phase3_loopback_identity_env_invalid",
         ),
@@ -1231,9 +1174,7 @@ def test_phase3_loopback_api_factory_rejects_controlled_fingerprint_env_alias(
         case_id="missing_receipts_link",
     )
     raw = json.loads(path.read_text(encoding="utf-8"))
-    raw["validation_scope"]["database_fingerprint_env"] = (
-        " CONTROLLED_DATABASE_FINGERPRINT "
-    )
+    raw["validation_scope"]["database_fingerprint_env"] = " CONTROLLED_DATABASE_FINGERPRINT "
     raw["runtime"]["token_a_env"] = "CONTROLLED_DATABASE_FINGERPRINT"
     path.write_text(json.dumps(raw), encoding="utf-8")
     _configure_phase3_api_factory(
@@ -1416,9 +1357,7 @@ def test_phase3_loopback_api_factory_hashes_the_parsed_contract_bytes_once(
     app = mod.phase3_loopback_api_app_factory()
 
     assert contract_reads == 1
-    assert app.state.phase3_loopback_contract["contract_sha256"] == (
-        original_sha256
-    )
+    assert app.state.phase3_loopback_contract["contract_sha256"] == (original_sha256)
     assert app.state.phase3_loopback_contract["org_id"] == "local"
     assert path.read_bytes() == replacement_payload
 
@@ -1430,10 +1369,7 @@ def test_phase3_loopback_api_factory_hashes_the_parsed_contract_bytes_once(
             "postgresql://costflow_business:secret@db.example.com:5432/"
             "costflow_staging_phase3_candidate_cccccccccccccccc"
         ),
-        (
-            "postgresql://costflow_business:secret@127.0.0.1:5432/"
-            "costflow_semantic_d69c"
-        ),
+        ("postgresql://costflow_business:secret@127.0.0.1:5432/costflow_semantic_d69c"),
         (
             "postgresql://costflow_business:secret@127.0.0.1:5432/"
             "costflow_staging_phase3_candidate_dddddddddddddddd"
@@ -1621,9 +1557,7 @@ def test_phase3_loopback_api_factory_rejects_shared_session_identity(
     ("mutation", "error"),
     [
         (
-            lambda raw: raw.update(
-                schema="costflow.full_cloud_authority_terminal.v1"
-            ),
+            lambda raw: raw.update(schema="costflow.full_cloud_authority_terminal.v1"),
             "phase3_loopback_contract_invalid",
         ),
         (
@@ -1973,20 +1907,16 @@ def test_phase3_source_import_timeout_contract_propagates_driver_timeout(
     )
 
     with mod._phase3_source_import_timeout_contract(120.0):
-        defaulted = (
-            business_api_source_imports.build_raw_file_import_client_from_cloud(
-                object(),
-                object(),
-                confirm_timeout_seconds=300.0,
-            )
+        defaulted = business_api_source_imports.build_raw_file_import_client_from_cloud(
+            object(),
+            object(),
+            confirm_timeout_seconds=300.0,
         )
-        explicit = (
-            business_api_source_imports.build_raw_file_import_client_from_cloud(
-                object(),
-                object(),
-                timeout_seconds=45.0,
-                confirm_timeout_seconds=300.0,
-            )
+        explicit = business_api_source_imports.build_raw_file_import_client_from_cloud(
+            object(),
+            object(),
+            timeout_seconds=45.0,
+            confirm_timeout_seconds=300.0,
         )
 
     assert defaulted is sentinel
@@ -2176,9 +2106,7 @@ def test_cli_releases_qt_cycles_after_runner_failure_before_profile_cleanup(
         "resources_released",
         "profile_exit",
     ]
-    assert json.loads(output.read_text(encoding="utf-8"))["error_code"] == (
-        "focused_probe_failed"
-    )
+    assert json.loads(output.read_text(encoding="utf-8"))["error_code"] == ("focused_probe_failed")
 
 
 def test_contract_rejects_caller_results_and_incomplete_probe_matrix(tmp_path, monkeypatch) -> None:
@@ -2322,15 +2250,11 @@ def test_each_import_run_is_wrapped_by_authority_instrumentation(
     contract = SimpleNamespace(imports={"source_ramp": fixture})
     monkeypatch.setattr(mod, "validate_import_fixture", lambda _fixture: None)
 
-    assert mod.run_import(contract, "source_ramp", tmp_path) == {
-        "ready": True
-    }
+    assert mod.run_import(contract, "source_ramp", tmp_path) == {"ready": True}
     assert observed["contract"] is contract
     assert observed["import_type"] == "source_ramp"
     assert observed["work_dir"] == tmp_path
-    assert observed["receipt"]["instrumented_ids"] == observed["receipt"][
-        "expected_ids"
-    ]
+    assert observed["receipt"]["instrumented_ids"] == observed["receipt"]["expected_ids"]
     assert observed["receipt"]["uncovered_ids"] == []
 
 
@@ -2418,9 +2342,7 @@ def test_phase3_projection_job_set_is_code_owned_and_batch_bound() -> None:
     batch_id, validated = mod._phase3_projection_jobs(confirm)
 
     assert batch_id == "batch-ramp"
-    assert [row["job_type"] for row in validated] == list(
-        mod._PHASE3_RAMP_PROJECTION_JOB_TYPES
-    )
+    assert [row["job_type"] for row in validated] == list(mod._PHASE3_RAMP_PROJECTION_JOB_TYPES)
 
     changed = copy.deepcopy(confirm)
     changed["queued_jobs"][0]["project_ids"] = ["caller-project"]
@@ -2461,9 +2383,7 @@ def test_phase3_persisted_projection_replay_coalesces_historical_sse() -> None:
         )
 
     assert (
-        observer._capture_projection_replay_event(
-            event(1, event_kind="unrelated", job_id="old")
-        )
+        observer._capture_projection_replay_event(event(1, event_kind="unrelated", job_id="old"))
         is False
     )
     assert observer.projection_events == []
@@ -2487,9 +2407,7 @@ def test_phase3_persisted_projection_replay_coalesces_historical_sse() -> None:
         )
         is True
     )
-    assert [
-        row["payload"]["job_id"] for row in observer.projection_events
-    ] == ["job-a", "job-b"]
+    assert [row["payload"]["job_id"] for row in observer.projection_events] == ["job-a", "job-b"]
 
 
 def test_phase3_persisted_replay_cursor_uses_target_event_boundary() -> None:
@@ -2535,6 +2453,7 @@ def test_phase3_persisted_replay_cursor_uses_target_event_boundary() -> None:
 
     cursor = mod._phase3_persisted_replay_cursor(
         observer_desktop=desktop,
+        scope=scope,
         expected_job_ids=("job-a", "job-b"),
     )
 
@@ -2549,10 +2468,7 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
 ) -> None:
     mod = _load_module()
     jobs = _phase3_projection_job_rows()
-    output_by_job = {
-        row["job_id"]: 10 + index
-        for index, row in enumerate(jobs, start=1)
-    }
+    output_by_job = {row["job_id"]: 10 + index for index, row in enumerate(jobs, start=1)}
     events = []
     for index, row in enumerate(jobs, start=6):
         output_revision = output_by_job[row["job_id"]]
@@ -2561,31 +2477,33 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
             output_revision=output_revision,
         )
         scope_key = "__org__"
-        events.append({
-            "sequence": index,
-            "event_id": projection_completion_event_id(
-                job_id=row["job_id"],
-                output_revision=output_revision,
-                scope_key=scope_key,
-            ),
-            "scope_key": scope_key,
-            "event_type": "business-change",
-            "revision": str(output_revision),
-            "content_hash": canonical_content_hash(payload),
-            "audit_id": f"job:{row['job_id']}:{scope_key}",
-            "operation_id": row["operation_id"],
-            "diagnostics_id": row["diagnostics_id"],
-            "client_mutation_id": "",
-            "operation": "projection_job_completed",
-            "entity_type": "compute_job",
-            "entity_id": row["job_id"],
-            "field_key": row["job_type"],
-            "revision_scope": "collection",
-            "actor_id": "system",
-            "actor_display_name": "system",
-            "is_deleted": False,
-            "payload": payload,
-        })
+        events.append(
+            {
+                "sequence": index,
+                "event_id": projection_completion_event_id(
+                    job_id=row["job_id"],
+                    output_revision=output_revision,
+                    scope_key=scope_key,
+                ),
+                "scope_key": scope_key,
+                "event_type": "business-change",
+                "revision": str(output_revision),
+                "content_hash": canonical_content_hash(payload),
+                "audit_id": f"job:{row['job_id']}:{scope_key}",
+                "operation_id": row["operation_id"],
+                "diagnostics_id": row["diagnostics_id"],
+                "client_mutation_id": "",
+                "operation": "projection_job_completed",
+                "entity_type": "compute_job",
+                "entity_id": row["job_id"],
+                "field_key": row["job_type"],
+                "revision_scope": "collection",
+                "actor_id": "system",
+                "actor_display_name": "system",
+                "is_deleted": False,
+                "payload": payload,
+            }
+        )
     run_items = [
         {
             "job_id": row["job_id"],
@@ -2611,9 +2529,7 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
 
         def run_jobs_once(self, *, max_jobs, target_job_ids):
             assert max_jobs == 5
-            assert tuple(target_job_ids) == tuple(
-                row["job_id"] for row in jobs
-            )
+            assert tuple(target_job_ids) == tuple(row["job_id"] for row in jobs)
             return {
                 "attempted": 5,
                 "completed": 5,
@@ -2686,7 +2602,7 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
         paint_count=1,
         receipt=lambda: publication,
     )
-    full_org_loads: list[str] = []
+    full_org_loads: list[tuple[str, dict[str, object]]] = []
     observer_window = SimpleNamespace(
         _v2_cloud_snapshot=final,
         _v2_cloud_selected_project_ids=("project-1",),
@@ -2698,7 +2614,7 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
             project_id="project-1",
         ),
         window=observer_window,
-        load_view=lambda view_key: full_org_loads.append(view_key) or final,
+        load_view=lambda view_key, **kwargs: full_org_loads.append((view_key, kwargs)) or final,
     )
 
     delivery = mod._run_phase3_projection_delivery(
@@ -2727,9 +2643,9 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
 
     assert delivery["baseline"]["revision"] == "cost_summary:4"
     assert delivery["final"]["revision"] == "cost_summary:15"
-    assert {
-        row["payload"]["job_id"] for row in delivery["sse"]["events"]
-    } == {row["job_id"] for row in jobs}
+    assert {row["payload"]["job_id"] for row in delivery["sse"]["events"]} == {
+        row["job_id"] for row in jobs
+    }
     assert delivery["publication"] == publication
     assert delivery["derived_target"] == {
         "view_key": "cost_summary",
@@ -2737,17 +2653,13 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
         "observer_scope_key": "__org__",
         "target_basis": "queued_jobs_global_scope",
     }
-    assert full_org_loads == ["cost_summary"]
+    assert full_org_loads == [("cost_summary", {"wait_timeout_seconds": 120.0})]
     assert observer_window._v2_cloud_selected_project_ids == ()
 
     class SucceededClient:
         def list_jobs(self, **kwargs):
             assert kwargs["limit"] == 50
-            return {
-                "items": [
-                    {**row, "status": "succeeded"} for row in jobs
-                ]
-            }
+            return {"items": [{**row, "status": "succeeded"} for row in jobs]}
 
         def run_jobs_once(self, **_kwargs):
             raise AssertionError("persisted recovery must not rerun succeeded jobs")
@@ -2775,7 +2687,18 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
         app=SimpleNamespace(processEvents=lambda: None),
         contract=SimpleNamespace(timeout_seconds=0.01, project_id="project-1"),
         window=recovery_window,
-        load_view=lambda _view_key: final,
+        load_view=lambda _view_key, **_kwargs: final,
+    )
+    replay_calls: list[dict[str, object]] = []
+
+    def start_replay(**kwargs):
+        replay_calls.append(kwargs)
+        return 5
+
+    monkeypatch.setattr(
+        mod,
+        "_start_phase3_persisted_sse_replay",
+        start_replay,
     )
 
     recovery = mod._run_phase3_projection_delivery(
@@ -2806,6 +2729,8 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
     assert recovery["run_once"]["skipped_succeeded_job_ids"] == sorted(
         row["job_id"] for row in jobs
     )
+    assert replay_calls[0]["historical_job_ids"] == tuple(sorted(row["job_id"] for row in jobs))
+    assert replay_calls[0]["expected_job_ids"] == tuple(sorted(row["job_id"] for row in jobs))
 
     superseded_baseline = SimpleNamespace(
         scope=baseline.scope,
@@ -2825,9 +2750,7 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
             baseline_snapshot=superseded_baseline,
             confirm_result={
                 "source_batch_id": "batch-ramp",
-                "ramp_reconciliation": {
-                    "source_batch_id": "batch-ramp"
-                },
+                "ramp_reconciliation": {"source_batch_id": "batch-ramp"},
                 "queued_jobs": [
                     {
                         key: value
@@ -2918,6 +2841,87 @@ def test_live_desktop_load_view_quiesces_prior_snapshot_worker() -> None:
     assert mod.LiveDesktop.load_view(desktop, "cost_summary") is snapshot
 
 
+def test_live_desktop_reuses_scoped_startup_snapshot_without_second_request() -> None:
+    mod = _load_module()
+    from costflow.views.grid_columns import ViewMode
+
+    requests: list[object] = []
+    cancelled: list[bool] = []
+    snapshot = object()
+    window = SimpleNamespace(
+        _v2_view_mode=ViewMode.COST_SUMMARY,
+        _v2_cloud_snapshot=None,
+        _v2_cloud_snapshot_worker=SimpleNamespace(isRunning=lambda: True),
+        _v2_cloud_publication_error="",
+        _v2_cloud_fail_closed_reason="",
+        _v2_request_authoritative_view=lambda mode: requests.append(mode),
+        _v2_cancel_cloud_change_listener=lambda: cancelled.append(True),
+    )
+    calls = 0
+
+    def process_events() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            window._v2_cloud_snapshot = snapshot
+
+    desktop = SimpleNamespace(
+        window=window,
+        app=SimpleNamespace(processEvents=process_events),
+        contract=SimpleNamespace(timeout_seconds=0.2),
+    )
+
+    assert (
+        mod.LiveDesktop.load_view(
+            desktop,
+            "cost_summary",
+            keep_change_listener=True,
+            reuse_inflight=True,
+        )
+        is snapshot
+    )
+    assert requests == []
+    assert cancelled == []
+
+
+def test_live_desktop_starts_one_scoped_request_when_no_startup_snapshot_exists() -> None:
+    mod = _load_module()
+
+    requests: list[object] = []
+    snapshot = object()
+    window = SimpleNamespace(
+        _v2_view_mode=None,
+        _v2_cloud_snapshot=None,
+        _v2_cloud_snapshot_worker=None,
+        _v2_cloud_publication_error="",
+        _v2_cloud_fail_closed_reason="",
+        _v2_cancel_cloud_change_listener=lambda: None,
+    )
+
+    def request(mode) -> bool:
+        requests.append(mode)
+        window._v2_cloud_snapshot = snapshot
+        return True
+
+    window._v2_request_authoritative_view = request
+    desktop = SimpleNamespace(
+        window=window,
+        app=SimpleNamespace(processEvents=lambda: None),
+        contract=SimpleNamespace(timeout_seconds=0.2),
+    )
+
+    assert (
+        mod.LiveDesktop.load_view(
+            desktop,
+            "cost_summary",
+            keep_change_listener=True,
+            reuse_inflight=True,
+        )
+        is snapshot
+    )
+    assert len(requests) == 1
+
+
 def test_live_desktop_load_view_preserves_safe_publication_failure_code() -> None:
     mod = _load_module()
     window = SimpleNamespace(
@@ -2941,8 +2945,7 @@ def test_live_desktop_load_view_preserves_safe_publication_failure_code() -> Non
     with pytest.raises(
         mod.RuntimeEvidenceError,
         match=(
-            "authority_view_publication_rejected:"
-            "cost_summary:financial_contract_scope_mismatch"
+            "authority_view_publication_rejected:cost_summary:financial_contract_scope_mismatch"
         ),
     ):
         mod.LiveDesktop.load_view(desktop, "cost_summary")
@@ -3002,6 +3005,13 @@ def test_live_desktop_binds_real_account_to_window_session() -> None:
     assert session.is_offline is False
 
 
+def test_phase3_live_desktop_http_client_ignores_machine_proxy_environment() -> None:
+    mod = _load_module()
+    source = inspect.getsource(mod.LiveDesktop.__init__)
+
+    assert "trust_env=False" in source
+
+
 def test_phase3_cloud_facade_supports_mainwindow_presence_lifecycle() -> None:
     mod = _load_module()
     account = mod.AccountSpec(
@@ -3053,9 +3063,7 @@ def test_ramp_focused_observation_preserves_raw_cross_layer_evidence() -> None:
     fixture = mod.ImportFixture(
         "source_ramp",
         Path("download1.csv"),
-        (
-            "05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"
-        ),
+        ("05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"),
         "snapshot",
         "other_ramp",
     )
@@ -3075,9 +3083,7 @@ def test_ramp_focused_observation_preserves_raw_cross_layer_evidence() -> None:
         authority_counters=_zero_authority_counters(mod),
     )
 
-    assert observation["schema"] == (
-        "costflow.ramp_focused_staging.observation.v1"
-    )
+    assert observation["schema"] == ("costflow.ramp_focused_staging.observation.v1")
     assert observation["formal_terminal"] is False
     assert observation["release_binding"] is None
     assert observation["qt_preview"] == preview
@@ -3105,18 +3111,13 @@ def test_ramp_focused_continuation_binds_persisted_run_without_token(
     fixture = mod.ImportFixture(
         "source_ramp",
         Path("download1.csv"),
-        (
-            "05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"
-        ),
+        ("05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"),
         "snapshot",
         "other_ramp",
     )
     run_id = "6bb2efa8-cbbd-42d6-bef8-e69de29b5872"
     source_batch_id = "batch-other"
-    queued_jobs = [
-        dict(row)
-        for row in inputs["projection_delivery"]["queued_jobs"]
-    ]
+    queued_jobs = [dict(row) for row in inputs["projection_delivery"]["queued_jobs"]]
     result = {
         **inputs["confirm_result"],
         "operation_id": "operation-import",
@@ -3164,9 +3165,7 @@ def test_ramp_focused_continuation_binds_persisted_run_without_token(
     assert "preview_token" not in recovered["events"][0]["payload"]
     assert recovered["events"][2]["payload"]["status"] == "succeeded"
     assert recovered["receipt"]["no_second_upload"] is True
-    assert recovered["receipt"]["queued_job_ids"] == sorted(
-        row["job_id"] for row in queued_jobs
-    )
+    assert recovered["receipt"]["queued_job_ids"] == sorted(row["job_id"] for row in queued_jobs)
 
     continuation["queued_job_readback"][0]["status"] = "succeeded"
     path.write_text(json.dumps(continuation), encoding="utf-8")
@@ -3193,16 +3192,11 @@ def test_construction_ramp_continuation_uses_expected_legacy_binding(
     fixture = mod.ImportFixture(
         "source_ramp",
         Path("download2.csv"),
-        (
-            "e0c16e200573ae6eaa5e371607c3b90e5184de5ee90c68bb3738ed58c4e095aa"
-        ),
+        ("e0c16e200573ae6eaa5e371607c3b90e5184de5ee90c68bb3738ed58c4e095aa"),
         "snapshot",
         "construction_ramp",
     )
-    queued_jobs = [
-        dict(row)
-        for row in inputs["projection_delivery"]["queued_jobs"]
-    ]
+    queued_jobs = [dict(row) for row in inputs["projection_delivery"]["queued_jobs"]]
     result = {
         **inputs["confirm_result"],
         "operation_id": "operation-construction",
@@ -3294,21 +3288,22 @@ def test_ramp_focused_continuation_is_passed_to_existing_driver_action(
     contract_path = tmp_path / "continuation.json"
     output = tmp_path / "continued.json"
 
-    assert mod.main(
-        [
-            "--action",
-            "ramp-focused-observe",
-            "--scenario",
-            str(tmp_path / "scenario.json"),
-            "--observation",
-            str(contract_path),
-            "--output",
-            str(output),
-        ]
-    ) == 0
-    assert json.loads(output.read_text(encoding="utf-8")) == {
-        "schema": "continued"
-    }
+    assert (
+        mod.main(
+            [
+                "--action",
+                "ramp-focused-observe",
+                "--scenario",
+                str(tmp_path / "scenario.json"),
+                "--observation",
+                str(contract_path),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(output.read_text(encoding="utf-8")) == {"schema": "continued"}
     assert observed == {
         "path": contract_path,
         "fixture": fixture,
@@ -3322,9 +3317,7 @@ def test_ramp_focused_continuation_is_passed_to_existing_driver_action(
     ("mutate", "error"),
     [
         (
-            lambda row: row["authority_counters"].update(
-                shared_business_writes=1
-            ),
+            lambda row: row["authority_counters"].update(shared_business_writes=1),
             "ramp_focused_local_authority_nonzero",
         ),
         (
@@ -3332,9 +3325,7 @@ def test_ramp_focused_continuation_is_passed_to_existing_driver_action(
             "ramp_focused_observation_contract_mismatch",
         ),
         (
-            lambda row: row["second_client_readback"].update(
-                collection_snapshot_hash="0" * 64
-            ),
+            lambda row: row["second_client_readback"].update(collection_snapshot_hash="0" * 64),
             "ramp_focused_cross_layer_invalid",
         ),
     ],
@@ -3353,9 +3344,7 @@ def test_ramp_focused_observation_fails_closed_after_resealed_tampering(
         fixture=mod.ImportFixture(
             "source_ramp",
             Path("download1.csv"),
-            (
-                "05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"
-            ),
+            ("05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"),
             "snapshot",
             "other_ramp",
         ),
@@ -3406,9 +3395,7 @@ def test_ramp_focused_post_bind_uses_exact_release_identity_without_import(
         fixture=mod.ImportFixture(
             "source_ramp",
             Path("download1.csv"),
-            (
-                "05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"
-            ),
+            ("05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6"),
             "snapshot",
             "other_ramp",
         ),
@@ -3483,24 +3470,23 @@ def test_ramp_focused_post_bind_uses_exact_release_identity_without_import(
         "schema": "costflow.ramp_focused_staging.provenance.v1",
         "binding_mode": "dirty_phase3_observation_bound_post_exact_h",
         "raw_observation_artifact": observation_artifact,
-        "raw_observation_sha256": historical_observation[
-            "observation_sha256"
-        ],
+        "raw_observation_sha256": historical_observation["observation_sha256"],
         "producer_driver": historical_observation["driver"],
         "binding_driver": mod._driver_descriptor(),
-        "semantic_validation": (
-            "current_cross_layer_validator_without_import_replay"
-        ),
+        "semantic_validation": ("current_cross_layer_validator_without_import_replay"),
     }
     from business_api.ramp_legacy_migration import (
         validate_phase3_ramp_focused_staging_receipt,
     )
 
-    assert validate_phase3_ramp_focused_staging_receipt(
-        contract=inputs["contract"],
-        receipt=bound,
-        expected_binding=inputs["release_binding"],
-    ) == bound
+    assert (
+        validate_phase3_ramp_focused_staging_receipt(
+            contract=inputs["contract"],
+            receipt=bound,
+            expected_binding=inputs["release_binding"],
+        )
+        == bound
+    )
 
     tampered_artifact = {
         **observation_artifact,
@@ -3526,17 +3512,11 @@ def _controlled_snapshot(
 ) -> dict:
     return {
         "revision": revision,
-        "collection_snapshot_hash": hashlib.sha256(
-            marker.encode("utf-8")
-        ).hexdigest(),
-        "form_active_counts": (
-            {"other_ramp": count} if count else {}
-        ),
+        "collection_snapshot_hash": hashlib.sha256(marker.encode("utf-8")).hexdigest(),
+        "form_active_counts": ({"other_ramp": count} if count else {}),
         "collection_active_count": count,
         "projection_revision": f"source_transactions:{revision}",
-        "aggregate_hash": hashlib.sha256(
-            f"aggregate:{marker}".encode()
-        ).hexdigest(),
+        "aggregate_hash": hashlib.sha256(f"aggregate:{marker}".encode()).hexdigest(),
         "page_count": 1,
     }
 
@@ -3648,9 +3628,7 @@ def _controlled_fake_step(
         "receipt_status": "applied",
         "ambiguous_matches": [],
         "resolved_ambiguities": (
-            [{"resolution": "all_as_new"}]
-            if spec.resolution_mode == "all_as_new"
-            else []
+            [{"resolution": "all_as_new"}] if spec.resolution_mode == "all_as_new" else []
         ),
         "duplicate_multiset": duplicate,
         "manual_overlay_impacts": impacts,
@@ -3669,9 +3647,7 @@ def _controlled_fake_step(
                 }
             }
         )
-    previews.append(
-        {"report": {"identity_reconciliation": final_reconciliation}}
-    )
+    previews.append({"report": {"identity_reconciliation": final_reconciliation}})
     events = []
     for preview in previews:
         events.extend(
@@ -3774,9 +3750,7 @@ def test_ramp_focused_replay_observation_proves_exact_audit_only_state() -> None
     assert observation["confirm_facts"]["business_changed"] is False
     assert observation["confirm_facts"]["queued_jobs"] == []
     assert observation["before_readback"] == observation["after_readback"]
-    assert observation["driver"]["sha256"] == hashlib.sha256(
-        SCRIPT.read_bytes()
-    ).hexdigest()
+    assert observation["driver"]["sha256"] == hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
 
     changed = copy.deepcopy(observation)
     changed.pop("observation_sha256")
@@ -3823,9 +3797,7 @@ def test_ramp_prepare_generates_exact_focused_and_controlled_input_matrix(
     mod = _load_module()
     prepare_path = _ramp_prepare_contract(tmp_path)
     raw_prepare = json.loads(prepare_path.read_text(encoding="utf-8"))
-    declared_by_form = {
-        row["form_key"]: row for row in raw_prepare["real_inputs"]
-    }
+    declared_by_form = {row["form_key"]: row for row in raw_prepare["real_inputs"]}
 
     def accept_real_input(raw, *, expected_form_key):
         declared = declared_by_form[expected_form_key]
@@ -3854,20 +3826,21 @@ def test_ramp_prepare_generates_exact_focused_and_controlled_input_matrix(
     )
     output = tmp_path / "prepared"
 
-    assert mod.main(
-        [
-            "--action",
-            "ramp-focused-prepare",
-            "--scenario",
-            str(prepare_path),
-            "--output",
-            str(output),
-        ]
-    ) == 0
-
-    manifest = json.loads(
-        (output / "prepare-manifest.json").read_text(encoding="utf-8")
+    assert (
+        mod.main(
+            [
+                "--action",
+                "ramp-focused-prepare",
+                "--scenario",
+                str(prepare_path),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
     )
+
+    manifest = json.loads((output / "prepare-manifest.json").read_text(encoding="utf-8"))
     expected_hash = manifest.pop("manifest_sha256")
     assert expected_hash == mod._namespaced_sha(
         "ramp.phase3.prepared-inputs.v1",
@@ -3875,18 +3848,15 @@ def test_ramp_prepare_generates_exact_focused_and_controlled_input_matrix(
     )
     assert manifest["schema"] == mod.RAMP_FOCUSED_PREPARED_SCHEMA
     assert manifest["formal_terminal"] is False
-    assert [
-        row["form_key"] for row in manifest["focused_scenarios"]
-    ] == ["other_ramp", "construction_ramp"]
-    assert [
-        row["input_row_count"] for row in manifest["focused_scenarios"]
-    ] == [3_100, 520]
-    assert manifest["controlled_case_registry"] == (
-        mod.ramp_controlled_case_registry()
-    )
-    assert [
-        row["case_id"] for row in manifest["controlled_case_scenarios"]
-    ] == manifest["controlled_case_registry"]["case_ids"]
+    assert [row["form_key"] for row in manifest["focused_scenarios"]] == [
+        "other_ramp",
+        "construction_ramp",
+    ]
+    assert [row["input_row_count"] for row in manifest["focused_scenarios"]] == [3_100, 520]
+    assert manifest["controlled_case_registry"] == (mod.ramp_controlled_case_registry())
+    assert [row["case_id"] for row in manifest["controlled_case_scenarios"]] == manifest[
+        "controlled_case_registry"
+    ]["case_ids"]
 
     for row in manifest["focused_scenarios"]:
         scenario_path = Path(row["scenario_path"])
@@ -3894,9 +3864,7 @@ def test_ramp_prepare_generates_exact_focused_and_controlled_input_matrix(
         assert scenario["database_scope"] == {
             "mode": "disposable_ramp_candidate",
             "database_fingerprint": "c" * 64,
-            "database_fingerprint_env": (
-                "CANDIDATE_DATABASE_FINGERPRINT"
-            ),
+            "database_fingerprint_env": ("CANDIDATE_DATABASE_FINGERPRINT"),
         }
         assert scenario["imports"][0]["form_key"] == row["form_key"]
         assert mod._sha256(scenario_path) == row["scenario_sha256"]
@@ -3912,9 +3880,7 @@ def test_ramp_prepare_generates_exact_focused_and_controlled_input_matrix(
             scenario_path,
             case_id=row["case_id"],
         )
-        expected_slots = {
-            step.fixture_slot for step in scenario.case.steps
-        }
+        expected_slots = {step.fixture_slot for step in scenario.case.steps}
         assert set(scenario.fixtures) == expected_slots
         assert {item["slot"] for item in row["case_inputs"]} == expected_slots
         assert mod._sha256(scenario_path) == row["scenario_sha256"]
@@ -3985,9 +3951,7 @@ def test_ramp_prepare_controlled_fixtures_encode_required_case_semantics(
         target = parsed[case_id]["target"]
         assert len(baseline) == 2
         assert len({row.canonical_fingerprint for row in baseline}) == 1
-        assert baseline[0].canonical_fingerprint == (
-            target[0].canonical_fingerprint
-        )
+        assert baseline[0].canonical_fingerprint == (target[0].canonical_fingerprint)
         assert len({row.canonical_content_hash for row in baseline}) == 2
 
     omission = parsed["form_scope_omission_retire"]
@@ -3995,9 +3959,7 @@ def test_ramp_prepare_controlled_fixtures_encode_required_case_semantics(
         row.canonical_content_hash for row in omission["baseline"]
     }
     reactivation = parsed["retired_reactivate"]
-    assert {
-        row.canonical_content_hash for row in reactivation["restore"]
-    } == {
+    assert {row.canonical_content_hash for row in reactivation["restore"]} == {
         row.canonical_content_hash for row in reactivation["baseline"]
     }
 
@@ -4006,15 +3968,11 @@ def test_ramp_prepare_controlled_fixtures_encode_required_case_semantics(
     ("mutation", "error"),
     [
         (
-            lambda raw: raw["runtime"].update(
-                api_url="https://api.costflowx.com/business-api"
-            ),
+            lambda raw: raw["runtime"].update(api_url="https://api.costflowx.com/business-api"),
             "authority_target_not_loopback",
         ),
         (
-            lambda raw: raw["database_scopes"]["controlled"].update(
-                database_fingerprint="c" * 64
-            ),
+            lambda raw: raw["database_scopes"]["controlled"].update(database_fingerprint="c" * 64),
             "ramp_focused_prepare_database_scope_invalid",
         ),
         (
@@ -4038,15 +3996,14 @@ def test_ramp_prepare_fails_closed_without_partial_output(
     raw = json.loads(prepare_path.read_text(encoding="utf-8"))
     mutation(raw)
     prepare_path.write_text(json.dumps(raw), encoding="utf-8")
+
     def accept_real_input(raw, *, expected_form_key):
         expected = mod._PHASE3_RAMP_FIXED_INPUTS[expected_form_key]
         if (
             raw.get("input_row_count") != expected["input_row_count"]
             or raw.get("sha256") != expected["sha256"]
         ):
-            raise mod.DriverContractError(
-                "ramp_focused_prepare_real_input_invalid"
-            )
+            raise mod.DriverContractError("ramp_focused_prepare_real_input_invalid")
         return {
             **dict(raw),
             "form_key": expected_form_key,
@@ -4076,16 +4033,19 @@ def test_ramp_prepare_cli_never_overwrites_existing_directory(
     marker = output / "preserved.txt"
     marker.write_text("preserved", encoding="utf-8")
 
-    assert mod.main(
-        [
-            "--action",
-            "ramp-focused-prepare",
-            "--scenario",
-            str(prepare_path),
-            "--output",
-            str(output),
-        ]
-    ) == 2
+    assert (
+        mod.main(
+            [
+                "--action",
+                "ramp-focused-prepare",
+                "--scenario",
+                str(prepare_path),
+                "--output",
+                str(output),
+            ]
+        )
+        == 2
+    )
     assert marker.read_text(encoding="utf-8") == "preserved"
 
 
@@ -4115,9 +4075,7 @@ def test_ramp_prepare_publish_race_preserves_competing_target(
     mod = _load_module()
     prepare_path = _ramp_prepare_contract(tmp_path)
     raw_prepare = json.loads(prepare_path.read_text(encoding="utf-8"))
-    declared_by_form = {
-        row["form_key"]: row for row in raw_prepare["real_inputs"]
-    }
+    declared_by_form = {row["form_key"]: row for row in raw_prepare["real_inputs"]}
 
     def accept_real_input(raw, *, expected_form_key):
         declared = declared_by_form[expected_form_key]
@@ -4151,9 +4109,7 @@ def test_ramp_prepare_publish_race_preserves_competing_target(
         mod.prepare_ramp_focused_inputs(prepare_path, output)
 
     assert marker.read_text(encoding="utf-8") == "preserved"
-    assert not (
-        tmp_path / ".prepared.ramp-focused-prepare.claim"
-    ).exists()
+    assert not (tmp_path / ".prepared.ramp-focused-prepare.claim").exists()
 
 
 def test_controlled_case_registry_evaluates_every_step_without_caller_results(
@@ -4189,10 +4145,13 @@ def test_controlled_case_registry_evaluates_every_step_without_caller_results(
                 before_count=count,
             )
             steps.append(raw)
-            assert mod.evaluate_ramp_controlled_step(
-                spec,
-                raw,
-            )["expectations_satisfied"] is True
+            assert (
+                mod.evaluate_ramp_controlled_step(
+                    spec,
+                    raw,
+                )["expectations_satisfied"]
+                is True
+            )
         preparations = (
             [
                 {
@@ -4229,10 +4188,13 @@ def test_controlled_case_registry_evaluates_every_step_without_caller_results(
         assert observation["formal_terminal"] is False
         assert observation["expectation_evaluation"]["satisfied"] is True
         assert observation["registry"] == mod.ramp_controlled_case_registry()
-        assert mod.validate_ramp_controlled_case_observation(
-            observation,
-            scenario=scenario,
-        ) == observation
+        assert (
+            mod.validate_ramp_controlled_case_observation(
+                observation,
+                scenario=scenario,
+            )
+            == observation
+        )
 
 
 @pytest.mark.parametrize(
@@ -4243,9 +4205,7 @@ def test_controlled_case_registry_evaluates_every_step_without_caller_results(
             "caller_result_field_forbidden",
         ),
         (
-            lambda raw: raw["validation_scope"].update(
-                database_fingerprint="b" * 64
-            ),
+            lambda raw: raw["validation_scope"].update(database_fingerprint="b" * 64),
             "ramp_controlled_validation_scope_invalid",
         ),
         (
@@ -4302,9 +4262,7 @@ def test_controlled_case_loader_rejects_tampered_fixture_with_resealed_hash(
         encoding="utf-8",
         newline="",
     )
-    raw["case_inputs"][0]["sha256"] = hashlib.sha256(
-        fixture_path.read_bytes()
-    ).hexdigest()
+    raw["case_inputs"][0]["sha256"] = hashlib.sha256(fixture_path.read_bytes()).hexdigest()
     path.write_text(json.dumps(raw), encoding="utf-8")
     monkeypatch.setenv("TOKEN_A", "secret-a")
     monkeypatch.setenv("TOKEN_B", "secret-b")
@@ -4612,7 +4570,31 @@ def test_cli_writes_structured_red_when_runtime_capability_is_missing(tmp_path) 
     assert payload["ready"] is False
     assert payload["classification"] == "UNRESOLVED"
     assert payload["error_code"] == "scenario_unreadable"
+    assert payload["error_detail"] == "scenario_unreadable"
     assert "traceback" not in payload
+
+
+def test_structured_red_sanitizes_secret_bearing_error_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _load_module()
+    monkeypatch.setenv("COSTFLOW_PHASE3_TOKEN_A", "local-secret-token")
+    monkeypatch.setenv(
+        "BUSINESS_DB_DSN",
+        "postgresql://actor:local-secret-password@127.0.0.1:5432/db",
+    )
+
+    payload = mod._structured_red(
+        action="ramp-focused-observe",
+        identity="source_ramp",
+        error=RuntimeError(
+            "Bearer local-secret-token postgresql://actor:local-secret-password@127.0.0.1:5432/db"
+        ),
+    )
+
+    assert "local-secret-token" not in payload["error_detail"]
+    assert "local-secret-password" not in payload["error_detail"]
+    assert "[REDACTED]" in payload["error_detail"]
 
 
 def test_ramp_focused_bind_cli_never_runs_import(
@@ -4680,9 +4662,7 @@ def test_ramp_focused_bind_cli_never_runs_import(
     )
 
     assert exit_code == 0
-    assert json.loads(output.read_text(encoding="utf-8"))["binding"] == (
-        release_binding
-    )
+    assert json.loads(output.read_text(encoding="utf-8"))["binding"] == (release_binding)
 
 
 def test_ramp_focused_cli_never_overwrites_existing_output(tmp_path: Path) -> None:
@@ -4765,9 +4745,7 @@ def test_new_ramp_raw_cli_modes_dispatch_without_formal_terminal(
     monkeypatch.setattr(
         mod,
         "load_ramp_controlled_case_scenario",
-        lambda _path, *, case_id: (
-            calls.append(("load_case", case_id)) or controlled
-        ),
+        lambda _path, *, case_id: calls.append(("load_case", case_id)) or controlled,
     )
     monkeypatch.setattr(
         mod,
@@ -4788,31 +4766,37 @@ def test_new_ramp_raw_cli_modes_dispatch_without_formal_terminal(
     monkeypatch.setattr(mod, "_release_ui_runtime_resources", lambda: None)
 
     replay_output = tmp_path / "replay.json"
-    assert mod.main(
-        [
-            "--action",
-            "ramp-focused-replay-observe",
-            "--identity",
-            "source_ramp",
-            "--scenario",
-            str(tmp_path / "scenario.json"),
-            "--output",
-            str(replay_output),
-        ]
-    ) == 0
+    assert (
+        mod.main(
+            [
+                "--action",
+                "ramp-focused-replay-observe",
+                "--identity",
+                "source_ramp",
+                "--scenario",
+                str(tmp_path / "scenario.json"),
+                "--output",
+                str(replay_output),
+            ]
+        )
+        == 0
+    )
     case_output = tmp_path / "case.json"
-    assert mod.main(
-        [
-            "--action",
-            "ramp-focused-case-observe",
-            "--identity",
-            "same_link_multi_fee",
-            "--scenario",
-            str(tmp_path / "controlled.json"),
-            "--output",
-            str(case_output),
-        ]
-    ) == 0
+    assert (
+        mod.main(
+            [
+                "--action",
+                "ramp-focused-case-observe",
+                "--identity",
+                "same_link_multi_fee",
+                "--scenario",
+                str(tmp_path / "controlled.json"),
+                "--output",
+                str(case_output),
+            ]
+        )
+        == 0
+    )
 
     assert json.loads(replay_output.read_text(encoding="utf-8")) == {
         "formal_terminal": False,
@@ -5069,9 +5053,7 @@ def test_controlled_runner_quiesces_unrelated_startup_workers(
         lambda **_kwargs: {"controlled": True},
     )
 
-    assert mod.run_ramp_controlled_case(scenario, tmp_path) == {
-        "controlled": True
-    }
+    assert mod.run_ramp_controlled_case(scenario, tmp_path) == {"controlled": True}
     assert quiesced == [
         ("host", "ramp_controlled_host_startup_worker_timeout"),
         ("second", "ramp_controlled_second_startup_worker_timeout"),
@@ -5079,6 +5061,184 @@ def test_controlled_runner_quiesces_unrelated_startup_workers(
     assert closed == ["second", "host", "factory"]
     assert resources_released == [True]
     assert diagnostics_quiesced == [30]
+
+
+def test_focused_runner_quiesces_startup_workers_before_projection_baseline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _load_module()
+    quiesced: list[tuple[str, str]] = []
+    closed: list[str] = []
+    resources_released: list[bool] = []
+    diagnostics_quiesced: list[float] = []
+    fixture = mod.ImportFixture(
+        "source_ramp",
+        Path("download1.csv"),
+        "05f88bbc9a394442f4b34a0528cfc8fae74c7628bfe5694e5bcf657db565c3b6",
+        "snapshot",
+        "other_ramp",
+    )
+    contract = SimpleNamespace(
+        accounts=(object(), object()),
+        imports={"source_ramp": fixture},
+        project_id="B001",
+        timeout_seconds=30,
+    )
+    scenario = SimpleNamespace(
+        driver=contract,
+        staging_contract={"contract_id": "phase3"},
+    )
+
+    class Desktop:
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.window = SimpleNamespace()
+
+        def load_view(
+            self,
+            view_key: str,
+            *,
+            keep_change_listener: bool,
+            reuse_inflight: bool,
+            wait_timeout_seconds: float,
+        ):
+            assert self.name == "second"
+            assert view_key == "cost_summary"
+            assert keep_change_listener is True
+            assert reuse_inflight is True
+            assert wait_timeout_seconds == 120.0
+            assert quiesced == []
+            return object()
+
+        def close(self) -> None:
+            closed.append(self.name)
+
+    second = Desktop("second")
+    host = Desktop("host")
+
+    class Factory:
+        def __init__(self, _app) -> None:
+            self._desktops = iter((second, host))
+            self._build_count = 0
+
+        def build(self, **kwargs):
+            self._build_count += 1
+            if self._build_count == 1:
+                assert kwargs["authority_project_id"] == "__org__"
+                assert kwargs["initial_selected_project_ids"] == ("B001",)
+            return next(self._desktops)
+
+        def close(self) -> None:
+            closed.append("factory")
+
+    class Instrumentation:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+    monkeypatch.setattr(mod, "validate_import_fixture", lambda _fixture: None)
+    monkeypatch.setattr(mod, "_qt_app", lambda: object())
+    monkeypatch.setattr(mod, "DesktopFactory", Factory)
+    monkeypatch.setattr(mod, "AuthorityInstrumentation", Instrumentation)
+
+    class ProjectionObserver:
+        def __init__(self, desktop) -> None:
+            assert desktop is second
+
+        def begin(self) -> None:
+            assert quiesced == [("host", "ramp_focused_host_startup_worker_timeout")]
+            raise RuntimeError("projection-observer-probe")
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(mod, "Phase3ProjectionObserver", ProjectionObserver)
+    monkeypatch.setattr(
+        mod,
+        "_quiesce_live_desktop_for_phase3_action",
+        lambda desktop, *, error_code: quiesced.append((desktop.name, error_code)),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_release_ui_runtime_resources",
+        lambda: resources_released.append(True),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_quiesce_phase3_diagnostic_threads",
+        lambda *, timeout_seconds: diagnostics_quiesced.append(timeout_seconds),
+    )
+
+    with pytest.raises(RuntimeError, match="projection-observer-probe"):
+        mod.run_ramp_focused(scenario, tmp_path)
+
+    assert closed == ["second", "host", "factory"]
+    assert resources_released == [True]
+    assert diagnostics_quiesced == [30]
+
+
+def test_live_desktop_applies_initial_project_scope_after_runtime_configuration() -> None:
+    mod = _load_module()
+    source = inspect.getsource(mod.LiveDesktop.__init__)
+
+    configure_at = source.index("self.window._v2_configure_cloud_runtime(")
+    initial_scope_at = source.index("self.window._v2_cloud_selected_project_ids = tuple(")
+    show_at = source.index("self.window.show()")
+
+    assert configure_at < initial_scope_at < show_at
+
+
+def test_live_desktop_binds_loopback_facade_before_database_initialization() -> None:
+    mod = _load_module()
+    source = inspect.getsource(mod.LiveDesktop.__init__)
+
+    facade_at = source.index("self.window._costflow_cloud = self.facade")
+    database_at = source.index("self.window.ensure_db_only()")
+
+    assert facade_at < database_at
+
+
+def test_persisted_replay_uses_immutable_baseline_scope() -> None:
+    mod = _load_module()
+    source = inspect.getsource(mod._start_phase3_persisted_sse_replay)
+    focused_source = inspect.getsource(mod._run_import)
+
+    assert 'scope = getattr(baseline_snapshot, "scope", None)' in source
+    assert "scope_project_ids != (clean_project_id,)" in source
+    assert source.index("window._v2_cancel_cloud_change_listener()") < source.index(
+        "_phase3_persisted_replay_cursor("
+    )
+    assert "keep_change_listener=focused_import_continuation is None" in focused_source
+    delivery_source = inspect.getsource(mod._run_phase3_projection_delivery)
+    assert "historical_job_ids=tuple(sorted(skipped_succeeded_job_ids))" in (delivery_source)
+    assert "expected_job_ids=tuple(sorted(expected_ids))" in delivery_source
+
+
+def test_focused_continuation_does_not_require_a_second_ui_entry() -> None:
+    mod = _load_module()
+    source = inspect.getsource(mod._run_import)
+
+    initialized_at = source.index("entry_accepted = True")
+    continuation_at = source.index("if focused_import_continuation is not None:")
+    ui_entry_at = source.index("_record_import_callbacks(window, events)")
+
+    assert initialized_at < continuation_at < ui_entry_at
+
+
+def test_focused_runner_preserves_rejected_ui_diagnostic() -> None:
+    mod = _load_module()
+    source = inspect.getsource(mod._run_import)
+
+    assert "information_messages.append(str(text))" in source
+    assert "critical_messages.append(str(text))" in source
+    assert "ramp_focused_observer_critical:" in source
+    assert "import_ui_critical:{import_type}" in source
+    assert source.count('"critical",') == 2
+    assert 'else "no_ui_diagnostic"' in source
+    assert "import_ui_entry_rejected:{import_type}:{detail}" in source
 
 
 def test_phase3_diagnostic_threads_are_joined_before_evidence_exit() -> None:
@@ -5177,15 +5337,11 @@ def test_controlled_runner_releases_desktops_before_qt_runtime_cleanup(
 
     def release_resources():
         gc.collect()
-        released_before_cleanup.append(
-            [reference() is None for reference in desktop_refs]
-        )
+        released_before_cleanup.append([reference() is None for reference in desktop_refs])
 
     monkeypatch.setattr(mod, "_release_ui_runtime_resources", release_resources)
 
-    assert mod.run_ramp_controlled_case(scenario, tmp_path) == {
-        "controlled": True
-    }
+    assert mod.run_ramp_controlled_case(scenario, tmp_path) == {"controlled": True}
     assert released_before_cleanup == [[True, True]]
 
 
@@ -5255,9 +5411,7 @@ def test_controlled_qt_step_binds_input_and_code_owned_expectation_with_fakes(
     monkeypatch.setattr(
         mod,
         "_second_client_ramp_readback",
-        lambda _desktop, *, expected_revision: copy.deepcopy(
-            next(readbacks)
-        ),
+        lambda _desktop, *, expected_revision: copy.deepcopy(next(readbacks)),
     )
     monkeypatch.setattr(
         mod,
@@ -5307,15 +5461,14 @@ def test_controlled_qt_step_binds_input_and_code_owned_expectation_with_fakes(
     }
 
     def invoke(_window, _fixture):
+        from PyQt6.QtWidgets import QMessageBox
+
+        QMessageBox.critical(None, "Controlled import", "controlled critical")
         recorded["events"].extend(
             [
                 {
                     "event": "preview_ready",
-                    "payload": {
-                        "report": {
-                            "identity_reconciliation": preview_reconciliation
-                        }
-                    },
+                    "payload": {"report": {"identity_reconciliation": preview_reconciliation}},
                 },
                 {"event": "confirm_submitted", "run_id": "run"},
                 {
@@ -5330,12 +5483,8 @@ def test_controlled_qt_step_binds_input_and_code_owned_expectation_with_fakes(
                         "ramp_reconciliation": confirm_reconciliation,
                         "authoritative_readback": {
                             "collection_active_count": 2,
-                            "collection_snapshot_hash": after[
-                                "collection_snapshot_hash"
-                            ],
-                            "form_active_counts": {
-                                "other_ramp": 2
-                            },
+                            "collection_snapshot_hash": after["collection_snapshot_hash"],
+                            "form_active_counts": {"other_ramp": 2},
                         },
                     },
                 },
@@ -5358,10 +5507,14 @@ def test_controlled_qt_step_binds_input_and_code_owned_expectation_with_fakes(
         "form_key": "other_ramp",
     }
     assert raw["setup_errors"] == []
-    assert mod.evaluate_ramp_controlled_step(
-        spec,
-        raw,
-    )["expectations_satisfied"] is True
+    assert raw["critical_messages"] == ["controlled critical"]
+    assert (
+        mod.evaluate_ramp_controlled_step(
+            spec,
+            raw,
+        )["expectations_satisfied"]
+        is True
+    )
 
 
 def test_formal_import_mode_does_not_call_new_ramp_raw_loaders(
@@ -5388,25 +5541,26 @@ def test_formal_import_mode_does_not_call_new_ramp_raw_loaders(
     monkeypatch.setattr(
         mod,
         "load_ramp_controlled_case_scenario",
-        lambda *_args, **_kwargs: pytest.fail(
-            "formal mode called controlled loader"
-        ),
+        lambda *_args, **_kwargs: pytest.fail("formal mode called controlled loader"),
     )
     monkeypatch.setattr(mod, "_release_ui_runtime_resources", lambda: None)
     output = tmp_path / "formal.json"
 
-    assert mod.main(
-        [
-            "--action",
-            "import",
-            "--identity",
-            "source_ramp",
-            "--scenario",
-            str(tmp_path / "formal-scenario.json"),
-            "--output",
-            str(output),
-        ]
-    ) == 0
+    assert (
+        mod.main(
+            [
+                "--action",
+                "import",
+                "--identity",
+                "source_ramp",
+                "--scenario",
+                str(tmp_path / "formal-scenario.json"),
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert payload["schema"] == "formal"
     assert payload["runtime_binding"]["commit"] == "a" * 40

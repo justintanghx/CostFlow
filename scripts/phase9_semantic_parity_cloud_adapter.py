@@ -691,6 +691,7 @@ def _semantic_master_view(
     view_key: str,
     fixture_records: Mapping[str, list[Mapping[str, Any]]],
     *,
+    project_id: str,
     revision: int,
 ) -> dict[str, Any]:
     fixture_id = _MASTER_VIEW_FIXTURE_IDS[view_key]
@@ -701,7 +702,11 @@ def _semantic_master_view(
     for raw in raw_details:
         if not isinstance(raw, Mapping) or set(raw) != set(SEMANTIC_COMPARISON_FIELDS):
             raise ProducerInputError(f"cloud_master_view_fixture_invalid:{view_key}")
+        if view_key == "contract_ledger" and str(raw.get("project") or "").strip() != project_id:
+            continue
         details.append(dict(raw))
+    if view_key == "contract_ledger" and not details:
+        raise ProducerInputError("cloud_contract_view_scope_empty")
     details.sort(key=lambda row: str(row["record_identity"]))
     footer: Mapping[str, Any] | list[Any]
     summary: dict[str, Any] = {"record_count": len(details)}
@@ -809,6 +814,7 @@ def _semantic_cloud_views(
     actual_views: Mapping[str, Mapping[str, Any]],
     oracle_cells: Mapping[str, list[Mapping[str, Any]]],
     master_fixture_records: Mapping[str, list[Mapping[str, Any]]],
+    project_id: str,
 ) -> dict[str, dict[str, Any]]:
     source_records = _semantic_records_from_cloud_pg(pg)
     source_revision = max(int(row["revision"]) for row in source_records)
@@ -835,6 +841,7 @@ def _semantic_cloud_views(
         views[view] = _semantic_master_view(
             view,
             master_fixture_records,
+            project_id=project_id,
             revision=source_revision,
         )
     finance_contracts = {
@@ -1961,7 +1968,7 @@ def _seed_finance_fixture_payment_leaves(
                   recognized_cost_code_desc,split_amount,source_batch_id,output_revision,
                   split_basis,warning_flags
                 ) values('local',%s,%s,%s,%s,3,%s,true,'Golden Project','golden-cost-code',
-                         %s,'matched','Golden Project','golden-cost-code','matched',
+                         %s,'confirmed','Golden Project','golden-cost-code','confirmed',
                          'Golden Cost',%s,%s,1,'semantic-finance-fixture','[]'::jsonb)""",
                 (
                     source_key,
@@ -2959,18 +2966,10 @@ def main(argv: list[str] | None = None) -> int:
         _wait_for_operation_jobs(dsn, run_id=run_id)
         if contract_primary_target is None:
             raise ProducerInputError("contract_authoritative_readback_missing")
-        try:
-            pg = _pg_readback(
-                dsn,
-                run_id=run_id,
-                contract_target=contract_primary_target,
-                parent_amounts=parent_amounts,
-            )
-        finally:
-            cost_code_fixture_cleanup = _cleanup_cost_code_operation_fixtures(
-                dsn,
-                codes=cost_code_fixture_ids,
-            )
+        cost_code_fixture_cleanup = _cleanup_cost_code_operation_fixtures(
+            dsn,
+            codes=cost_code_fixture_ids,
+        )
         finance_fixture = _setup_complex_financial_fixture(
             dsn=dsn,
             api_url=api_url,
@@ -3008,6 +3007,25 @@ def main(argv: list[str] | None = None) -> int:
                         parent_ids=off_process_parent_ids,
                     )
                 )
+        # Mutation and finance probes intentionally exercise projection jobs.
+        # Their source fixtures are deleted above, but the materialized
+        # projections still describe the transient fixture state.  Rebuild the
+        # complete authority only after every fixture cleanup, then take the
+        # formal PostgreSQL/read-model evidence from that restored state.
+        restored_baseline_jobs = _run_baseline_projection_jobs(
+            dsn=dsn,
+            api_url=api_url,
+            token=tokens["account_a"],
+            actor_session_id=sessions["account_a"],
+            run_id=f"{run_id}:restored",
+            api_trace=api_trace,
+        )
+        pg = _pg_readback(
+            dsn,
+            run_id=run_id,
+            contract_target=contract_primary_target,
+            parent_amounts=parent_amounts,
+        )
         raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}
         for account, token in tokens.items():
             raw_views: dict[str, Mapping[str, Any]] = {}
@@ -3170,6 +3188,7 @@ def main(argv: list[str] | None = None) -> int:
                 actual_views=clients[account]["actual_views"],
                 oracle_cells=oracle_cells,
                 master_fixture_records=fixture_records,
+                project_id=str(runtime_scope.get("project_id") or ""),
             )
         operation_evidence = {
             key: (
@@ -3259,6 +3278,15 @@ def main(argv: list[str] | None = None) -> int:
                         "output_revision": int(row["output_revision"]),
                     }
                     for row in baseline_jobs
+                ],
+                "restored_baseline_jobs": [
+                    {
+                        "job_id": str(row["job_id"]),
+                        "job_type": str(row["job_type"]),
+                        "status": str(row["status"]),
+                        "output_revision": int(row["output_revision"]),
+                    }
+                    for row in restored_baseline_jobs
                 ],
                 "finance_fixture_cleanup": finance_fixture_cleanup,
                 "off_process_fixture_cleanup": off_process_fixture_cleanup,

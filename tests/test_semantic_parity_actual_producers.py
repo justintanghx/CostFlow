@@ -423,6 +423,32 @@ def test_legacy_project_identity_map_accepts_only_unique_exact_tokens() -> None:
     assert "duplicate name" not in mapping
 
 
+def test_contract_project_identity_is_frozen_by_recognition_worker() -> None:
+    class _Db:
+        @staticmethod
+        def fetchall(_sql, _params):
+            return [
+                {"project_id": "15549 Miller Ave Fontana SCA 92336"},
+                {"project_id": "Unmatched project"},
+            ]
+
+    class _Resolver:
+        @staticmethod
+        def resolve_token(token):
+            return types.SimpleNamespace(
+                project_id=("S0063" if token == "15549 Miller Ave Fontana SCA 92336" else "")
+            )
+
+    mapping = legacy._recognized_contract_project_identities(
+        types.SimpleNamespace(db=_Db(), project_resolver=_Resolver())
+    )
+
+    assert mapping == {
+        "15549 miller ave fontana sca 92336": "S0063",
+        "unmatched project": "Unmatched project",
+    }
+
+
 def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tmp_path) -> None:
     artifact = tmp_path / "canonical.json"
     database = tmp_path / "costflow.db"
@@ -464,6 +490,8 @@ def test_legacy_isolated_worker_does_not_require_parent_scenario(monkeypatch, tm
         "oracle_root": oracle_root,
         "project_id": "project-1",
         "recognition_overlay_path": None,
+        "contract_project_identities_path": None,
+        "parent_amounts_path": None,
     }
 
 
@@ -827,6 +855,9 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     source = inspect.getsource(cloud.main)
     finance_setup = source.index("finance_fixture = _setup_complex_financial_fixture(")
     finance_readback = source.index("finance_fixture_records = _read_complex_financial_fixture(")
+    finance_cleanup = source.index("finance_fixture_cleanup = _cleanup_complex_financial_fixture(")
+    restored_baseline = source.index("restored_baseline_jobs = _run_baseline_projection_jobs(")
+    postgres_readback = source.index("pg = _pg_readback(")
     view_reads = source.index("raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}")
     wait_positions = [
         index
@@ -834,7 +865,7 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
         if source.startswith("_wait_for_operation_jobs(", index)
     ]
 
-    assert source.index("pg = _pg_readback(") < view_reads
+    assert finance_cleanup < restored_baseline < postgres_readback < view_reads
     assert len(wait_positions) == 2
     assert wait_positions[0] < finance_setup
     assert finance_setup < wait_positions[1] < finance_readback < view_reads
@@ -905,6 +936,13 @@ def test_cloud_finance_source_facts_are_approved_p1_payments(monkeypatch) -> Non
     )
     assert "flow_type,status,amount" in "".join(source_insert.split())
     assert "'Approved'" in source_insert
+    projection_insert = next(
+        statement
+        for statement, _params in statements
+        if "insert into business_flow_projection_leaf_rows" in statement.lower()
+    )
+    assert "'confirmed'" in projection_insert
+    assert "'matched'" not in projection_insert
 
 
 def test_cloud_complex_finance_fixture_failure_cleans_run_scoped_partial_state(
@@ -3174,11 +3212,25 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
                 {
                     "record_identity": "contract-1",
                     "amount": 15,
+                    "project": "project-1",
                     "contract_attribution": ["contract-1"],
                     "split_result": {"contract": {"id": "contract-1"}, "lines": []},
                 },
                 revision=4,
-            )
+            ),
+            cloud.semantic_record_from_input(
+                {
+                    "record_identity": "contract-other-project",
+                    "amount": 20,
+                    "project": "project-2",
+                    "contract_attribution": ["contract-other-project"],
+                    "split_result": {
+                        "contract": {"id": "contract-other-project"},
+                        "lines": [],
+                    },
+                },
+                revision=4,
+            ),
         ],
         "import.worker_roster.v1": [
             cloud.semantic_record_from_input(
@@ -3205,6 +3257,7 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
         },
         oracle_cells=oracle_cells,
         master_fixture_records=master_fixture_records,
+        project_id="project-1",
     )
 
     assert set(views) == set(REQUIRED_VIEW_KEYS)

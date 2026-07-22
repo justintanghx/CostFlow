@@ -111,9 +111,7 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
         ),
         encoding="utf-8",
     )
-    raw["ramp_staging_contract"] = authority._ramp_staging_contract_descriptor(
-        ramp_contract_path
-    )
+    raw["ramp_staging_contract"] = authority._ramp_staging_contract_descriptor(ramp_contract_path)
 
     def validate_test_receipt(*, payload, contract, binding, expected_form):
         assert contract == {
@@ -144,9 +142,7 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
                     "identity_version": "ramp.identity.v2",
                     "receipt_status": "applied",
                     "qt_api_postgres": True,
-                    "canonical_snapshot_sha256": raw["binding"][
-                        "canonical_snapshot_sha256"
-                    ],
+                    "canonical_snapshot_sha256": raw["binding"]["canonical_snapshot_sha256"],
                     "binding": raw["binding"],
                     "input_row_count": expected["row_count"],
                     "input_file_sha256": expected["file_sha256"],
@@ -159,9 +155,7 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
                 receipt_path,
                 expected_form=form_key,
                 binding=raw["binding"],
-                contract=authority._ramp_contract_payload(
-                    raw["ramp_staging_contract"]
-                ),
+                contract=authority._ramp_contract_payload(raw["ramp_staging_contract"]),
             )
         )
     monkeypatch.setenv("AUTHORITY_TEST_DSN", "postgresql://u:p@127.0.0.1/costflow_staging_gate")
@@ -196,10 +190,7 @@ def test_shipping_reachability_receipt_mechanically_proves_cloud_entry_guards() 
     assert receipt["sync_engine_shipping_reachable"] is False
     assert receipt["local_authority_shipping_reachable"] is False
     assert receipt["reachable_local_authority_modules"] == []
-    assert (
-        "costflow.services.cost_code_override_service"
-        in receipt["excluded_modules"]
-    )
+    assert "costflow.services.cost_code_override_service" in receipt["excluded_modules"]
     entry = receipt["entry_authority"]
     assert entry["passed"] is True
     assert all(entry["checks"].values())
@@ -252,21 +243,9 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
         "prepare_inputs": {
             "imports": {
                 row["import_type"]: {
-                    key: value
-                    for key, value in row.items()
-                    if key != "import_type"
+                    key: value for key, value in row.items() if key != "import_type"
                 }
                 for row in raw["imports"]
-            },
-            "mutations": {
-                authority._mutation_prepare_key(row["operation"], row["entity_type"]): {
-                    "request": row["request"]
-                }
-                for row in raw["mutations"]
-            },
-            "jobs": {
-                row["job_type"]: {"request": row["request"]}
-                for row in raw["jobs"]
             },
         },
     }
@@ -277,13 +256,8 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
     prepared = authority.prepare_scenario(
         seed_path,
         output,
-        ramp_staging_contract_path=Path(
-            raw["ramp_staging_contract"]["path"]
-        ),
-        ramp_receipt_paths={
-            row["form_key"]: Path(row["path"])
-            for row in raw["ramp_receipts"]
-        },
+        ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
+        ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
     )
 
     assert prepared["shipping_registry"] == authority._shipping_registry_binding()
@@ -292,6 +266,21 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
     assert len(prepared["imports"]) == 11
     assert len(prepared["mutations"]) == 63
     assert len(prepared["jobs"]) == 10
+    assert prepared["mutations"] == [
+        {
+            "operation": row["operation"],
+            "entity_type": row["entity_type"],
+            "request": row["request"],
+        }
+        for row in sorted(
+            authority.mutation_scenarios(),
+            key=lambda item: (item["operation"], item["entity_type"]),
+        )
+    ]
+    assert prepared["jobs"] == [
+        {"job_type": job_type, "request": {"job_type": job_type}}
+        for job_type in sorted(KNOWN_JOB_TYPES)
+    ]
     assert prepared["shipping_registry"]["cardinality"]["views"] == 14
     assert set(load_scenario(output).ramp_receipts) == set(authority.RAMP_FORM_INPUTS)
 
@@ -483,16 +472,12 @@ def test_formal_cli_checks_checkout_before_runtime_or_output_creation(
     monkeypatch.setattr(
         authority,
         "_assert_clean_checkout",
-        lambda _binding: (_ for _ in ()).throw(
-            TerminalInputError("checkout_commit_mismatch")
-        ),
+        lambda _binding: (_ for _ in ()).throw(TerminalInputError("checkout_commit_mismatch")),
     )
     monkeypatch.setattr(
         authority,
         "run_terminal",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("runtime must not start")
-        ),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("runtime must not start")),
     )
 
     assert (
@@ -533,9 +518,7 @@ def test_checkout_binding_requires_clean_exact_head_and_tree(
 
     _assert_clean_checkout(binding, root=tmp_path)
 
-    results[("status", "--porcelain=v1", "--untracked-files=all")] = (
-        " M tracked.py\n"
-    )
+    results[("status", "--porcelain=v1", "--untracked-files=all")] = " M tracked.py\n"
     with pytest.raises(TerminalInputError, match="checkout_not_clean"):
         _assert_clean_checkout(binding, root=tmp_path)
 
@@ -626,9 +609,8 @@ def test_scenario_binds_exact_30685_snapshot_and_source_archive_path(
 
     assert scenario.binding == raw["binding"]
     assert scenario.binding["canonical_snapshot_row_count"] == 30_685
-    assert (
-        scenario.binding["source_archive_path"]
-        == str(Path(raw["binding"]["source_archive_path"]).resolve())
+    assert scenario.binding["source_archive_path"] == str(
+        Path(raw["binding"]["source_archive_path"]).resolve()
     )
 
 
@@ -849,9 +831,7 @@ def _phase3_pg_receipts() -> dict[str, dict]:
     forms = {
         "other_ramp": {
             "revision": 1,
-            "file_sha256": authority.RAMP_FORM_INPUTS["other_ramp"][
-                "file_sha256"
-            ],
+            "file_sha256": authority.RAMP_FORM_INPUTS["other_ramp"]["file_sha256"],
             "raw_hash": "1" * 64,
             "canonical_hash": "2" * 64,
             "collection_hash": "3" * 64,
@@ -863,9 +843,7 @@ def _phase3_pg_receipts() -> dict[str, dict]:
         },
         "construction_ramp": {
             "revision": 2,
-            "file_sha256": authority.RAMP_FORM_INPUTS[
-                "construction_ramp"
-            ]["file_sha256"],
+            "file_sha256": authority.RAMP_FORM_INPUTS["construction_ramp"]["file_sha256"],
             "raw_hash": "4" * 64,
             "canonical_hash": "5" * 64,
             "collection_hash": "6" * 64,
@@ -901,9 +879,7 @@ def _phase3_pg_receipts() -> dict[str, dict]:
         }
         result[form_key] = {
             "validated_receipt": {
-                "phase3_staging_binding": {
-                    "file_sha256": values["file_sha256"]
-                },
+                "phase3_staging_binding": {"file_sha256": values["file_sha256"]},
                 "preview": {
                     "raw_multiset_hash": values["raw_hash"],
                     "canonical_multiset_hash": values["canonical_hash"],
@@ -932,24 +908,14 @@ def test_real_postgres_revalidates_phase3_batches_rows_and_final_collection(
             "source_batch_id": params[0],
             "source_key": "ramp",
             "source_form_key": form_key,
-            "file_sha256": payload["phase3_staging_binding"][
-                "file_sha256"
-            ],
-            "raw_multiset_hash": payload["preview"][
-                "raw_multiset_hash"
-            ],
-            "canonical_multiset_hash": payload["preview"][
-                "canonical_multiset_hash"
-            ],
+            "file_sha256": payload["phase3_staging_binding"]["file_sha256"],
+            "raw_multiset_hash": payload["preview"]["raw_multiset_hash"],
+            "canonical_multiset_hash": payload["preview"]["canonical_multiset_hash"],
             "business_changed": True,
             "receipt_status": "applied",
             "revision": payload["confirm"]["result_revision"],
             "raw_json": {
-                "receipt": {
-                    "authoritative_readback": payload["confirm"][
-                        "authoritative_readback"
-                    ]
-                }
+                "receipt": {"authoritative_readback": payload["confirm"]["authoritative_readback"]}
             },
         }
 
@@ -1077,12 +1043,8 @@ def _zero_local_compute_probe() -> dict:
         "instrumented_ids": list(probe_contract["expected_ids"]),
         "uncovered_ids": [],
         "covered_categories": sorted(probe_contract["required_categories"]),
-        "call_counts": {
-            probe_id: 0 for probe_id in probe_contract["expected_ids"]
-        },
-        "category_call_counts": {
-            category: 0 for category in probe_contract["required_categories"]
-        },
+        "call_counts": {probe_id: 0 for probe_id in probe_contract["expected_ids"]},
+        "category_call_counts": {category: 0 for category in probe_contract["required_categories"]},
     }
 
 
@@ -1422,12 +1384,8 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert len(section["jobs"]) == 10
     assert all(row["passed"] for row in section["jobs"])
     assert result["sections"]["shipping_reachability"]["passed"] is True
-    assert result["sections"]["runtime_authority_counters"][
-        "sync_engine_calls"
-    ] == 0
-    assert result["sections"]["runtime_authority_counters"][
-        "local_compute_calls"
-    ] == 0
+    assert result["sections"]["runtime_authority_counters"]["sync_engine_calls"] == 0
+    assert result["sections"]["runtime_authority_counters"]["local_compute_calls"] == 0
     assert result["sections"]["ramp_focused_receipts"]["passed"] is True
     assert len(calls) == 1
 

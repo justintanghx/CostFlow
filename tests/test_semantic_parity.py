@@ -134,9 +134,7 @@ def test_bundled_matrix_has_complete_composite_oracle_contract() -> None:
             "contract_entity_attribution",
         ],
     }
-    assert all(
-        "base_oracle_profile" not in rule for rule in validated["rules"]
-    )
+    assert all("base_oracle_profile" not in rule for rule in validated["rules"])
 
 
 def test_matrix_validation_rejects_incomplete_or_reassigned_oracle_provenance() -> None:
@@ -503,7 +501,7 @@ def test_equal_reference_and_candidate_totals_still_bind_to_effective_parent_amo
     assert result["difference_counts"]["amount_nonconservation"] == 1
 
 
-def test_candidate_cent_residual_change_is_blocking_semantic_drift() -> None:
+def test_candidate_cent_residual_fix_is_classified_by_amount_conservation_invariant() -> None:
     fixture = golden_split_fixture()
     reference = deepcopy(fixture["expected_leaf_rows"][:3])
     for index, row in enumerate(reference, start=1):
@@ -524,9 +522,41 @@ def test_candidate_cent_residual_change_is_blocking_semantic_drift() -> None:
         parent_amounts={"rounding-parent": "100.00"},
     )
 
+    assert result["ready"] is True
+    assert result["difference_counts"]["field_mismatch"] == 0
+    assert result["difference_counts"]["amount_nonconservation"] == 0
+    assert len(result["approved_changes"]) == 5
+    assert {item["classification"] for item in result["approved_changes"]} == {"KNOWN_BUG_FIXED"}
+    assert {item["approval_id"] for item in result["approved_changes"]} == {
+        "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
+    }
+
+
+def test_cent_residual_is_not_approved_when_candidate_still_does_not_conserve() -> None:
+    fixture = golden_split_fixture()
+    reference = deepcopy(fixture["expected_leaf_rows"][:3])
+    for index, row in enumerate(reference, start=1):
+        row["leaf_identity"] = f"rounding-parent:leaf-{index}"
+        row["parent_stable_identity"] = "rounding-parent"
+        row["record_key"] = f"rounding-leaf-{index}"
+        row["occurrence"] = index
+        row["amount"] = "33.33"
+        row["rounding_delta"] = "0.01"
+    candidate = deepcopy(reference)
+    candidate[-1]["amount"] = "33.35"
+    for row in candidate:
+        row["rounding_delta"] = "-0.01"
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts={"rounding-parent": "100.00"},
+    )
+
     assert result["ready"] is False
     assert result["difference_counts"]["field_mismatch"] == 4
-    assert result["known_bug_fixed"] == []
+    assert result["difference_counts"]["amount_nonconservation"] == 1
+    assert result["approved_changes"] == []
 
 
 def test_identical_ineffective_leaf_amounts_do_not_create_false_nonconservation() -> None:
@@ -844,10 +874,7 @@ def test_gate_marks_actual_identity_missing_or_duplicate_as_technical_uncovered(
     )
 
     assert result["ready"] is False
-    assert any(
-        f"actual_view_row_identity_{failure}" in item
-        for item in result["uncovered"]
-    )
+    assert any(f"actual_view_row_identity_{failure}" in item for item in result["uncovered"])
 
 
 def test_gate_recomputes_and_rejects_producer_declared_surface_hash(
@@ -863,10 +890,7 @@ def test_gate_recomputes_and_rejects_producer_declared_surface_hash(
     )
 
     assert result["ready"] is False
-    assert any(
-        "actual_view_declared_surface_hash_invalid" in item
-        for item in result["uncovered"]
-    )
+    assert any("actual_view_declared_surface_hash_invalid" in item for item in result["uncovered"])
 
 
 def test_gate_rejects_rehashed_footer_that_diverges_from_retained_source(
@@ -924,8 +948,7 @@ def test_gate_rejects_composite_widget_that_differs_from_retained_snapshot(
 
     assert result["ready"] is False
     assert any(
-        f"actual_view_widget_summary_mismatch:{view_key}" in item
-        for item in result["uncovered"]
+        f"actual_view_widget_summary_mismatch:{view_key}" in item for item in result["uncovered"]
     )
 
 
@@ -1240,10 +1263,7 @@ def test_gate_rejects_manifest_snapshot_revision_mismatch(
     )
 
     assert result["ready"] is False
-    assert any(
-        "actual_view_revision_binding_mismatch" in item
-        for item in result["uncovered"]
-    )
+    assert any("actual_view_revision_binding_mismatch" in item for item in result["uncovered"])
 
 
 def test_gate_evidence_is_deterministic_json_with_sha256(tmp_path) -> None:
@@ -1408,13 +1428,8 @@ def _gate_evidence(matrix: dict[str, object], *, execution_path: str) -> dict[st
         for rule in matrix["rules"]
         if rule["classification"] == "REIMPLEMENTED" and rule.get("differential_fixture")
     }
-    actual_views = {
-        view_key: _actual_view_fixture(view_key) for view_key in REQUIRED_VIEW_KEYS
-    }
-    views = {
-        view_key: _independent_oracle_view(view_key)
-        for view_key in REQUIRED_VIEW_KEYS
-    }
+    actual_views = {view_key: _actual_view_fixture(view_key) for view_key in REQUIRED_VIEW_KEYS}
+    views = {view_key: _independent_oracle_view(view_key) for view_key in REQUIRED_VIEW_KEYS}
     scenario = _gate_scenario()
     release_identity = scenario["release_identity"]
     evidence = {
@@ -1597,12 +1612,7 @@ def _actual_view_fixture(view_key: str) -> dict[str, object]:
         ]
     elif view_key == "cost_code":
         values = {key: "" for key in COST_CODE_DISPLAY_FIELDS}
-        values.update(
-            {
-                field: "0"
-                for field in CORRECTNESS_VALUE_FIELDS["cost_code"]
-            }
-        )
+        values.update({field: "0" for field in CORRECTNESS_VALUE_FIELDS["cost_code"]})
         values.update(
             {
                 "row_kind": "header",
@@ -1682,10 +1692,7 @@ def _actual_view_fixture(view_key: str) -> dict[str, object]:
             },
         }
     elif view_key == "payment":
-        timelines = {
-            granularity: {}
-            for granularity in ("month", "week", "half_month", "quarter")
-        }
+        timelines = {granularity: {} for granularity in ("month", "week", "half_month", "quarter")}
         widget = {
             "schema_version": "payment_widget.v1",
             "granularity": "month",
@@ -1756,9 +1763,7 @@ def _actual_view_fixture(view_key: str) -> dict[str, object]:
         "generated_at": "2026-07-19T00:00:00Z",
         "payload": payload,
     }
-    footer: dict[str, object] = {
-        field: 0 for field in CORRECTNESS_FOOTER_FIELDS.get(view_key, ())
-    }
+    footer: dict[str, object] = {field: 0 for field in CORRECTNESS_FOOTER_FIELDS.get(view_key, ())}
     if view_key == "cost_summary":
         footer = {
             provider_field: zero_values[provider_field]
@@ -1876,8 +1881,7 @@ def _independent_widget_fixture(view_key: str) -> dict[str, object]:
             "granularity": "month",
             "timelines": {},
             "timelines_by_granularity": {
-                granularity: {}
-                for granularity in ("month", "week", "half_month", "quarter")
+                granularity: {} for granularity in ("month", "week", "half_month", "quarter")
             },
             "desc_by_code": {},
             "project_names": {"project-1": "Project"},
@@ -2061,13 +2065,9 @@ def _reference_oracle_binding(
     }
     if view_key == "cost_report":
         worker_payload = {
-            key: value
-            for key, value in oracle_payload.items()
-            if key not in action_fields
+            key: value for key, value in oracle_payload.items() if key not in action_fields
         }
-        action_payload = {
-            key: oracle_payload[key] for key in sorted(action_fields)
-        }
+        action_payload = {key: oracle_payload[key] for key in sorted(action_fields)}
     else:
         worker_payload = dict(oracle_payload)
         action_payload = {}
@@ -2081,9 +2081,7 @@ def _reference_oracle_binding(
     if view_key is not None:
         section_bindings["actions"] = {
             "oracle_profile": "current_cloud_architecture",
-            "approval_reference": (
-                "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
-            ),
+            "approval_reference": ("user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"),
             "binding_hash": canonical_surface_hash(action_payload),
         }
     payload_hash = canonical_surface_hash(oracle_payload)
@@ -2142,12 +2140,7 @@ def _independent_cost_code_display_oracle() -> dict[str, object]:
     footer_cells = {key: "" for key in COST_CODE_DISPLAY_FIELDS}
     footer_cells["subject_contract_amount"] = str(contract_footer)
     cells = {key: "" for key in COST_CODE_DISPLAY_FIELDS}
-    cells.update(
-        {
-            field: "0"
-            for field in CORRECTNESS_VALUE_FIELDS["cost_code"]
-        }
-    )
+    cells.update({field: "0" for field in CORRECTNESS_VALUE_FIELDS["cost_code"]})
     cells.update(
         {
             "cc_code": "01-00-0000 General",
@@ -2193,9 +2186,7 @@ def _independent_cost_code_display_oracle() -> dict[str, object]:
         "footer": {
             "identity": "__totals__",
             "cells": footer_cells,
-            "numeric_cells": {
-                "subject_contract_amount": str(contract_footer)
-            },
+            "numeric_cells": {"subject_contract_amount": str(contract_footer)},
         },
         "legacy_numeric_oracle_omissions": {
             "nonnumeric_display_fields": [
@@ -2230,19 +2221,14 @@ def _actual_fixture_with_rows(
     snapshot["payload"]["rows"] = deepcopy(rows)
     if view_key == "cost_report":
         widget = snapshot["payload"]["presentation"]["widget_payload"]
-        widget["snapshots"] = [
-            deepcopy(row["values"])
-            for row in rows
-        ]
+        widget["snapshots"] = [deepcopy(row["values"]) for row in rows]
     snapshot["content_hash"] = canonical_surface_hash(snapshot["payload"])
     manifest["content_hash"] = snapshot["content_hash"]
     manifest["projections"][0]["content_hash"] = snapshot["content_hash"]
     summary = deepcopy(baseline["summary"])
     summary["record_count"] = len(rows)
     if view_key == "cost_report":
-        summary["widget_payload"] = deepcopy(
-            snapshot["payload"]["presentation"]["widget_payload"]
-        )
+        summary["widget_payload"] = deepcopy(snapshot["payload"]["presentation"]["widget_payload"])
     return build_actual_view_evidence(
         view_key=view_key,
         scope_key=str(snapshot["scope_key"]),

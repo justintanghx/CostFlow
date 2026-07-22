@@ -1115,6 +1115,40 @@ def test_postgres_contract_ledger_reads_editable_award_status() -> None:
     assert payload["contracts"][0]["award_status"] == "Awarded"
 
 
+def test_postgres_contract_ledger_empty_scope_reads_all_non_hidden_contracts() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    observed: list[tuple[str, tuple]] = []
+
+    def runner(query: str, params: tuple) -> list[dict]:
+        lowered = " ".join(query.casefold().split())
+        observed.append((lowered, params))
+        if "coalesce(max(revision)" in lowered:
+            return [{"revision": 3, "generated_at": "2026-07-14T00:00:00+00:00"}]
+        if "select id as row_key" in lowered:
+            return [
+                {
+                    "row_key": "unassigned-contract",
+                    "id": "unassigned-contract",
+                    "project_id": "Legacy Project Name",
+                    "revision": 3,
+                }
+            ]
+        if "from cloud_contract_ledger_lines" in lowered:
+            return []
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=runner,
+    ).contract_ledger(project_ids=())
+
+    assert payload["contracts"][0]["id"] == "unassigned-contract"
+    assert payload["project_ids"] == []
+    assert all("project_id=any" not in query for query, _params in observed)
+    assert all(params[0] == "local" for _query, params in observed)
+
+
 def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
     from business_api.postgres_read_models import PostgresReadModelProvider
 
@@ -1152,6 +1186,49 @@ def test_postgres_worker_roster_reads_recognized_name_from_raw_json() -> None:
     assert payload["rows"][0]["recognized_name"] == "W. A."
     assert payload["rows"][0]["wk_applied_amount"] == 125.0
     assert payload["component_revisions"] == {"worker": 4, "flow": 7}
+
+
+def test_postgres_worker_roster_filters_residual_blank_trade_duplicates() -> None:
+    from business_api.postgres_read_models import PostgresReadModelProvider
+
+    worker_query = ""
+
+    def runner(query: str, _params: tuple) -> list[dict]:
+        nonlocal worker_query
+        lowered = " ".join(query.casefold().split())
+        if "as worker_revision" in lowered:
+            return [
+                {
+                    "worker_revision": 4,
+                    "worker_generated_at": "2026-07-14T00:00:00+00:00",
+                    "flow_revision": 7,
+                    "flow_generated_at": "2026-07-14T00:01:00+00:00",
+                }
+            ]
+        if "from cloud_worker_master" in lowered:
+            worker_query = lowered
+            return [
+                {
+                    "row_key": "worker-real",
+                    "id": "worker-real",
+                    "worker_name": "Worker A",
+                    "labor_trade": "Framing",
+                    "revision": 4,
+                }
+            ]
+        if "from business_flow_projection_leaf_rows" in lowered:
+            return []
+        raise AssertionError(lowered)
+
+    payload = PostgresReadModelProvider(
+        "postgresql://example",
+        query_runner=runner,
+    ).worker_roster()
+
+    assert [row["id"] for row in payload["rows"]] == ["worker-real"]
+    assert "btrim(coalesce(labor_trade,''))<>''" in worker_query
+    assert "not exists" in worker_query
+    assert "select min(fallback.id)" in worker_query
 
 
 def test_postgres_worker_roster_applied_amount_matches_exact_p1_grouping() -> None:

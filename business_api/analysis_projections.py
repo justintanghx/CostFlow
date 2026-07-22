@@ -1394,7 +1394,7 @@ def _supplier_rows(
                  max(vendor_name) as vendor_name,
                  max(vendor_scope_of_work) as vendor_scope_of_work,
                  sum(flow_count) as flow_count,
-                 round(sum(split_amount)::numeric,2) as split_amount
+                 sum(split_amount) as split_amount
           from scoped
           group by group_key
         )
@@ -1423,7 +1423,7 @@ def _supplier_row(row: Mapping[str, Any]) -> dict[str, Any]:
             "vendor_name": _text(row.get("vendor_name")),
             "vendor_scope_of_work": _text(row.get("vendor_scope_of_work")),
             "flow_count": _int(row.get("flow_count")),
-            "split_amount": _to_float(row.get("split_amount")),
+            "split_amount": round(_to_float(row.get("split_amount")), 2),
         },
     }
 

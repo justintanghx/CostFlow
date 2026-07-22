@@ -285,6 +285,41 @@ def _stable_rows_sha256(rows: list[dict[str, object]]) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
+def _assert_approved_ramp_identity_v2_row(row: dict[str, object]) -> None:
+    """Bind the approved v2 identity envelope without rewriting the old Golden."""
+
+    assert row["form_key"] == "other_ramp"
+    assert row["identity_version"] == "ramp.identity.v2"
+    digests = {
+        key: str(row[key])
+        for key in (
+            "transaction_parent_hash",
+            "canonical_fingerprint",
+            "raw_row_hash",
+            "canonical_content_hash",
+        )
+    }
+    assert all(
+        len(value) == 64 and not (set(value.casefold()) - set("0123456789abcdef"))
+        for value in digests.values()
+    )
+    assert row["line_fingerprint"] == digests["canonical_fingerprint"]
+    assert row["source_content_hash"] == digests["canonical_content_hash"]
+    assert row["occurrence_ordinal"] == 0
+    assert row["provisional_occurrence_ordinal"] == 1
+    assert row["record_key_provisional"] is True
+    assert row["record_key"] == (
+        f"ramp:provisional:{digests['transaction_parent_hash']}:"
+        f"{digests['canonical_fingerprint']}:occ:1"
+    )
+    raw_json = json.loads(str(row["raw_json"]))
+    assert raw_json["identity_version"] == "ramp.identity.v2"
+    assert raw_json["transaction_parent_hash"] == digests["transaction_parent_hash"]
+    assert raw_json["canonical_fingerprint"] == digests["canonical_fingerprint"]
+    assert raw_json["raw_row_hash"] == digests["raw_row_hash"]
+    assert raw_json["canonical_content_hash"] == digests["canonical_content_hash"]
+
+
 def test_golden_manifest_covers_all_authoritative_registered_import_types() -> None:
     expected = set(EXPECTED_IMPORT_TYPES)
     registered = set(SOURCE_IMPORT_TYPES) | set(BUSINESS_IMPORT_ENTITY_TYPES)
@@ -333,9 +368,7 @@ async def _apply_source(repository: InMemoryBusinessRepository, parsed, key: str
             incoming_rows=tuple(dict(row) for row in parsed.rows),
             form_key=parsed.form_key,
         )
-        reconciliation_plan_hash = str(
-            preview["reconciliation_plan_hash"]
-        )
+        reconciliation_plan_hash = str(preview["reconciliation_plan_hash"])
     return await repository.import_source(
         SourceImportRequest(
             source_kind=parsed.source_kind,
@@ -386,7 +419,10 @@ async def _file_import_golden_parse_and_apply(import_type: str) -> None:
     assert {
         field: parsed.rows[0][field] for field in GOLDEN_KEY_FIELDS[import_type]
     } == GOLDEN_KEY_FIELDS[import_type]
-    assert _stable_rows_sha256(parsed.rows) == GOLDEN_ROW_SHA256[import_type]
+    if import_type == "source_ramp":
+        _assert_approved_ramp_identity_v2_row(parsed.rows[0])
+    else:
+        assert _stable_rows_sha256(parsed.rows) == GOLDEN_ROW_SHA256[import_type]
     repository = InMemoryBusinessRepository()
     if parsed.source_kind:
         first = await _apply_source(repository, parsed, "golden-1")

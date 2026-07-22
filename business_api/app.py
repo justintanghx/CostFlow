@@ -2303,10 +2303,6 @@ def create_app(
             effective = _read_model_project_scope(
                 project_ids,
                 user,
-            ) or await _runtime_project_ids(
-                provider,
-                scope_key=ORG_SCOPE_KEY,
-                user=user,
             )
             payload = await run_in_threadpool(
                 lambda: provider.contract_ledger(

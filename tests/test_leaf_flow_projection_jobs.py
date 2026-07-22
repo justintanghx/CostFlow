@@ -458,6 +458,34 @@ def test_exact_project_fallback_does_not_override_a_multi_leaf_split() -> None:
     assert {row["recognized_project_id"] for row in persisted} == {"project-one", "project-two"}
 
 
+def test_automatic_project_mapping_ignores_legacy_mapping_rows() -> None:
+    source = {
+        **_source_row(),
+        "desc_project": "Project One",
+        "desc_project_addr": "",
+        "sw_project_addr": "Project One",
+    }
+    engine = SplitEngine(
+        ProjectIndex([Project(project_id="project-one", name="Project One")]),
+        _cost_code_index_from_rows(_cost_code_rows()),
+    )
+
+    mapping = leaf_projection._automatic_project_mapping(
+        source,
+        engine.auto_split(_record_from_source(source)),
+        mappings={
+            "Project One": {
+                "project_id": "wrong-project",
+                "project_name": "Wrong Project",
+                "mapping_state": "confirmed",
+            }
+        },
+        exact_projects={},
+    )
+
+    assert mapping is None
+
+
 def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])

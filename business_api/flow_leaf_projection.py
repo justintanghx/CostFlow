@@ -893,10 +893,13 @@ def _automatic_project_mapping(
     mappings: dict[str, dict[str, Any]],
     exact_projects: dict[str, dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """Apply exact-master fallback only when one leaf represents the source row."""
-    explicit = _matching_mapping(source, mappings)
-    if explicit is not None:
-        return explicit
+    """Apply only the exact-name fallback from the approved recognition path.
+
+    ``cloud_project_mapping`` is retained for migration/readback compatibility,
+    but it is not an automatic recognition oracle. User-confirmed project values
+    are preserved separately by ``_manual_projection_rows``.
+    """
+    del mappings
     parent_ids = {row.parent_row_id for row in split_rows if row.parent_row_id}
     leaf_count = sum(row.row_id not in parent_ids for row in split_rows)
     if leaf_count != 1:

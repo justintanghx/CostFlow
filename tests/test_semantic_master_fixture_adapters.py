@@ -115,7 +115,7 @@ class _ContractDao:
             (
                 {
                     "id": "C-1",
-                    "project_id": "P-1",
+                    "project_id": "Project One",
                     "contract_no": "CN-1",
                     "contract_name": "Concrete",
                     "vendor_id": "V-1",
@@ -135,7 +135,7 @@ class _ContractDao:
                     {
                         "id": "CL-1",
                         "contract_id": "C-1",
-                        "project_id": "P-1",
+                        "project_id": "Project One",
                         "scope_cost_code": "01-00-0010",
                         "split_amount": 100,
                         "revision": 8,
@@ -195,9 +195,10 @@ def _fake_legacy_modules():
             OffProcessCostDAO=_OffProcessDao,
         ),
         "costflow.services.project_views": types.SimpleNamespace(
+            _to_float=float,
             ProjectInfoPresenter=lambda _db: types.SimpleNamespace(
                 build_view=lambda: types.SimpleNamespace(rows=[project_row])
-            )
+            ),
         ),
         "costflow.services.analysis_views": types.SimpleNamespace(
             UnifiedAnalysisPresenter=lambda _db, _codes: types.SimpleNamespace(
@@ -269,7 +270,7 @@ def _cloud_responses():
                         "award_status": "awarded",
                         "preview_url": "https://example.test/preview",
                         "download_url": "https://example.test/download",
-                        "revision": 7,
+                        "revision": 8,
                     }
                 ],
                 "lines": [
@@ -279,7 +280,7 @@ def _cloud_responses():
                         "project_id": "P-1",
                         "scope_cost_code": "01-00-0010",
                         "split_amount": 100,
-                        "revision": 8,
+                        "revision": 9,
                     }
                 ],
             }
@@ -326,12 +327,93 @@ def _cloud_responses():
                             "flow_count": 1,
                             "split_amount": 5,
                         },
-                    }
+                    },
                 ]
             }
         },
     }
     return common
+
+
+def test_legacy_supplier_fixture_groups_current_canonical_engine_leaves() -> None:
+    class Db:
+        @staticmethod
+        def fetchall(query, params):
+            assert "cloud_project_master" in query
+            assert params == ("local",)
+            return [{"project_id": "P-1"}]
+
+    leaves = {
+        "current-ramp-1": types.SimpleNamespace(
+            row_id="current-ramp-1",
+            record_id=11,
+            sort_order=0,
+            split_amount=10,
+            recognized_project_id="P-1",
+            recognized_project_state="confirmed",
+            parent_row_id=None,
+        ),
+        "current-ramp-2": types.SimpleNamespace(
+            row_id="current-ramp-2",
+            record_id=12,
+            sort_order=0,
+            split_amount=5,
+            recognized_project_id="P-1",
+            recognized_project_state="suggested",
+            parent_row_id=None,
+        ),
+        "unmatched": types.SimpleNamespace(
+            row_id="unmatched",
+            record_id=13,
+            sort_order=0,
+            split_amount=99,
+            recognized_project_id="",
+            recognized_project_state="unmatched",
+            parent_row_id=None,
+        ),
+    }
+    context = types.SimpleNamespace(
+        db=Db(),
+        engine=types.SimpleNamespace(all_rows=leaves),
+        records=[
+            types.SimpleNamespace(
+                record_id=11,
+                derived={
+                    "recognized_vendor_id": "V-1",
+                    "recognized_vendor_name": "Vendor One",
+                },
+            ),
+            types.SimpleNamespace(
+                record_id=12,
+                derived={
+                    "recognized_vendor_id": "V-1",
+                    "recognized_vendor_name": "Vendor One",
+                },
+            ),
+            types.SimpleNamespace(record_id=13, derived={}),
+        ],
+    )
+
+    rows = legacy._legacy_supplier_recognition_inputs(
+        context,
+        vendor_rows={"V-1": {"revision": 4}},
+        to_float=float,
+    )
+
+    assert rows == [
+        {
+            "record_identity": "V-1",
+            "amount": 15.0,
+            "split_result": {
+                "vendor_id": "V-1",
+                "vendor_name": "Vendor One",
+                "flow_count": 2,
+                "split_amount": 15.0,
+            },
+            "revision": 4,
+            "deleted": False,
+        }
+    ]
 
 
 def test_actual_legacy_dao_and_cloud_api_rows_share_full_semantic_contract(monkeypatch) -> None:
@@ -341,8 +423,32 @@ def test_actual_legacy_dao_and_cloud_api_rows_share_full_semantic_contract(monke
         "import_module",
         lambda name: modules[name],
     )
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_worker_presenter_amounts",
+        lambda _context, *, worker_rows: {str(row["id"]): 0 for row in worker_rows},
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_supplier_recognition_inputs",
+        lambda _context, *, vendor_rows, to_float: [
+            {
+                "record_identity": "V-1",
+                "amount": 25,
+                "split_result": {
+                    "vendor_id": "V-1",
+                    "vendor_name": "Vendor One",
+                    "flow_count": 2,
+                    "split_amount": 25,
+                },
+                "revision": vendor_rows["V-1"]["revision"],
+                "deleted": False,
+            }
+        ],
+    )
     reference = legacy._legacy_fixture_records(
-        types.SimpleNamespace(db=_FakeDb(), cost_codes=object())
+        types.SimpleNamespace(db=_FakeDb(), cost_codes=object()),
+        project_identity_by_token={"project one": "P-1"},
     )
     candidate = cloud._cloud_master_fixture_records(
         view_responses=_cloud_responses(),
@@ -378,10 +484,7 @@ def test_fixture_normalizer_fails_closed_for_empty_or_duplicate_actual_rows() ->
     with pytest.raises(ProducerInputError, match="semantic_fixture_rows_empty"):
         normalize_fixture_semantic_records("import.project_master.v1", [])
     assert (
-        normalize_fixture_semantic_records(
-            "import.off_process_cost.v1", [], allow_empty=True
-        )
-        == []
+        normalize_fixture_semantic_records("import.off_process_cost.v1", [], allow_empty=True) == []
     )
     row = {"record_identity": "P-1", "revision": 1}
     with pytest.raises(ProducerInputError, match="semantic_fixture_identity_duplicate"):

@@ -21,7 +21,7 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Mapping
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -916,6 +916,8 @@ def _worker(
     oracle_root: Path,
     project_id: str,
     recognition_overlay_path: Path | None = None,
+    contract_project_identities_path: Path | None = None,
+    parent_amounts_path: Path | None = None,
 ) -> int:
     oracle = _load_legacy_correctness_oracle(oracle_root)
     oracle_project_map = importlib.import_module("costflow.project_map")
@@ -937,8 +939,10 @@ def _worker(
             _apply_approved_name_authority(context, oracle_project_map)
             _finalize_recognition_alignment(context, oracle=oracle)
             recognition_rows = _recognition_actual_rows(context)
+            contract_project_identities = _recognized_contract_project_identities(context)
             payload = {
                 "leaf_rows": recognition_rows,
+                "contract_project_identities": contract_project_identities,
                 "invocation": {
                     "target": "costflow.services.correctness_oracle.load_headless",
                     "oracle_root": str(oracle_root.resolve()),
@@ -947,9 +951,19 @@ def _worker(
                 },
             }
         else:
+            if parent_amounts_path is None:
+                raise ProducerInputError("legacy_parent_amounts_missing")
+            parent_amounts = _load_json(parent_amounts_path)
+            if not isinstance(parent_amounts, Mapping) or not parent_amounts:
+                raise ProducerInputError("legacy_parent_amounts_invalid")
             overlay = _load_json(recognition_overlay_path)
             if not isinstance(overlay, Mapping):
                 raise ProducerInputError("composite_recognition_overlay_invalid")
+            if contract_project_identities_path is None:
+                raise ProducerInputError("contract_project_identities_missing")
+            contract_project_identities = _load_json(contract_project_identities_path)
+            if not isinstance(contract_project_identities, Mapping):
+                raise ProducerInputError("contract_project_identities_invalid")
             _apply_frozen_recognition(context, overlay)
             _materialize_frozen_recognition_for_presenters(context)
             context.contracts_by_row = oracle._build_contracts_by_row(
@@ -958,7 +972,11 @@ def _worker(
                 context.engine,
                 context.project_resolver,
             )
-            leaves, source_records = _legacy_actual_rows(context, artifact)
+            leaves, source_records = _legacy_actual_rows(
+                context,
+                artifact,
+                parent_amounts=parent_amounts,
+            )
             snapshot = oracle.view_snapshot(
                 context,
                 records=_records_for_project(context, project_id=project_id),
@@ -982,7 +1000,10 @@ def _worker(
                     for row in artifact["records"]
                 ),
             )
-            fixture_records = _legacy_fixture_records(context)
+            fixture_records = _legacy_fixture_records(
+                context,
+                project_identity_by_token=contract_project_identities,
+            )
             lifecycle_receipt = _exercise_legacy_lifecycle(
                 context,
                 oracle_root=oracle_root,
@@ -1568,7 +1589,19 @@ def _hydrate_records_from_canonical(context: Any, artifact: Mapping[str, Any]) -
         }
         record.raw = dict(normalized)
         record.effective = dict(normalized)
-        record.effective.update(overrides_by_record.get(record_id, {}))
+        overrides = overrides_by_record.get(record_id, {})
+        record.effective.update(overrides)
+        vendor_id = overrides.get("recognized_vendor_id")
+        vendor_name = overrides.get("recognized_vendor_name")
+        if vendor_id is not None or vendor_name is not None:
+            derived = dict(record.derived or {})
+            if vendor_id is not None:
+                derived["recognized_vendor_id"] = vendor_id
+            if vendor_name is not None:
+                derived["recognized_vendor_name"] = vendor_name
+            derived["recognized_vendor_state"] = "user"
+            derived["recognized_vendor_method"] = "user"
+            record.derived = derived
 
 
 def _apply_approved_name_authority(context: Any, legacy_project_map: Any) -> None:
@@ -1882,6 +1915,26 @@ def _legacy_project_identity_by_token(context: Any) -> dict[str, str]:
     }
 
 
+def _recognized_contract_project_identities(context: Any) -> dict[str, str]:
+    """Freeze contract project-token recognition in the 2.1.27 worker."""
+
+    rows = context.db.fetchall(
+        "SELECT DISTINCT project_id FROM cloud_contract_ledger "
+        "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+        ("local",),
+    )
+    identities: dict[str, str] = {}
+    for raw in rows:
+        token = str(_mapping(raw).get("project_id") or "").strip()
+        if not token:
+            continue
+        resolved = context.project_resolver.resolve_token(token)
+        identities[token.casefold()] = str(getattr(resolved, "project_id", "") or token).strip()
+    if not identities:
+        raise ProducerInputError("contract_project_identities_empty")
+    return identities
+
+
 def _legacy_supplier_view_amount_cells(
     context: Any,
     *,
@@ -1984,11 +2037,97 @@ def _legacy_worker_presenter_amounts(
     return amounts
 
 
-def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
+def _legacy_supplier_recognition_inputs(
+    context: Any,
+    *,
+    vendor_rows: Mapping[str, Mapping[str, Any]],
+    to_float: Any,
+) -> list[dict[str, Any]]:
+    """Apply the exact 2.2.0 supplier grouping to current canonical leaves.
+
+    The bound SQLite snapshot predates the complete-form Ramp refresh.  Its
+    ``split_rows`` therefore cannot be the supplier fixture input after the
+    canonical 3,620-row Ramp snapshot has been hydrated into the calculation
+    engine.  This mirrors ``UnifiedAnalysisPresenter`` over those current
+    engine leaves while retaining the frozen 2.1.27 recognition fields.
+    """
+
+    if not callable(to_float):
+        raise ProducerInputError("legacy_supplier_amount_parser_invalid")
+    project_ids = {
+        str(row["project_id"] or "")
+        for row in context.db.fetchall(
+            "SELECT project_id FROM cloud_project_master "
+            "WHERE org_id=? AND COALESCE(is_deleted,0)=0",
+            ("local",),
+        )
+        if str(row["project_id"] or "")
+    }
+    if not project_ids:
+        raise ProducerInputError("legacy_supplier_project_master_empty")
+    records = {int(record.record_id): record for record in context.records}
+    if len(records) != len(context.records):
+        raise ProducerInputError("legacy_supplier_record_identity_duplicate")
+
+    grouped: dict[str, list[tuple[Any, str, str]]] = {}
+    for split in sorted(
+        _legacy_leaf_rows(context.engine),
+        key=lambda item: (int(item.record_id), int(item.sort_order), str(item.row_id)),
+    ):
+        project_id = str(split.recognized_project_id or "")
+        project_state = str(split.recognized_project_state or "")
+        if project_id not in project_ids or project_state not in {
+            "confirmed",
+            "suggested",
+            "manual_override",
+            "user",
+        }:
+            continue
+        record = records.get(int(split.record_id))
+        if record is None:
+            raise ProducerInputError("legacy_supplier_record_identity_missing")
+        derived = dict(record.derived or {})
+        vendor_id = str(derived.get("recognized_vendor_id") or "")
+        vendor_name = str(derived.get("recognized_vendor_name") or "")
+        group_key = vendor_name.strip() or "(空收款单位)"
+        grouped.setdefault(group_key, []).append((split, vendor_id, vendor_name))
+
+    recognition_inputs = []
+    for group_key, children in grouped.items():
+        vendor_id = children[0][1]
+        if not vendor_id:
+            continue
+        if vendor_id not in vendor_rows:
+            raise ProducerInputError("legacy_vendor_recognition_master_missing")
+        split_amount = round(
+            sum(to_float(split.split_amount) for split, _vendor_id, _vendor_name in children),
+            2,
+        )
+        recognition_inputs.append(
+            {
+                "record_identity": vendor_id,
+                "amount": split_amount,
+                "split_result": {
+                    "vendor_id": vendor_id,
+                    "vendor_name": "" if group_key == "(空收款单位)" else group_key,
+                    "flow_count": len(children),
+                    "split_amount": split_amount,
+                },
+                "revision": vendor_rows[vendor_id].get("revision"),
+                "deleted": False,
+            }
+        )
+    return recognition_inputs
+
+
+def _legacy_fixture_records(
+    context: Any,
+    *,
+    project_identity_by_token: Mapping[str, Any] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     """Read each fixed fixture from the bound 2.2.0 DAO/presenter."""
     legacy_db = importlib.import_module("costflow.db")
     project_views = importlib.import_module("costflow.services.project_views")
-    analysis_views = importlib.import_module("costflow.services.analysis_views")
 
     project_presented = project_views.ProjectInfoPresenter(context.db).build_view()
     project_rows = [
@@ -2128,42 +2267,34 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
         for vendor_id, row in sorted(vendor_rows.items())
     ]
 
-    supplier_view = analysis_views.UnifiedAnalysisPresenter(
-        context.db, context.cost_codes
-    )._build_supplier_view_uncached()
-    recognition_inputs = []
-    for raw in supplier_view.rows:
-        values = dict(raw.values)
-        vendor_id = str(values.get("vendor_id") or "")
-        if not vendor_id:
-            continue
-        if vendor_id not in vendor_rows:
-            raise ProducerInputError("legacy_vendor_recognition_master_missing")
-        recognition_inputs.append(
-            {
-                "record_identity": vendor_id,
-                "amount": values.get("split_amount", 0),
-                "split_result": {
-                    "vendor_id": vendor_id,
-                    "vendor_name": values.get("vendor_name") or "",
-                    "flow_count": values.get("flow_count") or 0,
-                    "split_amount": values.get("split_amount") or 0,
-                },
-                "revision": vendor_rows[vendor_id].get("revision"),
-                "deleted": False,
-            }
-        )
+    recognition_inputs = _legacy_supplier_recognition_inputs(
+        context,
+        vendor_rows=vendor_rows,
+        to_float=project_views._to_float,
+    )
 
-    project_identity_by_token = _legacy_project_identity_by_token(context)
+    project_identity_by_token = (
+        _legacy_project_identity_by_token(context)
+        if project_identity_by_token is None
+        else {
+            str(token).strip().casefold(): str(project_id or "").strip()
+            for token, project_id in project_identity_by_token.items()
+            if str(token).strip() and str(project_id or "").strip()
+        }
+    )
+    if not project_identity_by_token:
+        raise ProducerInputError("contract_project_identities_empty")
     contract_inputs = []
     contract_dao = legacy_db.ContractLedgerDAO(context.db)
     for raw_contract, raw_lines in contract_dao.list_with_lines("local"):
         contract = _mapping(raw_contract)
         contract_id = str(contract.get("id") or "")
+        source_project_id = str(contract.get("project_id") or "").strip()
         stable_project_id = project_identity_by_token.get(
-            str(contract.get("project_id") or "").strip().casefold(),
-            str(contract.get("project_id") or "").strip(),
+            source_project_id.casefold(),
+            source_project_id,
         )
+        project_identity_changed = stable_project_id != source_project_id
         lines = sorted(
             [
                 {
@@ -2179,6 +2310,8 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
                         ),
                     ),
                     "project_id": stable_project_id,
+                    "revision": int(_mapping(line).get("revision") or 0)
+                    + int(project_identity_changed),
                 }
                 for line in raw_lines
             ],
@@ -2217,7 +2350,8 @@ def _legacy_fixture_records(context: Any) -> dict[str, list[dict[str, Any]]]:
                     },
                     "lines": lines,
                 },
-                "revision": contract.get("revision"),
+                "revision": int(contract.get("revision") or 0)
+                + int(project_identity_changed),
                 "deleted": bool(contract.get("is_deleted")),
             }
         )
@@ -4381,7 +4515,12 @@ def _rebuild_automatic_legacy_splits(context: Any, *, oracle: Any) -> None:
     )
 
 
-def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list[dict], list[dict]]:
+def _legacy_actual_rows(
+    context: Any,
+    artifact: Mapping[str, Any],
+    *,
+    parent_amounts: Mapping[str, Any],
+) -> tuple[list[dict], list[dict]]:
     canonical_rows = artifact.get("records")
     if not isinstance(canonical_rows, list):
         raise ProducerInputError("canonical_raw_records_missing")
@@ -4389,6 +4528,11 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
     actual_keys = {str(record.record_key or "") for record in context.records}
     if actual_keys != set(canonical_by_key):
         raise ProducerInputError("legacy_canonical_record_key_set_mismatch")
+    expected_parent_identities = {
+        f"{row['source_key']}:{row['record_key']}" for row in canonical_rows
+    }
+    if set(map(str, parent_amounts)) != expected_parent_identities:
+        raise ProducerInputError("legacy_parent_amount_identity_mismatch")
     record_by_id = {int(record.record_id): record for record in context.records}
     children_by_record: dict[int, list[Any]] = {}
     for split in _legacy_leaf_rows(context.engine):
@@ -4405,7 +4549,14 @@ def _legacy_actual_rows(context: Any, artifact: Mapping[str, Any]) -> tuple[list
         )
         if not splits:
             raise ProducerInputError("legacy_active_record_has_no_leaf")
-        parent_amount = Decimal(str(record.get("amount") or 0))
+        try:
+            parent_amount = Decimal(
+                str(parent_amounts[f"{source_key}:{record.record_key}"])
+            )
+        except (InvalidOperation, KeyError, TypeError, ValueError) as exc:
+            raise ProducerInputError("legacy_parent_amount_invalid") from exc
+        if not parent_amount.is_finite():
+            raise ProducerInputError("legacy_parent_amount_nonfinite")
         split_total = sum((Decimal(str(item.split_amount or 0)) for item in splits), Decimal())
         source_leaf_rows = []
         for split in splits:
@@ -4852,6 +5003,7 @@ def _run_composite_oracle_workers(
     recognition_root: Path,
     calculation_root: Path,
     project_id: str,
+    parent_amounts: Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run recognition first, then inject its frozen output into calculation."""
     with tempfile.TemporaryDirectory(prefix="costflow-legacy-semantic-") as temp_dir:
@@ -4895,6 +5047,19 @@ def _run_composite_oracle_workers(
             json.dumps(overlay, ensure_ascii=False, sort_keys=True),
             encoding="utf-8",
         )
+        contract_project_identities = recognition_worker.get("contract_project_identities")
+        if not isinstance(contract_project_identities, Mapping) or not contract_project_identities:
+            raise ProducerInputError("contract_project_identities_missing")
+        contract_project_identities_path = temp / "contract-project-identities.json"
+        contract_project_identities_path.write_text(
+            json.dumps(dict(contract_project_identities), ensure_ascii=False, sort_keys=True),
+            encoding="utf-8",
+        )
+        parent_amounts_path = temp / "parent-amounts.json"
+        parent_amounts_path.write_text(
+            json.dumps(dict(parent_amounts), ensure_ascii=False, sort_keys=True),
+            encoding="utf-8",
+        )
         calculation_out = temp / "calculation.json"
         calculation_completed = subprocess.run(
             [
@@ -4909,6 +5074,10 @@ def _run_composite_oracle_workers(
                 str(calculation_root),
                 "--recognition-overlay",
                 str(overlay_path),
+                "--contract-project-identities",
+                str(contract_project_identities_path),
+                "--parent-amounts",
+                str(parent_amounts_path),
                 "--project-id",
                 project_id,
                 "--output",
@@ -4934,6 +5103,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--legacy-db", type=Path)
     parser.add_argument("--oracle-root", type=Path)
     parser.add_argument("--recognition-overlay", type=Path)
+    parser.add_argument("--contract-project-identities", type=Path)
+    parser.add_argument("--parent-amounts", type=Path)
     parser.add_argument("--project-id")
     parser.add_argument("--cloud-view-worker", action="store_true")
     parser.add_argument("--projection", type=Path)
@@ -4960,6 +5131,8 @@ def main(argv: list[str] | None = None) -> int:
                 oracle_root=args.oracle_root,
                 project_id=args.project_id,
                 recognition_overlay_path=args.recognition_overlay,
+                contract_project_identities_path=args.contract_project_identities,
+                parent_amounts_path=args.parent_amounts,
             )
         if args.scenario is None:
             raise ProducerInputError("scenario_input_missing")
@@ -4994,12 +5167,16 @@ def main(argv: list[str] | None = None) -> int:
         project_id = str(runtime_scope.get("project_id") or "").strip()
         if not project_id:
             raise ProducerInputError("legacy_runtime_project_id_missing")
+        parent_amounts = scenario.get("parent_amounts")
+        if not isinstance(parent_amounts, Mapping) or not parent_amounts:
+            raise ProducerInputError("legacy_parent_amounts_missing")
         recognition_worker, worker = _run_composite_oracle_workers(
             artifact_path=artifact_path,
             db_binding=db_binding,
             recognition_root=recognition_root,
             calculation_root=calculation_root,
             project_id=project_id,
+            parent_amounts=parent_amounts,
         )
         operations = apply_reference_operations(producer.get("operation_inputs"))
         view_revision = max(int(row.get("revision") or 0) for row in artifact["records"])

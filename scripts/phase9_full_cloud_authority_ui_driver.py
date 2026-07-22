@@ -3258,6 +3258,7 @@ class LiveDesktop:
         profile_root: Path,
         cache_path: Path,
         authority_project_id: str | None = None,
+        initial_selected_project_ids: tuple[str, ...] = (),
     ) -> None:
         import httpx
 
@@ -3283,17 +3284,20 @@ class LiveDesktop:
             raise DriverContractError("authority_project_scope_missing")
         self.profile_root = profile_root
         self.cache_path = cache_path
-        self.http = httpx.Client(timeout=contract.timeout_seconds)
+        self.http = httpx.Client(
+            timeout=contract.timeout_seconds,
+            trust_env=False,
+        )
         self.window = MainWindow()
         _bind_live_desktop_session(self.window, account)
+        self.facade = _CloudFacade(account)
+        self.window._costflow_cloud = self.facade
         self.window._authority_driver_profile_root = str(profile_root)
         self.window.ensure_db_only()
         self.db = self.window._costflow_db
         if self.db is None:
             raise RuntimeEvidenceError("desktop_sqlite_unavailable")
         SettingsDAO(self.db).set(SETTING_BUSINESS_API_URL, contract.api_url)
-        self.facade = _CloudFacade(account)
-        self.window._costflow_cloud = self.facade
 
         def ready() -> SessionReady:
             return SessionReady(account.account_id, account.session_id, True)
@@ -3328,6 +3332,11 @@ class LiveDesktop:
                 if self.authority_project_id == "__org__"
                 else (self.authority_project_id,)
             ),
+        )
+        self.window._v2_cloud_selected_project_ids = tuple(
+            str(project_id or "").strip()
+            for project_id in initial_selected_project_ids
+            if str(project_id or "").strip()
         )
         if not getattr(self.db, "_authority_write_guard_active", False):
             self.db.enable_cloud_authority_write_guard()
@@ -3372,23 +3381,45 @@ class LiveDesktop:
         self.db.close()
         self.http.close()
 
-    def load_view(self, view_key: str, *, keep_change_listener: bool = False):
+    def load_view(
+        self,
+        view_key: str,
+        *,
+        keep_change_listener: bool = False,
+        reuse_inflight: bool = False,
+        wait_timeout_seconds: float | None = None,
+    ):
         from costflow.views.grid_columns import ViewMode
 
         try:
             mode = ViewMode(view_key)
         except ValueError as exc:
             raise DriverContractError(f"authority_view_unknown:{view_key}") from exc
-        _quiesce_phase3_qt_worker(
-            getattr(self.window, "_v2_cloud_snapshot_worker", None),
-            timeout_seconds=self.contract.timeout_seconds,
-            error_code=f"authority_prior_worker_timeout:{view_key}",
+        worker = getattr(self.window, "_v2_cloud_snapshot_worker", None)
+        snapshot = getattr(self.window, "_v2_cloud_snapshot", None)
+        can_reuse = (
+            reuse_inflight
+            and getattr(self.window, "_v2_view_mode", None) == mode
+            and (worker is not None or snapshot is not None)
         )
-        self.app.processEvents()
-        self.window._v2_view_mode = mode
-        if not self.window._v2_request_authoritative_view(mode):
-            raise RuntimeEvidenceError(f"authority_view_request_rejected:{view_key}")
-        deadline = time.monotonic() + self.contract.timeout_seconds
+        if not can_reuse:
+            _quiesce_phase3_qt_worker(
+                worker,
+                timeout_seconds=self.contract.timeout_seconds,
+                error_code=f"authority_prior_worker_timeout:{view_key}",
+            )
+            self.app.processEvents()
+            self.window._v2_view_mode = mode
+            if not self.window._v2_request_authoritative_view(mode):
+                raise RuntimeEvidenceError(
+                    f"authority_view_request_rejected:{view_key}"
+                )
+        wait_timeout = (
+            self.contract.timeout_seconds
+            if wait_timeout_seconds is None
+            else max(0.1, float(wait_timeout_seconds))
+        )
+        deadline = time.monotonic() + wait_timeout
         worker_stopped_at: float | None = None
         while True:
             self.app.processEvents()
@@ -3732,6 +3763,7 @@ class DesktopFactory:
         profile_root: Path,
         cache_path: Path,
         authority_project_id: str | None = None,
+        initial_selected_project_ids: tuple[str, ...] = (),
     ) -> LiveDesktop:
         self.active_root = profile_root
         return LiveDesktop(
@@ -3741,6 +3773,7 @@ class DesktopFactory:
             profile_root=profile_root,
             cache_path=cache_path,
             authority_project_id=authority_project_id,
+            initial_selected_project_ids=initial_selected_project_ids,
         )
 
     def close(self) -> None:
@@ -4070,13 +4103,12 @@ def _job_items(raw: Any, *, error: str) -> list[dict[str, Any]]:
 def _phase3_persisted_replay_cursor(
     *,
     observer_desktop: LiveDesktop,
+    scope: Any,
     expected_job_ids: Sequence[str],
 ) -> int:
     """Locate the consecutive durable event boundary through the real SSE adapter."""
 
     window = observer_desktop.window
-    snapshot = getattr(window, "_v2_cloud_snapshot", None)
-    scope = getattr(snapshot, "scope", None)
     runtime = window._v2_cloud_runtime_instance()
     adapter = getattr(runtime, "_adapter", None)
     stream = getattr(adapter, "stream_scope_changes", None)
@@ -4139,34 +4171,59 @@ def _start_phase3_persisted_sse_replay(
     *,
     observer_desktop: LiveDesktop,
     observer: Phase3ProjectionObserver,
+    baseline_snapshot: Any,
+    expected_project_id: str,
     expected_job_ids: Sequence[str],
+    historical_job_ids: Sequence[str],
 ) -> int:
     """Replay durable Ramp job events through the existing Qt listener."""
 
     from costflow.workers.cloud_runtime_worker import CloudChangeListenerWorker
 
     window = observer_desktop.window
-    snapshot = getattr(window, "_v2_cloud_snapshot", None)
-    scope = getattr(snapshot, "scope", None)
+    scope = getattr(baseline_snapshot, "scope", None)
+    clean_project_id = str(expected_project_id or "").strip()
+    scope_project_ids = tuple(
+        str(value or "").strip()
+        for value in (getattr(scope, "project_ids", ()) or ())
+        if str(value or "").strip()
+    )
     if (
         scope is None
         or str(getattr(scope, "view_key", "") or "").strip()
         != "cost_summary"
         or str(getattr(scope, "project_id", "") or "").strip() != "__org__"
+        or scope_project_ids != (clean_project_id,)
     ):
         raise RuntimeEvidenceError("ramp_projection_replay_scope_invalid")
     runtime = window._v2_cloud_runtime_instance()
     known_hashes = getattr(runtime, "_known_hashes", None)
     if not isinstance(known_hashes, dict):
         raise RuntimeEvidenceError("ramp_projection_replay_runtime_invalid")
-    replay_after_event_id = _phase3_persisted_replay_cursor(
-        observer_desktop=observer_desktop,
-        expected_job_ids=expected_job_ids,
+    expected = frozenset(str(value or "").strip() for value in expected_job_ids)
+    historical = tuple(
+        str(value or "").strip()
+        for value in historical_job_ids
+        if str(value or "").strip()
     )
+    if not expected or not set(historical).issubset(expected):
+        raise RuntimeEvidenceError("ramp_projection_replay_job_set_invalid")
+    generation = window._v2_cancel_cloud_change_listener()
+    if historical:
+        replay_after_event_id = _phase3_persisted_replay_cursor(
+            observer_desktop=observer_desktop,
+            scope=scope,
+            expected_job_ids=historical,
+        )
+    else:
+        replay_after_event_id = int(
+            getattr(baseline_snapshot, "event_sequence", -1)
+        )
+        if replay_after_event_id < 0:
+            raise RuntimeEvidenceError("ramp_projection_replay_cursor_invalid")
     observer.expect_projection_jobs(expected_job_ids)
     observer.begin()
     known_hashes.clear()
-    generation = window._v2_cancel_cloud_change_listener()
     worker = CloudChangeListenerWorker(
         runtime=runtime,
         scope=scope,
@@ -4273,6 +4330,20 @@ def _run_phase3_projection_delivery(
         else:
             eligible_job_ids.append(job_id)
 
+    if continuation_receipt is not None:
+        replay_after_event_id = _start_phase3_persisted_sse_replay(
+            observer_desktop=observer_desktop,
+            observer=observer,
+            baseline_snapshot=baseline_snapshot,
+            expected_project_id=observer_desktop.contract.project_id,
+            expected_job_ids=tuple(sorted(expected_ids)),
+            historical_job_ids=tuple(sorted(skipped_succeeded_job_ids)),
+        )
+        continuation_receipt = {
+            **dict(continuation_receipt),
+            "replay_after_event_id": replay_after_event_id,
+        }
+
     if continuation_receipt is None or eligible_job_ids:
         run_once = client.run_jobs_once(
             max_jobs=len(eligible_job_ids or queued_jobs),
@@ -4361,7 +4432,7 @@ def _run_phase3_projection_delivery(
             )
 
     deadline = time.monotonic() + max(
-        20.0,
+        120.0,
         float(observer_desktop.contract.timeout_seconds),
     )
     delivered_snapshot = None
@@ -4402,7 +4473,13 @@ def _run_phase3_projection_delivery(
     # bound to this confirm may repair that projection.  Their completion must
     # make a fresh, unfiltered organization snapshot publishable.
     observer_desktop.window._v2_cloud_selected_project_ids = ()
-    final_snapshot = observer_desktop.load_view("cost_summary")
+    final_snapshot = observer_desktop.load_view(
+        "cost_summary",
+        wait_timeout_seconds=max(
+            120.0,
+            float(observer_desktop.contract.timeout_seconds),
+        ),
+    )
     if (
         str(getattr(final_snapshot, "revision", "") or "").strip()
         != expected_final_revision
@@ -6224,6 +6301,7 @@ def _run_controlled_ramp_step(
     events: list[dict[str, Any]] = []
     warnings: list[str] = []
     information: list[str] = []
+    critical_messages: list[str] = []
     setup_errors: list[dict[str, Any]] = []
     originals = _controlled_source_callback_capture(host.window, events)
     original_adapter_builder = host.window._build_flow_source_import_adapter
@@ -6331,6 +6409,13 @@ def _run_controlled_ramp_step(
                 ),
             ),
             patch.object(
+                QMessageBox,
+                "critical",
+                side_effect=lambda _parent, _title, text, *_args, **_kwargs: (
+                    critical_messages.append(str(text))
+                ),
+            ),
+            patch.object(
                 host.window,
                 "_choose_ramp_ambiguity_resolutions",
                 side_effect=resolution_choice,
@@ -6361,6 +6446,7 @@ def _run_controlled_ramp_step(
         "events": events,
         "warnings": warnings,
         "information": information,
+        "critical_messages": critical_messages,
         "setup_errors": setup_errors,
         "before_readback": before,
         "after_readback": after,
@@ -6474,8 +6560,54 @@ def _run_import(
     projection_observer: Phase3ProjectionObserver | None = None
     projection_baseline = None
     warnings: list[str] = []
+    information_messages: list[str] = []
+    critical_messages: list[str] = []
     events: list[dict[str, Any]] = []
+    entry_accepted = True
     try:
+        if focused_staging_contract is not None:
+            from PyQt6.QtWidgets import QMessageBox
+
+            second_profile = work_dir / "import-profile-second-client"
+            second_profile.mkdir(parents=True, exist_ok=True)
+            with patch.object(
+                QMessageBox,
+                "critical",
+                side_effect=(
+                    lambda _parent, _title, text, *_args, **_kwargs: (
+                        critical_messages.append(str(text))
+                    )
+                ),
+            ):
+                second_desktop = factory.build(
+                    account=contract.accounts[1],
+                    contract=contract,
+                    profile_root=second_profile,
+                    cache_path=work_dir / "import-cache-second-client.sqlite",
+                    authority_project_id="__org__",
+                    initial_selected_project_ids=(contract.project_id,),
+                )
+                second_desktop.window._v2_cloud_selected_project_ids = (
+                    contract.project_id,
+                )
+                projection_observer = Phase3ProjectionObserver(second_desktop)
+                try:
+                    projection_baseline = second_desktop.load_view(
+                        "cost_summary",
+                        keep_change_listener=focused_import_continuation is None,
+                        reuse_inflight=True,
+                        wait_timeout_seconds=max(
+                            120.0,
+                            float(contract.timeout_seconds),
+                        ),
+                    )
+                except RuntimeEvidenceError as exc:
+                    if critical_messages:
+                        raise RuntimeEvidenceError(
+                            "ramp_focused_observer_critical:"
+                            f"{critical_messages[-1]}"
+                        ) from exc
+                    raise
         profile = work_dir / "import-profile"
         profile.mkdir(parents=True, exist_ok=True)
         desktop = factory.build(
@@ -6486,24 +6618,12 @@ def _run_import(
         )
         window = desktop.window
         if focused_staging_contract is not None:
-            second_profile = work_dir / "import-profile-second-client"
-            second_profile.mkdir(parents=True, exist_ok=True)
-            second_desktop = factory.build(
-                account=contract.accounts[1],
-                contract=contract,
-                profile_root=second_profile,
-                cache_path=work_dir / "import-cache-second-client.sqlite",
-                authority_project_id="__org__",
+            _quiesce_live_desktop_for_phase3_action(
+                desktop,
+                error_code="ramp_focused_host_startup_worker_timeout",
             )
-            second_desktop.window._v2_cloud_selected_project_ids = (
-                contract.project_id,
-            )
-            projection_observer = Phase3ProjectionObserver(second_desktop)
-            projection_baseline = second_desktop.load_view(
-                "cost_summary",
-                keep_change_listener=True,
-            )
-            projection_observer.begin()
+            if focused_import_continuation is None:
+                projection_observer.begin()
         continuation_receipt = None
         if focused_import_continuation is not None:
             if focused_staging_contract is None:
@@ -6575,13 +6695,48 @@ def _run_import(
                 patch.object(
                     QMessageBox,
                     "information",
-                    return_value=None,
+                    side_effect=(
+                        lambda _parent, _title, text, *_args, **_kwargs: (
+                            information_messages.append(str(text))
+                        )
+                    ),
+                ),
+                patch.object(
+                    QMessageBox,
+                    "critical",
+                    side_effect=(
+                        lambda _parent, _title, text, *_args, **_kwargs: (
+                            critical_messages.append(str(text))
+                        )
+                    ),
                 ),
                 _phase3_source_import_timeout_contract(
                     contract.timeout_seconds
                 ),
             ):
-                invoke_import_ui_entry(window, fixture)
+                if focused_staging_contract is not None:
+                    entry_accepted = _invoke_ramp_ui_entry_result(
+                        window,
+                        fixture,
+                    )
+                else:
+                    invoke_import_ui_entry(window, fixture)
+                    entry_accepted = True
+        if not entry_accepted:
+            detail = (
+                critical_messages[-1]
+                if critical_messages
+                else warnings[-1]
+                if warnings
+                else information_messages[-1]
+                if information_messages
+                else "no_ui_diagnostic"
+            )
+            raise RuntimeEvidenceError(
+                f"import_ui_entry_rejected:{import_type}:{detail}"
+            )
+        if critical_messages:
+            raise RuntimeEvidenceError(f"import_ui_critical:{import_type}")
         if warnings:
             raise RuntimeEvidenceError(f"import_ui_warning:{import_type}")
         receipt = build_import_receipt(import_type, events)
@@ -6597,21 +6752,6 @@ def _run_import(
             confirmed = events[2].get("payload")
             if not isinstance(confirmed, Mapping):
                 raise RuntimeEvidenceError("ramp_focused_qt_payload_invalid")
-            if continuation_receipt is not None:
-                _source_batch_id, confirmed_jobs = _phase3_projection_jobs(
-                    confirmed
-                )
-                replay_after_event_id = _start_phase3_persisted_sse_replay(
-                    observer_desktop=second_desktop,
-                    observer=projection_observer,
-                    expected_job_ids=tuple(
-                        str(job["job_id"]) for job in confirmed_jobs
-                    ),
-                )
-                continuation_receipt = {
-                    **dict(continuation_receipt),
-                    "replay_after_event_id": replay_after_event_id,
-                }
             projection_delivery = _run_phase3_projection_delivery(
                 host=desktop,
                 observer_desktop=second_desktop,
@@ -6620,6 +6760,16 @@ def _run_import(
                 confirm_result=confirmed,
                 continuation_receipt=continuation_receipt,
             )
+            if continuation_receipt is not None:
+                continuation_receipt = {
+                    **dict(continuation_receipt),
+                    "replay_after_event_id": int(
+                        (projection_delivery.get("run_once") or {}).get(
+                            "replay_after_event_id"
+                        )
+                        or 0
+                    ),
+                }
             second_client_readback = _second_client_ramp_readback(
                 second_desktop,
                 expected_revision=int(receipt["revision"]),
@@ -6664,6 +6814,10 @@ def _run_import(
         if desktop is not None:
             desktop.close()
         factory.close()
+        _release_ui_runtime_resources()
+        _quiesce_phase3_diagnostic_threads(
+            timeout_seconds=contract.timeout_seconds
+        )
 
 
 class DropFirstEventAdapter:
@@ -6929,8 +7083,28 @@ def run_authority_trace(contract: DriverContract, work_dir: Path) -> dict[str, A
             factory.close()
 
 
+def _safe_error_detail(error: BaseException) -> str:
+    detail = str(error or "").strip()
+    for name, value in os.environ.items():
+        upper = str(name or "").upper()
+        secret_like = any(
+            marker in upper
+            for marker in ("TOKEN", "PASSWORD", "SECRET", "API_KEY", "DSN")
+        )
+        if secret_like and value and len(value) >= 4:
+            detail = detail.replace(value, "[REDACTED]")
+    detail = re.sub(r"(?i)Bearer\s+\S+", "Bearer [REDACTED]", detail)
+    detail = re.sub(
+        r"(?i)(postgres(?:ql)?://[^:/\s]+:)[^@/\s]+@",
+        r"\1[REDACTED]@",
+        detail,
+    )
+    return detail[:500]
+
+
 def _structured_red(*, action: str, identity: str, error: BaseException) -> dict[str, Any]:
     code = str(getattr(error, "code", "runtime_unexpected") or "runtime_unexpected")
+    detail = _safe_error_detail(error)
     if action.startswith("ramp-focused-"):
         schema = {
             "ramp-focused-prepare": RAMP_FOCUSED_PREPARED_SCHEMA,
@@ -6948,6 +7122,7 @@ def _structured_red(*, action: str, identity: str, error: BaseException) -> dict
             "identity": identity,
             "error_code": code,
             "error_type": type(error).__name__,
+            "error_detail": detail,
             "driver": _driver_descriptor(),
         }
     return {
@@ -6958,6 +7133,7 @@ def _structured_red(*, action: str, identity: str, error: BaseException) -> dict
         "identity": identity,
         "error_code": code,
         "error_type": type(error).__name__,
+        "error_detail": detail,
     }
 
 

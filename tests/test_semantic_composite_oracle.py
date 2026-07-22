@@ -276,6 +276,57 @@ def test_frozen_recognition_overlay_is_strict_and_manual_state_wins() -> None:
         legacy._apply_frozen_recognition(context, {"1-L1": overlay["1-L1"]})
 
 
+def test_canonical_hydration_preserves_manual_vendor_cell_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = SimpleNamespace(
+        record_id=7,
+        record_key="source:record-7",
+        raw={},
+        effective={},
+        derived={"recognized_vendor_state": "unmatched"},
+    )
+
+    class Db:
+        @staticmethod
+        def fetchall(_sql, _params):
+            return [
+                {
+                    "record_id": 7,
+                    "column": "recognized_vendor_id",
+                    "value": "VEN-0007",
+                },
+                {
+                    "record_id": 7,
+                    "column": "recognized_vendor_name",
+                    "value": "User Vendor",
+                },
+            ]
+
+    monkeypatch.setattr(legacy, "SOURCE_COUNTS", {"source": 1})
+    context = SimpleNamespace(records=[record], db=Db())
+    artifact = {
+        "records": [
+            {
+                "source_key": "source",
+                "record_key": "source:record-7",
+                "canonical_fields": {"request_no": "7", "payee": "Raw Vendor"},
+            }
+        ]
+    }
+
+    legacy._hydrate_records_from_canonical(context, artifact)
+
+    assert record.effective["recognized_vendor_id"] == "VEN-0007"
+    assert record.effective["recognized_vendor_name"] == "User Vendor"
+    assert record.derived == {
+        "recognized_vendor_id": "VEN-0007",
+        "recognized_vendor_method": "user",
+        "recognized_vendor_name": "User Vendor",
+        "recognized_vendor_state": "user",
+    }
+
+
 def test_frozen_recognition_is_materialized_for_database_presenters() -> None:
     split = _row("1-L1", 1)
     split.recognized_project_id = "project-1"
@@ -345,6 +396,7 @@ def test_composite_worker_executes_recognition_then_calculation(tmp_path, monkey
     recognition_root.mkdir()
     calculation_root.mkdir()
     expected_overlay = {"row-1": {"project_id": "S0014"}}
+    expected_contract_projects = {"15549 miller ave": "S0063"}
     calls: list[dict[str, object]] = []
 
     monkeypatch.setattr(
@@ -364,13 +416,24 @@ def test_composite_worker_executes_recognition_then_calculation(tmp_path, monkey
         if "--recognition-overlay" in argv:
             overlay_path = Path(argv[argv.index("--recognition-overlay") + 1])
             call["overlay"] = json.loads(overlay_path.read_text(encoding="utf-8"))
+            parent_amounts_path = Path(argv[argv.index("--parent-amounts") + 1])
+            call["parent_amounts"] = json.loads(parent_amounts_path.read_text(encoding="utf-8"))
+            contract_projects_path = Path(argv[argv.index("--contract-project-identities") + 1])
+            call["contract_project_identities"] = json.loads(
+                contract_projects_path.read_text(encoding="utf-8")
+            )
             output.write_text(
                 json.dumps({"source_records": ["calculation-record"]}),
                 encoding="utf-8",
             )
         else:
             output.write_text(
-                json.dumps({"leaf_rows": ["recognition-leaf"]}),
+                json.dumps(
+                    {
+                        "leaf_rows": ["recognition-leaf"],
+                        "contract_project_identities": expected_contract_projects,
+                    }
+                ),
                 encoding="utf-8",
             )
         calls.append(call)
@@ -384,13 +447,19 @@ def test_composite_worker_executes_recognition_then_calculation(tmp_path, monkey
         recognition_root=recognition_root,
         calculation_root=calculation_root,
         project_id="S0014",
+        parent_amounts={"speed_lark:row-1": "10.00"},
     )
 
-    assert recognition == {"leaf_rows": ["recognition-leaf"]}
+    assert recognition == {
+        "leaf_rows": ["recognition-leaf"],
+        "contract_project_identities": expected_contract_projects,
+    }
     assert calculation == {"source_records": ["calculation-record"]}
     assert [call["cwd"] for call in calls] == [recognition_root, calculation_root]
     assert "--recognition-overlay" not in calls[0]["argv"]
     assert calls[1]["overlay"] == expected_overlay
+    assert calls[1]["parent_amounts"] == {"speed_lark:row-1": "10.00"}
+    assert calls[1]["contract_project_identities"] == expected_contract_projects
 
 
 def test_exact_calculation_root_requires_clean_detached_tagged_identity(
@@ -1775,6 +1844,11 @@ def test_recognition_worker_emits_only_frozen_recognition_fields(tmp_path, monke
         "_recognition_actual_rows",
         lambda _context: [{"record_key": "row-1", "project_id": "S0014"}],
     )
+    monkeypatch.setattr(
+        legacy,
+        "_recognized_contract_project_identities",
+        lambda _context: {"15549 miller ave": "S0063"},
+    )
 
     assert (
         legacy._worker(
@@ -1789,6 +1863,7 @@ def test_recognition_worker_emits_only_frozen_recognition_fields(tmp_path, monke
 
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert payload["leaf_rows"] == [{"record_key": "row-1", "project_id": "S0014"}]
+    assert payload["contract_project_identities"] == {"15549 miller ave": "S0063"}
     assert payload["invocation"]["recognition_overlay_applied"] is False
-    assert set(payload) == {"leaf_rows", "invocation"}
+    assert set(payload) == {"leaf_rows", "contract_project_identities", "invocation"}
     assert closed == [True]
