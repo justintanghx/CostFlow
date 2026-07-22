@@ -2356,7 +2356,20 @@ def _semantic_loopback_contract() -> dict:
     return {
         "schema": cloud.SEMANTIC_LOOPBACK_RUNTIME_SCHEMA,
         "formal_terminal": True,
-        "release_identity": {"commit": "a" * 40, "tree": "b" * 40},
+        "release_identity": {
+            "release_version": "2.2.2",
+            "commit": "a" * 40,
+            "tree": "b" * 40,
+            "source_archive_path": "C:/tmp/source.tar",
+            "source_archive_sha256": "d" * 64,
+            "migration_ledger_hash": "e" * 64,
+            "canonical_snapshot_sha256": "f" * 64,
+            "canonical_snapshot_row_count": 30_685,
+            "fixture_manifest_sha256": "1" * 64,
+            "runtime_manifest_sha256": "2" * 64,
+            "oracle_profile_hash": "3" * 64,
+            "database_fingerprint": "c" * 64,
+        },
         "api_url": "http://127.0.0.1:8765",
         "dsn_env": "COSTFLOW_SEMANTIC_CLOUD_DSN",
         "database_fingerprint": "c" * 64,
@@ -2389,6 +2402,11 @@ def test_semantic_loopback_contract_binds_formal_local_runtime(tmp_path: Path) -
     assert contract["api_url"] == "http://127.0.0.1:8765"
     assert contract["identities"]["account_a"]["role"] == "super_admin"
     assert contract["identities"]["account_b"]["role"] == "editor"
+    loop = cloud.semantic_loopback_selector_loop_factory()
+    try:
+        assert isinstance(loop, cloud.asyncio.SelectorEventLoop)
+    finally:
+        loop.close()
 
 
 def test_semantic_loopback_contract_rejects_remote_or_caller_role(
@@ -2404,6 +2422,13 @@ def test_semantic_loopback_contract_rejects_remote_or_caller_role(
     payload = _semantic_loopback_contract()
     payload["identities"]["account_b"]["role"] = "super_admin"
     path = tmp_path / "role.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ProducerInputError, match="contract_invalid"):
+        cloud._semantic_runtime_contract(path)
+
+    payload = _semantic_loopback_contract()
+    payload["release_identity"].pop("canonical_snapshot_row_count")
+    path = tmp_path / "missing-row-count.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ProducerInputError, match="contract_invalid"):
         cloud._semantic_runtime_contract(path)

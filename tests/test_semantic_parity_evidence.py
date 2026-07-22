@@ -68,7 +68,7 @@ def _bind_test_calculation_root(monkeypatch):
     )
 
 
-def _formal_release_identity(*, oracle_profile_hash: str = "e" * 64) -> dict[str, str]:
+def _formal_release_identity(*, oracle_profile_hash: str = "e" * 64) -> dict[str, object]:
     return {
         "release_version": "2.2.2",
         "commit": "a" * 40,
@@ -77,6 +77,7 @@ def _formal_release_identity(*, oracle_profile_hash: str = "e" * 64) -> dict[str
         "source_archive_sha256": "c" * 64,
         "migration_ledger_hash": "d" * 64,
         "canonical_snapshot_sha256": "f" * 64,
+        "canonical_snapshot_row_count": 30_685,
         "fixture_manifest_sha256": "1" * 64,
         "runtime_manifest_sha256": "2" * 64,
         "oracle_profile_hash": oracle_profile_hash,
@@ -267,6 +268,7 @@ def test_composite_oracle_roots_and_profile_hash_are_bound_together(tmp_path, mo
         runtime_manifest={"sha256": "2" * 64},
         oracle_profile_hash=profile_hash,
         database_fingerprint=FAKE_DATABASE_FINGERPRINT,
+        canonical_snapshot_row_count=30_685,
     )
     assert identity["oracle_profile_hash"] == profile_hash
     assert identity == _formal_release_identity(oracle_profile_hash=profile_hash)
@@ -488,6 +490,15 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
         "release_version": "2.2.2",
         "commit": "a" * 40,
         "tree": "b" * 40,
+        "source_archive_path": str(tmp_path / "source.tar"),
+        "source_archive_sha256": "c" * 64,
+        "migration_ledger_hash": "d" * 64,
+        "canonical_snapshot_sha256": "e" * 64,
+        "canonical_snapshot_row_count": 30_685,
+        "fixture_manifest_sha256": "f" * 64,
+        "runtime_manifest_sha256": "1" * 64,
+        "oracle_profile_hash": "2" * 64,
+        "database_fingerprint": "c" * 64,
     }
     contract_path = tmp_path / "semantic-loopback-runtime.json"
     contract_path.write_text(
@@ -590,6 +601,17 @@ def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
             health_open=health_open,
         ):
             pass
+
+
+def test_semantic_loopback_runtime_uses_tracked_selector_server_entry() -> None:
+    command = mod._semantic_loopback_runtime_command("http://127.0.0.1:8765")
+
+    assert command == [
+        mod.sys.executable,
+        "-m",
+        "scripts.phase9_semantic_parity_cloud_adapter",
+        "--serve-loopback",
+    ]
 
 
 def test_adapter_failure_retains_only_safe_child_error_code(tmp_path) -> None:

@@ -324,7 +324,8 @@ def _release_identity(
     runtime_manifest: Mapping[str, Any],
     oracle_profile_hash: str,
     database_fingerprint: str,
-) -> dict[str, str]:
+    canonical_snapshot_row_count: int,
+) -> dict[str, Any]:
     identity = {
         "release_version": RELEASE_VERSION,
         "commit": str(commit or "").strip().lower(),
@@ -332,6 +333,7 @@ def _release_identity(
         "source_archive_path": str(source_archive.get("path") or "").strip(),
         "source_archive_sha256": str(source_archive.get("sha256") or "").strip().lower(),
         "canonical_snapshot_sha256": str(canonical_snapshot.get("sha256") or "").strip().lower(),
+        "canonical_snapshot_row_count": int(canonical_snapshot_row_count),
         "migration_ledger_hash": str(migration_ledger.get("sha256") or "").strip().lower(),
         "fixture_manifest_sha256": str(fixture_manifest.get("sha256") or "").strip().lower(),
         "runtime_manifest_sha256": str(runtime_manifest.get("sha256") or "").strip().lower(),
@@ -355,6 +357,8 @@ def _release_identity(
             raise EvidenceInputError(f"{field}_invalid")
     if not identity["source_archive_path"]:
         raise EvidenceInputError("source_archive_path_invalid")
+    if identity["canonical_snapshot_row_count"] != PRODUCTION_ACTIVE_ROWS:
+        raise EvidenceInputError("canonical_snapshot_row_count_invalid")
     return identity
 
 
@@ -832,6 +836,20 @@ def run_adapter(
     return evidence
 
 
+def _semantic_loopback_runtime_command(api_url: str) -> list[str]:
+    """Build the secret-free tracked runtime command for one validated URL."""
+
+    parsed = urlsplit(api_url)
+    if parsed.hostname is None or parsed.port is None:
+        raise EvidenceInputError("runtime_api_url_invalid")
+    return [
+        sys.executable,
+        "-m",
+        "scripts.phase9_semantic_parity_cloud_adapter",
+        "--serve-loopback",
+    ]
+
+
 @contextlib.contextmanager
 def managed_semantic_loopback_runtime(
     contract_path: Path,
@@ -874,21 +892,7 @@ def managed_semantic_loopback_runtime(
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN"] = token_values["account_b"]
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_A_SESSION_ID"] = identities["account_a"]["session_id"]
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID"] = identities["account_b"]["session_id"]
-    parsed = urlsplit(contract["api_url"])
-    command = [
-        sys.executable,
-        "-m",
-        "uvicorn",
-        "scripts.phase9_semantic_parity_cloud_adapter:semantic_loopback_api_app_factory",
-        "--factory",
-        "--host",
-        str(parsed.hostname),
-        "--port",
-        str(parsed.port),
-        "--log-level",
-        "warning",
-        "--no-access-log",
-    ]
+    command = _semantic_loopback_runtime_command(contract["api_url"])
     assert_secret_free_command(command)
     try:
         process = popen(
@@ -1671,6 +1675,7 @@ def main(argv: list[str] | None = None) -> int:
             database_prefix="costflow_semantic_",
         ).value()
         database_fingerprint = inspect_cloud_database_fingerprint(dsn)
+        records = load_active_source_manifest(args.active_source_manifest)
         identity = _release_identity(
             args.expected_commit,
             args.expected_tree,
@@ -1681,8 +1686,8 @@ def main(argv: list[str] | None = None) -> int:
             runtime_manifest=runtime_manifest,
             oracle_profile_hash=oracle_binding["oracle_profile_hash"],
             database_fingerprint=database_fingerprint,
+            canonical_snapshot_row_count=len(records),
         )
-        records = load_active_source_manifest(args.active_source_manifest)
         parent_amounts = json.loads(args.parent_amounts.read_text(encoding="utf-8"))
         if not isinstance(parent_amounts, Mapping):
             raise EvidenceInputError("parent_amounts_invalid")

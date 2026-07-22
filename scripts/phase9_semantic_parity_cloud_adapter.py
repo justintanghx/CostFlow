@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import math
@@ -91,6 +92,20 @@ from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
 SEMANTIC_LOOPBACK_RUNTIME_SCHEMA = "costflow.semantic_loopback_runtime.v1"
 SEMANTIC_LOOPBACK_RUNTIME_ENV = "COSTFLOW_SEMANTIC_LOOPBACK_RUNTIME_CONTRACT"
+_FORMAL_RELEASE_IDENTITY_FIELDS = {
+    "release_version",
+    "commit",
+    "tree",
+    "source_archive_path",
+    "source_archive_sha256",
+    "migration_ledger_hash",
+    "canonical_snapshot_sha256",
+    "canonical_snapshot_row_count",
+    "fixture_manifest_sha256",
+    "runtime_manifest_sha256",
+    "oracle_profile_hash",
+    "database_fingerprint",
+}
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _SEMANTIC_LOOPBACK_CLIENTS = {"127.0.0.1", "::1"}
 _RUN_JOB_WAIT_TIMEOUT_SECONDS = 900.0
@@ -206,7 +221,31 @@ def _semantic_runtime_contract(path: Path) -> dict[str, Any]:
     if len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint):
         raise ProducerInputError("semantic_loopback_contract_invalid")
     release_identity = raw.get("release_identity")
-    if not isinstance(release_identity, dict):
+    if (
+        not isinstance(release_identity, dict)
+        or set(release_identity) != _FORMAL_RELEASE_IDENTITY_FIELDS
+        or release_identity.get("release_version") != "2.2.2"
+        or len(str(release_identity.get("commit") or "")) != 40
+        or len(str(release_identity.get("tree") or "")) != 40
+        or not str(release_identity.get("source_archive_path") or "").strip()
+        or release_identity.get("canonical_snapshot_row_count") != SOURCE_TOTAL
+    ):
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    for field, length in (("commit", 40), ("tree", 40)):
+        value = str(release_identity.get(field) or "").strip().lower()
+        if len(value) != length or any(ch not in "0123456789abcdef" for ch in value):
+            raise ProducerInputError("semantic_loopback_contract_invalid")
+    for field in _FORMAL_RELEASE_IDENTITY_FIELDS - {
+        "release_version",
+        "commit",
+        "tree",
+        "source_archive_path",
+        "canonical_snapshot_row_count",
+    }:
+        value = str(release_identity.get(field) or "").strip().lower()
+        if len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
+            raise ProducerInputError("semantic_loopback_contract_invalid")
+    if release_identity["database_fingerprint"] != fingerprint:
         raise ProducerInputError("semantic_loopback_contract_invalid")
     org_id = str(raw.get("org_id") or "").strip()
     project_id = str(raw.get("project_id") or "").strip()
@@ -370,6 +409,35 @@ def semantic_loopback_api_app_factory() -> Any:
         return await call_next(request)
 
     return app
+
+
+def semantic_loopback_selector_loop_factory() -> asyncio.AbstractEventLoop:
+    """Create the selector loop required by psycopg async pools on Windows."""
+
+    return asyncio.SelectorEventLoop()
+
+
+def _serve_semantic_loopback_runtime() -> int:
+    """Serve the exact contract-bound loopback API through the tracked adapter entry."""
+
+    import uvicorn
+
+    contract_path = Path(str(os.environ.get(SEMANTIC_LOOPBACK_RUNTIME_ENV) or "").strip())
+    contract = _semantic_runtime_contract(contract_path)
+    parsed = urllib.parse.urlsplit(contract["api_url"])
+    uvicorn.run(
+        "scripts.phase9_semantic_parity_cloud_adapter:semantic_loopback_api_app_factory",
+        factory=True,
+        host=str(parsed.hostname),
+        port=int(parsed.port or 0),
+        loop=(
+            "scripts.phase9_semantic_parity_cloud_adapter:"
+            "semantic_loopback_selector_loop_factory"
+        ),
+        log_level="warning",
+        access_log=False,
+    )
+    return 0
 
 
 def _http_json(
@@ -3014,9 +3082,20 @@ def _bind_off_process_payment_request(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--serve-loopback", action="store_true")
+    parser.add_argument("--scenario", type=Path)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args(argv)
+    if args.serve_loopback:
+        if args.scenario is not None or args.output is not None:
+            parser.error("--serve-loopback does not accept producer inputs")
+        try:
+            return _serve_semantic_loopback_runtime()
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(json.dumps({"ready": False, "error_code": str(exc).split(":", 1)[0]}))
+            return 2
+    if args.scenario is None or args.output is None:
+        parser.error("--scenario and --output are required for evidence production")
     try:
         scenario = json.loads(args.scenario.read_text(encoding="utf-8"))
         producer = scenario.get("producer_inputs") if isinstance(scenario, dict) else None
