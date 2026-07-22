@@ -1955,6 +1955,14 @@ of the superseded harness and is not an acceptable 2.2.2 release contract.
 
 Phase 2 focused additions:
 
+- One shared parameterized collect-all contract covers the six top-level
+  Semantic, PRODUCT, FULL-CLOUD, Restore, Performance and Release families;
+  independent collector, environment, semantic and blocked outcomes do not
+  stop later finite IDs, and every blocked item names its exact dependency.
+  Application restore continues from an independent business verification RED
+  to migration verification. Restore inventories the complete public schema,
+  rejects unapproved extra relations and allows only the migration-ledger
+  infrastructure table outside the migration-derived business manifest.
 - Ramp complete-form identity/reconciliation, legacy-state migration,
   PostgreSQL retirement/reactivation and the restored real Data-menu import
   help are covered by `test_ramp_identity_v2.py`,

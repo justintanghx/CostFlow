@@ -17,7 +17,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
 
 from business_api.performance_evidence_binding import (  # noqa: E402
     BusinessPerformanceBindingError,
+    collect_all_readiness,
     load_business_performance_binding,
 )
 from costflow.constants import (  # noqa: E402
@@ -95,6 +96,18 @@ BUSINESS_RESTORE_VERIFY_SCHEMA = "costflow.business_restore_verify.v2"
 BUSINESS_RESTORE_EXPECTED_CAPTURE_SCHEMA = "costflow.business_restore_expected_capture.v1"
 MIGRATION_ROLLBACK_REAPPLY_SCHEMA = "costflow.migration_rollback_reapply.v1"
 PRODUCTION_ROLLBACK_BINDING_SCHEMA = "costflow.production_rollback_binding.v1"
+
+
+def collect_readiness_diagnostics(
+    expected_ids: Sequence[str],
+    validator: Callable[[str], Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Collect the Performance family's finite readiness inventory."""
+    return collect_all_readiness(
+        family="Performance",
+        expected_ids=expected_ids,
+        validator=validator,
+    )
 STAGING_TERMINAL_SECTIONS = (
     "restore_parity",
     "views",

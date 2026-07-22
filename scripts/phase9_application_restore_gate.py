@@ -10,7 +10,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import unquote, urlsplit
@@ -34,6 +34,7 @@ from phase9_restore_business_verify import main as _business_main  # noqa: E402
 from business_api.performance_evidence_binding import (  # noqa: E402
     RELEASE_IDENTITY_FIELDS,
     BusinessPerformanceBindingError,
+    collect_all_readiness,
     load_business_performance_binding,
 )
 
@@ -93,6 +94,18 @@ class GateInputError(ValueError):
     def __init__(self, error_code: str) -> None:
         super().__init__(error_code)
         self.error_code = error_code
+
+
+def collect_readiness_diagnostics(
+    expected_ids: Sequence[str],
+    validator: Callable[[str], Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Collect the Restore family's finite readiness inventory."""
+    return collect_all_readiness(
+        family="Restore",
+        expected_ids=expected_ids,
+        validator=validator,
+    )
 
 
 def _canonical_bytes(payload: Mapping[str, Any]) -> bytes:
@@ -428,6 +441,7 @@ def main(
         "same_instance": True,
     }
 
+    child_failures: list[str] = []
     business_output = io.StringIO()
     try:
         business_returncode = business_runner(
@@ -436,35 +450,15 @@ def main(
         )
         business_payload = _parse_child(business_output.getvalue(), allowed_keys=_BUSINESS_KEYS)
     except Exception:
-        evidence = {
-            **_render_failure("business_verify_execution_failed"),
-            "binding": binding,
-            "business_evidence": business_evidence,
-            "business_host_validation": business_host_validation,
-            "target": target,
-            "artifacts": artifacts,
-            "checks": checks,
-        }
-        _emit(evidence, stdout=output, json_out=combined_path)
-        return EXIT_CHILD
-
-    business_raw = _canonical_bytes(business_payload)
-    _write_new(business_path, business_raw)
-    artifacts["business_verify"] = _artifact(business_path, business_raw)
-    business_ok = _business_passed(business_payload, business_returncode)
-    checks["business_verify_passed"] = business_ok
-    if not business_ok:
-        evidence = {
-            **_render_failure("business_verify_failed"),
-            "binding": binding,
-            "business_evidence": business_evidence,
-            "business_host_validation": business_host_validation,
-            "target": target,
-            "artifacts": artifacts,
-            "checks": checks,
-        }
-        _emit(evidence, stdout=output, json_out=combined_path)
-        return EXIT_CHILD
+        child_failures.append("business_verify_execution_failed")
+    else:
+        business_raw = _canonical_bytes(business_payload)
+        _write_new(business_path, business_raw)
+        artifacts["business_verify"] = _artifact(business_path, business_raw)
+        business_ok = _business_passed(business_payload, business_returncode)
+        checks["business_verify_passed"] = business_ok
+        if not business_ok:
+            child_failures.append("business_verify_failed")
 
     migration_output = io.StringIO()
     migration_argv = [
@@ -488,45 +482,43 @@ def main(
         )
         migration_payload = _parse_child(migration_output.getvalue(), allowed_keys=_MIGRATION_KEYS)
     except Exception:
-        evidence = {
-            **_render_failure("migration_execution_failed"),
-            "binding": binding,
-            "business_evidence": business_evidence,
-            "business_host_validation": business_host_validation,
-            "target": target,
-            "artifacts": artifacts,
-            "checks": checks,
-        }
-        _emit(evidence, stdout=output, json_out=combined_path)
-        return EXIT_CHILD
+        child_failures.append("migration_execution_failed")
+    else:
+        migration_raw = _canonical_bytes(migration_payload)
+        _write_new(migration_path, migration_raw)
+        artifacts["migration_rollback_reapply"] = _artifact(migration_path, migration_raw)
+        checks.update(
+            _migration_checks(
+                migration_payload,
+                returncode=migration_returncode,
+                binding=expected_source,
+                database=target["database"],
+            )
+        )
+        migration_ok = all(
+            checks[key]
+            for key in (
+                "migration_rollback_succeeded",
+                "migration_reapply_succeeded",
+                "migration_contract_pairs_equal",
+            )
+        )
+        if not migration_ok:
+            child_failures.append(
+                "migration_contract_mismatch"
+                if not checks["migration_contract_pairs_equal"]
+                else "migration_rollback_reapply_failed"
+            )
 
-    migration_raw = _canonical_bytes(migration_payload)
-    _write_new(migration_path, migration_raw)
-    artifacts["migration_rollback_reapply"] = _artifact(migration_path, migration_raw)
-    checks.update(
-        _migration_checks(
-            migration_payload,
-            returncode=migration_returncode,
-            binding=expected_source,
-            database=target["database"],
-        )
-    )
-    migration_ok = all(
-        checks[key]
-        for key in (
-            "migration_rollback_succeeded",
-            "migration_reapply_succeeded",
-            "migration_contract_pairs_equal",
-        )
-    )
-    if not migration_ok:
+    if child_failures:
         error_code = (
-            "migration_contract_mismatch"
-            if not checks["migration_contract_pairs_equal"]
-            else "migration_rollback_reapply_failed"
+            child_failures[0]
+            if len(child_failures) == 1
+            else "application_restore_children_failed"
         )
         evidence = {
             **_render_failure(error_code),
+            "failure_codes": child_failures,
             "binding": binding,
             "business_evidence": business_evidence,
             "business_host_validation": business_host_validation,

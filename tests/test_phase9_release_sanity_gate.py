@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -499,17 +500,39 @@ def test_release_sanity_gate_requires_external_cost_drop_sql(monkeypatch) -> Non
 
 
 def test_release_sanity_gate_flags_local_raw_source_runtime(monkeypatch) -> None:
-    def fake_read_text(path: Path) -> str:
-        if path.name == "loader.py":
-            return "from costflow.db import FlowTransactionDAO\nload_flow_transactions(db)"
-        return ""
-
-    monkeypatch.setattr(mod, "_read_text", fake_read_text)
+    monkeypatch.setattr(
+        mod,
+        "build_runtime_authority_report",
+        lambda _root: SimpleNamespace(
+            local_raw_source_findings=(
+                SimpleNamespace(path="costflow/master_data_sync.py", token="FlowTransactionDAO"),
+            ),
+        ),
+    )
 
     check = mod._check_strict_local_raw_source_code_removed_static()
 
     assert check.status == "fail"
     assert "FlowTransactionDAO" in check.observed
+
+
+def test_release_sanity_gate_allows_classified_recovery_local_source_paths(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        mod,
+        "build_runtime_authority_report",
+        lambda _root: SimpleNamespace(
+            local_raw_source_findings=(),
+            allowed_recovery_diagnostic_findings=(
+                SimpleNamespace(path="costflow/loader.py", token="FlowTransactionDAO"),
+            ),
+        ),
+    )
+
+    check = mod._check_strict_local_raw_source_code_removed_static()
+
+    assert check.status == "pass"
 
 
 def test_release_sanity_gate_fails_when_cloud_compute_job_execution_is_missing(

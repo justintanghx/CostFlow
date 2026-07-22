@@ -262,7 +262,9 @@ def test_same_instance_gate_sha_binds_both_terminal_child_evidences(
     }
 
 
-def test_business_red_stops_before_migration_and_never_leaks_dsn(tmp_path: Path) -> None:
+def test_business_and_migration_red_are_both_collected_without_leaking_dsn(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
     migration_called = False
 
@@ -274,7 +276,9 @@ def test_business_red_stops_before_migration_and_never_leaks_dsn(tmp_path: Path)
     def migration_runner(argv, *, environ, stdout) -> int:
         nonlocal migration_called
         migration_called = True
-        raise AssertionError("must not run")
+        assert environ["COSTFLOW_RESTORE_DSN"] == DSN
+        stdout.write(json.dumps(_migration_payload(equal_pairs=False)) + "\n")
+        return 5
 
     output = io.StringIO()
     result = mod.main(
@@ -287,13 +291,19 @@ def test_business_red_stops_before_migration_and_never_leaks_dsn(tmp_path: Path)
     )
 
     assert result == mod.EXIT_CHILD
-    assert migration_called is False
+    assert migration_called is True
     evidence = json.loads(output.getvalue())
     assert evidence["status"] == "failed"
     assert evidence["ready"] is False
-    assert evidence["error_code"] == "business_verify_failed"
+    assert evidence["error_code"] == "application_restore_children_failed"
+    assert evidence["failure_codes"] == [
+        "business_verify_failed",
+        "migration_contract_mismatch",
+    ]
     assert evidence["artifacts"]["business_verify"]["sha256"]
-    assert evidence["artifacts"]["migration_rollback_reapply"] is None
+    assert evidence["artifacts"]["migration_rollback_reapply"]["sha256"]
+    assert evidence["checks"]["business_verify_passed"] is False
+    assert evidence["checks"]["migration_contract_pairs_equal"] is False
     rendered = json.dumps(evidence)
     assert "restore_admin" not in rendered
     assert "secret" not in rendered
@@ -431,7 +441,11 @@ def test_runner_exception_is_sanitized_and_writes_no_child_artifact(
     assert not (tmp_path / "business.json").exists()
     assert not (tmp_path / "migration.json").exists()
     evidence = json.loads(output.getvalue())
-    assert evidence["error_code"] == "business_verify_execution_failed"
+    assert evidence["error_code"] == "application_restore_children_failed"
+    assert evidence["failure_codes"] == [
+        "business_verify_execution_failed",
+        "migration_execution_failed",
+    ]
     assert DSN not in output.getvalue()
 
 

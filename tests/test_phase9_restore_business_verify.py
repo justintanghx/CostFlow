@@ -186,13 +186,11 @@ class _Connection:
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] | None = None):
         if "costflow:table_inventory" in sql:
-            assert params == (list(TABLE_NAMES),)
+            assert params is None
             names = list(TABLE_NAMES)
             if self.inventory_identity_mismatch:
                 names[-1] = "unexpected_business_table"
-            # The SQL predicate limits the inventory to the frozen expected
-            # names even when later application tables exist in ``public``.
-            assert all(name not in names for name in self.unrelated_public_tables)
+            names.extend(self.unrelated_public_tables)
             return _Result([(name,) for name in names])
         del params
         if "costflow:table_rows" in sql:
@@ -420,13 +418,15 @@ def test_business_table_inventory_missing_one_and_adding_one_fails_closed(
 
     assert result == 5
     evidence = json.loads(output.getvalue())
-    assert evidence["business_tables"]["actual_count"] == TABLE_COUNT
+    assert evidence["business_tables"]["actual_count"] == TABLE_COUNT - 1
+    assert evidence["business_tables"]["unexpected_public_count"] == 1
     assert evidence["business_tables"]["identity_match"] is False
     assert "business_table_identity_mismatch" in evidence["failure_codes"]
+    assert "unexpected_public_table" in evidence["failure_codes"]
     assert "unexpected_business_table" not in output.getvalue()
 
 
-def test_unrelated_public_tables_do_not_expand_migration_manifest_scope(
+def test_unrelated_public_tables_fail_closed_without_expanding_business_scope(
     tmp_path: Path,
 ) -> None:
     manifest = _write_manifest(tmp_path)
@@ -440,10 +440,13 @@ def test_unrelated_public_tables_do_not_expand_migration_manifest_scope(
         stdout=output,
     )
 
-    assert result == 0
+    assert result == 5
     evidence = json.loads(output.getvalue())
     assert evidence["business_tables"]["actual_count"] == TABLE_COUNT
     assert evidence["business_tables"]["identity_match"] is True
+    assert evidence["business_tables"]["unexpected_public_count"] == 1
+    assert "unexpected_public_table" in evidence["failure_codes"]
+    assert "later_application_history" not in output.getvalue()
 
 
 def test_rls_policy_definition_mismatch_fails_closed(tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -42,9 +42,221 @@ _IDENTITY_DESCRIPTOR_HASHES = {
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
+READINESS_FAMILIES = (
+    "Semantic",
+    "PRODUCT",
+    "FULL-CLOUD",
+    "Restore",
+    "Performance",
+    "Release",
+)
+
+RELEASE_2_2_1_BINARY_ASSET_REFERENCE = {
+    "reference_id": "release_2_2_1_binary_asset_reference",
+    "feed": {
+        "name": "releases.win.json",
+        "bytes": 251,
+        "sha256": "fbd4a02babd9e5e7dccdff6a0328e15c1683ed3ed665b67119019d874c2f9bf0",
+    },
+    "assets": {
+        "CostFlow-2.2.1-full.nupkg": {
+            "bytes": 173_251_001,
+            "sha256": "23040d967ecb41ce7f9a041fcc66f1052436171c53e6dd738a578299a9c0bc28",
+        },
+        "CostFlow-win-Setup.exe": {
+            "bytes": 177_714_904,
+            "sha256": "eb9df9b28afd8f00fd9a8e9ad243c2d467e36063841c7435de70307c4e3f3d4e",
+        },
+        "CostFlow-win-Portable.zip": {
+            "bytes": 173_249_825,
+            "sha256": "6be7ce04d4e10c4379dde648a5689ad986cc7e34c8e87fbb99abaae88c073d60",
+        },
+    },
+}
+RELEASE_2_2_1_PROVISIONAL_DELTA_MANIFEST_SHA256 = (
+    "ef7b873ea2efa99f50f0357da0e8b963fd317b713f959826f2d1cf3de713133e"
+)
+RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING = {
+    "source_identity_status": "UNBOUND",
+    "commit": "f353dc1c0ccbcafdee6474a3076eca16656ee497",
+    "tree": "9da186cc3aee70bcd99009c443979b4a3949f202",
+}
+CANONICAL_PLAN_SHA256 = (
+    "4e57952f3899acdba5bb3fb8eab2cf8d34c1a632b5685c78463c2edae8beb28b"
+)
+
 
 class BusinessPerformanceBindingError(ValueError):
     """The formal BUSINESS scenario/Gate binding is missing or has drifted."""
+
+
+def collect_all_readiness(
+    *,
+    family: str,
+    expected_ids: Sequence[str],
+    validator: Callable[[str], Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Visit a finite top-level readiness inventory without first-fail exit."""
+    if family not in READINESS_FAMILIES:
+        raise ValueError("readiness_family_invalid")
+    normalized = tuple(str(item).strip() for item in expected_ids)
+    if not normalized or any(not item for item in normalized) or len(set(normalized)) != len(
+        normalized
+    ):
+        raise ValueError("readiness_expected_ids_invalid")
+
+    visited: list[str] = []
+    technical_errors: list[dict[str, str]] = []
+    semantic_differences: list[dict[str, Any]] = []
+    root_cause_batches: list[dict[str, Any]] = []
+    blocked_dependencies: list[dict[str, Any]] = []
+    classification_counts = {
+        "collector_crash": 0,
+        "environment_red": 0,
+        "semantic_business_red": 0,
+        "blocked": 0,
+        "green": 0,
+    }
+    failure_count = 0
+    contract_complete = True
+
+    for item_id in normalized:
+        visited.append(item_id)
+        try:
+            result = validator(item_id)
+            payload = dict(result or {})
+        except Exception as exc:  # diagnostic boundary: sanitize and continue
+            failure_count += 1
+            error_type = type(exc).__name__
+            classification_counts["collector_crash"] += 1
+            technical_errors.append({"id": item_id, "error_type": error_type})
+            root_cause_batches.append(
+                {
+                    "id": f"technical:{error_type}",
+                    "classification": "collector_crash",
+                    "affected_ids": [item_id],
+                }
+            )
+            continue
+
+        item_differences = payload.get("semantic_differences")
+        if isinstance(item_differences, list):
+            semantic_differences.extend(
+                {"id": item_id, "difference": difference}
+                for difference in item_differences
+            )
+        item_batches = payload.get("root_cause_batches")
+        if isinstance(item_batches, list):
+            root_cause_batches.extend(
+                {"source_id": item_id, **dict(batch)}
+                for batch in item_batches
+                if isinstance(batch, Mapping)
+            )
+        classification = str(payload.get("classification") or "").strip().lower()
+        if classification not in {
+            "environment_red",
+            "semantic_business_red",
+            "blocked",
+            "green",
+        }:
+            classification = (
+                "semantic_business_red"
+                if (
+                    payload.get("status") in {"failed", "red"}
+                    or payload.get("ready") is False
+                    or payload.get("passed") is False
+                    or bool(item_differences)
+                )
+                else "green"
+            )
+        blocked_by = payload.get("blocked_by")
+        if classification == "blocked":
+            dependencies = (
+                [str(item).strip() for item in blocked_by if str(item).strip()]
+                if isinstance(blocked_by, list)
+                else []
+            )
+            blocked_dependencies.append({"id": item_id, "blocked_by": dependencies})
+            if not dependencies:
+                contract_complete = False
+                technical_errors.append(
+                    {"id": item_id, "error_type": "BlockedDependencyMissing"}
+                )
+                root_cause_batches.append(
+                    {
+                        "id": "contract:blocked_dependency_missing",
+                        "classification": "collector_crash",
+                        "affected_ids": [item_id],
+                    }
+                )
+        classification_counts[classification] += 1
+        failed = (
+            classification != "green"
+            or payload.get("status") in {"failed", "red", "blocked"}
+        )
+        if failed:
+            failure_count += 1
+
+    missing = [item for item in normalized if item not in visited]
+    uncovered_count = len(missing)
+    complete = (
+        list(normalized) == visited
+        and not missing
+        and uncovered_count == 0
+        and contract_complete
+    )
+    return {
+        "family": family,
+        "expected_ids": list(normalized),
+        "visited_ids": visited,
+        "missing_ids": missing,
+        "input_count": len(normalized),
+        "visited_count": len(visited),
+        "failure_count": failure_count,
+        "uncovered_count": uncovered_count,
+        "technical_errors": technical_errors,
+        "semantic_differences": semantic_differences,
+        "blocked_dependencies": blocked_dependencies,
+        "classification_counts": classification_counts,
+        "root_cause_batches": root_cause_batches,
+        "collect_all_complete": complete,
+    }
+
+
+def validate_release_2_2_1_foundation_binding(value: Any) -> dict[str, Any]:
+    """Validate the binary-first 2.2.1 provenance and canonical-plan binding."""
+    if not isinstance(value, Mapping):
+        raise BusinessPerformanceBindingError("release_2_2_1_binding_invalid")
+    expected_assets = RELEASE_2_2_1_BINARY_ASSET_REFERENCE["assets"]
+    expected = {
+        "release_2_2_1_binary_asset_reference": RELEASE_2_2_1_BINARY_ASSET_REFERENCE,
+        "release_2_2_1_feed_sha256": RELEASE_2_2_1_BINARY_ASSET_REFERENCE["feed"][
+            "sha256"
+        ],
+        "release_2_2_1_asset_hashes": {
+            name: descriptor["sha256"]
+            for name, descriptor in expected_assets.items()
+        },
+        "release_2_2_1_provisional_delta_manifest_sha256": (
+            RELEASE_2_2_1_PROVISIONAL_DELTA_MANIFEST_SHA256
+        ),
+        "release_2_2_1_source_identity_status": (
+            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["source_identity_status"]
+        ),
+        "provisional_source_ceiling_commit": (
+            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["commit"]
+        ),
+        "provisional_source_ceiling_tree": (
+            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["tree"]
+        ),
+        "canonical_plan_sha256": CANONICAL_PLAN_SHA256,
+    }
+    normalized = json.loads(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    )
+    if normalized != expected:
+        raise BusinessPerformanceBindingError("release_2_2_1_binding_invalid")
+    return expected
 
 
 def _canonical_hash(value: Any) -> str:

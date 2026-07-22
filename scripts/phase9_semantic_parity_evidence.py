@@ -42,6 +42,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from business_api.performance_evidence_binding import (  # noqa: E402
+    collect_all_readiness,
+)
 from business_api.semantic_parity import (  # noqa: E402
     LEAF_COMPARISON_FIELDS,
     REQUIRED_OPERATION_SEQUENCE,
@@ -88,6 +91,18 @@ PRODUCTION_SOURCE_COUNTS = dict(FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNT
 PRODUCTION_ACTIVE_ROWS = sum(PRODUCTION_SOURCE_COUNTS.values())
 PRODUCTION_PROJECT_MASTER_ACTIVE_ROWS = 438
 _HEX40 = re.compile(r"[0-9a-f]{40}")
+
+
+def collect_readiness_diagnostics(
+    expected_ids: Sequence[str],
+    validator: Callable[[str], Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Collect the Semantic family's finite readiness inventory."""
+    return collect_all_readiness(
+        family="Semantic",
+        expected_ids=expected_ids,
+        validator=validator,
+    )
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _SAFE_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
 _SAFE_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,127}")

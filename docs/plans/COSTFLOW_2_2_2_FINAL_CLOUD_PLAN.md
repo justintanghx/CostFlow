@@ -9,26 +9,32 @@
 3. 修改对应阶段的具体条目；
 4. 不得压缩成新的摘要计划，不得丢失停止条件、证据合同或发布链；
 5. 不得读取旧任务重新构建历史，不得搜索 superseded H/runs；
-6. 已由本计划、后续明确批准或本计划指定的 exact 2.1.27/2.2.0 证据唯一决定的事项，不得因实现、测试或叙述文档漂移重新询问；这些冲突必须作为实现偏差修复。只有上述权威均不能唯一决定、且会改变业务身份、金额、覆盖、权限、退休或生产发布行为的新事实，才允许一次性汇总询问。
+6. 已由本计划、后续明确批准或本计划指定的 exact 2.1.27/2.2.0 证据唯一决定的事项，不得因实现、测试或叙述文档漂移重新询问；这些冲突必须作为实现偏差修复。只有上述权威均不能唯一决定、且会改变业务身份、金额、覆盖、权限、退休或生产发布行为的新事实，才允许一次性汇总询问；
+7. 本轮 Plan 面板中用户批准的完整计划是语义权威；后续执行模式不得重新规划、压缩、改写或以旧文件覆盖本计划。
 
 计划状态：
 
 - Phase 0 已完成，不得重跑；
 - Phase 1 已完成，不得重新裁决；
-- 当前唯一下一阶段是 Phase 2 的单一 dirty 根因与实现批次；
+- 当前状态：`Phase 2A — READINESS FOUNDATION PENDING`；
+- 不得直接进入 Phase 2 业务实现；
+- Phase 2 必须严格按 `2A → 2B → 2C → 2D → 2E → 2F → 2G` 状态机推进；
+- 完成首次计划镜像和 execution checkpoint 建立后，动态 HEAD、tree、worktree、阶段和唯一允许下一步只以 checkpoint 为权威；
 - 当前 dirty Gate 仅为稳定性诊断，不是正式发布证据。
 
 ## 固定执行边界
 
 - 唯一 worktree：`C:\tmp\CostFlow-parity-53377312`
-- 当前 HEAD：`dbfb03e875f38b5d9d9e514a8f41f212db2d3ec0`
-- 当前 tree：`f94359b49a50edb543d3138a7011c5338751765c`
-- detached、dirty，初始仅有：
+- 下列 Git 身份仅为 **Phase 0 初始 handoff 历史身份**，不得继续解释为当前 HEAD/tree：
+  - Phase 0 初始 HEAD：`dbfb03e875f38b5d9d9e514a8f41f212db2d3ec0`
+  - Phase 0 初始 tree：`f94359b49a50edb543d3138a7011c5338751765c`
+  - Phase 0 初始状态：detached、dirty，且仅有：
 
-  - `scripts/phase9_semantic_parity_cloud_adapter.py`
-  - `tests/test_semantic_parity_actual_producers.py`
+    - `scripts/phase9_semantic_parity_cloud_adapter.py`
+    - `tests/test_semantic_parity_actual_producers.py`
 
-- 初始 diff：2 files，162 insertions，13 deletions
+- 当前动态 HEAD、tree、worktree、状态机阶段和唯一允许下一步不得硬编码在计划正文中；只以绑定的 execution checkpoint 为权威。
+- Phase 0 初始 diff：2 files，162 insertions，13 deletions
 - `git diff --no-ext-diff` 原始 12,080 字节 SHA-1：
   `f10924b06f009120c28316656a534737dd977902`
 - 同一 diff 的 Git blob SHA-1：
@@ -54,13 +60,15 @@ source 导出。
 |---|---|
 | 三类识别 | 项目名称/地址、供应商名称、成本代码的标准化、模糊匹配、阈值、方法和状态全部以 2.1.27 为准 |
 | 识别版本 | commit `08a6e0c0662752ee8797a8a0af288ae02d3932a2`，tree `4edf410f21026441a88e772648a331e3187629db` |
-| 其他计算和功能 | 以正式 2.2.0 的成熟用户行为为默认基线 |
+| 其他计算 | 继续以正式 2.2.0 成熟桌面 P1 为基础 |
 | 2.2.0 版本 | tag `v2.2.0-phase9` → commit `265c93fef12035a72bce302b5893c74e7985a879`，tree `bf7be04e6233a6638cdacbd2206dafef0a1e9759` |
 | 2.2.0 财务路径 | 使用成熟桌面 P1 单一口径，不采用同 commit 中迁移期“已发生=已付款”的云读模型 |
-| 后续批准 | 有可追溯证据的后续明确批准优先于旧版本默认值 |
+| 2.2.1 二进制资产参考 | `release_2_2_1_binary_asset_reference` 只证明公开 2.2.1 资产的版本、bytes 和 SHA-256；不得据此推断 34 项源码 delta 实际包含于发布字节 |
+| 2.2.1 provisional delta manifest | `release_2_2_1_provisional_delta_manifest` 绑定 34 项用户批准的防回归保护/调查清单；commit `f353dc1c0ccbcafdee6474a3076eca16656ee497`、tree `9da186cc3aee70bcd99009c443979b4a3949f202` 仅为 provisional source ceiling，`source_identity_status=UNBOUND`，不得称为正式 source identity、exact release H、Oracle 或 binary observation |
+| 后续批准 | 有可追溯证据的 approved 2.2.2 和 current cloud architecture 继续优先于旧版本默认值 |
 | 名称与编号 | 名称/地址是业务权威；项目号、供应商号只展示；内部继续使用稳定 UUID |
 | 剩余未付款 | `max(动态成本 - 已付款, 0)` |
-| 功能清单 | 2.2.0 真实用户功能为底线，保留有证据的后续新增；未批准缺失一律 RED |
+| 功能清单 | 2.2.0 基础行为加 2.2.1 有限保护 manifest 中按逐项 `protection_basis` 确认应保护的功能、修复和架构变化为保护底线，并保留有证据的后续新增；二进制资产本身不自动证明源码 delta，未批准缺失一律 RED |
 | 旧外部动态成本 | 隐藏且未接线的 `scope.dynamic_cost` 外部快照正式退休；动态成本由 PostgreSQL 权威事实计算 |
 | 旧网页快捷方式 | Bid Table 等六个未接线快捷方式退休；保留真实行级、合同预览和下载 Link |
 | 导入格式说明 | 恢复并更新为当前云端导入合同 |
@@ -82,6 +90,7 @@ source 导出。
 | 质量与构建 | 性能 GREEN 后才冻结 release-final H；随后唯一完整门、唯一无缓存签名构建 |
 | H 与构建 | 正常成功路径只在 Phase 3 创建一个 clean exact H；`clean parity candidate`、`parity candidate`、`release-final` 均为同一 commit 的验收状态，不创建中间 commit、source archive 或安装包；真实 RED 必须先 fan-in 全部仍可安全收集的根因，再形成一个替代 H |
 | 真实 RED | 先收齐共同根因；代码变化产生新 H 后，旧 H 的正式证据全部失效 |
+| Semantic inventory 数量纠错 | record fields 以权威常量和 matrix 的14项为完整全集；leaf fields 以权威常量和 evidence 合同的20项为完整全集；原15/21为无对应ID的计划计数错误，不新增业务字段 |
 
 ## 公共接口、数据模型与证据合同
 
@@ -237,6 +246,66 @@ CURRENT_CLOUD_ARCHITECTURE
 
 这些字段只补全 evidence 合同，不得新增或改变任何业务语义。
 
+2.2.1 PRODUCT provenance 严格拆分为两个彼此独立、不可互相推导的合同。两者都不是
+Oracle profile 或 reason；本次审计确认 `RELEASED_2_2_1_SEMANTIC_CHANGE=0`，因此
+不得新增 2.2.1 Oracle reason/profile。
+
+#### `release_2_2_1_binary_asset_reference`
+
+该合同只证明公开 2.2.1 资产的版本、bytes 和 SHA-256：
+
+| Public feed / asset | Bytes | SHA-256 |
+|---|---:|---|
+| `releases.win.json` | 251 | `FBD4A02BABD9E5E7DCCDFF6A0328E15C1683ED3ED665B67119019D874C2F9BF0` |
+| `CostFlow-2.2.1-full.nupkg` | 173,251,001 | `23040D967ECB41CE7F9A041FCC66F1052436171C53E6DD738A578299A9C0BC28` |
+| `CostFlow-win-Setup.exe` | 177,714,904 | `EB9DF9B28AFD8F00FD9A8E9AD243C2D467E36063841C7435DE70307C4E3F3D4E` |
+| `CostFlow-win-Portable.zip` | 173,249,825 | `6BE7CE04D4E10C4379DDE648A5689AD986CC7E34C8E87FBB99ABAAE88C073D60` |
+
+该合同不得自动证明 `release-2.2.1-delta-audit.json` 中任一源码 delta 实际包含于这些
+发布字节；没有逐项二进制观察证据时，任何 delta 均不得标记为 `BINARY_OBSERVED`。
+
+#### `release_2_2_1_provisional_delta_manifest`
+
+该合同绑定：
+
+| Evidence | Bytes | SHA-256 |
+|---|---:|---|
+| `release-2.2.1-delta-audit.json` | 187,656 | `EF7B873EA2EFA99F50F0357DA0E8B963FD317B713F959826F2D1CF3DE713133E` |
+
+并显式记录：
+
+```text
+reference_id = release_2_2_1_provisional_delta_manifest
+source_identity_status = UNBOUND
+provisional_source_ceiling_commit = f353dc1c0ccbcafdee6474a3076eca16656ee497
+provisional_source_ceiling_tree = 9da186cc3aee70bcd99009c443979b4a3949f202
+```
+
+34 项 delta 是用户批准的防回归保护/调查清单，不得冒充正式 source identity 或
+binary observation。每项必须记录且只能记录一个 `protection_basis`：
+
+```text
+BINARY_OBSERVED
+PROVISIONAL_SOURCE_PLUS_USER_APPROVAL
+SUPERSEDED_BY_APPROVAL
+CONFLICTS_WITH_CONFIRMED_ORACLE
+UNRESOLVED
+```
+
+规则：
+
+- `BINARY_OBSERVED` 必须带该 delta 的逐项二进制观察收据；只有资产级 bytes/SHA 不足以使用该值；
+- `PROVISIONAL_SOURCE_PLUS_USER_APPROVAL` 表示基于 provisional source ceiling 加用户批准的防回归保护；
+- `SUPERSEDED_BY_APPROVAL` 不得恢复；
+- `CONFLICTS_WITH_CONFIRMED_ORACLE` 服从已确认 Oracle；
+- `UNRESOLVED` 进入 collect-all DISCOVERY，不得自动修复；
+- 18 项当前 `PRESENT_AND_REACHABLE` 功能继续是保护要求，但其依据必须逐项如实记录，
+  不得仅因当前可达或存在发布资产而标记为 `BINARY_OBSERVED`。
+
+provisional commit/tree 不能充当正式 2.2.1 source identity、exact release H、Oracle
+或发布字节观察。将来若找到正式 source archive/build manifest/commit binding，只机械
+升级 provenance，不得改变本计划已经确认的业务规则。
+
 旧的“2.1.27 是唯一全局 Oracle、禁止 2.2.0”合同不得继续用于 2.2.2 terminal。
 
 ### 所有正式 evidence 的共同 binding
@@ -253,17 +322,90 @@ fixture_manifest_sha256
 runtime_manifest_sha256
 oracle_profile_hash
 database_fingerprint
+release_2_2_1_binary_asset_reference
+release_2_2_1_feed_sha256
+release_2_2_1_asset_hashes
+release_2_2_1_provisional_delta_manifest_sha256
+release_2_2_1_source_identity_status
+provisional_source_ceiling_commit
+provisional_source_ceiling_tree
+canonical_plan_sha256
 ```
 
 每个正式 evidence 必须直接携带并交叉验证这些字段，不允许 wrapper 补贴或人工重贴。
+`canonical_plan_sha256` 存入 execution checkpoint/evidence，并按计划文件镜像后的最终
+原始字节计算；不得在计划正文内自引用。
+
+### Execution checkpoint 合同
+
+execution checkpoint 是独立于计划正文的动态控制收据；计划自身不得嵌入当前计划
+SHA、修改前后 bytes/SHA、diff artifact、动态 inventory hash、worktree 运行状态或
+当前预算剩余值。
+
+每次上下文恢复和每次状态迁移前，必须完整读取并机械核对：
+
+1. 当前 worktree 的 `AGENTS.md`；
+2. 本轮用户批准的完整可见 Phase 0–9 计划及其文件镜像；
+3. `release_2_2_1_provisional_delta_manifest`；
+4. 绑定的 execution checkpoint。
+
+checkpoint 必须至少记录：
+
+```text
+visible_plan_identity
+plan_file_path
+plan_file_bytes
+plan_file_sha256
+current_state_machine_state
+head
+tree
+worktree_status
+semantic_inventory_hashes
+product_inventory_hashes
+full_cloud_registry_hashes
+authority_manifest_hash
+restore_inventory_hash
+performance_inventory_hash
+release_readiness_inventory_hash
+authority_source_provenance
+database_provenance
+only_allowed_next_action
+replacement_h_budget_remaining
+source_archive_budget_remaining
+release_2_2_1_provisional_delta_manifest_path
+release_2_2_1_provisional_delta_manifest_bytes
+release_2_2_1_provisional_delta_manifest_sha256
+```
+
+当前 HEAD/tree、状态机阶段、动态 inventory hashes、数据库 provenance、唯一允许下一步
+和剩余预算只存在于 checkpoint。任一计划身份、文件 hash、状态迁移、manifest 或
+worktree 状态不一致，立即停止；不得依赖聊天记忆自行补全、猜测或越过状态机。
+
+### 可见计划与计划文件镜像合同
+
+本轮 Plan 面板中用户批准的完整计划是语义权威。切换到执行模式后，第一项且唯一允许的
+初始动作是：
+
+1. 完整读取当前 worktree 的 `AGENTS.md`；
+2. 将本轮批准的可见计划原样镜像到  
+   `docs/plans/COSTFLOW_2_2_2_FINAL_CLOUD_PLAN.md`；
+3. 不得重新规划、摘要、格式化、改写或混入聊天记忆；
+4. 计算镜像文件的 bytes 和 SHA-256；
+5. 建立 execution checkpoint，并把当前状态记录为  
+   `Phase 2A — READINESS FOUNDATION PENDING`；
+6. 机械证明可见计划与文件镜像语义及原始内容一致；
+7. 只有镜像和 checkpoint 均成功后，才允许执行 checkpoint 给出的下一步。
+
+若可见计划与文件镜像不一致，立即停止；不得进入 Phase 2A、修改产品代码、创建 H、
+生成 archive 或运行任何 producer。
 
 # Phase 0 — Handoff 与 standalone Gate（已完成，不得重跑）
 
 ## 已完成身份门
 
-- HEAD/tree/detached/dirty 文件集合与既定 handoff 一致；
+- Phase 0 初始 HEAD/tree/detached/dirty 文件集合与既定 handoff 一致；
 - diff 原始 SHA 与 Git blob SHA 已分别记录；
-- 未 restore、stash、commit、reset、clean 或修改初始 dirty diff。
+- 未 restore、stash、commit、reset、clean 或修改 Phase 0 初始 dirty diff。
 
 ## 已完成 Gate
 
@@ -347,10 +489,38 @@ producer 或 standalone Gate。
 
 - 名称/地址权威和隐藏 UUID；
 - Ramp 完整 form、Link 父身份、multiset 和人工保护；
-- PostgreSQL 唯一共享权威；
+- PostgreSQL 唯一共享业务权威；
 - revision、幂等、audit、SSE、job 和验证缓存；
 - “不计入动态成本”的主行及付款子记录可查询，但不得进入任何财务汇总；
 - 有独立不变量证明的历史 bug 修复。
+
+### 2.2.1 release/product 有限保护 manifest
+
+`release_2_2_1_provisional_delta_manifest` 的 34 项 delta 全部进入有限 manifest，并
+使用固定 bytes/SHA-256 绑定。该 manifest 是用户批准的防回归保护/调查清单，不是
+正式 source identity 或 binary observation，也不新增 BUSINESS Oracle。每项必须带
+逐项 `protection_basis`：
+
+- 18 项 `PRESENT_AND_REACHABLE` 继续是当前 2.2.2 必须保留的 PRODUCT 保护项；
+  没有逐项二进制观察收据时使用 `PROVISIONAL_SOURCE_PLUS_USER_APPROVAL`，不得使用
+  `BINARY_OBSERVED`；
+- `PRESENT_BUT_UNREACHABLE`、`DRIFTED` 和 `UNRESOLVED` 进入 Phase 2D
+  collect-all DISCOVERY，必须先完整收集调用链和行为证据，不得直接自动修复；
+- 7 项 `SUPERSEDED_WITH_APPROVAL` 使用 `SUPERSEDED_BY_APPROVAL`，不得恢复；
+- 4 项 `CONFLICTS_WITH_CONFIRMED_ORACLE` 使用同名 protection basis，分别服从
+  exact 2.1.27 三类识别、exact 2.2.0 P1 计算和已批准 2.2.2 规则。
+
+三项原 `AMBIGUOUS` 使用以下已批准裁决，不得重新询问或自行改向：
+
+- `D221-023 payment analysis`：保留已发布用户功能入口和行为表面；全部计算结果使用
+  当前已确认组合 Oracle，不得恢复受旧 rollup 污染的数值语义；
+- `D221-027 dynamic snapshot`：归为 `SUPERSEDED_BY_APPROVED_2_2_2`；旧外部
+  dynamic snapshot 继续退休，不得恢复；
+- `D221-031 source binding`：公开发布字节只构成
+  `release_2_2_1_binary_asset_reference`；34 项源码 delta 仍属于
+  `release_2_2_1_provisional_delta_manifest`，源码边界保持 provisional/`UNBOUND`。
+  两者不得互相推导；其技术 provenance 状态可在 DISCOVERY 中只读核对，但不再构成
+  业务歧义或自动修复依据。
 
 ## 根因分类
 
@@ -368,8 +538,10 @@ producer 或 standalone Gate。
 
 ## PRODUCT 功能清单
 
-从 2.2.0 tag 的代码、`DEVELOPMENT`、feature map、Qt entry code 和测试建立
-reference-only inventory：
+从 2.2.0 tag 的代码、`DEVELOPMENT`、feature map、Qt entry code 和测试建立基础
+reference-only inventory，并分别绑定 `release_2_2_1_binary_asset_reference` 与
+`release_2_2_1_provisional_delta_manifest`。34 项 delta 按逐项 `protection_basis`
+构成防回归保护/调查面，不得统一描述为发布字节已经证明：
 
 - 排除 tests 中伪 Qt 控件；
 - 稳定 action/control ID 为主身份；
@@ -393,52 +565,456 @@ reference-only inventory：
 手动拉取、本地重算、SyncEngine/queue/fallback、`scope.dynamic_cost`、六个未接线
 网页快捷方式、独立 Vendor/Contract Scope import type 和未接线 View Session Cache。
 
-方向唯一才进入 Phase 2；任何会改变身份、覆盖、权限、金额或退休规则的歧义必须
-fail-closed 询问用户。
+Phase 1 的裁决结果只定义后续有限 discovery 和保护边界；不得据此跳过 Phase 2A–2E
+直接进入实现。
 
-# Phase 2 — 单一 dirty 实现批次
+# Phase 2 — 强制 Foundation、Discovery、单一实现与完整复查
 
 ## 目标
 
-在当前 dirty batch 一次完成：
+在 Phase 2 内严格分离发现阶段与修复阶段，先冻结有限全集、完整收集所有可发现 RED、
+统一 fan-in，再执行一个共同实现批次和一次完整诊断复查。
 
-- 组合 Oracle；
-- Gate/PRODUCT/FULL-CLOUD 证据合同；
-- Ramp 两 form 身份和人工保护；
-- PostgreSQL 唯一权威；
-- 性能、质量、签名、部署和发布入口已知缺口。
+不得等到 terminal、性能或签名阶段再补已知 runner、database provenance、authority
+binding、worker/job、preflight 或 collect-all 缺口。
 
-不得等到 terminal、性能或签名阶段再补已知 runner 缺口。
+## Phase 2 反过度工程合同
 
-Phase 2 和 Phase 3 commit 前必须尽可能一次性完成所有可发现根因、focused/static/mock/loopback preflight 和真实 Ramp staging；期间不得 stage、commit、生成 release source archive 或安装包。
+1. Phase 2A–2G 只是同一轮工作的控制状态，不是七个独立工程项目、提交、测试套件或证据体系。
 
-focused/static/mock/loopback checks 只作为低成本实现反馈，不形成正式 evidence、H 或中间包；不得发现一个问题便创建一个 H。
+2. `REUSE FIRST`：
 
-## A. 组合 Oracle 与 BUSINESS Gate
+   - 必须复用现有 runner、registry、manifest、测试文件和 evidence 入口；
+   - Discovery 默认新正式 runner=0；
+   - 新 framework=0；
+   - 新测试文件=0；
+   - 新问题跟踪系统=0；
+   - 可以在现有文件中做最小必要修改。
+
+3. 如果现有入口确实无法表达冻结合同，必须一次性返回：
+
+   ```text
+   DISCOVERY_SCOPE_EXPANSION_REQUIRED
+   ```
+
+   并说明唯一缺口、最小新增文件及理由。未经用户批准不得建设新框架。
+
+4. collect-all 是顶层 orchestrator 的责任。底层 validator 可以单项失败，由顶层捕获、记录并继续；不要求每个低层 validator 分别建设 collect-all 机制或测试。
+
+5. 双独立失败负测只按六个顶层 terminal 家族复用一个参数化合同：
+
+   - Semantic；
+   - PRODUCT；
+   - FULL-CLOUD；
+   - Restore；
+   - Performance；
+   - Release。
+
+   不得为每个 rule、operation、table、collector 或 RED 创建独立测试文件。
+
+6. Phase 2C–2G 中的 Performance readiness 和 Release readiness 只验证：
+
+   - registry/ID 全集；
+   - binding；
+   - schema；
+   - preflight；
+   - mock/loopback；
+   - evaluator collect-all 能力。
+
+   不得提前运行 Phase 7 正式性能、Phase 8 完整门/构建或 Phase 9 生产路径。
+
+7. 禁止测试笛卡尔积。Discovery 只访问冻结 ID 全集的最小必要场景；语言×网络×规模×权限×operation 的正式矩阵只在计划指定的正式阶段执行。
+
+8. 同一共同根因无论影响多少 record/operation，只增加：
+
+   - 一个参数化根因测试；
+   - 一个必要的真实用户入口/端到端测试；
+   - 必要不变量。
+
+   禁止为每个 leaf、record key 或 delta 建立测试。
+
+9. Artifact 预算：
+
+   - 每个 surface 每个 pass 最多一个汇总 artifact；
+   - 全部 surface 一个统一 fan-in artifact；
+   - 一个统一 recheck 结果；
+   - 不为每次尝试或每个 RED 创建正式 artifact。
+
+10. 运行预算：
+
+    - 每个 surface 一次 Discovery；
+    - 修复后一次 Diagnostic Recheck；
+    - 已成功 surface 不因另一 surface 失败而重跑；
+    - 中断恢复只能从相同输入 hash 的 checkpoint 继续，不能重新执行已完成部分。
+
+11. “全部可发现 RED”只指 Phase 2C 冻结的有限验收全集。禁止在 Discovery 中进行无边界 repo-wide bug hunt、泛化重构、未来需求设计或与 2.2.2 发布无关的清理。
+
+## Phase 2 强制状态机
+
+Phase 2 内部唯一合法顺序：
+
+```text
+Phase 2A READINESS FOUNDATION
+→ Phase 2B FOUNDATION FREEZE
+→ Phase 2C DISCOVERY UNIVERSE FREEZE
+→ Phase 2D COLLECT-ALL DISCOVERY
+→ Phase 2E ALL_DISCOVERABLE_RED_FANIN_COMPLETE
+→ Phase 2F ONE IMPLEMENTATION BATCH
+→ Phase 2G FULL DIAGNOSTIC RECHECK
+→ Phase 3 ONE EXACT H
+```
+
+禁止：
+
+- 跳步；
+- 倒序；
+- 边发现边修复；
+- 发现一个 RED 立即修改；
+- 单项修复后创建 H；
+- 在 2G 前运行正式 producer；
+- 未满足上一步硬门便进入下一步。
+
+当前初始状态为 `Phase 2A — READINESS FOUNDATION PENDING`。执行模式建立
+execution checkpoint 后，后续状态只由 checkpoint 机械迁移。
+
+## Phase 2A — READINESS FOUNDATION
+
+仅允许形成未提交的 diagnostic/preflight/existing-runner foundation 改动，用于：
+
+1. clean database provenance；
+2. complete authority binding；
+3. collect-all readiness；
+4. complete baseline restoration/readback；
+5. 现有 semantic、PRODUCT、FULL-CLOUD、restore runner 的 diagnostic collect-all 能力。
+
+不得：
+
+- 修改业务语义；
+- 修改 Oracle；
+- 修改公式、识别、权限、身份、人工覆盖或退休规则；
+- 修改 shipping 产品行为；
+- 新建平行正式 runner/framework；
+- commit、stage、创建 H 或 archive；
+- 运行正式 producer、terminal、performance、build 或 release；
+- 访问生产。
+
+允许：
+
+- 修改现有 diagnostic/preflight/runner foundation；
+- 运行 focused/negative tests；
+- 使用任务独占的本机 disposable PostgreSQL；
+- 写入此前不存在的 repo 外诊断输出；
+- 机械核对 authority source、database provenance、ports、sessions、tokens 和 DSN。
+
+## Phase 2B — FOUNDATION FREEZE
+
+2A 的 foundation focused/negative checks 全部 GREEN 后，必须冻结并写入 execution
+checkpoint：
+
+- foundation dirty diff 文件集合；
+- numstat；
+- diff hash；
+- runner/preflight 版本；
+- clean authority source provenance；
+- clean disposable baseline database provenance；
+- expected database/table manifest 来源；
+- output、port、token/session 和 DSN 隔离合同；
+- collect-all 负测结果。
+
+进入 2B 后，foundation 内容冻结。2B 后 foundation 不得再变化；若发生变化，必须返回：
+
+```text
+FOUNDATION_FREEZE_INVALIDATED
+```
+
+并立即停止。不得自动重跑 2A→2B，也不得消耗第二轮预算。
+
+## Phase 2C — DISCOVERY UNIVERSE FREEZE
+
+DISCOVERY 开始前，必须从代码、migration、shipping registry、manifest 和既有合同
+机械生成完整 ID 集合、精确 count 和 SHA-256。不得只报告数量、minimum 集合或人工
+摘要。
+
+### Semantic 有限全集
+
+必须分别冻结：
+
+| Inventory | 固定数量 |
+|---|---:|
+| Semantic rule IDs | 22 |
+| Semantic operation IDs | 10 |
+| Semantic view IDs | 14 |
+| Semantic record field IDs | 14 |
+| Semantic leaf field IDs | 20 |
+| Semantic difference/invariant category IDs | 6 |
+
+每个 inventory 必须记录：
+
+```text
+inventory_id
+source
+expected_ids
+count
+sha256
+```
+
+### PRODUCT 有限全集
+
+必须机械冻结：
+
+- 全部 operation IDs；
+- 全部 scenario IDs；
+- 每项来源；
+- 精确 count；
+- ID 集合 SHA-256。
+
+禁止硬编码 `835`。最终数量只能来自净化后的真实 manifest。
+
+### FULL-CLOUD 有限全集
+
+必须冻结：
+
+- 63 mutation IDs；
+- 10 job IDs；
+- 11 import IDs；
+- 14 view IDs；
+- 每个 registry 的 count 和 SHA-256。
+
+### Authority 有限全集
+
+必须由 migration 和 shipping registry 机械生成：
+
+- 全部 authority entity IDs；
+- 全部 authority table IDs；
+- 全部 authority manifest relationships；
+- count；
+- SHA-256。
+
+不得只列 minimum 集合，不得从污染数据库反推 authority baseline。
+
+### Restore 有限全集
+
+必须由 migration 042 动态生成 expected table manifest：
+
+- expected table IDs；
+- infrastructure allowlist；
+- forbidden table IDs；
+- count；
+- SHA-256。
+
+当前任何派生数量，包括 `86`，都只能进入 checkpoint，不得成为计划永久常量。
+
+### Performance 有限全集
+
+必须冻结 5 个 collector IDs、count 和 SHA-256：
+
+1. PostgreSQL projection/server collector；
+2. 真实 Qt client collector；
+3. production query-plan collector；
+4. synthetic-2x query-plan collector；
+5. unified performance fan-in/evaluator。
+
+### Release readiness 有限全集
+
+必须冻结：
+
+- 34 个 sanity-check IDs；
+- application restore gate IDs；
+- performance gate IDs；
+- full quality gate IDs；
+- build gate IDs；
+- signed-GUI gate IDs；
+- production deploy/smoke IDs；
+- 8443 sequence IDs；
+- feed/post-promote IDs；
+- main/tag/GitHub Release IDs；
+- terminal manifest IDs；
+- 各自 count 和 SHA-256。
+
+任何全集、ID、count、来源或 SHA 未冻结时，不得进入 Phase 2D 或 Phase 2F。
+
+## Phase 2D — COLLECT-ALL DISCOVERY
+
+在冻结 universe 上并行完成所有仍可安全验证的 surface：
+
+- Semantic；
+- PRODUCT inventory 和 behavior；
+- FULL-CLOUD 63/10/11/14；
+- Authority；
+- Restore readiness；
+- Performance readiness；
+- Release readiness。
+
+每个 mutable scenario 必须从同一绑定的 clean baseline 生成任务独占 clone，并使用：
+
+- 独立数据库；
+- 独立端口；
+- 独立 token/session；
+- 独立 DSN；
+- 独立且此前不存在的 repo 外输出目录。
+
+Phase 2A–2E 期间：
+
+- 不修改业务语义或 shipping 产品代码；
+- 仅允许 2A 授权的 diagnostic/preflight/runner foundation 改动；
+- 允许写入任务独占的本机 disposable PostgreSQL；
+- 允许写入 repo 外诊断输出；
+- 不得访问生产；
+- 不得改变 authority inputs；
+- 不得 commit、stage、创建 H 或 archive；
+- 不得运行正式 producer、terminal、performance、build 或 release；
+- 不得在 discovery 中修复任何 RED；
+- 所有独立 surface 必须先完成发现，再统一 fan-in。
+
+## Collect-all 机械合同
+
+每个 collector 必须返回：
+
+```text
+expected_ids
+visited_ids
+missing_ids
+input_count
+visited_count
+failure_count
+uncovered_count
+technical_errors
+semantic_differences
+root_cause_batches
+collect_all_complete
+```
+
+硬门：
+
+```text
+expected_ids == visited_ids
+missing_ids == []
+uncovered_count == 0
+collect_all_complete == true
+```
+
+collector 必须分别统计：
+
+- collector crash；
+- environment RED；
+- semantic/business RED；
+- blocked dependencies。
+
+每个 blocked 项必须记录精确依赖。
+
+六个顶层 terminal 家族必须共享参数化 collect-all 负测；低层 validator 不重复建设。
+共享参数化合同必须在每个顶层家族同时注入至少两个互相独立的失败，证明：
+
+- 第一项 RED 不阻止后续独立检查；
+- 同一收据同时报告两项失败；
+- 不首项退出；
+- total、visited、failure、blocked 和 uncovered 计数完整；
+- `collect_all_complete` 只在全集真正访问完成时为 true。
+
+任一顶层 terminal 家族不满足该合同，不得进入 Phase 2E、Phase 2F、Phase 3 或正式 Phase 4–7。
+
+## Phase 2E — ALL_DISCOVERABLE_RED_FANIN_COMPLETE
+
+只有全部冻结全集满足 collect-all 机械合同后，才允许形成统一 fan-in。
+
+fan-in 必须包含：
+
+```text
+surface
+inventory_hash
+total
+visited
+green
+red
+blocked
+collector_crash
+environment_red
+semantic_or_business_red
+root_cause_cluster
+representative_keys
+unified_remediation
+affected_files
+affected_tests
+affected_terminals
+```
+
+必须完整汇总：
+
+- database provenance；
+- authority binding；
+- worker/job execution；
+- output/port/token/session/DSN；
+- preflight coverage；
+- runner collect-all；
+- Semantic；
+- PRODUCT；
+- FULL-CLOUD；
+- Restore；
+- Performance readiness；
+- Release readiness。
+
+发现阶段到此冻结。`ALL_DISCOVERABLE_RED_FANIN_COMPLETE` 完成前不得修改任何业务或
+shipping 产品代码。
+
+## 并行合同
+
+- 静态、只读且相互独立的 diagnostic surface 允许并行；
+- 有状态 collector 只有在 DB、port、token/session、DSN 和输出目录全部独立时才可并行；
+- 共用数据库的 mutation/job 不得并行；
+- 正式性能必须独占运行；
+- 多智能体只允许并行诊断；
+- 只有主窗口可以修改共享 worktree；
+- 多智能体不得分别形成补丁、提交或 H。
+
+## Phase 2F — ONE IMPLEMENTATION BATCH
+
+只有 `ALL_DISCOVERABLE_RED_FANIN_COMPLETE` 后才允许进入 2F。
+
+2F 必须：
+
+1. 按共同根因形成一份完整修复清单；
+2. 只纳入方向唯一且已有权威决定的根因；
+3. 一次解决全部方向唯一的根因；
+4. 对真正业务歧义一次性输出 `USER_INPUT_REQUIRED`，不得猜测；
+5. 不得一个 RED 一次修复；
+6. 不得中途 commit、stage、创建 H 或 archive；
+7. 不得中途重跑正式 producer；
+8. 测试由共同根因和真实用户入口驱动，优先扩展现有测试文件；不得把原列表解释为每项都要新建测试文件；
+9. 只有主窗口修改共享 worktree。
+
+2F 的唯一实现内容包括下列 A–H。仅其中 diagnostic/preflight/runner foundation 部分
+可在 2A 实施；其他内容在 2E 完成前不得修改。
+
+### A. 组合 Oracle 与 BUSINESS Gate
 
 扩展现有 semantic evidence 入口，不新建平行 runner：
 
 - 2.1.27 只生成冻结识别结果；
 - 冻结识别交给 exact 2.2.0 P1 拆分、合同、财务、lifecycle、AI 和视图逻辑；
 - approved 2.2.2 override 最后应用；
+- `release_2_2_1_provisional_delta_manifest` 只作共同 release/product 防回归保护与
+  调查 binding；
+- `release_2_2_1_binary_asset_reference` 只证明资产身份；
+- 两种 2.2.1 provenance 均不进入或改变 BUSINESS Oracle；
 - 每条规则记录完整 Oracle profile、base 和 override 顺序；
 - 14 视图按字段来源组合，不能让一个 legacy adapter 代表全部规则；
 - 实际 14-view 走 shipping `/runtime/snapshots/manifest` →
   `/runtime/snapshots`，重新计算 payload hash，记录真实 detail/footer/summary/
   widget/revision/hash；
 - actual canonical surface 必须由 Gate/evidence validator 从原始 rows、
-  presentation、financial contract 和 manifest binding 独立重建；不得信任 producer
-  自报的 bridge hash；
-- Gate 同时硬校验 composite Oracle-normalized views 和 actual canonical
-  surface；synthetic PG/oracle rows 只可作诊断，不能替代实际用户界面值；
+  presentation、financial contract 和 manifest binding 独立重建；
+- 不得信任 producer 自报的 bridge hash；
+- Gate 同时硬校验 composite Oracle-normalized views 和 actual canonical surface；
+- synthetic PG/oracle rows 只可作诊断，不能替代实际用户界面值；
 - `payment`、`metrics` 必须绑定各自完整 native runtime rows；
-  `project_budget`、`cost_report` 必须绑定各自完整 widget payload；四者均不得
-  复制 `cost_summary`；
-- 每个 ViewMode 的稳定记录身份和所需金额/correctness 字段必须完整；缺字段、
-  重复/缺失 identity、结构错误或所需 row/widget 对账失败均进入 `uncovered`
-  并技术 RED，禁止补零；
-- Legacy 与 Cloud 的业务 surface 相等即可；不要求两个体系的 revision 数字相同，
-  但 Cloud manifest/snapshot/双客户端 revision/hash 必须严格一致；
+- `project_budget`、`cost_report` 必须绑定各自完整 widget payload；
+- 四者均不得复制 `cost_summary`；
+- 每个 ViewMode 的稳定记录身份和所需金额/correctness 字段必须完整；
+- 缺字段、重复/缺失 identity、结构错误或所需 row/widget 对账失败均进入
+  `uncovered` 并技术 RED，禁止补零；
+- Legacy 与 Cloud 的业务 surface 相等即可；
+- 不要求两个体系的 revision 数字相同；
+- Cloud manifest/snapshot/双客户端 revision/hash 必须严格一致；
 - content hash 必须由 Gate 对 detail+footer+summary 重新计算；
 - uncovered、首项退出或部分读取均为技术 RED。
 
@@ -450,7 +1026,7 @@ focused/static/mock/loopback checks 只作为低成本实现反馈，不形成�
 - 输出路径必须不存在；
 - formal Cloud 必须包含 disposable PostgreSQL binding。
 
-## B. Ramp parser、身份与 reconciliation
+### B. Ramp parser、身份与 reconciliation
 
 两个 form 各自验证 header profile，再标准化为同一 `CanonicalRampRow`：
 
@@ -477,16 +1053,16 @@ focused/static/mock/loopback checks 只作为低成本实现反馈，不形成�
 5. 多对多、一对多、多对一和 duplicate ambiguity 进入 preview resolution；
 6. 用户可配对、作为新记录或取消；
 7. 提交配对或“作为新记录”resolution 后，服务端重新计算并返回新的 preview
-   token、plan hash、人工影响和逐叶金额计划；用户第二次看到并确认该 refreshed
-   preview 前不得写入；
-8. 未解决或仍绑定旧 preview 的请求不得 confirm；
-9. 新记录只分配新的最大 occurrence；
-10. retired occurrence 不得给无关新行复用。
+   token、plan hash、人工影响和逐叶金额计划；
+8. 用户第二次看到并确认 refreshed preview 前不得写入；
+9. 未解决或仍绑定旧 preview 的请求不得 confirm；
+10. 新记录只分配新的最大 occurrence；
+11. retired occurrence 不得给无关新行复用。
 
 完整相同重传可生成 attempt/receipt/audit，但不得新增 source row、业务 revision、
 projection 或 job，也不得改变 canonical snapshot hash。
 
-## C. 人工修改、金额变化与退休
+### C. 人工修改、金额变化与退休
 
 人工 overlay 永不物理删除或被 source import 覆盖。
 
@@ -511,9 +1087,11 @@ projection 或 job，也不得改变 canonical snapshot hash。
 overlay 变为 `inactive_due_to_source_retirement`；历史、revision、audit 和恢复信息
 保留。只有精确原身份重新出现才恢复同一 record key 和人工状态。
 
-Preview 必须逐项展示 retire rows 和 `manual_overlay_impacts`。用户对完整 preview 的一次 confirm 即授权执行其中列明的同-form retirement；不再新增或等待第二套逐行 retire-only UI。若 preview 未完整展示人工影响，属于实现 RED，不得重新询问业务规则。
+Preview 必须逐项展示 retire rows 和 `manual_overlay_impacts`。用户对完整 preview 的
+一次 confirm 即授权执行其中列明的同-form retirement；不再新增或等待第二套逐行
+retire-only UI。若 preview 未完整展示人工影响，属于实现 RED，不得重新询问业务规则。
 
-## D. UI 与导入帮助
+### D. UI 与导入帮助
 
 ```text
 选择 Ramp form
@@ -530,7 +1108,7 @@ Preview 必须逐项展示 retire rows 和 `manual_overlay_impacts`。用户对�
 UI 只有一个 Ramp form 下拉。导入格式说明覆盖所有正式 import type、两个 Ramp form、
 必填表头/别名、Link、完整 form、preview/confirm、duplicate multiset 和人工保护。
 
-## E. PostgreSQL 唯一共享业务权威
+### E. PostgreSQL 唯一共享业务权威
 
 - shipping reachability 中 shared-business SQLite read/write/fallback 为零；
 - SyncEngine、sync_queue、dead queue、conflict inbox 为零；
@@ -554,12 +1132,22 @@ UI 只有一个 Ramp form 下拉。导入格式说明覆盖所有正式 import t
 - 具体 operation 的隐藏、禁用和服务端拒绝行为由冻结 PRODUCT manifest 决定；
 - 拒绝不得 silent no-op。
 
-## F. PRODUCT 与 FULL-CLOUD runner
+### F. PRODUCT 与 FULL-CLOUD runner
 
 PRODUCT：
 
 - 逐 operation 双版本 Oracle；
-- 2.2.0 inventory 只读静态；
+- 2.2.0 inventory 只读静态，并分别绑定
+  `release_2_2_1_binary_asset_reference` 和
+  `release_2_2_1_provisional_delta_manifest`；
+- 34 项 delta 必须逐项携带 `protection_basis`；
+- 不得把资产级 hash 冒充逐项 binary observation；
+- 18 项 `PRESENT_AND_REACHABLE` 必须纳入当前 operation/scenario 保护面；
+- 没有逐项 binary receipt 时仍按用户批准保护，但不得标记为 `BINARY_OBSERVED`；
+- `PRESENT_BUT_UNREACHABLE`、`DRIFTED`、`UNRESOLVED` 只进入 DISCOVERY
+  collect-all，不得在发现阶段直接修复；
+- `SUPERSEDED_WITH_APPROVAL`、Oracle 冲突和 approved 2.2.2 supersession 必须按
+  已批准分类保留证据，禁止恢复旧行为；
 - 2.1.27 immutable evidence 只用于三类识别：
   `old-reference-observations-r2.json`,
   SHA-256 `EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627`；
@@ -576,7 +1164,7 @@ FULL-CLOUD：
 - 两 Ramp form Phase 3 receipt 为 `source_ramp` 补充硬门；
 - 不得以 unresolved contract 冒充执行。
 
-## G. 性能、质量、签名与发布入口预修
+### G. 性能、质量、签名与发布入口预修
 
 - acceptance 入口 fan-in projection/server、Qt client、production/2x plans、
   PRODUCT operation×规模×网络；
@@ -586,51 +1174,158 @@ FULL-CLOUD：
 - Linux collector 重哈希 scenario 和 Gate，并校验其中嵌入的 producer descriptors；
 - Windows acceptance 独立重开/重哈希全部 producer 输入；
 - `check.ps1` 支持 repo 外 JUnit/evidence；
-- 所有正式 JSON 收据为无 BOM UTF-8，Windows PowerShell 5.1 写入路径必须被负测；
+- 所有正式 JSON 收据为无 BOM UTF-8；
+- Windows PowerShell 5.1 写入路径必须被负测；
 - performance/query-plan 入口验证 clean exact checkout，不只比较 HEAD/tree；
-- application restore 必须绑定外层 dump/image/container/cleanup receipt；expected
-  capture 绑定当前 H/30,685 candidate dump，不得锁死历史 dump SHA；
+- application restore 必须绑定外层 dump/image/container/cleanup receipt；
+- expected capture 绑定当前 H/30,685 candidate dump，不得锁死历史 dump SHA；
 - Build 强制 no-cache、全新目录、禁止 `SkipBuild`；
 - Build 开始前即强制三 terminal、restore、performance、full gate 全部同 H；
 - signed GUI 记录 PID、映像路径/hash、Authenticode 和 signed manifest，并输出
   Phase 8 全部高风险 GUI check 的机器矩阵；
-- application restore 的 expected business table set 必须由 migration 042 和 expected manifest 机械生成并重哈希，不得硬编码表数量；
-- Full Setup 必须作为最终 2.2.2 必需资产进入 signed build、prepared、terminal binding，并具有独立 fresh-install/start/login 负测和正式验收；
-- production apply 的首个写操作前必须验证真实 backup receipt；部署必须实际应用并回读 migration ledger/schema identity；
-- main/tag/GitHub Release 入口必须支持中断后的同 identity 只读回读续跑；不一致时 fail-closed；
-- Phase 8 signed GUI 只验本次本地签名资产，禁止在 feed-last 前读取生产 COS feed，
-  禁止把硬编码版本或旧 feed HTTP 200 当作探测结果；
+- application restore 的 expected business table set 必须由 migration 042 和
+  expected manifest 机械生成并重哈希，不得硬编码表数量；
+- Full Setup 必须作为最终 2.2.2 必需资产进入 signed build、prepared、terminal
+  binding，并具有独立 fresh-install/start/login 负测和正式验收；
+- production apply 的首个写操作前必须验证真实 backup receipt；
+- 部署必须实际应用并回读 migration ledger/schema identity；
+- main/tag/GitHub Release 入口必须支持中断后的同 identity 只读回读续跑；
+- 不一致时 fail-closed；
+- Phase 8 signed GUI 只验本次本地签名资产；
+- 禁止在 feed-last 前读取生产 COS feed；
+- 禁止把硬编码版本或旧 feed HTTP 200 当作探测结果；
 - evaluator 同时要求 BUSINESS、candidate_behavior、FULL-CLOUD、
   current_source_performance、signed build、actual image、signed_gui_acceptance。
 
 发布入口只做 mock/loopback focused 测试，不访问生产：
 
 - deploy 支持真实 build/restart/readback，dry-run 默认零生产 I/O；
-- smoke 覆盖 Auth/Business/Admin/AI、真实登录、权限、diagnostics 和 lockout；任何
-  skip/缺凭据均不得生成 formal ready=true，RED 非零退出；
-- 8443 支持 snapshot/close/reopen/readback，并把完整 provider sequence、中间
-  reopened readback/探针和最终 closed readback/探针绑定到 GREEN evidence；
+- smoke 覆盖 Auth/Business/Admin/AI、真实登录、权限、diagnostics 和 lockout；
+- 任何 skip/缺凭据均不得生成 formal ready=true，RED 非零退出；
+- 8443 支持 snapshot/close/reopen/readback；
+- 完整 provider sequence、中间 reopened readback/探针和最终 closed
+  readback/探针必须绑定到 GREEN evidence；
 - main ff-only、annotated tag、GitHub Release/readback；
 - `release.ps1 Terminal` 必须传 GitHub Release evidence。
 
-## H. Focused tests 与文档
+### H. Focused tests 与文档
 
 只运行受影响 focused tests、必要静态检查和文档生成；不得运行正式完整门、正式性能、
 正式 terminal、正式构建或生产动作。
 
-覆盖 parser/header、Link、三 hash、global occurrence、并发锁、multiset、重传、
-form retirement、amount-only、歧义、overlay 恢复、Qt→API→PG、组合 Oracle、
-PRODUCT、FULL-CLOUD、性能 fan-in、no-cache、signed image、deploy/smoke/release 负测。
+测试由共同根因和真实用户入口驱动，优先扩展现有测试文件；不得把下列覆盖清单解释为
+每项都要新建测试文件。覆盖 parser/header、Link、三 hash、global occurrence、并发锁、
+multiset、重传、form retirement、amount-only、歧义、overlay 恢复、Qt→API→PG、
+组合 Oracle、PRODUCT、FULL-CLOUD、性能 fan-in、no-cache、signed image、
+deploy/smoke/release 负测。
 
-还必须覆盖 confirmed complete-form retirement 和 `manual_overlay_impacts`、固定
-legacy 3,075/25/1/0 绑定、exact 2.2.0 三角色权限、动态 restore table manifest、
-Full Setup required/fresh-install、production backup/migration readback，以及
-same-identity release resume。
+还必须覆盖：
+
+- confirmed complete-form retirement；
+- `manual_overlay_impacts`；
+- 固定 legacy 3,075/25/1/0 绑定；
+- exact 2.2.0 三角色权限；
+- 动态 restore table manifest；
+- Full Setup required/fresh-install；
+- production backup/migration readback；
+- same-identity release resume；
+- 六个顶层 terminal 家族共享的 collect-all 双独立失败参数化负测；
+- expected/visited ID 完整性；
+- execution checkpoint identity mismatch；
+- `EXECUTION_METHOD_FAILED` 熔断负测。
 
 代码完成后一次运行 `python scripts/gen_docs.py`，同步 T1–T7 触发的 narrative docs；
 修正任何把 confirmed-preview retirement 写成“仍等待批准的 retire-only UI”的叙述；
 这是文档漂移，不是新的业务停止条件。不修改 frozen transformer，不把逻辑放入
 `CostFlow.py`。
+
+## Phase 2G — FULL DIAGNOSTIC RECHECK
+
+2F 完成后，必须使用 Phase 2C 冻结的相同 universe，完整重跑：
+
+- Semantic 全集；
+- PRODUCT operation/scenario 全集；
+- FULL-CLOUD 63/10/11/14；
+- Authority 全集；
+- Restore readiness；
+- 5 个 Performance readiness collectors；
+- 34 个 Release sanity checks 和全部后续 gate readiness。
+
+该完整 Diagnostic Recheck 是修复后的唯一一次统一复查。Discovery 中已经成功的
+surface 不得仅因另一 surface 失败而在 2G 前额外重跑。
+
+每个 collector 必须再次满足：
+
+```text
+expected_ids == visited_ids
+missing_ids == []
+uncovered_count == 0
+collect_all_complete == true
+```
+
+只有以下条件全部满足，才允许进入 Phase 3：
+
+- foundation provenance GREEN；
+- authority binding complete；
+- database provenance clean；
+- worker/job execution coverage complete；
+- output/port/token/session/DSN isolation GREEN；
+- runner 不首项退出；
+- 全部方向唯一根因验证完成；
+- 无 readiness 类 RED；
+- 无未汇总的新业务 RED；
+- replacement-H budget remaining = 1；
+- source-archive budget remaining = 1。
+
+# Phase 2 熔断器
+
+以 `b755a29192621fa8537ad6455881a6874f9dfb5d` 作为本轮自动执行预算锚点；该值只定义
+预算起点，不替代 execution checkpoint 中的动态 HEAD/tree 身份。
+
+自动执行预算最多：
+
+- 一个共同实现批次；
+- 一个替代 exact H；
+- 一份 source archive。
+
+实际预算剩余值只记录在 execution checkpoint。
+
+如果 Phase 2G 或替代 exact H 的正式执行再次出现以下本应由 foundation/discovery
+提前发现的问题：
+
+- database provenance 污染；
+- authority binding 不完整；
+- worker/job 执行缺口；
+- output/port/token/session/DSN 错误；
+- preflight 覆盖不完整；
+- runner 首项退出；
+- expected IDs 未全部 visited；
+- `missing_ids` 非空；
+- `uncovered_count` 非零；
+- `collect_all_complete=false`；
+
+必须返回：
+
+```text
+EXECUTION_METHOD_FAILED
+```
+
+并立即停止。不得：
+
+- 自动修复；
+- 创建第二个替代 H；
+- 创建第二份 source archive；
+- 重跑 producer；
+- 重新进入新的实现循环。
+
+如果出现确实无法在此前有限诊断中暴露的新业务 RED，必须完成所有仍有效 collector 的
+fan-in，返回：
+
+```text
+NEW_FORMAL_RED_FANIN_COMPLETE
+```
+
+然后停止等待用户决定；不得自动进入新的 H 循环。
 
 # Phase 3 — 两份真实 Ramp focused staging 与唯一计划成功 exact H
 
@@ -652,12 +1347,27 @@ same-identity release resume。
 - 唯一未匹配旧行无人工修改；
 - `construction_ramp` 与固定旧 Ramp 的 Link、identity 和完整 content 均零交叉。
 
+## 执行前置硬门
+
+Phase 3 只能在 execution checkpoint 明确记录以下状态后开始：
+
+```text
+current_state_machine_state = PHASE_2G_COMPLETE
+only_allowed_next_action = PHASE_3_ONE_EXACT_H
+replacement_h_budget_remaining = 1
+source_archive_budget_remaining = 1
+```
+
+若任一不符，立即停止。
+
 ## 执行
 
 只用本机一次性 Docker PostgreSQL；不连接腾讯云；一次应用 migration 042；使用真实
 Qt 用户入口；repo 外全新 evidence 目录。
 
-执行任何 confirm 前，必须按固定旧 snapshot 和两份 CSV 的完整 SHA-256 重新机械验证上述 3,075/25/1/0 绑定；任一 hash、计数或人工状态不符即 fail-closed，不猜测 form 归属。
+执行任何 confirm 前，必须按固定旧 snapshot 和两份 CSV 的完整 SHA-256 重新机械验证
+上述 3,075/25/1/0 绑定；任一 hash、计数或人工状态不符即 fail-closed，不猜测 form
+归属。
 
 1. Qt 选择 `other_ramp` 上传 3,100 行，preview 后 confirm；
 2. Qt 选择 `construction_ramp` 上传 520 行，preview 后 confirm；
@@ -693,25 +1403,52 @@ dirty staging 阶段不得生成 release source archive。
 4. 形成唯一计划成功 exact H；
 5. 工作树 clean；
 6. 仅从该 exact H 生成一份 release source archive 并计算 SHA；
-7. 后续所有正式 evidence 复用同一 H、同一 tree、同一 snapshot 和同一 source archive；
-8. 进入 Phase 4。
+7. replacement-H budget 变为 0；
+8. source-archive budget 变为 0；
+9. 后续所有正式 evidence 复用同一 H、同一 tree、同一 snapshot 和同一 source archive；
+10. 进入 Phase 4。
 
-正常绿色路径中，Phase 3 之后不得因阶段名称变化创建、amend 或替换 commit，也不得重新生成 source archive。
+正常绿色路径中，Phase 3 之后不得因阶段名称变化创建、amend 或替换 commit，也不得
+重新生成 source archive。
 
-若 Phase 3 RED，仍在同一 dirty batch 中一次性收口根因；不得先提交再修。
+若 Phase 3 暴露 readiness 类 RED，触发 `EXECUTION_METHOD_FAILED`。若出现此前有限
+诊断确实无法暴露的新业务 RED，完成所有仍有效 collector fan-in 后返回
+`NEW_FORMAL_RED_FANIN_COMPLETE` 并停止。
 
 # Phase 4 — 同一 H、同一 snapshot 的正式 BUSINESS terminal
 
 ## Phase 4–6 共同执行规则
 
-在共同输入和环境 binding 有效时，Phase 4–6 各 collector 必须完整读取、不首项退出，并在该 terminal tranche 结束后一次性汇总共同根因。不得发现一项便修改 H 再运行下一项。
+在共同输入和环境 binding 有效时，Phase 4–6 各 collector 必须使用 Phase 2C 冻结的
+`expected_ids`，完整读取、不首项退出，并输出完整 collect-all 合同。
 
-只有仍具有有效前置条件的检查才继续执行；若共同 snapshot、source archive、database 或 release binding 已失效，不运行依赖它们的 downstream collector，不制造无效 evidence。
+只有：
+
+```text
+expected_ids == visited_ids
+missing_ids == []
+uncovered_count == 0
+collect_all_complete == true
+```
+
+才可判定技术完成。
+
+该 terminal tranche 结束后一次性汇总共同根因，不得发现一项便修改 H 再运行下一项。
+
+只有仍具有有效前置条件的检查才继续执行；若共同 snapshot、source archive、database
+或 release binding 已失效，不运行依赖它们的 downstream collector，不制造无效 evidence。
 
 现有 semantic runner 显式接收 active source、parent amounts、source archive、
 2.1.27 recognition root、2.2.0 calculation root、Oracle profile、operation inputs、
 runtime scope、disposable PG DSN env、commit/tree/archive/migration/snapshot/runtime
 binding 和四个全新输出。
+
+BUSINESS Oracle 仍严格使用 exact 2.1.27 recognition + exact 2.2.0 P1 calculation +
+approved 2.2.2 override。
+
+`release_2_2_1_binary_asset_reference` 只证明资产身份；
+`release_2_2_1_provisional_delta_manifest` 只作共同 release/product 防回归保护与
+调查 binding；两者均不得进入或改变 BUSINESS Oracle。
 
 一次生成 scenario、composite reference、cloud evidence、Gate。不得复用 Phase 0，
 不得重跑旧客户端。
@@ -721,20 +1458,37 @@ binding 和四个全新输出。
 14-view actual+normalized detail/footer/summary/revision/hash、跨视图财务、PostgreSQL
 binding、release binding、uncovered=0。
 
-正式未批准差异为零；批准变化/已修 bug 必须 profile 明示。RED 时完整读完所有
-evidence，按共同根因输出，并继续完成 Phase 4–6 中所有仍具有效前置条件的签前诊断；
-不得在 Phase 4、5、6 之间逐项修改 H。若需 tracked code 修改，在该 terminal tranche
-完成统一 fan-in 后回 Phase 2；修复后形成一个替代 exact H，并重新经历 Phase 3–4；
-旧 BUSINESS evidence 失效。
+正式未批准差异为零；批准变化/已修 bug 必须 profile 明示。
+
+RED 时：
+
+- 完整读完所有 expected IDs；
+- 按共同根因输出；
+- 继续完成 Phase 4–6 中所有仍具有效前置条件的签前诊断；
+- 不得在 Phase 4、5、6 之间逐项修改 H；
+- readiness 类缺口触发 `EXECUTION_METHOD_FAILED`；
+- 新业务 RED 完成有效 collector fan-in 后返回 `NEW_FORMAL_RED_FANIN_COMPLETE`；
+- 不得自动形成第二个替代 H。
 
 # Phase 5 — 同一 H 的 PRODUCT behavior terminal
 
 参考：
 
-- 功能：2.2.0 tag；
+- 功能：2.2.0 基础行为，加 `release_2_2_1_provisional_delta_manifest` 中按逐项
+  `protection_basis` 确认应保护的非冲突功能、已发布 bug fix 和架构变化；
+- 资产 provenance：`release_2_2_1_binary_asset_reference` 只证明公开资产版本、
+  bytes 和 SHA，不自动证明 34 项 delta；
 - 三类识别：2.1.27；
 - 后续新增/批准：决策台账；
 - 不运行、修改、打包或测量旧客户端。
+
+当前 2.2.2 必须覆盖 34 项 provisional delta manifest 中全部应保护的 2.2.1
+PRODUCT delta，并逐项验证 `protection_basis`。
+
+没有逐项二进制观察证据时不得使用 `BINARY_OBSERVED`。
+
+明确批准退休、`CONFLICTS_WITH_CONFIRMED_ORACLE` 和 approved 2.2.2 supersession
+必须携带对应决策证据，且不得计为 `MISSING_OR_DRIFTED` 或恢复旧行为。
 
 冻结 current operation/scenario manifest 全覆盖菜单、工具栏、右键、14 视图、搜索、
 筛选、排序、展开、编辑、增删恢复、Link、复制、11 类导入、导出、中英文、登录、
@@ -756,6 +1510,10 @@ MISSING_OR_DRIFTED = 0
 UNRESOLVED = 0
 runtime operation coverage = 100%
 scenario coverage = 100%
+expected_ids == visited_ids
+missing_ids == []
+uncovered_count = 0
+collect_all_complete = true
 ```
 
 输出为签前 `candidate_behavior`，不要求 signed asset，不冒充 Phase 8。
@@ -766,23 +1524,60 @@ prepare 从 shipping registry 机械生成 63 mutations、10 jobs、11 imports�
 A/B/denied 账号、loopback API、disposable PG、source archive、Ramp receipts、
 snapshot 和完整 binding；不得手填通过。
 
-63/63：真实 PG 写入、权限、OCC、idempotency、revision、audit/event、readback、
-零本地写。
+## 63/63 mutations
 
-10/10：enqueue、lease、progress、retry、dead-letter、cancel、output revision/hash、
-不重复。
+- 真实 PG 写入；
+- 权限；
+- OCC；
+- idempotency；
+- revision；
+- audit/event；
+- readback；
+- 零本地写。
 
-11/11：真实 Qt→server parser→preview→confirm→PG→job→第二客户端；Ramp 绑定
-Phase 3 两 form receipt。
+## 10/10 jobs
 
-14/14：相同 scope/revision，actual detail/footer/summary/hash、成本非空、财务一致、
-双客户端 SSE、未验证缓存不展示。
+- enqueue；
+- lease；
+- progress；
+- retry；
+- dead-letter；
+- cancel；
+- output revision/hash；
+- 不重复。
 
-零本地权威：shipping reachability、SQLite read/write/fallback=0、
-SyncEngine/sync_queue=0、allowlist 字段证据、本地业务计算=0。
+## 11/11 imports
+
+- 真实 Qt；
+- server parser；
+- preview；
+- confirm；
+- PG；
+- job；
+- 第二客户端；
+- Ramp 绑定 Phase 3 两 form receipt。
+
+## 14/14 views
+
+- 相同 scope/revision；
+- actual detail/footer/summary/hash；
+- 成本非空；
+- 财务一致；
+- 双客户端 SSE；
+- 未验证缓存不展示。
+
+## 零本地权威
+
+- shipping reachability；
+- SQLite read/write/fallback=0；
+- SyncEngine/sync_queue=0；
+- allowlist 字段证据；
+- 本地业务计算=0。
 
 正式输出必须写入此前不存在的全新 repo 外目录；目录已存在即技术 RED，禁止覆盖。
 输出必须同时包含每个 section 的 machine artifact 和最终 terminal manifest。
+
+所有 FULL-CLOUD collector 必须满足 collect-all 机械合同。
 
 Phase 4–6 全 GREEN 后才称 `parity candidate H`。
 
@@ -794,27 +1589,55 @@ source archive 或安装包。
 ## A. 应用级恢复
 
 一次性本机 PG 恢复绑定备份，按 migration 042 和 expected manifest 动态生成并验证
-全部 CostFlow 业务表，不得硬编码 `43`；验证 migration 042、
-rollback/reapply、roles/RLS/ACL、UUID/MFA 关联（不输出秘密）、30,685 snapshot、
-计数/hash 和生产回滚步骤（不连接生产）。
+全部 CostFlow 业务表，不得硬编码 `43` 或 `86`；验证：
 
-保留 `costflow_business LOGIN`，证明 NOSUPERUSER、NOCREATEDB、NOCREATEROLE、
-NOREPLICATION、NOBYPASSRLS。完整 Supabase 裸机 DR 发版后独立执行。
+- migration 042；
+- rollback/reapply；
+- roles/RLS/ACL；
+- UUID/MFA 关联但不输出秘密；
+- 30,685 snapshot；
+- count/hash；
+- 生产回滚步骤但不连接生产。
+
+保留 `costflow_business LOGIN`，证明：
+
+- NOSUPERUSER；
+- NOCREATEDB；
+- NOCREATEROLE；
+- NOREPLICATION；
+- NOBYPASSRLS。
+
+完整 Supabase 裸机 DR 发版后独立执行。
 
 ## B. 候选机器审计
 
-绑定 BUSINESS、candidate_behavior、FULL-CLOUD、H/tree/archive、migration 042、
-snapshot、fixture/runtime、restore、Phase 4 实际派生 split inventory count/hash 和
-性能精确排程，拒绝旧 H/snapshot/evidence。
+绑定：
+
+- BUSINESS；
+- candidate_behavior；
+- FULL-CLOUD；
+- H/tree/archive；
+- migration 042；
+- snapshot；
+- fixture/runtime；
+- restore；
+- Phase 4 实际派生 split inventory count/hash；
+- 性能精确排程；
+- Phase 2C frozen inventory hashes；
+- execution checkpoint。
+
+拒绝旧 H/snapshot/evidence 或 inventory mismatch。
 
 ## C. 正式性能
+
+正式性能独占运行。
 
 同一 H/archive/snapshot/fixture/disposable PG，一次 fan-in：
 
 1. PostgreSQL projection/server；
 2. 真实 Qt client；
-3. production/2x query plans；
-4. PRODUCT 全 operation × production/2x × normal/weak；
+3. production query plans；
+4. synthetic-2x query plans；
 5. 统一 evaluator。
 
 性能 collector 必须从 Phase 4 BUSINESS binding 读取并重哈希同一派生 split
@@ -824,9 +1647,26 @@ inventory count/hash，再与当前 disposable PG 动态读取结果比较；仅
 Linux collectors 重哈希 scenario 和 Gate，并校验其中嵌入的 producer descriptors；
 Windows host acceptance 独立重开并重哈希全部 producer 输入。
 
-覆盖启动、登录、视图、筛选、搜索、排序、mutation pending→confirm→repaint、
-SSE/第二客户端、jobs、3Mbps/150ms、gzip、event-loop、HTTP 次数/字节、query/pool、
-no full recompute、no N+1、set-based/COPY、count/revision/hash parity。
+覆盖：
+
+- 启动；
+- 登录；
+- 视图；
+- 筛选；
+- 搜索；
+- 排序；
+- mutation pending→confirm→repaint；
+- SSE/第二客户端；
+- jobs；
+- 3Mbps/150ms；
+- gzip；
+- event-loop；
+- HTTP 次数/字节；
+- query/pool；
+- no full recompute；
+- no N+1；
+- set-based/COPY；
+- count/revision/hash parity。
 
 阈值：
 
@@ -841,11 +1681,10 @@ no full recompute、no N+1、set-based/COPY、count/revision/hash parity。
 
 AMBER 不冻结。
 
-性能 RED 且需 tracked code 修改时，先收齐所有性能共同根因，并继续完成仍具有效
-前置条件的签前诊断，统一汇总 BUSINESS、PRODUCT、FULL-CLOUD、恢复和性能全部可获得
-根因；随后回 Phase 2 一次修复，形成一个替代 exact H 并重新执行其正式 evidence
-chain。三 terminal、恢复和性能全部重绑，不得沿用旧 evidence，也不得一个失败点创建
-一个 H。
+任何 readiness/foundation/discovery 类缺口触发 `EXECUTION_METHOD_FAILED`。
+
+若出现此前有限诊断确实无法暴露的新业务或性能 RED，必须完成所有仍有效 collector
+fan-in，返回 `NEW_FORMAL_RED_FANIN_COMPLETE` 并停止，不得自动形成第二个替代 H。
 
 性能 GREEN 后，将 Phase 3 的同一 exact H 标记为 `release-final H`。这只是同一
 commit 的状态升级，commit/tree/source archive 均不变，不产生中间包。
@@ -856,44 +1695,127 @@ Phase 8 前不得生成可发布或可签名的 2.2.2 中间安装包。
 
 ## A. 唯一完整质量门
 
-一次运行 `powershell -File scripts/check.ps1`：compile、无 maxfail、8 worker 的完整 pytest、
-JUnit、ruff、`gen_docs.py --check`、docs/symbols、release binding。收据含命令、
-exit、stdout/JUnit SHA、H/tree/archive/snapshot/migration/runtime、clean tree。
+一次运行：
 
-任何 RED 若需代码修改，release-final 状态失效；必须先收齐完整质量门全部失败，再回
-Phase 2/3 一次性修复，不得逐项创建 H。
+```text
+powershell -File scripts/check.ps1
+```
+
+必须覆盖：
+
+- compile；
+- 无 maxfail；
+- 8 worker 完整 pytest；
+- JUnit；
+- ruff；
+- `gen_docs.py --check`；
+- docs/symbols；
+- release binding。
+
+收据包含：
+
+- exact command；
+- exit；
+- stdout/JUnit SHA；
+- H/tree/archive/snapshot/migration/runtime；
+- clean tree；
+- frozen inventory hashes；
+- execution checkpoint identity。
+
+任何 RED 若需代码修改，release-final 状态失效。因本轮替代 H 预算已耗尽，不得自动
+修改或创建第二个 H；完成有效 failure fan-in 后按类型返回
+`EXECUTION_METHOD_FAILED` 或 `NEW_FORMAL_RED_FANIN_COMPLETE`。
 
 ## B. 唯一无缓存签名构建
 
 这是整个计划第一次也是唯一一次计划成功的安装包构建。
 
-全新 build/dist/release，禁止 `SkipBuild`、禁止旧 2.2.2 asset；只读旧包可生成合法
-delta。通过一次 build invocation 生成 executable、portable、setup/full setup；
-Full Setup 不是可选资产，缺失即构建 RED；验证全部 Authenticode，生成一个不可变
-signed release asset set 和 signed manifest，绑定 release-final identity、三 terminal、
-restore、performance、full gate、signer 和每项 size/SHA。不得为不同验收阶段分别构建
-setup、portable 或 full setup。
+必须：
 
-Build 入口本身必须在开始构建前验证三 terminal、restore、current_source_performance
-和唯一 full-gate 收据；缺一项即零构建技术 RED。signed build manifest 必须直接保存并
-重哈希这些输入，不能等 PrepareAndPromote 时才外层补齐。
+- 全新 build/dist/release；
+- 禁止 `SkipBuild`；
+- 禁止旧 2.2.2 asset；
+- 只读旧包可生成合法 delta；
+- 一次 build invocation 生成 executable、portable、setup/full setup；
+- Full Setup 非可选，缺失即 RED；
+- 验证全部 Authenticode；
+- 生成一个不可变 signed release asset set 和 signed manifest；
+- 不得为不同验收阶段分别构建资产。
+
+signed manifest 绑定：
+
+- release-final H/tree/archive；
+- migration；
+- snapshot；
+- 三 terminal；
+- restore；
+- performance；
+- full gate；
+- signer；
+- 每项 size/SHA；
+- execution checkpoint；
+- frozen inventory hashes。
+
+Build 开始前必须验证三 terminal、restore、current_source_performance 和唯一 full-gate
+收据全部同 H；缺一项即零构建技术 RED。
 
 ## C. 签名字节 GUI
 
-实际安装并启动签名程序，记录 PID、绝对进程映像、映像 SHA、Authenticode、
-signed manifest 对应关系、安装/启动收据。Windows host 重新打开并重哈希全部正式
-producer inputs。
+实际安装并启动签名程序，记录：
 
-覆盖安装/启动/单实例/最小化恢复、登录、14 视图、菜单/工具栏/右键、搜索/筛选/
-排序、编辑/删除/恢复、Link/复制、11 imports/exports、两 Ramp preview、中英文、
-revision/hash/SSE、错误/diagnostics 和轻量性能，以及 Full Setup 独立全新安装、启动、
-登录和签名验证。轻量性能不替代 Phase 7。
+- PID；
+- 绝对进程映像；
+- 映像 SHA；
+- Authenticode；
+- signed manifest 对应关系；
+- 安装/启动收据。
+
+Windows host 重新打开并重哈希全部正式 producer inputs。
+
+覆盖：
+
+- 安装；
+- 启动；
+- 单实例；
+- 最小化恢复；
+- 登录；
+- 14 视图；
+- 菜单；
+- 工具栏；
+- 右键；
+- 搜索；
+- 筛选；
+- 排序；
+- 编辑；
+- 删除；
+- 恢复；
+- Link；
+- 复制；
+- 11 imports/exports；
+- 两 Ramp preview；
+- 中英文；
+- revision/hash/SSE；
+- 错误/diagnostics；
+- 轻量性能；
+- Full Setup 独立全新安装、启动、登录和签名验证。
+
+轻量性能不替代 Phase 7。
 
 ## D. 最终 evaluator
 
-同一 release-final identity 必须同时有 BUSINESS、candidate_behavior、FULL-CLOUD、
-restore、current_source_performance、quality、signed build、actual image、
-signed_gui_acceptance。任一 identity/hash/count/evidence 缺失即 RED。
+同一 release-final identity 必须同时有：
+
+- BUSINESS；
+- candidate_behavior；
+- FULL-CLOUD；
+- restore；
+- current_source_performance；
+- quality；
+- signed build；
+- actual image；
+- signed_gui_acceptance。
+
+任一 identity/hash/count/evidence 缺失即 RED。
 
 # Phase 9 — 生产部署、8443、feed-last、main/tag/GitHub Release 与 terminal
 
@@ -901,9 +1823,20 @@ signed_gui_acceptance。任一 identity/hash/count/evidence 缺失即 RED。
 
 ## 1. 备份与部署
 
-保存生产 DB、服务源码/镜像、env、compose、Kong、feed、防火墙快照；对每项备份记录
-identity、size/hash/reference 和 readback，任一缺失时不得执行首个生产写操作。应用
-同一 release-final H 的增量 migration，并回读 migration ledger 与 schema identity；
+保存生产：
+
+- DB；
+- 服务源码/镜像；
+- env；
+- compose；
+- Kong；
+- feed；
+- 防火墙快照。
+
+对每项备份记录 identity、size/hash/reference 和 readback；任一缺失时不得执行首个
+生产写操作。
+
+应用同一 release-final H 的增量 migration，并回读 migration ledger 与 schema identity；
 部署 API/worker/SSE；真实 build/restart/readback 镜像、commit、migration、health。
 
 deploy 默认离线 dry-run；只有显式 `--apply`、prod target、operator、rollback evidence、
@@ -911,8 +1844,18 @@ exact H 才可变更。
 
 ## 2. 四入口 smoke
 
-系统 CA/hostname 验证 Auth、Business API、Admin API、AI Gateway、version/min-client、
-登录/权限/diagnostics；不可 skip，blocking failure 非零退出。
+系统 CA/hostname 验证：
+
+- Auth；
+- Business API；
+- Admin API；
+- AI Gateway；
+- version/min-client；
+- 登录；
+- 权限；
+- diagnostics。
+
+不可 skip，blocking failure 非零退出。
 
 ## 3. 公网 8443
 
@@ -927,30 +1870,59 @@ exact H 才可变更。
 9. 站外再次证明不可达；
 10. 新域名四入口和内部容器再次健康。
 
-最终 public-ingress evidence 必须直接接收并重哈希 provider-sequence 收据、每一步
-provider readback、中间 reopened snapshot/可达探针、两次 closed snapshot/不可达探针
-和四入口 smoke；仅有 close 后状态加一份 rollback/reopen 计划不得 GREEN。
+最终 public-ingress evidence 必须直接接收并重哈希：
+
+- provider-sequence 收据；
+- 每一步 provider readback；
+- 中间 reopened snapshot/可达探针；
+- 两次 closed snapshot/不可达探针；
+- 四入口 smoke。
+
+仅有 close 后状态加一份 rollback/reopen 计划不得 GREEN。
 
 发布结束 8443 必须关闭。身份不明或失败立即停，不盲重试。
 
 ## 4. Prepared 与 COS feed-last
 
-Prepared 绑定 release identity、migration/snapshot、全部 terminal、performance/full gate、
-signed assets、deploy/smoke、final 8443 closed。
+Prepared 绑定：
+
+- release identity；
+- migration/snapshot；
+- 全部 terminal；
+- performance/full gate；
+- signed assets；
+- deploy/smoke；
+- final 8443 closed。
 
 逐件上传版本资产并无缓存 HTTP size/hash 回读；全部成功后最后上传
-`releases.win.json`。旧 `release_to_cos.py` 不得作为正式入口。
+`releases.win.json`。
+
+旧 `release_to_cos.py` 不得作为正式入口。
 
 ## 5. Post-promote
 
 feed 可下载后提升 `MIN_CLIENT_VERSION=2.2.2`；宿主机和 Windows Sandbox 从真实 feed
-更新；重验签名、安装、启动、登录、14 视图和四入口。不得重跑完整 terminal/性能/质量。
+更新；重验：
+
+- 签名；
+- 安装；
+- 启动；
+- 登录；
+- 14 视图；
+- 四入口。
+
+不得重跑完整 terminal、性能或质量。
 
 ## 6. main、tag、GitHub Release
 
-main 只 ff-only 到 release-final H；远端 readback 相同；创建/push annotated
-`v2.2.2`；tag message 绑定 prepared/post-promote/assets/H；创建并回读正式
-GitHub Release。禁止 lightweight tag、不同 H 或替换资产。
+1. main 只 ff-only 到 release-final H；
+2. 远端 readback 必须相同；
+3. 创建并 push annotated `v2.2.2`；
+4. tag message 绑定 prepared/post-promote/assets/H；
+5. 创建并回读正式 GitHub Release；
+6. 禁止 lightweight tag；
+7. 禁止不同 H；
+8. 禁止替换资产。
 
 若 tag push、GitHub Release 创建或资产上传中断，必须先只读回读；只有现有 tag、
 release 和资产的 H、annotation、size、SHA 全部与预期一致时，才可继续尚未完成的步骤；
@@ -958,8 +1930,20 @@ release 和资产的 H、annotation、size、SHA 全部与预期一致时，才�
 
 ## 7. Terminal manifest
 
-独立且不可覆盖，绑定 prepared、post-promote、main、annotated tag、GitHub Release、
-release-final H/tree/archive、migration、30,685 snapshot、signed assets 和 deployment。
+独立且不可覆盖，绑定：
+
+- prepared；
+- post-promote；
+- main；
+- annotated tag；
+- GitHub Release；
+- release-final H/tree/archive；
+- migration；
+- 30,685 snapshot；
+- signed assets；
+- deployment；
+- execution checkpoint；
+- canonical plan file SHA。
 
 只有全部一致且：
 
@@ -974,9 +1958,11 @@ ready = true
 - 读取输入前失败：`ENVIRONMENT_BLOCKED`，记录命令、阶段、exit 和脱敏错误；
 - 完整运行后真实差异：RED；
 - 任何 RED 先共同根因 fan-in；
-- 真实 RED 需要修改 tracked code 时，必须先完成当时所有仍可安全、有效运行的签前检查
-  并按共同根因 fan-in，再回 Phase 2 进行一个修复批次；不得一个失败点创建一个 H；
-- 修复后产生的是对失败 H 的单一替代 H，旧 H 立即 superseded，不视为中间交付物；
+- readiness/foundation/discovery 方法缺口触发 `EXECUTION_METHOD_FAILED` 熔断；
+- `EXECUTION_METHOD_FAILED` 后不得自动修复或创建第二个替代 H；
+- 此前有限诊断无法暴露的新业务 RED 必须先完成仍有效 collector fan-in；
+- 新业务 RED 返回 `NEW_FORMAL_RED_FANIN_COMPLETE` 并停止等待用户决定；
+- 不得自动进入新的 H 循环；
 - tracked code 变化产生新 H 后，旧 H 的 BUSINESS、PRODUCT、FULL-CLOUD、恢复、
   性能、质量、构建和签名证据全部失效；
 - 环境阻塞且 tracked source 未变化时，不得创建新 H；
@@ -991,16 +1977,24 @@ ready = true
 
 | 项目 | 最大计划次数 |
 |---|---:|
+| 可见计划到文件镜像 | 1 次，执行模式第一项动作 |
+| execution checkpoint 建立 | 1 次，后续仅按状态迁移更新 |
 | dirty standalone Gate | 已完成 1 次，不再运行 |
-| 根因 fan-in | 当前 dirty batch 1 次 |
+| Phase 2A foundation | 1 次 |
+| Phase 2B foundation freeze | 1 次 |
+| Phase 2C universe freeze | 1 次 |
+| Phase 2D collect-all discovery | 1 次；每个 surface 一次 |
+| Phase 2E RED fan-in | 1 次；全部 surface 一个统一 artifact |
+| Phase 2F 共同实现批次 | 最多 1 次 |
+| Phase 2G 完整诊断复查 | 1 次；一个统一 recheck 结果 |
 | 两份真实 Ramp focused staging | 1 次 |
-| 计划成功 exact H | 1 个 |
-| exact-H source archive | 1 份 |
+| 替代 exact H | 最多 1 个 |
+| exact-H source archive | 最多 1 份 |
 | 正式 BUSINESS producer 链 | 1 次 |
 | PRODUCT behavior terminal | 1 次 |
 | FULL-CLOUD terminal | 1 次 |
 | 应用级恢复 | 1 次 |
-| 正式性能套件 | 1 次 |
+| 正式性能套件 | 1 次，独占 |
 | 完整质量门 | 1 次，仅同一 release-final 状态 H |
 | 无缓存签名构建 | 1 次 invocation，生成 1 个不可变正式 asset set |
 | 签名字节 GUI | 1 次 |
@@ -1013,7 +2007,17 @@ ready = true
 表中的 `clean parity candidate`、`parity candidate H` 与 `release-final H` 在正常成功
 路径上指同一 commit，只表示不同验收状态；Phase 8 前不构建任何中间安装包。
 
-这不是掩盖真实失败的“不准重跑”。其含义是：正常成功路径只形成一个 exact H、一份
-source archive、一轮正式 evidence chain 和一次最终构建；同一 H 不因计划混乱、逐项
-修补、重复 producer、重复完整门或重复构建浪费轮次。真实 RED 需要修改 tracked code
-时，必须先完成共同根因 fan-in，再以一个替代 H 按同 H 证据合同重新验证。
+这不是掩盖真实失败的“不准重跑”。其含义是：
+
+- Phase 2A–2G 是同一轮工作的控制状态，不是七个独立工程项目；
+- 正常成功路径只形成一个共同实现批次；
+- 最多一个替代 exact H；
+- 最多一份 source archive；
+- 一轮正式 evidence chain；
+- 一次最终构建；
+- 同一 H 不因计划混乱、逐项修补、重复 producer、重复完整门或重复构建浪费轮次；
+- Discovery 只覆盖 Phase 2C 冻结的有限验收全集；
+- 已成功 surface 不因其他 surface 失败而额外重跑；
+- 中断恢复只从相同输入 hash 的 checkpoint 继续；
+- readiness 方法再次失败时熔断；
+- 新业务 RED 只 fan-in 并停止，不自动创建新的 H 循环。

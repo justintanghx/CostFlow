@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -13,7 +14,13 @@ from pathlib import Path
 import pytest
 
 from business_api.performance_evidence_binding import (
+    CANONICAL_PLAN_SHA256,
+    RELEASE_2_2_1_BINARY_ASSET_REFERENCE,
+    RELEASE_2_2_1_PROVISIONAL_DELTA_MANIFEST_SHA256,
+    RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING,
+    collect_all_readiness,
     load_business_performance_binding,
+    validate_release_2_2_1_foundation_binding,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +75,153 @@ DOMAIN_HEALTH_URLS = {
     "admin_api": "https://api.costflowx.com/admin-api/health",
     "ai_gateway": "https://api.costflowx.com/ai/health",
 }
+
+
+@pytest.mark.parametrize(
+    "module_name",
+    (
+        "scripts.phase9_semantic_parity_evidence",
+        "scripts.phase9_product_behavior_runner",
+        "scripts.phase9_full_cloud_authority_terminal",
+        "scripts.phase9_application_restore_gate",
+        "scripts.phase9_acceptance_evidence",
+        "scripts.phase9_release_sanity_gate",
+    ),
+)
+def test_terminal_families_share_collect_all_two_failure_contract(
+    module_name: str,
+) -> None:
+    module = importlib.import_module(module_name)
+    expected_ids = (
+        "technical-red",
+        "invalid-return",
+        "environment-red",
+        "semantic-red",
+        "blocked",
+        "green",
+    )
+
+    def validator(item_id: str) -> dict:
+        if item_id == "technical-red":
+            raise RuntimeError("sensitive diagnostic detail")
+        if item_id == "invalid-return":
+            return ["not-a-mapping"]  # type: ignore[return-value]
+        if item_id == "environment-red":
+            return {
+                "status": "red",
+                "classification": "environment_red",
+                "root_cause_batches": [
+                    {"id": "environment", "classification": "environment_red"}
+                ],
+            }
+        if item_id == "semantic-red":
+            return {
+                "status": "red",
+                "classification": "semantic_business_red",
+                "semantic_differences": [{"category": "fixture_difference"}],
+                "root_cause_batches": [
+                    {
+                        "id": "fixture-drift",
+                        "classification": "semantic_red",
+                    }
+                ],
+            }
+        if item_id == "blocked":
+            return {
+                "status": "blocked",
+                "classification": "blocked",
+                "blocked_by": ["database:clean-baseline"],
+                "root_cause_batches": [
+                    {"id": "dependency", "classification": "blocked"}
+                ],
+            }
+        return {"status": "green"}
+
+    receipt = module.collect_readiness_diagnostics(expected_ids, validator)
+
+    assert receipt["expected_ids"] == list(expected_ids)
+    assert receipt["visited_ids"] == list(expected_ids)
+    assert receipt["missing_ids"] == []
+    assert receipt["input_count"] == 6
+    assert receipt["visited_count"] == 6
+    assert receipt["failure_count"] == 5
+    assert receipt["uncovered_count"] == 0
+    assert receipt["technical_errors"] == [
+        {"id": "technical-red", "error_type": "RuntimeError"},
+        {"id": "invalid-return", "error_type": "ValueError"},
+    ]
+    assert receipt["semantic_differences"] == [
+        {
+            "id": "semantic-red",
+            "difference": {"category": "fixture_difference"},
+        }
+    ]
+    assert len(receipt["root_cause_batches"]) == 5
+    assert receipt["classification_counts"] == {
+        "collector_crash": 2,
+        "environment_red": 1,
+        "semantic_business_red": 1,
+        "blocked": 1,
+        "green": 1,
+    }
+    assert receipt["blocked_dependencies"] == [
+        {"id": "blocked", "blocked_by": ["database:clean-baseline"]}
+    ]
+    assert receipt["collect_all_complete"] is True
+    assert "sensitive diagnostic detail" not in json.dumps(receipt)
+
+
+def test_collect_all_requires_exact_dependency_for_blocked_item() -> None:
+    receipt = collect_all_readiness(
+        family="Semantic",
+        expected_ids=("blocked",),
+        validator=lambda _item_id: {
+            "status": "blocked",
+            "classification": "blocked",
+        },
+    )
+
+    assert receipt["visited_ids"] == ["blocked"]
+    assert receipt["missing_ids"] == []
+    assert receipt["failure_count"] == 1
+    assert receipt["technical_errors"] == [
+        {"id": "blocked", "error_type": "BlockedDependencyMissing"}
+    ]
+    assert receipt["collect_all_complete"] is False
+
+
+def test_release_2_2_1_foundation_binding_keeps_binary_and_source_separate() -> None:
+    assets = RELEASE_2_2_1_BINARY_ASSET_REFERENCE["assets"]
+    binding = {
+        "release_2_2_1_binary_asset_reference": (
+            RELEASE_2_2_1_BINARY_ASSET_REFERENCE
+        ),
+        "release_2_2_1_feed_sha256": (
+            RELEASE_2_2_1_BINARY_ASSET_REFERENCE["feed"]["sha256"]
+        ),
+        "release_2_2_1_asset_hashes": {
+            name: descriptor["sha256"] for name, descriptor in assets.items()
+        },
+        "release_2_2_1_provisional_delta_manifest_sha256": (
+            RELEASE_2_2_1_PROVISIONAL_DELTA_MANIFEST_SHA256
+        ),
+        "release_2_2_1_source_identity_status": (
+            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["source_identity_status"]
+        ),
+        "provisional_source_ceiling_commit": (
+            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["commit"]
+        ),
+        "provisional_source_ceiling_tree": (
+            RELEASE_2_2_1_PROVISIONAL_SOURCE_CEILING["tree"]
+        ),
+        "canonical_plan_sha256": CANONICAL_PLAN_SHA256,
+    }
+
+    assert validate_release_2_2_1_foundation_binding(binding) == binding
+    tampered = json.loads(json.dumps(binding))
+    tampered["release_2_2_1_source_identity_status"] = "BOUND"
+    with pytest.raises(ValueError, match="release_2_2_1_binding_invalid"):
+        validate_release_2_2_1_foundation_binding(tampered)
 PRODUCTION_SMOKE_REQUIRED_STATIC_CHECKS = frozenset(
     {
         *(f"entry:{name}" for name in DOMAIN_HEALTH_URLS),

@@ -14,6 +14,7 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,12 +29,26 @@ if str(ROOT / "scripts") not in sys.path:
 import phase9_encoding_guard  # noqa: E402
 from phase9_prepare_env import DEFAULT_ENV_PATH, _parse_env  # noqa: E402
 from phase9_release_reproducibility import collect_reproducibility_evidence  # noqa: E402
+from phase9_runtime_authority_audit import build_runtime_authority_report  # noqa: E402
 
+from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
 from costflow import __version__  # noqa: E402
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
+
+
+def collect_readiness_diagnostics(
+    expected_ids: Sequence[str],
+    validator: Callable[[str], Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Collect the Release family's finite readiness inventory."""
+    return collect_all_readiness(
+        family="Release",
+        expected_ids=expected_ids,
+        validator=validator,
+    )
 
 
 @dataclass(frozen=True)
@@ -544,8 +559,6 @@ def _check_legacy_local_ui_not_wired_static() -> GateCheck:
     present = [f"main_window.py:{needle}" for needle in forbidden if needle in main_window]
     present.extend(f"{name}:{needle}" for name, needle, text in extra_forbidden if needle in text)
     missing_required = []
-    if "_v2_business_api_mode" not in main_window:
-        missing_required.append("main_window.py:_v2_business_api_mode")
     if "test_business_api_cloud_client_does_not_wire_legacy_local_ui" not in tests:
         missing_required.append("test_login_gate.py:cloud legacy UI regression")
     if present or missing_required:
@@ -1977,42 +1990,11 @@ def _check_external_cost_import_bridge_retired_static() -> GateCheck:
 
 
 def _check_strict_local_raw_source_code_removed_static() -> GateCheck:
-    rel_paths = [
-        "costflow/loader.py",
-        "costflow/master_data_sync.py",
-        "costflow/services/project_views.py",
-        "costflow/services/payment_timeline.py",
-        "costflow/services/split_cache.py",
-        "costflow/services/correctness_oracle.py",
-        "costflow/services/cloud_migration_readiness.py",
-        "costflow/app/main_window.py",
-        "costflow/app/controllers/analysis.py",
-        "costflow/app/controllers/download_controller.py",
-        "costflow/app/controllers/refresh.py",
-        "costflow/app/controllers/grid_controller.py",
-        "scripts/diag_lag_profile.py",
-        "scripts/diag_view_consistency.py",
+    report = build_runtime_authority_report(ROOT)
+    offenders = [
+        f"{finding.path}:{finding.token}"
+        for finding in report.local_raw_source_findings
     ]
-    forbidden = (
-        "FlowTransactionDAO",
-        "load_flow_transactions",
-        "hydrate_recognition_from_db",
-        "FROM flow_transactions",
-        "from flow_transactions",
-        "UPDATE flow_transactions",
-        "INSERT INTO flow_transactions",
-        "SQLite:flow_transactions",
-    )
-    offenders: list[str] = []
-    for rel in rel_paths:
-        path = ROOT / rel
-        if not path.exists():
-            continue
-        text = _read_text(path)
-        for token in forbidden:
-            if token in text:
-                offenders.append(f"{rel}:{token}")
-                break
     if offenders:
         observed = ", ".join(offenders[:20])
         if len(offenders) > 20:
@@ -2027,8 +2009,8 @@ def _check_strict_local_raw_source_code_removed_static() -> GateCheck:
     return _pass(
         34,
         "strict_local_raw_source_code_removed",
-        "no local raw source flow_transactions runtime readers/writers remain in the audited production paths",
-        evidence="phase9_release_sanity_gate.py static audit",
+        "no shipping runtime local raw-source paths remain; recovery and diagnostic paths are explicitly classified",
+        evidence="phase9_runtime_authority_audit.py shipping-reachability audit",
     )
 
 

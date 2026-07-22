@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -49,8 +49,24 @@ CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
 ENTRY_INVENTORY_SCHEMA = "costflow.product_behavior_entry_inventory.v1"
 RELEASE_VERSION = "2.2.2"
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
+
 REAL_UI_DRIVER_MODULE = "scripts.phase9_product_behavior_real_ui"
 REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_product_behavior_real_ui.py"
+
+
+def collect_readiness_diagnostics(
+    expected_ids: Sequence[str],
+    validator: Callable[[str], Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Collect the PRODUCT family's finite readiness inventory."""
+    return collect_all_readiness(
+        family="PRODUCT",
+        expected_ids=expected_ids,
+        validator=validator,
+    )
 
 _FORMAL_RELEASE_FIELDS = (
     "release_version",

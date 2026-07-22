@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -39,6 +40,7 @@ from business_api.authority_mutation_scenarios import mutation_scenarios  # noqa
 from business_api.file_imports import PARSER_VERSION, parse_import_path  # noqa: E402
 from business_api.jobs import KNOWN_JOB_TYPES  # noqa: E402
 from business_api.models import UserContext  # noqa: E402
+from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
 from business_api.postgres_mutations import MUTATION_HANDLERS  # noqa: E402
 from business_api.postgres_read_models import PostgresReadModelProvider  # noqa: E402
 from business_api.ramp_legacy_migration import (  # noqa: E402
@@ -88,6 +90,18 @@ RAMP_FOCUSED_RECEIPT_SCHEMA = PHASE3_RAMP_FOCUSED_RECEIPT_SCHEMA
 IMPORT_FIXTURE_SET_SCHEMA = "costflow.full_cloud_import_fixture_set.v1"
 REAL_UI_DRIVER_MODULE = "scripts.phase9_full_cloud_authority_ui_driver"
 REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_full_cloud_authority_ui_driver.py"
+
+
+def collect_readiness_diagnostics(
+    expected_ids: Sequence[str],
+    validator: Callable[[str], Mapping[str, Any] | None],
+) -> dict[str, Any]:
+    """Collect the FULL-CLOUD family's finite readiness inventory."""
+    return collect_all_readiness(
+        family="FULL-CLOUD",
+        expected_ids=expected_ids,
+        validator=validator,
+    )
 RAMP_FORM_INPUTS = {
     "other_ramp": {
         "row_count": 3_100,

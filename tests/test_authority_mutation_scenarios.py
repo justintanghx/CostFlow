@@ -24,7 +24,10 @@ from scripts.phase9_authority_mutation_scenarios import (
     run_mutation_terminal,
 )
 from scripts.phase9_authority_mutation_setup import fixture_for
-from scripts.phase9_full_cloud_authority_terminal import Scenario
+from scripts.phase9_full_cloud_authority_terminal import (
+    Scenario,
+    local_compute_probe_contract,
+)
 
 
 def _keys(rows: tuple[dict[str, object], ...]) -> set[tuple[str, str]]:
@@ -64,11 +67,27 @@ def _scenario() -> Scenario:
         mutations=[],
         jobs=[],
         ui_driver_binding={},
+        ramp_staging_contract={},
         ramp_receipts={},
+        runtime_contract_path=Path(),
+        runtime_dsn_env="COSTFLOW_TEST_RUNTIME_DSN",
     )
 
 
 def _authority_trace() -> list[dict]:
+    probe_contract = local_compute_probe_contract()
+    local_compute_probe = {
+        **probe_contract,
+        "instrumented_ids": list(probe_contract["expected_ids"]),
+        "uncovered_ids": [],
+        "covered_categories": sorted(probe_contract["required_categories"]),
+        "call_counts": {
+            probe_id: 0 for probe_id in probe_contract["expected_ids"]
+        },
+        "category_call_counts": {
+            category: 0 for category in probe_contract["required_categories"]
+        },
+    }
     content_hash = "d" * 64
     return [
         {"event": "authority_trace_started"},
@@ -85,6 +104,7 @@ def _authority_trace() -> list[dict]:
                 "offline_old_data_displayed": 0,
                 "offline_edit_enabled": False,
                 "sqlite_write_guard": True,
+                "local_compute_probe": local_compute_probe,
             },
         },
         {

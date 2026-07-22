@@ -30,6 +30,8 @@ MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
 _IDENTIFIER_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+RESTORE_INFRASTRUCTURE_TABLE_ALLOWLIST = ("phase9_shadow_migrations",)
+RESTORE_FORBIDDEN_PUBLIC_TABLES = ("external_cost_snapshots",)
 _ROLE_FIELDS = (
     "name",
     "can_login",
@@ -453,13 +455,20 @@ def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[
           join pg_namespace n on n.oid = c.relnamespace
          where c.relkind in ('r', 'p')
            and n.nspname = 'public'
-           and c.relname = any(%s::text[])
          order by c.relname
         /* costflow:table_inventory */
         """,
-        (expected_names,),
     )
-    actual_names = sorted(str(row[0]) for row in inventory_rows)
+    actual_public_names = sorted(str(row[0]) for row in inventory_rows)
+    expected_set = set(expected_names)
+    actual_names = [name for name in actual_public_names if name in expected_set]
+    allowed_infrastructure = set(RESTORE_INFRASTRUCTURE_TABLE_ALLOWLIST)
+    unexpected_names = sorted(
+        set(actual_public_names) - expected_set - allowed_infrastructure
+    )
+    forbidden_present = sorted(
+        set(actual_public_names).intersection(RESTORE_FORBIDDEN_PUBLIC_TABLES)
+    )
     actual_facts = []
     if actual_names == expected_names:
         for name in expected_names:
@@ -504,12 +513,24 @@ def _table_facts(connection: Any, expected: list[dict[str, Any]]) -> tuple[dict[
         failures.append("business_table_row_count_mismatch")
     if not content_match:
         failures.append("business_table_content_mismatch")
+    if unexpected_names:
+        failures.append("unexpected_public_table")
+    if forbidden_present:
+        failures.append("forbidden_public_table_present")
     return (
         {
             "expected_count": expected_count,
             "actual_count": len(actual_names),
+            "actual_public_count": len(actual_public_names),
             "expected_identity_sha256": _contract_sha256(expected_names),
             "actual_identity_sha256": _contract_sha256(actual_names),
+            "unexpected_public_count": len(unexpected_names),
+            "unexpected_public_sha256": _contract_sha256(unexpected_names),
+            "forbidden_public_count": len(forbidden_present),
+            "forbidden_public_sha256": _contract_sha256(forbidden_present),
+            "infrastructure_allowlist_sha256": _contract_sha256(
+                list(RESTORE_INFRASTRUCTURE_TABLE_ALLOWLIST)
+            ),
             "expected_aggregate_sha256": _contract_sha256(expected_facts),
             "actual_aggregate_sha256": _contract_sha256(actual_facts),
             "identity_match": identity_match,
