@@ -196,6 +196,12 @@ def _translation_key(node: ast.AST | None) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _string_literal(node: ast.AST | None) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return ""
+
+
 def _safe_id_part(value: Any) -> str:
     clean = re.sub(r"\s+", " ", str(value or "").strip()).casefold()
     return re.sub(r"[^0-9a-zA-Z_.:/\-\u4e00-\u9fff]+", "_", clean)[:180]
@@ -231,8 +237,13 @@ class _InventoryVisitor(ast.NodeVisitor):
         return ".".join(self.stack) or "<module>"
 
     def _add(self, category: str, key: Any, attributes: Mapping[str, Any]) -> None:
-        base_identity = ":".join(
-            (_safe_id_part(self.path), _safe_id_part(self.owner), _safe_id_part(key))
+        stable_control_id = str(
+            attributes.get("action_id") or attributes.get("object_name") or ""
+        ).strip()
+        base_identity = (
+            f"stable:{_safe_id_part(stable_control_id)}"
+            if stable_control_id
+            else ":".join((_safe_id_part(self.path), _safe_id_part(self.owner), _safe_id_part(key)))
         )
         occurrence_key = (category, base_identity)
         occurrence = self._occurrences.get(occurrence_key, 0) + 1
@@ -271,13 +282,13 @@ class _InventoryVisitor(ast.NodeVisitor):
                 continue
             owner = ast.unparse(child.func.value)
             if child.func.attr == "setObjectName" and child.args:
-                value = _literal(child.args[0])
-                if isinstance(value, str):
+                value = _string_literal(child.args[0])
+                if value:
                     stable_ids.setdefault(owner, {})["object_name"] = value
             elif child.func.attr == "setProperty" and len(child.args) >= 2:
-                key = _literal(child.args[0])
-                value = _literal(child.args[1])
-                if key == "costflow_action_id" and isinstance(value, str):
+                key = _string_literal(child.args[0])
+                value = _string_literal(child.args[1])
+                if key == "costflow_action_id" and value:
                     stable_ids.setdefault(owner, {})["action_id"] = value
         self._stable_control_ids.append(stable_ids)
         if self.path.startswith("tests/") and node.name.startswith("test_"):
@@ -324,19 +335,12 @@ class _InventoryVisitor(ast.NodeVisitor):
                 translation_key = _translation_key(node.value.args[0] if node.value.args else None)
                 if translation_key:
                     attributes["translation_key"] = translation_key
-                identity_key = (
-                    attributes.get("action_id") or attributes.get("object_name") or first
-                )
+                identity_key = attributes.get("action_id") or attributes.get("object_name") or first
                 self._add(
                     (
                         "context_menu"
-                        if call_name == "addAction"
-                        and "context" in self.path.casefold()
-                        else (
-                            "qaction"
-                            if call_name in {"QAction", "addAction"}
-                            else "button"
-                        )
+                        if call_name == "addAction" and "context" in self.path.casefold()
+                        else ("qaction" if call_name in {"QAction", "addAction"} else "button")
                     ),
                     identity_key,
                     attributes,
@@ -375,11 +379,11 @@ class _InventoryVisitor(ast.NodeVisitor):
         ):
             action_id: Any = None
             if call_name == "add" and len(node.args) >= 3:
-                action_id = _literal(node.args[2])
+                action_id = _string_literal(node.args[2])
             else:
                 action_id = next(
                     (
-                        _literal(keyword.value)
+                        _string_literal(keyword.value)
                         for keyword in node.keywords
                         if keyword.arg == "action_id"
                     ),
@@ -392,28 +396,22 @@ class _InventoryVisitor(ast.NodeVisitor):
                     {
                         "path": self.path,
                         "owner": self.owner,
-                        "label_or_key": (
-                            _literal(node.args[1]) if len(node.args) >= 2 else ""
-                        ),
+                        "label_or_key": (_literal(node.args[1]) if len(node.args) >= 2 else ""),
                         "action_id": action_id,
                         "definition": call_shape,
                     },
                 )
         if call_name == "GridContextMenuSection":
             actions_node = next(
-                (
-                    keyword.value
-                    for keyword in node.keywords
-                    if keyword.arg == "actions"
-                ),
+                (keyword.value for keyword in node.keywords if keyword.arg == "actions"),
                 None,
             )
             if isinstance(actions_node, (ast.List, ast.Tuple)):
                 for entry in actions_node.elts:
                     if not isinstance(entry, (ast.List, ast.Tuple)) or len(entry.elts) < 4:
                         continue
-                    action_id = _literal(entry.elts[3])
-                    if not isinstance(action_id, str) or not action_id:
+                    action_id = _string_literal(entry.elts[3])
+                    if not action_id:
                         continue
                     self._add(
                         "context_menu",
@@ -453,7 +451,10 @@ class _InventoryVisitor(ast.NodeVisitor):
                     "definition": call_shape,
                 },
             )
-        elif call_name in {"QPushButton", "QToolButton"} and id(node) not in self._handled_control_calls:
+        elif (
+            call_name in {"QPushButton", "QToolButton"}
+            and id(node) not in self._handled_control_calls
+        ):
             translation_key = _translation_key(node.args[0] if node.args else None)
             self._add(
                 "button",
@@ -482,10 +483,7 @@ class _InventoryVisitor(ast.NodeVisitor):
                 f"{call_name}:{first}",
                 {"path": self.path, "owner": self.owner, "definition": call_shape},
             )
-        elif (
-            call_name in {"addAction", "addMenu"}
-            and id(node) not in self._handled_control_calls
-        ):
+        elif call_name in {"addAction", "addMenu"} and id(node) not in self._handled_control_calls:
             category = (
                 "context_menu"
                 if any(
@@ -562,12 +560,16 @@ def _not_applicable_view_operations(
         reason = str(group.get("reason") or "").strip()
         instruction_ref = str(group.get("user_instruction_ref") or "").strip()
         group_errors: list[str] = []
-        if not isinstance(views, list) or not views or any(
-            not isinstance(item, str) or not item.strip() for item in views
+        if (
+            not isinstance(views, list)
+            or not views
+            or any(not isinstance(item, str) or not item.strip() for item in views)
         ):
             group_errors.append("views must be a non-empty list of strings")
-        if not isinstance(operations, list) or not operations or any(
-            not isinstance(item, str) or not item.strip() for item in operations
+        if (
+            not isinstance(operations, list)
+            or not operations
+            or any(not isinstance(item, str) or not item.strip() for item in operations)
         ):
             group_errors.append("operations must be a non-empty list of strings")
         if not reason:
@@ -617,9 +619,7 @@ def build_entry_inventory(*, repo: Path, ref: str, contract: Mapping[str, Any]) 
     )
     operations: dict[str, dict[str, Any]] = {}
     templates = [str(item) for item in contract.get("entry_operation_templates", [])]
-    not_applicable, contract_errors = _not_applicable_view_operations(
-        contract, templates=templates
-    )
+    not_applicable, contract_errors = _not_applicable_view_operations(contract, templates=templates)
     not_applicable_rows: list[dict[str, str]] = []
     scenario_for_view_operation = {
         "enter": "structure",
@@ -767,7 +767,9 @@ def validate_oracle_identity(
         try:
             tag_commit, _ = _resolve_ref(repo, expected_tag)
             if tag_commit != commit:
-                errors.append("product feature baseline tag does not resolve to the approved commit")
+                errors.append(
+                    "product feature baseline tag does not resolve to the approved commit"
+                )
         except subprocess.CalledProcessError:
             errors.append("product feature baseline tag cannot be resolved")
     elif identity.get("tag_status") != "ABSENT_CONFIRMED":
@@ -785,10 +787,7 @@ def validate_oracle_identity(
         "recognition.cost_code",
     ]:
         errors.append("recognition-only provenance rule scope is invalid")
-    if (
-        recognition.get("cost_code_scope")
-        != "includes_final_automatic_contract_alignment"
-    ):
+    if recognition.get("cost_code_scope") != "includes_final_automatic_contract_alignment":
         errors.append("cost-code recognition provenance omits final automatic contract alignment")
     reference_evidence = (
         recognition.get("reference_evidence")
@@ -938,8 +937,7 @@ def _terminal_runtime_coverage(
             continue
         actual = file_descriptor(path)
         if any(
-            str(descriptor.get(field) or "").casefold()
-            != str(actual[field]).casefold()
+            str(descriptor.get(field) or "").casefold() != str(actual[field]).casefold()
             for field in ("size", "sha256")
         ):
             continue
@@ -976,9 +974,10 @@ def _decision_runtime_coverage(decisions: Mapping[str, Any]) -> Mapping[str, Any
             continue
         for index, raw in enumerate(rows):
             decision = raw if isinstance(raw, Mapping) else {}
-            if not str(decision.get("reason") or "").strip() or not str(
-                decision.get("user_instruction_ref") or ""
-            ).strip():
+            if (
+                not str(decision.get("reason") or "").strip()
+                or not str(decision.get("user_instruction_ref") or "").strip()
+            ):
                 continue
             terminal = decision.get("terminal_evidence")
             if not isinstance(terminal, Mapping):
@@ -1114,7 +1113,10 @@ def build_runtime_required_manifest(
         "errors": errors,
         "binding": {"old": old_binding, "current": current_binding},
         "inputs": {
-            "old_entry_inventory": {**file_descriptor(old_entry_inventory_path), "binding": old_binding},
+            "old_entry_inventory": {
+                **file_descriptor(old_entry_inventory_path),
+                "binding": old_binding,
+            },
             "current_entry_inventory": {
                 **file_descriptor(current_entry_inventory_path),
                 "binding": current_binding,
@@ -1187,11 +1189,7 @@ def _semantic_control_inventory(
         grouped.setdefault(semantic_id, []).append(
             (operation_id.removeprefix("inventory:"), {"fingerprint": _fingerprint(state)})
         )
-    return {
-        semantic_id: rows[0]
-        for semantic_id, rows in grouped.items()
-        if len(rows) == 1
-    }
+    return {semantic_id: rows[0] for semantic_id, rows in grouped.items() if len(rows) == 1}
 
 
 def _expanded_scenarios(contract: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -1322,9 +1320,7 @@ def _validate_runner_evidence(
             )
 
     asset_key = "source_asset" if candidate_behavior else "runtime_asset"
-    runtime_asset = (
-        evidence.get(asset_key) if isinstance(evidence.get(asset_key), Mapping) else {}
-    )
+    runtime_asset = evidence.get(asset_key) if isinstance(evidence.get(asset_key), Mapping) else {}
     if kind == "old":
         if runtime_asset.get("source_commit_binding") != "UNBOUND":
             errors.append(
@@ -1394,9 +1390,7 @@ def _validate_runner_evidence(
                     "missing_path": f"{asset_key}.source_commit_binding.BOUND",
                 }
             )
-        expected_usage = (
-            "SOURCE_CANDIDATE_REAL_UI" if candidate_behavior else "FINAL_SIGNED_UI"
-        )
+        expected_usage = "SOURCE_CANDIDATE_REAL_UI" if candidate_behavior else "FINAL_SIGNED_UI"
         if runtime_asset.get("usage") != expected_usage:
             errors.append(
                 {
@@ -1498,9 +1492,10 @@ def _validate_runner_evidence(
     )
     if expected_entry_inventory_descriptor is not None:
         for field in ("path", "size", "sha256"):
-            if str(entry_descriptor.get(field) or "").casefold() != str(
-                expected_entry_inventory_descriptor.get(field) or ""
-            ).casefold():
+            if (
+                str(entry_descriptor.get(field) or "").casefold()
+                != str(expected_entry_inventory_descriptor.get(field) or "").casefold()
+            ):
                 errors.append(
                     {
                         "scenario": "<entry_inventory>",
@@ -1569,9 +1564,7 @@ def _validate_runner_evidence(
         elif scenario_id:
             errors.append({"scenario": scenario_id, "missing_path": "unique_scenario_id"})
 
-    required_scenarios = {
-        str(row.get("id") or ""): row for row in _expanded_scenarios(contract)
-    }
+    required_scenarios = {str(row.get("id") or ""): row for row in _expanded_scenarios(contract)}
     if expected_scenario_ids is not None:
         if not expected_scenario_ids <= set(required_scenarios):
             errors.append(
@@ -1588,9 +1581,7 @@ def _validate_runner_evidence(
     if runtime_manifest_descriptor is not None and evidence.get(
         "runtime_required_manifest"
     ) != dict(runtime_manifest_descriptor):
-        errors.append(
-            {"scenario": "<runtime_manifest>", "missing_path": "descriptor_binding"}
-        )
+        errors.append({"scenario": "<runtime_manifest>", "missing_path": "descriptor_binding"})
 
     for required in required_scenarios.values():
         scenario_id = str(required.get("id") or "")
@@ -1685,9 +1676,7 @@ def evaluate_product_behavior(
         current_required_operations = set(required["current"]["operation_ids"])
         current_required_scenarios = set(required["current"]["scenario_ids"])
         manifest_descriptor = file_descriptor(runtime_required_manifest_path)
-        old_inventory_descriptor = runtime_required_manifest["inputs"][
-            "old_entry_inventory"
-        ]
+        old_inventory_descriptor = runtime_required_manifest["inputs"]["old_entry_inventory"]
         current_inventory_descriptor = runtime_required_manifest["inputs"][
             "current_entry_inventory"
         ]
@@ -1712,20 +1701,16 @@ def evaluate_product_behavior(
         old_required_scenarios.clear()
 
     classifications: list[dict[str, Any]] = []
-    old_semantic = (
-        {} if candidate_behavior else _semantic_control_inventory(old_evidence)
-    )
+    old_semantic = {} if candidate_behavior else _semantic_control_inventory(old_evidence)
     current_semantic = _semantic_control_inventory(current_evidence)
     aligned_old: set[str] = set()
     aligned_current: set[str] = set()
     for semantic_id in sorted(set(old_semantic) & set(current_semantic)):
         old_identity, old_runtime = old_semantic[semantic_id]
         current_identity, current_runtime = current_semantic[semantic_id]
-        if (
-            old_identity == current_identity
-            and old_entries.get(old_identity, {}).get("fingerprint")
-            == current_entries.get(current_identity, {}).get("fingerprint")
-        ):
+        if old_identity == current_identity and old_entries.get(old_identity, {}).get(
+            "fingerprint"
+        ) == current_entries.get(current_identity, {}).get("fingerprint"):
             continue
         aligned_old.add(old_identity)
         aligned_current.add(current_identity)
@@ -1786,9 +1771,7 @@ def evaluate_product_behavior(
     runtime_errors = old_runtime_errors + current_runtime_errors
     if not candidate_behavior:
         old_fixture = (
-            old_evidence.get("fixture")
-            if isinstance(old_evidence.get("fixture"), Mapping)
-            else {}
+            old_evidence.get("fixture") if isinstance(old_evidence.get("fixture"), Mapping) else {}
         )
         current_fixture = (
             current_evidence.get("fixture")
@@ -1894,9 +1877,7 @@ def evaluate_product_behavior(
         )
         if isinstance(row, Mapping)
         for operation_id in (
-            [row.get("operation_id")]
-            if row.get("operation_id")
-            else row.get("operation_ids", [])
+            [row.get("operation_id")] if row.get("operation_id") else row.get("operation_ids", [])
         )
     }
     all_operation_ids = {
@@ -1985,11 +1966,7 @@ def evaluate_product_behavior(
                     else None
                 ),
                 current=(
-                    {
-                        "fingerprint": _fingerprint(
-                            _normalized_runtime(current_row.get("state", {}))
-                        )
-                    }
+                    {"fingerprint": _fingerprint(_normalized_runtime(current_row.get("state", {})))}
                     if current_row
                     else None
                 ),
@@ -2021,11 +1998,10 @@ def evaluate_product_behavior(
         )
 
     signed_gui_action_manifest: dict[str, Any] | None = None
-    signed_gui_release_scope = (
-        {str(value) for value in contract.get("required_views", [])}
-        == set(SIGNED_GUI_REQUIRED_VIEWS)
-        and {str(value) for value in contract.get("required_imports", [])}
-        == set(SIGNED_GUI_REQUIRED_IMPORTS)
+    signed_gui_release_scope = {str(value) for value in contract.get("required_views", [])} == set(
+        SIGNED_GUI_REQUIRED_VIEWS
+    ) and {str(value) for value in contract.get("required_imports", [])} == set(
+        SIGNED_GUI_REQUIRED_IMPORTS
     )
     if candidate_behavior and signed_gui_release_scope:
         try:
@@ -2068,13 +2044,9 @@ def evaluate_product_behavior(
         STATUS_BUG_FIXED,
         STATUS_OBSOLETE_LOCAL,
     }
-    operation_covered = sum(
-        1 for row in operation_matrix if row.get("status") in accepted_statuses
-    )
+    operation_covered = sum(1 for row in operation_matrix if row.get("status") in accepted_statuses)
     operation_required = len(operation_matrix)
-    scenario_classifications = [
-        row for row in classifications if row.get("category") == "runtime"
-    ]
+    scenario_classifications = [row for row in classifications if row.get("category") == "runtime"]
     scenario_covered = sum(
         1 for row in scenario_classifications if row.get("status") in accepted_statuses
     )
@@ -2084,18 +2056,14 @@ def evaluate_product_behavior(
             "required": operation_required,
             "covered": operation_covered,
             "percent": (
-                int(operation_covered * 100 / operation_required)
-                if operation_required
-                else 100
+                int(operation_covered * 100 / operation_required) if operation_required else 100
             ),
         },
         "scenarios": {
             "required": scenario_required,
             "covered": scenario_covered,
             "percent": (
-                int(scenario_covered * 100 / scenario_required)
-                if scenario_required
-                else 100
+                int(scenario_covered * 100 / scenario_required) if scenario_required else 100
             ),
         },
     }
@@ -2147,9 +2115,7 @@ def evaluate_product_behavior(
             "entry_operation_matrix": operation_matrix,
             "signed_gui_action_manifest": signed_gui_action_manifest,
             "classifications": classifications,
-            "differences": [
-                item for item in classifications if item["status"] != STATUS_UNCHANGED
-            ],
+            "differences": [item for item in classifications if item["status"] != STATUS_UNCHANGED],
         }
     performance_ready = behavior_ready and current_phase == "terminal"
     return {
@@ -2261,9 +2227,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         old_ref=args.old_ref,
         current_ref=args.current_ref,
         oracle_identity=_load_json(args.oracle_identity),
-        old_evidence=(
-            _load_json(args.old_evidence) if args.old_evidence is not None else {}
-        ),
+        old_evidence=(_load_json(args.old_evidence) if args.old_evidence is not None else {}),
         current_evidence=_load_json(args.current_evidence),
         decisions=_load_json(args.decisions),
         contract=_load_json(args.contract),

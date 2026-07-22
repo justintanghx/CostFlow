@@ -480,6 +480,118 @@ def test_adapter_execution_is_real_and_rejects_static_or_sensitive_output(tmp_pa
         )
 
 
+def test_managed_semantic_loopback_runtime_binds_identity_and_stops_process(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release_identity = {
+        "release_version": "2.2.2",
+        "commit": "a" * 40,
+        "tree": "b" * 40,
+    }
+    contract_path = tmp_path / "semantic-loopback-runtime.json"
+    contract_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.semantic_loopback_runtime.v1",
+                "formal_terminal": True,
+                "release_identity": release_identity,
+                "api_url": "http://127.0.0.1:8765",
+                "dsn_env": "FORMAL_SEMANTIC_DSN",
+                "database_fingerprint": "c" * 64,
+                "org_id": "local",
+                "project_id": "S0014",
+                "identities": {
+                    "account_a": {
+                        "user_id": "11111111-1111-4111-8111-111111111111",
+                        "role": "super_admin",
+                        "token_env": "FORMAL_ACCOUNT_A_TOKEN",
+                        "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                    },
+                    "account_b": {
+                        "user_id": "22222222-2222-4222-8222-222222222222",
+                        "role": "editor",
+                        "token_env": "FORMAL_ACCOUNT_B_TOKEN",
+                        "session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FORMAL_SEMANTIC_DSN", "postgresql://u:secret@127.0.0.1/db")
+    monkeypatch.setenv("FORMAL_ACCOUNT_A_TOKEN", "token-a-secret")
+    monkeypatch.setenv("FORMAL_ACCOUNT_B_TOKEN", "token-b-secret")
+    observed = {}
+
+    class Process:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            observed["terminated"] = True
+
+        def wait(self, timeout):
+            observed["wait_timeout"] = timeout
+            return 0
+
+        def kill(self):
+            observed["killed"] = True
+
+    def popen(argv, **kwargs):
+        observed["argv"] = argv
+        observed["env"] = kwargs["env"]
+        return Process()
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    def health_open(request, **_kwargs):
+        observed["health_url"] = request.full_url
+        return Response()
+
+    with mod.managed_semantic_loopback_runtime(
+        contract_path,
+        release_identity=release_identity,
+        database_fingerprint="c" * 64,
+        dsn_env="FORMAL_SEMANTIC_DSN",
+        popen=popen,
+        health_open=health_open,
+    ) as runtime_env:
+        assert runtime_env["COSTFLOW_SEMANTIC_API_URL"] == "http://127.0.0.1:8765"
+        assert runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_A_SESSION_ID"] == (
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        )
+        assert runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID"] == (
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        )
+
+    command_text = " ".join(observed["argv"])
+    assert "token-a-secret" not in command_text
+    assert "secret" not in command_text
+    assert observed["health_url"] == "http://127.0.0.1:8765/health"
+    assert observed["terminated"] is True
+    assert observed["wait_timeout"] == 10
+
+    mismatched = dict(release_identity, commit="d" * 40)
+    with pytest.raises(mod.EvidenceInputError, match="runtime_release_identity_mismatch"):
+        with mod.managed_semantic_loopback_runtime(
+            contract_path,
+            release_identity=mismatched,
+            database_fingerprint="c" * 64,
+            dsn_env="FORMAL_SEMANTIC_DSN",
+            popen=popen,
+            health_open=health_open,
+        ):
+            pass
+
+
 def test_adapter_failure_retains_only_safe_child_error_code(tmp_path) -> None:
     scenario = tmp_path / "scenario.json"
     scenario.write_text("{}", encoding="utf-8")

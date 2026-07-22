@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -87,13 +89,14 @@ from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
 )
 
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
+SEMANTIC_LOOPBACK_RUNTIME_SCHEMA = "costflow.semantic_loopback_runtime.v1"
+SEMANTIC_LOOPBACK_RUNTIME_ENV = "COSTFLOW_SEMANTIC_LOOPBACK_RUNTIME_CONTRACT"
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+_SEMANTIC_LOOPBACK_CLIENTS = {"127.0.0.1", "::1"}
 _RUN_JOB_WAIT_TIMEOUT_SECONDS = 900.0
 _RUN_JOB_POLL_SECONDS = 0.25
 _RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
-_RUN_JOB_TERMINAL_FAILURE_STATES = frozenset(
-    {"dead", "dead_lettered", "cancelled"}
-)
+_RUN_JOB_TERMINAL_FAILURE_STATES = frozenset({"dead", "dead_lettered", "cancelled"})
 _BASELINE_JOB_TYPES = (
     "rebuild_project_resolution",
     "rebuild_split_rows",
@@ -132,6 +135,241 @@ def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -
     ):
         raise ProducerInputError("cloud_runtime_not_disposable_loopback")
     return value.rstrip("/")
+
+
+class _SemanticLoopbackAuthBackend:
+    """Exact-token auth boundary for the formal disposable semantic runtime."""
+
+    def __init__(self, identities: Mapping[str, Mapping[str, Any]]) -> None:
+        self._identities = {
+            name: (str(row["token"]), row["context"]) for name, row in identities.items()
+        }
+
+    def __repr__(self) -> str:
+        return "_SemanticLoopbackAuthBackend(<redacted>)"
+
+    async def sign_in(self, username: str, password: str) -> Any:
+        del username, password
+        from business_api.auth import AuthError
+
+        raise AuthError("semantic_loopback_password_sign_in_disabled")
+
+    async def user_from_bearer(self, token: str) -> Any:
+        from business_api.auth import AuthError
+
+        clean = str(token or "").strip()
+        for expected, context in self._identities.values():
+            if clean and secrets.compare_digest(clean, expected):
+                return context
+        raise AuthError("semantic_loopback_bearer_token_rejected")
+
+    async def change_password(self, token: str, new_password: str) -> None:
+        del token, new_password
+        from business_api.auth import AuthError
+
+        raise AuthError("semantic_loopback_password_change_disabled")
+
+
+def _semantic_runtime_contract(path: Path) -> dict[str, Any]:
+    """Validate the immutable, secret-free formal loopback runtime contract."""
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ProducerInputError("semantic_loopback_contract_unreadable") from exc
+    expected = {
+        "schema",
+        "formal_terminal",
+        "release_identity",
+        "api_url",
+        "dsn_env",
+        "database_fingerprint",
+        "org_id",
+        "project_id",
+        "identities",
+    }
+    if (
+        not isinstance(raw, dict)
+        or set(raw) != expected
+        or raw.get("schema") != SEMANTIC_LOOPBACK_RUNTIME_SCHEMA
+        or raw.get("formal_terminal") is not True
+    ):
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    api_url = _loopback_url(str(raw.get("api_url") or ""), schemes={"http", "https"})
+    parsed_api = urllib.parse.urlsplit(api_url)
+    if parsed_api.scheme != "http" or parsed_api.port is None:
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    dsn_env = str(raw.get("dsn_env") or "").strip()
+    if not dsn_env or not dsn_env.replace("_", "A").isalnum() or dsn_env != dsn_env.upper():
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    fingerprint = str(raw.get("database_fingerprint") or "").strip().lower()
+    if len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint):
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    release_identity = raw.get("release_identity")
+    if not isinstance(release_identity, dict):
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    org_id = str(raw.get("org_id") or "").strip()
+    project_id = str(raw.get("project_id") or "").strip()
+    if org_id != "local" or not project_id:
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    identities = raw.get("identities")
+    if not isinstance(identities, dict) or set(identities) not in (
+        {"account_a", "account_b"},
+        {"account_a", "account_b", "denied"},
+    ):
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    normalized_identities: dict[str, dict[str, str]] = {}
+    expected_roles = {"account_a": "super_admin", "account_b": "editor", "denied": "guest"}
+    for name, value in identities.items():
+        if not isinstance(value, dict) or set(value) != {
+            "user_id",
+            "role",
+            "token_env",
+            "session_id",
+        }:
+            raise ProducerInputError("semantic_loopback_contract_invalid")
+        try:
+            user_id = str(uuid.UUID(str(value.get("user_id") or "")))
+            session_id = str(uuid.UUID(str(value.get("session_id") or "")))
+        except ValueError as exc:
+            raise ProducerInputError("semantic_loopback_contract_invalid") from exc
+        token_env = str(value.get("token_env") or "").strip()
+        if (
+            str(value.get("role") or "") != expected_roles[name]
+            or not token_env
+            or not token_env.replace("_", "A").isalnum()
+            or token_env != token_env.upper()
+        ):
+            raise ProducerInputError("semantic_loopback_contract_invalid")
+        normalized_identities[name] = {
+            "user_id": user_id,
+            "role": expected_roles[name],
+            "token_env": token_env,
+            "session_id": session_id,
+        }
+    if (
+        len({row["user_id"] for row in normalized_identities.values()})
+        != len(normalized_identities)
+        or len({row["session_id"] for row in normalized_identities.values()})
+        != len(normalized_identities)
+        or len({row["token_env"] for row in normalized_identities.values()})
+        != len(normalized_identities)
+    ):
+        raise ProducerInputError("semantic_loopback_contract_invalid")
+    return {
+        **raw,
+        "api_url": api_url,
+        "dsn_env": dsn_env,
+        "database_fingerprint": fingerprint,
+        "org_id": org_id,
+        "project_id": project_id,
+        "identities": normalized_identities,
+    }
+
+
+def semantic_loopback_api_app_factory() -> Any:
+    """Build the exact disposable API used by BUSINESS and FULL-CLOUD terminals."""
+
+    from business_api.app import create_app
+    from business_api.config import Settings
+    from business_api.models import UserContext
+
+    contract_path = Path(str(os.environ.get(SEMANTIC_LOOPBACK_RUNTIME_ENV) or "").strip())
+    contract = _semantic_runtime_contract(contract_path)
+    if str(os.environ.get("BUSINESS_API_ENVIRONMENT") or "").strip().casefold() in {
+        "prod",
+        "production",
+    }:
+        raise ProducerInputError("semantic_loopback_production_forbidden")
+    if any(
+        str(os.environ.get(name) or "").strip() for name in ("SUPABASE_URL", "SUPABASE_ANON_KEY")
+    ):
+        raise ProducerInputError("semantic_loopback_supabase_forbidden")
+    dsn = _loopback_url(
+        str(os.environ.get(contract["dsn_env"]) or ""),
+        schemes={"postgres", "postgresql"},
+        database_prefix="costflow_semantic_",
+    )
+    tokens: dict[str, str] = {}
+    for name, row in contract["identities"].items():
+        token = str(os.environ.get(row["token_env"]) or "").strip()
+        if not token:
+            raise ProducerInputError("semantic_loopback_tokens_missing")
+        tokens[name] = token
+    if len(set(tokens.values())) != len(tokens):
+        raise ProducerInputError("semantic_loopback_tokens_invalid")
+    try:
+        import psycopg
+
+        with psycopg.connect(dsn) as connection, connection.cursor() as cur:
+            cur.execute("select current_database(), version()")
+            database, server_version = cur.fetchone()
+            expected_database = urllib.parse.unquote(urllib.parse.urlsplit(dsn).path).lstrip("/")
+            fingerprint = hashlib.sha256(f"{database}|{server_version}".encode()).hexdigest()
+            pairs = [(row["session_id"], row["user_id"]) for row in contract["identities"].values()]
+            cur.execute(
+                """select session_id::text,user_id::text from cloud_sessions
+                where revoked_at is null and session_id=any(%s::uuid[])""",
+                ([session_id for session_id, _user_id in pairs],),
+            )
+            active_pairs = {(str(row[0]), str(row[1])) for row in cur.fetchall()}
+    except Exception as exc:  # noqa: BLE001 - never expose database details
+        raise ProducerInputError("semantic_loopback_database_preflight_failed") from exc
+    if (
+        database != expected_database
+        or fingerprint != contract["database_fingerprint"]
+        or active_pairs != set(pairs)
+    ):
+        raise ProducerInputError("semantic_loopback_database_binding_mismatch")
+    settings = replace(
+        Settings.from_env(),
+        service_name="costflow-semantic-loopback-api",
+        supabase_url="http://127.0.0.1:1",
+        supabase_anon_key="",
+        business_db_dsn=dsn,
+        business_read_db_path="",
+        enable_docs=False,
+        active_session_enforcement_enabled=True,
+        runtime_environment="semantic_terminal",
+        trusted_proxy_ips=(),
+    )
+    auth_identities: dict[str, dict[str, Any]] = {}
+    for name, row in contract["identities"].items():
+        project_ids = [] if name == "denied" else [contract["project_id"]]
+        auth_identities[name] = {
+            "token": tokens[name],
+            "context": UserContext(
+                user_id=row["user_id"],
+                role=row["role"],
+                display_name=f"Semantic loopback {name}",
+                org_id=contract["org_id"],
+                project_ids=project_ids,
+                force_password_change=False,
+            ),
+        }
+    app = create_app(
+        settings,
+        auth_backend=_SemanticLoopbackAuthBackend(auth_identities),
+    )
+
+    @app.middleware("http")
+    async def semantic_loopback_clients_only(request: Any, call_next: Any) -> Any:
+        client = getattr(request, "client", None)
+        if str(getattr(client, "host", "") or "") not in _SEMANTIC_LOOPBACK_CLIENTS:
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": {
+                        "code": "semantic_loopback_client_required",
+                        "message": "semantic terminal API accepts loopback clients only",
+                    }
+                },
+            )
+        return await call_next(request)
+
+    return app
 
 
 def _http_json(
@@ -188,9 +426,7 @@ def _collect_paginated_view_response(
     if not isinstance(first_payload, Mapping):
         return first
     aggregate = dict(first_payload)
-    list_keys = {
-        key for key, value in aggregate.items() if isinstance(value, list)
-    }
+    list_keys = {key for key, value in aggregate.items() if isinstance(value, list)}
     for key in list_keys:
         aggregate[key] = list(aggregate[key])
     expected_revision = _response_revision(first)
@@ -236,9 +472,7 @@ def _response_revision(response: Mapping[str, Any]) -> str:
 
 def _cross_account_view_payload(response: Mapping[str, Any]) -> dict[str, Any]:
     """Compare business snapshot identity while excluding user presentation preferences."""
-    normalized = {
-        key: value for key, value in response.items() if key != "generated_at"
-    }
+    normalized = {key: value for key, value in response.items() if key != "generated_at"}
     payload = normalized.get("payload")
     if isinstance(payload, Mapping):
         business_payload = dict(payload)
@@ -290,7 +524,9 @@ def _validate_runtime_snapshot_pair(
     if (
         not expected["revision"]
         or len(expected["content_hash"]) != 64
-        or any(character not in "0123456789abcdef" for character in expected["content_hash"].lower())
+        or any(
+            character not in "0123456789abcdef" for character in expected["content_hash"].lower()
+        )
         or expected["event_sequence"] < 0
     ):
         raise ProducerInputError("cloud_runtime_manifest_identity_invalid")
@@ -331,8 +567,7 @@ def _validate_runtime_snapshot_pair(
     if any(
         not isinstance(row, Mapping)
         or not all(
-            str(row.get(field) or "").strip()
-            for field in ("row_key", "entity_type", "entity_id")
+            str(row.get(field) or "").strip() for field in ("row_key", "entity_type", "entity_id")
         )
         or row.get("row_revision") is None
         or not isinstance(row.get("values"), Mapping)
@@ -362,13 +597,9 @@ def _validate_runtime_snapshot_pair(
                 and not isinstance(preference_revision, bool)
                 and preference_revision >= 0
             )
-            and not (
-                isinstance(preference_revision, str)
-                and bool(preference_revision.strip())
-            )
+            and not (isinstance(preference_revision, str) and bool(preference_revision.strip()))
         )
-        or str(preferences.get("content_hash") or "")
-        != canonical_preferences_hash(preferences)
+        or str(preferences.get("content_hash") or "") != canonical_preferences_hash(preferences)
     ):
         raise ProducerInputError("cloud_runtime_snapshot_preferences_invalid")
     if canonical_snapshot_content_hash(payload) != expected["content_hash"]:
@@ -410,9 +641,7 @@ def _runtime_grid_rows(response: Mapping[str, Any]) -> list[SimpleNamespace]:
                     "__footer_own": footer_own,
                     "lineage": dict(raw.get("lineage") or {}),
                 },
-                shared_columns={
-                    str(key) for key in raw.get("shared_columns", ()) if str(key)
-                },
+                shared_columns={str(key) for key in raw.get("shared_columns", ()) if str(key)},
                 merge_group=str(raw.get("merge_group") or ""),
                 span_overrides={
                     str(key): str(value)
@@ -441,9 +670,7 @@ def _view_evidence(
     metadata = _runtime_presentation_metadata(response)
     grid_rows = _runtime_grid_rows(response)
     footer_rows = (
-        ()
-        if view_key in {"payment", "project_budget", "metrics", "cost_report"}
-        else grid_rows
+        () if view_key in {"payment", "project_budget", "metrics", "cost_report"} else grid_rows
     )
     display = build_cloud_financial_display(
         rows=footer_rows,
@@ -473,9 +700,7 @@ def _view_evidence(
             else {}
         ),
         "presentation_metadata": {
-            key: value
-            for key, value in metadata.items()
-            if key != "financial_contract"
+            key: value for key, value in metadata.items() if key != "financial_contract"
         },
         "widget_payload": (
             dict(presentation.get("widget_payload") or {})
@@ -522,11 +747,7 @@ def _financial_records_from_cost_summary(
         values = raw.get("values")
         if not isinstance(values, Mapping):
             raise ProducerInputError("cloud_cost_summary_values_missing")
-        identity = str(
-            values.get("summary_project_id")
-            or raw.get("row_key")
-            or ""
-        ).strip()
+        identity = str(values.get("summary_project_id") or raw.get("row_key") or "").strip()
         if not identity:
             raise ProducerInputError("cloud_cost_summary_identity_missing")
         dynamic = Decimal(str(values.get("summary_dynamic_cost") or 0))
@@ -564,10 +785,7 @@ def _semantic_view_from_actual(
         raise ProducerInputError(
             f"cloud_native_view_surface_invalid:{view_key}:{exc.code}"
         ) from exc
-    details = [
-        semantic_record_from_input(row, revision=revision)
-        for row in surface["details"]
-    ]
+    details = [semantic_record_from_input(row, revision=revision) for row in surface["details"]]
     footer_raw = surface["footer"]
     footer: Mapping[str, Any] | list[Any]
     if isinstance(footer_raw, Mapping):
@@ -582,9 +800,7 @@ def _semantic_view_from_actual(
         "footer": footer,
         "summary": summary,
         "revision": str(revision),
-        "content_hash": canonical_hash(
-            {"details": details, "footer": footer, "summary": summary}
-        ),
+        "content_hash": canonical_hash({"details": details, "footer": footer, "summary": summary}),
     }
 
 
@@ -620,9 +836,7 @@ def _semantic_records_from_cloud_pg(pg: Mapping[str, Any]) -> list[dict[str, Any
                     "record_identity": identity,
                     "amount": raw.get("amount"),
                     "project": sorted({str(row.get("project_id") or "") for row in parent_leaves}),
-                    "cost_code": sorted(
-                        {str(row.get("cost_code") or "") for row in parent_leaves}
-                    ),
+                    "cost_code": sorted({str(row.get("cost_code") or "") for row in parent_leaves}),
                     "contract_attribution": sorted(
                         {
                             str(contract_id)
@@ -733,9 +947,7 @@ def _semantic_master_view(
         "footer": footer,
         "summary": summary,
         "revision": str(revision),
-        "content_hash": canonical_hash(
-            {"details": details, "footer": footer, "summary": summary}
-        ),
+        "content_hash": canonical_hash({"details": details, "footer": footer, "summary": summary}),
     }
 
 
@@ -845,8 +1057,7 @@ def _semantic_cloud_views(
             revision=source_revision,
         )
     finance_contracts = {
-        view: _financial_contract_from_view(runtime_views[view])
-        for view in _FINANCE_VIEW_KEYS
+        view: _financial_contract_from_view(runtime_views[view]) for view in _FINANCE_VIEW_KEYS
     }
     authority_contract = finance_contracts["cost_summary"]
     if any(contract != authority_contract for contract in finance_contracts.values()):
@@ -1574,9 +1785,7 @@ def _wait_for_run_jobs(
         return []
     known_job_ids = _run_job_identities(jobs)
     wait_budget = (
-        _RUN_JOB_WAIT_TIMEOUT_SECONDS
-        if timeout_seconds is None
-        else max(0.0, timeout_seconds)
+        _RUN_JOB_WAIT_TIMEOUT_SECONDS if timeout_seconds is None else max(0.0, timeout_seconds)
     )
     deadline = time.monotonic() + wait_budget
     while True:
@@ -1593,10 +1802,7 @@ def _wait_for_run_jobs(
             if state == "failed":
                 attempts = int(row.get("attempts") or 0)
                 max_attempts = int(row.get("max_attempts") or 0)
-                if (
-                    attempts < max_attempts
-                    and row.get("cancel_requested_at") in {None, ""}
-                ):
+                if attempts < max_attempts and row.get("cancel_requested_at") in {None, ""}:
                     waiting = True
                     continue
                 raise ProducerInputError("cloud_postgres_jobs_not_terminal")
@@ -1923,10 +2129,7 @@ def _seed_finance_fixture_payment_leaves(
         raise ProducerInputError("psycopg_unavailable") from exc
     attributed: list[tuple[str, str]] = []
     row_ids: list[str] = []
-    payments = [
-        (role, contract_id, amount)
-        for role, contract_id, amount in contract_payments
-    ] + [
+    payments = [(role, contract_id, amount) for role, contract_id, amount in contract_payments] + [
         ("", "", amount) for amount in noncontract_payments
     ]
     with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
@@ -2344,7 +2547,9 @@ def _cleanup_complex_financial_fixture(dsn: str, *, fixture: Mapping[str, Any]) 
             "delete from cloud_contract_ledger where org_id='local' and id=any(%s::text[])",
             (contract_ids,),
         )
-        cur.execute("delete from cloud_budget_rows where org_id='local' and project_id=%s", (project_id,))
+        cur.execute(
+            "delete from cloud_budget_rows where org_id='local' and project_id=%s", (project_id,)
+        )
         cur.execute(
             "delete from cloud_project_budget_versions where org_id='local' and project_id=%s",
             (project_id,),
@@ -2357,8 +2562,13 @@ def _cleanup_complex_financial_fixture(dsn: str, *, fixture: Mapping[str, Any]) 
             "delete from business_project_rollup_rows where org_id='local' and project_id=%s",
             (project_id,),
         )
-        cur.execute("delete from cloud_project_profile where org_id='local' and project_id=%s", (project_id,))
-        cur.execute("delete from cloud_project_master where org_id='local' and project_id=%s", (project_id,))
+        cur.execute(
+            "delete from cloud_project_profile where org_id='local' and project_id=%s",
+            (project_id,),
+        )
+        cur.execute(
+            "delete from cloud_project_master where org_id='local' and project_id=%s", (project_id,)
+        )
         cur.execute(
             """select
                  (select count(*) from source_transactions where source_key=%s) as source_rows,
@@ -2595,7 +2805,9 @@ def _include_in_dynamic_is_effective(row: Mapping[str, Any]) -> bool:
     return is_effective_in_dynamic_cost(row.get("include_in_dynamic"))
 
 
-def _leaf_evidence(row: Mapping[str, Any], *, rounding_delta: Decimal | float | int) -> dict[str, Any]:
+def _leaf_evidence(
+    row: Mapping[str, Any], *, rounding_delta: Decimal | float | int
+) -> dict[str, Any]:
     contracts = json.loads(str(row.get("contract_ids_json") or "[]"))
     if not isinstance(contracts, list):
         raise ProducerInputError("cloud_leaf_contract_attribution_invalid")
@@ -2816,9 +3028,7 @@ def main(argv: list[str] | None = None) -> int:
         operation_inputs = validate_operation_inputs(producer.get("operation_inputs"))
         view_paths = resolve_view_paths(producer.get("runtime_scope"))
         view_paths["project_budget"] = project_budget_parity_view_path()
-        runtime_view_paths = resolve_runtime_snapshot_paths(
-            producer.get("runtime_scope")
-        )
+        runtime_view_paths = resolve_runtime_snapshot_paths(producer.get("runtime_scope"))
         runtime_manifest_paths = resolve_runtime_snapshot_paths(
             producer.get("runtime_scope"),
             manifest=True,
@@ -2939,12 +3149,9 @@ def main(argv: list[str] | None = None) -> int:
                             str(contract_primary_target.get("contract_ids_json") or "[]")
                         )
                         if observed_contracts != contract_ids:
-                            raise ProducerInputError(
-                                "contract_authoritative_attribution_mismatch"
-                            )
-                        if (
-                            str(contract_primary_target.get("recognized_project_id") or "")
-                            != str(runtime_scope.get("project_id") or "")
+                            raise ProducerInputError("contract_authoritative_attribution_mismatch")
+                        if str(contract_primary_target.get("recognized_project_id") or "") != str(
+                            runtime_scope.get("project_id") or ""
                         ):
                             raise ProducerInputError("contract_authoritative_project_mismatch")
                         contract_fixture_cleanup = _cleanup_contract_operation_fixture(
@@ -3001,11 +3208,9 @@ def main(argv: list[str] | None = None) -> int:
                     fixture=finance_fixture,
                 )
             finally:
-                off_process_fixture_cleanup = (
-                    _cleanup_off_process_operation_fixtures(
-                        dsn,
-                        parent_ids=off_process_parent_ids,
-                    )
+                off_process_fixture_cleanup = _cleanup_off_process_operation_fixtures(
+                    dsn,
+                    parent_ids=off_process_parent_ids,
                 )
         # Mutation and finance probes intentionally exercise projection jobs.
         # Their source fixtures are deleted above, but the materialized
@@ -3030,6 +3235,7 @@ def main(argv: list[str] | None = None) -> int:
         for account, token in tokens.items():
             raw_views: dict[str, Mapping[str, Any]] = {}
             for view, path in view_paths.items():
+
                 def fetch_page(
                     page_path: str,
                     *,
@@ -3084,18 +3290,14 @@ def main(argv: list[str] | None = None) -> int:
             runtime_client_manifests[account] = account_manifests
         for view in view_paths:
             account_hashes = {
-                canonical_hash(
-                    _cross_account_view_payload(raw_client_views[account][str(view)])
-                )
+                canonical_hash(_cross_account_view_payload(raw_client_views[account][str(view)]))
                 for account in raw_client_views
             }
             if len(account_hashes) != 1:
                 raise ProducerInputError("cloud_view_cross_account_mismatch")
         for view in runtime_view_paths:
             account_hashes = {
-                canonical_hash(
-                    _cross_account_view_payload(runtime_client_views[account][view])
-                )
+                canonical_hash(_cross_account_view_payload(runtime_client_views[account][view]))
                 for account in runtime_client_views
             }
             if len(account_hashes) != 1:
@@ -3153,6 +3355,7 @@ def main(argv: list[str] | None = None) -> int:
         # that crosses common request-line limits before the evidence adapter
         # reaches the actual read model.
         for fixture_view, fixture_path in _MASTER_FIXTURE_VIEW_PATHS.items():
+
             def fetch_fixture_page(
                 page_path: str,
                 *,
@@ -3205,9 +3408,7 @@ def main(argv: list[str] | None = None) -> int:
             for key, value in operation_responses.items()
         }
         pg_evidence = {
-            key: value
-            for key, value in pg.items()
-            if key not in {"projection_rows", "source_rows"}
+            key: value for key, value in pg.items() if key not in {"projection_rows", "source_rows"}
         }
         runtime_evidence = {
             "operation": operation_evidence,

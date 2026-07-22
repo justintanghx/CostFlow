@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import inspect
@@ -1906,10 +1907,13 @@ def test_evidence_runner_persists_legacy_before_cloud_adapter() -> None:
     source = inspect.getsource(evidence.main)
 
     legacy_write = source.index("_write_new(args.legacy_out, legacy)")
+    runtime_start = source.index("with managed_semantic_loopback_runtime(")
     cloud_run = source.index("cloud = run_adapter(")
 
-    assert legacy_write < cloud_run
+    assert legacy_write < runtime_start < cloud_run
     assert source.count("_write_new(args.legacy_out, legacy)") == 1
+    assert 'parser.add_argument("--cloud-runtime-contract", required=True, type=Path)' in source
+    assert "env=cloud_runtime_env" in source
 
 
 def test_cloud_rule_evidence_rejects_empty_actual_result() -> None:
@@ -2346,6 +2350,79 @@ def test_cloud_loopback_boundary_rejects_remote_api_and_database() -> None:
             schemes={"postgresql"},
             database_prefix="costflow_semantic_",
         )
+
+
+def _semantic_loopback_contract() -> dict:
+    return {
+        "schema": cloud.SEMANTIC_LOOPBACK_RUNTIME_SCHEMA,
+        "formal_terminal": True,
+        "release_identity": {"commit": "a" * 40, "tree": "b" * 40},
+        "api_url": "http://127.0.0.1:8765",
+        "dsn_env": "COSTFLOW_SEMANTIC_CLOUD_DSN",
+        "database_fingerprint": "c" * 64,
+        "org_id": "local",
+        "project_id": "S0014",
+        "identities": {
+            "account_a": {
+                "user_id": "11111111-1111-4111-8111-111111111111",
+                "role": "super_admin",
+                "token_env": "COSTFLOW_SEMANTIC_ACCOUNT_A_TOKEN",
+                "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            },
+            "account_b": {
+                "user_id": "22222222-2222-4222-8222-222222222222",
+                "role": "editor",
+                "token_env": "COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN",
+                "session_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            },
+        },
+    }
+
+
+def test_semantic_loopback_contract_binds_formal_local_runtime(tmp_path: Path) -> None:
+    path = tmp_path / "semantic-loopback.json"
+    path.write_text(json.dumps(_semantic_loopback_contract()), encoding="utf-8")
+
+    contract = cloud._semantic_runtime_contract(path)
+
+    assert contract["formal_terminal"] is True
+    assert contract["api_url"] == "http://127.0.0.1:8765"
+    assert contract["identities"]["account_a"]["role"] == "super_admin"
+    assert contract["identities"]["account_b"]["role"] == "editor"
+
+
+def test_semantic_loopback_contract_rejects_remote_or_caller_role(
+    tmp_path: Path,
+) -> None:
+    payload = _semantic_loopback_contract()
+    payload["api_url"] = "https://api.costflowx.com"
+    path = tmp_path / "remote.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ProducerInputError, match="not_disposable_loopback"):
+        cloud._semantic_runtime_contract(path)
+
+    payload = _semantic_loopback_contract()
+    payload["identities"]["account_b"]["role"] = "super_admin"
+    path = tmp_path / "role.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ProducerInputError, match="contract_invalid"):
+        cloud._semantic_runtime_contract(path)
+
+
+def test_semantic_loopback_auth_backend_accepts_only_bound_tokens() -> None:
+    context_a = object()
+    context_b = object()
+    backend = cloud._SemanticLoopbackAuthBackend(
+        {
+            "account_a": {"token": "token-a", "context": context_a},
+            "account_b": {"token": "token-b", "context": context_b},
+        }
+    )
+
+    assert asyncio.run(backend.user_from_bearer("token-a")) is context_a
+    assert asyncio.run(backend.user_from_bearer("token-b")) is context_b
+    with pytest.raises(Exception, match="semantic_loopback_bearer_token_rejected"):
+        asyncio.run(backend.user_from_bearer("wrong"))
 
 
 def test_cloud_adapter_sends_current_version_and_registered_session(monkeypatch) -> None:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
+import csv
 import hashlib
 import json
 import os
@@ -23,14 +24,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, Protocol
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from openpyxl import Workbook
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from business_api.authority_mutation_scenarios import mutation_scenarios  # noqa: E402
+from business_api.file_imports import PARSER_VERSION, parse_import_path  # noqa: E402
 from business_api.jobs import KNOWN_JOB_TYPES  # noqa: E402
 from business_api.models import UserContext  # noqa: E402
 from business_api.postgres_mutations import MUTATION_HANDLERS  # noqa: E402
@@ -45,6 +51,10 @@ from business_api.read_models import build_read_model_envelope  # noqa: E402
 from business_api.semantic_parity import _GOLDEN_SPLIT_FIXTURE  # noqa: E402
 from business_api.semantic_parity_producers import CLOUD_VIEW_PATHS  # noqa: E402
 from business_api.source_identity import record_id_for_key  # noqa: E402
+from costflow.constants import SOURCE_SPEED_LARK  # noqa: E402
+from costflow.integrations.source_ingestion import (  # noqa: E402
+    SOURCE_TO_EXPECTED_SHEETS,
+)
 from costflow.services.business_api_source_imports import (  # noqa: E402
     BUSINESS_FILE_IMPORT_TYPES,
     SOURCE_FILE_IMPORT_TYPES,
@@ -54,6 +64,12 @@ from scripts.phase9_full_cloud_authority_ui_driver import (  # noqa: E402
 )
 from scripts.phase9_runtime_authority_audit import (  # noqa: E402
     build_runtime_authority_report,
+)
+from scripts.phase9_semantic_parity_cloud_adapter import (  # noqa: E402
+    _semantic_runtime_contract,
+)
+from scripts.phase9_semantic_parity_evidence import (  # noqa: E402
+    managed_semantic_loopback_runtime,
 )
 from scripts.phase9_terminal_credentials import (  # noqa: E402
     TerminalCredentialError,
@@ -69,6 +85,7 @@ JOB_RECEIPT_SCHEMA = "costflow.authority_job_receipts.v1"
 RELEASE_VERSION = "2.2.2"
 CANONICAL_SNAPSHOT_ROW_COUNT = 30_685
 RAMP_FOCUSED_RECEIPT_SCHEMA = PHASE3_RAMP_FOCUSED_RECEIPT_SCHEMA
+IMPORT_FIXTURE_SET_SCHEMA = "costflow.full_cloud_import_fixture_set.v1"
 REAL_UI_DRIVER_MODULE = "scripts.phase9_full_cloud_authority_ui_driver"
 REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_full_cloud_authority_ui_driver.py"
 RAMP_FORM_INPUTS = {
@@ -252,9 +269,7 @@ def _ramp_staging_contract_descriptor(path: Path) -> dict[str, Any]:
         "bytes": resolved.stat().st_size,
         "sha256": _sha256(resolved),
         "contract_id": PHASE3_RAMP_STAGING_CONTRACT_ID,
-        "legacy_snapshot_sha256": str(
-            payload["legacy_snapshot_sha256"]
-        ).lower(),
+        "legacy_snapshot_sha256": str(payload["legacy_snapshot_sha256"]).lower(),
     }
 
 
@@ -271,9 +286,7 @@ def _validated_ramp_staging_contract(raw: Any) -> dict[str, Any]:
 def _ramp_contract_payload(descriptor: dict[str, Any]) -> dict[str, str]:
     return {
         "contract_id": str(descriptor["contract_id"]),
-        "legacy_snapshot_sha256": str(
-            descriptor["legacy_snapshot_sha256"]
-        ),
+        "legacy_snapshot_sha256": str(descriptor["legacy_snapshot_sha256"]),
     }
 
 
@@ -291,9 +304,7 @@ def _validate_ramp_focused_receipt(
             expected_binding=binding,
         )
     except (RampLegacyMigrationError, TypeError, ValueError) as exc:
-        raise TerminalInputError(
-            f"ramp_receipt_invalid:{expected_form}"
-        ) from exc
+        raise TerminalInputError(f"ramp_receipt_invalid:{expected_form}") from exc
     if str(validated.get("form_key") or "") != expected_form:
         raise TerminalInputError(f"ramp_receipt_invalid:{expected_form}")
     return validated
@@ -399,9 +410,7 @@ def _source_function(
     parent: ast.AST = tree
     if class_name:
         classes = [
-            node
-            for node in tree.body
-            if isinstance(node, ast.ClassDef) and node.name == class_name
+            node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name
         ]
         if len(classes) != 1:
             raise TerminalExecutionError("shipping_entry_class_missing")
@@ -409,8 +418,7 @@ def _source_function(
     matches = [
         node
         for node in getattr(parent, "body", ())
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == function_name
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function_name
     ]
     if len(matches) != 1:
         raise TerminalExecutionError("shipping_entry_function_missing")
@@ -508,16 +516,12 @@ def _shipping_entry_authority_receipt(root: Path) -> dict[str, Any]:
         statement
         for statement in main.body
         if isinstance(statement, ast.If)
-        and "_run_startup_login_gate"
-        in {name for name, _line in _ast_call_names(statement.test)}
+        and "_run_startup_login_gate" in {name for name, _line in _ast_call_names(statement.test)}
         and statement.body
         and isinstance(statement.body[-1], ast.Return)
     ]
     checks["login_gate_precedes_window_show"] = bool(
-        login_guards
-        and login_lines
-        and show_lines
-        and min(login_lines) < min(show_lines)
+        login_guards and login_lines and show_lines and min(login_lines) < min(show_lines)
     )
 
     guarded_local_methods = (
@@ -548,10 +552,7 @@ def _shipping_entry_authority_receipt(root: Path) -> dict[str, Any]:
             "_v2_cost_code_overrides_fp",
         ),
     )
-    sources = {
-        row["path"]: row
-        for row in (editing_source, refresh_source, main_source)
-    }
+    sources = {row["path"]: row for row in (editing_source, refresh_source, main_source)}
     for path, class_name, function_name in guarded_local_methods:
         method, source = _source_function(
             root,
@@ -561,8 +562,7 @@ def _shipping_entry_authority_receipt(root: Path) -> dict[str, Any]:
         )
         sources[source["path"]] = source
         checks[f"{class_name}.{function_name}"] = (
-            _first_executable_call(method)
-            == "_v2_assert_local_analysis_authority_allowed"
+            _first_executable_call(method) == "_v2_assert_local_analysis_authority_allowed"
         )
     if not all(checks.values()):
         raise TerminalExecutionError("shipping_entry_authority_guard_drift")
@@ -585,8 +585,7 @@ def _shipping_reachability_receipt() -> dict[str, Any]:
     analysis_bound = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name)
-            and target.id == "_CLOUD_AUTHORITY_SHIPPING_EXCLUDES"
+            isinstance(target, ast.Name) and target.id == "_CLOUD_AUTHORITY_SHIPPING_EXCLUDES"
             for target in node.targets
         ):
             try:
@@ -631,12 +630,8 @@ def _shipping_reachability_receipt() -> dict[str, Any]:
     runtime_report = build_runtime_authority_report(ROOT)
     runtime_payload = runtime_report.to_dict()
     runtime_payload.pop("generated_at", None)
-    reachable_local_modules = sorted(
-        _SHIPPING_LOCAL_AUTHORITY_MODULES - set(declared_excludes)
-    )
-    sync_engine_reachable = (
-        "costflow.services.sync_engine" in reachable_local_modules
-    )
+    reachable_local_modules = sorted(_SHIPPING_LOCAL_AUTHORITY_MODULES - set(declared_excludes))
+    sync_engine_reachable = "costflow.services.sync_engine" in reachable_local_modules
     local_authority_reachable = bool(
         reachable_local_modules
         or runtime_report.local_raw_source_findings
@@ -711,6 +706,254 @@ def _assert_output_path_available(path: Path) -> None:
         raise TerminalInputError("terminal_output_exists")
 
 
+def _fixture_workbook_bytes(rows_by_sheet: dict[str, list[list[object]]]) -> bytes:
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for title, rows in rows_by_sheet.items():
+        sheet = workbook.create_sheet(title)
+        for row in rows:
+            sheet.append(row)
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def _fixture_ramp_zip() -> bytes:
+    output = BytesIO()
+    csv_output = StringIO(newline="")
+    writer = csv.writer(csv_output)
+    writer.writerow(
+        [
+            "Transaction Date",
+            "Intacct Project",
+            "Has Receipt",
+            "Receipts Link",
+            "Memo",
+            "Intacct Category",
+            "Cost Code ID",
+            "Cost Code",
+            "User",
+            "Card Last 4",
+            "Merchant Name",
+            "Amount",
+        ]
+    )
+    writer.writerow(
+        [
+            "2026-05-31",
+            "789 Pine Ave",
+            "Yes",
+            "https://receipts.example.test/fixture/1",
+            "Material",
+            "Supplies",
+            "04-02-0010",
+            "Concrete",
+            "Alice",
+            "1234",
+            "Store",
+            "300",
+        ]
+    )
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("ramp.csv", csv_output.getvalue())
+    return output.getvalue()
+
+
+def _fixture_speed_lark_workbook() -> bytes:
+    rows_by_sheet: dict[str, list[list[object]]] = {}
+    for index, sheet_name in enumerate(SOURCE_TO_EXPECTED_SHEETS[SOURCE_SPEED_LARK]):
+        rows: list[list[object]] = [["Request No.", "Status", *[f"H{i}" for i in range(3, 130)]]]
+        if index == 0:
+            rows.append(["REQ-1", "Approved", *([""] * 127)])
+        rows_by_sheet[sheet_name] = rows
+    return _fixture_workbook_bytes(rows_by_sheet)
+
+
+def _import_fixture_factories() -> dict[str, tuple[str, Any]]:
+    return {
+        "source_speed_lark": ("speed.xlsx", _fixture_speed_lark_workbook),
+        "source_payment_lark": (
+            "payment.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {
+                    "Payment Request 2026": [
+                        ["Request No.", "Level"],
+                        ["202602130135", "Entity Expense"],
+                    ]
+                }
+            ),
+        ),
+        "source_ramp": ("ramp.zip", _fixture_ramp_zip),
+        "project_master": (
+            "projects.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {
+                    "Projects": [
+                        ["Project ID", "Project Number", "Project Name"],
+                        ["p1", "P-1", "Project One"],
+                    ]
+                }
+            ),
+        ),
+        "vendor_master": (
+            "vendors.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {
+                    "Vendors": [
+                        ["Vendor ID", "Vendor Number", "Vendor Name", "Scope of Work"],
+                        ["v1", "V-1", "Vendor One", "Concrete"],
+                    ]
+                }
+            ),
+        ),
+        "off_process_cost": (
+            "costs.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {
+                    "Costs": [
+                        ["Project ID", "Project Name", "Cost Code", "Amount", "Item"],
+                        ["p1", "Project One", "04-02-0010", 12, "Permit"],
+                    ]
+                }
+            ),
+        ),
+        "worker_roster": (
+            "workers.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {
+                    "Workers": [
+                        ["Name", "Trade", "Hour Rate", "Cost Code"],
+                        ["John", "Framing", 45, "06-11-0010"],
+                    ]
+                }
+            ),
+        ),
+        "project_area": (
+            "area.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {
+                    "Area": [
+                        [
+                            "Name",
+                            "Notes",
+                            "Remarks",
+                            "Parent items",
+                            "Scope of Work",
+                            "Project",
+                        ],
+                        ["Lot Size", "9615 SF", "", "Unit", "", "Project One"],
+                    ]
+                }
+            ),
+        ),
+        "contract_ledger": (
+            "contracts.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {
+                    "Contracts": [
+                        [
+                            "Project",
+                            "Scope of Work",
+                            "Vendor",
+                            "Awarded",
+                            "Awarded Bidder",
+                            "Amount",
+                        ],
+                        ["Project One", "Concrete", "Vendor One", 1, "Vendor One", 1000],
+                    ]
+                }
+            ),
+        ),
+        "project_budget": (
+            "budget.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {"P-1": [["Cost Code", "Budget Amount"], ["04-02-0010", 100]]}
+            ),
+        ),
+        "cost_code_dict": (
+            "codes.xlsx",
+            lambda: _fixture_workbook_bytes(
+                {"Codes": [["Scope"], ["Cost Code", "Description"], ["04-02-0010", "Concrete"]]}
+            ),
+        ),
+    }
+
+
+def _stable_fixture_rows_sha256(rows: list[dict[str, Any]]) -> str:
+    volatile = {"source_artifact_path", "imported_at", "updated_at"}
+    normalized = [{key: value for key, value in row.items() if key not in volatile} for row in rows]
+    return hashlib.sha256(
+        json.dumps(
+            normalized,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def prepare_import_fixture_set(output_dir: Path) -> dict[str, Any]:
+    """Generate and parse the exact 11-import FULL-CLOUD fixture matrix."""
+
+    _create_fresh_output_dir(output_dir)
+    fixture_dir = output_dir / "fixtures"
+    fixture_dir.mkdir()
+    contract = source_contract()
+    factories = _import_fixture_factories()
+    if set(factories) != set(contract["imports"]):
+        raise TerminalInputError("import_fixture_factory_matrix_mismatch")
+    imports: list[dict[str, Any]] = []
+    for import_type in contract["imports"]:
+        filename, factory = factories[import_type]
+        fixture = fixture_dir / filename
+        fixture.write_bytes(factory())
+        ramp_contract = (
+            {
+                "import_mode": "snapshot",
+                "form_key": "other_ramp",
+                "snapshot_mode": "complete_form",
+                "identity_version": "ramp.identity.v2",
+            }
+            if import_type == "source_ramp"
+            else {}
+        )
+        try:
+            parsed = parse_import_path(
+                import_type=import_type,
+                filename=filename,
+                upload_path=str(fixture),
+                **ramp_contract,
+            )
+        except Exception as exc:
+            raise TerminalInputError(f"generated_import_fixture_invalid:{import_type}") from exc
+        if len(parsed.rows) != 1:
+            raise TerminalInputError(f"generated_import_fixture_invalid:{import_type}")
+        imports.append(
+            {
+                "import_type": import_type,
+                "file": str(fixture.resolve()),
+                "filename": filename,
+                "bytes": fixture.stat().st_size,
+                "sha256": _sha256(fixture),
+                "parsed_row_count": len(parsed.rows),
+                "parsed_rows_sha256": _stable_fixture_rows_sha256(parsed.rows),
+                **ramp_contract,
+            }
+        )
+    manifest = {
+        "schema": IMPORT_FIXTURE_SET_SCHEMA,
+        "parser_version": PARSER_VERSION,
+        "shipping_registry": _shipping_registry_binding(),
+        "imports": imports,
+    }
+    manifest_path = output_dir / "fixture-manifest.json"
+    with manifest_path.open("x", encoding="utf-8") as handle:
+        json.dump(manifest, handle, ensure_ascii=False, sort_keys=True, indent=2)
+        handle.write("\n")
+    return manifest
+
+
 def _create_fresh_output_dir(path: Path) -> None:
     _assert_output_path_available(path)
     try:
@@ -778,10 +1021,7 @@ def _release_binding(raw: Any) -> dict[str, Any]:
         "commit": str(raw.get("commit") or "").strip().lower(),
         "tree": str(raw.get("tree") or "").strip().lower(),
         "source_archive_path": archive_text,
-        **{
-            field: str(raw.get(field) or "").strip().lower()
-            for field in hash_fields
-        },
+        **{field: str(raw.get(field) or "").strip().lower() for field in hash_fields},
         "canonical_snapshot_row_count": snapshot_rows,
     }
     if (
@@ -794,10 +1034,7 @@ def _release_binding(raw: Any) -> dict[str, Any]:
     ):
         raise TerminalInputError("release_binding_invalid")
     archive = Path(archive_text)
-    if (
-        not archive.is_file()
-        or _sha256(archive) != normalized["source_archive_sha256"]
-    ):
+    if not archive.is_file() or _sha256(archive) != normalized["source_archive_sha256"]:
         raise TerminalInputError("source_binding_invalid")
     normalized["source_archive_path"] = str(archive.resolve())
     return normalized
@@ -805,6 +1042,95 @@ def _release_binding(raw: Any) -> dict[str, Any]:
 
 def _mutation_prepare_key(operation: str, entity_type: str) -> str:
     return f"{operation}|{entity_type}"
+
+
+def _bound_import_fixture_manifest(
+    raw: Any,
+    *,
+    binding: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, dict) or set(raw) != {"path", "sha256"}:
+        raise TerminalInputError("fixture_manifest_descriptor_invalid")
+    path = Path(str(raw.get("path") or ""))
+    declared = str(raw.get("sha256") or "").strip().lower()
+    if (
+        not path.is_file()
+        or not _is_hex(declared, 64)
+        or declared != binding["fixture_manifest_sha256"]
+        or _sha256(path) != declared
+    ):
+        raise TerminalInputError("fixture_manifest_hash_mismatch")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise TerminalInputError("fixture_manifest_invalid") from exc
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"schema", "parser_version", "shipping_registry", "imports"}
+        or payload.get("schema") != IMPORT_FIXTURE_SET_SCHEMA
+        or payload.get("parser_version") != PARSER_VERSION
+        or payload.get("shipping_registry") != _shipping_registry_binding()
+        or not isinstance(payload.get("imports"), list)
+    ):
+        raise TerminalInputError("fixture_manifest_invalid")
+    expected_imports = set(source_contract()["imports"])
+    rows: dict[str, dict[str, Any]] = {}
+    common_fields = {
+        "import_type",
+        "file",
+        "filename",
+        "bytes",
+        "sha256",
+        "parsed_row_count",
+        "parsed_rows_sha256",
+    }
+    ramp_fields = {"import_mode", "form_key", "snapshot_mode", "identity_version"}
+    for item in payload["imports"]:
+        row = dict(item) if isinstance(item, dict) else {}
+        import_type = str(row.get("import_type") or "")
+        expected_fields = common_fields | (ramp_fields if import_type == "source_ramp" else set())
+        if set(row) != expected_fields or import_type in rows:
+            raise TerminalInputError("fixture_manifest_invalid")
+        fixture = Path(str(row.get("file") or ""))
+        filename = str(row.get("filename") or "")
+        declared_fixture = str(row.get("sha256") or "").strip().lower()
+        parsed_rows_sha256 = str(row.get("parsed_rows_sha256") or "").strip().lower()
+        try:
+            expected_bytes = int(row.get("bytes"))
+            expected_rows = int(row.get("parsed_row_count"))
+        except (TypeError, ValueError):
+            raise TerminalInputError("fixture_manifest_invalid") from None
+        if (
+            import_type not in expected_imports
+            or not filename
+            or not fixture.is_file()
+            or fixture.stat().st_size != expected_bytes
+            or not _is_hex(declared_fixture, 64)
+            or _sha256(fixture) != declared_fixture
+            or not _is_hex(parsed_rows_sha256, 64)
+        ):
+            raise TerminalInputError(f"import_fixture_invalid:{import_type}")
+        ramp_contract = (
+            {field: row[field] for field in ramp_fields} if import_type == "source_ramp" else {}
+        )
+        try:
+            parsed = parse_import_path(
+                import_type=import_type,
+                filename=filename,
+                upload_path=str(fixture),
+                **ramp_contract,
+            )
+        except Exception as exc:
+            raise TerminalInputError(f"import_fixture_invalid:{import_type}") from exc
+        if (
+            len(parsed.rows) != expected_rows
+            or _stable_fixture_rows_sha256(parsed.rows) != parsed_rows_sha256
+        ):
+            raise TerminalInputError(f"import_fixture_invalid:{import_type}")
+        rows[import_type] = row
+    if set(rows) != expected_imports:
+        raise TerminalInputError("prepare_import_matrix_mismatch")
+    return rows
 
 
 def prepare_scenario(
@@ -826,8 +1152,14 @@ def prepare_scenario(
     inputs = seed.get("prepare_inputs")
     if not isinstance(inputs, dict):
         raise TerminalInputError("prepare_inputs_missing")
-    import_inputs = inputs.get("imports")
-    if set(inputs) != {"imports"}:
+    if set(inputs) == {"imports"}:
+        import_inputs = inputs.get("imports")
+    elif set(inputs) == {"fixture_manifest"}:
+        import_inputs = _bound_import_fixture_manifest(
+            inputs.get("fixture_manifest"),
+            binding=binding,
+        )
+    else:
         raise TerminalInputError("prepare_inputs_invalid")
     if not isinstance(import_inputs, dict):
         raise TerminalInputError("prepare_inputs_invalid")
@@ -843,8 +1175,7 @@ def prepare_scenario(
             raise TerminalInputError(f"prepare_import_input_invalid:{identity}")
         imports.append({"import_type": identity, **dict(payload)})
     mutation_registry = {
-        (str(row["operation"]), str(row["entity_type"])): row
-        for row in mutation_scenarios()
+        (str(row["operation"]), str(row["entity_type"])): row for row in mutation_scenarios()
     }
     expected_mutation_keys = {
         (row["operation"], row["entity_type"]) for row in contract["mutations"]
@@ -855,23 +1186,18 @@ def prepare_scenario(
         {
             **identity,
             "request": dict(
-                mutation_registry[
-                    (identity["operation"], identity["entity_type"])
-                ]["request"]
+                mutation_registry[(identity["operation"], identity["entity_type"])]["request"]
             ),
         }
         for identity in contract["mutations"]
     ]
     jobs = [
-        {"job_type": job_type, "request": {"job_type": job_type}}
-        for job_type in contract["jobs"]
+        {"job_type": job_type, "request": {"job_type": job_type}} for job_type in contract["jobs"]
     ]
 
     if set(ramp_receipt_paths) != set(RAMP_FORM_INPUTS):
         raise TerminalInputError("ramp_receipts_matrix_mismatch")
-    ramp_staging_contract = _ramp_staging_contract_descriptor(
-        ramp_staging_contract_path
-    )
+    ramp_staging_contract = _ramp_staging_contract_descriptor(ramp_staging_contract_path)
     ramp_contract = _ramp_contract_payload(ramp_staging_contract)
     ramp_receipts = [
         _ramp_receipt_descriptor(
@@ -886,6 +1212,11 @@ def prepare_scenario(
     ui_runtime = seed.get("ui_runtime")
     if not isinstance(runtime, dict) or not isinstance(ui_runtime, dict):
         raise TerminalInputError("prepare_runtime_missing")
+    _managed_runtime_contract_path(
+        runtime.get("managed_runtime_contract"),
+        binding=binding,
+        runtime=runtime,
+    )
     prepared = {
         "schema": SCHEMA,
         "binding": binding,
@@ -961,7 +1292,52 @@ class Scenario:
     ui_driver_binding: dict[str, Any]
     ramp_staging_contract: dict[str, Any]
     ramp_receipts: dict[str, dict[str, Any]]
+    runtime_contract_path: Path
+    runtime_dsn_env: str
     scenario_path: Path = Path()
+
+
+def _managed_runtime_contract_path(
+    raw: Any,
+    *,
+    binding: dict[str, Any],
+    runtime: dict[str, Any],
+) -> Path:
+    if not isinstance(raw, dict) or set(raw) != {"path", "sha256"}:
+        raise TerminalInputError("runtime_contract_descriptor_invalid")
+    path = Path(str(raw.get("path") or ""))
+    declared = str(raw.get("sha256") or "").strip().lower()
+    if not path.is_file() or not _is_hex(declared, 64) or _sha256(path) != declared:
+        raise TerminalInputError("runtime_contract_hash_mismatch")
+    try:
+        contract = _semantic_runtime_contract(path)
+    except Exception as exc:
+        raise TerminalInputError("runtime_contract_invalid") from exc
+    if dict(contract["release_identity"]) != binding:
+        raise TerminalInputError("runtime_release_identity_mismatch")
+    if contract["database_fingerprint"] != binding["database_fingerprint"]:
+        raise TerminalInputError("runtime_database_fingerprint_mismatch")
+    if (
+        contract["api_url"] != str(runtime.get("api_url") or "").rstrip("/")
+        or contract["dsn_env"] != str(runtime.get("dsn_env") or "")
+        or contract["project_id"] != str(runtime.get("project_id") or "")
+        or set(contract["identities"]) != {"account_a", "account_b", "denied"}
+    ):
+        raise TerminalInputError("runtime_contract_scope_mismatch")
+    expected = {
+        "account_a": ("token_a_env", "a"),
+        "account_b": ("token_b_env", "b"),
+        "denied": ("token_denied_env", "denied"),
+    }
+    sessions = runtime.get("sessions") if isinstance(runtime.get("sessions"), dict) else {}
+    for name, (token_field, session_field) in expected.items():
+        identity = contract["identities"][name]
+        if (
+            identity["token_env"] != str(runtime.get(token_field) or "")
+            or identity["session_id"] != str(sessions.get(session_field) or "")
+        ):
+            raise TerminalInputError("runtime_contract_identity_mismatch")
+    return path.resolve()
 
 
 def load_scenario(
@@ -984,9 +1360,7 @@ def load_scenario(
     fixed_driver = _fixed_ui_driver_descriptor()
     if raw.get("ui_driver_binding") != fixed_driver:
         raise TerminalInputError("ui_driver_binding_invalid")
-    ramp_staging_contract = _validated_ramp_staging_contract(
-        raw.get("ramp_staging_contract")
-    )
+    ramp_staging_contract = _validated_ramp_staging_contract(raw.get("ramp_staging_contract"))
     ramp_receipts = _validated_ramp_receipts(
         raw.get("ramp_receipts"),
         binding=normalized,
@@ -994,6 +1368,11 @@ def load_scenario(
     )
     runtime = raw.get("runtime") if isinstance(raw.get("runtime"), dict) else {}
     api_url = _loopback(str(runtime.get("api_url") or ""))
+    runtime_contract_path = _managed_runtime_contract_path(
+        runtime.get("managed_runtime_contract"),
+        binding=normalized,
+        runtime=runtime,
+    )
     dsn_env = str(runtime.get("dsn_env") or "").strip()
     password_file_env = str(runtime.get("dsn_password_file_env") or "").strip()
     dsn_credential = None
@@ -1087,6 +1466,8 @@ def load_scenario(
         ui_driver_binding=fixed_driver,
         ramp_staging_contract=ramp_staging_contract,
         ramp_receipts=ramp_receipts,
+        runtime_contract_path=runtime_contract_path,
+        runtime_dsn_env=dsn_env,
     )
 
 
@@ -1254,10 +1635,7 @@ class RealPostgres:
         self,
         expected_rows: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        record_keys = [
-            str(row.get("record_key") or "").strip()
-            for row in expected_rows
-        ]
+        record_keys = [str(row.get("record_key") or "").strip() for row in expected_rows]
         if not record_keys or any(not value for value in record_keys):
             raise TerminalExecutionError("ramp_phase3_affected_identity_invalid")
         record_ids = [record_id_for_key(value) for value in record_keys]
@@ -1373,26 +1751,16 @@ class RealPostgres:
             if isinstance(item, dict) and not bool(item.get("is_deleted"))
         ]
         retired_count = sum(
-            1
-            for item in rows
-            if isinstance(item, dict) and bool(item.get("is_deleted"))
+            1 for item in rows if isinstance(item, dict) and bool(item.get("is_deleted"))
         )
         form_counts: dict[str, int] = {}
         identity: list[tuple[str, str]] = []
         for item in active:
             form_key = str(item.get("source_form_key") or "").strip()
             record_key = str(item.get("record_key") or "").strip()
-            content_hash = str(
-                item.get("canonical_content_hash") or ""
-            ).strip()
-            if (
-                form_key not in RAMP_FORM_INPUTS
-                or not record_key
-                or not _is_hex(content_hash, 64)
-            ):
-                raise TerminalExecutionError(
-                    "ramp_phase3_collection_identity_invalid"
-                )
+            content_hash = str(item.get("canonical_content_hash") or "").strip()
+            if form_key not in RAMP_FORM_INPUTS or not record_key or not _is_hex(content_hash, 64):
+                raise TerminalExecutionError("ramp_phase3_collection_identity_invalid")
             form_counts[form_key] = form_counts.get(form_key, 0) + 1
             identity.append((record_key, content_hash))
         identity.sort()
@@ -1418,9 +1786,7 @@ class RealPostgres:
             descriptor = receipts[form_key]
             payload = descriptor.get("validated_receipt")
             if not isinstance(payload, dict):
-                raise TerminalExecutionError(
-                    f"ramp_phase3_receipt_payload_missing:{form_key}"
-                )
+                raise TerminalExecutionError(f"ramp_phase3_receipt_payload_missing:{form_key}")
             receipt_payloads[form_key] = payload
             confirm = payload["confirm"]
             preview = payload["preview"]
@@ -1446,32 +1812,20 @@ class RealPostgres:
                 != str(preview["canonical_multiset_hash"]).lower()
                 or batch.get("business_changed") is not True
                 or str(batch.get("receipt_status") or "") != "applied"
-                or int(batch.get("revision") or 0)
-                != int(confirm["result_revision"])
+                or int(batch.get("revision") or 0) != int(confirm["result_revision"])
             ):
-                raise TerminalExecutionError(
-                    f"ramp_phase3_batch_readback_mismatch:{form_key}"
-                )
+                raise TerminalExecutionError(f"ramp_phase3_batch_readback_mismatch:{form_key}")
             raw_json = batch.get("raw_json")
             stored_receipt = (
                 raw_json.get("receipt")
-                if isinstance(raw_json, dict)
-                and isinstance(raw_json.get("receipt"), dict)
+                if isinstance(raw_json, dict) and isinstance(raw_json.get("receipt"), dict)
                 else {}
             )
-            if (
-                stored_receipt.get("authoritative_readback")
-                != confirm["authoritative_readback"]
-            ):
-                raise TerminalExecutionError(
-                    f"ramp_phase3_batch_evidence_mismatch:{form_key}"
-                )
+            if stored_receipt.get("authoritative_readback") != confirm["authoritative_readback"]:
+                raise TerminalExecutionError(f"ramp_phase3_batch_evidence_mismatch:{form_key}")
 
             expected_affected = [
-                dict(row)
-                for row in confirm["authoritative_readback"][
-                    "affected_rows"
-                ]
+                dict(row) for row in confirm["authoritative_readback"]["affected_rows"]
             ]
             actual_affected = {
                 str(row.get("record_key") or ""): row
@@ -1480,60 +1834,32 @@ class RealPostgres:
             for expected in expected_affected:
                 record_key = str(expected.get("record_key") or "")
                 actual = actual_affected.get(record_key)
-                expected_manual_state = str(
-                    expected.get("manual_overlay_state") or ""
-                )
-                actual_manual_count = int(
-                    (actual or {}).get("manual_overlay_count") or 0
-                )
+                expected_manual_state = str(expected.get("manual_overlay_state") or "")
+                actual_manual_count = int((actual or {}).get("manual_overlay_count") or 0)
                 actual_manual_state = (
                     "inactive_due_to_source_retirement"
                     if actual and bool(actual.get("is_deleted")) and actual_manual_count
                     else ("active" if actual_manual_count else "none")
                 )
                 expected_fields = {
-                    "source_form_key": str(
-                        expected.get("source_form_key") or ""
-                    ),
-                    "identity_version": str(
-                        expected.get("identity_version") or ""
-                    ),
-                    "occurrence_ordinal": int(
-                        expected.get("occurrence_ordinal") or 0
-                    ),
-                    "canonical_content_hash": str(
-                        expected.get("canonical_content_hash") or ""
-                    ),
-                    "raw_row_hash": str(
-                        expected.get("raw_row_hash") or ""
-                    ),
+                    "source_form_key": str(expected.get("source_form_key") or ""),
+                    "identity_version": str(expected.get("identity_version") or ""),
+                    "occurrence_ordinal": int(expected.get("occurrence_ordinal") or 0),
+                    "canonical_content_hash": str(expected.get("canonical_content_hash") or ""),
+                    "raw_row_hash": str(expected.get("raw_row_hash") or ""),
                     "is_deleted": bool(expected.get("is_deleted")),
-                    "retirement_reason": str(
-                        expected.get("retirement_reason") or ""
-                    ),
+                    "retirement_reason": str(expected.get("retirement_reason") or ""),
                 }
                 actual_fields = {
-                    "source_form_key": str(
-                        (actual or {}).get("source_form_key") or ""
-                    ),
-                    "identity_version": str(
-                        (actual or {}).get("identity_version") or ""
-                    ),
-                    "occurrence_ordinal": int(
-                        (actual or {}).get("occurrence_ordinal") or 0
-                    ),
+                    "source_form_key": str((actual or {}).get("source_form_key") or ""),
+                    "identity_version": str((actual or {}).get("identity_version") or ""),
+                    "occurrence_ordinal": int((actual or {}).get("occurrence_ordinal") or 0),
                     "canonical_content_hash": str(
                         (actual or {}).get("canonical_content_hash") or ""
                     ),
-                    "raw_row_hash": str(
-                        (actual or {}).get("raw_row_hash") or ""
-                    ),
-                    "is_deleted": bool(
-                        (actual or {}).get("is_deleted")
-                    ),
-                    "retirement_reason": str(
-                        (actual or {}).get("retirement_reason") or ""
-                    ),
+                    "raw_row_hash": str((actual or {}).get("raw_row_hash") or ""),
+                    "is_deleted": bool((actual or {}).get("is_deleted")),
+                    "retirement_reason": str((actual or {}).get("retirement_reason") or ""),
                 }
                 if (
                     actual is None
@@ -1559,22 +1885,16 @@ class RealPostgres:
         )
         expected_collection = latest["confirm"]["authoritative_readback"]
         collection = self._phase3_collection_readback()
-        if (
-            int(collection["source_revision"])
-            != int(latest["confirm"]["result_revision"])
-            or any(
-                collection[field] != expected_collection[field]
-                for field in (
-                    "collection_active_count",
-                    "collection_retired_count",
-                    "form_active_counts",
-                    "collection_snapshot_hash",
-                )
+        if int(collection["source_revision"]) != int(latest["confirm"]["result_revision"]) or any(
+            collection[field] != expected_collection[field]
+            for field in (
+                "collection_active_count",
+                "collection_retired_count",
+                "form_active_counts",
+                "collection_snapshot_hash",
             )
         ):
-            raise TerminalExecutionError(
-                "ramp_phase3_collection_readback_mismatch"
-            )
+            raise TerminalExecutionError("ramp_phase3_collection_readback_mismatch")
         return {
             "contract": {
                 "forms": sorted(receipt_payloads),
@@ -1907,8 +2227,7 @@ def _job_rows_from_actual_receipts(
             and max_attempts >= 2
             and len(lease_rows) == max_attempts
             and all(
-                isinstance(item, dict) and item.get("lease_verified") is True
-                for item in lease_rows
+                isinstance(item, dict) and item.get("lease_verified") is True for item in lease_rows
             )
         )
         retry = fault.get("retry_verified") is True
@@ -1938,9 +2257,7 @@ def _job_rows_from_actual_receipts(
             "receipt": row,
         }
         if not passed:
-            terminal_row["classification"] = str(
-                row.get("classification") or "AUTHORITY_VIOLATION"
-            )
+            terminal_row["classification"] = str(row.get("classification") or "AUTHORITY_VIOLATION")
         terminal_rows.append(terminal_row)
     return terminal_rows
 
@@ -2051,21 +2368,15 @@ def _validate_import_authority_counters(raw: Any) -> dict[str, Any]:
         "local_compute_probe",
     }:
         raise TerminalExecutionError("import_authority_counter_schema_invalid")
-    local_compute_probe = _validate_local_compute_probe(
-        raw["local_compute_probe"]
-    )
+    local_compute_probe = _validate_local_compute_probe(raw["local_compute_probe"])
     if any(
-        not isinstance(raw[key], int)
-        or isinstance(raw[key], bool)
-        or raw[key] != 0
+        not isinstance(raw[key], int) or isinstance(raw[key], bool) or raw[key] != 0
         for key in _IMPORT_AUTHORITY_COUNTERS
     ):
         raise TerminalExecutionError("import_local_authority_counter_nonzero")
     if raw["sqlite_write_guard"] is not True:
         raise TerminalExecutionError("import_sqlite_write_guard_missing")
-    if raw["local_compute_calls"] != sum(
-        local_compute_probe["call_counts"].values()
-    ):
+    if raw["local_compute_calls"] != sum(local_compute_probe["call_counts"].values()):
         raise TerminalExecutionError("import_local_compute_counter_mismatch")
     return raw
 
@@ -2099,9 +2410,7 @@ def _validate_authority_trace(
         for key in _TRACE_COUNTERS
     ):
         raise TerminalExecutionError("local_authority_counter_nonzero")
-    if counters["local_compute_calls"] != sum(
-        local_compute_probe["call_counts"].values()
-    ):
+    if counters["local_compute_calls"] != sum(local_compute_probe["call_counts"].values()):
         raise TerminalExecutionError("local_compute_counter_mismatch")
     if counters["offline_edit_enabled"] is not False:
         raise TerminalExecutionError("offline_edit_enabled")
@@ -2238,14 +2547,10 @@ def run_terminal(
     try:
         verifier = getattr(postgres, "verify_phase3_ramp_receipts", None)
         if not callable(verifier):
-            raise TerminalExecutionError(
-                "ramp_phase3_postgres_verifier_missing"
-            )
+            raise TerminalExecutionError("ramp_phase3_postgres_verifier_missing")
         ramp_postgres_evidence = verifier(scenario.ramp_receipts)
         if ramp_postgres_evidence.get("passed") is not True:
-            raise TerminalExecutionError(
-                "ramp_phase3_postgres_verification_red"
-            )
+            raise TerminalExecutionError("ramp_phase3_postgres_verification_red")
     except (TerminalInputError, TerminalExecutionError) as exc:
         failures.append(f"ramp_focused_receipts:{exc}")
 
@@ -2329,9 +2634,7 @@ def run_terminal(
     if trace:
         try:
             forbidden = [
-                event
-                for event in trace
-                if str(event.get("event") or "") in _FORBIDDEN_LOCAL_EVENTS
+                event for event in trace if str(event.get("event") or "") in _FORBIDDEN_LOCAL_EVENTS
             ]
             if forbidden:
                 raise TerminalExecutionError("local_authority_trace_not_zero")
@@ -2381,19 +2684,22 @@ def run_terminal(
         set(scenario.ramp_receipts) == set(RAMP_FORM_INPUTS)
         and ramp_postgres_evidence.get("passed") is True
     )
-    ready = all(
-        (
-            imports_ready,
-            mutations_ready,
-            jobs_ready,
-            views_ready,
-            dual_ready,
-            local_ready,
-            runtime_counters_ready,
-            shipping_ready,
-            ramp_receipts_ready,
+    ready = (
+        all(
+            (
+                imports_ready,
+                mutations_ready,
+                jobs_ready,
+                views_ready,
+                dual_ready,
+                local_ready,
+                runtime_counters_ready,
+                shipping_ready,
+                ramp_receipts_ready,
+            )
         )
-    ) and not failures
+        and not failures
+    )
 
     if not ready and not failures:
         failures.append("authority_matrix_contains_red")
@@ -2467,12 +2773,44 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--prepare-scenario-from", type=Path)
     parser.add_argument("--prepare-output", type=Path)
+    parser.add_argument("--prepare-import-fixtures", type=Path)
     parser.add_argument("--ramp-staging-contract", type=Path)
     parser.add_argument("--other-ramp-receipt", type=Path)
     parser.add_argument("--construction-ramp-receipt", type=Path)
     parser.add_argument("--write-unresolved-contract", type=Path)
     parser.add_argument("--unresolved-reason", default="runtime_fixture_unavailable")
     args = parser.parse_args(argv)
+    if args.prepare_import_fixtures is not None:
+        if any(
+            value is not None
+            for value in (
+                args.scenario,
+                args.output_dir,
+                args.prepare_scenario_from,
+                args.prepare_output,
+                args.ramp_staging_contract,
+                args.other_ramp_receipt,
+                args.construction_ramp_receipt,
+                args.write_unresolved_contract,
+            )
+        ):
+            parser.error("fixture prepare mode accepts --prepare-import-fixtures only")
+        try:
+            payload = prepare_import_fixture_set(args.prepare_import_fixtures)
+        except Exception as exc:
+            print(json.dumps(safe_error_payload(exc), sort_keys=True))
+            return 2
+        print(
+            json.dumps(
+                {
+                    "ready": True,
+                    "output": str(args.prepare_import_fixtures),
+                    "imports": len(payload["imports"]),
+                },
+                sort_keys=True,
+            )
+        )
+        return 0
     if args.prepare_scenario_from is not None:
         if (
             args.prepare_output is None
@@ -2526,18 +2864,24 @@ def main(argv: list[str] | None = None) -> int:
         _assert_output_path_available(args.output_dir)
         scenario = load_scenario(args.scenario)
         _assert_clean_checkout(scenario.binding)
-        with tempfile.TemporaryDirectory(prefix="costflow-authority-ui-") as temp:
-            result = run_terminal(
-                scenario,
-                output_dir=args.output_dir,
-                http=RealHttp(scenario.api_url),
-                postgres=RealPostgres(scenario.dsn),
-                ui=RealUiDriver(
-                    scenario_path=args.scenario,
-                    work_dir=Path(temp),
-                    binding=scenario.binding,
-                ),
-            )
+        with managed_semantic_loopback_runtime(
+            scenario.runtime_contract_path,
+            release_identity=scenario.binding,
+            database_fingerprint=scenario.binding["database_fingerprint"],
+            dsn_env=scenario.runtime_dsn_env,
+        ):
+            with tempfile.TemporaryDirectory(prefix="costflow-authority-ui-") as temp:
+                result = run_terminal(
+                    scenario,
+                    output_dir=args.output_dir,
+                    http=RealHttp(scenario.api_url),
+                    postgres=RealPostgres(scenario.dsn),
+                    ui=RealUiDriver(
+                        scenario_path=args.scenario,
+                        work_dir=Path(temp),
+                        binding=scenario.binding,
+                    ),
+                )
     except Exception as exc:
         print(json.dumps(safe_error_payload(exc), sort_keys=True))
         return 2

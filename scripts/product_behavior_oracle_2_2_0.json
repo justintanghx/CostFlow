@@ -1,0 +1,13 @@
+{
+  "schema": "costflow.product_behavior_oracle_identity.v1",
+  "status": "CONFIRMED_BY_USER",
+  "confirmation_ref": "CostFlow-2.2.2-final-cloud-plan-product-baseline",
+  "role": "PRODUCT_FEATURE_BASELINE",
+  "evidence_mode": "STATIC_REFERENCE_ONLY",
+  "version": "2.2.0",
+  "commit": "265c93fef12035a72bce302b5893c74e7985a879",
+  "tree": "bf7be04e6233a6638cdacbd2206dafef0a1e9759",
+  "tag": "v2.2.0-phase9",
+  "tag_status": "PRESENT_BOUND",
+  "assets": []
+}

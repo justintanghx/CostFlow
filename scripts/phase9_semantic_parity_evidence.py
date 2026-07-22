@@ -17,14 +17,19 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
@@ -64,8 +69,13 @@ from business_api.semantic_view_surface import (  # noqa: E402
 from costflow.constants import (  # noqa: E402
     FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS,
 )
+from scripts.phase9_semantic_parity_cloud_adapter import (  # noqa: E402
+    SEMANTIC_LOOPBACK_RUNTIME_ENV,
+    _semantic_runtime_contract,
+)
 from scripts.phase9_terminal_credentials import (  # noqa: E402
     TerminalCredentialError,
+    assert_secret_free_command,
     load_terminal_dsn,
     safe_error_payload,
 )
@@ -86,9 +96,7 @@ _SENSITIVE_KEY = re.compile(r"(?:password|secret|token|dsn|private.?key)", re.I)
 _URL_CREDENTIAL = re.compile(r"(?:postgres(?:ql)?|https?)://[^\s/@:]+:[^\s/@]+@", re.I)
 _SQLITE_COMPONENT_SUFFIXES = {"database": "", "wal": "-wal", "shm": "-shm"}
 _MATURE_PARENT_AMOUNT_SOURCES = frozenset({"payment_lark", "speed_lark"})
-_CURRENT_CLOUD_APPROVAL_REFERENCE = (
-    "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
-)
+_CURRENT_CLOUD_APPROVAL_REFERENCE = "user_plan:costflow_2_2_2_final_cloud_phase_0_9:2026-07-19"
 
 
 class EvidenceInputError(ValueError):
@@ -105,8 +113,7 @@ class EvidenceRuntimeError(RuntimeError):
 
 def _canonical_bytes(payload: Any) -> bytes:
     return (
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        + "\n"
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     ).encode("utf-8")
 
 
@@ -131,9 +138,7 @@ def _module_declared_symbols(path: Path) -> set[str]:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, SyntaxError) as exc:
-        raise EvidenceRuntimeError(
-            "legacy_oracle_module_source_invalid"
-        ) from exc
+        raise EvidenceRuntimeError("legacy_oracle_module_source_invalid") from exc
     return {
         node.name
         for node in tree.body
@@ -162,17 +167,13 @@ def _validate_legacy_oracle_artifacts(
             profile_id="calculation_2_2_0_p1",
         )
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise EvidenceRuntimeError(
-            f"{label}_calculation_root_identity_invalid"
-        ) from exc
+        raise EvidenceRuntimeError(f"{label}_calculation_root_identity_invalid") from exc
     expected_root_binding = {"path": str(root), **dict(verified_identity)}
     if (
         dict(verified_identity) != dict(calculation_identity)
         or dict(root_binding) != expected_root_binding
     ):
-        raise EvidenceRuntimeError(
-            f"{label}_calculation_root_identity_invalid"
-        )
+        raise EvidenceRuntimeError(f"{label}_calculation_root_identity_invalid")
     input_hashes = binding.get("input_hashes")
     descriptors = binding.get("input_descriptors")
     if (
@@ -191,14 +192,11 @@ def _validate_legacy_oracle_artifacts(
             or not _is_lower_hex64(value_hash)
             or not isinstance(descriptor, Mapping)
             or set(descriptor) != {"schema_version", "payload", "sha256"}
-            or descriptor.get("schema_version")
-            != "costflow.canonical_oracle_input.v1"
+            or descriptor.get("schema_version") != "costflow.canonical_oracle_input.v1"
             or descriptor.get("sha256") != value_hash
             or canonical_hash(descriptor.get("payload")) != value_hash
         ):
-            raise EvidenceRuntimeError(
-                f"{label}_input_descriptor_invalid"
-            )
+            raise EvidenceRuntimeError(f"{label}_input_descriptor_invalid")
     modules = binding.get("module_receipts")
     if not isinstance(modules, list) or not modules:
         raise EvidenceRuntimeError(f"{label}_module_receipts_incomplete")
@@ -217,10 +215,7 @@ def _validate_legacy_oracle_artifacts(
             or not _is_lower_hex64(receipt.get("sha256"))
             or not isinstance(symbols, list)
             or not symbols
-            or any(
-                not isinstance(symbol, str) or not symbol.strip()
-                for symbol in symbols
-            )
+            or any(not isinstance(symbol, str) or not symbol.strip() for symbol in symbols)
             or len(set(symbols)) != len(symbols)
             or module_identity in seen
         ):
@@ -336,16 +331,10 @@ def _release_identity(
         "tree": str(tree or "").strip().lower(),
         "source_archive_path": str(source_archive.get("path") or "").strip(),
         "source_archive_sha256": str(source_archive.get("sha256") or "").strip().lower(),
-        "canonical_snapshot_sha256": str(canonical_snapshot.get("sha256") or "")
-        .strip()
-        .lower(),
+        "canonical_snapshot_sha256": str(canonical_snapshot.get("sha256") or "").strip().lower(),
         "migration_ledger_hash": str(migration_ledger.get("sha256") or "").strip().lower(),
-        "fixture_manifest_sha256": str(fixture_manifest.get("sha256") or "")
-        .strip()
-        .lower(),
-        "runtime_manifest_sha256": str(runtime_manifest.get("sha256") or "")
-        .strip()
-        .lower(),
+        "fixture_manifest_sha256": str(fixture_manifest.get("sha256") or "").strip().lower(),
+        "runtime_manifest_sha256": str(runtime_manifest.get("sha256") or "").strip().lower(),
         "oracle_profile_hash": str(oracle_profile_hash or "").strip().lower(),
         "database_fingerprint": str(database_fingerprint or "").strip().lower(),
     }
@@ -547,15 +536,11 @@ def _mature_parent_amounts_from_legacy_db(
             )
         )
         actual_identities = {
-            f"{str(row['source_key'])}:{str(row['record_key'])}"
-            for row in transaction_rows
+            f"{str(row['source_key'])}:{str(row['record_key'])}" for row in transaction_rows
         }
         if actual_identities != expected_identities:
             raise EvidenceInputError("legacy_parent_amount_identity_mismatch")
-        amounts = {
-            identity: Decimal("0")
-            for identity in expected_identities
-        }
+        amounts = {identity: Decimal("0") for identity in expected_identities}
         leaf_counts: Counter[str] = Counter()
         leaf_rows = db.execute(
             """
@@ -592,8 +577,7 @@ def _mature_parent_amounts_from_legacy_db(
     if set(leaf_counts) != expected_identities:
         raise EvidenceInputError("legacy_parent_amount_leaf_coverage_invalid")
     normalized = {
-        identity: format(amounts[identity], "f")
-        for identity in sorted(expected_identities)
+        identity: format(amounts[identity], "f") for identity in sorted(expected_identities)
     }
     source_counts = Counter(identity.split(":", 1)[0] for identity in normalized)
     return normalized, {
@@ -644,9 +628,7 @@ def build_parent_amount_binding(
             raw_amount = declared[identity]
         try:
             source_value = Decimal(str(raw_amount).replace(",", "").replace("$", ""))
-            effective_value = Decimal(
-                str(declared[identity]).replace(",", "").replace("$", "")
-            )
+            effective_value = Decimal(str(declared[identity]).replace(",", "").replace("$", ""))
         except (InvalidOperation, TypeError, ValueError) as exc:
             raise EvidenceInputError("canonical_parent_amount_invalid") from exc
         if not source_value.is_finite() or not effective_value.is_finite():
@@ -668,8 +650,7 @@ def build_parent_amount_binding(
             mature_identities,
         )
         receipt["declared_difference_count"] = sum(
-            Decimal(effective[identity]) != Decimal(amount)
-            for identity, amount in mature.items()
+            Decimal(effective[identity]) != Decimal(amount) for identity, amount in mature.items()
         )
         effective.update(mature)
         result["mature_oracle_receipt"] = receipt
@@ -728,12 +709,17 @@ def _git_blob_bytes(
     if not normalized or normalized.startswith("../") or "/../" in normalized:
         raise EvidenceInputError("adapter_tracked_path_invalid")
     try:
-        blob_id = runner(
-            ["git", "rev-parse", f"{commit}:{normalized}"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-        ).stdout.decode().strip().lower()
+        blob_id = (
+            runner(
+                ["git", "rev-parse", f"{commit}:{normalized}"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+            .stdout.decode()
+            .strip()
+            .lower()
+        )
         blob = runner(
             ["git", "cat-file", "blob", blob_id],
             cwd=root,
@@ -783,6 +769,7 @@ def run_adapter(
     scenario_path: Path,
     output_path: Path,
     side: str,
+    env: Mapping[str, str] | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, Any]:
     replacements = {
@@ -810,6 +797,7 @@ def run_adapter(
             errors="replace",
             timeout=int(spec["timeout_seconds"]),
             shell=False,
+            env=dict(env) if env is not None else None,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise EvidenceRuntimeError(f"{side}_adapter_execution_failed") from exc
@@ -844,6 +832,103 @@ def run_adapter(
     return evidence
 
 
+@contextlib.contextmanager
+def managed_semantic_loopback_runtime(
+    contract_path: Path,
+    *,
+    release_identity: Mapping[str, Any],
+    database_fingerprint: str,
+    dsn_env: str,
+    popen: Callable[..., Any] = subprocess.Popen,
+    health_open: Callable[..., Any] = urllib.request.urlopen,
+) -> Any:
+    """Start and always stop the exact local API bound to formal evidence."""
+
+    contract = _semantic_runtime_contract(contract_path)
+    if dict(contract["release_identity"]) != dict(release_identity):
+        raise EvidenceInputError("runtime_release_identity_mismatch")
+    if contract["database_fingerprint"] != str(database_fingerprint).strip().lower():
+        raise EvidenceInputError("runtime_database_fingerprint_mismatch")
+    if contract["dsn_env"] != str(dsn_env or "").strip():
+        raise EvidenceInputError("runtime_dsn_env_mismatch")
+    identities = contract["identities"]
+    if set(identities) not in (
+        {"account_a", "account_b"},
+        {"account_a", "account_b", "denied"},
+    ):
+        raise EvidenceInputError("runtime_identity_matrix_mismatch")
+    runtime_env = dict(os.environ)
+    source_dsn = str(runtime_env.get(contract["dsn_env"]) or "").strip()
+    if not source_dsn:
+        raise EvidenceInputError("runtime_dsn_missing")
+    token_values: dict[str, str] = {}
+    for name, identity in identities.items():
+        token = str(runtime_env.get(identity["token_env"]) or "").strip()
+        if not token:
+            raise EvidenceInputError("runtime_token_missing")
+        token_values[name] = token
+    runtime_env[SEMANTIC_LOOPBACK_RUNTIME_ENV] = str(contract_path.resolve())
+    runtime_env["COSTFLOW_SEMANTIC_API_URL"] = contract["api_url"]
+    runtime_env["COSTFLOW_SEMANTIC_CLOUD_DSN"] = source_dsn
+    runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_A_TOKEN"] = token_values["account_a"]
+    runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN"] = token_values["account_b"]
+    runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_A_SESSION_ID"] = identities["account_a"]["session_id"]
+    runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID"] = identities["account_b"]["session_id"]
+    parsed = urlsplit(contract["api_url"])
+    command = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "scripts.phase9_semantic_parity_cloud_adapter:semantic_loopback_api_app_factory",
+        "--factory",
+        "--host",
+        str(parsed.hostname),
+        "--port",
+        str(parsed.port),
+        "--log-level",
+        "warning",
+        "--no-access-log",
+    ]
+    assert_secret_free_command(command)
+    try:
+        process = popen(
+            command,
+            cwd=ROOT,
+            env=runtime_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError as exc:
+        raise EvidenceRuntimeError("semantic_loopback_start_failed") from exc
+    try:
+        health_url = f"{contract['api_url']}/health"
+        deadline = time.monotonic() + 30.0
+        while True:
+            if process.poll() is not None:
+                raise EvidenceRuntimeError("semantic_loopback_start_failed")
+            try:
+                request = urllib.request.Request(health_url, method="GET")
+                with health_open(request, timeout=2) as response:
+                    if int(getattr(response, "status", 0)) == 200:
+                        break
+            except (OSError, urllib.error.URLError):
+                pass
+            if time.monotonic() >= deadline:
+                raise EvidenceRuntimeError("semantic_loopback_health_timeout")
+            time.sleep(0.1)
+        yield runtime_env
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+
 def _safe_child_error_code(
     completed: subprocess.CompletedProcess[str],
 ) -> str | None:
@@ -856,10 +941,7 @@ def _safe_child_error_code(
             if not isinstance(payload, Mapping):
                 continue
             error_code = payload.get("error_code")
-            if (
-                isinstance(error_code, str)
-                and _SAFE_ERROR_CODE.fullmatch(error_code) is not None
-            ):
+            if isinstance(error_code, str) and _SAFE_ERROR_CODE.fullmatch(error_code) is not None:
                 return error_code
     return None
 
@@ -880,18 +962,14 @@ def _validate_legacy_widget_oracles(evidence: Mapping[str, Any]) -> None:
     for view_key in sorted(COMPOSITE_VIEW_KEYS):
         raw_view = views.get(view_key)
         if not isinstance(raw_view, Mapping):
-            raise EvidenceRuntimeError(
-                f"legacy_widget_oracle_view_missing:{view_key}"
-            )
+            raise EvidenceRuntimeError(f"legacy_widget_oracle_view_missing:{view_key}")
         binding = raw_view.get("widget_oracle_binding")
         if (
             not isinstance(binding, Mapping)
             or binding.get("oracle_identity") != calculation_identity
             or top_level.get(view_key) != binding
         ):
-            raise EvidenceRuntimeError(
-                f"legacy_widget_oracle_binding_mismatch:{view_key}"
-            )
+            raise EvidenceRuntimeError(f"legacy_widget_oracle_binding_mismatch:{view_key}")
         try:
             reference_view_surface(view_key, raw_view)
         except SemanticViewSurfaceError as exc:
@@ -911,9 +989,7 @@ def _validate_legacy_cost_code_display_oracle(
     views = evidence.get("views")
     composite = evidence.get("composite_oracle")
     if not isinstance(views, Mapping) or not isinstance(composite, Mapping):
-        raise EvidenceRuntimeError(
-            "legacy_cost_code_display_oracle_contract_missing"
-        )
+        raise EvidenceRuntimeError("legacy_cost_code_display_oracle_contract_missing")
     calculation_identity = composite.get("calculation")
     top_level = composite.get("cost_code_display_oracle")
     cost_code_view = views.get("cost_code")
@@ -922,24 +998,18 @@ def _validate_legacy_cost_code_display_oracle(
         or not isinstance(top_level, Mapping)
         or not isinstance(cost_code_view, Mapping)
     ):
-        raise EvidenceRuntimeError(
-            "legacy_cost_code_display_oracle_contract_missing"
-        )
+        raise EvidenceRuntimeError("legacy_cost_code_display_oracle_contract_missing")
     binding = cost_code_view.get("display_oracle_binding")
     if (
         not isinstance(binding, Mapping)
         or binding.get("oracle_identity") != calculation_identity
         or top_level != binding
     ):
-        raise EvidenceRuntimeError(
-            "legacy_cost_code_display_oracle_binding_mismatch"
-        )
+        raise EvidenceRuntimeError("legacy_cost_code_display_oracle_binding_mismatch")
     try:
         reference_view_surface("cost_code", cost_code_view)
     except SemanticViewSurfaceError as exc:
-        raise EvidenceRuntimeError(
-            f"legacy_cost_code_display_oracle_invalid:{exc.code}"
-        ) from exc
+        raise EvidenceRuntimeError(f"legacy_cost_code_display_oracle_invalid:{exc.code}") from exc
     _validate_legacy_oracle_artifacts(
         binding,
         calculation_identity=calculation_identity,
@@ -957,9 +1027,7 @@ def _validate_legacy_view_oracle_sources(
         or not isinstance(sources, Mapping)
         or set(sources) != set(REQUIRED_VIEW_KEYS)
     ):
-        raise EvidenceRuntimeError(
-            "legacy_view_oracle_sources_incomplete"
-        )
+        raise EvidenceRuntimeError("legacy_view_oracle_sources_incomplete")
     approved_finance_views = {
         "cost_summary",
         "metrics",
@@ -983,9 +1051,7 @@ def _validate_legacy_view_oracle_sources(
             or not isinstance(view_sources, Mapping)
             or set(view_sources) != expected_sections
         ):
-            raise EvidenceRuntimeError(
-                f"legacy_view_oracle_sections_incomplete:{view_key}"
-            )
+            raise EvidenceRuntimeError(f"legacy_view_oracle_sections_incomplete:{view_key}")
         section_payloads: dict[str, Any] = {
             "details": view.get("details"),
             "footer": view.get("footer"),
@@ -994,9 +1060,7 @@ def _validate_legacy_view_oracle_sources(
         if view_key in COMPOSITE_VIEW_KEYS:
             widget = view.get("widget_oracle")
             if not isinstance(widget, Mapping):
-                raise EvidenceRuntimeError(
-                    f"legacy_view_oracle_widget_missing:{view_key}"
-                )
+                raise EvidenceRuntimeError(f"legacy_view_oracle_widget_missing:{view_key}")
             if view_key == "cost_report":
                 action_fields = {
                     "capture_action",
@@ -1008,9 +1072,7 @@ def _validate_legacy_view_oracle_sources(
                         "legacy_view_oracle_widget_actions_missing:cost_report"
                     )
                 section_payloads["widget.data"] = {
-                    key: value
-                    for key, value in widget.items()
-                    if key not in action_fields
+                    key: value for key, value in widget.items() if key not in action_fields
                 }
                 section_payloads["widget.actions"] = {
                     key: widget[key] for key in sorted(action_fields)
@@ -1037,9 +1099,7 @@ def _validate_legacy_view_oracle_sources(
             expected_approval = (
                 _CURRENT_CLOUD_APPROVAL_REFERENCE
                 if profile == "current_cloud_architecture"
-                else REQUIRED_ORACLE_PROFILES[profile].get(
-                    "approval_reference"
-                )
+                else REQUIRED_ORACLE_PROFILES[profile].get("approval_reference")
             )
             if (
                 receipt.get("oracle_profile") != profile
@@ -1087,17 +1147,14 @@ def validate_adapter_evidence(
     if passed_rules != REQUIRED_RULE_IDS:
         raise EvidenceRuntimeError(f"{side}_rule_invocations_incomplete")
     for item in invocations:
-        if not isinstance(item, Mapping) or _HEX64.fullmatch(
-            str(item.get("result_hash") or "").lower()
-        ) is None:
+        if (
+            not isinstance(item, Mapping)
+            or _HEX64.fullmatch(str(item.get("result_hash") or "").lower()) is None
+        ):
             raise EvidenceRuntimeError(f"{side}_rule_receipt_invalid")
         if "base_oracle_profile" in item:
-            raise EvidenceRuntimeError(
-                f"{side}_base_oracle_profile_forbidden"
-            )
-        expected_metadata = oracle_rule_audit_metadata(
-            str(item.get("rule_id") or "")
-        )
+            raise EvidenceRuntimeError(f"{side}_base_oracle_profile_forbidden")
+        expected_metadata = oracle_rule_audit_metadata(str(item.get("rule_id") or ""))
         for field, expected in expected_metadata.items():
             if field not in item or item.get(field) != expected:
                 raise EvidenceRuntimeError(f"{side}_{field}_mismatch")
@@ -1156,16 +1213,18 @@ def validate_adapter_evidence(
         _validate_legacy_widget_oracles(evidence)
         _validate_legacy_cost_code_display_oracle(evidence)
     leaves = evidence.get("leaf_rows")
-    if not isinstance(leaves, list) or not leaves or any(
-        not isinstance(row, Mapping) or set(row) != set(LEAF_COMPARISON_FIELDS)
-        for row in leaves
+    if (
+        not isinstance(leaves, list)
+        or not leaves
+        or any(
+            not isinstance(row, Mapping) or set(row) != set(LEAF_COMPARISON_FIELDS)
+            for row in leaves
+        )
     ):
         raise EvidenceRuntimeError(f"{side}_leaf_contract_invalid")
     if side == "cloud":
         actual_views = evidence.get("actual_views")
-        if not isinstance(actual_views, Mapping) or set(actual_views) != set(
-            REQUIRED_VIEW_KEYS
-        ):
+        if not isinstance(actual_views, Mapping) or set(actual_views) != set(REQUIRED_VIEW_KEYS):
             raise EvidenceRuntimeError("cloud_actual_view_set_incomplete")
         for view_key, raw_view in actual_views.items():
             if (
@@ -1187,33 +1246,23 @@ def validate_adapter_evidence(
                 or not isinstance(raw_view.get("footer"), (Mapping, list))
                 or not isinstance(raw_view.get("summary"), Mapping)
                 or not str(raw_view.get("revision") or "").strip()
-                or _HEX64.fullmatch(
-                    str(raw_view.get("content_hash") or "").lower()
-                )
-                is None
+                or _HEX64.fullmatch(str(raw_view.get("content_hash") or "").lower()) is None
             ):
-                raise EvidenceRuntimeError(
-                    f"cloud_actual_view_contract_invalid:{view_key}"
-                )
+                raise EvidenceRuntimeError(f"cloud_actual_view_contract_invalid:{view_key}")
             try:
                 rebuild_actual_view_surface(view_key, raw_view)
             except SemanticViewSurfaceError as exc:
-                if (
-                    raw_view.get("surface_error") != exc.code
-                    or raw_view.get("surface_error_evidence")
-                    != dict(exc.evidence)
-                ):
+                if raw_view.get("surface_error") != exc.code or raw_view.get(
+                    "surface_error_evidence"
+                ) != dict(exc.evidence):
                     raise EvidenceRuntimeError(
                         f"cloud_actual_view_surface_binding_invalid:{view_key}:{exc.code}"
                     ) from exc
             else:
-                if (
-                    raw_view.get("surface_error") not in (None, "")
-                    or raw_view.get("surface_error_evidence") not in (None, {})
-                ):
-                    raise EvidenceRuntimeError(
-                        f"cloud_actual_view_surface_error_stale:{view_key}"
-                    )
+                if raw_view.get("surface_error") not in (None, "") or raw_view.get(
+                    "surface_error_evidence"
+                ) not in (None, {}):
+                    raise EvidenceRuntimeError(f"cloud_actual_view_surface_error_stale:{view_key}")
         clients = evidence.get("clients")
         if not isinstance(clients, Mapping) or set(clients) != {
             "account_a",
@@ -1227,9 +1276,7 @@ def validate_adapter_evidence(
                 or not isinstance(client.get("actual_views"), Mapping)
                 or set(client["actual_views"]) != set(REQUIRED_VIEW_KEYS)
             ):
-                raise EvidenceRuntimeError(
-                    f"cloud_client_view_contract_invalid:{account}"
-                )
+                raise EvidenceRuntimeError(f"cloud_client_view_contract_invalid:{account}")
         if clients["account_a"]["actual_views"] != actual_views:
             raise EvidenceRuntimeError("cloud_actual_view_account_a_mismatch")
         if {
@@ -1251,8 +1298,7 @@ def validate_adapter_evidence(
             not isinstance(raw_view_receipts, Mapping)
             or set(raw_view_receipts) != {"account_a", "account_b"}
             or any(
-                not isinstance(receipts, Mapping)
-                or set(receipts) != set(REQUIRED_VIEW_KEYS)
+                not isinstance(receipts, Mapping) or set(receipts) != set(REQUIRED_VIEW_KEYS)
                 for receipts in raw_view_receipts.values()
             )
         ):
@@ -1261,8 +1307,7 @@ def validate_adapter_evidence(
             not isinstance(runtime_manifest_receipts, Mapping)
             or set(runtime_manifest_receipts) != {"account_a", "account_b"}
             or any(
-                not isinstance(receipts, Mapping)
-                or set(receipts) != set(REQUIRED_VIEW_KEYS)
+                not isinstance(receipts, Mapping) or set(receipts) != set(REQUIRED_VIEW_KEYS)
                 for receipts in runtime_manifest_receipts.values()
             )
         ):
@@ -1270,14 +1315,8 @@ def validate_adapter_evidence(
         if any(
             not isinstance(receipt, Mapping)
             or not str(receipt.get("revision") or "").strip()
-            or _HEX64.fullmatch(
-                str(receipt.get("content_hash") or "").lower()
-            )
-            is None
-            or _HEX64.fullmatch(
-                str(receipt.get("response_hash") or "").lower()
-            )
-            is None
+            or _HEX64.fullmatch(str(receipt.get("content_hash") or "").lower()) is None
+            or _HEX64.fullmatch(str(receipt.get("response_hash") or "").lower()) is None
             for receipts in raw_view_receipts.values()
             for receipt in receipts.values()
         ):
@@ -1285,14 +1324,8 @@ def validate_adapter_evidence(
         if any(
             not isinstance(receipt, Mapping)
             or not str(receipt.get("revision") or "").strip()
-            or _HEX64.fullmatch(
-                str(receipt.get("content_hash") or "").lower()
-            )
-            is None
-            or _HEX64.fullmatch(
-                str(receipt.get("manifest_hash") or "").lower()
-            )
-            is None
+            or _HEX64.fullmatch(str(receipt.get("content_hash") or "").lower()) is None
+            or _HEX64.fullmatch(str(receipt.get("manifest_hash") or "").lower()) is None
             for receipts in runtime_manifest_receipts.values()
             for receipt in receipts.values()
         ):
@@ -1303,12 +1336,8 @@ def validate_adapter_evidence(
                 manifest_receipt = runtime_manifest_receipts[account][view_key]
                 actual_view = clients[account]["actual_views"][view_key]
                 source = actual_view.get("source")
-                source_snapshot = (
-                    source.get("snapshot") if isinstance(source, Mapping) else None
-                )
-                source_manifest = (
-                    source.get("manifest") if isinstance(source, Mapping) else None
-                )
+                source_snapshot = source.get("snapshot") if isinstance(source, Mapping) else None
+                source_manifest = source.get("manifest") if isinstance(source, Mapping) else None
                 if not isinstance(source_snapshot, Mapping) or not isinstance(
                     source_manifest, Mapping
                 ):
@@ -1317,20 +1346,13 @@ def validate_adapter_evidence(
                     )
                 if (
                     raw_receipt.get("revision") != manifest_receipt.get("revision")
-                    or raw_receipt.get("content_hash")
-                    != manifest_receipt.get("content_hash")
-                    or raw_receipt.get("revision")
-                    != source_snapshot.get("revision")
-                    or raw_receipt.get("content_hash")
-                    != source_snapshot.get("content_hash")
-                    or raw_receipt.get("response_hash")
-                    != source.get("snapshot_hash")
-                    or manifest_receipt.get("revision")
-                    != source_manifest.get("revision")
-                    or manifest_receipt.get("content_hash")
-                    != source_manifest.get("content_hash")
-                    or manifest_receipt.get("manifest_hash")
-                    != source.get("manifest_hash")
+                    or raw_receipt.get("content_hash") != manifest_receipt.get("content_hash")
+                    or raw_receipt.get("revision") != source_snapshot.get("revision")
+                    or raw_receipt.get("content_hash") != source_snapshot.get("content_hash")
+                    or raw_receipt.get("response_hash") != source.get("snapshot_hash")
+                    or manifest_receipt.get("revision") != source_manifest.get("revision")
+                    or manifest_receipt.get("content_hash") != source_manifest.get("content_hash")
+                    or manifest_receipt.get("manifest_hash") != source.get("manifest_hash")
                 ):
                     raise EvidenceRuntimeError(
                         f"cloud_runtime_manifest_snapshot_mismatch:{account}:{view_key}"
@@ -1345,11 +1367,15 @@ def validate_adapter_evidence(
             for item in requests
         ):
             raise EvidenceRuntimeError("cloud_api_trace_not_successful")
-        if not isinstance(jobs, list) or not jobs or not all(
-            isinstance(item, Mapping)
-            and item.get("status") == "succeeded"
-            and int(item.get("output_revision") or 0) > 0
-            for item in jobs
+        if (
+            not isinstance(jobs, list)
+            or not jobs
+            or not all(
+                isinstance(item, Mapping)
+                and item.get("status") == "succeeded"
+                and int(item.get("output_revision") or 0) > 0
+                for item in jobs
+            )
         ):
             raise EvidenceRuntimeError("cloud_job_trace_not_terminal")
 
@@ -1591,6 +1617,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runtime-scope", required=True, type=Path)
     parser.add_argument("--cloud-dsn-env", default="COSTFLOW_SEMANTIC_CLOUD_DSN")
     parser.add_argument("--cloud-dsn-password-file-env", default="")
+    parser.add_argument("--cloud-runtime-contract", required=True, type=Path)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--expected-tree", required=True)
     parser.add_argument("--source-archive", required=True, type=Path)
@@ -1627,6 +1654,10 @@ def main(argv: list[str] | None = None) -> int:
         runtime_manifest = _input_file_binding(
             args.runtime_manifest,
             error_code="runtime_manifest",
+        )
+        cloud_runtime_contract = _input_file_binding(
+            args.cloud_runtime_contract,
+            error_code="cloud_runtime_contract",
         )
         oracle_binding = _oracle_profile_binding(
             recognition_root=args.recognition_root,
@@ -1678,11 +1709,10 @@ def main(argv: list[str] | None = None) -> int:
             "migration_ledger": migration_ledger,
             "fixture_manifest": fixture_manifest,
             "runtime_manifest": runtime_manifest,
+            "cloud_runtime_contract": cloud_runtime_contract,
             **oracle_binding,
             "legacy_oracle_db": legacy_db_binding,
-            "mature_parent_amounts": parent_amount_binding[
-                "mature_oracle_receipt"
-            ],
+            "mature_parent_amounts": parent_amount_binding["mature_oracle_receipt"],
             "operation_inputs": _load_input_object(
                 args.operation_inputs, error_code="operation_inputs_unreadable"
             ),
@@ -1711,12 +1741,22 @@ def main(argv: list[str] | None = None) -> int:
             )
             validate_adapter_evidence(legacy, side="legacy", scenario=scenario)
             _write_new(args.legacy_out, legacy)
-            cloud = run_adapter(
-                _tracked_adapter_spec(CLOUD_ADAPTER_PATH, expected_commit=identity["commit"]),
-                scenario_path=args.scenario_out,
-                output_path=cloud_temp,
-                side="cloud",
-            )
+            with managed_semantic_loopback_runtime(
+                args.cloud_runtime_contract,
+                release_identity=identity,
+                database_fingerprint=database_fingerprint,
+                dsn_env=args.cloud_dsn_env,
+            ) as cloud_runtime_env:
+                cloud = run_adapter(
+                    _tracked_adapter_spec(
+                        CLOUD_ADAPTER_PATH,
+                        expected_commit=identity["commit"],
+                    ),
+                    scenario_path=args.scenario_out,
+                    output_path=cloud_temp,
+                    side="cloud",
+                    env=cloud_runtime_env,
+                )
             validate_adapter_evidence(cloud, side="cloud", scenario=scenario)
             cloud["postgres_binding"] = inspect_cloud_postgres(
                 dsn,
@@ -1739,7 +1779,10 @@ def main(argv: list[str] | None = None) -> int:
             "active_source_rows": len(records),
             "source_counts": PRODUCTION_SOURCE_COUNTS,
             "artifacts": {
-                "scenario": {"path": str(args.scenario_out), "sha256": _sha256_file(args.scenario_out)},
+                "scenario": {
+                    "path": str(args.scenario_out),
+                    "sha256": _sha256_file(args.scenario_out),
+                },
                 "legacy": {"path": str(args.legacy_out), "sha256": _sha256_file(args.legacy_out)},
                 "cloud": {"path": str(args.cloud_out), "sha256": _sha256_file(args.cloud_out)},
                 "gate": gate,

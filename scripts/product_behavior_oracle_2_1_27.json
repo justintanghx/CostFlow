@@ -1,35 +1,8 @@
 {
-  "schema": "costflow.product_behavior_oracle_identity.v1",
-  "status": "CONFIRMED_BY_USER",
-  "confirmation_ref": "user-confirmed-mature-local-oracle-A-2026-07-15",
+  "schema": "costflow.product_behavior_oracle_alias.v1",
+  "status": "SUPERSEDED",
+  "role": "RECOGNITION_ONLY",
   "version": "2.1.27",
-  "commit": "08a6e0c0662752ee8797a8a0af288ae02d3932a2",
-  "tree": "4edf410f21026441a88e772648a331e3187629db",
-  "tag": null,
-  "tag_status": "ABSENT_CONFIRMED",
-  "forbidden_candidate": {
-    "commit": "b2401688e5c12562d3b439b6ff02120d29de2879",
-    "tree": "c6a60873c4fa9e450b5c8b61e78155f892022c19",
-    "reason": "same displayed version but descends through full-cloud migration preparation"
-  },
-  "assets": [
-    {
-      "path": "C:\\Users\\thuai\\AppData\\Local\\CostFlow\\packages\\CostFlow-2.1.27-full.nupkg",
-      "size": 172970548,
-      "sha256": "B69C1B85CD495373CBA1D5D640EE35D43462BD2B11D2B6133316D5C78DDB69C5",
-      "package_version": "2.1.27",
-      "embedded_executable": {
-        "path": "lib/app/CostFlow.exe",
-        "size": 29942384,
-        "sha256": "DF5BBD94D6737DA82AFA9CE254BAE797B1B7723E4B901FAE5B1B8B2ADF975E1B"
-      },
-      "signature": {
-        "status": "Valid",
-        "signer_thumbprint": "2D7A1F425746897E3198E219FA86989BE5392B6C",
-        "signer_subject": "CN=汤怀鑫·Cost工作室, O=汤怀鑫·Cost工作室, C=CN"
-      },
-      "source_commit_binding": "UNBOUND",
-      "usage": "AUXILIARY_ISOLATED_UI_ONLY"
-    }
-  ]
+  "replacement": "scripts/product_behavior_oracle_2_2_0.json",
+  "reason": "2.2.0 is the approved PRODUCT feature baseline; 2.1.27 remains recognition-only provenance"
 }

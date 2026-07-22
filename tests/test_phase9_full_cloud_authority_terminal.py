@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,7 +70,11 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
             "token_a_env": "AUTHORITY_TOKEN_A",
             "token_b_env": "AUTHORITY_TOKEN_B",
             "token_denied_env": "AUTHORITY_TOKEN_DENIED",
-            "sessions": {"a": "session-a", "b": "session-b", "denied": "session-denied"},
+            "sessions": {
+                "a": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "b": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "denied": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            },
             "project_id": "project-1",
         },
         "ui_runtime": {},
@@ -101,6 +106,46 @@ def _scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, di
     }
     raw["shipping_registry"] = authority._shipping_registry_binding()
     raw["ui_driver_binding"] = authority._fixed_ui_driver_descriptor()
+    runtime_contract_path = tmp_path / "semantic-loopback-runtime.json"
+    runtime_contract_path.write_text(
+        json.dumps(
+            {
+                "schema": "costflow.semantic_loopback_runtime.v1",
+                "formal_terminal": True,
+                "release_identity": raw["binding"],
+                "api_url": raw["runtime"]["api_url"],
+                "dsn_env": raw["runtime"]["dsn_env"],
+                "database_fingerprint": raw["binding"]["database_fingerprint"],
+                "org_id": "local",
+                "project_id": raw["runtime"]["project_id"],
+                "identities": {
+                    "account_a": {
+                        "user_id": "11111111-1111-4111-8111-111111111111",
+                        "role": "super_admin",
+                        "token_env": raw["runtime"]["token_a_env"],
+                        "session_id": raw["runtime"]["sessions"]["a"],
+                    },
+                    "account_b": {
+                        "user_id": "22222222-2222-4222-8222-222222222222",
+                        "role": "editor",
+                        "token_env": raw["runtime"]["token_b_env"],
+                        "session_id": raw["runtime"]["sessions"]["b"],
+                    },
+                    "denied": {
+                        "user_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                        "role": "guest",
+                        "token_env": raw["runtime"]["token_denied_env"],
+                        "session_id": raw["runtime"]["sessions"]["denied"],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    raw["runtime"]["managed_runtime_contract"] = {
+        "path": str(runtime_contract_path),
+        "sha256": _sha256(runtime_contract_path),
+    }
     ramp_contract_path = tmp_path / "phase3-ramp-staging-contract.json"
     ramp_contract_path.write_text(
         json.dumps(
@@ -181,6 +226,47 @@ def test_source_contract_is_derived_from_shipping_registries() -> None:
     assert contract["views"] == sorted(CLOUD_VIEW_PATHS)
     assert contract["cardinality"] == {"imports": 11, "mutations": 63, "jobs": 10, "views": 14}
     assert contract["currency_authority"] == "USD"
+
+
+def test_prepare_import_fixture_set_generates_all_real_server_parser_inputs(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "full-cloud-import-fixtures"
+
+    manifest = authority.prepare_import_fixture_set(output)
+
+    assert manifest["schema"] == "costflow.full_cloud_import_fixture_set.v1"
+    assert [row["import_type"] for row in manifest["imports"]] == source_contract()["imports"]
+    assert len(manifest["imports"]) == 11
+    assert all(row["parsed_row_count"] == 1 for row in manifest["imports"])
+    assert all(Path(row["file"]).is_file() for row in manifest["imports"])
+    assert all(_sha256(Path(row["file"])) == row["sha256"] for row in manifest["imports"])
+    ramp = next(row for row in manifest["imports"] if row["import_type"] == "source_ramp")
+    assert {
+        key: ramp[key] for key in ("import_mode", "form_key", "snapshot_mode", "identity_version")
+    } == {
+        "import_mode": "snapshot",
+        "form_key": "other_ramp",
+        "snapshot_mode": "complete_form",
+        "identity_version": "ramp.identity.v2",
+    }
+    manifest_path = output / "fixture-manifest.json"
+    assert json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
+
+    with pytest.raises(TerminalInputError, match="terminal_output_exists"):
+        authority.prepare_import_fixture_set(output)
+
+
+def test_main_prepares_import_fixture_set_without_terminal_execution(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "cli-fixtures"
+
+    assert main(["--prepare-import-fixtures", str(output)]) == 0
+
+    manifest = json.loads((output / "fixture-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema"] == authority.IMPORT_FIXTURE_SET_SCHEMA
+    assert len(manifest["imports"]) == 11
 
 
 def test_shipping_reachability_receipt_mechanically_proves_cloud_entry_guards() -> None:
@@ -285,6 +371,63 @@ def test_prepare_mode_generates_exact_matrices_from_shipping_registries(
     assert set(load_scenario(output).ramp_receipts) == set(authority.RAMP_FORM_INPUTS)
 
 
+def test_prepare_mode_accepts_only_bound_generated_fixture_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _path, raw = _scenario(tmp_path, monkeypatch)
+    fixture_root = tmp_path / "generated-fixtures"
+    fixture_manifest = authority.prepare_import_fixture_set(fixture_root)
+    fixture_manifest_path = fixture_root / "fixture-manifest.json"
+    fixture_manifest_sha256 = _sha256(fixture_manifest_path)
+    raw["binding"]["fixture_manifest_sha256"] = fixture_manifest_sha256
+    runtime_contract_path = Path(raw["runtime"]["managed_runtime_contract"]["path"])
+    runtime_contract = json.loads(runtime_contract_path.read_text(encoding="utf-8"))
+    runtime_contract["release_identity"] = raw["binding"]
+    runtime_contract_path.write_text(json.dumps(runtime_contract), encoding="utf-8")
+    raw["runtime"]["managed_runtime_contract"]["sha256"] = _sha256(runtime_contract_path)
+    for receipt in raw["ramp_receipts"]:
+        receipt_path = Path(receipt["path"])
+        payload = json.loads(receipt_path.read_text(encoding="utf-8"))
+        payload["binding"] = raw["binding"]
+        receipt_path.write_text(json.dumps(payload), encoding="utf-8")
+    seed = {
+        "schema": SCHEMA,
+        "binding": raw["binding"],
+        "runtime": raw["runtime"],
+        "ui_runtime": raw["ui_runtime"],
+        "prepare_inputs": {
+            "fixture_manifest": {
+                "path": str(fixture_manifest_path),
+                "sha256": fixture_manifest_sha256,
+            }
+        },
+    }
+    seed_path = tmp_path / "prepare-seed-from-fixtures.json"
+    seed_path.write_text(json.dumps(seed), encoding="utf-8")
+    output = tmp_path / "prepared-from-fixtures.json"
+
+    prepared = authority.prepare_scenario(
+        seed_path,
+        output,
+        ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
+        ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
+    )
+
+    assert prepared["imports"] == fixture_manifest["imports"]
+    tampered = json.loads(fixture_manifest_path.read_text(encoding="utf-8"))
+    tampered["imports"][0]["parsed_row_count"] = 2
+    fixture_manifest_path.write_text(json.dumps(tampered), encoding="utf-8")
+    second_output = tmp_path / "prepared-from-tampered-fixtures.json"
+    with pytest.raises(TerminalInputError, match="fixture_manifest_hash_mismatch"):
+        authority.prepare_scenario(
+            seed_path,
+            second_output,
+            ramp_staging_contract_path=Path(raw["ramp_staging_contract"]["path"]),
+            ramp_receipt_paths={row["form_key"]: Path(row["path"]) for row in raw["ramp_receipts"]},
+        )
+
+
 def test_scenario_rejects_caller_driver_and_missing_ramp_receipt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -299,6 +442,27 @@ def test_scenario_rejects_caller_driver_and_missing_ramp_receipt(
     raw["ramp_receipts"].pop()
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(TerminalInputError, match="ramp_receipts_matrix_mismatch"):
+        load_scenario(path)
+
+
+def test_scenario_binds_managed_loopback_runtime_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path, raw = _scenario(tmp_path, monkeypatch)
+
+    scenario = load_scenario(path)
+
+    assert scenario.runtime_contract_path == Path(
+        raw["runtime"]["managed_runtime_contract"]["path"]
+    ).resolve()
+    contract_path = scenario.runtime_contract_path
+    payload = json.loads(contract_path.read_text(encoding="utf-8"))
+    payload["release_identity"]["commit"] = "f" * 40
+    contract_path.write_text(json.dumps(payload), encoding="utf-8")
+    raw["runtime"]["managed_runtime_contract"]["sha256"] = _sha256(contract_path)
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(TerminalInputError, match="runtime_release_identity_mismatch"):
         load_scenario(path)
 
 
@@ -492,6 +656,57 @@ def test_formal_cli_checks_checkout_before_runtime_or_output_creation(
         == 2
     )
     assert not output_dir.exists()
+
+
+def test_formal_cli_manages_bound_loopback_runtime_around_terminal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    scenario = SimpleNamespace(
+        binding={"database_fingerprint": "c" * 64},
+        api_url="http://127.0.0.1:8765",
+        dsn="postgresql://u:p@127.0.0.1/costflow_semantic_test",
+        runtime_contract_path=tmp_path / "runtime-contract.json",
+        runtime_dsn_env="AUTHORITY_TEST_DSN",
+    )
+    monkeypatch.setattr(authority, "load_scenario", lambda _path: scenario)
+    monkeypatch.setattr(authority, "_assert_clean_checkout", lambda _binding: None)
+
+    @contextmanager
+    def managed(path, **kwargs):
+        assert path == scenario.runtime_contract_path
+        assert kwargs["release_identity"] == scenario.binding
+        assert kwargs["database_fingerprint"] == "c" * 64
+        events.append("runtime-start")
+        try:
+            yield {}
+        finally:
+            events.append("runtime-stop")
+
+    monkeypatch.setattr(authority, "managed_semantic_loopback_runtime", managed)
+    monkeypatch.setattr(authority, "RealHttp", lambda _url: object())
+    monkeypatch.setattr(authority, "RealPostgres", lambda _dsn: object())
+    monkeypatch.setattr(authority, "RealUiDriver", lambda **_kwargs: object())
+
+    def terminal(*_args, **_kwargs):
+        events.append("terminal")
+        return {"ready": True}
+
+    monkeypatch.setattr(authority, "run_terminal", terminal)
+
+    assert (
+        main(
+            [
+                "--scenario",
+                str(tmp_path / "scenario.json"),
+                "--output-dir",
+                str(tmp_path / "output"),
+            ]
+        )
+        == 0
+    )
+    assert events == ["runtime-start", "terminal", "runtime-stop"]
 
 
 def test_checkout_binding_requires_clean_exact_head_and_tree(

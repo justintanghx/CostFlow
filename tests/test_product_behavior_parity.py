@@ -125,9 +125,7 @@ def _mini_contract(repo: Path | None = None, ref: str | None = None) -> dict:
             "reference_evidence": {
                 "role": "RECOGNITION_ONLY",
                 "file_name": "old-reference-observations-r2.json",
-                "sha256": (
-                    "EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627"
-                ),
+                "sha256": ("EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627"),
             },
         },
         "forbidden_product_feature_baseline_versions": ["2.1.27", "2.2.1"],
@@ -279,9 +277,7 @@ def _write_runtime_manifest_inputs(
     contract: dict,
 ) -> tuple[Path, Path, Path, Path]:
     old_inventory = gate.build_entry_inventory(repo=repo, ref=old_commit, contract=contract)
-    current_inventory = gate.build_entry_inventory(
-        repo=repo, ref=current_commit, contract=contract
-    )
+    current_inventory = gate.build_entry_inventory(repo=repo, ref=current_commit, contract=contract)
     old_path = tmp_path / "old-entry-inventory.json"
     current_path = tmp_path / "current-entry-inventory.json"
     decisions_path = tmp_path / "decisions.json"
@@ -319,14 +315,12 @@ def test_runtime_required_manifest_keeps_v2_2_0_inventory_reference_only(
 ) -> None:
     repo, old_commit, _old_tree, current_commit, _current_tree = history_repo
     contract = _mini_contract(repo, old_commit)
-    old_path, current_path, decisions_path, evidence_map_path = (
-        _write_runtime_manifest_inputs(
-            tmp_path,
-            repo=repo,
-            old_commit=old_commit,
-            current_commit=current_commit,
-            contract=contract,
-        )
+    old_path, current_path, decisions_path, evidence_map_path = _write_runtime_manifest_inputs(
+        tmp_path,
+        repo=repo,
+        old_commit=old_commit,
+        current_commit=current_commit,
+        contract=contract,
     )
 
     manifest = gate.build_runtime_required_manifest(
@@ -381,9 +375,7 @@ def _formal_business_binding(
         "source_archive_path": str(input_files["source_archive"].resolve()),
         "source_archive_sha256": str(descriptors["source_archive"]["sha256"]),
         "migration_ledger_hash": str(descriptors["migration_ledger"]["sha256"]),
-        "canonical_snapshot_sha256": str(
-            descriptors["canonical_snapshot"]["sha256"]
-        ),
+        "canonical_snapshot_sha256": str(descriptors["canonical_snapshot"]["sha256"]),
         "fixture_manifest_sha256": str(descriptors["fixture_manifest"]["sha256"]),
         "runtime_manifest_sha256": str(descriptors["runtime_manifest"]["sha256"]),
         "oracle_profile_hash": "e" * 64,
@@ -426,14 +418,12 @@ def test_runtime_required_manifest_rejects_shrinking_and_forged_evidence_hash(
 ) -> None:
     repo, old_commit, _old_tree, current_commit, _current_tree = history_repo
     contract = _mini_contract(repo, old_commit)
-    old_path, current_path, decisions_path, evidence_map_path = (
-        _write_runtime_manifest_inputs(
-            tmp_path,
-            repo=repo,
-            old_commit=old_commit,
-            current_commit=current_commit,
-            contract=contract,
-        )
+    old_path, current_path, decisions_path, evidence_map_path = _write_runtime_manifest_inputs(
+        tmp_path,
+        repo=repo,
+        old_commit=old_commit,
+        current_commit=current_commit,
+        contract=contract,
     )
     manifest = gate.build_runtime_required_manifest(
         repo=repo,
@@ -591,6 +581,126 @@ def test_obsolete_local_architecture_requires_an_explicit_user_decision() -> Non
     assert status == "OBSOLETE_LOCAL_ARCHITECTURE"
     assert decision is not None
     assert gate._decision_for(identity, {}) == ("MISSING_OR_DRIFTED", None)
+
+
+def test_shipped_product_oracle_identity_uses_approved_v2_2_0_feature_baseline() -> None:
+    repo = Path(__file__).parents[1]
+    contract = json.loads(
+        (repo / "scripts" / "product_behavior_parity_contract_v1.json").read_text(encoding="utf-8")
+    )
+    identity_path = repo / "scripts" / "product_behavior_oracle_2_2_0.json"
+    identity = json.loads(identity_path.read_text(encoding="utf-8"))
+
+    validation = gate.validate_oracle_identity(
+        repo=repo,
+        old_ref=contract["feature_baseline"]["commit"],
+        identity=identity,
+        contract=contract,
+    )
+
+    assert validation["valid"] is True, validation["errors"]
+    assert validation["binding"] == {
+        "role": "PRODUCT_FEATURE_BASELINE",
+        "evidence_mode": "STATIC_REFERENCE_ONLY",
+        "version": "2.2.0",
+        "commit": "265c93fef12035a72bce302b5893c74e7985a879",
+        "tree": "bf7be04e6233a6638cdacbd2206dafef0a1e9759",
+        "tag": "v2.2.0-phase9",
+    }
+    superseded = json.loads(
+        (repo / "scripts" / "product_behavior_oracle_2_1_27.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert superseded == {
+        "schema": "costflow.product_behavior_oracle_alias.v1",
+        "status": "SUPERSEDED",
+        "role": "RECOGNITION_ONLY",
+        "version": "2.1.27",
+        "replacement": "scripts/product_behavior_oracle_2_2_0.json",
+        "reason": (
+            "2.2.0 is the approved PRODUCT feature baseline; "
+            "2.1.27 remains recognition-only provenance"
+        ),
+    }
+
+
+def test_static_inventory_uses_stable_control_id_across_module_relocation(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "stable-control-repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "costflow").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_placeholder.py").write_text(
+        "def test_placeholder(): pass\n", encoding="utf-8"
+    )
+    old_file = repo / "costflow" / "old_window.py"
+    old_file.write_text(
+        "def build():\n"
+        "    button = QPushButton('Run')\n"
+        "    button.setProperty('costflow_action_id', 'jobs.run')\n"
+        "    return button\n",
+        encoding="utf-8",
+    )
+    old_commit, _old_tree = _commit(repo, "old-control-location")
+    old_file.unlink()
+    new_file = repo / "costflow" / "controllers" / "jobs.py"
+    new_file.parent.mkdir()
+    new_file.write_text(
+        "class JobController:\n"
+        "    def build(self):\n"
+        "        action = QPushButton('Run job')\n"
+        "        action.setProperty('costflow_action_id', 'jobs.run')\n"
+        "        return action\n",
+        encoding="utf-8",
+    )
+    current_commit, _current_tree = _commit(repo, "new-control-location")
+    contract = {"inventory_categories": ["button"]}
+
+    old = gate.collect_static_inventory(repo=repo, ref=old_commit, contract=contract)
+    current = gate.collect_static_inventory(repo=repo, ref=current_commit, contract=contract)
+
+    assert old["errors"] == current["errors"] == []
+    assert [row["id"] for row in old["entries"]] == ["static:button:stable:jobs.run:occurrence-1"]
+    assert [row["id"] for row in current["entries"]] == [
+        "static:button:stable:jobs.run:occurrence-1"
+    ]
+    assert old["entries"][0]["fingerprint"] != current["entries"][0]["fingerprint"]
+
+
+def test_static_inventory_does_not_treat_runtime_action_id_variable_as_stable(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "dynamic-control-repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "costflow").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_placeholder.py").write_text(
+        "def test_placeholder(): pass\n", encoding="utf-8"
+    )
+    for name in ("menu", "toolbar"):
+        (repo / "costflow" / f"{name}.py").write_text(
+            "def build(label, action_id):\n"
+            "    action = QAction(label)\n"
+            "    action.setProperty('costflow_action_id', action_id)\n"
+            "    return action\n",
+            encoding="utf-8",
+        )
+    commit, _tree = _commit(repo, "dynamic-control-ids")
+
+    inventory = gate.collect_static_inventory(
+        repo=repo,
+        ref=commit,
+        contract={"inventory_categories": ["qaction"]},
+    )
+
+    assert inventory["errors"] == []
+    assert len(inventory["entries"]) == 2
+    assert all(":stable:" not in row["id"] for row in inventory["entries"])
+
 
 def _runner_evidence(
     commit: str,
@@ -971,9 +1081,7 @@ def test_gate_rejects_unconfirmed_or_nonbaseline_feature_oracle(
 def test_release_product_contract_uses_exact_v2_2_0_static_feature_baseline() -> None:
     repo = Path(__file__).parents[1]
     contract = json.loads(
-        (repo / "scripts" / "product_behavior_parity_contract_v1.json").read_text(
-            encoding="utf-8"
-        )
+        (repo / "scripts" / "product_behavior_parity_contract_v1.json").read_text(encoding="utf-8")
     )
     baseline = contract["feature_baseline"]
     recognition = contract["recognition_provenance"]
@@ -1000,9 +1108,7 @@ def test_release_product_contract_uses_exact_v2_2_0_static_feature_baseline() ->
         "reference_evidence": {
             "role": "RECOGNITION_ONLY",
             "file_name": "old-reference-observations-r2.json",
-            "sha256": (
-                "EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627"
-            ),
+            "sha256": ("EB534309F72E65D6AD203A62BAABAE5FB8E7467FA979913D0D3BA75BBC2B5627"),
         },
     }
     identity = {
@@ -1272,8 +1378,7 @@ def test_static_inventory_uses_explicit_qaction_semantic_id() -> None:
     matching = [
         row.as_dict()
         for row in visitor.entries
-        if row.category == "qaction"
-        and row.attributes.get("action_id") == "language.toggle"
+        if row.category == "qaction" and row.attributes.get("action_id") == "language.toggle"
     ]
     assert len(matching) == 1
     assert ":language.toggle:occurrence-" in matching[0]["id"]
@@ -1307,10 +1412,7 @@ def test_static_inventory_excludes_synthetic_test_qt_controls(monkeypatch) -> No
         contract={"inventory_categories": ["button", "ui_test"]},
     )
 
-    assert {
-        (row["category"], row["attributes"]["path"])
-        for row in inventory["entries"]
-    } == {
+    assert {(row["category"], row["attributes"]["path"]) for row in inventory["entries"]} == {
         ("button", "costflow/views/real.py"),
         ("ui_test", "tests/test_fake_ui.py"),
     }
@@ -1403,17 +1505,14 @@ def test_entry_inventory_marks_only_confirmed_read_only_crud_not_applicable(
         "view:flow:restore",
     }
     assert all(
-        row["classification"] == "NOT_APPLICABLE"
-        for row in inventory["not_applicable_operations"]
+        row["classification"] == "NOT_APPLICABLE" for row in inventory["not_applicable_operations"]
     )
 
 
 def test_oracle_inventory_carries_owner_binding_for_duplicate_jump_labels() -> None:
     repo = Path(__file__).parents[1]
     contract = json.loads(
-        (repo / "scripts" / "product_behavior_parity_contract_v1.json").read_text(
-            encoding="utf-8"
-        )
+        (repo / "scripts" / "product_behavior_parity_contract_v1.json").read_text(encoding="utf-8")
     )
 
     inventory = gate.build_entry_inventory(
@@ -1437,9 +1536,7 @@ def test_oracle_inventory_carries_owner_binding_for_duplicate_jump_labels() -> N
         "costflow/views/payment_widget.py",
         "costflow/views/budget_workbook.py",
     }
-    assert any(
-        row["static_attributes"].get("translation_key") == "wd.budget.jump" for row in rows
-    )
+    assert any(row["static_attributes"].get("translation_key") == "wd.budget.jump" for row in rows)
     assert any(row["static_attributes"].get("label_or_key") == "跳转项目 ▾" for row in rows)
     assert all(not row["static_attributes"].get("action_id") for row in rows)
 
@@ -1545,9 +1642,7 @@ def test_not_applicable_operations_remain_explicit_in_terminal_matrix(
         contract=contract,
     )
 
-    not_applicable = [
-        row for row in report["entry_operation_matrix"] if row.get("applicability")
-    ]
+    not_applicable = [row for row in report["entry_operation_matrix"] if row.get("applicability")]
     assert {row["operation_id"] for row in not_applicable} == {
         "view:flow:create",
         "view:flow:delete",
@@ -1738,9 +1833,7 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     assert report["coverage"]["operations"]["percent"] == 100
     assert report["coverage"]["scenarios"]["percent"] == 100
     assert report["references"]["feature_inventory"]["version"] == "2.2.0"
-    assert report["references"]["feature_inventory"]["evidence_mode"] == (
-        "STATIC_REFERENCE_ONLY"
-    )
+    assert report["references"]["feature_inventory"]["evidence_mode"] == ("STATIC_REFERENCE_ONLY")
     assert report["references"]["recognition"]["version"] == "2.1.27"
     assert report["references"]["recognition"]["rule_ids"] == [
         "recognition.project",
@@ -1760,9 +1853,9 @@ def test_candidate_behavior_is_independently_green_without_old_runtime_signed_or
     assert "performance_target" not in candidate_keys
     assert "slowest_top_n" not in candidate_keys
 
-    Path(
-        business_evidence["producer_inputs"]["canonical_snapshot"]["path"]
-    ).write_bytes(b"tampered\n")
+    Path(business_evidence["producer_inputs"]["canonical_snapshot"]["path"]).write_bytes(
+        b"tampered\n"
+    )
     tampered = gate.evaluate_product_behavior(
         repo=repo,
         old_ref=old_commit,
