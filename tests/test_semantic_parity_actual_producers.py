@@ -223,7 +223,7 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
     operation_ids: list[str] = []
     idempotency_keys: list[str] = []
     submitted_project_ids: list[list[str]] = []
-    waited: list[str] = []
+    drained: list[str] = []
 
     def submit(_url, *, path, body=None, operation_id, **kwargs):
         if path.startswith("/jobs/run-once?"):
@@ -251,8 +251,9 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
         submitted_project_ids.append(list(body["project_ids"]))
         return 202, {"job_id": f"job-{job_type}"}, {}
 
-    def wait(_dsn, *, run_id):
-        waited.append(run_id)
+    def drain(*, dsn, run_id, **_kwargs):
+        assert dsn == "postgresql://127.0.0.1/costflow_semantic_test"
+        drained.append(run_id)
         return [
             {
                 "job_id": f"job-{job_type}",
@@ -264,7 +265,7 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
         ]
 
     monkeypatch.setattr(cloud, "_http_json", submit)
-    monkeypatch.setattr(cloud, "_wait_for_operation_jobs", wait)
+    monkeypatch.setattr(cloud, "_drain_operation_jobs", drain)
     monkeypatch.setattr(
         cloud,
         "_authoritative_rollup_project_ids",
@@ -287,7 +288,7 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
     assert execution_timeouts == [cloud._RUN_JOB_WAIT_TIMEOUT_SECONDS] * len(
         cloud._BASELINE_JOB_TYPES
     )
-    assert len(waited) == len(cloud._BASELINE_JOB_TYPES)
+    assert len(drained) == len(cloud._BASELINE_JOB_TYPES)
     assert [row["job_type"] for row in receipts] == list(cloud._BASELINE_JOB_TYPES)
     assert len({row["job_id"] for row in receipts}) == len(receipts)
     assert [
@@ -360,6 +361,57 @@ def test_cloud_mutation_executes_exact_returned_job_set(monkeypatch) -> None:
     assert trace[0]["job_ids"] == ["job-a", "job-b"]
     with pytest.raises(cloud.ProducerInputError, match="cloud_mutation_queued_jobs_invalid"):
         cloud._response_queued_job_ids({"queued_jobs": [{"job_id": ""}]})
+
+
+def test_cloud_job_drain_executes_transitive_queued_jobs(monkeypatch) -> None:
+    first = {
+        "job_id": "job-original",
+        "operation_id": "semantic-run:mutation",
+        "job_type": "scan_cost_code_projection_changes",
+        "status": "succeeded",
+        "output_revision": 7,
+    }
+    derived_queued = {
+        "job_id": "job-derived",
+        "operation_id": "semantic-run:mutation:derived",
+        "job_type": "recalculate_project_rollups",
+        "status": "queued",
+        "output_revision": None,
+    }
+    derived_succeeded = {
+        **derived_queued,
+        "status": "succeeded",
+        "output_revision": 8,
+    }
+    snapshots = [[first, derived_queued], [first, derived_succeeded]]
+    executed: list[dict[str, object]] = []
+
+    def read(_dsn, *, run_id):
+        assert run_id == "semantic-run"
+        return snapshots.pop(0)
+
+    def execute(**kwargs):
+        executed.append(dict(kwargs))
+        return [{"job_id": "job-derived", "status": "succeeded"}]
+
+    monkeypatch.setattr(cloud, "_read_operation_jobs", read)
+    monkeypatch.setattr(cloud, "_execute_target_jobs", execute)
+
+    jobs = cloud._drain_operation_jobs(
+        dsn="postgresql://127.0.0.1/costflow_semantic_test",
+        api_url="http://127.0.0.1:8000",
+        token="token",
+        actor_session_id="session",
+        run_id="semantic-run",
+        phase="operation_barrier",
+        api_trace=[],
+    )
+
+    assert jobs == [first, derived_succeeded]
+    assert len(executed) == 1
+    assert executed[0]["job_ids"] == ["job-derived"]
+    assert executed[0]["abstract_operation"] == "transitive_projection_execution"
+    assert executed[0]["operation_id"] == "semantic-run:drain:1"
 
 
 def test_cloud_cross_account_view_equality_ignores_receipt_time_and_user_preferences() -> None:
@@ -944,16 +996,16 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     restored_baseline = source.index("restored_baseline_jobs = _run_baseline_projection_jobs(")
     postgres_readback = source.index("pg = _pg_readback(")
     view_reads = source.index("raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}")
-    wait_positions = [
+    drain_positions = [
         index
         for index in range(len(source))
-        if source.startswith("_wait_for_operation_jobs(", index)
+        if source.startswith("_drain_operation_jobs(", index)
     ]
 
     assert finance_cleanup < restored_baseline < postgres_readback < view_reads
-    assert len(wait_positions) == 2
-    assert wait_positions[0] < finance_setup
-    assert finance_setup < wait_positions[1] < finance_readback < view_reads
+    assert len(drain_positions) == 2
+    assert drain_positions[0] < finance_setup
+    assert finance_setup < drain_positions[1] < finance_readback < view_reads
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:

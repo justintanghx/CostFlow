@@ -1903,6 +1903,16 @@ def _wait_for_operation_jobs(dsn: str, *, run_id: str) -> list[dict[str, Any]]:
         return _wait_for_run_jobs(cur, run_id=run_id)
 
 
+def _read_operation_jobs(dsn: str, *, run_id: str) -> list[dict[str, Any]]:
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        return _read_run_jobs(cur, run_id=run_id)
+
+
 def _assert_clean_fixture_scope(dsn: str) -> None:
     """Fail closed when a prior semantic run leaked into the production-parity scope."""
     try:
@@ -2078,6 +2088,7 @@ def _execute_target_jobs(
     abstract_operation: str,
     phase: str,
     api_trace: list[dict[str, Any]],
+    timeout_seconds: float = _RUN_JOB_WAIT_TIMEOUT_SECONDS,
 ) -> list[dict[str, Any]]:
     """Run one exact response-bound job set before terminal readback."""
 
@@ -2103,7 +2114,7 @@ def _execute_target_jobs(
         token=token,
         actor_session_id=actor_session_id,
         operation_id=execute_operation_id,
-        timeout_seconds=_RUN_JOB_WAIT_TIMEOUT_SECONDS,
+        timeout_seconds=timeout_seconds,
     )
     execute_items = execute_response.get("items")
     item_by_id = (
@@ -2143,6 +2154,56 @@ def _execute_target_jobs(
         }
     )
     return [item_by_id[job_id] for job_id in clean_job_ids]
+
+
+def _drain_operation_jobs(
+    *,
+    dsn: str,
+    api_url: str,
+    token: str,
+    actor_session_id: str,
+    run_id: str,
+    phase: str,
+    api_trace: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Execute the complete transitive job closure for one semantic run."""
+
+    deadline = time.monotonic() + _RUN_JOB_WAIT_TIMEOUT_SECONDS
+    known_job_ids: dict[tuple[str, str], str] = {}
+    round_number = 0
+    while True:
+        jobs = _read_operation_jobs(dsn, run_id=run_id)
+        if not jobs:
+            return []
+        _merge_run_job_identities(known_job_ids, jobs)
+        queued_job_ids: list[str] = []
+        for row in jobs:
+            state = str(row.get("status") or "")
+            if state == "succeeded":
+                if int(row.get("output_revision") or 0) < 1:
+                    raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+                continue
+            if state == "queued":
+                queued_job_ids.append(str(row.get("job_id") or "").strip())
+                continue
+            raise ProducerInputError("cloud_postgres_jobs_not_terminal")
+        if not queued_job_ids:
+            return jobs
+        remaining_seconds = deadline - time.monotonic()
+        if remaining_seconds <= 0:
+            raise ProducerInputError("cloud_postgres_jobs_timeout")
+        round_number += 1
+        _execute_target_jobs(
+            api_url=api_url,
+            token=token,
+            actor_session_id=actor_session_id,
+            operation_id=f"{run_id}:drain:{round_number}",
+            job_ids=queued_job_ids,
+            abstract_operation="transitive_projection_execution",
+            phase=phase,
+            api_trace=api_trace,
+            timeout_seconds=remaining_seconds,
+        )
 
 
 def _response_queued_job_ids(response: Mapping[str, Any]) -> list[str]:
@@ -2230,7 +2291,15 @@ def _run_baseline_projection_jobs(
             phase="baseline",
             api_trace=api_trace,
         )
-        jobs = _wait_for_operation_jobs(dsn, run_id=run_id)
+        jobs = _drain_operation_jobs(
+            dsn=dsn,
+            api_url=api_url,
+            token=token,
+            actor_session_id=actor_session_id,
+            run_id=run_id,
+            phase="baseline",
+            api_trace=api_trace,
+        )
         matching = [row for row in jobs if str(row.get("job_id") or "") == job_id]
         if len(matching) != 1 or str(matching[0].get("status") or "") != "succeeded":
             raise ProducerInputError("cloud_baseline_job_not_terminal")
@@ -3376,7 +3445,15 @@ def main(argv: list[str] | None = None) -> int:
         # jobs before installing the run-scoped financial source facts so the
         # fixture is measured by rollup jobs, not overwritten by an older
         # whole-source projection task.
-        _wait_for_operation_jobs(dsn, run_id=run_id)
+        _drain_operation_jobs(
+            dsn=dsn,
+            api_url=api_url,
+            token=tokens["account_a"],
+            actor_session_id=sessions["account_a"],
+            run_id=run_id,
+            phase="operation_barrier",
+            api_trace=api_trace,
+        )
         if contract_primary_target is None:
             raise ProducerInputError("contract_authoritative_readback_missing")
         cost_code_fixture_cleanup = _cleanup_cost_code_operation_fixtures(
@@ -3396,7 +3473,15 @@ def main(argv: list[str] | None = None) -> int:
             # run-scoped job/readback barrier before any authoritative view read so
             # a clean database behaves identically to a retry after the worker has
             # caught up.
-            _wait_for_operation_jobs(dsn, run_id=run_id)
+            _drain_operation_jobs(
+                dsn=dsn,
+                api_url=api_url,
+                token=tokens["account_a"],
+                actor_session_id=sessions["account_a"],
+                run_id=run_id,
+                phase="finance_barrier",
+                api_trace=api_trace,
+            )
             offprocess_operation_records = _semantic_records(
                 operation_responses["offprocess_payments"],
                 source="operation:offprocess_payments",
