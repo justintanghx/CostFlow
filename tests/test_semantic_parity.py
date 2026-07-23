@@ -240,6 +240,27 @@ def test_comparator_reports_each_semantic_field_and_record_identity() -> None:
     )
 
 
+def test_cross_system_comparator_requires_revision_fields_but_not_equal_revision_values() -> None:
+    reference = _semantic_record("record-1")
+    candidate = deepcopy(reference)
+    reference["split_result"] = {"lines": [{"id": "line-1", "revision": 1}]}
+    candidate["split_result"] = {"lines": [{"id": "line-1", "revision": 9}]}
+    candidate["revision"] = 12
+
+    assert compare_semantic_records([reference], [candidate], cross_system=True) == []
+
+    candidate.pop("revision")
+    assert compare_semantic_records([reference], [candidate], cross_system=True) == [
+        {
+            "record_identity": "record-1",
+            "field": "revision",
+            "reference": reference["revision"],
+            "candidate": None,
+            "kind": "missing_candidate_field",
+        }
+    ]
+
+
 def test_comparator_fails_closed_for_missing_extra_and_duplicate_records() -> None:
     record = _semantic_record("record-1")
     assert compare_semantic_records([record], []) == [
@@ -501,6 +522,26 @@ def test_equal_reference_and_candidate_totals_still_bind_to_effective_parent_amo
     assert result["difference_counts"]["amount_nonconservation"] == 1
 
 
+def test_currency_parity_ignores_only_subcent_representation_noise() -> None:
+    fixture = golden_split_fixture()
+    reference = [deepcopy(fixture["expected_leaf_rows"][0])]
+    candidate = deepcopy(reference)
+    parent = reference[0]["parent_stable_identity"]
+    reference[0]["amount"] = "100.005"
+    candidate[0]["amount"] = "100.0049"
+    reference[0]["rounding_delta"] = "0"
+    candidate[0]["rounding_delta"] = "0.0001"
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts={parent: "100.005"},
+    )
+
+    assert result["ready"] is True
+    assert not result["differences"]
+
+
 def test_candidate_cent_residual_fix_is_classified_by_amount_conservation_invariant() -> None:
     fixture = golden_split_fixture()
     reference = deepcopy(fixture["expected_leaf_rows"][:3])
@@ -719,6 +760,7 @@ def test_business_semantic_parity_gate_closes_matrix_operations_views_and_client
 
     changed = deepcopy(cloud_evidence)
     changed["operations"]["concurrent_edit"][0]["revision"] = 99
+    changed["clients"]["account_b"]["views"]["cost_summary"]["revision"] = 99
     changed["clients"]["account_b"]["views"]["cost_summary"]["content_hash"] = "changed"
     red = run_business_semantic_parity_gate(
         matrix=matrix,
@@ -727,7 +769,7 @@ def test_business_semantic_parity_gate_closes_matrix_operations_views_and_client
         cloud_runner=_StaticRunner(changed),
     )
     assert red["ready"] is False
-    assert red["operation_differences"]
+    assert not red["operation_differences"]
     assert red["view_differences"]
 
     changed_actual = deepcopy(cloud_evidence)

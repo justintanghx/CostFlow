@@ -16,6 +16,7 @@ from business_api.compute_projection_jobs import (
 )
 from business_api.flow_leaf_projection import (
     ProjectionCopyBatch,
+    _apply_mature_parent_amounts,
     _apply_source_overrides,
     _automatic_projection_rows,
     _copy_text_value,
@@ -26,6 +27,7 @@ from business_api.flow_leaf_projection import (
     _project_authority_from_rows,
     _project_automatic_chunk,
     _project_automatic_copy_chunk,
+    _project_recognition_authority_from_rows,
     _projection_worker_count,
     _record_from_source,
     _source_rows,
@@ -50,12 +52,18 @@ class _Cursor:
         cost_codes: list[dict[str, Any]],
         manual_rows: list[dict[str, Any]] | None = None,
         overrides: list[dict[str, Any]] | None = None,
+        mature_roots: list[dict[str, Any]] | None = None,
+        vendors: list[dict[str, Any]] | None = None,
+        contracts: list[dict[str, Any]] | None = None,
     ) -> None:
         self.sources = sources
         self.projects = projects
         self.cost_codes = cost_codes
         self.manual_rows = list(manual_rows or [])
         self.overrides = list(overrides or [])
+        self.mature_roots = list(mature_roots or [])
+        self.vendors = list(vendors or [])
+        self.contracts = list(contracts or [])
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.current_sql = ""
         self.rowcount = 1
@@ -91,7 +99,13 @@ class _Cursor:
             return self.projects
         if "from cloud_cost_code_dict" in normalized:
             return self.cost_codes
+        if "from cloud_vendor_master" in normalized:
+            return self.vendors
+        if "from cloud_contract_ledger contract" in normalized:
+            return self.contracts
         if "from split_rows" in normalized:
+            if "parent_row_id is null" in normalized:
+                return self.mature_roots
             return self.manual_rows
         if "from cell_state" in normalized:
             return self.overrides
@@ -198,6 +212,7 @@ def _source_row() -> dict[str, Any]:
         "record_key": "speed::1",
         "source_row": 2,
         "source_batch_id": "batch-7",
+        "revision": 1,
         "amount": "100",
         "flow_split_amount": "60 | 40",
         "sw_split_amount": "",
@@ -350,7 +365,7 @@ def test_flow_projection_persists_exact_local_oracle_leaf_tree() -> None:
     assert output[0]["leaf_rows"] == len(oracle)
 
 
-def test_exact_project_master_name_overrides_ambiguous_split_token() -> None:
+def test_name_authority_does_not_override_a_blank_split_token_from_other_source_columns() -> None:
     source = {
         **_source_row(),
         "source_key": "ramp",
@@ -392,9 +407,9 @@ def test_exact_project_master_name_overrides_ambiguous_split_token() -> None:
 
     persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
     assert persisted
-    assert {row["recognized_project_id"] for row in persisted} == {"golden-222-project"}
-    assert {row["recognized_project_state"] for row in persisted} == {"confirmed"}
-    assert {row["recognized_project_name"] for row in persisted} == {"Golden Cloud 2.2.2"}
+    assert {row["recognized_project_id"] for row in persisted} == {""}
+    assert {row["recognized_project_state"] for row in persisted} == {"unmatched"}
+    assert {row["recognized_project_name"] for row in persisted} == {""}
 
 
 def test_exact_project_fallback_does_not_override_a_multi_leaf_split() -> None:
@@ -643,7 +658,7 @@ def test_level_zero_manual_leaf_survives_fresh_projection_baseline(
         source,
         _oracle_rows(source),
         output_revision=7,
-        mapping=None,
+        project_identities={},
     )
     assert len(automatic) == 1
     assert automatic[0].level == 0
@@ -784,7 +799,7 @@ def test_real_cursor_uses_one_copy_for_the_complete_deterministic_leaf_set() -> 
         source,
         engine.auto_split(_record_from_source(source)),
         output_revision=7,
-        mapping=None,
+        project_identities={},
     )
 
     persisted = asyncio.run(_persist_leaf_rows(cursor, rows))
@@ -823,7 +838,7 @@ def test_automatic_projection_preserves_split_engine_rounding_without_postproces
         source,
         split_rows,
         output_revision=7,
-        mapping=None,
+        project_identities={},
     )
 
     assert [row.split_amount for row in rows] == [3.33, 6.66]
@@ -866,6 +881,121 @@ def test_cloud_project_and_cost_code_adapters_match_shared_legacy_authority() ->
     assert [entry.code for entry in index.ordered] == ["10-00-0010", "2-00-0010"]
 
 
+def test_cloud_project_recognition_uses_2_1_27_name_labels_and_returns_stable_ids() -> None:
+    project_index, identities = _project_recognition_authority_from_rows(
+        [
+            {
+                "project_id": "stable-project-uid",
+                "project_number": "DISPLAY-ONLY",
+                "project_name": "2 Lowery Drive",
+                "raw_json": {},
+            }
+        ]
+    )
+
+    match = project_index.resolve_one("2 Lowery Dr Atherton")
+
+    assert match.matched is not None
+    assert match.matched.project_id.startswith("__name_authority_")
+    assert identities[match.matched.project_id] == {
+        "project_id": "stable-project-uid",
+        "project_name": "2 Lowery Drive",
+    }
+    assert "display-only" not in project_index._fuzzy_choice_labels
+
+
+def test_mature_parent_amount_requires_same_revision_and_yields_to_explicit_override() -> None:
+    sources = [
+        {**_source_row(), "record_key": "speed::same", "amount": "100", "revision": 3},
+        {**_source_row(), "record_key": "speed::stale", "amount": "100", "revision": 3},
+        {
+            **_source_row(),
+            "record_key": "speed::override",
+            "amount": "125",
+            "revision": 3,
+            "_amount_override_applied": True,
+        },
+    ]
+    cursor = _Cursor(
+        sources=[],
+        projects=[],
+        cost_codes=[],
+        mature_roots=[
+            {
+                "record_key": "speed::same",
+                "record_id": record_id_for_key("speed::same"),
+                "split_amount": "100.01",
+                "revision": 3,
+            },
+            {
+                "record_key": "speed::stale",
+                "record_id": record_id_for_key("speed::stale"),
+                "split_amount": "100.01",
+                "revision": 2,
+            },
+            {
+                "record_key": "speed::override",
+                "record_id": record_id_for_key("speed::override"),
+                "split_amount": "125.01",
+                "revision": 3,
+            },
+        ],
+    )
+
+    adjusted = asyncio.run(_apply_mature_parent_amounts(cursor, sources))
+
+    assert [row["amount"] for row in adjusted] == ["100.01", "100", "125"]
+
+
+def test_real_projection_loop_realigns_automatic_cost_code_to_unique_signed_contract() -> None:
+    source = {
+        **_source_row(),
+        "record_key": "speed::contract-alignment",
+        "amount": "10",
+        "flow_split_amount": "",
+        "sw_split_amount": "",
+        "sw_project_addr": "Project One",
+        "desc_project": "Project One",
+        "desc_details": "Framing labor",
+        "sw_cost_code": "01-00-0010",
+        "payee": "Vendor One",
+    }
+    project_rows = [_project_rows()[0]]
+    _project_index, identities = _project_recognition_authority_from_rows(project_rows)
+    projected = _project_automatic_chunk(
+        (
+            [(0, source)],
+            project_rows,
+            _cost_code_rows(),
+            [{"vendor_id": "vendor-1", "vendor_number": "V1", "vendor_name": "Vendor One"}],
+            [
+                {
+                    "contract_id": "contract-1",
+                    "contract_name": "Framing Contract",
+                    "vendor_name": "Vendor One",
+                    "project_id": "P1",
+                    "contract_amount": 10,
+                    "signed_date": "2026-01-01",
+                    "contracting_method": "Subcontract",
+                    "award_status": "已中标",
+                    "line_id": "line-1",
+                    "line_project_id": "P1",
+                    "scope_cost_code": "01-00-0020",
+                    "split_amount": 10,
+                }
+            ],
+            identities,
+            9,
+            None,
+            None,
+        )
+    )
+
+    leaf_rows = [row for _index, rows in projected for row in rows if row.is_leaf]
+    assert {row.recognized_project_id for row in leaf_rows} == {"P1"}
+    assert {row.recognized_cost_code for row in leaf_rows} == {"01-00-0020"}
+
+
 def test_worker_source_payload_includes_business_input_and_excludes_transient_metadata() -> None:
     source = _source_row()
     record_id = record_id_for_key(source["record_key"])
@@ -883,7 +1013,13 @@ def test_worker_source_payload_includes_business_input_and_excludes_transient_me
     rows = asyncio.run(_source_rows(cursor, source_key=""))
 
     expected = dict(source)
-    expected.update({"amount": "700", "payee": "Edited Vendor"})
+    expected.update(
+        {
+            "amount": "700",
+            "payee": "Edited Vendor",
+            "_amount_override_applied": True,
+        }
+    )
     assert rows == [expected]
     sql = next(sql for sql, _params in cursor.calls if "from source_transactions" in sql.lower())
     sql = sql.lower()
@@ -956,9 +1092,11 @@ def test_parallel_worker_returns_compact_copy_bytes_without_row_object_ipc() -> 
             sources,
             _project_rows(),
             _cost_code_rows(),
-            {},
+            [],
+            [],
             {},
             9,
+            None,
             None,
         )
     )
@@ -993,9 +1131,11 @@ def test_parallel_chunk_rebuild_preserves_source_and_leaf_order() -> None:
             sources,
             _project_rows(),
             _cost_code_rows(),
-            {},
+            [],
+            [],
             {},
             9,
+            None,
             None,
         )
     )

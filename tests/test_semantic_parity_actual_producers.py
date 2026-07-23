@@ -292,9 +292,7 @@ def test_cloud_baseline_projection_jobs_run_once_in_dependency_order(monkeypatch
     assert [row["job_type"] for row in receipts] == list(cloud._BASELINE_JOB_TYPES)
     assert len({row["job_id"] for row in receipts}) == len(receipts)
     assert [
-        row["job_type"]
-        for row in trace
-        if row["abstract_operation"] == "baseline_projection"
+        row["job_type"] for row in trace if row["abstract_operation"] == "baseline_projection"
     ] == list(cloud._BASELINE_JOB_TYPES)
     assert [
         row["job_ids"]
@@ -1043,9 +1041,7 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     postgres_readback = source.index("pg = _pg_readback(")
     view_reads = source.index("raw_client_views: dict[str, dict[str, Mapping[str, Any]]] = {}")
     drain_positions = [
-        index
-        for index in range(len(source))
-        if source.startswith("_drain_operation_jobs(", index)
+        index for index in range(len(source)) if source.startswith("_drain_operation_jobs(", index)
     ]
 
     assert finance_cleanup < restored_baseline < postgres_readback < view_reads
@@ -1061,6 +1057,7 @@ def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readbac
 
     assert "_seed_finance_fixture_payment_leaves" in setup_source
     assert '"contract_ledger"' in setup_source
+    assert '"contract_ledger_line"' in setup_source
     assert '"contract_row_override"' in setup_source
     assert '"off_process_cost"' in setup_source
     assert '"off_process_payment"' in setup_source
@@ -3093,14 +3090,14 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
                 }
             ]
         },
-        excluded_contract_ids=("semantic-contract",),
         excluded_off_process_ids=("semantic-off",),
         excluded_vendor_ids=("golden-222-vendor",),
     )
 
     assert [row["record_identity"] for row in fixtures["import.cost_code_dict.v1"]] == ["03-10"]
     assert [row["record_identity"] for row in fixtures["import.contract_ledger.v1"]] == [
-        "contract-1"
+        "contract-1",
+        "semantic-contract",
     ]
     assert [row["record_identity"] for row in fixtures["import.off_process_cost.v1"]] == ["off-1"]
     assert fixtures["import.project_master.v1"][0]["split_result"]["is_sub_row"]

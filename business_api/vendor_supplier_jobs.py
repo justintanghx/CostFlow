@@ -442,8 +442,14 @@ async def _resolved_leaf_rows(
           on resolution.org_id=leaf.org_id
          and resolution.source_key=leaf.source_key
          and resolution.record_key=leaf.record_key
+        join cloud_project_master project
+          on project.org_id=leaf.org_id
+         and project.project_id=leaf.recognized_project_id
+         and coalesce(project.is_deleted,0)=0
         where leaf.org_id=%s and leaf.is_leaf=true
           and coalesce(leaf.recognized_project_id,'')<>''
+          and leaf.recognized_project_state in
+              ('confirmed','suggested','manual_override','user')
           and (cardinality(%s::text[])=0
                or leaf.recognized_project_id=any(%s::text[]))
         order by leaf.recognized_project_id,leaf.source_key,leaf.record_key,

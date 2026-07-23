@@ -342,13 +342,23 @@ def _collapse_family(projects):
 class ProjectIndex:
     """Search structure over the Project sheet."""
 
-    def __init__(self, projects: Sequence[Project]):
+    def __init__(
+        self,
+        projects: Sequence[Project],
+        *,
+        legacy_fuzzy_identity_labels: bool = False,
+    ):
         self.all: List[Project] = list(projects)
+        self.legacy_fuzzy_identity_labels = bool(legacy_fuzzy_identity_labels)
         self.by_id: Dict[str, Project] = {p.project_id.upper(): p for p in self.all if p.project_id}
         self.by_number: Dict[str, Project] = {
             p.project_number.upper(): p for p in self.all if p.project_number
         }
         self.by_name_lower: Dict[str, Project] = {p.name.lower(): p for p in self.all if p.name}
+        self.by_name_lower_all: Dict[str, List[Project]] = {}
+        for project in self.all:
+            if project.name:
+                self.by_name_lower_all.setdefault(project.name.lower(), []).append(project)
         self.parent_by_base: Dict[str, Project] = {}
         base_groups: Dict[str, List[Project]] = {}
         for p in self.all:
@@ -388,7 +398,14 @@ class ProjectIndex:
                 self.child_to_parent[p.project_id.upper()] = self.by_number[p.parent_id.upper()]
         # Cache the fuzzy choice list once (full label + normalized street core).
         self._fuzzy_choices: List[Tuple[str, Project]] = [
-            (p.name.lower(), p) for p in self.all if p.is_parent
+            (
+                f"{p.project_id} {p.name}".lower()
+                if self.legacy_fuzzy_identity_labels
+                else p.name.lower(),
+                p,
+            )
+            for p in self.all
+            if p.is_parent
         ]
         self._fuzzy_choice_labels = [choice for choice, _project in self._fuzzy_choices]
         self._norm_core_choices: List[Tuple[str, Project]] = [
@@ -420,6 +437,14 @@ class ProjectIndex:
         # 2) exact Name (case insensitive) — direct dict, then substring
         low = token.lower()
         if low in self.by_name_lower:
+            exact_name_hits = self.by_name_lower_all.get(low, [])
+            if self.legacy_fuzzy_identity_labels and len(exact_name_hits) > 1:
+                family = _collapse_family(exact_name_hits)
+                if family is None:
+                    match = ProjectMatch(token=token, matched=None, method="exact_name", score=1.0)
+                    match.ambiguous = exact_name_hits
+                    return match
+                return self._wrap(token, family, "exact_name", 1.0)
             return self._wrap(token, self.by_name_lower[low], "exact_name", 1.0)
         substring_hits = [p for p in self.all if low in p.name.lower()]
         # ★Owner 2026-06-24 铁律(项目名称识别·门牌号严格匹配): substring 路径也扛门牌号闸。

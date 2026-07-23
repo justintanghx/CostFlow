@@ -9,6 +9,7 @@ import multiprocessing
 import os
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.constants import (
@@ -22,8 +23,17 @@ from costflow.paths import (
     linux_cgroup_cpu_max_path,
     linux_cgroup_cpuset_effective_path,
 )
-from costflow.project_map import Project, ProjectIndex, make_project
+from costflow.project_map import (
+    Project,
+    ProjectIndex,
+    VendorIndex,
+    VendorResolver,
+    make_project,
+    make_vendor,
+)
 from costflow.schema import COLUMN_KEYS, Record, record_id_for_key, split_multi_token
+from costflow.services.contract_index import ContractIndex, _dedup_ledger_contracts
+from costflow.services.contract_matching import LedgerContract
 from costflow.split_engine import SplitEngine, SplitRow
 
 from .job_control import checkpoint_job
@@ -86,6 +96,7 @@ async def rebuild_flow_leaf_projection(
         source_key=source_key,
         source_records=source_records,
     )
+    sources = await _apply_mature_parent_amounts(cur, sources)
     if source_records is not None:
         if not source_records:
             return 0
@@ -109,7 +120,6 @@ async def rebuild_flow_leaf_projection(
     if not sources:
         return 0
     manual_by_key, manual_by_record_id = await _manual_rows(cur, sources=sources)
-    mappings = await _project_mappings(cur)
     runtime_job = job or {}
     total_sources = max(1, len(sources))
     await checkpoint_job(
@@ -119,9 +129,16 @@ async def rebuild_flow_leaf_projection(
         total=total_sources,
     )
     project_rows = await _project_authority_rows(cur)
-    project_index, exact_projects = _project_authority_from_rows(project_rows)
+    _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
-    cost_code_index = _cost_code_index_from_rows(cost_code_rows)
+    vendor_rows = await _vendor_authority_rows(cur)
+    contract_rows = await _contract_authority_rows(cur)
+    sequential_engine, sequential_vendor_resolver = _projection_engine_from_rows(
+        project_rows=project_rows,
+        cost_code_rows=cost_code_rows,
+        vendor_rows=vendor_rows,
+        contract_rows=contract_rows,
+    )
     manual_sources: list[tuple[int, dict[str, Any]]] = []
     manual_rows_by_index: dict[int, list[dict[str, Any]]] = {}
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
@@ -138,10 +155,12 @@ async def rebuild_flow_leaf_projection(
         automatic_sources,
         project_rows=project_rows,
         cost_code_rows=cost_code_rows,
-        mappings=mappings,
-        exact_projects=exact_projects,
+        vendor_rows=vendor_rows,
+        contract_rows=contract_rows,
+        project_identities=project_identities,
         output_revision=output_revision,
-        sequential_engine=SplitEngine(project_index, cost_code_index),
+        sequential_engine=sequential_engine,
+        sequential_vendor_resolver=sequential_vendor_resolver,
     )
     manual_projection_by_index: dict[int, list[FlowLeafProjectionRow]] = {}
     if manual_sources:
@@ -151,10 +170,12 @@ async def rebuild_flow_leaf_projection(
                     manual_sources,
                     project_rows,
                     cost_code_rows,
-                    mappings,
-                    exact_projects,
+                    vendor_rows,
+                    contract_rows,
+                    project_identities,
                     output_revision,
-                    SplitEngine(project_index, cost_code_index),
+                    sequential_engine,
+                    sequential_vendor_resolver,
                 )
             )
         )
@@ -198,6 +219,7 @@ async def stage_cost_code_projection_candidates(
 ) -> int:
     """Compute all automatic leaves into a disposable candidate table without publishing."""
     sources = await _source_rows(cur, source_key="")
+    sources = await _apply_mature_parent_amounts(cur, sources)
     await cur.execute(
         """create temporary table costflow_cost_code_source_snapshot(
           source_key text not null,record_key text not null,revision bigint not null,
@@ -230,20 +252,26 @@ async def stage_cost_code_projection_candidates(
             continue
         automatic_sources.append((index, source))
     project_rows = await _project_authority_rows(cur)
-    project_index, exact_projects = _project_authority_from_rows(project_rows)
+    _project_index, project_identities = _project_recognition_authority_from_rows(project_rows)
     cost_code_rows = await _cost_code_rows(cur)
-    mappings = await _project_mappings(cur)
+    vendor_rows = await _vendor_authority_rows(cur)
+    contract_rows = await _contract_authority_rows(cur)
+    sequential_engine, sequential_vendor_resolver = _projection_engine_from_rows(
+        project_rows=project_rows,
+        cost_code_rows=cost_code_rows,
+        vendor_rows=vendor_rows,
+        contract_rows=contract_rows,
+    )
     projected, copy_batches = await _automatic_projection_batches(
         automatic_sources,
         project_rows=project_rows,
         cost_code_rows=cost_code_rows,
-        mappings=mappings,
-        exact_projects=exact_projects,
+        vendor_rows=vendor_rows,
+        contract_rows=contract_rows,
+        project_identities=project_identities,
         output_revision=0,
-        sequential_engine=SplitEngine(
-            project_index,
-            _cost_code_index_from_rows(cost_code_rows),
-        ),
+        sequential_engine=sequential_engine,
+        sequential_vendor_resolver=sequential_vendor_resolver,
     )
     rows = [
         row
@@ -265,10 +293,12 @@ async def _automatic_projection_batches(
     *,
     project_rows: list[dict[str, Any]],
     cost_code_rows: list[dict[str, Any]],
-    mappings: dict[str, dict[str, Any]],
-    exact_projects: dict[str, dict[str, Any]],
+    vendor_rows: list[dict[str, Any]],
+    contract_rows: list[dict[str, Any]],
+    project_identities: dict[str, dict[str, Any]],
     output_revision: int,
     sequential_engine: SplitEngine,
+    sequential_vendor_resolver: VendorResolver,
 ) -> tuple[dict[int, list[FlowLeafProjectionRow]], tuple[ProjectionCopyBatch, ...]]:
     worker_count = _projection_worker_count(len(sources))
     if worker_count == 1:
@@ -279,10 +309,12 @@ async def _automatic_projection_batches(
                         sources,
                         project_rows,
                         cost_code_rows,
-                        mappings,
-                        exact_projects,
+                        vendor_rows,
+                        contract_rows,
+                        project_identities,
                         output_revision,
                         sequential_engine,
+                        sequential_vendor_resolver,
                     )
                 )
             ),
@@ -301,9 +333,11 @@ async def _automatic_projection_batches(
                     chunk,
                     project_rows,
                     cost_code_rows,
-                    mappings,
-                    exact_projects,
+                    vendor_rows,
+                    contract_rows,
+                    project_identities,
                     output_revision,
+                    None,
                     None,
                 ),
             )
@@ -356,27 +390,38 @@ def _project_automatic_chunk(
         list[tuple[int, dict[str, Any]]],
         list[dict[str, Any]],
         list[dict[str, Any]],
-        dict[str, dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
         dict[str, dict[str, Any]],
         int,
         SplitEngine | None,
+        VendorResolver | None,
     ],
 ) -> list[tuple[int, list[FlowLeafProjectionRow]]]:
     (
         sources,
         project_rows,
         cost_code_rows,
-        mappings,
-        exact_projects,
+        vendor_rows,
+        contract_rows,
+        project_identities,
         output_revision,
         engine,
+        vendor_resolver,
     ) = payload
     if engine is None:
-        project_index, _worker_exact_projects = _project_authority_from_rows(project_rows)
-        engine = SplitEngine(project_index, _cost_code_index_from_rows(cost_code_rows))
+        engine, vendor_resolver = _projection_engine_from_rows(
+            project_rows=project_rows,
+            cost_code_rows=cost_code_rows,
+            vendor_rows=vendor_rows,
+            contract_rows=contract_rows,
+        )
+    if vendor_resolver is None:
+        raise RuntimeError("projection vendor resolver is unavailable")
     projected: list[tuple[int, list[FlowLeafProjectionRow]]] = []
     for source_index, source in sources:
         record = _record_from_source(source)
+        _stamp_record_vendor(record, vendor_resolver)
         split_rows = engine.auto_split(record)
         projected.append(
             (
@@ -385,12 +430,7 @@ def _project_automatic_chunk(
                     source,
                     split_rows,
                     output_revision=output_revision,
-                    mapping=_automatic_project_mapping(
-                        source,
-                        split_rows,
-                        mappings=mappings,
-                        exact_projects=exact_projects,
-                    ),
+                    project_identities=project_identities,
                 ),
             )
         )
@@ -402,10 +442,12 @@ def _project_automatic_copy_chunk(
         list[tuple[int, dict[str, Any]]],
         list[dict[str, Any]],
         list[dict[str, Any]],
-        dict[str, dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
         dict[str, dict[str, Any]],
         int,
         SplitEngine | None,
+        VendorResolver | None,
     ],
 ) -> ProjectionCopyBatch:
     """Compute one shard and return compact COPY bytes instead of row objects.
@@ -420,30 +462,34 @@ def _project_automatic_copy_chunk(
         sources,
         project_rows,
         cost_code_rows,
-        mappings,
-        exact_projects,
+        vendor_rows,
+        contract_rows,
+        project_identities,
         output_revision,
         engine,
+        vendor_resolver,
     ) = payload
     if engine is None:
-        project_index, _worker_exact_projects = _project_authority_from_rows(project_rows)
-        engine = SplitEngine(project_index, _cost_code_index_from_rows(cost_code_rows))
+        engine, vendor_resolver = _projection_engine_from_rows(
+            project_rows=project_rows,
+            cost_code_rows=cost_code_rows,
+            vendor_rows=vendor_rows,
+            contract_rows=contract_rows,
+        )
+    if vendor_resolver is None:
+        raise RuntimeError("projection vendor resolver is unavailable")
     row_count = 0
     chunks: list[bytes] = []
     buffer = bytearray()
     for _source_index, source in sources:
         record = _record_from_source(source)
+        _stamp_record_vendor(record, vendor_resolver)
         split_rows = engine.auto_split(record)
         rows = _automatic_projection_rows(
             source,
             split_rows,
             output_revision=output_revision,
-            mapping=_automatic_project_mapping(
-                source,
-                split_rows,
-                mappings=mappings,
-                exact_projects=exact_projects,
-            ),
+            project_identities=project_identities,
         )
         for row in rows:
             encoded = _copy_line(row)
@@ -619,6 +665,53 @@ async def _apply_source_overrides(
         source = source_by_record_id.get(_int(row.get("record_id")))
         if source is not None and field in editable_fields:
             source[field] = row.get("value")
+            if field == "amount":
+                source["_amount_override_applied"] = True
+    return sources
+
+
+async def _apply_mature_parent_amounts(
+    cur: Any,
+    sources: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Reuse a same-revision mature root amount without reviving stale split state."""
+    record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
+    record_ids = [record_id_for_key(key) for key in record_keys]
+    if not record_keys:
+        return sources
+    await cur.execute(
+        """select record_key,record_id,split_amount,revision
+        from split_rows
+        where org_id=%s and coalesce(is_deleted,0)=0 and parent_row_id is null
+          and (record_key=any(%s) or record_id=any(%s))
+        order by record_id,sort_order,row_id""",
+        (ORG_ID, record_keys, record_ids),
+    )
+    roots_by_record_id: dict[int, list[dict[str, Any]]] = {}
+    roots_by_record_key: dict[str, list[dict[str, Any]]] = {}
+    for raw in await cur.fetchall():
+        row = dict(raw)
+        roots_by_record_id.setdefault(_int(row.get("record_id")), []).append(row)
+        if record_key := _text(row.get("record_key")):
+            roots_by_record_key.setdefault(record_key, []).append(row)
+    for source in sources:
+        if source.get("_amount_override_applied"):
+            continue
+        record_key = _text(source.get("record_key"))
+        record_id = record_id_for_key(record_key)
+        roots = roots_by_record_key.get(record_key) or roots_by_record_id.get(record_id) or []
+        if len(roots) != 1:
+            continue
+        root = roots[0]
+        if _int(root.get("revision")) != _int(source.get("revision")):
+            continue
+        try:
+            source_amount = Decimal(str(source.get("amount") or 0))
+            root_amount = Decimal(str(root.get("split_amount") or 0))
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+        if abs(root_amount - source_amount) > Decimal("0.005"):
+            source["amount"] = str(root_amount)
     return sources
 
 
@@ -711,6 +804,39 @@ def _project_authority_from_rows(
     return ProjectIndex(projects), exact_projects
 
 
+def _project_recognition_authority_from_rows(
+    rows: list[dict[str, Any]],
+) -> tuple[ProjectIndex, dict[str, dict[str, Any]]]:
+    """Build the exact 2.1.27 name/address index without treating display numbers as identity."""
+    source_projects = [_project_from_row(row) for row in rows]
+    stable_ids = [project.project_id for project in source_projects]
+    if len(stable_ids) != len(set(stable_ids)):
+        raise RuntimeError("duplicate project_id in project recognition authority")
+    compatibility_ids = {
+        project.project_id: f"__name_authority_{index:08d}"
+        for index, project in enumerate(source_projects, start=1)
+    }
+    projects: list[Project] = []
+    identities: dict[str, dict[str, Any]] = {}
+    for project in source_projects:
+        compatibility_id = compatibility_ids[project.project_id]
+        projects.append(
+            Project(
+                project_id=compatibility_id,
+                name=project.name,
+                door_number=project.door_number,
+                street_tokens=list(project.street_tokens),
+                is_parent=project.is_parent,
+                parent_id=compatibility_ids.get(project.parent_id),
+            )
+        )
+        identities[compatibility_id] = {
+            "project_id": project.project_id,
+            "project_name": project.name,
+        }
+    return ProjectIndex(projects, legacy_fuzzy_identity_labels=True), identities
+
+
 async def _project_index(cur: Any) -> ProjectIndex:
     project_index, _exact_projects = await _project_authority(cur)
     return project_index
@@ -746,6 +872,120 @@ async def _cost_code_rows(cur: Any) -> list[dict[str, Any]]:
         (ORG_ID,),
     )
     return [dict(row) for row in await cur.fetchall()]
+
+
+async def _vendor_authority_rows(cur: Any) -> list[dict[str, Any]]:
+    await cur.execute(
+        """select vendor_id,vendor_number,vendor_name
+        from cloud_vendor_master
+        where org_id=%s and coalesce(is_deleted,0)=0
+        order by vendor_id""",
+        (ORG_ID,),
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
+async def _contract_authority_rows(cur: Any) -> list[dict[str, Any]]:
+    await cur.execute(
+        """select contract.id as contract_id,contract.contract_name,
+          contract.vendor_name,contract.project_id,contract.contract_amount,
+          contract.signed_date,contract.contracting_method,contract.award_status,
+          line.id as line_id,line.project_id as line_project_id,
+          line.scope_cost_code,line.split_amount
+        from cloud_contract_ledger contract
+        left join cloud_contract_ledger_lines line
+          on line.org_id=contract.org_id and line.contract_id=contract.id
+         and coalesce(line.is_deleted,0)=0
+        where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
+        order by contract.id,line.id""",
+        (ORG_ID,),
+    )
+    return [dict(row) for row in await cur.fetchall()]
+
+
+def _vendor_resolver_from_rows(rows: list[dict[str, Any]]) -> VendorResolver:
+    vendors = [
+        make_vendor(
+            _text(row.get("vendor_id")),
+            _text(row.get("vendor_name")),
+            vendor_number=_text(row.get("vendor_number")),
+        )
+        for row in rows
+    ]
+    return VendorResolver(VendorIndex(vendors))
+
+
+def _contract_index_from_rows(
+    *,
+    rows: list[dict[str, Any]],
+    project_rows: list[dict[str, Any]],
+    cost_code_index: CostCodeIndex,
+    vendor_resolver: VendorResolver,
+) -> ContractIndex:
+    project_names = {
+        _text(row.get("project_id")): _text(row.get("project_name"))
+        for row in project_rows
+        if _text(row.get("project_id"))
+    }
+    contracts: dict[tuple[str, str], LedgerContract] = {}
+    for row in rows:
+        contract_id = _text(row.get("contract_id"))
+        project_id = (
+            _text(row.get("line_project_id"))
+            if _text(row.get("line_id"))
+            else _text(row.get("project_id"))
+        )
+        project_id = project_id or _text(row.get("project_id"))
+        project_name = project_names.get(project_id, project_id)
+        key = (contract_id, project_name)
+        contract = contracts.get(key)
+        if contract is None:
+            contract = LedgerContract(
+                contract_id=contract_id,
+                name=_text(row.get("contract_name")),
+                vendor=_text(row.get("vendor_name")),
+                project=project_name,
+                amount=_float(row.get("contract_amount")),
+                signed_date=_text(row.get("signed_date")),
+                contract_method=_text(row.get("contracting_method")),
+                award_status=_text(row.get("award_status")),
+                lines=[],
+            )
+            contracts[key] = contract
+        if _text(row.get("line_id")):
+            contract.lines.append(
+                (
+                    _text(row.get("scope_cost_code")),
+                    _float(row.get("split_amount")),
+                )
+            )
+    return ContractIndex.build(
+        _dedup_ledger_contracts(list(contracts.values())),
+        cost_code_index,
+        vendor_resolver,
+    )
+
+
+def _projection_engine_from_rows(
+    *,
+    project_rows: list[dict[str, Any]],
+    cost_code_rows: list[dict[str, Any]],
+    vendor_rows: list[dict[str, Any]],
+    contract_rows: list[dict[str, Any]],
+) -> tuple[SplitEngine, VendorResolver]:
+    project_index, _project_identities = _project_recognition_authority_from_rows(project_rows)
+    cost_code_index = _cost_code_index_from_rows(cost_code_rows)
+    vendor_resolver = _vendor_resolver_from_rows(vendor_rows)
+    engine = SplitEngine(project_index, cost_code_index)
+    engine.set_contract_index(
+        _contract_index_from_rows(
+            rows=contract_rows,
+            project_rows=project_rows,
+            cost_code_index=cost_code_index,
+            vendor_resolver=vendor_resolver,
+        )
+    )
+    return engine, vendor_resolver
 
 
 def _cost_code_index_from_rows(rows: list[dict[str, Any]]) -> CostCodeIndex:
@@ -787,7 +1027,7 @@ def _record_from_source(source: dict[str, Any]) -> Record:
     normalized = {
         str(key): "" if value is None else str(value)
         for key, value in source.items()
-        if key != "raw_json"
+        if key != "raw_json" and not str(key).startswith("_")
     }
     raw_json = _json_dict(source.get("raw_json"))
     for key, value in raw_json.items():
@@ -801,12 +1041,21 @@ def _record_from_source(source: dict[str, Any]) -> Record:
     )
 
 
+def _stamp_record_vendor(record: Record, resolver: VendorResolver) -> None:
+    raw_payee = str(record.get("payee") or "").strip()
+    resolution = resolver.resolve(raw_payee)
+    if resolution.state not in {"confirmed", "suggested"} or not resolution.vendor_id:
+        return
+    record.derived["recognized_vendor_id"] = resolution.vendor_id
+    record.derived["recognized_vendor_name"] = resolution.vendor_name or raw_payee
+
+
 def _automatic_projection_rows(
     source: dict[str, Any],
     split_rows: list[SplitRow],
     *,
     output_revision: int,
-    mapping: dict[str, Any] | None,
+    project_identities: dict[str, dict[str, Any]],
 ) -> list[FlowLeafProjectionRow]:
     parent_ids = {row.parent_row_id for row in split_rows if row.parent_row_id}
     return [
@@ -822,15 +1071,15 @@ def _automatic_projection_rows(
             is_leaf=row.row_id not in parent_ids,
             project_name=row.project_name,
             cost_code=row.cost_code,
-            recognized_project_id=_text(mapping.get("project_id"))
-            if mapping
-            else row.recognized_project_id,
-            recognized_project_state=_text(mapping.get("mapping_state"))
-            if mapping
-            else row.recognized_project_state,
-            recognized_project_name=_text(mapping.get("project_name"))
-            if mapping
-            else row.recognized_project_name,
+            recognized_project_id=_text(
+                project_identities.get(row.recognized_project_id, {}).get("project_id")
+            )
+            or row.recognized_project_id,
+            recognized_project_state=row.recognized_project_state,
+            recognized_project_name=_text(
+                project_identities.get(row.recognized_project_id, {}).get("project_name")
+            )
+            or row.recognized_project_name,
             recognized_cost_code=row.recognized_cost_code,
             recognized_cost_code_state=row.recognized_cost_code_state,
             recognized_cost_code_desc=row.recognized_cost_code_desc,

@@ -463,6 +463,15 @@ def test_supplier_rollup_includes_zero_master_and_leaf_unmatched_totals() -> Non
             "split_amount": 7.0,
         },
     ]
+    leaf_query = next(
+        sql
+        for sql, _params in cursor.calls
+        if "from business_flow_projection_leaf_rows leaf" in sql
+    )
+    assert "join cloud_project_master project" in leaf_query
+    assert "coalesce(project.is_deleted,0)=0" in leaf_query
+    assert "leaf.recognized_project_state in" in leaf_query
+    assert "'confirmed','suggested','manual_override','user'" in leaf_query
 
 
 def test_vendor_and_supplier_jobs_replay_their_typed_manifests_without_writes() -> None:

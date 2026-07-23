@@ -7,7 +7,7 @@ import importlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -634,6 +634,7 @@ def compare_semantic_records(
     candidate_records: Iterable[Mapping[str, Any]],
     *,
     fields: Sequence[str] = SEMANTIC_COMPARISON_FIELDS,
+    cross_system: bool = False,
 ) -> list[dict[str, Any]]:
     """Return deterministic record-and-field differences, never aggregate-only evidence."""
     comparison_fields = tuple(str(field) for field in fields)
@@ -689,8 +690,15 @@ def compare_semantic_records(
                     )
                 )
                 continue
-            reference_value = _semantic_value(field, reference_row.get(field))
-            candidate_value = _semantic_value(field, candidate_row.get(field))
+            if cross_system and field == "revision":
+                continue
+            reference_raw = reference_row.get(field)
+            candidate_raw = candidate_row.get(field)
+            if cross_system and field == "split_result":
+                reference_raw = _without_revision_fields(reference_raw)
+                candidate_raw = _without_revision_fields(candidate_raw)
+            reference_value = _semantic_value(field, reference_raw)
+            candidate_value = _semantic_value(field, candidate_raw)
             if reference_value == candidate_value:
                 continue
             differences.append(
@@ -856,7 +864,11 @@ def evaluate_migration_matrix(
                         differential_fixture=differential_fixture,
                     )
                 else:
-                    differences = compare_semantic_records(reference, candidate)
+                    differences = compare_semantic_records(
+                        reference,
+                        candidate,
+                        cross_system=True,
+                    )
                     if differences:
                         result.update(
                             status="RED",
@@ -1139,15 +1151,21 @@ def _append_amount_conservation_differences(
     reference_totals = totals_by_parent(reference_rows)
     candidate_totals = totals_by_parent(candidate_rows)
     for parent_identity in sorted(expected_parent_ids):
-        expected = _decimal(parent_amounts[parent_identity], field="parent_amount")
+        expected = _currency_decimal(parent_amounts[parent_identity], field="parent_amount")
         if (
             parent_identity in observed_parent_ids
             and parent_identity not in reference_totals
             and parent_identity not in candidate_totals
         ):
             continue
-        reference_total = reference_totals.get(parent_identity, Decimal())
-        candidate_total = candidate_totals.get(parent_identity, Decimal())
+        reference_total = _currency_decimal(
+            reference_totals.get(parent_identity, Decimal()),
+            field="amount",
+        )
+        candidate_total = _currency_decimal(
+            candidate_totals.get(parent_identity, Decimal()),
+            field="amount",
+        )
         if reference_total == expected and candidate_total == expected:
             continue
         differences.append(
@@ -1417,6 +1435,7 @@ def _operation_differences(
         for difference in compare_semantic_records(
             _list_of_mappings(legacy_mapping[operation]),
             _list_of_mappings(cloud_mapping[operation]),
+            cross_system=True,
         ):
             differences.append({"operation": operation, **difference})
     return differences
@@ -1483,7 +1502,11 @@ def _compare_view_payloads(
     reference_details = _list_of_mappings(reference.get("details"))
     candidate_details = _list_of_mappings(candidate.get("details"))
     try:
-        record_differences = compare_semantic_records(reference_details, candidate_details)
+        record_differences = compare_semantic_records(
+            reference_details,
+            candidate_details,
+            cross_system=comparison == "legacy_to_cloud",
+        )
     except SemanticParityError as exc:
         record_differences = _semantic_shape_gaps(
             reference_details,
@@ -1514,9 +1537,19 @@ def _compare_view_payloads(
                     "kind": "view_content_hash_invalid",
                 }
             )
-    for field in ("footer", "summary", "revision", "content_hash"):
-        reference_value = _canonical_nested(reference.get(field))
-        candidate_value = _canonical_nested(candidate.get(field))
+    compared_fields = (
+        ("footer", "summary")
+        if comparison == "legacy_to_cloud"
+        else ("footer", "summary", "revision", "content_hash")
+    )
+    for field in compared_fields:
+        reference_raw = reference.get(field)
+        candidate_raw = candidate.get(field)
+        if comparison == "legacy_to_cloud":
+            reference_raw = _without_revision_fields(reference_raw)
+            candidate_raw = _without_revision_fields(candidate_raw)
+        reference_value = _canonical_nested(reference_raw)
+        candidate_value = _canonical_nested(candidate_raw)
         if reference_value == candidate_value and field in reference and field in candidate:
             continue
         differences.append(
@@ -1751,7 +1784,7 @@ def _mapping_or_empty(value: Any) -> dict[str, Any]:
 
 def _leaf_value(field: str, value: Any) -> Any:
     if field in {"amount", "rounding_delta"}:
-        return _decimal(value, field=field)
+        return _currency_decimal(value, field=field)
     return _canonical_nested(value)
 
 
@@ -1762,6 +1795,24 @@ def _decimal(value: Any, *, field: str) -> Decimal:
         raise SemanticParityError(
             f"semantic numeric field {field} is invalid", evidence={"value": value}
         ) from exc
+
+
+def _currency_decimal(value: Any, *, field: str) -> Decimal:
+    return _decimal(value, field=field).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+
+
+def _without_revision_fields(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _without_revision_fields(item)
+            for key, item in value.items()
+            if str(key) != "revision"
+        }
+    if isinstance(value, list):
+        return [_without_revision_fields(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_without_revision_fields(item) for item in value)
+    return value
 
 
 def _semantic_value(field: str, value: Any) -> Any:

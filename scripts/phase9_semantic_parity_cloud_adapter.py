@@ -1271,7 +1271,6 @@ def _cloud_master_fixture_records(
     view_responses: Mapping[str, Mapping[str, Any]],
     project_response: Mapping[str, Any],
     vendor_response: Mapping[str, Any],
-    excluded_contract_ids: tuple[str, ...] = (),
     excluded_off_process_ids: tuple[str, ...] = (),
     excluded_vendor_ids: tuple[str, ...] = (),
 ) -> dict[str, list[dict[str, Any]]]:
@@ -1444,12 +1443,9 @@ def _cloud_master_fixture_records(
         )
         lines_by_contract.setdefault(str(line.get("contract_id") or ""), []).append(line)
     contract_inputs = []
-    excluded = {str(value) for value in excluded_contract_ids}
     for raw in contracts:
         contract = dict(raw)
         contract_id = str(contract.get("id") or contract.get("row_key") or "")
-        if contract_id in excluded:
-            continue
         contract_lines = sorted(
             lines_by_contract.get(contract_id, []), key=lambda row: str(row.get("id") or "")
         )
@@ -2697,6 +2693,24 @@ def _setup_complex_financial_fixture(
                     "raw_json": {"fixture_role": role},
                 },
             )
+            line_id = f"{contract_id}-line"
+            commit(
+                f"contract-line-{index}",
+                "upsert",
+                "contract_ledger_line",
+                line_id,
+                {
+                    "id": line_id,
+                    "contract_id": contract_id,
+                    "project_id": project_id,
+                    "scope_cost_code": "golden-cost-code",
+                    "split_amount": str(contract["contract_amount"]),
+                    "raw_json": {
+                        "fixture_role": role,
+                        "source_window": "semantic_parity",
+                    },
+                },
+            )
             payments = [Decimal(str(value)) for value in contract.get("payments") or ()]
             contract_bindings.extend((role, contract_id, amount) for amount in payments)
         attributed, row_ids = _seed_finance_fixture_payment_leaves(
@@ -3842,7 +3856,6 @@ def main(argv: list[str] | None = None) -> int:
             view_responses=fixture_view_responses,
             project_response=project_response,
             vendor_response=vendor_response,
-            excluded_contract_ids=tuple(contract_ids),
             excluded_off_process_ids=tuple(off_process_parent_ids),
             excluded_vendor_ids=_EXCLUDED_STAGING_VENDOR_IDS,
         )
