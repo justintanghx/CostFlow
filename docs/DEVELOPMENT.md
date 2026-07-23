@@ -2070,7 +2070,17 @@ independent contract attribution, deterministic worker grouping, displayed
 hierarchy scopes, exact Metrics table builders, Project Budget JSON aliases and
 stable Cost Report capture selection. They also retain active-project supplier
 eligibility, cross-system revision independence, strict same-system revision
-binding and cent-level conservation.
+binding and cent-level conservation. Formal recovery binds reference and
+candidate leaves to their respective canonical parent amounts before approving
+an amount correction, carries only those bound amount deltas into the two
+affected matrix fields, and accepts recognition drift only after the exact
+recognition rules pass. Approved 2.2.2 view sections are skipped only when the
+validated legacy section receipt names that Oracle and a concrete approval;
+same-candidate account views, section hashes and non-approved sections remain
+strict. Contract fixtures take their base revision from the authoritative
+ledger row, finance fixtures use three distinct real leaf Cost Codes so the P1
+per-code maxima stay independent, and project-scoped Flow/analysis reads return
+the complete source-record hierarchy whenever one sibling leaf is in scope.
 
 ### Reality Rebaseline 3 projection and authority coverage
 

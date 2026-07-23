@@ -1134,10 +1134,8 @@ class PostgresReadModelProvider:
                   select min(scoped.recognized_project_id) as project_id
                   from business_flow_projection_leaf_rows scoped
                   where scoped.org_id=leaf.org_id
-                    and (
-                      scoped.row_id=leaf.row_id
-                      or scoped.parent_row_id=leaf.row_id
-                    )
+                    and scoped.source_key=leaf.source_key
+                    and scoped.record_key=leaf.record_key
                     and scoped.recognized_project_id=any(%s)
                     and scoped.is_leaf=true
                 ) scope on scope.project_id is not null

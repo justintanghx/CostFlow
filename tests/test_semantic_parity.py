@@ -576,6 +576,27 @@ def test_candidate_cent_residual_fix_is_classified_by_amount_conservation_invari
     }
 
 
+def test_each_side_conserves_its_bound_source_amount_before_amount_fix_is_approved() -> None:
+    fixture = golden_split_fixture()
+    reference = [deepcopy(fixture["expected_leaf_rows"][0])]
+    candidate = deepcopy(reference)
+    parent = reference[0]["parent_stable_identity"]
+    candidate[0]["amount"] = str(Decimal(str(reference[0]["amount"])) + Decimal("1"))
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts={parent: reference[0]["amount"]},
+        candidate_parent_amounts={parent: candidate[0]["amount"]},
+    )
+
+    assert result["ready"] is True
+    assert result["differences"] == []
+    assert {change["approval_id"] for change in result["approved_changes"]} == {
+        "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
+    }
+
+
 def test_cent_residual_is_not_approved_when_candidate_still_does_not_conserve() -> None:
     fixture = golden_split_fixture()
     reference = deepcopy(fixture["expected_leaf_rows"][:3])
@@ -641,6 +662,81 @@ def test_project_recognition_drift_remains_blocking() -> None:
     } == {
         ("project_id", reference[0]["project_id"], "S0205"),
         ("project_name", reference[0]["project_name"], "399 N Capitol Ave, San Jose, CA 95133"),
+    }
+
+
+def test_recognition_drift_is_approved_only_when_recognition_oracles_pass() -> None:
+    fixture = golden_split_fixture()
+    reference = [deepcopy(fixture["expected_leaf_rows"][0])]
+    candidate = deepcopy(reference)
+    candidate[0]["project_id"] = "S0205"
+    candidate[0]["project_name"] = "399 N Capitol Ave, San Jose, CA 95133"
+
+    result = compare_leaf_multiset(
+        reference,
+        candidate,
+        parent_amounts={
+            reference[0]["parent_stable_identity"]: reference[0]["amount"],
+        },
+        allow_recognition_oracle_changes=True,
+    )
+
+    assert result["ready"] is True
+    assert result["differences"] == []
+    assert {change["approval_id"] for change in result["approved_changes"]} == {
+        "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
+    }
+
+
+def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() -> None:
+    import business_api.semantic_parity as semantic_parity
+
+    matrix = {
+        "unapproved_intentionally_changed": 0,
+        "results": [
+            {
+                "rule_id": "import.worker_roster",
+                "status": "RED",
+                "reason": "semantic_differences",
+                "differences": [
+                    {
+                        "kind": "field_mismatch",
+                        "field": "paid_amount",
+                        "reference": "1.00",
+                        "candidate": "1.01",
+                    }
+                ],
+            },
+            {
+                "rule_id": "recognition.vendor",
+                "status": "RED",
+                "reason": "semantic_differences",
+                "differences": [
+                    {
+                        "kind": "field_mismatch",
+                        "field": "split_result",
+                        "reference": {"vendor": "v1", "split_amount": "1.00"},
+                        "candidate": {"vendor": "v1", "split_amount": "1.01"},
+                    }
+                ],
+            },
+        ],
+    }
+    leaf_result = {
+        "approved_changes": [
+            {"approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"}
+        ]
+    }
+
+    semantic_parity._classify_approved_amount_matrix_changes(
+        matrix,
+        leaf_result=leaf_result,
+    )
+
+    assert matrix["ready"] is True
+    assert {result["status"] for result in matrix["results"]} == {"PASS"}
+    assert {result["approval_id"] for result in matrix["results"]} == {
+        "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
     }
 
 
@@ -787,6 +883,61 @@ def test_business_semantic_parity_gate_closes_matrix_operations_views_and_client
     )
     assert actual_red["ready"] is False
     assert actual_red["actual_view_differences"] or actual_red["uncovered"]
+
+
+def test_approved_view_override_ignores_only_bound_legacy_sections() -> None:
+    import business_api.semantic_parity as semantic_parity
+
+    reference = _independent_oracle_view("cost_summary")
+    candidate = deepcopy(reference)
+    candidate["details"][0]["dynamic_cost"] = "121"
+    candidate["footer"]["dynamic_cost"] = "121"
+    candidate["summary"]["dynamic_cost"] = "121"
+    candidate["content_hash"] = canonical_evidence_hash(
+        {
+            "details": candidate["details"],
+            "footer": candidate["footer"],
+            "summary": candidate["summary"],
+        }
+    )
+    legacy = {
+        "view_oracle_sources": {
+            "cost_summary": {
+                section: {
+                    "oracle_profile": "approved_2_2_2_override",
+                    "approval_reference": "user_plan:approved",
+                }
+                for section in ("details", "footer", "summary")
+            }
+        }
+    }
+    ignored = semantic_parity._approved_override_view_fields(
+        legacy,
+        "cost_summary",
+    )
+
+    assert ignored == frozenset({"details", "footer", "summary"})
+    assert (
+        semantic_parity._compare_view_payloads(
+            view="cost_summary",
+            reference=reference,
+            candidate=candidate,
+            comparison="legacy_to_cloud",
+            ignored_fields=ignored,
+        )
+        == []
+    )
+    candidate["content_hash"] = "invalid"
+    invalid = semantic_parity._compare_view_payloads(
+        view="cost_summary",
+        reference=reference,
+        candidate=candidate,
+        comparison="legacy_to_cloud",
+        ignored_fields=ignored,
+    )
+    assert [difference["kind"] for difference in invalid] == [
+        "view_content_hash_invalid"
+    ]
 
 
 def test_gate_compares_rebuilt_actual_value_to_oracle_even_after_self_rehash(

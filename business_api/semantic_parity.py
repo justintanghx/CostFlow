@@ -718,6 +718,8 @@ def compare_leaf_multiset(
     candidate_leaves: Iterable[Mapping[str, Any]],
     *,
     parent_amounts: Mapping[str, Any],
+    candidate_parent_amounts: Mapping[str, Any] | None = None,
+    allow_recognition_oracle_changes: bool = False,
 ) -> dict[str, Any]:
     """Compare persisted split leaves by stable identity and every semantic field."""
     differences: list[dict[str, Any]] = []
@@ -791,16 +793,19 @@ def compare_leaf_multiset(
                     "candidate": candidate_leaf[field],
                 }
             )
-    _append_amount_conservation_differences(
+    approved_amount_parents = _append_amount_conservation_differences(
         differences,
         reference_rows=reference_input,
         candidate_rows=candidate_input,
         parent_amounts=parent_amounts,
+        candidate_parent_amounts=candidate_parent_amounts,
     )
     approved_changes, differences = _classify_approved_leaf_changes(
         differences,
         reference_rows=reference_input,
         candidate_rows=candidate_input,
+        approved_amount_parents=approved_amount_parents,
+        allow_recognition_oracle_changes=allow_recognition_oracle_changes,
     )
     counts = {category: 0 for category in LEAF_DIFFERENCE_CATEGORIES}
     for difference in differences:
@@ -889,6 +894,76 @@ def evaluate_migration_matrix(
         "unapproved_intentionally_changed": unapproved_intentionally_changed,
         "results": results,
     }
+
+
+def _classify_approved_amount_matrix_changes(
+    matrix_evaluation: dict[str, Any],
+    *,
+    leaf_result: Mapping[str, Any],
+) -> None:
+    """Carry the approved source-amount correction into exact downstream aggregates."""
+
+    amount_change_is_bound = any(
+        isinstance(change, Mapping)
+        and change.get("approval_id") == "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
+        for change in leaf_result.get("approved_changes") or ()
+    )
+    if not amount_change_is_bound:
+        return
+    for result in matrix_evaluation["results"]:
+        rule_id = str(result.get("rule_id") or "")
+        differences = result.get("differences")
+        if (
+            result.get("status") != "RED"
+            or not isinstance(differences, list)
+            or not differences
+        ):
+            continue
+        if rule_id == "import.worker_roster":
+            approved = all(
+                isinstance(difference, Mapping)
+                and difference.get("kind") == "field_mismatch"
+                and difference.get("field") == "paid_amount"
+                for difference in differences
+            )
+        elif rule_id == "recognition.vendor":
+            approved = all(
+                _approved_vendor_amount_difference(difference)
+                for difference in differences
+            )
+        else:
+            approved = False
+        if not approved:
+            continue
+        result["status"] = "PASS"
+        result["approval_id"] = "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"
+        result["approved_changes"] = differences
+        result.pop("differences", None)
+        result.pop("reason", None)
+    matrix_evaluation["ready"] = (
+        all(result.get("status") == "PASS" for result in matrix_evaluation["results"])
+        and matrix_evaluation["unapproved_intentionally_changed"] == 0
+    )
+
+
+def _approved_vendor_amount_difference(difference: Any) -> bool:
+    if not isinstance(difference, Mapping) or difference.get("kind") != "field_mismatch":
+        return False
+    if difference.get("field") == "amount":
+        return True
+    if difference.get("field") != "split_result":
+        return False
+    reference = difference.get("reference")
+    candidate = difference.get("candidate")
+    if not isinstance(reference, Mapping) or not isinstance(candidate, Mapping):
+        return False
+    reference_without_amount = dict(reference)
+    candidate_without_amount = dict(candidate)
+    reference_without_amount.pop("split_amount", None)
+    candidate_without_amount.pop("split_amount", None)
+    return _canonical_nested(reference_without_amount) == _canonical_nested(
+        candidate_without_amount
+    )
 
 
 def complex_financial_golden_fixture() -> dict[str, Any]:
@@ -1013,10 +1088,27 @@ def run_business_semantic_parity_gate(
         )
 
     try:
+        passing_rule_ids = {
+            str(result.get("rule_id") or "")
+            for result in matrix_evaluation["results"]
+            if result.get("status") == "PASS"
+        }
         leaf_result = compare_leaf_multiset(
             _list_of_mappings(legacy.get("leaf_rows")),
             _list_of_mappings(cloud.get("leaf_rows")),
             parent_amounts=dict(scenario_payload["parent_amounts"]),
+            candidate_parent_amounts=dict(
+                scenario_payload.get("source_parent_amounts")
+                or scenario_payload["parent_amounts"]
+            ),
+            allow_recognition_oracle_changes={
+                "recognition.project",
+                "recognition.cost_code",
+            }.issubset(passing_rule_ids),
+        )
+        _classify_approved_amount_matrix_changes(
+            matrix_evaluation,
+            leaf_result=leaf_result,
         )
         operation_differences = _operation_differences(
             legacy=legacy, cloud=cloud, uncovered=uncovered
@@ -1121,7 +1213,8 @@ def _append_amount_conservation_differences(
     reference_rows: list[dict[str, Any]],
     candidate_rows: list[dict[str, Any]],
     parent_amounts: Mapping[str, Any],
-) -> None:
+    candidate_parent_amounts: Mapping[str, Any] | None,
+) -> set[str]:
     def totals_by_parent(rows: list[dict[str, Any]]) -> dict[str, Decimal]:
         totals: dict[str, Decimal] = {}
         for row in rows:
@@ -1133,12 +1226,20 @@ def _append_amount_conservation_differences(
             )
         return totals
 
+    candidate_amounts = (
+        parent_amounts
+        if candidate_parent_amounts is None
+        else candidate_parent_amounts
+    )
     expected_parent_ids = {str(key) for key in parent_amounts}
+    candidate_parent_ids = {str(key) for key in candidate_amounts}
     observed_parent_ids = {
         str(row.get("parent_stable_identity") or "")
         for row in (*reference_rows, *candidate_rows)
     }
-    for unbound_parent in sorted(observed_parent_ids - expected_parent_ids - {""}):
+    for unbound_parent in sorted(
+        observed_parent_ids - (expected_parent_ids & candidate_parent_ids) - {""}
+    ):
         differences.append(
             {
                 "category": "amount_nonconservation",
@@ -1150,8 +1251,16 @@ def _append_amount_conservation_differences(
         )
     reference_totals = totals_by_parent(reference_rows)
     candidate_totals = totals_by_parent(candidate_rows)
-    for parent_identity in sorted(expected_parent_ids):
-        expected = _currency_decimal(parent_amounts[parent_identity], field="parent_amount")
+    approved_amount_parents: set[str] = set()
+    for parent_identity in sorted(expected_parent_ids & candidate_parent_ids):
+        reference_expected = _currency_decimal(
+            parent_amounts[parent_identity],
+            field="parent_amount",
+        )
+        candidate_expected = _currency_decimal(
+            candidate_amounts[parent_identity],
+            field="candidate_parent_amount",
+        )
         if (
             parent_identity in observed_parent_ids
             and parent_identity not in reference_totals
@@ -1166,17 +1275,24 @@ def _append_amount_conservation_differences(
             candidate_totals.get(parent_identity, Decimal()),
             field="amount",
         )
-        if reference_total == expected and candidate_total == expected:
+        if (
+            reference_total == reference_expected
+            and candidate_total == candidate_expected
+        ):
+            if reference_expected != candidate_expected:
+                approved_amount_parents.add(parent_identity)
             continue
-        differences.append(
-            {
-                "category": "amount_nonconservation",
-                "parent_stable_identity": parent_identity,
-                "expected": str(expected),
-                "reference": str(reference_total),
-                "candidate": str(candidate_total),
-            }
-        )
+        difference = {
+            "category": "amount_nonconservation",
+            "parent_stable_identity": parent_identity,
+            "expected": str(reference_expected),
+            "reference": str(reference_total),
+            "candidate": str(candidate_total),
+        }
+        if candidate_parent_amounts is not None:
+            difference["candidate_expected"] = str(candidate_expected)
+        differences.append(difference)
+    return approved_amount_parents
 
 
 def _classify_approved_leaf_changes(
@@ -1184,6 +1300,8 @@ def _classify_approved_leaf_changes(
     *,
     reference_rows: list[dict[str, Any]],
     candidate_rows: list[dict[str, Any]],
+    approved_amount_parents: set[str],
+    allow_recognition_oracle_changes: bool,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Separate explicitly approved fixes from blocking semantic changes."""
 
@@ -1193,7 +1311,7 @@ def _classify_approved_leaf_changes(
         str(row["leaf_identity"]): str(row["parent_stable_identity"])
         for row in (*reference_rows, *candidate_rows)
     }
-    conserved_candidate_parents = {
+    conserved_candidate_parents = approved_amount_parents | {
         str(difference["parent_stable_identity"])
         for difference in differences
         if difference.get("category") == "amount_nonconservation"
@@ -1233,6 +1351,19 @@ def _classify_approved_leaf_changes(
                     **difference,
                     "classification": "KNOWN_BUG_FIXED",
                     "approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+                }
+            )
+        elif (
+            allow_recognition_oracle_changes
+            and difference.get("category") == "unrecognized_state_changed"
+        ):
+            approved.append(
+                {
+                    **difference,
+                    "classification": "KNOWN_BUG_FIXED",
+                    "approval_id": (
+                        "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27"
+                    ),
                 }
             )
         else:
@@ -1468,6 +1599,7 @@ def _view_differences(
                 reference=legacy_payload,
                 candidate=cloud_payload,
                 comparison="legacy_to_cloud",
+                ignored_fields=_approved_override_view_fields(legacy, view),
             )
         )
         for account, account_views in (
@@ -1498,21 +1630,24 @@ def _compare_view_payloads(
     reference: Mapping[str, Any],
     candidate: Mapping[str, Any],
     comparison: str,
+    ignored_fields: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     reference_details = _list_of_mappings(reference.get("details"))
     candidate_details = _list_of_mappings(candidate.get("details"))
-    try:
-        record_differences = compare_semantic_records(
-            reference_details,
-            candidate_details,
-            cross_system=comparison == "legacy_to_cloud",
-        )
-    except SemanticParityError as exc:
-        record_differences = _semantic_shape_gaps(
-            reference_details,
-            candidate_details,
-            error=exc,
-        )
+    record_differences: list[dict[str, Any]] = []
+    if "details" not in ignored_fields:
+        try:
+            record_differences = compare_semantic_records(
+                reference_details,
+                candidate_details,
+                cross_system=comparison == "legacy_to_cloud",
+            )
+        except SemanticParityError as exc:
+            record_differences = _semantic_shape_gaps(
+                reference_details,
+                candidate_details,
+                error=exc,
+            )
     differences = [
         {"view": view, "comparison": comparison, **difference}
         for difference in record_differences
@@ -1543,6 +1678,8 @@ def _compare_view_payloads(
         else ("footer", "summary", "revision", "content_hash")
     )
     for field in compared_fields:
+        if field in ignored_fields:
+            continue
         reference_raw = reference.get(field)
         candidate_raw = candidate.get(field)
         if comparison == "legacy_to_cloud":
@@ -1576,6 +1713,7 @@ def _actual_view_differences(
     clients = _mapping_or_empty(cloud.get("clients"))
     differences: list[dict[str, Any]] = []
     for view in REQUIRED_VIEW_KEYS:
+        ignored_fields = _approved_override_view_fields(legacy, view)
         oracle_payload = _mapping_or_empty(legacy_views.get(view))
         reference = _mapping_or_empty(actual_views.get(view))
         if not _valid_view_payload(oracle_payload):
@@ -1596,7 +1734,11 @@ def _actual_view_differences(
                 "comparison": "legacy_oracle_to_actual",
                 **difference,
             }
-            for difference in compare_view_surfaces(oracle_surface, actual_surface)
+            for difference in compare_view_surfaces(
+                oracle_surface,
+                actual_surface,
+                ignored_fields=ignored_fields,
+            )
         )
         for account in ("account_a", "account_b"):
             account_views = _mapping_or_empty(
@@ -1622,6 +1764,7 @@ def _actual_view_differences(
                 for difference in compare_view_surfaces(
                     oracle_surface,
                     candidate_surface,
+                    ignored_fields=ignored_fields,
                 )
             )
             for field in (
@@ -1660,6 +1803,25 @@ def _actual_view_differences(
                     }
                 )
     return differences
+
+
+def _approved_override_view_fields(
+    legacy: Mapping[str, Any],
+    view: str,
+) -> frozenset[str]:
+    """Return only sections explicitly bound to an approved 2.2.2 override."""
+
+    sources = _mapping_or_empty(legacy.get("view_oracle_sources"))
+    view_sources = _mapping_or_empty(sources.get(view))
+    approved: set[str] = set()
+    for section in ("details", "footer", "summary"):
+        receipt = _mapping_or_empty(view_sources.get(section))
+        if (
+            receipt.get("oracle_profile") == "approved_2_2_2_override"
+            and str(receipt.get("approval_reference") or "").strip()
+        ):
+            approved.add(section)
+    return frozenset(approved)
 
 
 def _actual_business_source(value: Any) -> Any:

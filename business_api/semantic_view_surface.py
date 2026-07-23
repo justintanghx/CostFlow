@@ -992,6 +992,8 @@ def _reference_cost_code_display_records(
 def compare_view_surfaces(
     reference: Mapping[str, Any],
     candidate: Mapping[str, Any],
+    *,
+    ignored_fields: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Return complete per-record and aggregate differences."""
 
@@ -1004,38 +1006,41 @@ def compare_view_surfaces(
         str(row.get("record_identity") or ""): dict(row)
         for row in _rows(candidate.get("details"), "candidate_surface_details_invalid")
     }
-    for identity in sorted(reference_rows.keys() - candidate_rows.keys()):
-        differences.append(
-            {
-                "record_identity": identity,
-                "field": "details",
-                "kind": "actual_view_missing_record",
-                "reference": reference_rows[identity],
-                "candidate": None,
-            }
-        )
-    for identity in sorted(candidate_rows.keys() - reference_rows.keys()):
-        differences.append(
-            {
-                "record_identity": identity,
-                "field": "details",
-                "kind": "actual_view_extra_record",
-                "reference": None,
-                "candidate": candidate_rows[identity],
-            }
-        )
-    for identity in sorted(reference_rows.keys() & candidate_rows.keys()):
-        if _canonical(reference_rows[identity]) != _canonical(candidate_rows[identity]):
+    if "details" not in ignored_fields:
+        for identity in sorted(reference_rows.keys() - candidate_rows.keys()):
             differences.append(
                 {
                     "record_identity": identity,
                     "field": "details",
-                    "kind": "actual_view_record_mismatch",
+                    "kind": "actual_view_missing_record",
                     "reference": reference_rows[identity],
+                    "candidate": None,
+                }
+            )
+        for identity in sorted(candidate_rows.keys() - reference_rows.keys()):
+            differences.append(
+                {
+                    "record_identity": identity,
+                    "field": "details",
+                    "kind": "actual_view_extra_record",
+                    "reference": None,
                     "candidate": candidate_rows[identity],
                 }
             )
+        for identity in sorted(reference_rows.keys() & candidate_rows.keys()):
+            if _canonical(reference_rows[identity]) != _canonical(candidate_rows[identity]):
+                differences.append(
+                    {
+                        "record_identity": identity,
+                        "field": "details",
+                        "kind": "actual_view_record_mismatch",
+                        "reference": reference_rows[identity],
+                        "candidate": candidate_rows[identity],
+                    }
+                )
     for field in ("footer", "summary", "widget"):
+        if field in ignored_fields:
+            continue
         if _canonical(reference.get(field)) != _canonical(candidate.get(field)):
             differences.append(
                 {

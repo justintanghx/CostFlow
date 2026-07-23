@@ -1792,6 +1792,15 @@ def _contract_base_revisions(
             (keys,),
         )
         revisions = {str(row["entity_key"]): int(row["revision"]) for row in cur.fetchall()}
+        cur.execute(
+            """select id,revision from cloud_contract_ledger
+            where org_id='local' and id=any(%s::text[])
+              and coalesce(is_deleted,0)=0""",
+            (contract_ids,),
+        )
+        for row in cur.fetchall():
+            key = f"contract_ledger:{row['id']}"
+            revisions[key] = max(revisions.get(key, 0), int(row["revision"]))
     return {key: revisions.get(key, 0) for key in keys}
 
 
@@ -2581,8 +2590,8 @@ def _seed_finance_fixture_payment_leaves(
     *,
     source_key: str,
     project_id: str,
-    contract_payments: list[tuple[str, str, Decimal]],
-    noncontract_payments: list[Decimal],
+    contract_payments: list[tuple[str, str, str, Decimal]],
+    noncontract_payments: list[tuple[str, Decimal]],
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Seed only the source facts that the real import terminal proves separately."""
 
@@ -2593,8 +2602,8 @@ def _seed_finance_fixture_payment_leaves(
         raise ProducerInputError("psycopg_unavailable") from exc
     attributed: list[tuple[str, str]] = []
     row_ids: list[str] = []
-    payments = [(role, contract_id, amount) for role, contract_id, amount in contract_payments] + [
-        ("", "", amount) for amount in noncontract_payments
+    payments = list(contract_payments) + [
+        ("", "", cost_code, amount) for cost_code, amount in noncontract_payments
     ]
     with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
         cur.execute(
@@ -2603,7 +2612,7 @@ def _seed_finance_fixture_payment_leaves(
         )
         if int(cur.fetchone()["count"]) != 0:
             raise ProducerInputError("cloud_finance_fixture_not_isolated")
-        for index, (role, contract_id, amount) in enumerate(payments, start=1):
+        for index, (role, contract_id, cost_code, amount) in enumerate(payments, start=1):
             record_key = f"payment-{index}"
             row_id = f"{source_key}:leaf:{index}"
             record_id = -9_700_000 - index
@@ -2634,8 +2643,8 @@ def _seed_finance_fixture_payment_leaves(
                   recognized_project_name,recognized_cost_code,recognized_cost_code_state,
                   recognized_cost_code_desc,split_amount,source_batch_id,output_revision,
                   split_basis,warning_flags
-                ) values('local',%s,%s,%s,%s,3,%s,true,'Golden Project','golden-cost-code',
-                         %s,'confirmed','Golden Project','golden-cost-code','confirmed',
+                ) values('local',%s,%s,%s,%s,3,%s,true,'Golden Project',%s,
+                         %s,'confirmed','Golden Project',%s,'confirmed',
                          'Golden Cost',%s,%s,1,'semantic-finance-fixture','[]'::jsonb)""",
                 (
                     source_key,
@@ -2643,7 +2652,9 @@ def _seed_finance_fixture_payment_leaves(
                     record_id,
                     row_id,
                     index,
+                    cost_code,
                     project_id,
+                    cost_code,
                     amount,
                     f"{source_key}:batch",
                 ),
@@ -2653,6 +2664,28 @@ def _seed_finance_fixture_payment_leaves(
                 attributed.append((row_id, contract_id))
         connection.commit()
     return attributed, row_ids
+
+
+def _finance_fixture_cost_codes(dsn: str) -> tuple[str, str, str]:
+    """Select three real leaf cost codes so P1 evaluates each fixture bucket."""
+
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise ProducerInputError("psycopg_unavailable") from exc
+    with psycopg.connect(dsn, row_factory=dict_row) as connection, connection.cursor() as cur:
+        cur.execute(
+            """select code from cloud_cost_code_dict
+            where org_id='local' and level=3 and coalesce(is_deleted,0)=0
+              and nullif(btrim(code),'') is not null
+            order by sort_index,code
+            limit 3"""
+        )
+        codes = tuple(str(row["code"]).strip() for row in cur.fetchall())
+    if len(codes) != 3 or len(set(codes)) != 3 or any(not code for code in codes):
+        raise ProducerInputError("cloud_finance_fixture_cost_codes_missing")
+    return codes
 
 
 def _setup_complex_financial_fixture(
@@ -2674,6 +2707,7 @@ def _setup_complex_financial_fixture(
         raise ProducerInputError("cloud_finance_fixture_input_invalid")
     project_name = f"Golden Project {run_id}"
     contract_ids = [f"{run_id}-{row['contract_id']}" for row in contracts]
+    fixture_cost_codes = _finance_fixture_cost_codes(dsn)
     parent = off_process[0]
     parent_row_id = f"{run_id}-{parent['off_process_cost_id']}"
     fixture: dict[str, Any] = {
@@ -2724,9 +2758,9 @@ def _setup_complex_financial_fixture(
             project_id,
             {"field_key": "cost_owner", "new_value": "Semantic Parity"},
         )
-        contract_bindings: list[tuple[str, str, Decimal]] = []
-        for index, (contract, contract_id) in enumerate(
-            zip(contracts, contract_ids, strict=True), start=1
+        contract_bindings: list[tuple[str, str, str, Decimal]] = []
+        for index, (contract, contract_id, cost_code) in enumerate(
+            zip(contracts, contract_ids, fixture_cost_codes[:2], strict=True), start=1
         ):
             role = str(contract["contract_id"])
             commit(
@@ -2753,7 +2787,7 @@ def _setup_complex_financial_fixture(
                     "id": line_id,
                     "contract_id": contract_id,
                     "project_id": project_id,
-                    "scope_cost_code": "golden-cost-code",
+                    "scope_cost_code": cost_code,
                     "split_amount": str(contract["contract_amount"]),
                     "raw_json": {
                         "fixture_role": role,
@@ -2762,14 +2796,17 @@ def _setup_complex_financial_fixture(
                 },
             )
             payments = [Decimal(str(value)) for value in contract.get("payments") or ()]
-            contract_bindings.extend((role, contract_id, amount) for amount in payments)
+            contract_bindings.extend(
+                (role, contract_id, cost_code, amount) for amount in payments
+            )
         attributed, row_ids = _seed_finance_fixture_payment_leaves(
             dsn,
             source_key=source_key,
             project_id=project_id,
             contract_payments=contract_bindings,
             noncontract_payments=[
-                Decimal(str(value)) for value in fixture_input["non_contract_payments"]
+                (fixture_cost_codes[2], Decimal(str(value)))
+                for value in fixture_input["non_contract_payments"]
             ],
         )
         fixture["row_ids"] = row_ids

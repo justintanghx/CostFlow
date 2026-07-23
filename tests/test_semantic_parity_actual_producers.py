@@ -865,6 +865,59 @@ def test_contract_target_uses_unmodified_authoritative_leaf_in_requested_project
     assert params == ("abstract-B001",)
 
 
+def test_contract_base_revisions_merge_authoritative_ledger_revisions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    class FakeCursor:
+        def __init__(self) -> None:
+            self.statement = ""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, statement, _params=None) -> None:
+            self.statement = str(statement)
+
+        def fetchall(self):
+            if "business_revisions" in self.statement:
+                return [
+                    {"entity_key": "contract_ledger:contract-a", "revision": 2},
+                    {"entity_key": "contract_row_override:leaf-1", "revision": 7},
+                ]
+            return [
+                {"id": "contract-a", "revision": 5},
+                {"id": "contract-b", "revision": 3},
+            ]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        @staticmethod
+        def cursor():
+            return FakeCursor()
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: FakeConnection())
+
+    assert cloud._contract_base_revisions(
+        "redacted",
+        contract_row_id="leaf-1",
+        contract_ids=["contract-a", "contract-b"],
+    ) == {
+        "contract_ledger:contract-a": 5,
+        "contract_ledger:contract-b": 3,
+        "contract_row_override:leaf-1": 7,
+    }
+
+
 def test_contract_operation_evidence_binds_mutated_field_to_pg_and_abstract_delta() -> None:
     leaf = {
         "parent_stable_identity": "speed_lark:record-1",
@@ -1124,7 +1177,9 @@ def test_cloud_finance_source_facts_are_approved_p1_payments(monkeypatch) -> Non
         "redacted",
         source_key="phase9.fixture.semantic.test",
         project_id="project-1",
-        contract_payments=[("contract-a", "contract-a-id", cloud.Decimal("6000"))],
+        contract_payments=[
+            ("contract-a", "contract-a-id", "01-00-0010", cloud.Decimal("6000"))
+        ],
         noncontract_payments=[],
     )
 
@@ -1142,6 +1197,49 @@ def test_cloud_finance_source_facts_are_approved_p1_payments(monkeypatch) -> Non
     )
     assert "'confirmed'" in projection_insert
     assert "'matched'" not in projection_insert
+    projection_params = next(
+        params
+        for statement, params in statements
+        if "insert into business_flow_projection_leaf_rows" in statement.lower()
+    )
+    assert projection_params[5] == "01-00-0010"
+    assert projection_params[7] == "01-00-0010"
+
+
+def test_cloud_finance_fixture_selects_three_distinct_authoritative_leaf_codes(
+    monkeypatch,
+) -> None:
+    import psycopg
+
+    class Cursor:
+        def execute(self, statement, params=None):
+            self.statement = str(statement)
+            self.params = params
+
+        @staticmethod
+        def fetchall():
+            return [{"code": "01"}, {"code": "02"}, {"code": "03"}]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    class Connection:
+        @staticmethod
+        def cursor():
+            return Cursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: Connection())
+
+    assert cloud._finance_fixture_cost_codes("redacted") == ("01", "02", "03")
 
 
 def test_cloud_complex_finance_fixture_failure_cleans_run_scoped_partial_state(
@@ -1157,6 +1255,11 @@ def test_cloud_complex_finance_fixture_failure_cleans_run_scoped_partial_state(
         return {"authoritative": {}}
 
     monkeypatch.setattr(cloud, "_commit_finance_fixture_mutation", fail_after_project)
+    monkeypatch.setattr(
+        cloud,
+        "_finance_fixture_cost_codes",
+        lambda _dsn: ("01", "02", "03"),
+    )
     monkeypatch.setattr(
         cloud,
         "_cleanup_complex_financial_fixture",

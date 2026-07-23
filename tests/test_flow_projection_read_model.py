@@ -127,7 +127,8 @@ class _ProjectionRunner:
         ):
             if "from business_flow_projection_leaf_rows" in normalized:
                 assert "left join cell_state cell on cell.org_id=leaf.org_id" in normalized
-                assert "scoped.parent_row_id=leaf.row_id" in normalized
+                assert "scoped.source_key=leaf.source_key" in normalized
+                assert "scoped.record_key=leaf.record_key" in normalized
             rows = [row for row in self.details if row["recognized_project_id"] in project_ids]
             rows.sort(
                 key=lambda row: (
