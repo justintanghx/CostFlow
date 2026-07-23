@@ -116,6 +116,7 @@ _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _SEMANTIC_LOOPBACK_CLIENTS = {"127.0.0.1", "::1"}
 _RUN_JOB_WAIT_TIMEOUT_SECONDS = 900.0
 _RUN_JOB_POLL_SECONDS = 0.25
+_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS = 120.0
 _RUN_JOB_ACTIVE_STATES = frozenset({"queued", "leased", "running"})
 _RUN_JOB_TERMINAL_FAILURE_STATES = frozenset({"dead", "dead_lettered", "cancelled"})
 _BASELINE_JOB_TYPES = (
@@ -3801,6 +3802,7 @@ def main(argv: list[str] | None = None) -> int:
                     token=token,
                     actor_session_id=sessions[account],
                     operation_id=f"{run_id}:runtime-manifest:{account}:{view}",
+                    timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS,
                 )
                 _status, snapshot_response, _headers = _http_json(
                     api_url,
@@ -3809,6 +3811,7 @@ def main(argv: list[str] | None = None) -> int:
                     token=token,
                     actor_session_id=sessions[account],
                     operation_id=f"{run_id}:runtime-snapshot:{account}:{view}",
+                    timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS,
                 )
                 scope_key = _runtime_snapshot_scope_key(view, runtime_scope)
                 account_views[view] = _validate_runtime_snapshot_pair(

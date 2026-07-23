@@ -1064,6 +1064,8 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     assert len(drain_positions) == 2
     assert drain_positions[0] < finance_setup
     assert finance_setup < drain_positions[1] < finance_readback < view_reads
+    assert cloud._RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS == 120.0
+    assert source.count("timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS") == 2
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:

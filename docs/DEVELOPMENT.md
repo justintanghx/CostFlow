@@ -1963,6 +1963,8 @@ of the superseded harness and is not an acceptable 2.2.2 release contract.
 | Retired local save | — | **Not a 2.2.2 product operation** - shared-business writes use typed API mutations and PostgreSQL authority. |
 | Crash guard | — | **None** |
 
+The formal semantic runtime keeps the generic HTTP timeout for normal local operations, but gives the runtime manifest and snapshot reads a bounded 120-second window. Those two views can legitimately serialize the complete 30,685-record Flow payload; a transport timeout remains technical RED and still preserves the sanitized child outcome.
+
 Phase 2 focused additions:
 
 - One shared parameterized collect-all contract covers the six top-level
