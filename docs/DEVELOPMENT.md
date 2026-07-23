@@ -1888,6 +1888,15 @@ the only full-repo gate, but adds narrower lanes for faster local feedback.
    layers called out as residual risk.
 5. If authority, overwrite, permission, sync/import precedence or visible UI
    behavior has more than one plausible reading, ask before coding.
+### Collect-all and evidence state gates
+`AGENTS.md` §6.2 binds release-evidence work. A production function name followed
+by a test-only early-return branch is not real-path coverage. The observed
+FULL-CLOUD first-exit risks are verified directly at the shipping loops: all 14
+views, 10 jobs and 11 imports remain visited after early, middle and late
+failures, and one returned receipt retains every failure through the shared
+secret sanitizer. Cross-family expected/visited/missing/blocked fan-in remains
+owned by the canonical-plan authority controller; no parallel checkpoint state
+machine or test-only production entrypoint is part of this contract.
 ### Feature ↔ test coverage matrix
 
 The rows below include historical implementation tests, but they do not define
@@ -1908,6 +1917,7 @@ of the superseded harness and is not an acceptable 2.2.2 release contract.
 
 | Feature (§2) | Test file(s) | Coverage |
 | --- | --- | --- |
+| FULL-CLOUD real-path collect-all and evidence safety | `test_phase9_full_cloud_authority_terminal.py`, `test_phase9_authority_job_receipts.py`, `test_phase9_full_cloud_authority_ui_driver.py`, `test_phase9_terminal_credentials.py` | Directly exercises the actual 14-view, 10-job and 11-import loops with early/middle/late failures, proves later IDs still run and failures share one sanitized receipt, and scans runtime evidence plus stdout/stderr/JUnit for injected runtime values. It does not claim cross-family Gate or checkpoint-transition coverage. |
 | Data load | `test_cloud_view_authority.py`, `test_business_api_read_path.py`, `test_cloud_runtime.py`, `test_login_gate.py` | **Strong for the 2.2.2 desktop boundary** - parameterizes all 14 views, complete cursor aggregation, manifest/revision/hash rejection, no-local-DAO startup and fail-closed UI clearing. Live network timing remains a staging gate. |
 | Project/vendor resolution | `test_project_map.py`, `test_master_data_sync.py`, `test_vendor_fuzzy_recognition.py`, smoke | **Strong** — includes guards that Project Number and Vendor Number do not auto-resolve as business identity |
 | Split & classification | `test_split_engine.py`, `test_amount_classifier.py`, `test_split_cache.py`, `test_workers.py`, `test_split_persist.py`, `test_batch_edit_dialog_pause.py`, `test_recognition_edit.py` | **Strong** — includes split dialog refresh deferral, blank inserted split rows and no leaf grandchild Cost Code split |

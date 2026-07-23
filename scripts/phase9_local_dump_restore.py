@@ -745,12 +745,17 @@ select role.rolname
             ],
             timeout=timeout,
         )
-        if completed.returncode != 0 or (completed.stdout or "").strip().splitlines()[
-            -1:
-        ] != [RESTORE_ROLE]:
+        owners = (completed.stdout or "").strip().splitlines()[-1:]
+        owner = owners[0].strip() if len(owners) == 1 else ""
+        owner_valid = bool(DATABASE_RE.fullmatch(owner))
+        if (
+            completed.returncode != 0
+            or not owner_valid
+            or (schema != "public" and owner != RESTORE_ROLE)
+        ):
             raise RestoreFailure("required_restore_schema_invalid")
         verified.append(
-            {"schema": schema, "owner": RESTORE_ROLE, "verified": True}
+            {"schema": schema, "owner": owner, "verified": True}
         )
     return verified
 

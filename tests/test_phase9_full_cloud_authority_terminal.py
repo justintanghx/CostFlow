@@ -984,6 +984,124 @@ def test_real_ui_driver_rejects_driver_or_checkout_receipt_drift(
         driver.authority_trace()
 
 
+def test_real_ui_driver_preserves_child_exception_type_message_and_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text("{}", encoding="utf-8")
+
+    def fake_run(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        output = Path(command[command.index("--output") + 1])
+        output.write_text(
+            json.dumps(
+                {
+                    "schema": RECEIPT_SCHEMA,
+                    "ready": False,
+                    "identity": "contract_ledger",
+                    "error_code": "import_ui_warning",
+                    "error_type": "RuntimeEvidenceError",
+                    "error_detail": "exact child sentinel message",
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(returncode=2, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    driver = RealUiDriver(
+        scenario_path=scenario,
+        work_dir=tmp_path,
+        binding={"commit": "a" * 40, "tree": "b" * 40},
+    )
+
+    with pytest.raises(TerminalExecutionError) as captured:
+        driver.import_file({"import_type": "contract_ledger"})
+
+    assert captured.value.item_id == "contract_ledger"
+    assert captured.value.original_error_type == "RuntimeEvidenceError"
+    assert captured.value.original_error_message == "exact child sentinel message"
+
+
+def test_real_postgres_uses_authoritative_projection_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {"projection_revision": "cost_code:42", "rows": []}
+
+    class Provider:
+        def __init__(self, _dsn: str) -> None:
+            return None
+
+        @staticmethod
+        def analysis_projection(**_kwargs: object) -> dict:
+            return payload
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(authority, "PostgresReadModelProvider", Provider)
+    postgres = object.__new__(RealPostgres)
+    postgres.dsn = "postgresql://redacted/costflow_semantic_real_path"
+
+    receipt = postgres.verify_view(
+        view_key="cost_code",
+        api_envelope={
+            "read_model": "cost_code",
+            "snapshot_version": "cost_code:42",
+            "generated_at": "2026-07-23T00:00:00Z",
+            "scope": {},
+            "payload": payload,
+        },
+        project_id="B001",
+    )
+
+    assert receipt["snapshot_version"] == "cost_code:42"
+
+
+def test_views_collect_early_middle_late_failures_without_first_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario_path, _ = _scenario(tmp_path, monkeypatch)
+    scenario = load_scenario(scenario_path)
+    expected = sorted(CLOUD_VIEW_PATHS)
+    failure_types = {
+        expected[0]: RuntimeError,
+        expected[len(expected) // 2]: LookupError,
+        expected[-1]: ValueError,
+    }
+
+    class Http:
+        @staticmethod
+        def request(*_args: object, **_kwargs: object) -> tuple[int, dict]:
+            return 200, {"snapshot_version": "revision-1"}
+
+    class Postgres:
+        @staticmethod
+        def verify_view(*, view_key: str, **_kwargs: object) -> dict:
+            error_type = failure_types.get(view_key)
+            if error_type is not None:
+                raise error_type(f"{view_key} sentinel message")
+            return {"snapshot_version": "revision-1", "content_hash": "e" * 64}
+
+    rows = _view_receipts(Http(), Postgres(), scenario)  # type: ignore[arg-type]
+
+    assert [row["view_key"] for row in rows] == expected
+    failures = [row["error"] for row in rows if not row["passed"]]
+    assert [row["id"] for row in failures] == [
+        f"view:{expected[0]}",
+        f"view:{expected[len(expected) // 2]}",
+        f"view:{expected[-1]}",
+    ]
+    assert [row["error_type"] for row in failures] == [
+        "RuntimeError",
+        "LookupError",
+        "ValueError",
+    ]
+    assert all(
+        row["sanitized_error_message"].endswith("sentinel message")
+        for row in failures
+    )
+
+
 def test_real_postgres_verifies_business_import_by_audit_identity(monkeypatch) -> None:
     postgres = object.__new__(RealPostgres)
     captured = {}
@@ -1441,8 +1559,16 @@ def test_view_matrix_rejects_api_revision_not_bound_to_postgres(
         def verify_view(self, **kwargs: object) -> dict:
             return {"snapshot_version": "pg-revision", "content_hash": "e" * 64}
 
-    with pytest.raises(TerminalExecutionError, match="view_revision_hash_missing"):
-        _view_receipts(Http(), Postgres(), scenario)  # type: ignore[arg-type]
+    rows = _view_receipts(Http(), Postgres(), scenario)  # type: ignore[arg-type]
+
+    assert len(rows) == len(CLOUD_VIEW_PATHS)
+    assert all(row["passed"] is False for row in rows)
+    assert all(
+        row["error"]["sanitized_error_message"].startswith(
+            "view_revision_hash_missing"
+        )
+        for row in rows
+    )
 
 
 def _actual_job_receipt(job_type: str) -> dict[str, object]:
@@ -1603,6 +1729,123 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert result["sections"]["runtime_authority_counters"]["local_compute_calls"] == 0
     assert result["sections"]["ramp_focused_receipts"]["passed"] is True
     assert len(calls) == 1
+
+
+def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scenario_path, _ = _scenario(tmp_path, monkeypatch)
+    scenario = load_scenario(scenario_path)
+    expected = [str(row["import_type"]) for row in scenario.imports]
+    failure_types = {
+        expected[0]: "RuntimeError",
+        expected[len(expected) // 2]: "LookupError",
+        expected[-1]: "ValueError",
+    }
+    visited: list[str] = []
+    job_payload = _actual_job_payload(binding=scenario.binding)
+
+    def mutations(actual_scenario, _http, *, authority_trace, run_id):
+        assert actual_scenario is scenario
+        assert authority_trace == _authority_trace()
+        return {
+            "mutations": [
+                {
+                    "operation": fixture["operation"],
+                    "entity_type": fixture["entity_type"],
+                    "status": "passed",
+                    "receipt": {
+                        "audit_id": f"audit-{fixture['operation']}-{fixture['entity_type']}",
+                        "operation_id": run_id,
+                        "revision": 1,
+                        "content_hash": "a" * 64,
+                    },
+                }
+                for fixture in scenario.mutations
+            ]
+        }
+
+    class Postgres:
+        @staticmethod
+        def verify_import(receipt):
+            return {"revision": receipt["revision"]}
+
+        @staticmethod
+        def verify_phase3_ramp_receipts(_receipts):
+            return {"passed": True}
+
+    class Ui:
+        @staticmethod
+        def authority_trace():
+            return _authority_trace()
+
+        @staticmethod
+        def import_file(row):
+            identity = str(row["import_type"])
+            visited.append(identity)
+            error_type = failure_types.get(identity)
+            if error_type is not None:
+                raise TerminalExecutionError(
+                    "import_ui_runtime_failed",
+                    item_id=f"import:{identity}",
+                    original_error_type=error_type,
+                    original_error_message=f"{identity} runtime sentinel",
+                )
+            return {
+                "import_type": identity,
+                "revision": 1,
+                "second_client_revision": 1,
+                "authority_counters": _zero_import_authority_counters(),
+            }
+
+    monkeypatch.setattr(authority, "_collect_real_mutation_receipts", mutations)
+    monkeypatch.setattr(
+        authority,
+        "_collect_real_job_receipts",
+        lambda *_args, **_kwargs: job_payload,
+    )
+    monkeypatch.setattr(
+        authority,
+        "_view_receipts",
+        lambda *_args: [
+            {"view_key": view_key, "passed": True}
+            for view_key in sorted(CLOUD_VIEW_PATHS)
+        ],
+    )
+
+    result = run_terminal(
+        scenario,
+        output_dir=tmp_path / "terminal-import-reds",
+        http=object(),
+        postgres=Postgres(),
+        ui=Ui(),
+    )
+
+    matrix = result["sections"]["imports"]["matrix"]
+    failed = [row for row in matrix if row["passed"] is False]
+    import_errors = [
+        row
+        for row in result["failure_details"]
+        if str(row.get("id") or "").startswith("import:")
+    ]
+    assert len(expected) == 11
+    assert visited == expected
+    assert [row["import_type"] for row in matrix] == expected
+    assert [row["import_type"] for row in failed] == list(failure_types)
+    assert [row["error"]["id"] for row in failed] == [
+        f"import:{identity}" for identity in failure_types
+    ]
+    assert [row["error_type"] for row in import_errors] == [
+        "RuntimeError",
+        "LookupError",
+        "ValueError",
+    ]
+    assert all(
+        row["sanitized_error_message"].endswith("runtime sentinel")
+        for row in import_errors
+    )
+    assert result["ready"] is False
 
 
 def test_full_terminal_preserves_complete_mutation_red_batch_and_runs_other_sections(

@@ -2262,7 +2262,17 @@ def test_contract_cleanup_removes_only_run_created_fixture_rows(
 
         def execute(self, statement, params=None) -> None:
             self.calls.append((str(statement), params))
-            self.rowcount = next(self._rowcounts)
+            if str(statement).lstrip().lower().startswith("delete"):
+                self.rowcount = next(self._rowcounts)
+
+        @staticmethod
+        def fetchone():
+            return {
+                "override_rows": 0,
+                "contract_line_rows": 0,
+                "contract_rows": 0,
+                "revision_rows": 0,
+            }
 
     class FakeConnection:
         def __init__(self) -> None:
@@ -2306,6 +2316,66 @@ def test_contract_cleanup_removes_only_run_created_fixture_rows(
     assert "raw_json" in statements[3]
     assert "business_revisions" in statements[4]
     assert "contract_ledger:semantic-" in statements[4]
+    assert statements[5].lstrip().lower().startswith("select")
+
+
+def test_contract_cleanup_accepts_idempotent_zero_delete_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    class Cursor:
+        rowcount = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, _statement, _params=None) -> None:
+            self.rowcount = 0
+
+        @staticmethod
+        def fetchone():
+            return {
+                "override_rows": 0,
+                "contract_line_rows": 0,
+                "contract_rows": 0,
+                "revision_rows": 0,
+            }
+
+    class Connection:
+        def __init__(self) -> None:
+            self.cursor_value = Cursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def cursor(self):
+            return self.cursor_value
+
+        def commit(self) -> None:
+            return None
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_args, **_kwargs: Connection())
+
+    result = cloud._cleanup_contract_operation_fixture(
+        "redacted",
+        contract_row_id="leaf-1",
+        contract_ids=["contract-a", "contract-b"],
+    )
+
+    assert result == {
+        "attribution_rows": 0,
+        "override_rows": 0,
+        "contract_line_rows": 0,
+        "contract_rows": 0,
+        "revision_rows": 0,
+    }
 
 
 def test_cost_code_cleanup_removes_only_exact_run_created_fixture_rows(

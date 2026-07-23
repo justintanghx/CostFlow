@@ -233,6 +233,8 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
         "analysis_id": receipts._AI_ANALYSIS_ID,
         "expected_analysis_revision": 7,
     }
+    assert prepared["request"]["scope"] == {"project_id": "B001"}
+    assert prepared["request"]["project_ids"] == ["B001"]
     rows_payload = next(
         params[3]
         for sql, params in connection.cursor_value.calls
@@ -240,6 +242,40 @@ def test_ai_fixture_reopens_existing_row_with_monotonic_revision() -> None:
     )
     assert json.loads(str(rows_payload)) == [{"project": "", "code": "", "amount": 10.0}]
     assert connection.commits == 1
+
+
+def test_snapshot_fixture_supplies_project_and_authorization_scope() -> None:
+    class Cursor:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args) -> None:
+            return None
+
+        async def execute(self, _statement, _params=None) -> None:
+            return None
+
+        @staticmethod
+        async def fetchone():
+            return {"project_id": "B001"}
+
+    class Connection:
+        def cursor(self):
+            return Cursor()
+
+    fixture = {
+        "job_type": "capture_cost_report_snapshot",
+        "request": {"job_type": "capture_cost_report_snapshot"},
+    }
+
+    prepared = asyncio.run(receipts._prepare_job_fixture(Connection(), fixture))
+
+    assert prepared["request"] == {
+        "job_type": "capture_cost_report_snapshot",
+        "scope": {"project_id": "B001"},
+        "project_ids": ["B001"],
+        "payload": {"project_id": "B001"},
+    }
 
 
 async def _no_op(_connection) -> None:
@@ -321,4 +357,72 @@ def test_prepare_failure_preserves_stable_tool_adapter_code(monkeypatch) -> None
         "passed": False,
         "classification": "TOOL_ADAPTER",
         "error": "job_vendor_source_fixture_invalid",
+        "errors": [
+            {
+                "id": "job:rebuild_vendor_resolution:prepare",
+                "stable_error_code": "job_vendor_source_fixture_invalid",
+                "error_type": "JobTerminalError",
+                "sanitized_error_message": "job_vendor_source_fixture_invalid",
+                "message_redacted": False,
+            }
+        ],
     }
+
+
+def test_job_matrix_preserves_early_middle_late_failures(monkeypatch) -> None:
+    expected = sorted(KNOWN_JOB_TYPES)
+    failures = {
+        expected[0]: RuntimeError,
+        expected[len(expected) // 2]: LookupError,
+        expected[-1]: ValueError,
+    }
+
+    async def execute(_scenario, _http, _connection, fixture, *, run_id):
+        del run_id
+        job_type = fixture["job_type"]
+        error_type = failures.get(job_type)
+        if error_type is not None:
+            raise error_type(f"{job_type} sentinel message")
+        return {
+            "job_type": job_type,
+            "passed": False,
+            "classification": "AUTHORITY_VIOLATION",
+            "errors": [],
+        }
+
+    async def isolation(_connection) -> None:
+        return None
+
+    monkeypatch.setattr(receipts, "_execute_job", execute)
+    monkeypatch.setattr(receipts, "_acquire_worker_isolation", isolation)
+    monkeypatch.setattr(receipts, "_release_worker_isolation", isolation)
+    scenario = SimpleNamespace(
+        jobs=[{"job_type": job_type} for job_type in expected],
+        binding={"commit": "a" * 40},
+    )
+
+    result = asyncio.run(
+        receipts.collect_job_matrix(
+            scenario,
+            http=object(),
+            connection=object(),
+            run_id="real-path-closure",
+        )
+    )
+
+    assert [row["job_type"] for row in result["receipts"]] == expected
+    captured = [row for row in result["receipts"] if row["job_type"] in failures]
+    assert [row["errors"][0]["id"] for row in captured] == [
+        f"job:{expected[0]}",
+        f"job:{expected[len(expected) // 2]}",
+        f"job:{expected[-1]}",
+    ]
+    assert [row["errors"][0]["error_type"] for row in captured] == [
+        "RuntimeError",
+        "LookupError",
+        "ValueError",
+    ]
+    assert all(
+        row["errors"][0]["sanitized_error_message"].endswith("sentinel message")
+        for row in captured
+    )

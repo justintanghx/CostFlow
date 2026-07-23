@@ -78,6 +78,8 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
     assert_secret_free_command,
     load_terminal_dsn,
     safe_error_payload,
+    safe_exception_evidence,
+    sanitize_exception_message,
 )
 
 SCHEMA = "costflow.full_cloud_authority_terminal.v1"
@@ -192,6 +194,26 @@ class TerminalInputError(RuntimeError):
 
 class TerminalExecutionError(RuntimeError):
     """Raised when real runtime evidence fails closed."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        item_id: str = "",
+        original_error_type: str = "",
+        original_error_message: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.item_id = item_id
+        self.original_error_type = original_error_type
+        self.original_error_message = original_error_message
+
+
+def _error_evidence(item_id: str, error: BaseException) -> dict[str, object]:
+    return safe_exception_evidence(
+        str(getattr(error, "item_id", "") or item_id),
+        error,
+    )
 
 
 def _sha256(path: Path) -> str:
@@ -1610,8 +1632,12 @@ class RealPostgres:
                 row = cur.fetchone()
         except TerminalExecutionError:
             raise
-        except Exception:
-            raise TerminalExecutionError("staging_postgres_readback_failed") from None
+        except Exception as exc:
+            raise TerminalExecutionError(
+                "staging_postgres_readback_failed",
+                original_error_type=type(exc).__name__,
+                original_error_message=sanitize_exception_message(exc)[0],
+            ) from exc
         if row is None:
             raise TerminalExecutionError("postgres_readback_missing")
         return dict(row)
@@ -1956,8 +1982,13 @@ class RealPostgres:
         provider = None
         try:
             provider = PostgresReadModelProvider(self.dsn)
-        except Exception:
-            raise TerminalExecutionError("staging_postgres_readback_failed") from None
+        except Exception as exc:
+            raise TerminalExecutionError(
+                "staging_postgres_readback_failed",
+                item_id=f"view:{view_key}",
+                original_error_type=type(exc).__name__,
+                original_error_message=sanitize_exception_message(exc)[0],
+            ) from exc
         try:
             user = UserContext(
                 user_id="authority-terminal",
@@ -1996,8 +2027,13 @@ class RealPostgres:
                 raise TerminalExecutionError(f"view_postgres_dispatch_missing:{view_key}")
         except TerminalExecutionError:
             raise
-        except Exception:
-            raise TerminalExecutionError("staging_postgres_readback_failed") from None
+        except Exception as exc:
+            raise TerminalExecutionError(
+                "staging_postgres_readback_failed",
+                item_id=f"view:{view_key}",
+                original_error_type=type(exc).__name__,
+                original_error_message=sanitize_exception_message(exc)[0],
+            ) from exc
         finally:
             try:
                 provider.close()
@@ -2010,16 +2046,19 @@ class RealPostgres:
         scope = api_envelope.get("scope")
         if not read_model or not isinstance(scope, dict):
             raise TerminalExecutionError(f"view_api_envelope_incomplete:{view_key}")
-        direct_envelope = build_read_model_envelope(
-            read_model,
-            payload=direct_payload,
-            scope=scope,
-            generated_at=str(api_envelope.get("generated_at") or ""),
-        )
-        if direct_envelope.snapshot_version != api_envelope.get("snapshot_version"):
+        projection_revision = str(direct_payload.get("projection_revision") or "").strip()
+        direct_revision = projection_revision
+        if not direct_revision:
+            direct_revision = build_read_model_envelope(
+                read_model,
+                payload=direct_payload,
+                scope=scope,
+                generated_at=str(api_envelope.get("generated_at") or ""),
+            ).snapshot_version
+        if direct_revision != api_envelope.get("snapshot_version"):
             raise TerminalExecutionError(f"view_postgres_revision_mismatch:{view_key}")
         return {
-            "snapshot_version": direct_envelope.snapshot_version,
+            "snapshot_version": direct_revision,
             "content_hash": _canonical_sha(direct_payload),
         }
 
@@ -2068,7 +2107,7 @@ class RealUiDriver:
             timeout=300,
             check=False,
         )
-        if completed.returncode != 0 or not output.is_file():
+        if not output.is_file():
             raise TerminalExecutionError(f"ui_driver_failed:{action}:{identity}")
         try:
             receipt = json.loads(output.read_text(encoding="utf-8"))
@@ -2076,6 +2115,15 @@ class RealUiDriver:
             raise TerminalExecutionError("ui_driver_receipt_invalid") from exc
         if not isinstance(receipt, dict) or receipt.get("schema") != RECEIPT_SCHEMA:
             raise TerminalExecutionError("ui_driver_receipt_invalid")
+        if completed.returncode != 0 or receipt.get("ready") is False:
+            raise TerminalExecutionError(
+                str(receipt.get("error_code") or f"ui_driver_failed:{action}:{identity}"),
+                item_id=str(receipt.get("identity") or identity),
+                original_error_type=str(receipt.get("error_type") or "RuntimeError"),
+                original_error_message=str(
+                    receipt.get("error_detail") or receipt.get("error_code") or ""
+                ),
+            )
         if receipt.get("driver") != self.driver:
             raise TerminalExecutionError("ui_driver_identity_mismatch")
         if receipt.get("runtime_binding") != self.binding:
@@ -2283,44 +2331,60 @@ def _view_receipts(
 ) -> list[dict[str, Any]]:
     rows = []
     for view_key in sorted(CLOUD_VIEW_PATHS):
-        path = str(CLOUD_VIEW_PATHS[view_key]).format(project_id=scenario.project_id)
-        clients = []
-        for label, token, session in (
-            ("host", scenario.token_a, scenario.session_a),
-            ("windows_sandbox", scenario.token_b, scenario.session_b),
-        ):
-            status, payload = http.request("GET", path, token=token, session_id=session)
-            if status != 200:
-                raise TerminalExecutionError(f"view_http_failed:{view_key}:{label}")
-            revision = str(payload.get("snapshot_version") or "").strip()
-            pg_receipt = postgres.verify_view(
-                view_key=view_key,
-                api_envelope=payload,
-                project_id=scenario.project_id,
-            )
-            content_hash = str(pg_receipt.get("content_hash") or "").strip().lower()
-            if (
-                not revision
-                or revision != pg_receipt.get("snapshot_version")
-                or not _is_hex(content_hash, 64)
+        try:
+            path = str(CLOUD_VIEW_PATHS[view_key]).format(project_id=scenario.project_id)
+            clients = []
+            for label, token, session in (
+                ("host", scenario.token_a, scenario.session_a),
+                ("windows_sandbox", scenario.token_b, scenario.session_b),
             ):
-                raise TerminalExecutionError(f"view_revision_hash_missing:{view_key}:{label}")
-            clients.append(
+                status, payload = http.request("GET", path, token=token, session_id=session)
+                if status != 200:
+                    raise TerminalExecutionError(f"view_http_failed:{view_key}:{label}")
+                revision = str(payload.get("snapshot_version") or "").strip()
+                pg_receipt = postgres.verify_view(
+                    view_key=view_key,
+                    api_envelope=payload,
+                    project_id=scenario.project_id,
+                )
+                content_hash = str(pg_receipt.get("content_hash") or "").strip().lower()
+                if (
+                    not revision
+                    or revision != pg_receipt.get("snapshot_version")
+                    or not _is_hex(content_hash, 64)
+                ):
+                    raise TerminalExecutionError(
+                        f"view_revision_hash_missing:{view_key}:{label}"
+                    )
+                clients.append(
+                    {
+                        "context": label,
+                        "revision": revision,
+                        "content_hash": content_hash,
+                        "postgres_receipt": pg_receipt,
+                    }
+                )
+            if (
+                clients[0]["revision"] != clients[1]["revision"]
+                or clients[0]["content_hash"] != clients[1]["content_hash"]
+            ):
+                raise TerminalExecutionError(f"view_dual_client_mismatch:{view_key}")
+            rows.append(
                 {
-                    "context": label,
-                    "revision": revision,
-                    "content_hash": content_hash,
-                    "postgres_receipt": pg_receipt,
+                    "view_key": view_key,
+                    "clients": clients,
+                    "postgres_roundtrip": True,
+                    "passed": True,
                 }
             )
-        if (
-            clients[0]["revision"] != clients[1]["revision"]
-            or clients[0]["content_hash"] != clients[1]["content_hash"]
-        ):
-            raise TerminalExecutionError(f"view_dual_client_mismatch:{view_key}")
-        rows.append(
-            {"view_key": view_key, "clients": clients, "postgres_roundtrip": True, "passed": True}
-        )
+        except Exception as exc:
+            rows.append(
+                {
+                    "view_key": view_key,
+                    "passed": False,
+                    "error": _error_evidence(f"view:{view_key}", exc),
+                }
+            )
     return rows
 
 
@@ -2552,11 +2616,14 @@ def run_terminal(
     shipping_evidence: dict[str, Any] = {}
     ramp_postgres_evidence: dict[str, Any] = {}
     failures: list[str] = []
+    failure_details: list[dict[str, Any]] = []
 
     try:
         shipping_evidence = _shipping_reachability_receipt()
     except (TerminalInputError, TerminalExecutionError) as exc:
-        failures.append(f"shipping_reachability:{exc}")
+        detail = _error_evidence("shipping_reachability", exc)
+        failure_details.append(detail)
+        failures.append(f"shipping_reachability:{detail['stable_error_code']}")
 
     try:
         verifier = getattr(postgres, "verify_phase3_ramp_receipts", None)
@@ -2566,7 +2633,9 @@ def run_terminal(
         if ramp_postgres_evidence.get("passed") is not True:
             raise TerminalExecutionError("ramp_phase3_postgres_verification_red")
     except (TerminalInputError, TerminalExecutionError) as exc:
-        failures.append(f"ramp_focused_receipts:{exc}")
+        detail = _error_evidence("ramp_focused_receipts", exc)
+        failure_details.append(detail)
+        failures.append(f"ramp_focused_receipts:{detail['stable_error_code']}")
 
     for fixture in scenario.imports:
         identity = str(fixture["import_type"])
@@ -2591,14 +2660,19 @@ def run_terminal(
                 }
             )
         except (TerminalInputError, TerminalExecutionError) as exc:
-            error = str(exc)
-            failures.append(f"import:{identity}:{error}")
-            import_rows.append({"import_type": identity, "passed": False, "error": error})
+            detail = _error_evidence(f"import:{identity}", exc)
+            failure_details.append(detail)
+            failures.append(f"import:{identity}:{detail['stable_error_code']}")
+            import_rows.append(
+                {"import_type": identity, "passed": False, "error": detail}
+            )
 
     try:
         trace = ui.authority_trace()
     except (TerminalInputError, TerminalExecutionError) as exc:
-        failures.append(f"authority_trace:{exc}")
+        detail = _error_evidence("authority_trace", exc)
+        failure_details.append(detail)
+        failures.append(f"authority_trace:{detail['stable_error_code']}")
 
     if trace:
         try:
@@ -2621,7 +2695,9 @@ def run_terminal(
                         )
                     )
         except (TerminalInputError, TerminalExecutionError) as exc:
-            failures.append(f"mutation_batch:{exc}")
+            detail = _error_evidence("mutation_batch", exc)
+            failure_details.append(detail)
+            failures.append(f"mutation_batch:{detail['stable_error_code']}")
     else:
         failures.append("mutation_batch:authority_trace_unavailable")
 
@@ -2635,15 +2711,22 @@ def run_terminal(
             if not row.get("passed") or row.get("matrix_ready") is not True:
                 failures.append(f"job:{row.get('job_type', '')}:job_terminal_red")
     except (TerminalInputError, TerminalExecutionError) as exc:
-        failures.append(f"job_batch:{exc}")
+        detail = _error_evidence("job_batch", exc)
+        failure_details.append(detail)
+        failures.append(f"job_batch:{detail['stable_error_code']}")
 
     try:
         views = _view_receipts(http, postgres, scenario)
         for row in views:
             if not row.get("passed"):
                 failures.append(f"view:{row.get('view_key', '')}:view_terminal_red")
+                error = row.get("error")
+                if isinstance(error, dict):
+                    failure_details.append(dict(error))
     except (TerminalInputError, TerminalExecutionError) as exc:
-        failures.append(f"view_batch:{exc}")
+        detail = _error_evidence("view_batch", exc)
+        failure_details.append(detail)
+        failures.append(f"view_batch:{detail['stable_error_code']}")
 
     if trace:
         try:
@@ -2658,7 +2741,11 @@ def run_terminal(
                 runtime_counter_evidence,
             ) = _validate_authority_trace(trace)
         except (TerminalInputError, TerminalExecutionError) as exc:
-            failures.append(f"authority_trace_validation:{exc}")
+            detail = _error_evidence("authority_trace_validation", exc)
+            failure_details.append(detail)
+            failures.append(
+                f"authority_trace_validation:{detail['stable_error_code']}"
+            )
 
     expected_imports = set(contract["imports"])
     imports_ready = (
@@ -2773,6 +2860,7 @@ def run_terminal(
         "sections": sections,
         "artifacts": artifacts,
         "blocking_failures": failures,
+        "failure_details": failure_details,
     }
     manifest_path = output_dir / "full-cloud-authority-terminal.json"
     manifest_path.write_text(

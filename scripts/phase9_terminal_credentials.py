@@ -29,6 +29,31 @@ _SECRET_ARG = re.compile(
     r"(?:postgres(?:ql)?://[^\s]+:[^\s]+@|(?:password|secret|token|dsn)=)",
     re.IGNORECASE,
 )
+_SAFE_ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,127}")
+_SECRET_ENV_MARKERS = (
+    "TOKEN",
+    "PASSWORD",
+    "SECRET",
+    "API_KEY",
+    "DSN",
+    "AUTH",
+    "COOKIE",
+    "PRIVATE_KEY",
+)
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)\b(?:Bearer|Basic)\s+\S+"),
+    re.compile(r"(?i)(postgres(?:ql)?://[^:/\s]+:)[^@/\s]+@"),
+    re.compile(
+        r"(?i)\b(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|dsn)"
+        r"\s*[:=]\s*[^\s,;]+"
+    ),
+    re.compile(r"(?i)([?&](?:access_token|token|api_key|key)=)[^&#\s]+"),
+    re.compile(
+        r"-----BEGIN [^-]*(?:PRIVATE KEY|SECRET)[^-]*-----.*?"
+        r"-----END [^-]*(?:PRIVATE KEY|SECRET)[^-]*-----",
+        re.DOTALL,
+    ),
+)
 
 
 class TerminalCredentialError(RuntimeError):
@@ -225,6 +250,71 @@ def safe_error_payload(
     if target is not None:
         payload["target"] = target.as_dict()
     return payload
+
+
+def sanitize_exception_message(
+    error: BaseException | str,
+    *,
+    environment: Mapping[str, str] | None = None,
+) -> tuple[str, bool]:
+    """Return a bounded message only after removing every known secret form."""
+
+    raw = str(error or "").strip()
+    sanitized = raw
+    env = os.environ if environment is None else environment
+    known_secrets: list[str] = []
+    for name, value in env.items():
+        upper = str(name or "").upper()
+        secret = str(value or "")
+        if any(marker in upper for marker in _SECRET_ENV_MARKERS) and len(secret) >= 4:
+            known_secrets.append(secret)
+            sanitized = sanitized.replace(secret, "[REDACTED]")
+    for pattern in _SECRET_PATTERNS:
+        sanitized = pattern.sub(
+            lambda match: (
+                f"{match.group(1)}[REDACTED]"
+                if match.lastindex
+                else "[REDACTED]"
+            ),
+            sanitized,
+        )
+    unsafe = any(secret in sanitized for secret in known_secrets) or any(
+        pattern.search(sanitized) for pattern in _SECRET_PATTERNS
+    )
+    if unsafe:
+        return "[REDACTED]", True
+    bounded = sanitized[:500]
+    return bounded, bounded != raw
+
+
+def safe_exception_evidence(
+    item_id: str,
+    error: BaseException,
+    *,
+    stable_error_code: str | None = None,
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Serialize an exception without persisting its unredacted message."""
+
+    raw_code = (
+        stable_error_code
+        or getattr(error, "code", "")
+        or str(error).split(":", 1)[0]
+        or "terminal_execution_failed"
+    )
+    candidate = str(raw_code).strip()
+    code = candidate if _SAFE_ERROR_CODE.fullmatch(candidate) else "terminal_execution_failed"
+    message_source = getattr(error, "original_error_message", "") or error
+    message, redacted = sanitize_exception_message(message_source, environment=environment)
+    return {
+        "id": str(item_id),
+        "stable_error_code": code,
+        "error_type": str(
+            getattr(error, "original_error_type", "") or type(error).__name__
+        ),
+        "sanitized_error_message": message,
+        "message_redacted": redacted,
+    }
 
 
 def assert_secret_free_command(command: Sequence[str]) -> None:

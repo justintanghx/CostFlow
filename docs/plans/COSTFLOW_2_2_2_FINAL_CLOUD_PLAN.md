@@ -91,6 +91,7 @@ source 导出。
 | H 与构建 | 正常成功路径只在 Phase 3 创建一个 clean exact H；`clean parity candidate`、`parity candidate`、`release-final` 均为同一 commit 的验收状态，不创建中间 commit、source archive 或安装包；真实 RED 必须先 fan-in 全部仍可安全收集的根因，再形成一个替代 H |
 | 真实 RED | 先收齐共同根因；代码变化产生新 H 后，旧 H 的正式证据全部失效 |
 | Semantic inventory 数量纠错 | record fields 以权威常量和 matrix 的14项为完整全集；leaf fields 以权威常量和 evidence 合同的20项为完整全集；原15/21为无对应ID的计划计数错误，不新增业务字段 |
+| Recovery execution 勘误 | `D221-019`、`D221-021` 的唯一 `protection_basis=CONFLICTS_WITH_CONFIRMED_ORACLE`；conflict 集仍为4项，pure superseded 集由7项纠正为5项；此项仅消除 superseded/conflict 数量交叠，不改变 superseded 历史、2.2.0 P1 财务 Oracle、权限、金额、人工保护范围或 retirement；Phase 4–7 历史失败终局分类为 `EXECUTION_METHOD_FAILED` 及其派生 Gate blocked，新增业务 RED 数量为0；当前 `REAL_PATH_SIMPLIFICATION` diff 是唯一且已经消费的 recovery implementation batch；下一合法动作是唯一 Phase 2G full diagnostic recheck；replacement H 和 source archive 各剩1次 |
 
 ## 公共接口、数据模型与证据合同
 

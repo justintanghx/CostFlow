@@ -275,6 +275,25 @@ Conditions:
   behavior, especially around cloud-vs-local authority, source overwrite,
   permissions and shared source fields.
 
+### 6.2 Collect-all 与 evidence 状态门纪律
+
+1. 用户或计划冻结的 ID、allowlist、预算和状态不得由执行者创建的
+   manifest 自行扩张、合并、删除或改名。
+2. discovery fan-in 冻结前不得修改 tracked files、数据库、fixture 或
+   execution checkpoint。
+3. helper 或 wrapper 测试不能证明真实 runner；任何支持 GREEN 的 guard
+   必须同时有正式非测试调用点和真实 entrypoint 测试。仅调用正式函数名
+   后立即进入测试专用提前返回分支，不属于真实入口覆盖。
+4. 只有定义和测试调用、没有非测试调用的 guard 一律视为未接入。
+5. checkpoint rejection 必须由实际 checkpoint transition owner 调用；
+   测试直接调用 helper 不构成运行时互锁。
+6. 原始 `str(exc)` 不得直接写入 artifact；必须通过统一 secret redaction
+   边界后才能持久化稳定代码、异常类型和脱敏消息。
+7. 在既有测试文件中增加 materially new coverage 同样触发 narrative
+   documentation trigger T6。
+8. 任一范围、真实调用、集合、秘密或文档合同不成立时必须停止；不得
+   宣称 Gate GREEN，也不得在现场扩展 scope。
+
 ## 7. Code intelligence and MCP (optional)
 
 ### 7.1 CodeGraph index

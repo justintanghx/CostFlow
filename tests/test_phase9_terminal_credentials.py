@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 import sys
 import traceback
@@ -19,6 +20,7 @@ from scripts.phase9_terminal_credentials import (
     load_dpapi_password,
     load_terminal_dsn,
     safe_error_payload,
+    safe_exception_evidence,
 )
 
 CANARY_ENV = "COSTFLOW_TERMINAL_CANARY_SECRET"
@@ -133,7 +135,7 @@ def test_terminal_cli_boundaries_never_print_unexpected_exception_secret(
     else:
         monkeypatch.setattr(
             business,
-            "_release_identity",
+            "_source_archive_binding",
             lambda *_args: (_ for _ in ()).throw(RuntimeError(canary)),
         )
         code = business.main(
@@ -144,7 +146,9 @@ def test_terminal_cli_boundaries_never_print_unexpected_exception_secret(
                 str(tmp_path / "parents.json"),
                 "--canonical-raw",
                 str(tmp_path / "raw.json"),
-                "--legacy-root",
+                "--recognition-root",
+                str(tmp_path),
+                "--calculation-root",
                 str(tmp_path),
                 "--legacy-db",
                 str(tmp_path / "legacy.db"),
@@ -152,12 +156,22 @@ def test_terminal_cli_boundaries_never_print_unexpected_exception_secret(
                 str(tmp_path / "operations.json"),
                 "--runtime-scope",
                 str(tmp_path / "scope.json"),
+                "--cloud-runtime-contract",
+                str(tmp_path / "cloud-runtime.json"),
                 "--expected-commit",
                 "0" * 40,
                 "--expected-tree",
                 "1" * 40,
-                "--expected-source-archive-sha256",
-                "2" * 64,
+                "--source-archive",
+                str(tmp_path / "source.zip"),
+                "--canonical-snapshot",
+                str(tmp_path / "snapshot.json"),
+                "--migration-ledger",
+                str(tmp_path / "migration.json"),
+                "--fixture-manifest",
+                str(tmp_path / "fixtures.json"),
+                "--runtime-manifest",
+                str(tmp_path / "runtime.json"),
                 "--project-master-revision",
                 "1",
                 "--cost-code-dict-revision",
@@ -264,3 +278,32 @@ def test_subprocess_command_rejects_embedded_secret() -> None:
         assert_secret_free_command(
             ["python", "driver.py", "--dsn=postgresql://user:secret@localhost/db"]
         )
+
+
+@pytest.mark.parametrize(
+    ("item_id", "message_kind"),
+    (("early", "bearer"), ("middle", "postgres"), ("late", "cookie")),
+)
+def test_exception_evidence_redacts_runtime_early_middle_late_values(
+    item_id: str,
+    message_kind: str,
+) -> None:
+    env_name = f"COSTFLOW_TEST_RUNTIME_SECRET_{item_id.upper()}"
+    secret = os.environ.get(env_name) or secrets.token_urlsafe(24)
+    if message_kind == "bearer":
+        message = f"Bearer {secret}"
+    elif message_kind == "postgres":
+        message = f"postgresql://runtime:{secret}@localhost/db"
+    else:
+        message = f"cookie={secret}"
+    error = RuntimeError(message)
+    error.code = f"{item_id}_failure"
+
+    evidence = safe_exception_evidence(item_id, error)
+    rendered = json.dumps(evidence, ensure_ascii=False, sort_keys=True)
+
+    assert evidence["id"] == item_id
+    assert evidence["stable_error_code"] == f"{item_id}_failure"
+    assert evidence["error_type"] == "RuntimeError"
+    assert evidence["message_redacted"] is True
+    assert secret not in rendered

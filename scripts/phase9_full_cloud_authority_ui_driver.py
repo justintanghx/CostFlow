@@ -50,6 +50,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    sanitize_exception_message,
+)
+
 SCENARIO_SCHEMA = "costflow.full_cloud_authority_terminal.v1"
 RECEIPT_SCHEMA = "costflow.authority_ui_driver_receipt.v1"
 RAMP_FOCUSED_SCENARIO_SCHEMA = "costflow.ramp_focused_staging.scenario.v1"
@@ -6325,7 +6329,7 @@ def _run_controlled_ramp_step(
                         ),
                         "type": type(exc).__name__,
                         "status": int(getattr(exc, "status", 0) or 0),
-                        "message": str(exc)[:1000],
+                        "message": _safe_error_detail(exc),
                     }
                 )
                 raise
@@ -7084,22 +7088,8 @@ def run_authority_trace(contract: DriverContract, work_dir: Path) -> dict[str, A
 
 
 def _safe_error_detail(error: BaseException) -> str:
-    detail = str(error or "").strip()
-    for name, value in os.environ.items():
-        upper = str(name or "").upper()
-        secret_like = any(
-            marker in upper
-            for marker in ("TOKEN", "PASSWORD", "SECRET", "API_KEY", "DSN")
-        )
-        if secret_like and value and len(value) >= 4:
-            detail = detail.replace(value, "[REDACTED]")
-    detail = re.sub(r"(?i)Bearer\s+\S+", "Bearer [REDACTED]", detail)
-    detail = re.sub(
-        r"(?i)(postgres(?:ql)?://[^:/\s]+:)[^@/\s]+@",
-        r"\1[REDACTED]@",
-        detail,
-    )
-    return detail[:500]
+    detail, _redacted = sanitize_exception_message(error)
+    return detail
 
 
 def _structured_red(*, action: str, identity: str, error: BaseException) -> dict[str, Any]:

@@ -1762,11 +1762,47 @@ def _cleanup_contract_operation_fixture(
             ),
         )
         revision_rows = int(cur.rowcount)
+        cur.execute(
+            """select
+              (select count(*) from cloud_contract_row_overrides
+                where org_id='local' and row_id=%s
+                  and coalesce(
+                    coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window',''
+                  )='semantic_parity') as override_rows,
+              (select count(*) from cloud_contract_ledger_lines
+                where org_id='local' and contract_id=any(%s::text[])
+                  and coalesce(
+                    coalesce(nullif(raw_json,''),'{}')::jsonb->>'source_window',''
+                  )='semantic_parity') as contract_line_rows,
+              (select count(*) from cloud_contract_ledger
+                where org_id='local' and id=any(%s::text[])
+                  and contract_name=id
+                  and coalesce(nullif(raw_json,''),'{}')::jsonb='{}'::jsonb) as contract_rows,
+              (select count(*) from business_revisions
+                where entity_key=any(%s::text[])
+                  and (entity_key=%s or entity_key like 'contract_ledger:semantic-%%'))
+                as revision_rows""",
+            (
+                contract_row_id,
+                contract_ids,
+                contract_ids,
+                [
+                    f"contract_row_override:{contract_row_id}",
+                    *(f"contract_ledger:{contract_id}" for contract_id in contract_ids),
+                ],
+                f"contract_row_override:{contract_row_id}",
+            ),
+        )
+        remaining = dict(cur.fetchone() or {})
         connection.commit()
-    if (
-        override_rows != 1
-        or contract_rows != len(contract_ids)
-        or revision_rows != len(contract_ids) + 1
+    remaining_fields = {
+        "override_rows",
+        "contract_line_rows",
+        "contract_rows",
+        "revision_rows",
+    }
+    if set(remaining) != remaining_fields or any(
+        int(remaining.get(field) or 0) != 0 for field in remaining_fields
     ):
         raise ProducerInputError("contract_fixture_cleanup_incomplete")
     return {

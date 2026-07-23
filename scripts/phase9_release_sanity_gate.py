@@ -34,6 +34,9 @@ from phase9_runtime_authority_audit import build_runtime_authority_report  # noq
 from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
 from costflow import __version__  # noqa: E402
 from costflow.services.cloud import _cloud_ssl_context  # noqa: E402
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    sanitize_exception_message,
+)
 
 DEFAULT_PLAN_DIR = ROOT / ".planning" / "2026-07-07-cloud-deploy-cutover"
 DEFAULT_ARTIFACT_DIR = DEFAULT_PLAN_DIR / "artifacts"
@@ -137,7 +140,7 @@ def _request(
             error=f"HTTP {exc.code}",
         )
     except (urllib.error.URLError, TimeoutError, ssl.SSLError, OSError) as exc:
-        return HttpResult(status_code=None, error=str(exc))
+        return HttpResult(status_code=None, error=sanitize_exception_message(exc)[0])
 
 
 def _pass(check_id: int, name: str, detail: str, *, evidence: str = "") -> GateCheck:

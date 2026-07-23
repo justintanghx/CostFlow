@@ -39,7 +39,10 @@ from scripts.phase9_full_cloud_authority_terminal import (  # noqa: E402
     Scenario,
     load_scenario,
 )
-from scripts.phase9_terminal_credentials import safe_error_payload  # noqa: E402
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    safe_error_payload,
+    safe_exception_evidence,
+)
 
 SCHEMA = "costflow.authority_job_receipts.v1"
 _FAULT_MARKER = "authority_terminal_deterministic_fault"
@@ -170,6 +173,25 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
             "source_key": _AUTHORITY_SOURCE_KEY,
         }
         return prepared
+    if job_type == "capture_cost_report_snapshot":
+        async with connection.cursor() as cur:
+            await cur.execute(
+                """select project_id from cloud_project_master
+                where org_id='local' and coalesce(is_deleted,0)=0
+                  and coalesce(project_id,'')<>'' order by project_id limit 1"""
+            )
+            project = await cur.fetchone()
+        project_id = str((project or {}).get("project_id") or "").strip()
+        if not project_id:
+            raise JobTerminalError("job_snapshot_project_fixture_missing")
+        prepared = dict(fixture)
+        prepared["request"] = {
+            **dict(fixture.get("request") or {}),
+            "scope": {"project_id": project_id},
+            "project_ids": [project_id],
+            "payload": {"project_id": project_id},
+        }
+        return prepared
     if job_type != "apply_ai_cost_analysis":
         return fixture
     async with connection.cursor() as cur:
@@ -220,6 +242,8 @@ async def _prepare_job_fixture(connection: Any, fixture: dict[str, Any]) -> dict
     prepared = dict(fixture)
     prepared["request"] = {
         **dict(fixture.get("request") or {}),
+        "scope": {"project_id": "B001"},
+        "project_ids": ["B001"],
         "payload": {
             "analysis_id": _AI_ANALYSIS_ID,
             "expected_analysis_revision": prepared_revision,
@@ -593,38 +617,41 @@ async def _execute_job(
         fixture = await _prepare_job_fixture(connection, fixture)
     except JobTerminalError as exc:
         await connection.rollback()
+        evidence = safe_exception_evidence(f"job:{job_type}:prepare", exc)
         return {
             "job_type": job_type,
             "passed": False,
             "classification": "TOOL_ADAPTER",
-            "error": str(exc),
+            "error": evidence["stable_error_code"],
+            "errors": [evidence],
         }
-    except Exception:
+    except Exception as exc:
         await connection.rollback()
         return {
             "job_type": job_type,
             "passed": False,
             "classification": "TOOL_ADAPTER",
             "error": "job_fixture_prepare_unexpected_error",
+            "errors": [safe_exception_evidence(f"job:{job_type}:prepare", exc)],
         }
     row: dict[str, Any] = {"job_type": job_type}
-    errors: list[str] = []
+    errors: list[dict[str, str]] = []
     try:
         row["success"] = await _success_receipt(
             scenario, http, connection, fixture, run_id=run_id
         )
     except JobTerminalError as exc:
-        errors.append(str(exc))
-    except Exception:
-        errors.append("success_receipt_unexpected_error")
+        errors.append(safe_exception_evidence(f"job:{job_type}:success", exc))
+    except Exception as exc:
+        errors.append(safe_exception_evidence(f"job:{job_type}:success", exc))
     try:
         row["fault_probe"] = await _fault_receipt(
             scenario, http, connection, fixture, run_id=run_id
         )
     except JobTerminalError as exc:
-        errors.append(str(exc))
-    except Exception:
-        errors.append("fault_receipt_unexpected_error")
+        errors.append(safe_exception_evidence(f"job:{job_type}:fault", exc))
+    except Exception as exc:
+        errors.append(safe_exception_evidence(f"job:{job_type}:fault", exc))
     row["passed"] = not errors
     if errors:
         row.update(classification="AUTHORITY_VIOLATION", errors=errors)
@@ -663,19 +690,21 @@ async def collect_job_matrix(
                     ),
                     timeout=max(0.001, float(job_timeout_seconds)),
                 )
-            except TimeoutError:
+            except TimeoutError as exc:
                 row = {
                     "job_type": job_type,
                     "passed": False,
                     "classification": "AUTHORITY_VIOLATION",
                     "error": "job_terminal_timeout",
+                    "errors": [safe_exception_evidence(f"job:{job_type}", exc)],
                 }
-            except Exception:
+            except Exception as exc:
                 row = {
                     "job_type": job_type,
                     "passed": False,
                     "classification": "AUTHORITY_VIOLATION",
                     "error": "job_terminal_execution_failed",
+                    "errors": [safe_exception_evidence(f"job:{job_type}", exc)],
                 }
             receipts.append(row)
             _emit_progress(

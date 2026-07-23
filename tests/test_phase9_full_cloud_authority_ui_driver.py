@@ -4597,6 +4597,20 @@ def test_structured_red_sanitizes_secret_bearing_error_detail(
     assert "[REDACTED]" in payload["error_detail"]
 
 
+def test_structured_red_preserves_safe_type_message_and_id() -> None:
+    mod = _load_module()
+
+    payload = mod._structured_red(
+        action="import",
+        identity="contract_ledger",
+        error=RuntimeError("safe real-path sentinel message"),
+    )
+
+    assert payload["identity"] == "contract_ledger"
+    assert payload["error_type"] == "RuntimeError"
+    assert payload["error_detail"] == "safe real-path sentinel message"
+
+
 def test_ramp_focused_bind_cli_never_runs_import(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

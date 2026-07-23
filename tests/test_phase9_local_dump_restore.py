@@ -572,6 +572,25 @@ def test_required_restore_schema_identifier_is_validated_before_docker(
     assert evidence["error_code"] == "required_restore_schema_name_invalid"
 
 
+def test_public_schema_accepts_existing_platform_owner() -> None:
+    calls: list[list[str]] = []
+
+    def runner(command: list[str], **_kwargs: Any):
+        calls.append(command)
+        return _completed(command, "postgres\n")
+
+    result = mod._ensure_restore_schemas(
+        runner=runner,
+        container_id="real-path-container",
+        database="costflow_restore",
+        schemas=["public"],
+        timeout=30,
+    )
+
+    assert result == [{"schema": "public", "owner": "postgres", "verified": True}]
+    assert len(calls) == 1
+
+
 def test_image_provenance_mismatch_refuses_container_creation(tmp_path: Path) -> None:
     dump_path, dump_sha256 = _dump(tmp_path)
     json_out = tmp_path / "failed.json"

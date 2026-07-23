@@ -47,6 +47,7 @@ from scripts.phase9_shadow_gate import MIGRATION_VERSIONS  # noqa: E402
 from scripts.phase9_staging_client_performance import (  # noqa: E402
     validate_client_performance_evidence,
 )
+from scripts.phase9_terminal_credentials import safe_exception_evidence  # noqa: E402
 
 DEFAULT_ARTIFACT_DIR = (
     ROOT
@@ -1157,7 +1158,10 @@ def collect_current_source_performance_evidence(
             business_gate,
         )
     except BusinessPerformanceBindingError as exc:
-        blocking_failures.append(f"business_binding:{exc}")
+        error = safe_exception_evidence("business_binding", exc)
+        blocking_failures.append(
+            f"business_binding:{error['stable_error_code']}"
+        )
         business = {
             "binding": {},
             "business_evidence": {},

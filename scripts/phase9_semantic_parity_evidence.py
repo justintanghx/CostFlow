@@ -81,6 +81,7 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
     assert_secret_free_command,
     load_terminal_dsn,
     safe_error_payload,
+    safe_exception_evidence,
 )
 
 SCHEMA_VERSION = "costflow.semantic_parity_evidence_runner.v1"
@@ -1811,10 +1812,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
         return 0 if result["ready"] else 1
     except (EvidenceInputError, EvidenceRuntimeError) as exc:
+        evidence = safe_exception_evidence("semantic_entrypoint", exc)
         error_payload = {
             "schema_version": SCHEMA_VERSION,
             "ready": False,
-            "error_code": str(exc).split(":", 1)[0],
+            "error_code": evidence["stable_error_code"],
         }
         if (
             isinstance(exc, EvidenceRuntimeError)
