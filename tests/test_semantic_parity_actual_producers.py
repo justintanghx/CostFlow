@@ -1164,6 +1164,7 @@ def test_cloud_complex_finance_fixture_failure_cleans_run_scoped_partial_state(
     with pytest.raises(ProducerInputError, match="fixture_profile_failed"):
         cloud._setup_complex_financial_fixture(
             dsn="postgresql://127.0.0.1/costflow_semantic_test",
+            cleanup_dsn="postgresql://admin@127.0.0.1/costflow_semantic_test",
             api_url="http://127.0.0.1:8000",
             token="token",
             actor_session_id="session",
@@ -1622,9 +1623,7 @@ def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> Non
     surface = cloud._semantic_view_from_actual(view_key, receipt, revision=7)
 
     assert receipt["surface_error"] == ""
-    assert surface["details"][0]["record_identity"] == (
-        "cost_report:project-1:budget-1"
-    )
+    assert surface["details"][0]["record_identity"] == ("cost_report:project-1:budget-1")
     assert surface["details"][0]["split_result"] == {
         "project_id": "project-1",
         "project_name": "Project One",
@@ -2642,6 +2641,115 @@ def test_cloud_loopback_boundary_rejects_remote_api_and_database() -> None:
             schemes={"postgresql"},
             database_prefix="costflow_semantic_",
         )
+
+
+def test_cloud_cleanup_dsn_binds_same_database_and_delete_privileges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psycopg
+
+    observed: dict[str, object] = {}
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def execute(self, statement, params=None) -> None:
+            observed["statement"] = str(statement)
+            observed["params"] = params
+
+        @staticmethod
+        def fetchone():
+            return ("costflow_semantic_test", True)
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        @staticmethod
+        def cursor():
+            return Cursor()
+
+    cleanup_dsn = "postgresql://admin:cleanup-secret@127.0.0.1/costflow_semantic_test"
+    monkeypatch.setenv(cloud.SEMANTIC_CLEANUP_DSN_ENV, cleanup_dsn)
+    monkeypatch.setattr(psycopg, "connect", lambda value: Connection())
+
+    assert (
+        cloud._semantic_cleanup_dsn(
+            "postgresql://runtime:runtime-secret@127.0.0.1/costflow_semantic_test"
+        )
+        == cleanup_dsn
+    )
+    assert "has_table_privilege" in str(observed["statement"])
+    assert observed["params"] == (list(cloud._SEMANTIC_CLEANUP_TABLES),)
+
+
+@pytest.mark.parametrize(
+    ("cleanup_dsn", "preflight_row", "error_code"),
+    [
+        ("", None, "cloud_cleanup_dsn_missing"),
+        (
+            "postgresql://admin@db.example.com/costflow_semantic_test",
+            None,
+            "cloud_runtime_not_disposable_loopback",
+        ),
+        (
+            "postgresql://admin@127.0.0.1/costflow_semantic_other",
+            None,
+            "cloud_cleanup_database_mismatch",
+        ),
+        (
+            "postgresql://admin@127.0.0.1/costflow_semantic_test",
+            ("costflow_semantic_test", False),
+            "cloud_cleanup_dsn_privileges_missing",
+        ),
+    ],
+)
+def test_cloud_cleanup_dsn_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    cleanup_dsn: str,
+    preflight_row: tuple[str, bool] | None,
+    error_code: str,
+) -> None:
+    import psycopg
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        @staticmethod
+        def execute(_statement, _params=None) -> None:
+            return None
+
+        @staticmethod
+        def fetchone():
+            return preflight_row
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        @staticmethod
+        def cursor():
+            return Cursor()
+
+    monkeypatch.setenv(cloud.SEMANTIC_CLEANUP_DSN_ENV, cleanup_dsn)
+    monkeypatch.setattr(psycopg, "connect", lambda _value: Connection())
+
+    with pytest.raises(ProducerInputError, match=error_code):
+        cloud._semantic_cleanup_dsn("postgresql://runtime@127.0.0.1/costflow_semantic_test")
 
 
 def _semantic_loopback_contract() -> dict:

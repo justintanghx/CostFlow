@@ -97,6 +97,7 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
 SEMANTIC_LOOPBACK_RUNTIME_SCHEMA = "costflow.semantic_loopback_runtime.v1"
 SEMANTIC_LOOPBACK_RUNTIME_ENV = "COSTFLOW_SEMANTIC_LOOPBACK_RUNTIME_CONTRACT"
+SEMANTIC_CLEANUP_DSN_ENV = "COSTFLOW_SEMANTIC_CLEANUP_DSN"
 _FORMAL_RELEASE_IDENTITY_FIELDS = {
     "release_version",
     "commit",
@@ -128,6 +129,24 @@ _BASELINE_JOB_TYPES = (
 )
 _EXCLUDED_STAGING_VENDOR_IDS = ("golden-222-vendor",)
 _SEMANTIC_FIXTURE_SOURCE_PREFIX = "phase9.fixture.semantic."
+_SEMANTIC_CLEANUP_TABLES = (
+    "public.business_contract_attribution_rows",
+    "public.business_flow_projection_leaf_rows",
+    "public.business_project_rollup_rows",
+    "public.business_revisions",
+    "public.cloud_budget_rows",
+    "public.cloud_contract_ledger",
+    "public.cloud_contract_ledger_lines",
+    "public.cloud_contract_row_overrides",
+    "public.cloud_cost_code_dict",
+    "public.cloud_off_process_cost",
+    "public.cloud_off_process_payments",
+    "public.cloud_project_budget_tabs",
+    "public.cloud_project_budget_versions",
+    "public.cloud_project_master",
+    "public.cloud_project_profile",
+    "public.source_transactions",
+)
 _MASTER_FIXTURE_VIEW_PATHS = {
     "contract_ledger": "/read-models/contract-ledger",
     "supplier": "/read-models/analysis/supplier",
@@ -174,6 +193,39 @@ def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -
     ):
         raise ProducerInputError("cloud_runtime_not_disposable_loopback")
     return value.rstrip("/")
+
+
+def _semantic_cleanup_dsn(runtime_dsn: str) -> str:
+    """Bind a privileged cleanup channel to the exact disposable runtime database."""
+
+    raw_cleanup_dsn = str(os.environ.get(SEMANTIC_CLEANUP_DSN_ENV) or "").strip()
+    if not raw_cleanup_dsn:
+        raise ProducerInputError("cloud_cleanup_dsn_missing")
+    cleanup_dsn = _loopback_url(
+        raw_cleanup_dsn,
+        schemes={"postgres", "postgresql"},
+        database_prefix="costflow_semantic_",
+    )
+    runtime_database = urllib.parse.unquote(urllib.parse.urlsplit(runtime_dsn).path).lstrip("/")
+    cleanup_database = urllib.parse.unquote(urllib.parse.urlsplit(cleanup_dsn).path).lstrip("/")
+    if cleanup_database != runtime_database:
+        raise ProducerInputError("cloud_cleanup_database_mismatch")
+    try:
+        import psycopg
+
+        with psycopg.connect(cleanup_dsn) as connection, connection.cursor() as cur:
+            cur.execute(
+                """select current_database(),
+                bool_and(has_table_privilege(current_user, table_name, 'DELETE'))
+                from unnest(%s::text[]) as cleanup_table(table_name)""",
+                (list(_SEMANTIC_CLEANUP_TABLES),),
+            )
+            bound_database, delete_ready = cur.fetchone()
+    except Exception:  # noqa: BLE001 - do not expose database or credential details
+        raise ProducerInputError("cloud_cleanup_dsn_preflight_failed") from None
+    if bound_database != cleanup_database or delete_ready is not True:
+        raise ProducerInputError("cloud_cleanup_dsn_privileges_missing")
+    return cleanup_dsn
 
 
 class _SemanticLoopbackAuthBackend:
@@ -455,8 +507,7 @@ def _serve_semantic_loopback_runtime() -> int:
         host=str(parsed.hostname),
         port=int(parsed.port or 0),
         loop=(
-            "scripts.phase9_semantic_parity_cloud_adapter:"
-            "semantic_loopback_selector_loop_factory"
+            "scripts.phase9_semantic_parity_cloud_adapter:semantic_loopback_selector_loop_factory"
         ),
         log_level="warning",
         access_log=False,
@@ -2223,8 +2274,7 @@ def _execute_target_jobs(
     ):
         raise ProducerInputError("cloud_target_job_set_invalid")
     execute_path = "/jobs/run-once?" + urllib.parse.urlencode(
-        [("max_jobs", str(len(clean_job_ids)))]
-        + [("job_ids", job_id) for job_id in clean_job_ids]
+        [("max_jobs", str(len(clean_job_ids)))] + [("job_ids", job_id) for job_id in clean_job_ids]
     )
     execute_operation_id = f"{operation_id}:run"
     execute_started = time.perf_counter()
@@ -2255,10 +2305,7 @@ def _execute_target_jobs(
         or not isinstance(execute_items, list)
         or len(execute_items) != len(clean_job_ids)
         or set(item_by_id) != set(clean_job_ids)
-        or any(
-            str(item.get("status") or "") != "succeeded"
-            for item in item_by_id.values()
-        )
+        or any(str(item.get("status") or "") != "succeeded" for item in item_by_id.values())
     ):
         failed_trace = {
             "method": "POST",
@@ -2610,6 +2657,7 @@ def _seed_finance_fixture_payment_leaves(
 def _setup_complex_financial_fixture(
     *,
     dsn: str,
+    cleanup_dsn: str,
     api_url: str,
     token: str,
     actor_session_id: str,
@@ -2798,7 +2846,7 @@ def _setup_complex_financial_fixture(
         fixture["payment_ids"] = payment_ids
         return fixture
     except Exception:
-        _cleanup_complex_financial_fixture(dsn, fixture=fixture)
+        _cleanup_complex_financial_fixture(cleanup_dsn, fixture=fixture)
         raise
 
 
@@ -3491,6 +3539,7 @@ def main(argv: list[str] | None = None) -> int:
             schemes={"postgres", "postgresql"},
             database_prefix="costflow_semantic_",
         )
+        cleanup_dsn = _semantic_cleanup_dsn(dsn)
         parent_amounts = scenario.get("parent_amounts")
         if not isinstance(parent_amounts, Mapping) or not parent_amounts:
             raise ProducerInputError("parent_amounts_missing")
@@ -3621,7 +3670,7 @@ def main(argv: list[str] | None = None) -> int:
                         ):
                             raise ProducerInputError("contract_authoritative_project_mismatch")
                         contract_fixture_cleanup = _cleanup_contract_operation_fixture(
-                            dsn,
+                            cleanup_dsn,
                             contract_row_id=contract_row_id,
                             contract_ids=synthetic_contract_ids,
                         )
@@ -3648,11 +3697,12 @@ def main(argv: list[str] | None = None) -> int:
         if contract_primary_target is None:
             raise ProducerInputError("contract_authoritative_readback_missing")
         cost_code_fixture_cleanup = _cleanup_cost_code_operation_fixtures(
-            dsn,
+            cleanup_dsn,
             codes=cost_code_fixture_ids,
         )
         finance_fixture = _setup_complex_financial_fixture(
             dsn=dsn,
+            cleanup_dsn=cleanup_dsn,
             api_url=api_url,
             token=tokens["account_a"],
             actor_session_id=sessions["account_a"],
@@ -3686,12 +3736,12 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             try:
                 finance_fixture_cleanup = _cleanup_complex_financial_fixture(
-                    dsn,
+                    cleanup_dsn,
                     fixture=finance_fixture,
                 )
             finally:
                 off_process_fixture_cleanup = _cleanup_off_process_operation_fixtures(
-                    dsn,
+                    cleanup_dsn,
                     parent_ids=off_process_parent_ids,
                 )
         # Mutation and finance probes intentionally exercise projection jobs.
@@ -4030,9 +4080,7 @@ def main(argv: list[str] | None = None) -> int:
                 "stage": failure_stage,
                 "id": run_id or "cloud_adapter",
                 "exception": error,
-                "child_outcome": safe_evidence_value(
-                    getattr(exc, "execution_outcome", {})
-                ),
+                "child_outcome": safe_evidence_value(getattr(exc, "execution_outcome", {})),
                 "api_trace": safe_evidence_value(api_trace),
                 "job_identity": {
                     "run_id": run_id,
