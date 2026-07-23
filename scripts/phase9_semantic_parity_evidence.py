@@ -59,6 +59,8 @@ from business_api.semantic_parity import (  # noqa: E402
 )
 from business_api.semantic_parity_producers import (  # noqa: E402
     CLOUD_FIXTURE_EVIDENCE,
+    CLOUD_OPERATION_METHOD,
+    CLOUD_OPERATION_PATH,
     canonical_hash,
     oracle_profile_contract_hash,
     verify_oracle_root,
@@ -1602,7 +1604,12 @@ def inspect_cloud_postgres(
         {
             str(item.get("operation_id") or "")
             for item in trace["api_requests"]
-            if isinstance(item, Mapping) and str(item.get("operation_id") or "")
+            if (
+                isinstance(item, Mapping)
+                and str(item.get("operation_id") or "")
+                and str(item.get("method") or "").upper() == CLOUD_OPERATION_METHOD
+                and str(item.get("path") or "") in {CLOUD_OPERATION_PATH, "/jobs"}
+            )
         }
     )
     job_ids = sorted(
@@ -1662,8 +1669,19 @@ def inspect_cloud_postgres(
         raise EvidenceRuntimeError("cloud_project_master_revision_mismatch")
     if cost_revision != scenario["cost_code_dict_revision"]:
         raise EvidenceRuntimeError("cloud_cost_code_revision_mismatch")
-    if observed_operations != set(operation_ids):
-        raise EvidenceRuntimeError("cloud_api_operation_readback_mismatch")
+    expected_operations = set(operation_ids)
+    if observed_operations != expected_operations:
+        raise EvidenceRuntimeError(
+            "cloud_api_operation_readback_mismatch",
+            child_outcome={
+                "stage": "database_readback",
+                "id": "cloud_api_operations",
+                "expected_ids": operation_ids,
+                "observed_ids": sorted(observed_operations),
+                "missing_ids": sorted(expected_operations - observed_operations),
+                "extra_ids": sorted(observed_operations - expected_operations),
+            },
+        )
     if set(observed_jobs) != set(job_ids) or not all(
         row.get("status") == "succeeded" and int(row.get("output_revision") or 0) > 0
         for row in observed_jobs.values()
@@ -1900,11 +1918,29 @@ def main(argv: list[str] | None = None) -> int:
                     env=cloud_runtime_env,
                 )
             validate_adapter_evidence(cloud, side="cloud", scenario=scenario)
-            cloud["postgres_binding"] = inspect_cloud_postgres(
-                dsn,
-                scenario=scenario,
-                cloud_evidence=cloud,
-            )
+            try:
+                cloud["postgres_binding"] = inspect_cloud_postgres(
+                    dsn,
+                    scenario=scenario,
+                    cloud_evidence=cloud,
+                )
+            except EvidenceRuntimeError as exc:
+                child_output = _canonical_bytes(cloud)
+                _write_new(
+                    args.cloud_out,
+                    {
+                        "schema_version": SCHEMA_VERSION,
+                        "ready": False,
+                        "error_code": str(exc),
+                        "child_outcome": safe_evidence_value(exc.child_outcome),
+                        "child_output_descriptor": {
+                            "bytes": len(child_output),
+                            "sha256": _sha256_bytes(child_output),
+                        },
+                        "child_output": cloud,
+                    },
+                )
+                raise
             _write_new(args.cloud_out, cloud)
         result = run_business_semantic_parity_gate(
             matrix=load_migration_matrix(),
@@ -1945,6 +1981,8 @@ def main(argv: list[str] | None = None) -> int:
             and _SAFE_ERROR_CODE.fullmatch(exc.detail_code) is not None
         ):
             error_payload["detail_code"] = exc.detail_code
+        if isinstance(exc, EvidenceRuntimeError) and exc.child_outcome:
+            error_payload["child_outcome"] = safe_evidence_value(exc.child_outcome)
         for label, failure_path in (
             ("legacy", args.legacy_out),
             ("cloud", args.cloud_out),
@@ -1957,7 +1995,17 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if isinstance(failure_payload, Mapping) and failure_payload.get("ready") is False:
                 error_payload["failure_stage"] = label
-                error_payload["child_outcome"] = safe_evidence_value(failure_payload)
+                persisted_failure = {
+                    key: failure_payload[key]
+                    for key in (
+                        "error_code",
+                        "detail_code",
+                        "child_outcome",
+                        "child_output_descriptor",
+                    )
+                    if key in failure_payload
+                }
+                error_payload["persisted_failure"] = safe_evidence_value(persisted_failure)
                 break
         print(
             json.dumps(

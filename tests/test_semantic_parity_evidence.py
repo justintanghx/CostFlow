@@ -853,6 +853,14 @@ def test_evidence_requires_every_rule_operation_view_and_real_cloud_trace() -> N
 def test_cloud_postgres_readback_binds_source_revisions_api_and_jobs() -> None:
     scenario = _scenario()
     cloud = _evidence(scenario, side="cloud")
+    cloud["execution_trace"]["api_requests"].append(
+        {
+            "method": "POST",
+            "path": "/jobs/run-once",
+            "status_code": 200,
+            "operation_id": "operation-1:run",
+        }
+    )
     connection = _Connection(scenario)
     fingerprint = mod.inspect_cloud_database_fingerprint(
         "postgresql://runner@127.0.0.1:55432/costflow_semantic_exact_h",
@@ -891,6 +899,32 @@ def test_cloud_postgres_readback_binds_source_revisions_api_and_jobs() -> None:
             cloud_evidence=cloud,
             connect=lambda _dsn: connection,
         )
+
+
+def test_cloud_postgres_readback_reports_exact_durable_operation_drift() -> None:
+    scenario = _scenario()
+    cloud = _evidence(scenario, side="cloud")
+    cloud["execution_trace"]["api_requests"][0]["operation_id"] = "operation-missing"
+
+    with pytest.raises(
+        mod.EvidenceRuntimeError,
+        match="cloud_api_operation_readback_mismatch",
+    ) as caught:
+        mod.inspect_cloud_postgres(
+            "postgresql://runner@localhost:55432/costflow_semantic_exact_h",
+            scenario=scenario,
+            cloud_evidence=cloud,
+            connect=lambda _dsn: _Connection(scenario),
+        )
+
+    assert caught.value.child_outcome == {
+        "stage": "database_readback",
+        "id": "cloud_api_operations",
+        "expected_ids": ["operation-missing"],
+        "observed_ids": ["operation-1"],
+        "missing_ids": ["operation-missing"],
+        "extra_ids": ["operation-1"],
+    }
 
 
 def test_cloud_postgres_readback_rejects_source_or_job_drift() -> None:
