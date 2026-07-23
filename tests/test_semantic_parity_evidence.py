@@ -1649,15 +1649,14 @@ def test_actual_view_surface_normalizes_qt_display_amounts() -> None:
     cost_details = {
         row["record_identity"]: row for row in cost_code["canonical_surface"]["details"]
     }
-    assert cost_details["scope:01-00-0000:bg_amount"]["amount"] == "1234.5"
     assert cost_details["scope:01-00-0000:flow_amount"]["amount"] == "0"
 
     assert fee_category["surface_error"] == ""
     fee_details = {
         row["record_identity"]: row for row in fee_category["canonical_surface"]["details"]
     }
-    assert fee_details["fee-General:fee_budget_amount"]["amount"] == "2345.6"
     assert fee_details["fee-General:fee_incurred_dynamic_cost"]["incurred_cost"] == "0"
+    assert fee_details["fee-General:fee_dynamic_cost"]["dynamic_cost"] == "2345.6"
 
     assert worker_roster["surface_error"] == ""
     assert worker_roster["canonical_surface"]["details"][0]["paid_amount"] == "0"

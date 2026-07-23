@@ -561,8 +561,9 @@ def test_contract_rollup_persists_shared_matcher_leaf_attribution() -> None:
     assert "coalesce(source.is_deleted,0)=0" in attribution_query
     assert "cell.column='include_in_dynamic'" in attribution_query
     assert "'confirmed','suggested','manual_override','user'" in attribution_query
-    assert "speed request" in attribution_query
-    assert "not in ('rejected','recalled')" in attribution_query
+    assert "nullif(vendor.recognized_vendor_name,'')" in attribution_query
+    assert "speed request" not in attribution_query
+    assert "not in ('rejected','recalled')" not in attribution_query
 
 
 def test_contract_rollup_keeps_equal_name_candidates_ambiguous_after_canonicalization() -> None:

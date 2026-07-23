@@ -779,18 +779,34 @@ def test_contract_attribution_prepares_active_contracts_in_the_same_project() ->
 
     setups = requests[:-1]
     primary = requests[-1]["body"]
-    assert [item["body"]["entity_type"] for item in setups] == [
-        "contract_ledger",
-        "contract_ledger",
-    ]
-    assert [item["body"]["entity_id"] for item in setups] == ["contract-a", "contract-b"]
-    assert [item["body"]["base_revision"] for item in setups] == [3, 5]
-    assert all(item["body"]["payload"]["project_id"] == "project-1" for item in setups)
+    assert setups == []
     assert primary["entity_type"] == "contract_row_override"
     assert primary["entity_id"] == "actual-leaf-row"
     assert primary["base_revision"] == 7
     assert primary["payload"]["contract_ids"] == ["contract-a", "contract-b"]
     assert "semantic_parity" not in primary["payload"]
+
+
+def test_contract_attribution_prepares_only_missing_contracts() -> None:
+    requests = build_cloud_operation_requests(
+        "contract_attribution",
+        {"payload": {"contract_attribution": ["contract-a", "contract-b"]}},
+        runtime_scope={"project_id": "project-1", "actor_session_id": "session-1"},
+        run_id="semantic-run",
+        trusted_contract_row_id="actual-leaf-row",
+        trusted_base_revisions={
+            "contract_ledger:contract-a": 0,
+            "contract_ledger:contract-b": 5,
+            "contract_row_override:actual-leaf-row": 7,
+        },
+    )
+
+    assert len(requests) == 2
+    setup = requests[0]["body"]
+    assert setup["entity_type"] == "contract_ledger"
+    assert setup["entity_id"] == "contract-a"
+    assert setup["base_revision"] == 0
+    assert setup["payload"]["project_id"] == "project-1"
 
 
 def test_contract_attribution_requires_adapter_selected_authoritative_row() -> None:
@@ -1057,6 +1073,7 @@ def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readbac
 
     assert "_seed_finance_fixture_payment_leaves" in setup_source
     assert '"contract_ledger"' in setup_source
+    assert '"award_status": "中标"' in setup_source
     assert '"contract_ledger_line"' in setup_source
     assert '"contract_row_override"' in setup_source
     assert '"off_process_cost"' in setup_source
@@ -1530,7 +1547,19 @@ def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> Non
         "id": "snapshot-1",
         "project_id": scope_key,
         "label": "Current",
-        "snapshot_json": '{"rows":[]}',
+        "snapshot_json": json.dumps(
+            {
+                "schema": 3,
+                "totals": {
+                    "budget": 100,
+                    "incurred": 40,
+                    "dynamic": 100,
+                    "unincurred": 60,
+                    "overrun": 0,
+                    "surplus": 0,
+                },
+            }
+        ),
         "budget_version_id": "budget-1",
         "author": "tester",
         "total_budget": 100,
@@ -1593,8 +1622,22 @@ def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> Non
     surface = cloud._semantic_view_from_actual(view_key, receipt, revision=7)
 
     assert receipt["surface_error"] == ""
-    assert surface["details"][0]["record_identity"] == "cost_report:snapshot-1"
-    assert surface["details"][0]["split_result"] == native_snapshot
+    assert surface["details"][0]["record_identity"] == (
+        "cost_report:project-1:budget-1"
+    )
+    assert surface["details"][0]["split_result"] == {
+        "project_id": "project-1",
+        "project_name": "Project One",
+        "budget_version_id": "budget-1",
+        "totals": {
+            "budget": "100",
+            "incurred": "40",
+            "dynamic": "100",
+            "unincurred": "60",
+            "overrun": "0",
+            "surplus": "0",
+        },
+    }
 
     forged_widget = deepcopy(payload["presentation"]["widget_payload"])
     forged_widget["snapshots"][0]["label"] = "Forged"

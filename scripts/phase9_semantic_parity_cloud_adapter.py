@@ -2690,6 +2690,7 @@ def _setup_complex_financial_fixture(
                     "project_id": project_id,
                     "contract_name": role,
                     "contract_amount": str(contract["contract_amount"]),
+                    "award_status": "中标",
                     "raw_json": {"fixture_role": role},
                 },
             )
@@ -3546,6 +3547,7 @@ def main(argv: list[str] | None = None) -> int:
         off_process_parent_ids: list[str] = []
         cost_code_fixture_ids: list[str] = []
         contract_primary_target: dict[str, Any] | None = None
+        synthetic_contract_ids: list[str] = []
         contract_fixture_cleanup: dict[str, int] | None = None
         cost_code_fixture_cleanup: dict[str, int] | None = None
         for operation in REQUIRED_OPERATION_SEQUENCE:
@@ -3561,6 +3563,11 @@ def main(argv: list[str] | None = None) -> int:
                 trusted_base_revisions=contract_revisions,
             )
             for request in requests:
+                if (
+                    request["phase"] == "setup"
+                    and request["body"]["entity_type"] == "contract_ledger"
+                ):
+                    synthetic_contract_ids.append(str(request["body"]["entity_id"]))
                 started = time.perf_counter()
                 status, response, _headers = _http_json(
                     api_url,
@@ -3616,7 +3623,7 @@ def main(argv: list[str] | None = None) -> int:
                         contract_fixture_cleanup = _cleanup_contract_operation_fixture(
                             dsn,
                             contract_row_id=contract_row_id,
-                            contract_ids=contract_ids,
+                            contract_ids=synthetic_contract_ids,
                         )
                 elif operation == "offprocess_payments" and request["phase"] == "setup":
                     _bind_off_process_payment_request(requests, response)

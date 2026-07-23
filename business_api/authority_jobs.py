@@ -13,7 +13,6 @@ from costflow.project_map import ProjectIndex, ProjectResolver, make_project
 from costflow.services.contract_matching import LeafKey, LedgerContract, match_contracts
 
 from .currency import BASE_CURRENCY
-from .financial_authority import p1_effective_in_dynamic_sql
 from .job_control import checkpoint_job
 
 ORG_ID = "local"
@@ -308,10 +307,11 @@ async def _rebuild_contract_attributions(
 ) -> None:
     """Persist the shared pure contract matcher result for authoritative reads."""
     await cur.execute(
-        f"""select leaf.row_id,leaf.recognized_project_id,
+        """select leaf.row_id,leaf.recognized_project_id,
           coalesce(leaf.recognized_project_name,'') as project_name,
           coalesce(nullif(leaf.recognized_cost_code,''),leaf.cost_code,'') as cost_code,
-          leaf.split_amount,coalesce(vendor.recognized_vendor_name,source.payee,'') as vendor_name,
+          leaf.split_amount,
+          coalesce(nullif(vendor.recognized_vendor_name,''),source.payee,'') as vendor_name,
           concat_ws(' ',source.desc_details,source.desc_reason) as detail
         from business_flow_projection_leaf_rows leaf
         join source_transactions source using(source_key,record_key)
@@ -324,7 +324,6 @@ async def _rebuild_contract_attributions(
         where leaf.org_id=%s and leaf.is_leaf=true and coalesce(source.is_deleted,0)=0
           and leaf.recognized_project_state in
               ('confirmed','suggested','manual_override','user')
-          and {p1_effective_in_dynamic_sql()}
           and (cardinality(%s::text[])=0 or leaf.recognized_project_id=any(%s::text[]))
         order by leaf.row_id""",
         (ORG_ID, list(project_ids), list(project_ids)),

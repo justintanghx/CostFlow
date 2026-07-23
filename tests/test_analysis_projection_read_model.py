@@ -702,8 +702,12 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
     assert all(" limit %s" in sql for sql in data_sql)
     assert all("org_id=%s" in sql.replace(" ", "") for sql in data_sql)
     assert all("cell.column='include_in_dynamic'" in sql for sql in data_sql)
-    assert all("not in ('rejected','recalled')" in sql for sql in data_sql)
-    assert all("not in ('yes','true','1','是','no','false','0','否')" in sql for sql in data_sql)
+    assert all("scoped.parent_row_id=leaf.row_id" in sql for sql in data_sql)
+    assert all("not in ('rejected','recalled')" not in sql for sql in data_sql)
+    assert all(
+        "not in ('yes','true','1','是','no','false','0','否')" not in sql
+        for sql in data_sql
+    )
     assert all("leaf.output_revision=%s" not in sql for sql in data_sql)
     assert all("other-org" not in str(params) for _sql, params in runner.calls)
     metadata_params = next(
@@ -767,7 +771,8 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
         sql for sql, _params in runner.calls if "business_flow_projection_leaf_rows" in sql
     )
     assert "cell.column='include_in_dynamic'" in fee_sql
-    assert "not in ('rejected','recalled')" in fee_sql
+    assert "scoped.parent_row_id=leaf.row_id" in fee_sql
+    assert "not in ('rejected','recalled')" not in fee_sql
     assert " offset " not in f" {fee_sql} "
 
 

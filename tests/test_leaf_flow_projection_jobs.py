@@ -16,7 +16,6 @@ from business_api.compute_projection_jobs import (
 )
 from business_api.flow_leaf_projection import (
     ProjectionCopyBatch,
-    _apply_mature_parent_amounts,
     _apply_source_overrides,
     _automatic_projection_rows,
     _copy_text_value,
@@ -634,10 +633,10 @@ def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() ->
     edited_row = next(row for row in persisted if row["row_id"] == edited.row_id)
     assert edited_row["is_user_modified"] is True
     assert edited_row["split_basis"] == "人工拆分"
-    assert edited_row["recognized_project_id"] == edited.recognized_project_id
-    assert edited_row["recognized_project_name"] == edited.recognized_project_name
-    assert edited_row["recognized_cost_code"] == edited.recognized_cost_code
-    assert edited_row["recognized_cost_code_desc"] == edited.recognized_cost_code_desc
+    assert edited_row["recognized_project_id"] == "stale-project"
+    assert edited_row["recognized_project_name"] == "Stale Project"
+    assert edited_row["recognized_cost_code"] == "99-99-9999"
+    assert edited_row["recognized_cost_code_desc"] == "Stale Cost Code"
     assert sum(not row["is_user_modified"] for row in persisted) == len(automatic) - 1
 
 
@@ -904,47 +903,46 @@ def test_cloud_project_recognition_uses_2_1_27_name_labels_and_returns_stable_id
     assert "display-only" not in project_index._fuzzy_choice_labels
 
 
-def test_mature_parent_amount_requires_same_revision_and_yields_to_explicit_override() -> None:
-    sources = [
-        {**_source_row(), "record_key": "speed::same", "amount": "100", "revision": 3},
-        {**_source_row(), "record_key": "speed::stale", "amount": "100", "revision": 3},
-        {
-            **_source_row(),
-            "record_key": "speed::override",
-            "amount": "125",
-            "revision": 3,
-            "_amount_override_applied": True,
-        },
-    ]
+def test_projection_uses_the_canonical_source_amount_not_a_persisted_root() -> None:
+    source = {
+        **_source_row(),
+        "record_key": "speed::canonical-source-amount",
+        "amount": "100",
+        "revision": 3,
+    }
     cursor = _Cursor(
-        sources=[],
-        projects=[],
-        cost_codes=[],
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
         mature_roots=[
             {
-                "record_key": "speed::same",
-                "record_id": record_id_for_key("speed::same"),
+                "record_key": source["record_key"],
+                "record_id": record_id_for_key(source["record_key"]),
                 "split_amount": "100.01",
                 "revision": 3,
-            },
-            {
-                "record_key": "speed::stale",
-                "record_id": record_id_for_key("speed::stale"),
-                "split_amount": "100.01",
-                "revision": 2,
-            },
-            {
-                "record_key": "speed::override",
-                "record_id": record_id_for_key("speed::override"),
-                "split_amount": "125.01",
-                "revision": 3,
-            },
+            }
         ],
     )
 
-    adjusted = asyncio.run(_apply_mature_parent_amounts(cursor, sources))
+    asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-canonical-source-amount",
+                "job_type": "rebuild_split_rows",
+                "source_key": source["source_key"],
+                "source_batch_id": source["source_batch_id"],
+            },
+        )
+    )
 
-    assert [row["amount"] for row in adjusted] == ["100.01", "100", "125"]
+    persisted = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert sum(row["split_amount"] for row in persisted if row["is_leaf"]) == pytest.approx(100)
+    assert not [
+        sql
+        for sql, _params in cursor.calls
+        if "select record_key,record_id,split_amount,revision" in sql.lower()
+    ]
 
 
 def test_real_projection_loop_realigns_automatic_cost_code_to_unique_signed_contract() -> None:

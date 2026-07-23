@@ -504,6 +504,20 @@ def test_exact_calculation_root_requires_clean_detached_tagged_identity(
 
 def _widget_worker_receipt(view_key: str) -> dict[str, object]:
     payload = {"schema_version": f"{view_key}_widget.v1", "source": view_key}
+    if view_key == "cost_report":
+        payload["snapshots"] = []
+    elif view_key == "project_budget":
+        payload.update(
+            {
+                "project_id": "",
+                "project_ids": [],
+                "versions": [],
+                "tabs": [],
+                "current_version_id": "",
+                "current_version": None,
+                "summary": {},
+            }
+        )
     input_payload = {"view_key": view_key, "input": "exact-2.2.0"}
     input_hash = producers.canonical_hash(input_payload)
     module_path = legacy.ROOT / "costflow" / "views" / "presenter.py"

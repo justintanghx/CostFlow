@@ -9,7 +9,6 @@ import multiprocessing
 import os
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from costflow.constants import (
@@ -96,7 +95,6 @@ async def rebuild_flow_leaf_projection(
         source_key=source_key,
         source_records=source_records,
     )
-    sources = await _apply_mature_parent_amounts(cur, sources)
     if source_records is not None:
         if not source_records:
             return 0
@@ -219,7 +217,6 @@ async def stage_cost_code_projection_candidates(
 ) -> int:
     """Compute all automatic leaves into a disposable candidate table without publishing."""
     sources = await _source_rows(cur, source_key="")
-    sources = await _apply_mature_parent_amounts(cur, sources)
     await cur.execute(
         """create temporary table costflow_cost_code_source_snapshot(
           source_key text not null,record_key text not null,revision bigint not null,
@@ -667,51 +664,6 @@ async def _apply_source_overrides(
             source[field] = row.get("value")
             if field == "amount":
                 source["_amount_override_applied"] = True
-    return sources
-
-
-async def _apply_mature_parent_amounts(
-    cur: Any,
-    sources: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Reuse a same-revision mature root amount without reviving stale split state."""
-    record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
-    record_ids = [record_id_for_key(key) for key in record_keys]
-    if not record_keys:
-        return sources
-    await cur.execute(
-        """select record_key,record_id,split_amount,revision
-        from split_rows
-        where org_id=%s and coalesce(is_deleted,0)=0 and parent_row_id is null
-          and (record_key=any(%s) or record_id=any(%s))
-        order by record_id,sort_order,row_id""",
-        (ORG_ID, record_keys, record_ids),
-    )
-    roots_by_record_id: dict[int, list[dict[str, Any]]] = {}
-    roots_by_record_key: dict[str, list[dict[str, Any]]] = {}
-    for raw in await cur.fetchall():
-        row = dict(raw)
-        roots_by_record_id.setdefault(_int(row.get("record_id")), []).append(row)
-        if record_key := _text(row.get("record_key")):
-            roots_by_record_key.setdefault(record_key, []).append(row)
-    for source in sources:
-        if source.get("_amount_override_applied"):
-            continue
-        record_key = _text(source.get("record_key"))
-        record_id = record_id_for_key(record_key)
-        roots = roots_by_record_key.get(record_key) or roots_by_record_id.get(record_id) or []
-        if len(roots) != 1:
-            continue
-        root = roots[0]
-        if _int(root.get("revision")) != _int(source.get("revision")):
-            continue
-        try:
-            source_amount = Decimal(str(source.get("amount") or 0))
-            root_amount = Decimal(str(root.get("split_amount") or 0))
-        except (InvalidOperation, TypeError, ValueError):
-            continue
-        if abs(root_amount - source_amount) > Decimal("0.005"):
-            source["amount"] = str(root_amount)
     return sources
 
 
@@ -1206,18 +1158,19 @@ def _merge_manual_projection_rows(
     """Overlay leaf-only manual edits without deleting automatic sibling leaves."""
     manual_ids = {row.row_id for row in manual_rows}
     automatic_ids = {row.row_id for row in automatic_rows}
-    if any(
-        row.level not in {0, 3}
-        or (row.parent_row_id is not None and row.parent_row_id in manual_ids)
-        for row in manual_rows
-    ) or not manual_ids.issubset(automatic_ids):
+    if any(row.level not in {0, 1, 3} for row in manual_rows) or not manual_ids.issubset(
+        automatic_ids
+    ):
         return manual_rows
     automatic_by_id = {row.row_id: row for row in automatic_rows}
     merged = dict(automatic_by_id)
     for manual in manual_rows:
         automatic = automatic_by_id[manual.row_id]
-        project_is_manual = manual.recognized_project_state in {"user", "manual_override"}
-        cost_code_is_manual = manual.recognized_cost_code_state == "user"
+        project_is_manual = manual.is_user_modified or manual.recognized_project_state in {
+            "user",
+            "manual_override",
+        }
+        cost_code_is_manual = manual.is_user_modified or manual.recognized_cost_code_state == "user"
         merged[manual.row_id] = replace(
             manual,
             recognized_project_id=(

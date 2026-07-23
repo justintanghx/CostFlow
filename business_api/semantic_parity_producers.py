@@ -290,6 +290,11 @@ def build_cloud_operation_requests(
             )
         )
         for index, contract_id in enumerate(contract_ids):
+            contract_revision = int(
+                base_revisions.get(f"contract_ledger:{contract_id}", 0)
+            )
+            if contract_revision > 0:
+                continue
             setup_id = f"{run_id}:{abstract_operation}:contract:{index}:setup"
             setup_requests.append(
                 {
@@ -300,9 +305,7 @@ def build_cloud_operation_requests(
                         "operation": "upsert",
                         "entity_type": "contract_ledger",
                         "entity_id": contract_id,
-                        "base_revision": int(
-                            base_revisions.get(f"contract_ledger:{contract_id}", 0)
-                        ),
+                        "base_revision": contract_revision,
                         "payload": {
                             "id": contract_id,
                             "project_id": project_id,

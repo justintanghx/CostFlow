@@ -22,7 +22,6 @@ from costflow.services.runtime_presentation import (
 
 from .financial_authority import (
     p1_effective_in_dynamic,
-    p1_effective_in_dynamic_sql,
 )
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 
@@ -79,6 +78,273 @@ class RevisionBoundAnalysisRowsCache:
         with self._lock:
             self._entries.clear()
             self._row_count = 0
+
+
+def exact_metrics_widget_payload(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+    project_info: Mapping[str, Any],
+    payment: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Build the shipping metrics widget through the exact desktop pure builders."""
+    from costflow import cost_logic
+    from costflow.services import indicator_views
+    from costflow.views import metrics_view
+
+    profiles = {
+        _text((row.get("values") or {}).get("project_id")): dict(
+            row.get("values") or {}
+        )
+        for row in project_info.get("rows") or ()
+        if isinstance(row, Mapping)
+        and _text((row.get("values") or {}).get("project_id"))
+    }
+    names = {
+        _text(key): _text(value)
+        for key, value in dict(payment.get("project_names") or {}).items()
+        if _text(key)
+    }
+    projects = [
+        project_id
+        for project_id in project_ids
+        if project_id in names or project_id in profiles
+    ]
+    if not projects:
+        empty_table = {
+            "columns": [],
+            "rows": [],
+            "group_labels": {},
+            "mid_labels": {},
+            "project_meta": {},
+        }
+        return {
+            "schema_version": "metrics_widget.v1",
+            "building": dict(empty_table),
+            "benchmark": dict(empty_table),
+            "contract": dict(empty_table),
+            "available_benchmarks": [],
+        }
+    desc_by_code = {
+        _text(key): _text(value)
+        for key, value in dict(payment.get("desc_by_code") or {}).items()
+        if _text(key)
+    }
+    combined_by_code = {
+        _text(key): _text(value)
+        for key, value in dict(payment.get("combined_by_code") or {}).items()
+        if _text(key)
+    }
+    code_list = [
+        (_text(raw_code), code_level(_text(raw_code)))
+        for raw_code in payment.get("all_codes") or ()
+        if _text(raw_code)
+    ]
+    if not code_list:
+        raise ReadModelUnavailable("metrics cost-code dictionary is unavailable")
+    own_amounts = {
+        _text(project_id): {
+            _text(code): dict(values)
+            for code, values in dict(by_code).items()
+            if _text(code) and isinstance(values, Mapping)
+        }
+        for project_id, by_code in dict(payment.get("amounts_by_project") or {}).items()
+        if _text(project_id) and isinstance(by_code, Mapping)
+    }
+    rolled = {
+        project_id: indicator_views.rollup_subject_amounts(
+            own_amounts.get(project_id, {}),
+            desc_by_code,
+        )
+        for project_id in projects
+    }
+    project_meta = {
+        project_id: {
+            "project_type": _text(profiles.get(project_id, {}).get("project_type")),
+            "cost_owner": _text(
+                profiles.get(project_id, {}).get("project_cost_owner")
+            ),
+        }
+        for project_id in projects
+    }
+    building = metrics_view.build_building_matrix(
+        {
+            project_id: indicator_views.area_unit_rates_for_project(
+                rolled.get(project_id, {}),
+                profiles.get(project_id, {}),
+            )
+            for project_id in projects
+        },
+        projects,
+        names,
+        desc_by_code,
+        code_list=code_list,
+        areas_by_project=profiles,
+        combined_by_code=combined_by_code,
+        project_meta=project_meta,
+    )
+    benchmark = metrics_view.build_benchmark_matrix(
+        rolled,
+        profiles,
+        projects,
+        benchmark_by_code={},
+        names_by_project=names,
+        desc_by_code=desc_by_code,
+        code_list=code_list,
+        combined_by_code=combined_by_code,
+        project_meta=project_meta,
+    )
+    contract_inputs = _metrics_contract_inputs(
+        fetchall,
+        org_id=org_id,
+        project_ids=tuple(projects),
+    )
+    contract = metrics_view.build_contract_table(
+        indicator_views.contract_unit_rates(
+            contract_inputs,
+            profiles,
+            names,
+            desc_by_code,
+            {},
+            combined_by_code=combined_by_code,
+        )
+    )
+    return {
+        "schema_version": "metrics_widget.v1",
+        "building": _serialize_metric_table(building),
+        "benchmark": _serialize_metric_table(benchmark),
+        "contract": _serialize_metric_table(contract),
+        "available_benchmarks": cost_logic.available_area_types(
+            [profiles[project_id] for project_id in projects if project_id in profiles]
+        ),
+    }
+
+
+def _metrics_contract_inputs(
+    fetchall: QueryRunner,
+    *,
+    org_id: str,
+    project_ids: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    rows = fetchall(
+        """select contract.id,contract.contract_name,contract.vendor_name,
+          contract.contract_amount,contract.signed_date,contract.remark,
+          contract.project_id as contract_project_id,
+          line.id as line_id,line.scope_cost_code,line.split_amount,
+          coalesce(nullif(line.project_id,''),contract.project_id) as line_project_id
+        from cloud_contract_ledger contract
+        left join cloud_contract_ledger_lines line
+          on line.org_id=contract.org_id and line.contract_id=contract.id
+         and coalesce(line.is_deleted,0)=0
+        where contract.org_id=%s and coalesce(contract.is_deleted,0)=0
+          and (
+            contract.project_id=any(%s::text[])
+            or line.project_id=any(%s::text[])
+          )
+        order by contract.id,line.id""",
+        (org_id, list(project_ids), list(project_ids)),
+    )
+    by_id: dict[str, dict[str, Any]] = {}
+    for raw in rows:
+        row = dict(raw)
+        contract_id = _text(row.get("id"))
+        if not contract_id:
+            continue
+        contract = by_id.setdefault(
+            contract_id,
+            {
+                "id": contract_id,
+                "name": _text(row.get("contract_name")),
+                "vendor_name": _text(row.get("vendor_name")),
+                "amount": row.get("contract_amount"),
+                "signed_date": _text(row.get("signed_date")),
+                "remark": _text(row.get("remark")),
+                "fallback_project_id": _text(row.get("contract_project_id")),
+                "lines": [],
+            },
+        )
+        if _text(row.get("line_id")):
+            contract["lines"].append(
+                {
+                    "code": _text(row.get("scope_cost_code")),
+                    "amount": row.get("split_amount"),
+                    "project_id": _text(row.get("line_project_id")),
+                }
+            )
+    return list(by_id.values())
+
+
+def _serialize_metric_table(table: Any) -> dict[str, Any]:
+    column_fields = (
+        "key",
+        "label",
+        "group_id",
+        "editable",
+        "width",
+        "align",
+        "dropdown",
+        "multi_select",
+        "is_amount",
+        "is_percent",
+        "no_footer_sum",
+        "description",
+        "field_key",
+    )
+    row_scalar_fields = (
+        "row_id",
+        "record_id",
+        "level",
+        "is_group",
+        "background",
+        "merge_group",
+        "cost_code_level",
+        "default_collapsed",
+    )
+    row_mapping_fields = (
+        "cells",
+        "raw_cells",
+        "cell_backgrounds",
+        "cell_fg",
+        "tooltips",
+        "span_overrides",
+    )
+    row_set_fields = (
+        "editable_override",
+        "readonly_override",
+        "cell_bold",
+        "shared_columns",
+    )
+    return {
+        "columns": [
+            {field: getattr(column, field) for field in column_fields}
+            for column in table.columns
+        ],
+        "rows": [
+            {
+                **{
+                    field: getattr(row, field)
+                    for field in row_scalar_fields
+                },
+                **{
+                    field: dict(getattr(row, field))
+                    for field in row_mapping_fields
+                },
+                **{
+                    field: sorted(getattr(row, field))
+                    for field in row_set_fields
+                },
+            }
+            for row in table.rows
+        ],
+        "group_labels": dict(table.group_labels),
+        "mid_labels": {
+            str(key): list(value) for key, value in table.mid_labels.items()
+        },
+        "project_meta": {
+            str(key): dict(value) for key, value in table.project_meta.items()
+        },
+    }
 
 
 def read_analysis_projection(
@@ -531,8 +797,8 @@ def _load_cost_scope(
 
     flow_rows = list(
         fetchall(
-            f"""
-            select leaf.recognized_project_id as project_id,
+            """
+            select scope.project_id,
                    leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,
                    leaf.level,leaf.recognized_project_name,
                    leaf.recognized_cost_code,leaf.cost_code,leaf.split_amount,
@@ -548,6 +814,17 @@ def _load_cost_scope(
                    coalesce(override.contract_ids_json,
                             attribution.contract_ids_json,'[]') as contract_ids_json
             from business_flow_projection_leaf_rows leaf
+            join lateral (
+              select min(scoped.recognized_project_id) as project_id
+              from business_flow_projection_leaf_rows scoped
+              where scoped.org_id=leaf.org_id
+                and (
+                  scoped.row_id=leaf.row_id
+                  or scoped.parent_row_id=leaf.row_id
+                )
+                and scoped.recognized_project_id=any(%s)
+                and scoped.is_leaf=true
+            ) scope on scope.project_id is not null
             join source_transactions source
               on source.source_key=leaf.source_key
              and source.record_key=leaf.record_key
@@ -567,18 +844,13 @@ def _load_cost_scope(
               on attribution.org_id=leaf.org_id
              and attribution.row_id=leaf.row_id
             where leaf.org_id=%s
-              and leaf.recognized_project_id=any(%s)
-              and leaf.is_leaf=true
-              and leaf.recognized_project_state in
-                  ('confirmed','suggested','manual_override','user')
-              and {p1_effective_in_dynamic_sql()}
-            order by leaf.recognized_project_id,leaf.source_key,
+            order by scope.project_id,leaf.source_key,
                      leaf.record_key,leaf.row_id
             limit %s
             """,
             (
-                org_id,
                 list(project_ids),
+                org_id,
                 _ANALYSIS_INPUT_ROW_LIMIT + 1,
             ),
         )

@@ -1229,6 +1229,7 @@ def test_postgres_worker_roster_filters_residual_blank_trade_duplicates() -> Non
     assert "btrim(coalesce(labor_trade,''))<>''" in worker_query
     assert "not exists" in worker_query
     assert "select min(fallback.id)" in worker_query
+    assert "order by worker_name,labor_trade,id" in worker_query
 
 
 def test_postgres_worker_roster_applied_amount_matches_exact_p1_grouping() -> None:

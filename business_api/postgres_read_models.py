@@ -17,6 +17,7 @@ from uuid import UUID
 
 from .analysis_projections import (
     RevisionBoundAnalysisRowsCache,
+    exact_metrics_widget_payload,
     read_analysis_projection,
 )
 from .change_events import canonical_content_hash
@@ -28,7 +29,6 @@ from .postgres_mutations import source_project_tokens
 from .read_models import InvalidReadModelCursor, ReadModelUnavailable
 from .widget_projections import (
     cost_report_widget_payload,
-    metrics_widget_payload,
     payment_widget_payload,
     project_budget_widget_payload,
 )
@@ -753,11 +753,12 @@ class PostgresReadModelProvider:
             cursor,
             projection_revision=projection_revision,
             scope_hash=scope_hash,
+            key_size=3,
         )
         where = ""
         params: tuple[Any, ...] = (self._org_id,)
         if after:
-            where = " and (worker_name,id)>(%s,%s)"
+            where = " and (worker_name,labor_trade,id)>(%s,%s,%s)"
             params += after
         rows = self._fetchall(
             f"""
@@ -788,7 +789,7 @@ class PostgresReadModelProvider:
                   )
                 )
               ) {where}
-            order by worker_name,id
+            order by worker_name,labor_trade,id
             limit %s
             """,
             params + (clean_limit + 1,),
@@ -851,7 +852,11 @@ class PostgresReadModelProvider:
             next_cursor = _encode_a8_cursor(
                 projection_revision=projection_revision,
                 scope_hash=scope_hash,
-                key=(_text(last.get("worker_name")), _text(last.get("id"))),
+                key=(
+                    _text(last.get("worker_name")),
+                    _text(last.get("labor_trade")),
+                    _text(last.get("id")),
+                ),
             )
         payload = {
             "schema_version": "a8_read_model.v1",
@@ -1101,7 +1106,8 @@ class PostgresReadModelProvider:
         next_cursor = ""
         if clean_project_ids:
             detail_query = """
-                select leaf.recognized_project_id, leaf.source_key, leaf.record_key,
+                select scope.project_id as recognized_project_id,
+                       leaf.source_key, leaf.record_key,
                        leaf.record_id, leaf.row_id, leaf.parent_row_id, leaf.level,
                        leaf.sort_order, leaf.is_leaf, leaf.project_name, leaf.cost_code,
                        leaf.recognized_project_state, leaf.recognized_project_name,
@@ -1124,6 +1130,17 @@ class PostgresReadModelProvider:
                        coalesce(source.desc_reason, '') as desc_reason,
                        coalesce(source.desc_details, '') as desc_details
                 from business_flow_projection_leaf_rows leaf
+                join lateral (
+                  select min(scoped.recognized_project_id) as project_id
+                  from business_flow_projection_leaf_rows scoped
+                  where scoped.org_id=leaf.org_id
+                    and (
+                      scoped.row_id=leaf.row_id
+                      or scoped.parent_row_id=leaf.row_id
+                    )
+                    and scoped.recognized_project_id=any(%s)
+                    and scoped.is_leaf=true
+                ) scope on scope.project_id is not null
                 join source_transactions source
                   on source.source_key=leaf.source_key and source.record_key=leaf.record_key
                  and coalesce(source.is_deleted,0)=0
@@ -1143,18 +1160,17 @@ class PostgresReadModelProvider:
                  and coalesce(override.is_deleted,0)=0
                 left join business_contract_attribution_rows attribution
                   on attribution.org_id=leaf.org_id and attribution.row_id=leaf.row_id
-                where leaf.org_id=%s and leaf.recognized_project_id=any(%s)
-                  and leaf.is_leaf=true
+                where leaf.org_id=%s
             """
             params: tuple[Any, ...]
             if cursor_key is not None:
                 detail_query += """
-                  and (leaf.recognized_project_id, leaf.source_key,
+                  and (scope.project_id, leaf.source_key,
                        leaf.record_key, leaf.row_id) > (%s,%s,%s,%s)
                 """
                 params = (
-                    self._org_id,
                     list(clean_project_ids),
+                    self._org_id,
                     cursor_key[0],
                     cursor_key[1],
                     cursor_key[2],
@@ -1162,9 +1178,9 @@ class PostgresReadModelProvider:
                     clean_limit + 1,
                 )
             else:
-                params = (self._org_id, list(clean_project_ids), clean_limit + 1)
+                params = (list(clean_project_ids), self._org_id, clean_limit + 1)
             detail_query += """
-                order by leaf.recognized_project_id, leaf.source_key,
+                order by scope.project_id, leaf.source_key,
                          leaf.record_key, leaf.row_id
                 limit %s
             """
@@ -1497,11 +1513,17 @@ class PostgresReadModelProvider:
                         return []
 
                     project_info = {"rows": []}
-                payload["widget_payload"] = metrics_widget_payload(
+                payment = payment_widget_payload(
+                    widget_fetchall,
+                    org_id=self._org_id,
+                    project_ids=project_ids,
+                )
+                payload["widget_payload"] = exact_metrics_widget_payload(
                     widget_fetchall,
                     org_id=self._org_id,
                     project_ids=project_ids,
                     project_info=project_info,
+                    payment=payment,
                 )
             if "widget_payload" in payload or "contract_links" in payload:
                 payload["canonical_hash"] = _a8_canonical_hash(
@@ -2381,7 +2403,7 @@ def _encode_a8_cursor(
     *,
     projection_revision: str,
     scope_hash: str,
-    key: tuple[str, str],
+    key: tuple[str, ...],
 ) -> str:
     raw = json.dumps(
         [projection_revision, scope_hash, *key],
@@ -2396,7 +2418,8 @@ def _decode_a8_cursor(
     *,
     projection_revision: str,
     scope_hash: str,
-) -> tuple[str, str] | None:
+    key_size: int = 2,
+) -> tuple[str, ...] | None:
     clean = _text(cursor)
     if not clean:
         return None
@@ -2407,13 +2430,13 @@ def _decode_a8_cursor(
         raise InvalidReadModelCursor("A8 read-model cursor is invalid") from exc
     if (
         not isinstance(value, list)
-        or len(value) != 4
+        or len(value) != key_size + 2
         or _text(value[0]) != _text(projection_revision)
         or _text(value[1]) != scope_hash
         or not all(_text(item) for item in value[2:])
     ):
         raise InvalidReadModelCursor("A8 read-model cursor does not match this revision or scope")
-    return _text(value[2]), _text(value[3])
+    return tuple(_text(item) for item in value[2:])
 
 
 def _a8_canonical_hash(payload: Mapping[str, Any]) -> str:

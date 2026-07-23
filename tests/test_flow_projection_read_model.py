@@ -96,7 +96,11 @@ class _ProjectionRunner:
             ]
         if "from business_flow_projection_outputs" in normalized:
             return [self.output] if self.output else []
-        project_ids = set(params[1])
+        detail_query = (
+            "from business_flow_projection_leaf_rows" in normalized
+            and "sum(split_amount)" not in normalized
+        )
+        project_ids = set(params[0] if detail_query else params[1])
         assert project_ids
         if (
             "from business_flow_projection_leaf_rows" in normalized
@@ -123,6 +127,7 @@ class _ProjectionRunner:
         ):
             if "from business_flow_projection_leaf_rows" in normalized:
                 assert "left join cell_state cell on cell.org_id=leaf.org_id" in normalized
+                assert "scoped.parent_row_id=leaf.row_id" in normalized
             rows = [row for row in self.details if row["recognized_project_id"] in project_ids]
             rows.sort(
                 key=lambda row: (
@@ -293,7 +298,7 @@ def test_flow_projection_uses_keyset_cursor_and_stable_revision_hash() -> None:
     ]
     assert all(" offset " not in f" {sql} " for sql in detail_sql)
     assert any(
-        "(leaf.recognized_project_id, leaf.source_key, leaf.record_key, leaf.row_id) >"
+        "(scope.project_id, leaf.source_key, leaf.record_key, leaf.row_id) >"
         in sql
         for sql in detail_sql
     )

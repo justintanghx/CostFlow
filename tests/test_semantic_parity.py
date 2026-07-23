@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
@@ -31,6 +32,8 @@ from business_api.semantic_view_surface import (
     CORRECTNESS_FOOTER_FIELDS,
     CORRECTNESS_VALUE_FIELDS,
     COST_CODE_DISPLAY_FIELDS,
+    SEMANTIC_CORRECTNESS_FIELDS,
+    _canonical_composite_widget,
     build_actual_view_evidence,
 )
 from business_api.semantic_view_surface import (
@@ -1135,7 +1138,19 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
         "id": "snapshot-1",
         "project_id": "project-1",
         "label": "July",
-        "snapshot_json": '{"rows":[]}',
+        "snapshot_json": json.dumps(
+            {
+                "schema": 3,
+                "totals": {
+                    "budget": 100,
+                    "incurred": 75,
+                    "dynamic": 75,
+                    "unincurred": 0,
+                    "overrun": 0,
+                    "surplus": 25,
+                },
+            }
+        ),
         "budget_version_id": "budget-1",
         "author": "tester",
         "total_budget": 100,
@@ -1152,18 +1167,56 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
         "row_revision": 9,
         "values": values,
     }
+    later_values = {
+        **values,
+        "id": "snapshot-2",
+        "total_dynamic": 999,
+        "created_at": "2026-07-20T00:00:00Z",
+        "updated_at": "2026-07-20T00:00:00Z",
+        "snapshot_json": json.dumps(
+            {
+                "schema": 3,
+                "totals": {
+                    "budget": 100,
+                    "incurred": 999,
+                    "dynamic": 999,
+                    "unincurred": 0,
+                    "overrun": 899,
+                    "surplus": 0,
+                },
+            }
+        ),
+    }
+    later_row = {
+        **row,
+        "row_key": "snapshot-2",
+        "entity_id": "snapshot-2",
+        "values": later_values,
+    }
 
-    actual = _actual_fixture_with_rows("cost_report", [row])
+    actual = _actual_fixture_with_rows("cost_report", [later_row, row])
 
     assert actual["surface_error"] == ""
     assert actual["canonical_surface"]["details"] == [
         {
-            "record_identity": "cost_report:snapshot-1",
+            "record_identity": "cost_report:project-1:budget-1",
             "project": "project-1",
             "cost_code": "",
             "amount": "75",
             "contract_attribution": [],
-            "split_result": values,
+            "split_result": {
+                "project_id": "project-1",
+                "project_name": "Project",
+                "budget_version_id": "budget-1",
+                "totals": {
+                    "budget": "100",
+                    "incurred": "75",
+                    "dynamic": "75",
+                    "unincurred": "0",
+                    "overrun": "0",
+                    "surplus": "25",
+                },
+            },
             "incurred_cost": "0",
             "paid_amount": "0",
             "pending_cost": "0",
@@ -1173,6 +1226,54 @@ def test_cost_report_actual_details_bind_native_snapshot_rows() -> None:
             "deleted": False,
         }
     ]
+    assert actual["canonical_surface"]["widget"]["snapshots"] == [
+        {
+            "project_id": "project-1",
+            "project_name": "Project",
+            "budget_version_id": "budget-1",
+            "totals": {
+                "budget": "100",
+                "incurred": "75",
+                "dynamic": "75",
+                "unincurred": "0",
+                "overrun": "0",
+                "surplus": "25",
+            },
+        }
+    ]
+
+
+def test_project_budget_widget_canonicalizes_postgres_json_aliases() -> None:
+    candidate = _independent_project_budget_widget()
+    reference = deepcopy(candidate)
+    reference_version = dict(reference["versions"][0])
+    reference_version["original_columns"] = reference_version.pop(
+        "original_columns_json"
+    )
+    reference_version["snapshot"] = reference_version.pop("snapshot_json")
+    reference_version["column_label_map"] = reference_version.pop(
+        "column_label_map_json"
+    )
+    reference_version["recognized"] = reference_version.pop("recognized_json")
+    reference["versions"] = [reference_version]
+    reference["current_version"] = reference_version
+    version = dict(candidate["versions"][0])
+    version.pop("project_id")
+    version["updated_at"] = "2026-07-20T00:00:00Z"
+    candidate["versions"] = [version]
+    candidate["current_version"] = version
+    tab = dict(candidate["tabs"][0])
+    tab.pop("project_id")
+    tab["updated_at"] = "2026-07-20T00:00:00Z"
+    candidate["tabs"] = [tab]
+
+    assert _canonical_composite_widget(
+        "project_budget",
+        candidate,
+    ) == _canonical_composite_widget(
+        "project_budget",
+        reference,
+    )
 
 
 def test_off_process_actual_details_bind_native_cost_rows() -> None:
@@ -1981,7 +2082,7 @@ def _independent_oracle_view(view_key: str) -> dict[str, object]:
     elif view_key == "cost_code":
         details = [
             _zero_semantic_record(f"cc-01-00-0000:{field}")
-            for field in CORRECTNESS_VALUE_FIELDS["cost_code"]
+            for field in SEMANTIC_CORRECTNESS_FIELDS["cost_code"]
         ]
         footer = [
             _zero_semantic_record(f"__totals__:{field}")
@@ -2026,8 +2127,8 @@ def _independent_oracle_view(view_key: str) -> dict[str, object]:
         footer = {"amount": "0"}
         summary = {"record_count": 0, "amount": "0"}
     elif view_key == "worker_roster":
-        footer = {"paid_amount": "0"}
-        summary = {"record_count": 0, "paid_amount": "0"}
+        footer = []
+        summary = {"record_count": 0}
     elif view_key == "off_process_cost":
         footer = {"amount": "0", "paid_amount": "0"}
         summary = {"record_count": 0, "amount": "0", "paid_amount": "0"}

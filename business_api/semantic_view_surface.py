@@ -67,10 +67,24 @@ CORRECTNESS_VALUE_FIELDS = {
         "fee_budget_surplus",
     ),
 }
-CORRECTNESS_FOOTER_FIELDS = {
-    **CORRECTNESS_VALUE_FIELDS,
+SEMANTIC_CORRECTNESS_FIELDS = {
+    "flow": ("flow_amount", "split_amount"),
     "cost_code": (
-        *CORRECTNESS_VALUE_FIELDS["cost_code"],
+        "subject_dynamic_cost",
+        "subject_incurred_dynamic_cost",
+        "flow_amount",
+        "split_amount",
+    ),
+    "supplier": ("split_amount",),
+    "fee_category": (
+        "fee_incurred_dynamic_cost",
+        "fee_dynamic_cost",
+    ),
+}
+CORRECTNESS_FOOTER_FIELDS = {
+    **SEMANTIC_CORRECTNESS_FIELDS,
+    "cost_code": (
+        *SEMANTIC_CORRECTNESS_FIELDS["cost_code"],
         "subject_contract_amount",
     ),
 }
@@ -498,7 +512,11 @@ def rebuild_actual_view_surface(
         "details": details,
         "footer": footer,
         "summary": business_summary,
-        "widget": _canonical(widget) if view_key in COMPOSITE_VIEW_KEYS else None,
+        "widget": (
+            _canonical_composite_widget(view_key, widget)
+            if view_key in COMPOSITE_VIEW_KEYS
+            else None
+        ),
     }
     if verify_declared:
         if actual_view.get("surface_error") not in (None, ""):
@@ -540,12 +558,20 @@ def reference_view_surface(
     if view_key in COMPOSITE_VIEW_KEYS:
         if not isinstance(reference_view.get("widget_oracle"), Mapping):
             _fail(f"reference_view_widget_oracle_missing:{view_key}")
-        widget = _canonical(reference_view["widget_oracle"])
+        raw_widget = _canonical(reference_view["widget_oracle"])
         _validate_reference_widget_binding(
             view_key,
-            widget,
+            raw_widget,
             reference_view.get("widget_oracle_binding"),
         )
+        widget = _canonical_composite_widget(view_key, raw_widget)
+        if view_key == "cost_report":
+            normalized_details = _cost_report_records(
+                _rows(
+                    raw_widget.get("snapshots"),
+                    "cost_report_widget_snapshots_invalid",
+                )
+            )
     if view_key == "cost_code":
         normalized_details = [
             {
@@ -1115,6 +1141,9 @@ def _validate_required_values(view_key: str, rows: list[dict[str, Any]]) -> None
                 f"actual_view_required_field_missing:{view_key}:{missing[0]}",
                 evidence={"row_key": row.get("row_key"), "missing": missing},
             )
+        if view_key in CORRECTNESS_VALUE_FIELDS:
+            for field in row_required:
+                _display_decimal_text(values[field])
 
 
 def _semantic_details(
@@ -1130,8 +1159,23 @@ def _semantic_details(
         for row in rows:
             values = dict(row["values"])
             identity = _correctness_identity(view_key, row, values)
-            for field in CORRECTNESS_VALUE_FIELDS[view_key]:
+            for field in SEMANTIC_CORRECTNESS_FIELDS[view_key]:
                 records.append(_metric_record(f"{identity}:{field}", field, values[field]))
+            optional_overrun = {
+                "cost_code": "subject_budget_overrun",
+                "fee_category": "fee_budget_overrun",
+            }.get(view_key)
+            if (
+                optional_overrun
+                and _display_decimal_text(values.get(optional_overrun)) != "0"
+            ):
+                records.append(
+                    _metric_record(
+                        f"{identity}:{optional_overrun}",
+                        optional_overrun,
+                        values[optional_overrun],
+                    )
+                )
         if view_key == "cost_code":
             records.extend(_actual_cost_code_display_records(rows))
         return sorted(records, key=lambda row: row["record_identity"])
@@ -1175,18 +1219,22 @@ def _semantic_details(
                     paid_amount=_display_decimal_text(
                         row["values"]["wk_applied_amount"]
                     ),
-                    split_result=_selected(
-                        row["values"],
-                        (
-                            "id",
-                            "worker_name",
-                            "labor_trade",
-                            "day_rate",
-                            "hour_rate",
-                            "scope_cost_code",
-                            "recognized_name",
+                    split_result={
+                        **_selected(
+                            row["values"],
+                            (
+                                "id",
+                                "worker_name",
+                                "labor_trade",
+                                "day_rate",
+                                "hour_rate",
+                                "scope_cost_code",
+                            ),
                         ),
-                    ),
+                        "recognized_name": str(
+                            row["values"].get("recognized_name") or ""
+                        ),
+                    },
                 )
                 for row in rows
             ),
@@ -1265,22 +1313,7 @@ def _semantic_details(
             key=lambda row: row["record_identity"],
         )
     if view_key == "cost_report":
-        return sorted(
-            (
-                _semantic_record(
-                    f"cost_report:{row['values']['id']}",
-                    project=str(row["values"]["project_id"]),
-                    amount=row["values"]["total_dynamic"],
-                    dynamic_cost=row["values"]["total_dynamic"],
-                    split_result=_selected(
-                        row["values"],
-                        REQUIRED_VALUE_FIELDS["cost_report"],
-                    ),
-                )
-                for row in rows
-            ),
-            key=lambda row: row["record_identity"],
-        )
+        return _cost_report_records(_widget_source_values(rows))
     if view_key == "project_budget":
         return _project_budget_records(widget)
     _fail(f"actual_view_normalizer_missing:{view_key}")
@@ -1323,8 +1356,7 @@ def _semantic_footer_summary(
         amount = _decimal_text(sum(Decimal(row["amount"]) for row in details))
         return {"amount": amount}, {"record_count": len(details), "amount": amount}
     if view_key == "worker_roster":
-        paid = _decimal_text(sum(Decimal(row["paid_amount"]) for row in details))
-        return {"paid_amount": paid}, {"record_count": len(details), "paid_amount": paid}
+        return [], {"record_count": len(details)}
     if view_key == "off_process_cost":
         amount = _decimal_text(sum(Decimal(row["amount"]) for row in details))
         paid = _decimal_text(sum(Decimal(row["paid_amount"]) for row in details))
@@ -1735,6 +1767,24 @@ def _project_budget_records(widget: Mapping[str, Any]) -> list[dict[str, Any]]:
     return sorted(records, key=lambda row: row["record_identity"])
 
 
+def _cost_report_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    records = []
+    for snapshot in _stable_cost_report_snapshots(rows):
+        project_id = str(snapshot["project_id"])
+        budget_version_id = str(snapshot["budget_version_id"])
+        totals = _mapping(snapshot.get("totals"), "cost_report_totals_invalid")
+        records.append(
+            _semantic_record(
+                f"cost_report:{project_id}:{budget_version_id}",
+                project=project_id,
+                amount=totals["dynamic"],
+                dynamic_cost=totals["dynamic"],
+                split_result=snapshot,
+            )
+        )
+    return sorted(records, key=lambda row: row["record_identity"])
+
+
 def _contract_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     headers: dict[str, dict[str, Any]] = {}
     lines: dict[str, list[dict[str, Any]]] = {}
@@ -1784,9 +1834,14 @@ def _correctness_identity(
         return str(row.get("row_key") or "")
     if view_key == "cost_code":
         row_key = str(row.get("row_key") or "")
-        if not row_key:
+        identity = (
+            str(values.get("row_id") or row_key)
+            if not bool(values.get("is_group"))
+            else row_key
+        )
+        if not identity:
             _fail("actual_view_cost_code_identity_missing")
-        return row_key
+        return identity
     if view_key == "supplier":
         vendor_id = str(values.get("vendor_id") or "")
         if vendor_id:
@@ -1798,7 +1853,8 @@ def _correctness_identity(
     category = str(values.get("fee_category") or "").strip()
     if not category:
         _fail("actual_view_fee_category_identity_missing")
-    return f"fee-{category}"
+    code = str(values.get("scope_cost_code") or "").strip()
+    return f"fee-{category}-{code}" if code else f"fee-{category}"
 
 
 def _metric_record(identity: str, metric: str, value: Any) -> dict[str, Any]:
@@ -1889,6 +1945,202 @@ def _canonical_finance_mapping(value: Mapping[str, Any]) -> dict[str, Any]:
             else _canonical(item)
         )
     return normalized
+
+
+def _canonical_composite_widget(
+    view_key: str,
+    widget: Mapping[str, Any],
+) -> dict[str, Any]:
+    if view_key == "project_budget":
+        project_id = str(widget.get("project_id") or "")
+        versions = [
+            _canonical_project_budget_version(row, project_id=project_id)
+            for row in _rows(widget.get("versions"), "project_budget_widget_versions_invalid")
+        ]
+        tabs = [
+            {
+                "project_id": str(row.get("project_id") or project_id),
+                "tab_alias": str(row.get("tab_alias") or ""),
+                "tab_order": int(row.get("tab_order") or 0),
+                "revision": int(row.get("revision") or 0),
+            }
+            for row in _rows(widget.get("tabs"), "project_budget_widget_tabs_invalid")
+        ]
+        current_version_id = str(widget.get("current_version_id") or "")
+        current = next(
+            (
+                row
+                for row in versions
+                if str(row.get("version_id") or "") == current_version_id
+            ),
+            None,
+        )
+        return _canonical(
+            {
+                "schema_version": str(widget.get("schema_version") or ""),
+                "project_id": project_id,
+                "project_ids": list(widget.get("project_ids") or []),
+                "versions": versions,
+                "tabs": tabs,
+                "current_version_id": current_version_id,
+                "current_version": current,
+                "summary": _mapping(
+                    widget.get("summary"),
+                    "project_budget_widget_summary_invalid",
+                ),
+            }
+        )
+    if view_key == "cost_report":
+        return _canonical(
+            {
+                "schema_version": str(widget.get("schema_version") or ""),
+                "snapshots": _stable_cost_report_snapshots(
+                    _rows(widget.get("snapshots"), "cost_report_widget_snapshots_invalid")
+                ),
+                "capture_action": _mapping(
+                    widget.get("capture_action"),
+                    "cost_report_capture_action_invalid",
+                ),
+                "history_action": _mapping(
+                    widget.get("history_action"),
+                    "cost_report_history_action_invalid",
+                ),
+                "export_authority": str(widget.get("export_authority") or ""),
+            }
+        )
+    return _canonical(widget)
+
+
+def _canonical_project_budget_version(
+    row: Mapping[str, Any],
+    *,
+    project_id: str,
+) -> dict[str, Any]:
+    def _structured(field: str, alias: str, expected: type[Any]) -> Any:
+        value = row.get(field, row.get(alias))
+        return _json_value(value, expected)
+
+    return {
+        "project_id": str(row.get("project_id") or project_id),
+        "version_id": str(row.get("version_id") or ""),
+        "imported_at": str(row.get("imported_at") or ""),
+        "imported_by": str(row.get("imported_by") or ""),
+        "budget_amount": deepcopy(row.get("budget_amount")),
+        "source_file_name": str(row.get("source_file_name") or ""),
+        "source_sheet_name": str(row.get("source_sheet_name") or ""),
+        "header_row_number": int(row.get("header_row_number") or 0),
+        "summary_row_index": int(row.get("summary_row_index") or 0),
+        "summary_row_manual": bool(row.get("summary_row_manual")),
+        "original_columns": _structured(
+            "original_columns",
+            "original_columns_json",
+            list,
+        ),
+        "snapshot": _structured("snapshot", "snapshot_json", (list, dict)),
+        "column_label_map": _structured(
+            "column_label_map",
+            "column_label_map_json",
+            dict,
+        ),
+        "recognized": _structured("recognized", "recognized_json", dict),
+        "is_current": bool(row.get("is_current")),
+        "revision": int(row.get("revision") or 0),
+    }
+
+
+def _stable_cost_report_snapshots(
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Select one deterministic capture per project and normalize P1 totals."""
+
+    selected: dict[str, dict[str, Any]] = {}
+    for row in sorted(
+        rows,
+        key=lambda item: (
+            str(item.get("created_at") or ""),
+            str(item.get("id") or ""),
+        ),
+    ):
+        project_id = str(row.get("project_id") or "").strip()
+        if not project_id:
+            _fail("cost_report_project_identity_invalid")
+        selected.setdefault(project_id, row)
+    return [
+        _canonical_cost_report_snapshot(selected[project_id])
+        for project_id in sorted(selected)
+    ]
+
+
+def _canonical_cost_report_snapshot(row: Mapping[str, Any]) -> dict[str, Any]:
+    project_id = str(row.get("project_id") or "").strip()
+    budget_version_id = str(row.get("budget_version_id") or "").strip()
+    if not project_id or not budget_version_id:
+        _fail("cost_report_snapshot_identity_invalid")
+    raw_snapshot = row.get("snapshot_json")
+    snapshot = _json_value(raw_snapshot, dict)
+    if isinstance(snapshot.get("totals"), Mapping):
+        raw_totals = dict(snapshot["totals"])
+        totals = {
+            "budget": _decimal_text(raw_totals.get("budget")),
+            "incurred": _decimal_text(raw_totals.get("incurred")),
+            "dynamic": _decimal_text(raw_totals.get("dynamic")),
+            "unincurred": _decimal_text(raw_totals.get("unincurred")),
+            "overrun": _decimal_text(raw_totals.get("overrun")),
+            "surplus": _decimal_text(raw_totals.get("surplus")),
+        }
+    else:
+        rollup = _mapping(
+            snapshot.get("project_rollup"),
+            "cost_report_project_rollup_invalid",
+        )
+        facts = _rows(
+            rollup.get("financial_by_cost_code"),
+            "cost_report_financial_facts_invalid",
+        )
+        totals = {
+            "budget": _decimal_text(
+                sum(
+                    (Decimal(str(item.get("own_budget_amount") or 0)) for item in facts),
+                    Decimal(),
+                )
+            ),
+            "incurred": _decimal_text(
+                sum(
+                    (Decimal(str(item.get("footer_incurred_amount") or 0)) for item in facts),
+                    Decimal(),
+                )
+            ),
+            "dynamic": _decimal_text(
+                sum(
+                    (Decimal(str(item.get("footer_dynamic_amount") or 0)) for item in facts),
+                    Decimal(),
+                )
+            ),
+            "unincurred": _decimal_text(
+                sum(
+                    (Decimal(str(item.get("footer_pending_amount") or 0)) for item in facts),
+                    Decimal(),
+                )
+            ),
+            "overrun": _decimal_text(
+                sum(
+                    (Decimal(str(item.get("footer_budget_overrun") or 0)) for item in facts),
+                    Decimal(),
+                )
+            ),
+            "surplus": _decimal_text(
+                sum(
+                    (Decimal(str(item.get("footer_budget_surplus") or 0)) for item in facts),
+                    Decimal(),
+                )
+            ),
+        }
+    return {
+        "project_id": project_id,
+        "project_name": str(row.get("project_name") or ""),
+        "budget_version_id": budget_version_id,
+        "totals": totals,
+    }
 
 
 def _validate_actual_record_count(
