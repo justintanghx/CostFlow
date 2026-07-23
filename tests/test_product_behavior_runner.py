@@ -416,7 +416,14 @@ def test_collector_fails_closed_when_harness_omits_required_structured_state(
     )
 
     assert result == 1
-    assert not (tmp_path / "runner.json").exists()
+    failure = json.loads((tmp_path / "runner.json").read_text(encoding="utf-8"))
+    assert failure["ready"] is False
+    assert failure["execution_failure"]["stage"] == "real_ui_driver"
+    assert failure["execution_failure"]["returncode"] == 0
+    assert (
+        failure["execution_failure"]["child_output"]["schema"]
+        == runner.OBSERVATIONS_SCHEMA
+    )
 
 
 def test_collector_binds_final_signed_current_executable(tmp_path: Path, monkeypatch) -> None:

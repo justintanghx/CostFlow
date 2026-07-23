@@ -78,7 +78,9 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
     assert_secret_free_command,
     load_terminal_dsn,
     safe_error_payload,
+    safe_evidence_value,
     safe_exception_evidence,
+    safe_subprocess_evidence,
     sanitize_exception_message,
 )
 
@@ -202,18 +204,24 @@ class TerminalExecutionError(RuntimeError):
         item_id: str = "",
         original_error_type: str = "",
         original_error_message: str = "",
+        child_outcome: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.item_id = item_id
         self.original_error_type = original_error_type
         self.original_error_message = original_error_message
+        self.child_outcome = dict(child_outcome or {})
 
 
 def _error_evidence(item_id: str, error: BaseException) -> dict[str, object]:
-    return safe_exception_evidence(
+    evidence = safe_exception_evidence(
         str(getattr(error, "item_id", "") or item_id),
         error,
     )
+    child_outcome = getattr(error, "child_outcome", None)
+    if isinstance(child_outcome, Mapping) and child_outcome:
+        evidence["child_outcome"] = safe_evidence_value(child_outcome)
+    return evidence
 
 
 def _sha256(path: Path) -> str:
@@ -2099,16 +2107,43 @@ class RealUiDriver:
             assert_secret_free_command(command)
         except TerminalCredentialError as exc:
             raise TerminalExecutionError(exc.code) from None
-        completed = subprocess.run(
-            command,
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise TerminalExecutionError(
+                f"ui_driver_failed:{action}:{identity}",
+                item_id=identity,
+                original_error_type=type(exc).__name__,
+                original_error_message=str(exc),
+                child_outcome=safe_subprocess_evidence(
+                    f"ui:{action}:{identity}",
+                    stage="ui_driver",
+                    returncode=None,
+                    stdout=getattr(exc, "stdout", None),
+                    stderr=getattr(exc, "stderr", None),
+                    error=exc,
+                ),
+            ) from None
+        child_outcome = safe_subprocess_evidence(
+            f"ui:{action}:{identity}",
+            stage="ui_driver",
+            returncode=completed.returncode,
+            stdout=completed.stdout,
+            stderr=completed.stderr,
         )
         if not output.is_file():
-            raise TerminalExecutionError(f"ui_driver_failed:{action}:{identity}")
+            raise TerminalExecutionError(
+                f"ui_driver_failed:{action}:{identity}",
+                item_id=identity,
+                child_outcome=child_outcome,
+            )
         try:
             receipt = json.loads(output.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -2123,6 +2158,10 @@ class RealUiDriver:
                 original_error_message=str(
                     receipt.get("error_detail") or receipt.get("error_code") or ""
                 ),
+                child_outcome={
+                    **child_outcome,
+                    "child_output": safe_evidence_value(receipt),
+                },
             )
         if receipt.get("driver") != self.driver:
             raise TerminalExecutionError("ui_driver_identity_mismatch")
@@ -2594,6 +2633,61 @@ def _write_machine(
     return {"label": evidence_type, "path": str(path), "sha256": _sha256(path)}
 
 
+def _write_terminal_failure(
+    output_dir: Path,
+    *,
+    binding: Mapping[str, Any],
+    error: BaseException,
+) -> None:
+    """Persist a valid-input terminal failure before the parent returns."""
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = output_dir / "full-cloud-authority-terminal.json"
+    if manifest_path.exists():
+        return
+    detail = _error_evidence("full_cloud_terminal", error)
+    contract = source_contract()
+    expected_ids = [
+        *[f"import:{item}" for item in contract["imports"]],
+        *[
+            f"mutation:{row['operation']}:{row['entity_type']}"
+            for row in contract["mutations"]
+        ],
+        *[f"job:{item}" for item in contract["jobs"]],
+        *[f"view:{item}" for item in contract["views"]],
+        "shipping_reachability",
+        "ramp_focused_receipts",
+        "authority_trace",
+        "authority_trace_validation",
+    ]
+    manifest = {
+        "schema": SCHEMA,
+        "ready": False,
+        "terminal_status": "failed",
+        "binding": dict(binding),
+        "source_contract": contract,
+        "sections": {},
+        "artifacts": {},
+        "blocking_failures": [
+            f"full_cloud_terminal:{detail['stable_error_code']}"
+        ],
+        "failure_details": [detail],
+        "coverage": {
+            "expected_ids": expected_ids,
+            "visited_ids": [],
+            "missing_ids": expected_ids,
+            "extra_ids": [],
+            "failed_ids": ["full_cloud_terminal"],
+            "blocked_ids": [],
+            "collect_all": False,
+        },
+    }
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
 def run_terminal(
     scenario: Scenario,
     *,
@@ -2620,7 +2714,7 @@ def run_terminal(
 
     try:
         shipping_evidence = _shipping_reachability_receipt()
-    except (TerminalInputError, TerminalExecutionError) as exc:
+    except Exception as exc:
         detail = _error_evidence("shipping_reachability", exc)
         failure_details.append(detail)
         failures.append(f"shipping_reachability:{detail['stable_error_code']}")
@@ -2632,7 +2726,7 @@ def run_terminal(
         ramp_postgres_evidence = verifier(scenario.ramp_receipts)
         if ramp_postgres_evidence.get("passed") is not True:
             raise TerminalExecutionError("ramp_phase3_postgres_verification_red")
-    except (TerminalInputError, TerminalExecutionError) as exc:
+    except Exception as exc:
         detail = _error_evidence("ramp_focused_receipts", exc)
         failure_details.append(detail)
         failures.append(f"ramp_focused_receipts:{detail['stable_error_code']}")
@@ -2659,7 +2753,7 @@ def run_terminal(
                     "receipt": receipt,
                 }
             )
-        except (TerminalInputError, TerminalExecutionError) as exc:
+        except Exception as exc:
             detail = _error_evidence(f"import:{identity}", exc)
             failure_details.append(detail)
             failures.append(f"import:{identity}:{detail['stable_error_code']}")
@@ -2669,7 +2763,7 @@ def run_terminal(
 
     try:
         trace = ui.authority_trace()
-    except (TerminalInputError, TerminalExecutionError) as exc:
+    except Exception as exc:
         detail = _error_evidence("authority_trace", exc)
         failure_details.append(detail)
         failures.append(f"authority_trace:{detail['stable_error_code']}")
@@ -2694,7 +2788,7 @@ def run_terminal(
                             normalized.get("error", "mutation_terminal_red"),
                         )
                     )
-        except (TerminalInputError, TerminalExecutionError) as exc:
+        except Exception as exc:
             detail = _error_evidence("mutation_batch", exc)
             failure_details.append(detail)
             failures.append(f"mutation_batch:{detail['stable_error_code']}")
@@ -2710,7 +2804,7 @@ def run_terminal(
         for row in job_rows:
             if not row.get("passed") or row.get("matrix_ready") is not True:
                 failures.append(f"job:{row.get('job_type', '')}:job_terminal_red")
-    except (TerminalInputError, TerminalExecutionError) as exc:
+    except Exception as exc:
         detail = _error_evidence("job_batch", exc)
         failure_details.append(detail)
         failures.append(f"job_batch:{detail['stable_error_code']}")
@@ -2723,7 +2817,7 @@ def run_terminal(
                 error = row.get("error")
                 if isinstance(error, dict):
                     failure_details.append(dict(error))
-    except (TerminalInputError, TerminalExecutionError) as exc:
+    except Exception as exc:
         detail = _error_evidence("view_batch", exc)
         failure_details.append(detail)
         failures.append(f"view_batch:{detail['stable_error_code']}")
@@ -2740,7 +2834,7 @@ def run_terminal(
                 local_evidence,
                 runtime_counter_evidence,
             ) = _validate_authority_trace(trace)
-        except (TerminalInputError, TerminalExecutionError) as exc:
+        except Exception as exc:
             detail = _error_evidence("authority_trace_validation", exc)
             failure_details.append(detail)
             failures.append(
@@ -2804,6 +2898,109 @@ def run_terminal(
 
     if not ready and not failures:
         failures.append("authority_matrix_contains_red")
+    expected_ids = [
+        *[f"import:{item}" for item in contract["imports"]],
+        *[
+            f"mutation:{row['operation']}:{row['entity_type']}"
+            for row in contract["mutations"]
+        ],
+        *[f"job:{item}" for item in contract["jobs"]],
+        *[f"view:{item}" for item in contract["views"]],
+        "shipping_reachability",
+        "ramp_focused_receipts",
+        "authority_trace",
+        "authority_trace_validation",
+    ]
+    visited_ids = [
+        *[
+            f"import:{row.get('import_type', '')}"
+            for row in import_rows
+            if str(row.get("import_type") or "")
+        ],
+        *[
+            f"mutation:{row.get('operation', '')}:{row.get('entity_type', '')}"
+            for row in mutation_rows
+            if str(row.get("operation") or "") and str(row.get("entity_type") or "")
+        ],
+        *[
+            f"job:{row.get('job_type', '')}"
+            for row in job_rows
+            if str(row.get("job_type") or "")
+        ],
+        *[
+            f"view:{row.get('view_key', '')}"
+            for row in views
+            if str(row.get("view_key") or "")
+        ],
+        "shipping_reachability",
+        "ramp_focused_receipts",
+        "authority_trace",
+        *(["authority_trace_validation"] if trace else []),
+    ]
+    blocked_ids = (
+        [
+            *[
+                f"mutation:{row['operation']}:{row['entity_type']}"
+                for row in contract["mutations"]
+            ],
+            "authority_trace_validation",
+        ]
+        if not trace
+        else []
+    )
+    visited_ids = list(dict.fromkeys(visited_ids))
+    blocked_ids = [
+        item
+        for item in dict.fromkeys(blocked_ids)
+        if item not in visited_ids
+    ]
+    missing_ids = [
+        item
+        for item in expected_ids
+        if item not in visited_ids and item not in blocked_ids
+    ]
+    failed_ids = [
+        *[
+            f"import:{row.get('import_type', '')}"
+            for row in import_rows
+            if row.get("passed") is not True
+        ],
+        *[
+            f"mutation:{row.get('operation', '')}:{row.get('entity_type', '')}"
+            for row in mutation_rows
+            if row.get("passed") is not True
+        ],
+        *[
+            f"job:{row.get('job_type', '')}"
+            for row in job_rows
+            if row.get("passed") is not True or row.get("matrix_ready") is not True
+        ],
+        *[
+            f"view:{row.get('view_key', '')}"
+            for row in views
+            if row.get("passed") is not True
+        ],
+        *(["shipping_reachability"] if not shipping_ready else []),
+        *(["ramp_focused_receipts"] if not ramp_receipts_ready else []),
+        *(["authority_trace"] if not trace else []),
+        *(["authority_trace_validation"] if trace and not (
+            dual_ready and local_ready and runtime_counters_ready
+        ) else []),
+    ]
+    failed_ids = [
+        item
+        for item in dict.fromkeys(failed_ids)
+        if item and item not in blocked_ids
+    ]
+    coverage = {
+        "expected_ids": expected_ids,
+        "visited_ids": visited_ids,
+        "missing_ids": missing_ids,
+        "extra_ids": [item for item in visited_ids if item not in expected_ids],
+        "failed_ids": failed_ids,
+        "blocked_ids": blocked_ids,
+        "collect_all": not missing_ids,
+    }
     sections = {
         "imports": {"passed": imports_ready, "matrix": import_rows},
         "typed_mutations_jobs": {
@@ -2861,6 +3058,7 @@ def run_terminal(
         "artifacts": artifacts,
         "blocking_failures": failures,
         "failure_details": failure_details,
+        "coverage": coverage,
     }
     manifest_path = output_dir / "full-cloud-authority-terminal.json"
     manifest_path.write_text(
@@ -2962,15 +3160,27 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.scenario is None or args.output_dir is None:
         parser.error("--scenario and --output-dir are required for terminal execution")
+    scenario: Scenario | None = None
+    formal_preconditions_valid = False
     try:
         _assert_output_path_available(args.output_dir)
         scenario = load_scenario(args.scenario)
         _assert_clean_checkout(scenario.binding)
+        formal_preconditions_valid = True
         with managed_semantic_loopback_runtime(
             scenario.runtime_contract_path,
             release_identity=scenario.binding,
             database_fingerprint=scenario.binding["database_fingerprint"],
             dsn_env=scenario.runtime_dsn_env,
+            failure_recorder=lambda outcome: _write_terminal_failure(
+                args.output_dir,
+                binding=scenario.binding,
+                error=TerminalExecutionError(
+                    "semantic_loopback_runtime_failed",
+                    item_id="semantic_loopback_runtime",
+                    child_outcome=outcome,
+                ),
+            ),
         ):
             with tempfile.TemporaryDirectory(prefix="costflow-authority-ui-") as temp:
                 result = run_terminal(
@@ -2985,6 +3195,15 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                 )
     except Exception as exc:
+        if scenario is not None and formal_preconditions_valid:
+            try:
+                _write_terminal_failure(
+                    args.output_dir,
+                    binding=scenario.binding,
+                    error=exc,
+                )
+            except OSError:
+                pass
         print(json.dumps(safe_error_payload(exc), sort_keys=True))
         return 2
     print(

@@ -7272,13 +7272,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 prefix="costflow-ramp-focused-ui-"
             ) as temporary:
                 try:
-                    if args.action == "ramp-focused-replay-observe":
-                        payload = run_ramp_focused_replay(
-                            focused,
-                            Path(temporary),
-                        )
-                    else:
-                        if continuation is None:
+                    try:
+                        if args.action == "ramp-focused-replay-observe":
+                            payload = run_ramp_focused_replay(
+                                focused,
+                                Path(temporary),
+                            )
+                        elif continuation is None:
                             payload = run_ramp_focused(
                                 focused,
                                 Path(temporary),
@@ -7289,6 +7289,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                                 Path(temporary),
                                 continuation=continuation,
                             )
+                    except Exception as exc:
+                        _atomic_write(
+                            args.output,
+                            _structured_red(
+                                action=args.action,
+                                identity=str(args.identity or ""),
+                                error=exc,
+                            ),
+                        )
+                        raise
                 finally:
                     _release_ui_runtime_resources()
         elif args.action == "ramp-focused-case-observe":
@@ -7309,10 +7319,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 prefix="costflow-ramp-controlled-case-ui-"
             ) as temporary:
                 try:
-                    payload = run_ramp_controlled_case(
-                        controlled,
-                        Path(temporary),
-                    )
+                    try:
+                        payload = run_ramp_controlled_case(
+                            controlled,
+                            Path(temporary),
+                        )
+                    except Exception as exc:
+                        _atomic_write(
+                            args.output,
+                            _structured_red(
+                                action=args.action,
+                                identity=str(args.identity or ""),
+                                error=exc,
+                            ),
+                        )
+                        raise
                 finally:
                     _release_ui_runtime_resources()
         elif args.action == "ramp-focused-bind":
@@ -7346,19 +7367,30 @@ def main(argv: Sequence[str] | None = None) -> int:
                 prefix="costflow-authority-ui-"
             ) as temporary:
                 try:
-                    work_dir = Path(temporary)
-                    if args.action == "import":
-                        if not str(args.identity or "").strip():
-                            raise DriverContractError(
-                                "import_identity_missing"
+                    try:
+                        work_dir = Path(temporary)
+                        if args.action == "import":
+                            if not str(args.identity or "").strip():
+                                raise DriverContractError(
+                                    "import_identity_missing"
+                                )
+                            payload = run_import(
+                                contract,
+                                str(args.identity).strip(),
+                                work_dir,
                             )
-                        payload = run_import(
-                            contract,
-                            str(args.identity).strip(),
-                            work_dir,
+                        else:
+                            payload = run_authority_trace(contract, work_dir)
+                    except Exception as exc:
+                        _atomic_write(
+                            args.output,
+                            _structured_red(
+                                action=args.action,
+                                identity=str(args.identity or ""),
+                                error=exc,
+                            ),
                         )
-                    else:
-                        payload = run_authority_trace(contract, work_dir)
+                        raise
                 finally:
                     _release_ui_runtime_resources()
             payload["driver"] = _driver_descriptor()
@@ -7380,10 +7412,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        _atomic_write(
-            args.output,
-            _structured_red(action=args.action, identity=str(args.identity or ""), error=exc),
-        )
+        if not args.output.exists():
+            _atomic_write(
+                args.output,
+                _structured_red(action=args.action, identity=str(args.identity or ""), error=exc),
+            )
         return 2
 
 

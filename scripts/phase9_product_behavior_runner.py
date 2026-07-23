@@ -52,6 +52,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from business_api.performance_evidence_binding import collect_all_readiness  # noqa: E402
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    safe_evidence_value,
+    safe_exception_evidence,
+    safe_subprocess_evidence,
+)
 
 REAL_UI_DRIVER_MODULE = "scripts.phase9_product_behavior_real_ui"
 REAL_UI_DRIVER_PATH = ROOT / "scripts" / "phase9_product_behavior_real_ui.py"
@@ -1004,21 +1009,73 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
             capture_output=True,
             timeout=args.timeout_seconds,
         )
-        if completed.returncode != 0 or not raw_path.is_file():
-            raise EvidenceError("real-UI harness failed or produced no observation file")
-        observations = _validated_observations(
-            _json_object(raw_path, label="harness observations"),
-            kind=args.kind,
-            fixture_sha256=str(fixture["sha256"]),
-            contract=contract,
-            entry_inventory=entry_inventory,
-            phase=phase,
-            expected_runtime_binding=source,
-            expected_driver=expected_driver,
-            required_operation_ids=required_operation_ids,
-            required_scenario_ids=required_scenario_ids,
-            runtime_manifest_descriptor=runtime_manifest_descriptor,
+        child_output: Any = None
+        if raw_path.is_file():
+            try:
+                child_output = json.loads(raw_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                child_output = {"status": "unreadable"}
+        child_outcome = safe_subprocess_evidence(
+            "product_real_ui",
+            stage="real_ui_driver",
+            returncode=completed.returncode,
+            stdout=completed.stdout,
+            stderr=completed.stderr,
         )
+        if completed.returncode != 0 or not raw_path.is_file():
+            failure = {
+                "schema": {
+                    "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
+                    "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
+                }.get(phase, RUNNER_SCHEMA),
+                "runner_kind": args.kind,
+                "runner_phase": phase,
+                "ready": False,
+                "execution_failure": {
+                    **child_outcome,
+                    "child_output": safe_evidence_value(child_output),
+                },
+            }
+            with args.output.open("x", encoding="utf-8") as handle:
+                json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
+            raise EvidenceError("real-UI harness failed or produced no observation file")
+        try:
+            observations = _validated_observations(
+                _json_object(raw_path, label="harness observations"),
+                kind=args.kind,
+                fixture_sha256=str(fixture["sha256"]),
+                contract=contract,
+                entry_inventory=entry_inventory,
+                phase=phase,
+                expected_runtime_binding=source,
+                expected_driver=expected_driver,
+                required_operation_ids=required_operation_ids,
+                required_scenario_ids=required_scenario_ids,
+                runtime_manifest_descriptor=runtime_manifest_descriptor,
+            )
+        except EvidenceError as exc:
+            failure = {
+                "schema": {
+                    "candidate_behavior": CANDIDATE_BEHAVIOR_RUNNER_SCHEMA,
+                    "product_operation_performance": OPERATION_PERFORMANCE_RUNNER_SCHEMA,
+                }.get(phase, RUNNER_SCHEMA),
+                "runner_kind": args.kind,
+                "runner_phase": phase,
+                "ready": False,
+                "execution_failure": {
+                    **child_outcome,
+                    "child_output": safe_evidence_value(child_output),
+                    "exception": safe_exception_evidence(
+                        "product_real_ui_validation",
+                        exc,
+                    ),
+                },
+            }
+            with args.output.open("x", encoding="utf-8") as handle:
+                json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.write("\n")
+            raise
 
     command_sha256 = hashlib.sha256(
         json.dumps(command, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -1108,7 +1165,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         with args.output.open("x", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
             handle.write("\n")
-    except (EvidenceError, OSError, subprocess.TimeoutExpired):
+    except (EvidenceError, OSError, subprocess.TimeoutExpired) as exc:
+        if not args.output.exists():
+            failure = {
+                "schema": RUNNER_SCHEMA,
+                "runner_kind": getattr(args, "kind", ""),
+                "runner_phase": getattr(args, "phase", ""),
+                "ready": False,
+                "execution_failure": {
+                    "stage": "product_runner",
+                    "id": "product_runner",
+                    "exception": safe_exception_evidence("product_runner", exc),
+                },
+            }
+            try:
+                with args.output.open("x", encoding="utf-8") as handle:
+                    json.dump(failure, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+            except OSError:
+                pass
         return 1
     return 0
 

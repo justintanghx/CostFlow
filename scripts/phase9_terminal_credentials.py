@@ -10,6 +10,7 @@ contains the DSN or decoded password.
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import re
 import urllib.parse
@@ -17,6 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 _SAFE_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
 _DPAPI_HEX = re.compile(r"[0-9a-fA-F]+")
@@ -315,6 +317,98 @@ def safe_exception_evidence(
         "sanitized_error_message": message,
         "message_redacted": redacted,
     }
+
+
+def safe_stream_evidence(
+    value: str | bytes | None,
+    *,
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Hash a child stream and retain only its bounded sanitized text."""
+
+    raw = (
+        b""
+        if value is None
+        else value
+        if isinstance(value, bytes)
+        else str(value).encode("utf-8", errors="replace")
+    )
+    text = raw.decode("utf-8", errors="replace")
+    sanitized, redacted = sanitize_exception_message(text, environment=environment)
+    return {
+        "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "sanitized_text": sanitized,
+        "text_redacted": redacted,
+    }
+
+
+def safe_evidence_value(
+    value: Any,
+    *,
+    environment: Mapping[str, str] | None = None,
+    key: str = "",
+) -> Any:
+    """Recursively redact secret-bearing values in child/HTTP evidence."""
+
+    upper_key = str(key or "").upper()
+    if any(marker in upper_key for marker in _SECRET_ENV_MARKERS):
+        return "[REDACTED]"
+    if isinstance(value, Mapping):
+        return {
+            str(item_key): safe_evidence_value(
+                item_value,
+                environment=environment,
+                key=str(item_key),
+            )
+            for item_key, item_value in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [
+            safe_evidence_value(item, environment=environment)
+            for item in value
+        ]
+    if isinstance(value, str):
+        sanitized, _redacted = sanitize_exception_message(
+            value,
+            environment=environment,
+        )
+        return sanitized
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    sanitized, _redacted = sanitize_exception_message(
+        str(value),
+        environment=environment,
+    )
+    return sanitized
+
+
+def safe_subprocess_evidence(
+    item_id: str,
+    *,
+    stage: str,
+    returncode: int | None,
+    stdout: str | bytes | None,
+    stderr: str | bytes | None,
+    error: BaseException | None = None,
+    environment: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Build one secret-safe child-process outcome for durable propagation."""
+
+    payload: dict[str, object] = {
+        "id": str(item_id),
+        "stage": str(stage),
+        "returncode": None if returncode is None else int(returncode),
+        "stdout": safe_stream_evidence(stdout, environment=environment),
+        "stderr": safe_stream_evidence(stderr, environment=environment),
+    }
+    if error is not None:
+        payload["exception"] = safe_exception_evidence(
+            item_id,
+            error,
+            environment=environment,
+        )
+    return payload
 
 
 def assert_secret_free_command(command: Sequence[str]) -> None:

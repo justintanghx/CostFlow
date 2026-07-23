@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from costflow.constants import FLOW_PROJECTION_EXPECTED_PRODUCTION_SOURCE_COUNTS
+from scripts.phase9_terminal_credentials import safe_exception_evidence
 
 RELEASE_IDENTITY_FIELDS = (
     "release_version",
@@ -106,7 +107,10 @@ def collect_all_readiness(
         raise ValueError("readiness_expected_ids_invalid")
 
     visited: list[str] = []
-    technical_errors: list[dict[str, str]] = []
+    failed_ids: list[str] = []
+    blocked_ids: list[str] = []
+    green_ids: list[str] = []
+    technical_errors: list[dict[str, Any]] = []
     semantic_differences: list[dict[str, Any]] = []
     root_cause_batches: list[dict[str, Any]] = []
     blocked_dependencies: list[dict[str, Any]] = []
@@ -129,7 +133,8 @@ def collect_all_readiness(
             failure_count += 1
             error_type = type(exc).__name__
             classification_counts["collector_crash"] += 1
-            technical_errors.append({"id": item_id, "error_type": error_type})
+            failed_ids.append(item_id)
+            technical_errors.append(safe_exception_evidence(item_id, exc))
             root_cause_batches.append(
                 {
                     "id": f"technical:{error_type}",
@@ -171,6 +176,7 @@ def collect_all_readiness(
             )
         blocked_by = payload.get("blocked_by")
         if classification == "blocked":
+            blocked_ids.append(item_id)
             dependencies = (
                 [str(item).strip() for item in blocked_by if str(item).strip()]
                 if isinstance(blocked_by, list)
@@ -196,6 +202,10 @@ def collect_all_readiness(
         )
         if failed:
             failure_count += 1
+            if classification != "blocked":
+                failed_ids.append(item_id)
+        else:
+            green_ids.append(item_id)
 
     missing = [item for item in normalized if item not in visited]
     uncovered_count = len(missing)
@@ -210,10 +220,15 @@ def collect_all_readiness(
         "expected_ids": list(normalized),
         "visited_ids": visited,
         "missing_ids": missing,
+        "extra_ids": [],
+        "failed_ids": failed_ids,
+        "blocked_ids": blocked_ids,
+        "green_ids": green_ids,
         "input_count": len(normalized),
         "visited_count": len(visited),
         "failure_count": failure_count,
         "uncovered_count": uncovered_count,
+        "uncovered": uncovered_count,
         "technical_errors": technical_errors,
         "semantic_differences": semantic_differences,
         "blocked_dependencies": blocked_dependencies,

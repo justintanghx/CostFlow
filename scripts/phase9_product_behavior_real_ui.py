@@ -51,6 +51,16 @@ except ModuleNotFoundError:  # direct ``python scripts/...`` execution
         load_manifest,
         required_ids,
     )
+try:
+    from scripts.phase9_terminal_credentials import (
+        safe_evidence_value,
+        safe_exception_evidence,
+    )
+except ModuleNotFoundError:  # direct ``python scripts/...`` execution
+    from phase9_terminal_credentials import (
+        safe_evidence_value,
+        safe_exception_evidence,
+    )
 
 OBSERVATIONS_SCHEMA = "costflow.product_behavior_observations.v1"
 CONTRACT_SCHEMA = "costflow.product_behavior_parity.contract.v1"
@@ -63,6 +73,18 @@ SOURCE_ROW_IMPORT_TYPES = frozenset(
 
 class HarnessError(RuntimeError):
     """Raised when a real UI observation cannot be proven."""
+
+
+def _safe_runtime_error(kind: str, item_id: str, error: BaseException) -> dict[str, Any]:
+    evidence = safe_exception_evidence(item_id, error)
+    return {
+        "kind": kind,
+        "id": item_id,
+        "error": evidence["sanitized_error_message"],
+        "error_type": evidence["error_type"],
+        "stable_error_code": evidence["stable_error_code"],
+        "message_redacted": evidence["message_redacted"],
+    }
 
 
 @dataclass(frozen=True)
@@ -2217,7 +2239,7 @@ def run_harness(
                 raise HarnessError("real UI imports do not exactly cover the contract")
 
             operations: list[dict[str, Any]] = []
-            runtime_errors: list[dict[str, str]] = []
+            runtime_errors: list[dict[str, Any]] = []
             operation_ids: set[str] = set()
             all_operations = inventory.get("operations")
             expected_operations = (
@@ -2302,19 +2324,16 @@ def run_harness(
                     if not isinstance(state, Mapping):
                         raise HarnessError(f"operation {operation_id} lacks structured state")
                 except Exception as exc:  # noqa: BLE001 - collect the complete product batch
-                    runtime_errors.append(
-                        {
-                            "kind": "operation",
-                            "id": operation_id,
-                            "error": str(exc),
-                        }
-                    )
+                    safe_error = _safe_runtime_error("operation", operation_id, exc)
+                    runtime_errors.append(safe_error)
                     operations.append(
                         {
                             "operation_id": operation_id,
                             "scenario_id": scenario_id,
                             "status": "RED",
-                            "error": str(exc),
+                            "error": safe_error["error"],
+                            "error_type": safe_error["error_type"],
+                            "stable_error_code": safe_error["stable_error_code"],
                         }
                     )
                     continue
@@ -2370,23 +2389,38 @@ def run_harness(
                         if str(item).strip()
                     ]
                 except Exception as exc:  # noqa: BLE001 - collect the complete product batch
-                    runtime_errors.append(
-                        {"kind": "scenario", "id": scenario_id, "error": str(exc)}
-                    )
+                    safe_error = _safe_runtime_error("scenario", scenario_id, exc)
+                    runtime_errors.append(safe_error)
                     scenarios.append(
-                        {"id": scenario_id, "status": "RED", "error": str(exc)}
+                        {
+                            "id": scenario_id,
+                            "status": "RED",
+                            "error": safe_error["error"],
+                            "error_type": safe_error["error_type"],
+                            "stable_error_code": safe_error["stable_error_code"],
+                        }
                     )
                     continue
                 if terminal_errors:
                     for error in terminal_errors:
+                        safe_error = safe_evidence_value(error)
                         runtime_errors.append(
-                            {"kind": "scenario", "id": scenario_id, "error": error}
+                            {
+                                "kind": "scenario",
+                                "id": scenario_id,
+                                "error": safe_error,
+                                "error_type": "TerminalError",
+                                "stable_error_code": "terminal_error",
+                            }
                         )
                     scenarios.append(
                         {
                             "id": scenario_id,
                             "status": "RED",
-                            "errors": terminal_errors,
+                            "errors": [
+                                safe_evidence_value(error)
+                                for error in terminal_errors
+                            ],
                             "state": {
                                 key: value
                                 for key, value in state.items()
@@ -2495,6 +2529,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_path=output,
         )
     except (HarnessError, OSError, RuntimeError) as exc:
+        error = safe_exception_evidence("product_real_ui", exc)
         try:
             output.parent.mkdir(parents=True, exist_ok=True)
             with output.open("x", encoding="utf-8") as handle:
@@ -2506,7 +2541,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         ),
                         "ready": False,
                         "kind": args.kind,
-                        "error": str(exc),
+                        "error": error["sanitized_error_message"],
+                        "error_type": error["error_type"],
+                        "stable_error_code": error["stable_error_code"],
+                        "message_redacted": error["message_redacted"],
                     },
                     handle,
                     ensure_ascii=False,

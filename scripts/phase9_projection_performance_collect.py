@@ -64,6 +64,9 @@ from costflow.paths import (  # noqa: E402
 )
 from costflow.schema import record_id_for_key  # noqa: E402
 from costflow.services import budget_recognition  # noqa: E402
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    safe_exception_evidence,
+)
 
 SCHEMA = "costflow.staging_machine_evidence.v1"
 EVIDENCE_TYPE = "performance"
@@ -1139,12 +1142,92 @@ async def _collect(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+async def _failure_database_readback(args: argparse.Namespace) -> dict[str, Any]:
+    """Return a minimal non-secret database identity after collector failure."""
+
+    dsn = str(os.environ.get(args.dsn_env) or "").strip()
+    if not dsn:
+        return {"available": False, "reason": "dsn_missing"}
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        connection = await psycopg.AsyncConnection.connect(dsn, row_factory=dict_row)
+        try:
+            async with connection.cursor() as cur:
+                cur.execute(
+                    """select current_database() as database_name,
+                    current_setting('server_version') as server_version,
+                    (select count(*) from source_transactions
+                     where coalesce(is_deleted,0)=0) as active_source_rows"""
+                )
+                row = dict(await cur.fetchone() or {})
+        finally:
+            await connection.rollback()
+            await connection.close()
+    except Exception as exc:
+        return {
+            "available": False,
+            "error": safe_exception_evidence(
+                "projection_performance_database_readback",
+                exc,
+            ),
+        }
+    return {
+        "available": True,
+        "database_name": str(row.get("database_name") or ""),
+        "server_version": str(row.get("server_version") or ""),
+        "active_source_rows": int(row.get("active_source_rows") or 0),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    _validate_binding(args)
-    if args.output.exists():
-        raise ValueError(f"--output must not already exist: {args.output}")
-    payload = asyncio.run(_collect(args))
+    stage = "input"
+    try:
+        _validate_binding(args)
+        if args.output.exists():
+            raise ValueError(f"--output must not already exist: {args.output}")
+        stage = "projection_performance"
+        payload = asyncio.run(_collect(args))
+    except Exception as exc:
+        error = safe_exception_evidence("projection_performance", exc)
+        failure = {
+            "schema": SCHEMA,
+            "evidence_type": EVIDENCE_TYPE,
+            "release_version": RELEASE_VERSION,
+            "terminal_status": "failed",
+            "ready": False,
+            "performance": {"passed": False},
+            "execution_failure": {
+                "stage": stage,
+                "id": "projection_server",
+                "exception": error,
+                "database_readback": asyncio.run(
+                    _failure_database_readback(args)
+                ),
+            },
+            "blocking_failures": [
+                f"projection_server:{error['stable_error_code']}"
+            ],
+        }
+        if not args.output.exists():
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(
+                json.dumps(failure, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        print(
+            json.dumps(
+                {
+                    "ready": False,
+                    "output": str(args.output),
+                    "error_code": error["stable_error_code"],
+                },
+                separators=(",", ":"),
+            )
+        )
+        return 2
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",

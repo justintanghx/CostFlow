@@ -26,6 +26,37 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def test_main_persists_sanitized_failure_with_stage_trace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _module()
+    output = tmp_path / "client-red.json"
+    stages = tmp_path / "client-red.stages.jsonl"
+    stages.write_text('{"stage":"jobs_start"}\n', encoding="utf-8")
+    args = Namespace(output=output, stage_evidence=stages)
+    monkeypatch.setattr(
+        mod,
+        "_parser",
+        lambda: type("Parser", (), {"parse_args": lambda self, _argv=None: args})(),
+    )
+    secret = "client-secret-never-persist"
+    monkeypatch.setattr(
+        mod,
+        "_live_measure",
+        lambda _args: (_ for _ in ()).throw(
+            mod.SamplingError(f"Bearer {secret}")
+        ),
+    )
+
+    assert mod.main([]) == 2
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    trace = payload["execution_failure"]["stage_evidence"]
+    assert trace["exists"] is True
+    assert trace["bytes"] == stages.stat().st_size
+    assert secret not in json.dumps(payload)
+
+
 def _network_evidence(
     tmp_path: Path,
     *,

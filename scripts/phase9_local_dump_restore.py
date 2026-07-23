@@ -1009,6 +1009,7 @@ def _verify(
 def _execute(
     *,
     manifest: dict[str, Any],
+    manifest_path: Path,
     dump_path: Path,
     image: str,
     database: str,
@@ -1210,6 +1211,10 @@ def _execute(
                 )
                 if server_summary is not None:
                     manifest["container"]["server_diagnostic_summary"] = server_summary
+        manifest["status"] = "failed"
+        manifest["error_code"] = exc.error_code
+        manifest["cleanup"]["status"] = "pending"
+        _write_manifest(manifest_path, manifest)
     finally:
         if container_id is None:
             manifest["cleanup"]["status"] = "not_needed"
@@ -1349,6 +1354,7 @@ def main(
         return 0
     passed = _execute(
         manifest=manifest,
+        manifest_path=output,
         dump_path=dump_path,
         image=args.image,
         database=args.database,

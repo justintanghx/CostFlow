@@ -81,7 +81,9 @@ from scripts.phase9_terminal_credentials import (  # noqa: E402
     assert_secret_free_command,
     load_terminal_dsn,
     safe_error_payload,
+    safe_evidence_value,
     safe_exception_evidence,
+    safe_subprocess_evidence,
 )
 
 SCHEMA_VERSION = "costflow.semantic_parity_evidence_runner.v1"
@@ -122,9 +124,16 @@ class EvidenceInputError(ValueError):
 class EvidenceRuntimeError(RuntimeError):
     """Raised for a sanitized adapter/database failure."""
 
-    def __init__(self, code: str, *, detail_code: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        *,
+        detail_code: str | None = None,
+        child_outcome: Mapping[str, Any] | None = None,
+    ) -> None:
         super().__init__(code)
         self.detail_code = detail_code
+        self.child_outcome = dict(child_outcome or {})
 
 
 def _canonical_bytes(payload: Any) -> bytes:
@@ -788,6 +797,7 @@ def run_adapter(
     *,
     scenario_path: Path,
     output_path: Path,
+    failure_output_path: Path | None = None,
     side: str,
     env: Mapping[str, str] | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
@@ -820,11 +830,58 @@ def run_adapter(
             env=dict(env) if env is not None else None,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
+        if failure_output_path is not None:
+            _write_new(
+                failure_output_path,
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "ready": False,
+                    "error_code": f"{side}_adapter_execution_failed",
+                    "child_outcome": safe_subprocess_evidence(
+                        f"{side}_adapter",
+                        stage="adapter_execution",
+                        returncode=None,
+                        stdout=getattr(exc, "stdout", None),
+                        stderr=getattr(exc, "stderr", None),
+                        error=exc,
+                        environment=env,
+                    ),
+                },
+            )
         raise EvidenceRuntimeError(f"{side}_adapter_execution_failed") from exc
     if completed.returncode != 0 or not output_path.is_file():
+        detail_code = _safe_child_error_code(completed)
+        child_output: Any = None
+        if output_path.is_file():
+            try:
+                child_output = json.loads(output_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                child_output = {"status": "unreadable"}
+        if failure_output_path is not None:
+            _write_new(
+                failure_output_path,
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "ready": False,
+                    "error_code": f"{side}_adapter_failed",
+                    "detail_code": detail_code,
+                    "child_outcome": safe_subprocess_evidence(
+                        f"{side}_adapter",
+                        stage="adapter_execution",
+                        returncode=completed.returncode,
+                        stdout=completed.stdout,
+                        stderr=completed.stderr,
+                        environment=env,
+                    ),
+                    "child_output": safe_evidence_value(
+                        child_output,
+                        environment=env,
+                    ),
+                },
+            )
         raise EvidenceRuntimeError(
             f"{side}_adapter_failed",
-            detail_code=_safe_child_error_code(completed),
+            detail_code=detail_code,
         )
     try:
         with output_path.open(encoding="utf-8") as stream:
@@ -875,6 +932,7 @@ def managed_semantic_loopback_runtime(
     dsn_env: str,
     popen: Callable[..., Any] = subprocess.Popen,
     health_open: Callable[..., Any] = urllib.request.urlopen,
+    failure_recorder: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> Any:
     """Start and always stop the exact local API bound to formal evidence."""
 
@@ -910,24 +968,70 @@ def managed_semantic_loopback_runtime(
     runtime_env["COSTFLOW_SEMANTIC_ACCOUNT_B_SESSION_ID"] = identities["account_b"]["session_id"]
     command = _semantic_loopback_runtime_command(contract["api_url"])
     assert_secret_free_command(command)
+
+    def record_failure(
+        *,
+        code: str,
+        stage: str,
+        process: Any | None,
+        error: BaseException | None = None,
+    ) -> EvidenceRuntimeError:
+        returncode = None if process is None else process.poll()
+        stdout: str | bytes | None = None
+        stderr: str | bytes | None = None
+        if process is not None and returncode is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+            returncode = process.poll()
+        if process is not None and callable(getattr(process, "communicate", None)):
+            stdout, stderr = process.communicate()
+        outcome = safe_subprocess_evidence(
+            "semantic_loopback_runtime",
+            stage=stage,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            error=error,
+            environment=runtime_env,
+        )
+        if failure_recorder is not None:
+            failure_recorder(outcome)
+        return EvidenceRuntimeError(code, child_outcome=outcome)
+
     try:
         process = popen(
             command,
             cwd=ROOT,
             env=runtime_env,
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError as exc:
-        raise EvidenceRuntimeError("semantic_loopback_start_failed") from exc
+        raise record_failure(
+            code="semantic_loopback_start_failed",
+            stage="runtime_spawn",
+            process=None,
+            error=exc,
+        ) from exc
     try:
         health_url = f"{contract['api_url']}/health"
         deadline = time.monotonic() + 30.0
         while True:
             if process.poll() is not None:
-                raise EvidenceRuntimeError("semantic_loopback_start_failed")
+                raise record_failure(
+                    code="semantic_loopback_start_failed",
+                    stage="runtime_health",
+                    process=process,
+                )
             try:
                 request = urllib.request.Request(health_url, method="GET")
                 with health_open(request, timeout=2) as response:
@@ -936,7 +1040,13 @@ def managed_semantic_loopback_runtime(
             except (OSError, urllib.error.URLError):
                 pass
             if time.monotonic() >= deadline:
-                raise EvidenceRuntimeError("semantic_loopback_health_timeout")
+                timeout_error = TimeoutError("semantic_loopback_health_timeout")
+                raise record_failure(
+                    code="semantic_loopback_health_timeout",
+                    stage="runtime_health",
+                    process=process,
+                    error=timeout_error,
+                )
             time.sleep(0.1)
         yield runtime_env
     finally:
@@ -1758,6 +1868,7 @@ def main(argv: list[str] | None = None) -> int:
                 _tracked_adapter_spec(LEGACY_ADAPTER_PATH, expected_commit=identity["commit"]),
                 scenario_path=args.scenario_out,
                 output_path=legacy_temp,
+                failure_output_path=args.legacy_out,
                 side="legacy",
             )
             validate_adapter_evidence(legacy, side="legacy", scenario=scenario)
@@ -1767,6 +1878,15 @@ def main(argv: list[str] | None = None) -> int:
                 release_identity=identity,
                 database_fingerprint=database_fingerprint,
                 dsn_env=args.cloud_dsn_env,
+                failure_recorder=lambda outcome: _write_new(
+                    args.cloud_out,
+                    {
+                        "schema_version": SCHEMA_VERSION,
+                        "ready": False,
+                        "error_code": "semantic_loopback_runtime_failed",
+                        "child_outcome": safe_evidence_value(outcome),
+                    },
+                ),
             ) as cloud_runtime_env:
                 cloud = run_adapter(
                     _tracked_adapter_spec(
@@ -1775,6 +1895,7 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                     scenario_path=args.scenario_out,
                     output_path=cloud_temp,
+                    failure_output_path=args.cloud_out,
                     side="cloud",
                     env=cloud_runtime_env,
                 )
@@ -1824,6 +1945,20 @@ def main(argv: list[str] | None = None) -> int:
             and _SAFE_ERROR_CODE.fullmatch(exc.detail_code) is not None
         ):
             error_payload["detail_code"] = exc.detail_code
+        for label, failure_path in (
+            ("legacy", args.legacy_out),
+            ("cloud", args.cloud_out),
+        ):
+            if not failure_path.is_file():
+                continue
+            try:
+                failure_payload = json.loads(failure_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                continue
+            if isinstance(failure_payload, Mapping) and failure_payload.get("ready") is False:
+                error_payload["failure_stage"] = label
+                error_payload["child_outcome"] = safe_evidence_value(failure_payload)
+                break
         print(
             json.dumps(
                 error_payload,

@@ -37,6 +37,10 @@ from business_api.performance_evidence_binding import (  # noqa: E402
     collect_all_readiness,
     load_business_performance_binding,
 )
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    safe_exception_evidence,
+    safe_subprocess_evidence,
+)
 
 EVIDENCE_TYPE = "costflow.application_restore_gate.v1"
 DSN_ENV = "COSTFLOW_RESTORE_DSN"
@@ -64,6 +68,7 @@ _BUSINESS_KEYS = frozenset(
         "failure_codes",
         "summary",
         "error_code",
+        "execution_failure",
     }
 )
 _MIGRATION_KEYS = frozenset(
@@ -80,6 +85,7 @@ _MIGRATION_KEYS = frozenset(
         "ledger_verified",
         "error_code",
         "migration_failure",
+        "execution_failure",
     }
 )
 
@@ -433,6 +439,7 @@ def main(
         "business_verify": None,
         "migration_rollback_reapply": None,
     }
+    child_outcomes: dict[str, dict[str, Any]] = {}
     checks = {
         "business_verify_passed": False,
         "migration_rollback_succeeded": False,
@@ -449,13 +456,41 @@ def main(
             stdout=business_output,
         )
         business_payload = _parse_child(business_output.getvalue(), allowed_keys=_BUSINESS_KEYS)
-    except Exception:
+    except Exception as exc:
+        detail = safe_exception_evidence("business_verify", exc)
+        business_payload = {
+            "schema_version": 2,
+            "evidence_type": BUSINESS_EVIDENCE_TYPE,
+            "status": "failed",
+            "error_code": detail["stable_error_code"],
+            "execution_failure": detail,
+        }
+        business_raw = _canonical_bytes(business_payload)
+        _write_new(business_path, business_raw)
+        artifacts["business_verify"] = _artifact(business_path, business_raw)
+        child_outcomes["business_verify"] = safe_subprocess_evidence(
+            "business_verify",
+            stage="business_verify",
+            returncode=None,
+            stdout=business_output.getvalue(),
+            stderr=None,
+            error=exc,
+            environment=child_environment,
+        )
         child_failures.append("business_verify_execution_failed")
     else:
         business_raw = _canonical_bytes(business_payload)
         _write_new(business_path, business_raw)
         artifacts["business_verify"] = _artifact(business_path, business_raw)
         business_ok = _business_passed(business_payload, business_returncode)
+        child_outcomes["business_verify"] = safe_subprocess_evidence(
+            "business_verify",
+            stage="business_verify",
+            returncode=business_returncode,
+            stdout=business_output.getvalue(),
+            stderr=None,
+            environment=child_environment,
+        )
         checks["business_verify_passed"] = business_ok
         if not business_ok:
             child_failures.append("business_verify_failed")
@@ -481,7 +516,30 @@ def main(
             stdout=migration_output,
         )
         migration_payload = _parse_child(migration_output.getvalue(), allowed_keys=_MIGRATION_KEYS)
-    except Exception:
+    except Exception as exc:
+        detail = safe_exception_evidence("migration_rollback_reapply", exc)
+        migration_payload = {
+            "schema_version": 1,
+            "evidence_type": MIGRATION_EVIDENCE_TYPE,
+            "status": "failed",
+            "error_code": detail["stable_error_code"],
+            "execution_failure": detail,
+        }
+        migration_raw = _canonical_bytes(migration_payload)
+        _write_new(migration_path, migration_raw)
+        artifacts["migration_rollback_reapply"] = _artifact(
+            migration_path,
+            migration_raw,
+        )
+        child_outcomes["migration_rollback_reapply"] = safe_subprocess_evidence(
+            "migration_rollback_reapply",
+            stage="migration_rollback_reapply",
+            returncode=None,
+            stdout=migration_output.getvalue(),
+            stderr=None,
+            error=exc,
+            environment=child_environment,
+        )
         child_failures.append("migration_execution_failed")
     else:
         migration_raw = _canonical_bytes(migration_payload)
@@ -494,6 +552,14 @@ def main(
                 binding=expected_source,
                 database=target["database"],
             )
+        )
+        child_outcomes["migration_rollback_reapply"] = safe_subprocess_evidence(
+            "migration_rollback_reapply",
+            stage="migration_rollback_reapply",
+            returncode=migration_returncode,
+            stdout=migration_output.getvalue(),
+            stderr=None,
+            environment=child_environment,
         )
         migration_ok = all(
             checks[key]
@@ -524,6 +590,7 @@ def main(
             "business_host_validation": business_host_validation,
             "target": target,
             "artifacts": artifacts,
+            "child_outcomes": child_outcomes,
             "checks": checks,
         }
         _emit(evidence, stdout=output, json_out=combined_path)
@@ -539,6 +606,7 @@ def main(
         "business_host_validation": business_host_validation,
         "target": target,
         "artifacts": artifacts,
+        "child_outcomes": child_outcomes,
         "checks": checks,
     }
     _emit(evidence, stdout=output, json_out=combined_path)

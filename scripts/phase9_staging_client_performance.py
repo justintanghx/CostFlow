@@ -54,6 +54,7 @@ from costflow.services.request_deadline import (  # noqa: E402 - script path boo
     RequestDeadlineExceeded,
     run_with_deadline,
 )
+from scripts.phase9_terminal_credentials import safe_exception_evidence  # noqa: E402
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _SENSITIVE_KEY = re.compile(r"(?:token|secret|password|dsn|authorization|cookie)", re.I)
@@ -1967,11 +1968,44 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     except Exception as exc:
+        error = safe_exception_evidence("qt_client_performance", exc)
+        stage_status = {
+            "path": str(stage_evidence),
+            "exists": stage_evidence.is_file(),
+            **(
+                {
+                    "bytes": stage_evidence.stat().st_size,
+                    "sha256": _sha256(stage_evidence),
+                }
+                if stage_evidence.is_file()
+                else {}
+            ),
+        }
+        failure = {
+            "schema_version": "costflow.staging_client_performance.v1",
+            "ready": False,
+            "claim_scope": "live_staging_client_runtime",
+            "execution_failure": {
+                "stage": "qt_client_performance",
+                "id": "qt_client",
+                "exception": error,
+                "stage_evidence": stage_status,
+            },
+        }
+        if not args.output.exists():
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(
+                json.dumps(failure, ensure_ascii=False, indent=2, sort_keys=True)
+                + "\n",
+                encoding="utf-8",
+            )
         print(
             json.dumps(
                 {
                     "ready": False,
-                    "error": str(exc),
+                    "error_code": error["stable_error_code"],
+                    "error_type": error["error_type"],
+                    "sanitized_error_message": error["sanitized_error_message"],
                     "output": str(args.output),
                     "stage_evidence": str(stage_evidence),
                 },

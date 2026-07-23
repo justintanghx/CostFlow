@@ -3186,7 +3186,27 @@ def main(argv: list[str] | None = None) -> int:
             RuntimeError,
             ValueError,
         ) as exc:
-            parser.error(str(exc))
+            error = safe_exception_evidence(
+                f"query_plan_{args.dataset}",
+                exc,
+            )
+            payload = {
+                "schema": STAGING_QUERY_PLAN_SCHEMA,
+                "evidence_type": "query_plans",
+                "dataset": args.dataset,
+                "ready": False,
+                "execution_failure": {
+                    "stage": "query_plan_collection",
+                    "id": args.dataset,
+                    "exception": error,
+                },
+                "blocking_failures": [
+                    f"query_plan_{args.dataset}:{error['stable_error_code']}"
+                ],
+            }
+            _write_json(args.json_out, payload)
+            print(args.json_out)
+            return 2
         _write_json(args.json_out, payload)
         print(args.json_out)
         return 0 if payload["ready"] else 2

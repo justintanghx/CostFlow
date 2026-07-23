@@ -2084,6 +2084,13 @@ def test_cli_releases_qt_cycles_after_runner_failure_before_profile_cleanup(
         lambda **_kwargs: DisposableProfile(),
     )
     output = tmp_path / "focused-red.json"
+    real_atomic_write = mod._atomic_write
+
+    def write_before_cleanup(path, payload):
+        events.append("written")
+        real_atomic_write(path, payload)
+
+    monkeypatch.setattr(mod, "_atomic_write", write_before_cleanup)
 
     assert (
         mod.main(
@@ -2103,6 +2110,7 @@ def test_cli_releases_qt_cycles_after_runner_failure_before_profile_cleanup(
     assert events == [
         "profile_enter",
         "focused_run",
+        "written",
         "resources_released",
         "profile_exit",
     ]

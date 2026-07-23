@@ -3056,3 +3056,39 @@ def test_cli_current_source_performance_writes_only_a_new_artifact(
 
     with pytest.raises(SystemExit, match="2"):
         mod.main(argv)
+
+
+def test_query_plan_cli_persists_sanitized_failure_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output = tmp_path / "query-plan-red.json"
+    secret = "query-plan-secret-never-persist"
+    monkeypatch.setattr(
+        mod,
+        "collect_staging_query_plan_evidence",
+        lambda **_kwargs: (_ for _ in ()).throw(
+            RuntimeError(f"dsn=postgresql://user:{secret}@localhost/db")
+        ),
+    )
+
+    assert (
+        mod.main(
+            [
+                "staging-query-plans",
+                "--dataset",
+                "production",
+                "--business-scenario",
+                str(tmp_path / "scenario.json"),
+                "--business-gate",
+                str(tmp_path / "gate.json"),
+                "--json-out",
+                str(output),
+            ]
+        )
+        == 2
+    )
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["ready"] is False
+    assert payload["execution_failure"]["stage"] == "query_plan_collection"
+    assert secret not in json.dumps(payload)

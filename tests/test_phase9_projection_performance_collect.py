@@ -12,6 +12,43 @@ from business_api.job_control import checkpoint_job
 from scripts import phase9_projection_performance_collect as mod
 
 
+def test_main_persists_sanitized_failure_and_database_readback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "projection-secret-never-persist"
+    output = tmp_path / "projection-red.json"
+    args = argparse.Namespace(output=output, dsn_env="COSTFLOW_TEST_DSN")
+    monkeypatch.setattr(
+        mod,
+        "_parser",
+        lambda: type("Parser", (), {"parse_args": lambda self, _argv=None: args})(),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_validate_binding",
+        lambda _args: (_ for _ in ()).throw(
+            RuntimeError(f"password={secret}")
+        ),
+    )
+
+    async def readback(_args):
+        return {
+            "available": True,
+            "database_name": "costflow_perf",
+            "server_version": "15.8",
+            "active_source_rows": 30685,
+        }
+
+    monkeypatch.setattr(mod, "_failure_database_readback", readback)
+
+    assert mod.main([]) == 2
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["execution_failure"]["stage"] == "input"
+    assert payload["execution_failure"]["database_readback"]["available"] is True
+    assert secret not in json.dumps(payload)
+
+
 def _valid_machine_payload() -> tuple[dict[str, object], dict[str, str], dict[str, object]]:
     binding = {
         "release_version": "2.2.2",

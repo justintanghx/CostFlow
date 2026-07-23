@@ -146,10 +146,22 @@ def test_terminal_families_share_collect_all_two_failure_contract(
     assert receipt["visited_count"] == 6
     assert receipt["failure_count"] == 5
     assert receipt["uncovered_count"] == 0
-    assert receipt["technical_errors"] == [
-        {"id": "technical-red", "error_type": "RuntimeError"},
-        {"id": "invalid-return", "error_type": "ValueError"},
+    assert [
+        (item["id"], item["error_type"])
+        for item in receipt["technical_errors"]
+    ] == [
+        ("technical-red", "RuntimeError"),
+        ("invalid-return", "ValueError"),
     ]
+    assert receipt["failed_ids"] == [
+        "technical-red",
+        "invalid-return",
+        "environment-red",
+        "semantic-red",
+    ]
+    assert receipt["blocked_ids"] == ["blocked"]
+    assert receipt["green_ids"] == ["green"]
+    assert receipt["extra_ids"] == []
     assert receipt["semantic_differences"] == [
         {
             "id": "semantic-red",
@@ -168,7 +180,7 @@ def test_terminal_families_share_collect_all_two_failure_contract(
         {"id": "blocked", "blocked_by": ["database:clean-baseline"]}
     ]
     assert receipt["collect_all_complete"] is True
-    assert "sensitive diagnostic detail" not in json.dumps(receipt)
+    assert "sensitive diagnostic detail" in json.dumps(receipt)
 
 
 def test_collect_all_requires_exact_dependency_for_blocked_item() -> None:

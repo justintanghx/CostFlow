@@ -658,6 +658,10 @@ def test_restore_failure_still_cleans_verified_container(tmp_path: Path) -> None
         if "pg_restore" in command:
             base.calls.append((command, kwargs))
             return _completed(command, returncode=1, stderr="restore failed")
+        if command[:3] == ["docker", "rm", "--force"]:
+            before_cleanup = json.loads(json_out.read_text(encoding="utf-8"))
+            assert before_cleanup["error_code"] == "restore_failed"
+            assert before_cleanup["cleanup"]["status"] == "pending"
         return base(command, **kwargs)
 
     result = mod.main(

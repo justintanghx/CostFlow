@@ -21,6 +21,7 @@ from scripts.phase9_terminal_credentials import (
     load_terminal_dsn,
     safe_error_payload,
     safe_exception_evidence,
+    safe_subprocess_evidence,
 )
 
 CANARY_ENV = "COSTFLOW_TERMINAL_CANARY_SECRET"
@@ -306,4 +307,25 @@ def test_exception_evidence_redacts_runtime_early_middle_late_values(
     assert evidence["stable_error_code"] == f"{item_id}_failure"
     assert evidence["error_type"] == "RuntimeError"
     assert evidence["message_redacted"] is True
+    assert secret not in rendered
+
+
+def test_subprocess_evidence_preserves_child_shape_and_redacts_all_streams() -> None:
+    secret = secrets.token_urlsafe(24)
+    outcome = safe_subprocess_evidence(
+        "real-runner",
+        stage="child_execution",
+        returncode=17,
+        stdout=f"completed Bearer {secret}",
+        stderr=f"password={secret}",
+        error=RuntimeError(f"postgresql://runner:{secret}@localhost/db"),
+    )
+    rendered = json.dumps(outcome, ensure_ascii=False, sort_keys=True)
+
+    assert outcome["id"] == "real-runner"
+    assert outcome["stage"] == "child_execution"
+    assert outcome["returncode"] == 17
+    assert outcome["stdout"]["bytes"] > 0
+    assert outcome["stderr"]["bytes"] > 0
+    assert outcome["exception"]["error_type"] == "RuntimeError"
     assert secret not in rendered

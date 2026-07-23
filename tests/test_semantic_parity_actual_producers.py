@@ -363,6 +363,52 @@ def test_cloud_mutation_executes_exact_returned_job_set(monkeypatch) -> None:
         cloud._response_queued_job_ids({"queued_jobs": [{"job_id": ""}]})
 
 
+def test_cloud_job_failure_preserves_all_expected_job_outcomes(monkeypatch) -> None:
+    def execute(_url, **_kwargs):
+        return (
+            200,
+            {
+                "attempted": 3,
+                "completed": 3,
+                "failed": 1,
+                "items": [
+                    {"job_id": "job-a", "status": "succeeded"},
+                    {"job_id": "job-b", "status": "failed", "detail": "safe failure"},
+                    {"job_id": "job-c", "status": "succeeded"},
+                ],
+            },
+            {},
+        )
+
+    monkeypatch.setattr(cloud, "_http_json", execute)
+    trace: list[dict[str, object]] = []
+    with pytest.raises(
+        cloud.ProducerInputError,
+        match="cloud_target_job_execution_invalid",
+    ) as caught:
+        cloud._execute_target_jobs(
+            api_url="http://127.0.0.1:8000",
+            token="token",
+            actor_session_id="session",
+            operation_id="mutation-1",
+            job_ids=["job-a", "job-b", "job-c"],
+            abstract_operation="projection_execution",
+            phase="primary",
+            api_trace=trace,
+        )
+
+    identity = caught.value.execution_outcome["job_identity"]
+    assert identity["expected_ids"] == ["job-a", "job-b", "job-c"]
+    assert identity["attempted_ids"] == ["job-a", "job-b", "job-c"]
+    assert identity["failed_ids"] == ["job-b"]
+    assert trace[0]["ready"] is False
+    assert [item["job_id"] for item in trace[0]["job_outcomes"]] == [
+        "job-a",
+        "job-b",
+        "job-c",
+    ]
+
+
 def test_cloud_job_drain_executes_transitive_queued_jobs(monkeypatch) -> None:
     first = {
         "job_id": "job-original",
@@ -2613,6 +2659,56 @@ def test_semantic_loopback_contract_binds_formal_local_runtime(tmp_path: Path) -
         assert isinstance(loop, cloud.asyncio.SelectorEventLoop)
     finally:
         loop.close()
+
+
+def test_semantic_loopback_runtime_persists_sanitized_child_outcome_before_raise(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import phase9_semantic_parity_evidence as evidence
+
+    payload = _semantic_loopback_contract()
+    contract_path = tmp_path / "semantic-loopback.json"
+    contract_path.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setenv(
+        "COSTFLOW_SEMANTIC_CLOUD_DSN",
+        "postgresql://user:dsn-secret@127.0.0.1/costflow_semantic_test",
+    )
+    monkeypatch.setenv("COSTFLOW_SEMANTIC_ACCOUNT_A_TOKEN", "account-a-secret")
+    monkeypatch.setenv("COSTFLOW_SEMANTIC_ACCOUNT_B_TOKEN", "account-b-secret")
+    recorded: list[dict] = []
+
+    class FailedProcess:
+        def poll(self):
+            return 7
+
+        def communicate(self):
+            return "token account-a-secret", "password=dsn-secret"
+
+    def popen(_command, **kwargs):
+        assert kwargs["stdout"] is evidence.subprocess.PIPE
+        assert kwargs["stderr"] is evidence.subprocess.PIPE
+        return FailedProcess()
+
+    with pytest.raises(
+        evidence.EvidenceRuntimeError,
+        match="semantic_loopback_start_failed",
+    ) as caught:
+        with evidence.managed_semantic_loopback_runtime(
+            contract_path,
+            release_identity=payload["release_identity"],
+            database_fingerprint="c" * 64,
+            dsn_env="COSTFLOW_SEMANTIC_CLOUD_DSN",
+            popen=popen,
+            failure_recorder=lambda outcome: recorded.append(dict(outcome)),
+        ):
+            pass
+
+    assert recorded == [caught.value.child_outcome]
+    assert recorded[0]["stage"] == "runtime_health"
+    assert recorded[0]["returncode"] == 7
+    assert "account-a-secret" not in json.dumps(recorded)
+    assert "dsn-secret" not in json.dumps(recorded)
 
 
 def test_semantic_loopback_contract_rejects_remote_or_caller_role(

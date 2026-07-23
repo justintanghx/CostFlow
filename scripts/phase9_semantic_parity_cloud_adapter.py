@@ -88,6 +88,11 @@ from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
     copy_bound_sqlite_triplet,
     load_canonical_input,
 )
+from scripts.phase9_terminal_credentials import (  # noqa: E402
+    safe_evidence_value,
+    safe_exception_evidence,
+    safe_subprocess_evidence,
+)
 
 SCHEMA_VERSION = "costflow.semantic_parity_cloud_actual.v1"
 SEMANTIC_LOOPBACK_RUNTIME_SCHEMA = "costflow.semantic_loopback_runtime.v1"
@@ -138,6 +143,25 @@ _MASTER_VIEW_FIXTURE_IDS = {
     "contract_ledger": "import.contract_ledger.v1",
     "worker_roster": "import.worker_roster.v1",
 }
+
+
+def _producer_failure(
+    code: str,
+    *,
+    outcome: Mapping[str, Any] | None = None,
+) -> ProducerInputError:
+    error = ProducerInputError(code)
+    error.execution_outcome = dict(outcome or {})
+    return error
+
+
+def _write_failure_output(path: Path, payload: Mapping[str, Any]) -> None:
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(dict(payload), stream, ensure_ascii=False, separators=(",", ":"))
+        stream.write("\n")
 
 
 def _loopback_url(value: str, *, schemes: set[str], database_prefix: str = "") -> str:
@@ -473,13 +497,57 @@ def _http_json(
             status = int(response.status)
             headers = {str(key).lower(): str(value) for key, value in response.headers.items()}
     except urllib.error.HTTPError as exc:
-        raise ProducerInputError(f"cloud_api_request_failed_http_{int(exc.code)}") from exc
+        response_raw = exc.read()
+        try:
+            response_payload: Any = json.loads(response_raw.decode("utf-8"))
+        except (UnicodeError, json.JSONDecodeError):
+            response_payload = {
+                "body": response_raw.decode("utf-8", errors="replace"),
+            }
+        raise _producer_failure(
+            f"cloud_api_request_failed_http_{int(exc.code)}",
+            outcome={
+                "stage": "http_response",
+                "id": operation_id,
+                "method": method,
+                "path": path,
+                "status_code": int(exc.code),
+                "http_response": safe_evidence_value(response_payload),
+                "exception": safe_exception_evidence(operation_id, exc),
+            },
+        ) from exc
     except OSError as exc:
-        raise ProducerInputError("cloud_api_request_failed_transport") from exc
+        raise _producer_failure(
+            "cloud_api_request_failed_transport",
+            outcome={
+                "stage": "http_transport",
+                "id": operation_id,
+                "method": method,
+                "path": path,
+                "exception": safe_exception_evidence(operation_id, exc),
+            },
+        ) from exc
     try:
         payload = json.loads(response_raw.decode())
     except (UnicodeError, json.JSONDecodeError) as exc:
-        raise ProducerInputError("cloud_api_response_invalid") from exc
+        raise _producer_failure(
+            "cloud_api_response_invalid",
+            outcome={
+                "stage": "http_response_decode",
+                "id": operation_id,
+                "method": method,
+                "path": path,
+                "status_code": status,
+                "response": safe_subprocess_evidence(
+                    operation_id,
+                    stage="http_response_decode",
+                    returncode=status,
+                    stdout=response_raw,
+                    stderr=None,
+                    error=exc,
+                ),
+            },
+        ) from exc
     if not isinstance(payload, dict) or not 200 <= status < 300:
         raise ProducerInputError("cloud_api_response_invalid")
     returned_operation = headers.get("x-costflow-operation-id", "")
@@ -1028,6 +1096,7 @@ def _cloud_view_oracle_cells(
     producer: Mapping[str, Any],
     projection_rows: list[Mapping[str, Any]],
     project_id: str,
+    failure_output_path: Path | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     canonical = producer.get("canonical_raw")
     database = producer.get("legacy_oracle_db")
@@ -1078,7 +1147,27 @@ def _cloud_view_oracle_cells(
             timeout=7200,
         )
         if completed.returncode != 0 or not output_path.is_file():
-            raise ProducerInputError("cloud_view_oracle_execution_failed")
+            outcome = safe_subprocess_evidence(
+                "cloud_view_oracle",
+                stage="view_snapshot",
+                returncode=completed.returncode,
+                stdout=completed.stdout,
+                stderr=completed.stderr,
+            )
+            if failure_output_path is not None:
+                _write_failure_output(
+                    failure_output_path,
+                    {
+                        "schema_version": SCHEMA_VERSION,
+                        "ready": False,
+                        "error_code": "cloud_view_oracle_execution_failed",
+                        "execution_failure": outcome,
+                    },
+                )
+            raise _producer_failure(
+                "cloud_view_oracle_execution_failed",
+                outcome=outcome,
+            )
         payload = json.loads(output_path.read_text(encoding="utf-8"))
     cells = payload.get("view_amount_cells") if isinstance(payload, Mapping) else None
     if not isinstance(cells, Mapping) or set(cells) != set(_CALCULATION_VIEW_KEYS):
@@ -2175,7 +2264,48 @@ def _execute_target_jobs(
             for item in item_by_id.values()
         )
     ):
-        raise ProducerInputError("cloud_target_job_execution_invalid")
+        failed_trace = {
+            "method": "POST",
+            "path": execute_path,
+            "status_code": execute_status,
+            "operation_id": execute_operation_id,
+            "abstract_operation": abstract_operation,
+            "phase": phase,
+            "job_ids": clean_job_ids,
+            "job_outcomes": [
+                safe_evidence_value(item_by_id.get(job_id) or {"job_id": job_id})
+                for job_id in clean_job_ids
+            ],
+            "http_response": safe_evidence_value(execute_response),
+            "response_hash": canonical_hash(execute_response),
+            "elapsed_ms": round((time.perf_counter() - execute_started) * 1000, 3),
+            "ready": False,
+        }
+        api_trace.append(failed_trace)
+        failed_ids = [
+            job_id
+            for job_id in clean_job_ids
+            if str((item_by_id.get(job_id) or {}).get("status") or "") != "succeeded"
+        ]
+        raise _producer_failure(
+            "cloud_target_job_execution_invalid",
+            outcome={
+                "stage": "job_execution",
+                "id": execute_operation_id,
+                "http_response": safe_evidence_value(execute_response),
+                "job_identity": {
+                    "expected_ids": clean_job_ids,
+                    "attempted_ids": [
+                        str(item.get("job_id") or "")
+                        for item in execute_items
+                        if isinstance(item, Mapping)
+                    ]
+                    if isinstance(execute_items, list)
+                    else [],
+                    "failed_ids": failed_ids,
+                },
+            },
+        )
     api_trace.append(
         {
             "method": "POST",
@@ -3318,6 +3448,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     if args.scenario is None or args.output is None:
         parser.error("--scenario and --output are required for evidence production")
+    failure_stage = "input"
+    run_id = ""
+    dsn = ""
+    api_trace: list[dict[str, Any]] = []
     try:
         scenario = json.loads(args.scenario.read_text(encoding="utf-8"))
         producer = scenario.get("producer_inputs") if isinstance(scenario, dict) else None
@@ -3366,7 +3500,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ProducerInputError("cloud_account_sessions_missing")
         run_id = f"semantic-{uuid.uuid4().hex}"
         _assert_clean_fixture_scope(dsn)
-        api_trace: list[dict[str, Any]] = []
+        failure_stage = "baseline_projection_jobs"
         baseline_jobs = _run_baseline_projection_jobs(
             dsn=dsn,
             api_url=api_url,
@@ -3629,10 +3763,12 @@ def main(argv: list[str] | None = None) -> int:
             }
             if len(account_hashes) != 1:
                 raise ProducerInputError("cloud_runtime_view_cross_account_mismatch")
+        failure_stage = "view_snapshot"
         oracle_cells = _cloud_view_oracle_cells(
             producer=producer,
             projection_rows=list(pg["projection_rows"]),
             project_id=str(runtime_scope.get("project_id") or ""),
+            failure_output_path=args.output,
         )
         clients = {}
         for account in raw_client_views:
@@ -3846,12 +3982,46 @@ def main(argv: list[str] | None = None) -> int:
             },
             "postgres_readback_hash": canonical_hash(pg_evidence),
         }
+        failure_stage = "output"
         with args.output.open("x", encoding="utf-8", newline="\n") as stream:
             json.dump(evidence, stream, ensure_ascii=False, separators=(",", ":"))
             stream.write("\n")
         return 0
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        print(json.dumps({"ready": False, "error_code": str(exc).split(":", 1)[0]}))
+        error = safe_exception_evidence("cloud_adapter", exc)
+        database_readback: list[dict[str, Any]] = []
+        if dsn and run_id:
+            try:
+                database_readback = _read_operation_jobs(dsn, run_id=run_id)
+            except Exception as readback_error:
+                database_readback = [
+                    {
+                        "readback_error": safe_exception_evidence(
+                            "cloud_adapter_database_readback",
+                            readback_error,
+                        )
+                    }
+                ]
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "ready": False,
+            "error_code": error["stable_error_code"],
+            "execution_failure": {
+                "stage": failure_stage,
+                "id": run_id or "cloud_adapter",
+                "exception": error,
+                "child_outcome": safe_evidence_value(
+                    getattr(exc, "execution_outcome", {})
+                ),
+                "api_trace": safe_evidence_value(api_trace),
+                "job_identity": {
+                    "run_id": run_id,
+                    "database_readback": safe_evidence_value(database_readback),
+                },
+            },
+        }
+        _write_failure_output(args.output, payload)
+        print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
         return 2
 
 

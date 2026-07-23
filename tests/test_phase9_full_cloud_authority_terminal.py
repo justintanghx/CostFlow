@@ -678,6 +678,7 @@ def test_formal_cli_manages_bound_loopback_runtime_around_terminal(
         assert path == scenario.runtime_contract_path
         assert kwargs["release_identity"] == scenario.binding
         assert kwargs["database_fingerprint"] == "c" * 64
+        assert callable(kwargs["failure_recorder"])
         events.append("runtime-start")
         try:
             yield {}
@@ -1728,6 +1729,12 @@ def test_full_terminal_uses_real_job_collector_without_changing_import_or_mutati
     assert result["sections"]["runtime_authority_counters"]["sync_engine_calls"] == 0
     assert result["sections"]["runtime_authority_counters"]["local_compute_calls"] == 0
     assert result["sections"]["ramp_focused_receipts"]["passed"] is True
+    assert result["coverage"]["expected_ids"] == result["coverage"]["visited_ids"]
+    assert result["coverage"]["missing_ids"] == []
+    assert result["coverage"]["extra_ids"] == []
+    assert result["coverage"]["failed_ids"] == []
+    assert result["coverage"]["blocked_ids"] == []
+    assert result["coverage"]["collect_all"] is True
     assert len(calls) == 1
 
 
@@ -1840,6 +1847,12 @@ def test_import_loop_visits_all_eleven_and_collects_early_middle_late_failures(
         "RuntimeError",
         "LookupError",
         "ValueError",
+    ]
+    assert result["coverage"]["collect_all"] is True
+    assert result["coverage"]["missing_ids"] == []
+    assert result["coverage"]["blocked_ids"] == []
+    assert result["coverage"]["failed_ids"][:3] == [
+        f"import:{identity}" for identity in failure_types
     ]
     assert all(
         row["sanitized_error_message"].endswith("runtime sentinel")

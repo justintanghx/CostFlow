@@ -224,6 +224,12 @@ def test_same_instance_gate_sha_binds_both_terminal_child_evidences(
     migration_raw = (tmp_path / "migration.json").read_bytes()
     evidence = json.loads((tmp_path / "application-restore.json").read_text("utf-8"))
     assert json.loads(output.getvalue()) == evidence
+    child_outcomes = evidence.pop("child_outcomes")
+    assert set(child_outcomes) == {
+        "business_verify",
+        "migration_rollback_reapply",
+    }
+    assert all(item["returncode"] == 0 for item in child_outcomes.values())
     assert evidence == {
         "schema_version": 1,
         "evidence_type": "costflow.application_restore_gate.v1",
@@ -419,7 +425,7 @@ def test_existing_output_fails_before_runners_without_overwrite(tmp_path: Path) 
     }
 
 
-def test_runner_exception_is_sanitized_and_writes_no_child_artifact(
+def test_runner_exception_is_sanitized_and_persists_both_child_outcomes(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "expected.json").write_text("{}", encoding="utf-8")
@@ -438,14 +444,23 @@ def test_runner_exception_is_sanitized_and_writes_no_child_artifact(
     )
 
     assert result == mod.EXIT_CHILD
-    assert not (tmp_path / "business.json").exists()
-    assert not (tmp_path / "migration.json").exists()
+    business = json.loads((tmp_path / "business.json").read_text(encoding="utf-8"))
+    migration = json.loads((tmp_path / "migration.json").read_text(encoding="utf-8"))
+    assert business["execution_failure"]["error_type"] == "RuntimeError"
+    assert migration["execution_failure"]["error_type"] in {
+        "JSONDecodeError",
+        "GateInputError",
+    }
     evidence = json.loads(output.getvalue())
     assert evidence["error_code"] == "application_restore_children_failed"
     assert evidence["failure_codes"] == [
         "business_verify_execution_failed",
         "migration_execution_failed",
     ]
+    assert set(evidence["child_outcomes"]) == {
+        "business_verify",
+        "migration_rollback_reapply",
+    }
     assert DSN not in output.getvalue()
 
 
