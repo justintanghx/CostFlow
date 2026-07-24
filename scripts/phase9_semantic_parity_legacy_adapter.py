@@ -1174,6 +1174,7 @@ def _cloud_view_worker(
     try:
         _reconcile_legacy_ramp_snapshot(context, artifact)
         _hydrate_records_from_canonical(context, artifact)
+        _attach_contract_alignment_index(context, oracle_root=oracle_root)
         _install_cloud_projection_rows(context, rows, oracle=oracle)
         snapshot = oracle.view_snapshot(
             context,

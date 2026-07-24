@@ -3620,10 +3620,11 @@ def test_cloud_view_oracle_installs_pg_results_without_current_resolver() -> Non
     assert "oracle.view_snapshot" in source
 
 
-def test_cloud_view_worker_reconciles_ramp_identity_before_canonical_hydration(
+def test_cloud_view_worker_prepares_contract_index_before_projection_install(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
+    events: list[str] = []
     context = types.SimpleNamespace(
         db=types.SimpleNamespace(close=lambda: None),
         records=[],
@@ -3644,14 +3645,23 @@ def test_cloud_view_worker_reconciles_ramp_identity_before_canonical_hydration(
 
     def reconcile(bound_context, _artifact):
         bound_context.ramp_identity_reconciled = True
+        events.append("reconcile")
 
     def hydrate(bound_context, _artifact):
         if not getattr(bound_context, "ramp_identity_reconciled", False):
             raise ProducerInputError("legacy_canonical_record_key_set_mismatch")
+        events.append("hydrate")
+
+    def attach_contract_index(*_args, **_kwargs):
+        events.append("attach_contract_index")
+
+    def install_projection(*_args, **_kwargs):
+        events.append("install_projection")
 
     monkeypatch.setattr(legacy, "_reconcile_legacy_ramp_snapshot", reconcile)
     monkeypatch.setattr(legacy, "_hydrate_records_from_canonical", hydrate)
-    monkeypatch.setattr(legacy, "_install_cloud_projection_rows", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(legacy, "_attach_contract_alignment_index", attach_contract_index)
+    monkeypatch.setattr(legacy, "_install_cloud_projection_rows", install_projection)
     monkeypatch.setattr(legacy, "_records_for_project", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(
         legacy,
@@ -3680,6 +3690,12 @@ def test_cloud_view_worker_reconciles_ramp_identity_before_canonical_hydration(
         )
         == 0
     )
+    assert events == [
+        "reconcile",
+        "hydrate",
+        "attach_contract_index",
+        "install_projection",
+    ]
     assert json.loads(output_path.read_text(encoding="utf-8")) == {
         "view_amount_cells": {
             "cost_code": [],
