@@ -30,6 +30,7 @@ from business_api.flow_leaf_projection import (
     _projection_worker_count,
     _record_from_source,
     _source_rows,
+    stage_cost_code_projection_candidates,
 )
 from business_api.flow_projection_jobs import (
     FlowProjectionResult,
@@ -105,6 +106,10 @@ class _Cursor:
         if "from split_rows" in normalized:
             if "parent_row_id is null" in normalized:
                 return self.mature_roots
+            if "select distinct record_key,record_id" in normalized and (
+                "coalesce(is_user_modified,0)=1" in normalized
+            ):
+                return [row for row in self.manual_rows if bool(row.get("is_user_modified"))]
             return self.manual_rows
         if "from cell_state" in normalized:
             return self.overrides
@@ -651,6 +656,64 @@ def test_persisted_automatic_tree_is_reused_before_recognition_overlay() -> None
     ]
     assert [row["split_amount"] for row in rows] == [100.005, 100.005]
     assert all(row["is_user_modified"] is False for row in rows)
+
+
+def test_cost_code_scan_does_not_exclude_a_persisted_automatic_tree(
+    monkeypatch,
+) -> None:
+    source = _source_row()
+    automatic = _automatic_projection_rows(
+        source,
+        _oracle_rows(source),
+        output_revision=0,
+        project_identities={},
+    )
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        manual_rows=[
+            {
+                "record_key": source["record_key"],
+                "record_id": record_id_for_key(source["record_key"]),
+                "is_user_modified": 0,
+            }
+        ],
+    )
+    staged_sources: list[tuple[int, dict[str, Any]]] = []
+    staged_rows = []
+
+    async def project(sources, **_kwargs):
+        staged_sources.extend(sources)
+        return {0: automatic}, ()
+
+    async def persist(_cur, rows, **_kwargs):
+        staged_rows.extend(rows)
+        return len(rows)
+
+    async def checkpoint(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(leaf_projection, "_automatic_projection_batches", project)
+    monkeypatch.setattr(leaf_projection, "_persist_leaf_rows", persist)
+    monkeypatch.setattr(leaf_projection, "checkpoint_job", checkpoint)
+
+    scanned = asyncio.run(
+        stage_cost_code_projection_candidates(
+            cursor,
+            job={"job_id": "cost-code-scan"},
+        )
+    )
+
+    assert scanned == 1
+    assert staged_sources == [(0, source)]
+    assert staged_rows == automatic
+    manual_lookup_sql = next(
+        sql
+        for sql, _params in cursor.calls
+        if "select distinct record_key,record_id" in sql.lower()
+    )
+    assert "coalesce(is_user_modified,0)=1" in manual_lookup_sql.lower()
 
 
 def test_one_modified_leaf_preserves_unmodified_siblings_in_the_manual_tree() -> None:

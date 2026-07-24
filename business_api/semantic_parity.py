@@ -1585,8 +1585,10 @@ def _view_differences(
     account_b_views = _mapping_or_empty(_mapping_or_empty(clients.get("account_b")).get("views"))
     differences: list[dict[str, Any]] = []
     approved: list[dict[str, Any]] = []
-    current_composite_is_bound = bool(leaf_result.get("ready")) and bool(
-        leaf_result.get("approved_changes")
+    approved_leaf_view_bindings = _approved_leaf_view_bindings(
+        cloud=cloud,
+        leaf_result=leaf_result,
+        uncovered=uncovered,
     )
     for view in REQUIRED_VIEW_KEYS:
         if view not in legacy_views or view not in cloud_views:
@@ -1604,28 +1606,39 @@ def _view_differences(
             comparison="legacy_to_cloud",
             ignored_fields=_approved_override_view_fields(legacy, view),
         )
-        if current_composite_is_bound:
+        if approved_leaf_view_bindings:
             try:
                 reference_view_surface(view, cloud_payload)
             except SemanticViewSurfaceError as exc:
                 uncovered.append(f"view.{view}.current_composite.{exc.code}")
                 differences.extend(legacy_to_cloud)
             else:
-                technical = [
-                    difference
-                    for difference in legacy_to_cloud
-                    if difference.get("kind") == "view_content_hash_invalid"
-                ]
-                differences.extend(technical)
-                approved.extend(
-                    {
-                        **difference,
-                        "classification": "APPROVED_ORACLE_CHANGE",
-                        "approval_id": "PHASE4_PROFILE_BOUND_CURRENT_COMPOSITE_VIEW",
-                    }
-                    for difference in legacy_to_cloud
-                    if difference not in technical
-                )
+                for difference in legacy_to_cloud:
+                    bindings = approved_leaf_view_bindings.get(
+                        (
+                            view,
+                            str(difference.get("record_identity") or ""),
+                            str(difference.get("field") or ""),
+                        )
+                    )
+                    if difference.get("kind") == "view_content_hash_invalid" or bindings is None:
+                        differences.append(difference)
+                        continue
+                    approval_ids = sorted({binding["approval_id"] for binding in bindings})
+                    leaf_identities = sorted({binding["leaf_identity"] for binding in bindings})
+                    approved.append(
+                        {
+                            **difference,
+                            "classification": "APPROVED_ORACLE_CHANGE",
+                            "approval_id": (
+                                approval_ids[0] if len(approval_ids) == 1 else approval_ids
+                            ),
+                            "leaf_identity": (
+                                leaf_identities[0] if len(leaf_identities) == 1 else leaf_identities
+                            ),
+                            "approval_bindings": bindings,
+                        }
+                    )
         else:
             differences.extend(legacy_to_cloud)
         for account, account_views in (
@@ -1648,6 +1661,113 @@ def _view_differences(
                 )
             )
     return differences, approved
+
+
+def _approved_leaf_view_bindings(
+    *,
+    cloud: Mapping[str, Any],
+    leaf_result: Mapping[str, Any],
+    uncovered: list[str],
+) -> dict[tuple[str, str, str], list[dict[str, str]]]:
+    """Validate producer-declared leaf-to-view approval tuples fail-closed."""
+
+    raw_bindings = cloud.get("approved_leaf_view_bindings")
+    if not isinstance(raw_bindings, list):
+        uncovered.append("approved_leaf_view_bindings")
+        return {}
+
+    approved_changes: dict[tuple[str, str], set[str]] = {}
+    for change in leaf_result.get("approved_changes") or ():
+        if not isinstance(change, Mapping):
+            continue
+        approval_id = str(change.get("approval_id") or "").strip()
+        leaf_identity = str(change.get("leaf_identity") or "").strip()
+        semantic_field = _approved_leaf_semantic_field(change)
+        if approval_id and leaf_identity and semantic_field:
+            approved_changes.setdefault((approval_id, leaf_identity), set()).add(semantic_field)
+
+    cloud_leaf_ids = {
+        str(row.get("leaf_identity") or "").strip()
+        for row in _list_of_mappings(cloud.get("leaf_rows"))
+    }
+    cloud_views = _mapping_or_empty(cloud.get("views"))
+    validated: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    seen_tuples: set[tuple[str, str, str, str, str]] = set()
+    required_keys = {
+        "approval_id",
+        "leaf_identity",
+        "view",
+        "record_identity",
+        "semantic_field",
+    }
+    for index, raw_binding in enumerate(raw_bindings):
+        if not isinstance(raw_binding, Mapping) or set(raw_binding) != required_keys:
+            uncovered.append(f"approved_leaf_view_bindings.{index}.shape")
+            continue
+        binding = {key: str(raw_binding.get(key) or "").strip() for key in required_keys}
+        if not all(binding.values()):
+            uncovered.append(f"approved_leaf_view_bindings.{index}.value")
+            continue
+        full_tuple = (
+            binding["approval_id"],
+            binding["leaf_identity"],
+            binding["view"],
+            binding["record_identity"],
+            binding["semantic_field"],
+        )
+        if full_tuple in seen_tuples:
+            uncovered.append(f"approved_leaf_view_bindings.{index}.duplicate")
+            continue
+        seen_tuples.add(full_tuple)
+        approval_key = (binding["approval_id"], binding["leaf_identity"])
+        target_key = (
+            binding["view"],
+            binding["record_identity"],
+            binding["semantic_field"],
+        )
+        target_view = _mapping_or_empty(cloud_views.get(binding["view"]))
+        try:
+            target_records = _index_records(
+                _list_of_mappings(target_view.get("details")),
+                side=f"cloud view {binding['view']}",
+            )
+        except SemanticParityError:
+            uncovered.append(f"approved_leaf_view_bindings.{index}.provenance")
+            continue
+        target_record = target_records.get(binding["record_identity"])
+        if (
+            binding["view"] not in REQUIRED_VIEW_KEYS
+            or binding["semantic_field"] not in SEMANTIC_COMPARISON_FIELDS
+            or binding["leaf_identity"] not in cloud_leaf_ids
+            or binding["semantic_field"] not in approved_changes.get(approval_key, set())
+            or target_record is None
+            or binding["semantic_field"] not in target_record
+        ):
+            uncovered.append(f"approved_leaf_view_bindings.{index}.provenance")
+            continue
+        validated.setdefault(target_key, []).append(
+            {
+                "approval_id": binding["approval_id"],
+                "leaf_identity": binding["leaf_identity"],
+            }
+        )
+    return validated if leaf_result.get("ready") else {}
+
+
+def _approved_leaf_semantic_field(change: Mapping[str, Any]) -> str:
+    approval_id = str(change.get("approval_id") or "")
+    field = str(change.get("field") or "")
+    if approval_id == "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27":
+        if field in {"project_id", "project_name"}:
+            return "project"
+        if field in {"cost_code", "cost_code_description"}:
+            return "cost_code"
+    if approval_id == "PHASE4_AMOUNT_CONSERVATION_HARD_GATE" and field in {
+        "amount",
+        "rounding_delta",
+    }:
+        return "amount"
+    return ""
 
 
 def _compare_view_payloads(

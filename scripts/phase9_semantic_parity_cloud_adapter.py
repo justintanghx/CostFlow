@@ -1226,12 +1226,16 @@ def _cloud_view_oracle_cells(
     cells = payload.get("view_amount_cells") if isinstance(payload, Mapping) else None
     if not isinstance(cells, Mapping) or set(cells) != set(_CALCULATION_VIEW_KEYS):
         raise ProducerInputError("cloud_view_oracle_output_invalid")
+    normalized_cells: dict[str, list[dict[str, Any]]] = {}
+    for view in _CALCULATION_VIEW_KEYS:
+        rows = cells.get(view)
+        if not isinstance(rows, list) or not all(
+            isinstance(row, Mapping) for row in rows
+        ):
+            raise ProducerInputError("cloud_view_oracle_output_invalid")
+        normalized_cells[view] = [dict(row) for row in rows]
     return {
-        "view_amount_cells": {
-            str(view): [dict(row) for row in rows]
-            for view, rows in cells.items()
-            if isinstance(rows, list)
-        },
+        "view_amount_cells": normalized_cells,
         "widget_oracles": payload.get("widget_oracles"),
         "cost_code_display_oracle": payload.get("cost_code_display_oracle"),
         "calculation_identity": calculation_identity,
@@ -4056,6 +4060,10 @@ def main(argv: list[str] | None = None) -> int:
             "rule_invocations": rule_invocations,
             "differential_fixtures": fixtures,
             "leaf_rows": pg["leaf_rows"],
+            # No current canonical projection surface exposes auditable
+            # leaf-to-view-record lineage. The explicit empty set preserves the
+            # approved 0..N tuple contract without inferring aggregate targets.
+            "approved_leaf_view_bindings": [],
             "operations": operation_evidence,
             "views": clients["account_a"]["views"],
             "actual_views": clients["account_a"]["actual_views"],

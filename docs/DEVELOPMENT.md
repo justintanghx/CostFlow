@@ -2074,12 +2074,27 @@ binding and cent-level conservation. Formal recovery keeps the raw canonical
 source amount independently bound while both leaf sets conserve against the
 exact mature P1 effective-parent amount, and it reuses every persisted P1 split
 tree before applying current automatic recognition—even when no row is marked
-as manually edited. The Cloud calculation worker now emits the supplier
+as manually edited. Cost Code scans still exclude only records containing a
+genuinely user-modified split row; an automatic persisted P1 tree remains
+eligible for candidate recomputation and cannot be deleted as an empty
+candidate. The Cloud calculation worker now emits the supplier
 presenter, full Cost Code display and all four native widget Oracles over that
 same PostgreSQL projection; their existing receipts are attached to the current
-composite view before any shipping comparison. Profile-approved legacy-to-current
-view deltas are enumerated separately, while the bound current composite Oracle
-remains strict against actual and cross-account surfaces. Cost Code detail
+composite view before any shipping comparison. Every frozen calculation view
+must contain a list of mapping rows; malformed worker output fails closed
+instead of becoming an empty view. Profile-approved legacy-to-current view
+deltas are enumerated separately. A leaf approval authorizes a view detail
+delta only when the authoritative producer emits an exact
+`(approval_id, leaf_identity, view, record_identity, semantic_field)` tuple,
+the approved leaf change matches that tuple, and the target record/field is
+present in the canonical Cloud projection. Field-only, wildcard,
+leaf-identity-as-record-identity and implicit aggregate/widget propagation are
+forbidden; missing, malformed, duplicate or unverifiable tuples fail closed.
+The current projection exposes no auditable leaf-to-view-record lineage, so its
+producer explicitly emits the allowed zero-tuple set rather than inferring a
+binding. Footer and summary differences still require the exact validated
+section receipt, while actual-view and Cloud-to-account comparisons remain
+strict and do not consume leaf approvals. Cost Code detail
 identity includes its parent scope, and only nested cross-system revision values
 are normalized; same-system revision, content hashes and non-approved business
 fields remain strict. Approved 2.2.2 view sections are skipped only when the

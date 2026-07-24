@@ -913,7 +913,8 @@ def test_gate_approves_bound_legacy_to_current_view_delta_and_checks_actual_stri
     scenario = _gate_scenario()
     legacy = _gate_evidence(matrix, execution_path="legacy_canonical_pure")
     cloud = _gate_evidence(matrix, execution_path="cloud_api_job_postgres")
-    cloud["leaf_rows"][0]["project_id"] = "approved-current-project"
+    legacy["leaf_rows"][0]["amount"] = 99
+    leaf_identity = str(cloud["leaf_rows"][0]["leaf_identity"])
     actual = _actual_cost_summary_view(dynamic_cost=121)
     current_surface = actual["canonical_surface"]
     current_view = {
@@ -931,8 +932,26 @@ def test_gate_approves_bound_legacy_to_current_view_delta_and_checks_actual_stri
             "summary": current_view["summary"],
         }
     )
-    legacy["views"] = {"cost_summary": _independent_oracle_view("cost_summary")}
+    legacy_view = deepcopy(current_view)
+    legacy_view["details"][0]["amount"] = "120"
+    legacy_view["content_hash"] = canonical_evidence_hash(
+        {
+            "details": legacy_view["details"],
+            "footer": legacy_view["footer"],
+            "summary": legacy_view["summary"],
+        }
+    )
+    legacy["views"] = {"cost_summary": legacy_view}
     cloud["views"] = {"cost_summary": deepcopy(current_view)}
+    cloud["approved_leaf_view_bindings"] = [
+        {
+            "approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+            "leaf_identity": leaf_identity,
+            "view": "cost_summary",
+            "record_identity": str(current_view["details"][0]["record_identity"]),
+            "semantic_field": "amount",
+        }
+    ]
     for evidence in (legacy, cloud):
         evidence["clients"]["account_a"]["views"] = deepcopy(evidence["views"])
         evidence["clients"]["account_b"]["views"] = deepcopy(evidence["views"])
@@ -959,10 +978,259 @@ def test_gate_approves_bound_legacy_to_current_view_delta_and_checks_actual_stri
     assert result["ready"] is True, diagnostic
     assert result["view_differences"] == []
     assert result["actual_view_differences"] == []
-    assert result["approved_view_changes"]
-    assert {change["approval_id"] for change in result["approved_view_changes"]} == {
-        "PHASE4_PROFILE_BOUND_CURRENT_COMPOSITE_VIEW"
+    assert [
+        (
+            item["field"],
+            item["approval_id"],
+            item["leaf_identity"],
+        )
+        for item in result["approved_view_changes"]
+    ] == [
+        (
+            "amount",
+            "PHASE4_AMOUNT_CONSERVATION_HARD_GATE",
+            leaf_identity,
+        )
+    ]
+
+    account_red = deepcopy(cloud)
+    account_view = account_red["clients"]["account_b"]["views"]["cost_summary"]
+    account_view["details"][0]["amount"] = "122"
+    account_view["content_hash"] = canonical_evidence_hash(
+        {
+            key: account_view[key]
+            for key in ("details", "footer", "summary")
+        }
+    )
+    account_result = run_business_semantic_parity_gate(
+        matrix=matrix,
+        scenario=scenario,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(account_red),
+    )
+    assert account_result["ready"] is False
+    assert any(
+        item.get("comparison") == "cloud_to_account_b"
+        and item.get("field") == "amount"
+        for item in account_result["view_differences"]
+    )
+
+    actual_red = deepcopy(cloud)
+    actual_red["actual_views"]["cost_summary"] = _actual_cost_summary_view(
+        dynamic_cost=122
+    )
+    actual_red["clients"]["account_a"]["actual_views"] = deepcopy(
+        actual_red["actual_views"]
+    )
+    actual_red["clients"]["account_b"]["actual_views"] = deepcopy(
+        actual_red["actual_views"]
+    )
+    actual_result = run_business_semantic_parity_gate(
+        matrix=matrix,
+        scenario=scenario,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(actual_red),
+    )
+    assert actual_result["ready"] is False
+    assert any(
+        item.get("kind") == "actual_view_record_mismatch"
+        and item.get("record_identity") == str(
+            current_view["details"][0]["record_identity"]
+        )
+        for item in actual_result["actual_view_differences"]
+    )
+
+
+def test_leaf_approval_cannot_authorize_an_unrelated_view_section(
+    monkeypatch,
+) -> None:
+    import business_api.semantic_parity as semantic_parity
+
+    monkeypatch.setattr(semantic_parity, "REQUIRED_VIEW_KEYS", ("cost_summary",))
+    leaf_identity = "speed_lark:row-1:leaf-1"
+    reference = _independent_oracle_view("cost_summary")
+    reference["details"].append(
+        _zero_semantic_record(
+            "cost_summary:project-2",
+            project="project-2",
+        )
+    )
+    candidate = deepcopy(reference)
+    candidate["details"][0]["project"] = "approved-current-project"
+    candidate["details"][1]["project"] = "unrelated-current-project"
+    candidate["summary"]["record_count"] = 999
+    candidate["content_hash"] = canonical_evidence_hash(
+        {
+            "details": candidate["details"],
+            "footer": candidate["footer"],
+            "summary": candidate["summary"],
+        }
+    )
+    legacy = {"views": {"cost_summary": reference}}
+    cloud = {
+        "leaf_rows": [{"leaf_identity": leaf_identity}],
+        "approved_leaf_view_bindings": [
+            {
+                "approval_id": "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+                "leaf_identity": leaf_identity,
+                "view": "cost_summary",
+                "record_identity": "cost_summary:project-1",
+                "semantic_field": "project",
+            }
+        ],
+        "views": {"cost_summary": candidate},
+        "clients": {
+            account: {"views": {"cost_summary": deepcopy(candidate)}}
+            for account in ("account_a", "account_b")
+        },
     }
+    leaf_result = {
+        "ready": True,
+        "approved_changes": [
+            {
+                "leaf_identity": leaf_identity,
+                "field": "project_id",
+                "approval_id": "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+            }
+        ],
+    }
+    uncovered: list[str] = []
+
+    differences, approved = semantic_parity._view_differences(
+        legacy=legacy,
+        cloud=cloud,
+        uncovered=uncovered,
+        leaf_result=leaf_result,
+    )
+
+    assert uncovered == []
+    assert [(item["field"], item["approval_id"]) for item in approved] == [
+        ("project", "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27")
+    ]
+    assert any(
+        item["kind"] == "field_mismatch"
+        and item["record_identity"] == "cost_summary:project-2"
+        and item["field"] == "project"
+        for item in differences
+    )
+    assert any(
+        item["kind"] == "view_field_mismatch" and item["field"] == "summary" for item in differences
+    )
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        None,
+        {"semantic_field": "project"},
+        {
+            "approval_id": "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+            "leaf_identity": "speed_lark:row-1:leaf-1",
+            "view": "cost_summary",
+            "record_identity": "*",
+            "semantic_field": "project",
+        },
+        {
+            "approval_id": "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+            "leaf_identity": "cost_summary:project-1",
+            "view": "cost_summary",
+            "record_identity": "cost_summary:project-1",
+            "semantic_field": "project",
+        },
+        {
+            "approval_id": "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+            "leaf_identity": "speed_lark:row-1:leaf-1",
+            "view": "flow",
+            "record_identity": "cost_summary:project-1",
+            "semantic_field": "project",
+        },
+    ],
+)
+def test_leaf_view_binding_missing_malformed_or_unverifiable_fails_closed(
+    monkeypatch,
+    binding,
+) -> None:
+    import business_api.semantic_parity as semantic_parity
+
+    monkeypatch.setattr(semantic_parity, "REQUIRED_VIEW_KEYS", ("cost_summary",))
+    leaf_identity = "speed_lark:row-1:leaf-1"
+    reference = _independent_oracle_view("cost_summary")
+    candidate = deepcopy(reference)
+    candidate["details"][0]["project"] = "approved-current-project"
+    candidate["content_hash"] = canonical_evidence_hash(
+        {
+            "details": candidate["details"],
+            "footer": candidate["footer"],
+            "summary": candidate["summary"],
+        }
+    )
+    cloud = {
+        "leaf_rows": [
+            {"leaf_identity": leaf_identity},
+            {"leaf_identity": "cost_summary:project-1"},
+        ],
+        "views": {"cost_summary": candidate},
+        "clients": {
+            account: {"views": {"cost_summary": deepcopy(candidate)}}
+            for account in ("account_a", "account_b")
+        },
+    }
+    if binding is not None:
+        cloud["approved_leaf_view_bindings"] = [binding]
+    uncovered: list[str] = []
+
+    differences, approved = semantic_parity._view_differences(
+        legacy={"views": {"cost_summary": reference}},
+        cloud=cloud,
+        uncovered=uncovered,
+        leaf_result={
+            "ready": True,
+            "approved_changes": [
+                {
+                    "approval_id": "POSTGRES_SHARED_AUTHORITY_AND_RECOGNITION_2_1_27",
+                    "leaf_identity": leaf_identity,
+                    "field": "project_id",
+                }
+            ],
+        },
+    )
+
+    assert approved == []
+    assert any(item.get("field") == "project" for item in differences)
+    assert any(item.startswith("approved_leaf_view_bindings") for item in uncovered)
+
+
+def test_leaf_red_still_collects_malformed_view_binding_evidence(
+    monkeypatch,
+) -> None:
+    import business_api.semantic_parity as semantic_parity
+
+    monkeypatch.setattr(semantic_parity, "REQUIRED_VIEW_KEYS", ("cost_summary",))
+    view = _independent_oracle_view("cost_summary")
+    uncovered: list[str] = []
+
+    differences, approved = semantic_parity._view_differences(
+        legacy={"views": {"cost_summary": deepcopy(view)}},
+        cloud={
+            "leaf_rows": [],
+            "approved_leaf_view_bindings": [{"semantic_field": "amount"}],
+            "views": {"cost_summary": deepcopy(view)},
+            "clients": {
+                account: {"views": {"cost_summary": deepcopy(view)}}
+                for account in ("account_a", "account_b")
+            },
+        },
+        uncovered=uncovered,
+        leaf_result={
+            "ready": False,
+            "approved_changes": [],
+            "differences": [{"category": "field_mismatch"}],
+        },
+    )
+
+    assert differences == []
+    assert approved == []
+    assert uncovered == ["approved_leaf_view_bindings.0.shape"]
 
 
 def test_cross_system_view_surface_ignores_only_nested_revision_values() -> None:
@@ -1858,6 +2126,7 @@ def _gate_evidence(matrix: dict[str, object], *, execution_path: str) -> dict[st
         },
     }
     if execution_path == "cloud_api_job_postgres":
+        evidence["approved_leaf_view_bindings"] = []
         evidence["actual_views"] = deepcopy(actual_views)
         evidence["clients"]["account_a"]["actual_views"] = deepcopy(actual_views)
         evidence["clients"]["account_b"]["actual_views"] = deepcopy(actual_views)

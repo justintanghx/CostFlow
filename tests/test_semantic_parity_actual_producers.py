@@ -1119,6 +1119,7 @@ def test_cloud_terminal_waits_for_projection_jobs_before_view_reads() -> None:
     assert finance_setup < drain_positions[1] < finance_readback < view_reads
     assert cloud._RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS == 120.0
     assert source.count("timeout_seconds=_RUNTIME_VIEW_HTTP_TIMEOUT_SECONDS") == 2
+    assert '"approved_leaf_view_bindings": []' in source
 
 
 def test_cloud_complex_finance_fixture_uses_actual_api_jobs_and_postgres_readback() -> None:
@@ -3689,6 +3690,62 @@ def test_cloud_view_worker_reconciles_ramp_identity_before_canonical_hydration(
         "widget_oracles": {"project_budget": {"schema_version": "fixture"}},
         "cost_code_display_oracle": {"schema_version": "fixture"},
     }
+
+
+def test_cloud_view_oracle_rejects_a_non_list_calculation_view(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    artifact_path = tmp_path / "canonical.json"
+    artifact_path.write_text('{"records":[]}', encoding="utf-8")
+    calculation_views = {view: [] for view in cloud._CALCULATION_VIEW_KEYS}
+    calculation_views["flow"] = {"row_id": "malformed"}
+
+    def run(argv, **_kwargs):
+        output_path = Path(argv[argv.index("--output") + 1])
+        output_path.write_text(
+            json.dumps(
+                {
+                    "view_amount_cells": calculation_views,
+                    "widget_oracles": {},
+                    "cost_code_display_oracle": {},
+                }
+            ),
+            encoding="utf-8",
+        )
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(
+        cloud,
+        "_bound_oracle_root",
+        lambda *_args, **_kwargs: (
+            tmp_path,
+            {"profile_id": "calculation_2_2_0_p1"},
+        ),
+    )
+    monkeypatch.setattr(cloud, "load_canonical_input", lambda *_args: None)
+    monkeypatch.setattr(
+        cloud,
+        "copy_bound_sqlite_triplet",
+        lambda _database, target: target.with_suffix(".sqlite"),
+    )
+    monkeypatch.setattr(cloud.subprocess, "run", run)
+
+    with pytest.raises(
+        ProducerInputError,
+        match="cloud_view_oracle_output_invalid",
+    ):
+        cloud._cloud_view_oracle_cells(
+            producer={
+                "canonical_raw": {
+                    "path": str(artifact_path),
+                    "sha256": hashlib.sha256(artifact_path.read_bytes()).hexdigest(),
+                },
+                "legacy_oracle_db": {"path": "unused"},
+            },
+            projection_rows=[],
+            project_id="project-1",
+        )
 
 
 def test_cloud_semantic_view_cells_preserve_amount_metric_meaning() -> None:
