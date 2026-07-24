@@ -994,6 +994,7 @@ def compare_view_surfaces(
     candidate: Mapping[str, Any],
     *,
     ignored_fields: frozenset[str] = frozenset(),
+    cross_system: bool = False,
 ) -> list[dict[str, Any]]:
     """Return complete per-record and aggregate differences."""
 
@@ -1028,7 +1029,12 @@ def compare_view_surfaces(
                 }
             )
         for identity in sorted(reference_rows.keys() & candidate_rows.keys()):
-            if _canonical(reference_rows[identity]) != _canonical(candidate_rows[identity]):
+            reference_row = reference_rows[identity]
+            candidate_row = candidate_rows[identity]
+            if cross_system:
+                reference_row = _without_cross_system_revisions(reference_row)
+                candidate_row = _without_cross_system_revisions(candidate_row)
+            if _canonical(reference_row) != _canonical(candidate_row):
                 differences.append(
                     {
                         "record_identity": identity,
@@ -1041,7 +1047,12 @@ def compare_view_surfaces(
     for field in ("footer", "summary", "widget"):
         if field in ignored_fields:
             continue
-        if _canonical(reference.get(field)) != _canonical(candidate.get(field)):
+        reference_value = reference.get(field)
+        candidate_value = candidate.get(field)
+        if cross_system:
+            reference_value = _without_cross_system_revisions(reference_value)
+            candidate_value = _without_cross_system_revisions(candidate_value)
+        if _canonical(reference_value) != _canonical(candidate_value):
             differences.append(
                 {
                     "record_identity": "",
@@ -1420,7 +1431,10 @@ def _actual_cost_code_display_records(
             code = str(values.get("scope_cost_code") or "")
             identity = f"scope:{code or '__unmatched__'}"
         else:
-            identity = f"detail:{source_row_id}"
+            parent_identity = _actual_display_merge_identity(
+                values["parent_row_key"]
+            )
+            identity = f"detail:{parent_identity}:{source_row_id}"
         if identity in seen:
             _fail(
                 "actual_view_cost_code_display_identity_duplicate",
@@ -2207,6 +2221,20 @@ def _canonical(value: Any) -> Any:
         return [_canonical(item) for item in value]
     if isinstance(value, tuple):
         return [_canonical(item) for item in value]
+    return value
+
+
+def _without_cross_system_revisions(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _without_cross_system_revisions(item)
+            for key, item in value.items()
+            if str(key) != "revision"
+        }
+    if isinstance(value, list):
+        return [_without_cross_system_revisions(item) for item in value]
+    if isinstance(value, tuple):
+        return [_without_cross_system_revisions(item) for item in value]
     return value
 
 

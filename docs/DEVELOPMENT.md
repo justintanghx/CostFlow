@@ -2070,17 +2070,24 @@ independent contract attribution, deterministic worker grouping, displayed
 hierarchy scopes, exact Metrics table builders, Project Budget JSON aliases and
 stable Cost Report capture selection. They also retain active-project supplier
 eligibility, cross-system revision independence, strict same-system revision
-binding and cent-level conservation. Formal recovery binds reference and
-candidate leaves to their respective canonical parent amounts before approving
-an amount correction, carries only those bound amount deltas into the two
-affected matrix fields, and accepts recognition drift only after the exact
-recognition rules pass. Approved 2.2.2 view sections are skipped only when the
-validated legacy section receipt names that Oracle and a concrete approval;
-same-candidate account views, section hashes and non-approved sections remain
-strict. Contract fixtures take their base revision from the authoritative
-ledger row, finance fixtures use three distinct real leaf Cost Codes so the P1
-per-code maxima stay independent, and project-scoped Flow/analysis reads return
-the complete source-record hierarchy whenever one sibling leaf is in scope.
+binding and cent-level conservation. Formal recovery keeps the raw canonical
+source amount independently bound while both leaf sets conserve against the
+exact mature P1 effective-parent amount, and it reuses every persisted P1 split
+tree before applying current automatic recognition—even when no row is marked
+as manually edited. The Cloud calculation worker now emits the supplier
+presenter, full Cost Code display and all four native widget Oracles over that
+same PostgreSQL projection; their existing receipts are attached to the current
+composite view before any shipping comparison. Profile-approved legacy-to-current
+view deltas are enumerated separately, while the bound current composite Oracle
+remains strict against actual and cross-account surfaces. Cost Code detail
+identity includes its parent scope, and only nested cross-system revision values
+are normalized; same-system revision, content hashes and non-approved business
+fields remain strict. Approved 2.2.2 view sections are skipped only when the
+validated legacy section receipt names that Oracle and a concrete approval.
+Contract fixtures take their base revision from the authoritative ledger row,
+finance fixtures use three distinct real leaf Cost Codes so the P1 per-code
+maxima stay independent, and project-scoped Flow/analysis reads return the
+complete source-record hierarchy whenever one sibling leaf is in scope.
 
 ### Reality Rebaseline 3 projection and authority coverage
 

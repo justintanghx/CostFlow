@@ -1177,9 +1177,7 @@ def test_cloud_finance_source_facts_are_approved_p1_payments(monkeypatch) -> Non
         "redacted",
         source_key="phase9.fixture.semantic.test",
         project_id="project-1",
-        contract_payments=[
-            ("contract-a", "contract-a-id", "01-00-0010", cloud.Decimal("6000"))
-        ],
+        contract_payments=[("contract-a", "contract-a-id", "01-00-0010", cloud.Decimal("6000"))],
         noncontract_payments=[],
     )
 
@@ -3654,6 +3652,21 @@ def test_cloud_view_worker_reconciles_ramp_identity_before_canonical_hydration(
     monkeypatch.setattr(legacy, "_hydrate_records_from_canonical", hydrate)
     monkeypatch.setattr(legacy, "_install_cloud_projection_rows", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(legacy, "_records_for_project", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_supplier_view_amount_cells",
+        lambda *_args, **_kwargs: [{"row_id": "supplier-1", "metric": "split_amount", "value": 1}],
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_widget_oracles",
+        lambda *_args, **_kwargs: {"project_budget": {"schema_version": "fixture"}},
+    )
+    monkeypatch.setattr(
+        legacy,
+        "_legacy_cost_code_display_oracle",
+        lambda *_args, **_kwargs: {"schema_version": "fixture"},
+    )
 
     assert (
         legacy._cloud_view_worker(
@@ -3671,8 +3684,10 @@ def test_cloud_view_worker_reconciles_ramp_identity_before_canonical_hydration(
             "cost_code": [],
             "fee_category": [],
             "flow": [],
-            "supplier": [],
-        }
+            "supplier": [{"metric": "split_amount", "row_id": "supplier-1", "value": 1}],
+        },
+        "widget_oracles": {"project_budget": {"schema_version": "fixture"}},
+        "cost_code_display_oracle": {"schema_version": "fixture"},
     }
 
 
@@ -3781,6 +3796,18 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
             "revision": "4",
             "content_hash": "project-budget-hash",
         },
+    )
+    monkeypatch.setattr(
+        cloud,
+        "_bind_widget_oracles",
+        lambda views, _receipts, **_kwargs: views["metrics"].update(
+            {"widget_oracle": {"bound": True}}
+        ),
+    )
+    monkeypatch.setattr(
+        cloud,
+        "_bind_cost_code_display_oracle",
+        lambda view, _receipt, **_kwargs: view.update({"display_oracle": {"bound": True}}),
     )
     native_details = {
         "payment": [
@@ -3912,7 +3939,17 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
             view: {"native_view": view}
             for view in ("payment", "metrics", "cost_report", "off_process_cost")
         },
-        oracle_cells=oracle_cells,
+        oracle_bundle={
+            "view_amount_cells": oracle_cells,
+            "widget_oracles": {"fixture": True},
+            "cost_code_display_oracle": {"fixture": True},
+            "calculation_identity": {
+                "profile_id": "calculation_2_2_0_p1",
+                "commit": "2" * 40,
+                "tree": "3" * 40,
+            },
+            "calculation_root": str(Path(__file__).resolve().parents[1]),
+        },
         master_fixture_records=master_fixture_records,
         project_id="project-1",
     )
@@ -3934,6 +3971,8 @@ def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(
     assert views["contract_ledger"]["details"][0]["record_identity"] == "contract-1"
     assert views["contract_ledger"]["footer"] == {"amount": "15"}
     assert views["worker_roster"]["details"][0]["record_identity"] == "worker-1"
+    assert views["metrics"]["widget_oracle"] == {"bound": True}
+    assert views["cost_code"]["display_oracle"] == {"bound": True}
     assert len({views[view]["content_hash"] for view in cloud._FINANCE_VIEW_KEYS}) == len(
         cloud._FINANCE_VIEW_KEYS
     )

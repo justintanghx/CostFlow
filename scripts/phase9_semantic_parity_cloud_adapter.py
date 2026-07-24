@@ -83,6 +83,8 @@ from costflow.views.grid_columns import ViewMode, visible_columns  # noqa: E402
 from scripts.phase9_semantic_parity_legacy_adapter import (  # noqa: E402
     SOURCE_COUNTS,
     SOURCE_TOTAL,
+    _bind_cost_code_display_oracle,
+    _bind_widget_oracles,
     _bound_oracle_root,
     _validate_oracle_profile_hash,
     copy_bound_sqlite_triplet,
@@ -1149,12 +1151,12 @@ def _cloud_view_oracle_cells(
     projection_rows: list[Mapping[str, Any]],
     project_id: str,
     failure_output_path: Path | None = None,
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, Any]:
     canonical = producer.get("canonical_raw")
     database = producer.get("legacy_oracle_db")
     if not isinstance(canonical, Mapping) or not isinstance(database, Mapping):
         raise ProducerInputError("cloud_view_oracle_binding_missing")
-    calculation_root, _identity = _bound_oracle_root(
+    calculation_root, calculation_identity = _bound_oracle_root(
         producer,
         binding_key="calculation_root",
         profile_id="calculation_2_2_0_p1",
@@ -1225,9 +1227,15 @@ def _cloud_view_oracle_cells(
     if not isinstance(cells, Mapping) or set(cells) != set(_CALCULATION_VIEW_KEYS):
         raise ProducerInputError("cloud_view_oracle_output_invalid")
     return {
-        str(view): [dict(row) for row in rows]
-        for view, rows in cells.items()
-        if isinstance(rows, list)
+        "view_amount_cells": {
+            str(view): [dict(row) for row in rows]
+            for view, rows in cells.items()
+            if isinstance(rows, list)
+        },
+        "widget_oracles": payload.get("widget_oracles"),
+        "cost_code_display_oracle": payload.get("cost_code_display_oracle"),
+        "calculation_identity": calculation_identity,
+        "calculation_root": str(calculation_root),
     }
 
 
@@ -1237,13 +1245,16 @@ def _semantic_cloud_views(
     raw_views: Mapping[str, Mapping[str, Any]],
     runtime_views: Mapping[str, Mapping[str, Any]],
     actual_views: Mapping[str, Mapping[str, Any]],
-    oracle_cells: Mapping[str, list[Mapping[str, Any]]],
+    oracle_bundle: Mapping[str, Any],
     master_fixture_records: Mapping[str, list[Mapping[str, Any]]],
     project_id: str,
 ) -> dict[str, dict[str, Any]]:
     source_records = _semantic_records_from_cloud_pg(pg)
     source_revision = max(int(row["revision"]) for row in source_records)
     views = build_reference_views(source_records, revision=source_revision)
+    oracle_cells = oracle_bundle.get("view_amount_cells")
+    if not isinstance(oracle_cells, Mapping):
+        raise ProducerInputError("cloud_view_oracle_cells_missing")
     for view in _CALCULATION_VIEW_KEYS:
         cells = list(oracle_cells.get(view) or ())
         details = _semantic_view_records(
@@ -1307,6 +1318,22 @@ def _semantic_cloud_views(
             actual_view,
             revision=source_revision,
         )
+    calculation_identity = oracle_bundle.get("calculation_identity")
+    calculation_root = oracle_bundle.get("calculation_root")
+    if not isinstance(calculation_identity, Mapping) or not calculation_root:
+        raise ProducerInputError("cloud_view_oracle_identity_missing")
+    _bind_widget_oracles(
+        views,
+        oracle_bundle.get("widget_oracles"),
+        calculation_identity=calculation_identity,
+        calculation_root=str(calculation_root),
+    )
+    _bind_cost_code_display_oracle(
+        views["cost_code"],
+        oracle_bundle.get("cost_code_display_oracle"),
+        calculation_identity=calculation_identity,
+        calculation_root=str(calculation_root),
+    )
     return views
 
 
@@ -3875,7 +3902,7 @@ def main(argv: list[str] | None = None) -> int:
             if len(account_hashes) != 1:
                 raise ProducerInputError("cloud_runtime_view_cross_account_mismatch")
         failure_stage = "view_snapshot"
-        oracle_cells = _cloud_view_oracle_cells(
+        oracle_bundle = _cloud_view_oracle_cells(
             producer=producer,
             projection_rows=list(pg["projection_rows"]),
             project_id=str(runtime_scope.get("project_id") or ""),
@@ -3962,7 +3989,7 @@ def main(argv: list[str] | None = None) -> int:
                 raw_views=raw_views,
                 runtime_views=runtime_client_views[account],
                 actual_views=clients[account]["actual_views"],
-                oracle_cells=oracle_cells,
+                oracle_bundle=oracle_bundle,
                 master_fixture_records=fixture_records,
                 project_id=str(runtime_scope.get("project_id") or ""),
             )

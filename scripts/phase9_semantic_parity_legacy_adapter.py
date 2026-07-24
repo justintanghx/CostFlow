@@ -1186,8 +1186,29 @@ def _cloud_view_worker(
             ]
             for view, cells in snapshot.cells.items()
         }
+        view_amount_cells["supplier"] = _legacy_supplier_view_amount_cells(
+            context,
+            project_id=project_id,
+        )
+        widget_oracles = _legacy_widget_oracles(
+            context,
+            oracle_root=oracle_root,
+            project_id=project_id,
+        )
+        cost_code_display_oracle = _legacy_cost_code_display_oracle(
+            context,
+            oracle_root=oracle_root,
+            project_id=project_id,
+        )
         output.write_text(
-            json.dumps({"view_amount_cells": view_amount_cells}, ensure_ascii=False),
+            json.dumps(
+                {
+                    "view_amount_cells": view_amount_cells,
+                    "widget_oracles": widget_oracles,
+                    "cost_code_display_oracle": cost_code_display_oracle,
+                },
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
     finally:

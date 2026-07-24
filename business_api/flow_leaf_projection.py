@@ -678,7 +678,6 @@ async def _manual_rows(
         """select distinct record_key,record_id
         from split_rows
         where org_id=%s and coalesce(is_deleted,0)=0
-          and coalesce(is_user_modified,0)=1
           and (record_key=any(%s) or record_id=any(%s))""",
         (ORG_ID, record_keys, record_ids),
     )

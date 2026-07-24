@@ -35,6 +35,7 @@ from business_api.semantic_view_surface import (
     SEMANTIC_CORRECTNESS_FIELDS,
     _canonical_composite_widget,
     build_actual_view_evidence,
+    compare_view_surfaces,
 )
 from business_api.semantic_view_surface import (
     canonical_hash as canonical_surface_hash,
@@ -722,11 +723,7 @@ def test_approved_source_amount_change_propagates_only_to_bound_matrix_fields() 
             },
         ],
     }
-    leaf_result = {
-        "approved_changes": [
-            {"approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"}
-        ]
-    }
+    leaf_result = {"approved_changes": [{"approval_id": "PHASE4_AMOUNT_CONSERVATION_HARD_GATE"}]}
 
     semantic_parity._classify_approved_amount_matrix_changes(
         matrix,
@@ -855,7 +852,7 @@ def test_business_semantic_parity_gate_closes_matrix_operations_views_and_client
     )
     assert diagnostic["ready"] is False
     assert diagnostic["view_differences"]
-    assert not diagnostic["actual_view_differences"]
+    assert diagnostic["actual_view_differences"]
 
     changed = deepcopy(cloud_evidence)
     changed["operations"]["concurrent_edit"][0]["revision"] = 99
@@ -883,6 +880,128 @@ def test_business_semantic_parity_gate_closes_matrix_operations_views_and_client
     )
     assert actual_red["ready"] is False
     assert actual_red["actual_view_differences"] or actual_red["uncovered"]
+
+
+def test_gate_uses_effective_p1_amount_oracle_not_raw_source_amount() -> None:
+    matrix = load_migration_matrix()
+    scenario = _gate_scenario()
+    scenario["source_parent_amounts"] = {
+        parent: str(Decimal(str(amount)) + Decimal("999"))
+        for parent, amount in scenario["parent_amounts"].items()
+    }
+    legacy = _gate_evidence(matrix, execution_path="legacy_canonical_pure")
+    cloud = _gate_evidence(matrix, execution_path="cloud_api_job_postgres")
+
+    result = run_business_semantic_parity_gate(
+        matrix=matrix,
+        scenario=scenario,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(cloud),
+    )
+
+    assert result["ready"] is True
+    assert result["leaf_multiset"]["differences"] == []
+
+
+def test_gate_approves_bound_legacy_to_current_view_delta_and_checks_actual_strictly(
+    monkeypatch,
+) -> None:
+    import business_api.semantic_parity as semantic_parity
+
+    monkeypatch.setattr(semantic_parity, "REQUIRED_VIEW_KEYS", ("cost_summary",))
+    matrix = load_migration_matrix()
+    scenario = _gate_scenario()
+    legacy = _gate_evidence(matrix, execution_path="legacy_canonical_pure")
+    cloud = _gate_evidence(matrix, execution_path="cloud_api_job_postgres")
+    cloud["leaf_rows"][0]["project_id"] = "approved-current-project"
+    actual = _actual_cost_summary_view(dynamic_cost=121)
+    current_surface = actual["canonical_surface"]
+    current_view = {
+        "details": deepcopy(current_surface["details"]),
+        "footer": deepcopy(current_surface["footer"]),
+        "summary": deepcopy(current_surface["summary"]),
+        "revision": actual["revision"],
+    }
+    for row in current_view["details"]:
+        row["revision"] = 9
+    current_view["content_hash"] = canonical_evidence_hash(
+        {
+            "details": current_view["details"],
+            "footer": current_view["footer"],
+            "summary": current_view["summary"],
+        }
+    )
+    legacy["views"] = {"cost_summary": _independent_oracle_view("cost_summary")}
+    cloud["views"] = {"cost_summary": deepcopy(current_view)}
+    for evidence in (legacy, cloud):
+        evidence["clients"]["account_a"]["views"] = deepcopy(evidence["views"])
+        evidence["clients"]["account_b"]["views"] = deepcopy(evidence["views"])
+    cloud["actual_views"] = {"cost_summary": deepcopy(actual)}
+    cloud["clients"]["account_a"]["actual_views"] = deepcopy(cloud["actual_views"])
+    cloud["clients"]["account_b"]["actual_views"] = deepcopy(cloud["actual_views"])
+
+    result = run_business_semantic_parity_gate(
+        matrix=matrix,
+        scenario=scenario,
+        legacy_runner=_StaticRunner(legacy),
+        cloud_runner=_StaticRunner(cloud),
+    )
+
+    diagnostic = {
+        "leaf_ready": result["leaf_multiset"]["ready"],
+        "leaf_differences": result["leaf_multiset"]["differences"],
+        "approved_leaf_count": len(result["leaf_multiset"]["approved_changes"]),
+        "view_count": len(result["view_differences"]),
+        "view_first": result["view_differences"][:1],
+        "actual_count": len(result["actual_view_differences"]),
+        "uncovered": result["uncovered"],
+    }
+    assert result["ready"] is True, diagnostic
+    assert result["view_differences"] == []
+    assert result["actual_view_differences"] == []
+    assert result["approved_view_changes"]
+    assert {change["approval_id"] for change in result["approved_view_changes"]} == {
+        "PHASE4_PROFILE_BOUND_CURRENT_COMPOSITE_VIEW"
+    }
+
+
+def test_cross_system_view_surface_ignores_only_nested_revision_values() -> None:
+    reference_record = _semantic_record("contract-1")
+    reference_record["split_result"] = {"lines": [{"id": "line-1", "revision": 41}]}
+    reference = {
+        "details": [reference_record],
+        "footer": [],
+        "summary": {"record_count": 1},
+        "widget": None,
+    }
+    candidate = deepcopy(reference)
+    candidate["details"][0]["split_result"]["lines"][0]["revision"] = 42
+
+    assert compare_view_surfaces(reference, candidate)
+    assert compare_view_surfaces(reference, candidate, cross_system=True) == []
+
+
+def test_actual_cost_code_detail_identity_includes_parent_scope() -> None:
+    baseline = _actual_view_fixture("cost_code")
+    header = deepcopy(baseline["details"][0])
+    detail = deepcopy(header)
+    detail["row_key"] = "detail:speed:record-1:leaf-1"
+    detail["entity_type"] = "cost_code_detail"
+    detail["entity_id"] = "leaf-1"
+    detail["values"].update(
+        {
+            "row_kind": "detail",
+            "parent_row_key": "scope:01-00-0000",
+            "row_id": "leaf-1",
+            "record_id": 1,
+            "is_group": False,
+        }
+    )
+
+    actual = _actual_fixture_with_rows("cost_code", [header, detail])
+
+    identities = {row["record_identity"] for row in actual["canonical_surface"]["details"]}
+    assert "display:detail:scope:01-00-0000:leaf-1" in identities
 
 
 def test_approved_view_override_ignores_only_bound_legacy_sections() -> None:
@@ -935,9 +1054,7 @@ def test_approved_view_override_ignores_only_bound_legacy_sections() -> None:
         comparison="legacy_to_cloud",
         ignored_fields=ignored,
     )
-    assert [difference["kind"] for difference in invalid] == [
-        "view_content_hash_invalid"
-    ]
+    assert [difference["kind"] for difference in invalid] == ["view_content_hash_invalid"]
 
 
 def test_gate_compares_rebuilt_actual_value_to_oracle_even_after_self_rehash(
@@ -1006,7 +1123,7 @@ def test_gate_compares_rebuilt_actual_value_to_oracle_even_after_self_rehash(
 
     assert result["ready"] is False
     assert any(
-        difference.get("comparison") == "legacy_oracle_to_actual"
+        difference.get("comparison") == "current_composite_oracle_to_actual"
         for difference in result["actual_view_differences"]
     )
 
@@ -1398,13 +1515,9 @@ def test_project_budget_widget_canonicalizes_postgres_json_aliases() -> None:
     candidate = _independent_project_budget_widget()
     reference = deepcopy(candidate)
     reference_version = dict(reference["versions"][0])
-    reference_version["original_columns"] = reference_version.pop(
-        "original_columns_json"
-    )
+    reference_version["original_columns"] = reference_version.pop("original_columns_json")
     reference_version["snapshot"] = reference_version.pop("snapshot_json")
-    reference_version["column_label_map"] = reference_version.pop(
-        "column_label_map_json"
-    )
+    reference_version["column_label_map"] = reference_version.pop("column_label_map_json")
     reference_version["recognized"] = reference_version.pop("recognized_json")
     reference["versions"] = [reference_version]
     reference["current_version"] = reference_version

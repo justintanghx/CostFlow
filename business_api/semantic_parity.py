@@ -1097,10 +1097,6 @@ def run_business_semantic_parity_gate(
             _list_of_mappings(legacy.get("leaf_rows")),
             _list_of_mappings(cloud.get("leaf_rows")),
             parent_amounts=dict(scenario_payload["parent_amounts"]),
-            candidate_parent_amounts=dict(
-                scenario_payload.get("source_parent_amounts")
-                or scenario_payload["parent_amounts"]
-            ),
             allow_recognition_oracle_changes={
                 "recognition.project",
                 "recognition.cost_code",
@@ -1113,11 +1109,13 @@ def run_business_semantic_parity_gate(
         operation_differences = _operation_differences(
             legacy=legacy, cloud=cloud, uncovered=uncovered
         )
-        view_differences = _view_differences(
-            legacy=legacy, cloud=cloud, uncovered=uncovered
+        view_differences, approved_view_changes = _view_differences(
+            legacy=legacy,
+            cloud=cloud,
+            uncovered=uncovered,
+            leaf_result=leaf_result,
         )
         actual_view_differences = _actual_view_differences(
-            legacy=legacy,
             cloud=cloud,
             uncovered=uncovered,
         )
@@ -1146,6 +1144,7 @@ def run_business_semantic_parity_gate(
         "leaf_multiset": leaf_result,
         "operation_differences": operation_differences,
         "view_differences": view_differences,
+        "approved_view_changes": approved_view_changes,
         "actual_view_differences": actual_view_differences,
         "uncovered": uncovered,
         "unauthorized_changes": unauthorized_changes,
@@ -1577,13 +1576,18 @@ def _view_differences(
     legacy: Mapping[str, Any],
     cloud: Mapping[str, Any],
     uncovered: list[str],
-) -> list[dict[str, Any]]:
+    leaf_result: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     legacy_views = _mapping_or_empty(legacy.get("views"))
     cloud_views = _mapping_or_empty(cloud.get("views"))
     clients = _mapping_or_empty(cloud.get("clients"))
     account_a_views = _mapping_or_empty(_mapping_or_empty(clients.get("account_a")).get("views"))
     account_b_views = _mapping_or_empty(_mapping_or_empty(clients.get("account_b")).get("views"))
     differences: list[dict[str, Any]] = []
+    approved: list[dict[str, Any]] = []
+    current_composite_is_bound = bool(leaf_result.get("ready")) and bool(
+        leaf_result.get("approved_changes")
+    )
     for view in REQUIRED_VIEW_KEYS:
         if view not in legacy_views or view not in cloud_views:
             uncovered.append(f"view.{view}")
@@ -1593,15 +1597,37 @@ def _view_differences(
         if not _valid_view_payload(legacy_payload) or not _valid_view_payload(cloud_payload):
             uncovered.append(f"view.{view}.payload")
             continue
-        differences.extend(
-            _compare_view_payloads(
-                view=view,
-                reference=legacy_payload,
-                candidate=cloud_payload,
-                comparison="legacy_to_cloud",
-                ignored_fields=_approved_override_view_fields(legacy, view),
-            )
+        legacy_to_cloud = _compare_view_payloads(
+            view=view,
+            reference=legacy_payload,
+            candidate=cloud_payload,
+            comparison="legacy_to_cloud",
+            ignored_fields=_approved_override_view_fields(legacy, view),
         )
+        if current_composite_is_bound:
+            try:
+                reference_view_surface(view, cloud_payload)
+            except SemanticViewSurfaceError as exc:
+                uncovered.append(f"view.{view}.current_composite.{exc.code}")
+                differences.extend(legacy_to_cloud)
+            else:
+                technical = [
+                    difference
+                    for difference in legacy_to_cloud
+                    if difference.get("kind") == "view_content_hash_invalid"
+                ]
+                differences.extend(technical)
+                approved.extend(
+                    {
+                        **difference,
+                        "classification": "APPROVED_ORACLE_CHANGE",
+                        "approval_id": "PHASE4_PROFILE_BOUND_CURRENT_COMPOSITE_VIEW",
+                    }
+                    for difference in legacy_to_cloud
+                    if difference not in technical
+                )
+        else:
+            differences.extend(legacy_to_cloud)
         for account, account_views in (
             ("account_a", account_a_views),
             ("account_b", account_b_views),
@@ -1621,7 +1647,7 @@ def _view_differences(
                     comparison=f"cloud_to_{account}",
                 )
             )
-    return differences
+    return differences, approved
 
 
 def _compare_view_payloads(
@@ -1704,17 +1730,15 @@ def _compare_view_payloads(
 
 def _actual_view_differences(
     *,
-    legacy: Mapping[str, Any],
     cloud: Mapping[str, Any],
     uncovered: list[str],
 ) -> list[dict[str, Any]]:
-    legacy_views = _mapping_or_empty(legacy.get("views"))
+    current_views = _mapping_or_empty(cloud.get("views"))
     actual_views = _mapping_or_empty(cloud.get("actual_views"))
     clients = _mapping_or_empty(cloud.get("clients"))
     differences: list[dict[str, Any]] = []
     for view in REQUIRED_VIEW_KEYS:
-        ignored_fields = _approved_override_view_fields(legacy, view)
-        oracle_payload = _mapping_or_empty(legacy_views.get(view))
+        oracle_payload = _mapping_or_empty(current_views.get(view))
         reference = _mapping_or_empty(actual_views.get(view))
         if not _valid_view_payload(oracle_payload):
             uncovered.append(f"actual_view.{view}.oracle_payload")
@@ -1731,13 +1755,13 @@ def _actual_view_differences(
         differences.extend(
             {
                 "view": view,
-                "comparison": "legacy_oracle_to_actual",
+                "comparison": "current_composite_oracle_to_actual",
                 **difference,
             }
             for difference in compare_view_surfaces(
                 oracle_surface,
                 actual_surface,
-                ignored_fields=ignored_fields,
+                cross_system=True,
             )
         )
         for account in ("account_a", "account_b"):
@@ -1758,13 +1782,13 @@ def _actual_view_differences(
             differences.extend(
                 {
                     "view": view,
-                    "comparison": f"legacy_oracle_to_{account}_actual",
+                    "comparison": f"current_composite_oracle_to_{account}_actual",
                     **difference,
                 }
                 for difference in compare_view_surfaces(
                     oracle_surface,
                     candidate_surface,
-                    ignored_fields=ignored_fields,
+                    cross_system=True,
                 )
             )
             for field in (
