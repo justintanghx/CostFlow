@@ -1551,8 +1551,10 @@ def _reconcile_legacy_ramp_snapshot(context: Any, artifact: Mapping[str, Any]) -
     rows_by_record = context.engine.rows_by_record
     for old_id, (new_id, _new_key) in id_changes.items():
         migrated_rows = list(rows_by_record.pop(old_id, ()))
-        for row in migrated_rows:
-            row.record_id = new_id
+        _rebind_ramp_split_row_identities(
+            migrated_rows,
+            new_record_id=new_id,
+        )
         if migrated_rows:
             rows_by_record[new_id] = migrated_rows
     retired_ids = {
@@ -1561,17 +1563,42 @@ def _reconcile_legacy_ramp_snapshot(context: Any, artifact: Mapping[str, Any]) -
     }
     for retired_id in retired_ids:
         rows_by_record.pop(retired_id, None)
-    context.engine.all_rows = {
-        row_id: row
-        for row_id, row in context.engine.all_rows.items()
+    remaining_rows = [
+        row
+        for row in context.engine.all_rows.values()
         if int(row.record_id) not in retired_ids
-    }
+    ]
+    context.engine.all_rows = {str(row.row_id): row for row in remaining_rows}
+    if len(context.engine.all_rows) != len(remaining_rows):
+        raise ProducerInputError("legacy_ramp_split_row_identity_collision")
 
     legacy_db.FlowTransactionDAO(context.db).replace_source(
         _RAMP_SOURCE_KEY,
         [_canonical_flow_transaction(row) for row in current_ramp_rows],
     )
     context.records = [final_by_key[str(row["record_key"])] for row in canonical_rows]
+
+
+def _rebind_ramp_split_row_identities(
+    rows: list[Any],
+    *,
+    new_record_id: int,
+) -> None:
+    """Re-key one migrated Ramp split tree inside the private Oracle copy."""
+
+    if new_record_id < 1:
+        raise ProducerInputError("legacy_ramp_record_id_invalid")
+    for row in rows:
+        for attribute in ("row_id", "parent_row_id"):
+            value = getattr(row, attribute, None)
+            if value in (None, "") and attribute == "parent_row_id":
+                setattr(row, attribute, None)
+                continue
+            prefix, separator, suffix = str(value or "").partition("-")
+            if not separator or not prefix.isdecimal() or not suffix.startswith("L"):
+                raise ProducerInputError("legacy_ramp_split_row_identity_invalid")
+            setattr(row, attribute, f"{new_record_id}-{suffix}")
+        row.record_id = new_record_id
 
 
 def _hydrate_records_from_canonical(context: Any, artifact: Mapping[str, Any]) -> None:

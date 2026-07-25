@@ -12,6 +12,10 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from costflow.constants import SPLIT_ROW_LEVEL_LABELS
+from costflow.services.off_process_cost import normalised_in_dynamic
+from costflow.text_utils import attachment_display
+
 RUNTIME_PRESENTATION_SCHEMA = "runtime_presentation.v1"
 
 COST_CODE_DISPLAY_FIELDS = (
@@ -70,7 +74,6 @@ FEE_CATEGORY_DISPLAY_FIELDS = (
 COST_CODE_SHARED_COLUMNS = frozenset(
     {
         "cc_code",
-        "cc_desc",
         "cc_desc_zh",
         "subject_dynamic_cost",
         "subject_incurred_dynamic_cost",
@@ -313,6 +316,25 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
     description = _text(values.get("cost_code_description"))
     flow_reason = _text(values.get("flow_reason") or values.get("desc_reason"))
     flow_details = _text(values.get("flow_details") or values.get("desc_details"))
+    flow_project = _text(values.get("flow_project") or values.get("desc_project"))
+    recognized_code = _text(
+        values.get("recognized_cost_code")
+        or values.get("flow_cost_code")
+        or values.get("scope_cost_code")
+    )
+    recognized_description = _text(values.get("recognized_cost_code_desc"))
+    if recognized_code and recognized_description:
+        recognized_code = f"{recognized_code} {recognized_description}"
+    detail_parts = [
+        f"【原因】{flow_reason}" if flow_reason else "",
+        f"【明细】{flow_details}" if flow_details else "",
+        f"【归属】{flow_project}" if flow_project else "",
+    ]
+    is_detail = _text(values.get("row_kind")) == "detail"
+    level = _integer(values.get("level"), default=0, field="level")
+    attachment_hint = values.get("has_attachment")
+    if not attachment_hint and _text(values.get("attachment") or values.get("url")):
+        attachment_hint = True
     aliases = {
         "cc_code": _text(values.get("cc_code")) or " ".join(
             item for item in (code, description) if item
@@ -346,16 +368,16 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
             or values.get("flow_cost_code")
             or values.get("scope_cost_code")
         ),
-        "recognized_cost_code": _text(
-            values.get("recognized_cost_code")
-            or values.get("flow_cost_code")
-            or values.get("scope_cost_code")
-        ),
+        "recognized_cost_code": recognized_code,
         "flow_detail": _text(values.get("flow_detail"))
-        or " | ".join(item for item in (flow_reason, flow_details) if item),
+        or "\n".join(item for item in detail_parts if item),
         "flow_amount": values.get("flow_amount", ""),
         "split_amount": values.get("split_amount", ""),
-        "include_in_dynamic": values.get("include_in_dynamic", ""),
+        "include_in_dynamic": (
+            normalised_in_dynamic(values.get("include_in_dynamic"))
+            if is_detail
+            else values.get("include_in_dynamic", "")
+        ),
         "payer": values.get("payer", ""),
         "payee": values.get("payee") or values.get("vendor_name", ""),
         "recognized_vendor_name": values.get("recognized_vendor_name")
@@ -366,8 +388,19 @@ def cost_code_display_aliases(values: Mapping[str, Any]) -> dict[str, Any]:
         "flow_type": values.get("flow_type", ""),
         "request_no": values.get("request_no", ""),
         "flow_status": values.get("flow_status", ""),
-        "attachment": values.get("attachment") or values.get("url", ""),
-        "split_row_type": values.get("split_row_type", ""),
+        "attachment": (
+            attachment_display(
+                attachment_hint,
+                values.get("attachment_count"),
+            )
+            if is_detail
+            else values.get("attachment") or values.get("url", "")
+        ),
+        "split_row_type": (
+            SPLIT_ROW_LEVEL_LABELS[level]
+            if is_detail and 0 <= level < len(SPLIT_ROW_LEVEL_LABELS)
+            else values.get("split_row_type", "")
+        ),
         "split_basis": values.get("split_basis", ""),
         "remark": values.get("remark", ""),
         "adjustment_log": values.get("adjustment_log", ""),

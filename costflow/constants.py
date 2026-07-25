@@ -29,6 +29,12 @@ SOURCE_LABELS = {
     SOURCE_RAMP: "Ramp",
     SOURCE_PROJECT: "Project",
 }
+SPLIT_ROW_LEVEL_LABELS = (
+    "无需拆分行",
+    "流程行",
+    "拆分项目行",
+    "拆分科目行",
+)
 
 # 识别「无法对应主数据」与「空」两类合成桶标签 (项目/供应商筛选 + 识别列显示)。
 # owner 口径(2026-06-06): 无法对应 = 有名字但在标准表里找不到/多义; 空 = 名字本身为空。

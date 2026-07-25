@@ -20,6 +20,7 @@ from business_api.currency import BASE_CURRENCY
 from business_api.financial_consistency import build_financial_contract
 from business_api.impact import ImpactGraph
 from business_api.postgres_mutations import MUTATION_HANDLERS
+from business_api.postgres_read_models import _flow_detail
 from business_api.runtime_snapshots import normalize_runtime_snapshot
 from business_api.semantic_parity import (
     REQUIRED_OPERATION_SEQUENCE,
@@ -67,6 +68,83 @@ def _load_script(name: str):
 
 legacy = _load_script("phase9_semantic_parity_legacy_adapter.py")
 cloud = _load_script("phase9_semantic_parity_cloud_adapter.py")
+
+
+def test_actual_semantic_cells_skip_blank_metrics_but_keep_explicit_zero() -> None:
+    details = semantic_view_surface._semantic_details(
+        view_key="flow",
+        rows=[
+            {
+                "row_key": "row-1",
+                "values": {
+                    "flow_amount": "",
+                    "split_amount": "0.00",
+                },
+            }
+        ],
+        financial={},
+        widget={},
+        scope_key="project-1",
+    )
+
+    assert [row["record_identity"] for row in details] == [
+        "row-1:split_amount",
+    ]
+    assert details[0]["amount"] == "0"
+
+
+def test_flow_actual_amounts_use_the_currency_cent_boundary() -> None:
+    detail = _flow_detail(
+        {
+            "flow_amount": "788.878",
+            "split_amount": "788.878",
+        }
+    )
+
+    assert detail["flow_amount"] == 788.88
+    assert detail["split_amount"] == 788.88
+
+
+def test_contract_header_without_lines_uses_canonical_empty_cost_code() -> None:
+    records = semantic_view_surface._contract_records(
+        [
+            {
+                "entity_type": "contract_ledger",
+                "values": {
+                    "id": "contract-1",
+                    "project_id": "project-1",
+                    "contract_amount": 0,
+                },
+            }
+        ]
+    )
+
+    assert records[0]["cost_code"] == ""
+
+
+def test_cost_code_actual_footer_covers_the_complete_canonical_amount_set() -> None:
+    footer_values = {
+        field: "0.00"
+        for field in (
+            *semantic_view_surface.CORRECTNESS_VALUE_FIELDS["cost_code"],
+            "subject_contract_amount",
+        )
+    }
+
+    footer, summary = semantic_view_surface._semantic_footer_summary(
+        view_key="cost_code",
+        rows=[],
+        details=[],
+        actual_footer=footer_values,
+        actual_summary={"record_count": 0},
+        financial={},
+        widget={},
+    )
+
+    assert {row["record_identity"] for row in footer} == {
+        f"__totals__:{field}" for field in footer_values
+    }
+    assert summary == {"record_count": 0}
 
 
 def test_numeric_input_error_preserves_item_field_value_and_provenance() -> None:
@@ -1714,6 +1792,27 @@ def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> Non
         "revision": 7,
         "project_name": "Project One",
     }
+    stale_snapshot = deepcopy(native_snapshot)
+    stale_snapshot.update(
+        {
+            "id": "snapshot-0",
+            "created_at": "2026-07-18T00:00:00Z",
+            "updated_at": "2026-07-18T00:00:00Z",
+            "snapshot_json": json.dumps(
+                {
+                    "schema": 3,
+                    "totals": {
+                        "budget": 100,
+                        "incurred": 35,
+                        "dynamic": 90,
+                        "unincurred": 55,
+                        "overrun": 0,
+                        "surplus": 10,
+                    },
+                }
+            ),
+        }
+    )
     payload = normalize_runtime_snapshot(
         view_key,
         {
@@ -1723,7 +1822,7 @@ def test_cost_report_actual_surface_ignores_runtime_presentation_fields() -> Non
             "projection_revision": "cost_report:7",
             "generated_at": "2026-07-19T00:00:00Z",
             "financial_contract": financial_contract,
-            "snapshots": [native_snapshot],
+            "snapshots": [stale_snapshot, native_snapshot],
         },
     )
     content_hash = cloud.canonical_snapshot_content_hash(payload)
@@ -2202,6 +2301,32 @@ def test_legacy_ramp_migration_plan_reuses_approved_identity_contract(
         incoming[0]["record_key"],
         incoming[1]["record_key"],
     ]
+
+
+def test_legacy_ramp_manual_tree_rebinds_row_prefix_to_canonical_record_id() -> None:
+    old_id = 8273881776982169491
+    new_id = 6513336515338566693
+    rows = [
+        types.SimpleNamespace(
+            row_id=f"{old_id}-L1",
+            parent_row_id=None,
+            record_id=old_id,
+        ),
+        types.SimpleNamespace(
+            row_id=f"{old_id}-L3-1",
+            parent_row_id=f"{old_id}-L1",
+            record_id=old_id,
+        ),
+    ]
+
+    legacy._rebind_ramp_split_row_identities(rows, new_record_id=new_id)
+
+    assert [row.row_id for row in rows] == [
+        f"{new_id}-L1",
+        f"{new_id}-L3-1",
+    ]
+    assert rows[1].parent_row_id == f"{new_id}-L1"
+    assert all(row.record_id == new_id for row in rows)
 
 
 def test_legacy_oracle_records_are_hydrated_from_canonical_with_cell_overrides(

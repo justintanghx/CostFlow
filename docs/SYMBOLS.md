@@ -1944,37 +1944,37 @@ _Lark / Ramp data-refresh orchestration for the main window.._
 | method | `RefreshMixin._on_manual_source_import_preview `(private)`` | 663 |  |
 | method | `RefreshMixin._on_manual_source_import_preview_signal `(private)`` | 709 |  |
 | method | `RefreshMixin._on_manual_source_import_confirmed `(private)`` | 714 |  |
-| method | `RefreshMixin._on_manual_source_import_confirmed_signal `(private)`` | 730 |  |
-| method | `RefreshMixin._on_manual_source_import_cancelled `(private)`` | 735 |  |
-| method | `RefreshMixin._on_manual_source_import_cancelled_signal `(private)`` | 751 |  |
-| method | `RefreshMixin._on_manual_source_import_failed `(private)`` | 756 |  |
-| method | `RefreshMixin._on_manual_source_import_failed_signal `(private)`` | 772 |  |
-| method | `RefreshMixin._on_manual_source_import_worker_finished `(private)`` | 777 |  |
-| method | `RefreshMixin._on_manual_source_import_worker_finished_signal `(private)`` | 784 |  |
-| method | `RefreshMixin._refresh_after_manual_source_import `(private)`` | 789 |  |
-| method | `RefreshMixin._quit_manual_source_import_loop `(private)`` | 820 |  |
-| method | `RefreshMixin.refresh_active` | 825 |  |
-| method | `RefreshMixin._r13_all_flow_keys `(private)`` | 832 | 全部流程 record_key(R13 online: 刷新前后 diff 出新增)。 |
-| method | `RefreshMixin._r13_projects_for_keys `(private)`` | 859 | 这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。 |
-| method | `RefreshMixin.start_lark_data_refresh` | 894 |  |
-| method | `RefreshMixin._start_next_lark_source_refresh `(private)`` | 1014 |  |
-| method | `RefreshMixin._create_source_refresh_worker `(private)`` | 1047 |  |
-| method | `RefreshMixin.set_refresh_ui` | 1062 |  |
-| method | `RefreshMixin.restore_after_refresh` | 1077 |  |
-| method | `RefreshMixin.on_lark_refresh_progress` | 1082 |  |
-| method | `RefreshMixin.update_lark_refresh_stage` | 1091 |  |
-| method | `RefreshMixin.on_lark_source_refresh_progress` | 1099 |  |
-| method | `RefreshMixin.set_source_refresh_progress` | 1112 |  |
-| method | `RefreshMixin.on_ramp_refresh_progress` | 1135 |  |
-| method | `RefreshMixin.update_ramp_refresh_stage` | 1144 |  |
-| method | `RefreshMixin.show_lark_refresh_login_warning` | 1152 |  |
-| method | `RefreshMixin.show_ramp_refresh_action_warning` | 1159 |  |
-| method | `RefreshMixin.confirm_ramp_manual_download_link` | 1168 |  |
-| method | `RefreshMixin.on_source_refresh_succeeded` | 1177 |  |
-| method | `RefreshMixin.on_source_refresh_failed` | 1207 |  |
-| method | `RefreshMixin.schedule_refresh_reload` | 1225 |  |
-| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 1232 |  |
-| method | `RefreshMixin.finish_combined_refresh_if_ready` | 1240 |  |
+| method | `RefreshMixin._on_manual_source_import_confirmed_signal `(private)`` | 728 |  |
+| method | `RefreshMixin._on_manual_source_import_cancelled `(private)`` | 733 |  |
+| method | `RefreshMixin._on_manual_source_import_cancelled_signal `(private)`` | 749 |  |
+| method | `RefreshMixin._on_manual_source_import_failed `(private)`` | 754 |  |
+| method | `RefreshMixin._on_manual_source_import_failed_signal `(private)`` | 770 |  |
+| method | `RefreshMixin._on_manual_source_import_worker_finished `(private)`` | 775 |  |
+| method | `RefreshMixin._on_manual_source_import_worker_finished_signal `(private)`` | 782 |  |
+| method | `RefreshMixin._refresh_after_manual_source_import `(private)`` | 787 |  |
+| method | `RefreshMixin._quit_manual_source_import_loop `(private)`` | 818 |  |
+| method | `RefreshMixin.refresh_active` | 823 |  |
+| method | `RefreshMixin._r13_all_flow_keys `(private)`` | 830 | 全部流程 record_key(R13 online: 刷新前后 diff 出新增)。 |
+| method | `RefreshMixin._r13_projects_for_keys `(private)`` | 857 | 这些 record_key 涉及的项目(desc_project_addr 去重, 大概内容)。 |
+| method | `RefreshMixin.start_lark_data_refresh` | 892 |  |
+| method | `RefreshMixin._start_next_lark_source_refresh `(private)`` | 1012 |  |
+| method | `RefreshMixin._create_source_refresh_worker `(private)`` | 1045 |  |
+| method | `RefreshMixin.set_refresh_ui` | 1060 |  |
+| method | `RefreshMixin.restore_after_refresh` | 1075 |  |
+| method | `RefreshMixin.on_lark_refresh_progress` | 1080 |  |
+| method | `RefreshMixin.update_lark_refresh_stage` | 1089 |  |
+| method | `RefreshMixin.on_lark_source_refresh_progress` | 1097 |  |
+| method | `RefreshMixin.set_source_refresh_progress` | 1110 |  |
+| method | `RefreshMixin.on_ramp_refresh_progress` | 1133 |  |
+| method | `RefreshMixin.update_ramp_refresh_stage` | 1142 |  |
+| method | `RefreshMixin.show_lark_refresh_login_warning` | 1150 |  |
+| method | `RefreshMixin.show_ramp_refresh_action_warning` | 1157 |  |
+| method | `RefreshMixin.confirm_ramp_manual_download_link` | 1166 |  |
+| method | `RefreshMixin.on_source_refresh_succeeded` | 1175 |  |
+| method | `RefreshMixin.on_source_refresh_failed` | 1205 |  |
+| method | `RefreshMixin.schedule_refresh_reload` | 1223 |  |
+| method | `RefreshMixin._run_scheduled_refresh_reload `(private)`` | 1230 |  |
+| method | `RefreshMixin.finish_combined_refresh_if_ready` | 1238 |  |
 
 ### `costflow/app/controllers/source_data.py`
 
@@ -4940,21 +4940,21 @@ _Strict, transport-neutral presentation rows for cloud business snapshots.._
 
 | Kind | Name | Line | Summary |
 | --- | --- | --- | --- |
-| class | `RuntimePresentationError` | 120 | A runtime row cannot be published without changing its meaning. |
-| function | `normalize_runtime_presentation_row` | 124 | Return top-level presentation fields and complete display values. |
-| function | `validate_runtime_presentation_rows` | 207 | Validate identities and hierarchy for one complete ordered snapshot. |
-| function | `cost_code_display_aliases` | 309 | Return the complete 38-field Cost Code desktop display contract. |
-| function | `fee_category_display_aliases` | 379 |  |
-| function | `_validate_cost_code_row `(private)`` | 403 |  |
-| function | `_validate_fee_category_row `(private)`` | 453 |  |
-| function | `_lookup `(private)`` | 487 |  |
-| function | `_canonical_structure_value `(private)`` | 498 |  |
-| function | `_integer `(private)`` | 512 |  |
-| function | `_string_list `(private)`` | 525 |  |
-| function | `_string_mapping `(private)`` | 534 |  |
-| function | `_number_mapping `(private)`` | 543 |  |
-| function | `_joined `(private)`` | 562 |  |
-| function | `_text `(private)`` | 568 |  |
+| class | `RuntimePresentationError` | 123 | A runtime row cannot be published without changing its meaning. |
+| function | `normalize_runtime_presentation_row` | 127 | Return top-level presentation fields and complete display values. |
+| function | `validate_runtime_presentation_rows` | 210 | Validate identities and hierarchy for one complete ordered snapshot. |
+| function | `cost_code_display_aliases` | 312 | Return the complete 38-field Cost Code desktop display contract. |
+| function | `fee_category_display_aliases` | 412 |  |
+| function | `_validate_cost_code_row `(private)`` | 436 |  |
+| function | `_validate_fee_category_row `(private)`` | 486 |  |
+| function | `_lookup `(private)`` | 520 |  |
+| function | `_canonical_structure_value `(private)`` | 531 |  |
+| function | `_integer `(private)`` | 545 |  |
+| function | `_string_list `(private)`` | 558 |  |
+| function | `_string_mapping `(private)`` | 567 |  |
+| function | `_number_mapping `(private)`` | 576 |  |
+| function | `_joined `(private)`` | 595 |  |
+| function | `_text `(private)`` | 601 |  |
 
 ### `costflow/services/scoped_views.py`
 

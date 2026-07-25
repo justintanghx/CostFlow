@@ -580,12 +580,92 @@ def test_manual_rows_replace_the_entire_automatic_record_tree() -> None:
         for sql, _params in cursor.calls
         if "from split_rows" in sql.lower()
     ]
-    assert any("coalesce(is_user_modified,0)=1" in sql for sql in manual_sql)
+    assert all("coalesce(is_user_modified,0)=1" not in sql for sql in manual_sql)
     assert any("coalesce(selected.is_deleted,0)=0" in sql for sql in manual_sql)
 
 
-def test_persisted_automatic_tree_is_recomputed_before_recognition_overlay() -> None:
+@pytest.mark.parametrize("source_key", ["speed_lark", "payment_lark"])
+def test_persisted_speed_payment_tree_is_reused_before_recognition_overlay(
+    source_key: str,
+) -> None:
     source = _source_row()
+    source["source_key"] = source_key
+    record_id = record_id_for_key(source["record_key"])
+    persisted = [
+        {
+            "row_id": "persisted-parent",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": None,
+            "level": 1,
+            "sort_order": 0,
+            "project_name": "Project One",
+            "cost_code": "01-00-0010",
+            "split_amount": "100.005",
+            "recognized_project_id": "",
+            "recognized_project_state": "",
+            "recognized_project_name": "",
+            "recognized_cost_code": "",
+            "recognized_cost_code_state": "",
+            "recognized_cost_code_desc": "",
+            "split_basis": "按金额",
+            "warning_flags": "[]",
+            "is_user_modified": 0,
+        },
+        {
+            "row_id": "persisted-leaf",
+            "record_id": record_id,
+            "record_key": source["record_key"],
+            "parent_row_id": "persisted-parent",
+            "level": 3,
+            "sort_order": 1,
+            "project_name": "Project One",
+            "cost_code": "01-00-0010",
+            "split_amount": "100.005",
+            "recognized_project_id": "",
+            "recognized_project_state": "",
+            "recognized_project_name": "",
+            "recognized_cost_code": "",
+            "recognized_cost_code_state": "",
+            "recognized_cost_code_desc": "",
+            "split_basis": "按金额",
+            "warning_flags": "[]",
+            "is_user_modified": 0,
+        },
+    ]
+    cursor = _Cursor(
+        sources=[source],
+        projects=_project_rows(),
+        cost_codes=_cost_code_rows(),
+        manual_rows=persisted,
+    )
+
+    result = asyncio.run(
+        rebuild_flow_projection(
+            cursor,
+            {
+                "job_id": "job-persisted-p1-tree",
+                "job_type": "rebuild_split_rows",
+                "source_key": source_key,
+                "source_batch_id": "batch-7",
+            },
+        )
+    )
+
+    rows = _inserted_rows(cursor, "business_flow_projection_leaf_rows")
+    assert result.leaf_rows == 2
+    assert [row["row_id"] for row in rows] == [
+        "persisted-parent",
+        "persisted-leaf",
+    ]
+    assert [row["split_amount"] for row in rows] == [100.005, 100.005]
+    assert all(row["is_user_modified"] is False for row in rows)
+
+
+def test_nonconserving_persisted_ramp_tree_is_recomputed_before_overlay() -> None:
+    source = _source_row()
+    source["source_key"] = "ramp"
+    source["record_key"] = "ramp:txn:canonical"
     source["amount"] = "90.51"
     source["flow_split_amount"] = ""
     source["sw_cost_code"] = "01-00-0010"

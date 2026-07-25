@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 from uuid import UUID
 
@@ -2259,8 +2259,8 @@ def _flow_detail(row: Mapping[str, Any]) -> dict[str, Any]:
         "recognized_cost_code": _text(row.get("recognized_cost_code")),
         "recognized_cost_code_state": _text(row.get("recognized_cost_code_state")),
         "recognized_cost_code_desc": _text(row.get("recognized_cost_code_desc")),
-        "flow_amount": _to_float(row.get("flow_amount")),
-        "split_amount": _to_float(row.get("split_amount")),
+        "flow_amount": _money_float(row.get("flow_amount")),
+        "split_amount": _money_float(row.get("split_amount")),
         "split_basis": _text(row.get("split_basis")),
         "warning_flags": _json_value(row.get("warning_flags")),
         "is_user_modified": bool(row.get("is_user_modified")),
@@ -2286,6 +2286,15 @@ def _flow_rollup(row: Mapping[str, Any]) -> dict[str, Any]:
         "row_count": _int(row.get("row_count")),
         "output_revision": _int(row.get("output_revision")),
     }
+
+
+def _money_float(value: Any) -> float:
+    return float(
+        Decimal(str(value or "0")).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_EVEN,
+        )
+    )
 
 
 def _flow_scope_hash(project_ids: tuple[str, ...]) -> str:

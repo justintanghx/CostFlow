@@ -28,6 +28,7 @@ from costflow.services.cloud_view_authority import (
     SnapshotValidationError,
     validate_view_snapshot,
 )
+from costflow.services.runtime_presentation import cost_code_display_aliases
 from costflow.views.grid_columns import ViewMode, visible_columns
 
 
@@ -45,6 +46,18 @@ def test_supplier_projection_uses_exact_p1_display_rounding() -> None:
     )
 
     assert row["values"]["split_amount"] == 117211.77
+
+
+def test_cost_code_display_keeps_description_that_is_a_code_substring() -> None:
+    aliases = cost_code_display_aliases(
+        {
+            "row_kind": "detail",
+            "recognized_cost_code": "12-30-0010",
+            "recognized_cost_code_desc": "30",
+        }
+    )
+
+    assert aliases["recognized_cost_code"] == "12-30-0010 30"
 
 
 class _Auth:
@@ -781,6 +794,35 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     assert " offset " not in f" {fee_sql} "
 
 
+def test_fee_category_uses_leaf_description_for_preserved_raw_cost_code() -> None:
+    runner = _AnalysisRunner()
+    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][
+        -1
+    ]["cost_code"] = "12-30-0010"
+    runner.flow_rows[-1]["recognized_cost_code"] = "12-30-0010"
+    runner.flow_rows[-1]["recognized_cost_code_desc"] = "Labor"
+    client = _client(runner)
+
+    response = client.get(
+        "/read-models/analysis/fee_category",
+        params={"project_ids": "project-1", "limit": 10},
+        headers=_headers("user-1"),
+    )
+
+    assert response.status_code == 200
+    details = [
+        row["values"]
+        for row in response.json()["payload"]["rows"]
+        if row["values"]["row_kind"] == "detail"
+    ]
+    raw_detail = next(
+        row for row in details if row["scope_cost_code"] == "12-30-0010"
+    )
+    assert raw_detail["parent_row_key"] == (
+        f"fee:{classify_fee_category('12-30-0010', 'Labor')}"
+    )
+
+
 def test_cost_code_contract_amount_is_exact_x_slash_y_display_and_numeric_footer_fact() -> None:
     runner = _AnalysisRunner()
     runner.contract_rows = [
@@ -1118,6 +1160,24 @@ def test_cost_scope_uses_current_contract_attribution_row_across_mixed_revisions
 
 def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     runner = _AnalysisRunner()
+    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][
+        -1
+    ]["cost_code"] = "99-99-9999"
+    for sort_order, flow in enumerate(runner.flow_rows[:2], start=1):
+        flow.update(
+            {
+                "source_row": 4,
+                "sort_order": 3 - sort_order,
+                "recognized_cost_code_desc": "Framing Labor",
+                "flow_project": "Project detail",
+                "has_attachment": True,
+                "attachment_count": 2,
+                "include_in_dynamic": "",
+                "payee": "Worker Payee",
+                "level": 0,
+                "split_row_type": "",
+            }
+        )
     native = read_analysis_projection(
         runner,
         org_id="local",
@@ -1181,14 +1241,30 @@ def test_cost_code_provider_runtime_qt_footer_contract_is_end_to_end() -> None:
     assert labor_header.level == 0
     assert labor_header.cost_code_level == 3
     assert labor_header.footer_own["subject_incurred_dynamic_cost"] == 30.0
+    assert labor_header.raw_cells["include_in_dynamic"] == ""
+    assert labor_header.raw_cells["attachment"] == ""
+    assert labor_header.raw_cells["split_row_type"] == ""
     assert [row.source_row_id for row in labor_details] == [
-        "leaf-labor-1",
         "leaf-labor-2",
+        "leaf-labor-1",
     ]
     assert {(row.source_key, row.record_key) for row in labor_details} == {
         ("speed", "record-labor")
     }
     assert all(row.merge_group == labor_header.merge_group for row in labor_details)
+    first_detail = labor_details[0]
+    assert first_detail.raw_cells["flow_detail"] == (
+        "【原因】Labor\n【明细】Second split\n【归属】Project detail"
+    )
+    assert first_detail.raw_cells["attachment"] == "有/2"
+    assert first_detail.raw_cells["include_in_dynamic"] == "是"
+    assert first_detail.raw_cells["split_row_type"] == "无需拆分行"
+    assert (
+        first_detail.raw_cells["recognized_cost_code"]
+        == "01-00-0010 Framing Labor"
+    )
+    assert first_detail.raw_cells["payee"] == "Worker Payee"
+    assert "cc_desc" not in labor_header.shared_columns
     assert display.footer_raw_cells["bg_amount"] == 50.0
     assert display.footer_raw_cells["subject_incurred_dynamic_cost"] == 55.0
     assert display.footer_raw_cells["flow_amount"] == 55.0

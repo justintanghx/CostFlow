@@ -84,7 +84,7 @@ SEMANTIC_CORRECTNESS_FIELDS = {
 CORRECTNESS_FOOTER_FIELDS = {
     **SEMANTIC_CORRECTNESS_FIELDS,
     "cost_code": (
-        *SEMANTIC_CORRECTNESS_FIELDS["cost_code"],
+        *CORRECTNESS_VALUE_FIELDS["cost_code"],
         "subject_contract_amount",
     ),
 }
@@ -1176,6 +1176,10 @@ def _semantic_details(
             values = dict(row["values"])
             identity = _correctness_identity(view_key, row, values)
             for field in SEMANTIC_CORRECTNESS_FIELDS[view_key]:
+                if values[field] is None or (
+                    isinstance(values[field], str) and not values[field].strip()
+                ):
+                    continue
                 records.append(_metric_record(f"{identity}:{field}", field, values[field]))
             optional_overrun = {
                 "cost_code": "subject_budget_overrun",
@@ -1830,8 +1834,13 @@ def _contract_records(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             _semantic_record(
                 contract_id,
                 project=str(contract.get("project_id") or ""),
-                cost_code=sorted(
-                    str(line.get("scope_cost_code") or "") for line in contract_lines
+                cost_code=(
+                    sorted(
+                        str(line.get("scope_cost_code") or "")
+                        for line in contract_lines
+                    )
+                    if contract_lines
+                    else ""
                 ),
                 amount=contract.get("contract_amount"),
                 contract_attribution=[contract_id],
@@ -2083,7 +2092,7 @@ def _stable_cost_report_snapshots(
         project_id = str(row.get("project_id") or "").strip()
         if not project_id:
             _fail("cost_report_project_identity_invalid")
-        selected.setdefault(project_id, row)
+        selected[project_id] = row
     return [
         _canonical_cost_report_snapshot(selected[project_id])
         for project_id in sorted(selected)

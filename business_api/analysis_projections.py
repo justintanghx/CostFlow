@@ -800,15 +800,19 @@ def _load_cost_scope(
             """
             select scope.project_id,
                    leaf.source_key,leaf.record_key,leaf.record_id,leaf.row_id,
-                   leaf.level,leaf.recognized_project_name,
-                   leaf.recognized_cost_code,leaf.cost_code,leaf.split_amount,
+                   leaf.level,leaf.sort_order,leaf.recognized_project_name,
+                   leaf.recognized_cost_code,leaf.recognized_cost_code_desc,
+                   leaf.cost_code,leaf.split_amount,
                    leaf.output_revision,leaf.project_name,
-                   source.amount as flow_amount,source.request_no,
+                   source.source_row,source.amount as flow_amount,source.request_no,
                    source.flow_type,source.status as flow_status,
                    source.desc_reason as flow_reason,
                    source.desc_details as flow_details,
-                   source.payer,source.has_attachment,source.url as attachment,
+                   source.desc_project as flow_project,
+                   source.payer,source.payee,source.has_attachment,
+                   source.attachment_count,source.url as attachment,
                    source.split_row_type,source.split_basis,source.remark,
+                   coalesce(cell.value,'') as include_in_dynamic,
                    coalesce(nullif(vendor.recognized_vendor_name,''),
                             nullif(source.payee,''),'') as vendor_name,
                    coalesce(override.contract_ids_json,
@@ -902,6 +906,19 @@ def _load_cost_scope(
         for row in cost_code_rows
         if _text(row.get("code"))
     }
+    for row in flow_rows:
+        raw_code = _text(row.get("recognized_cost_code") or row.get("cost_code"))
+        description = _text(row.get("recognized_cost_code_desc"))
+        if raw_code and raw_code not in entries and description:
+            entries[raw_code] = {
+                "code": raw_code,
+                "description": description,
+                "desc_zh": "",
+                "scope_en": "",
+                "scope_zh": "",
+                "level": code_level(raw_code),
+                "sort_index": _ANALYSIS_INPUT_ROW_LIMIT,
+            }
     facts = _financial_facts_by_code(
         project_rows,
         project_ids=project_ids,
@@ -1145,6 +1162,8 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
             sorted(
                 flows_by_code.get(code, ()),
                 key=lambda item: (
+                    _int(item.get("source_row")),
+                    _int(item.get("sort_order")),
                     _text(item.get("source_key")),
                     _text(item.get("record_key")),
                     _text(item.get("row_id")),
@@ -1180,10 +1199,17 @@ def _build_cost_code_rows(scope: Mapping[str, Any]) -> list[dict[str, Any]]:
                 "recognized_vendor_name": _text(flow.get("vendor_name")),
                 "flow_reason": _text(flow.get("flow_reason")),
                 "flow_details": _text(flow.get("flow_details")),
+                "flow_project": _text(flow.get("flow_project")),
                 "flow_cost_code": _text(flow.get("flow_cost_code")),
                 "recognized_cost_code": _text(flow.get("recognized_cost_code")),
-                "include_in_dynamic": True,
+                "recognized_cost_code_desc": _text(
+                    flow.get("recognized_cost_code_desc")
+                ),
+                "include_in_dynamic": _text(flow.get("include_in_dynamic")),
                 "payer": _text(flow.get("payer")),
+                "payee": _text(flow.get("payee")),
+                "has_attachment": flow.get("has_attachment"),
+                "attachment_count": _int(flow.get("attachment_count")),
                 "attachment": _text(flow.get("attachment")),
                 "split_row_type": _text(flow.get("split_row_type")),
                 "split_basis": _text(flow.get("split_basis")),
