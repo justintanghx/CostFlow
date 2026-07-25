@@ -244,7 +244,6 @@ async def stage_cost_code_projection_candidates(
     manual_by_key, manual_by_record_id = await _manual_rows(
         cur,
         sources=sources,
-        manual_only=True,
     )
     automatic_sources: list[tuple[int, dict[str, Any]]] = []
     for index, source in enumerate(sources):
@@ -675,15 +674,10 @@ async def _manual_rows(
     cur: Any,
     *,
     sources: list[dict[str, Any]],
-    manual_only: bool = False,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[int, list[dict[str, Any]]]]:
     record_keys = [_text(row.get("record_key")) for row in sources if _text(row.get("record_key"))]
     record_ids = [record_id_for_key(key) for key in record_keys]
-    manual_predicate = (
-        "and coalesce(is_user_modified,0)=1"
-        if manual_only
-        else ""
-    )
+    manual_predicate = "and coalesce(is_user_modified,0)=1"
     await cur.execute(
         f"""select distinct record_key,record_id
         from split_rows

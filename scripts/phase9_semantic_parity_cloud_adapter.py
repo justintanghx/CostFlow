@@ -69,6 +69,7 @@ from business_api.semantic_view_surface import (  # noqa: E402
     normalize_display_decimal_text,
     rebuild_actual_view_surface,
 )
+from business_api.source_identity import record_id_for_key  # noqa: E402
 from costflow import __version__  # noqa: E402
 from costflow.services.cloud_financial_display import (  # noqa: E402
     build_cloud_financial_display,
@@ -133,6 +134,7 @@ _BASELINE_JOB_TYPES = (
 )
 _EXCLUDED_STAGING_VENDOR_IDS = ("golden-222-vendor",)
 _SEMANTIC_FIXTURE_SOURCE_PREFIX = "phase9.fixture.semantic."
+_RAMP_SOURCE_KEY = "ramp"
 _SEMANTIC_CLEANUP_TABLES = (
     "public.business_contract_attribution_rows",
     "public.business_flow_projection_leaf_rows",
@@ -1058,39 +1060,56 @@ def _semantic_view_records(
     for cell in cells:
         if str(cell.get("row_id") or "") == "__totals__":
             continue
-        metric = str(cell.get("metric") or "")
-        value = normalize_display_decimal_text(cell.get("value"))
-        semantic: dict[str, Any] = {
-            "record_identity": f"{cell.get('row_id')}:{metric}",
-            "amount": value,
-        }
-        if "incurred" in metric and "unincurred" not in metric:
-            semantic["incurred_cost"] = value
-        elif "paid" in metric:
-            semantic["paid_amount"] = value
-        elif "pending" in metric or "unincurred" in metric:
-            semantic["pending_cost"] = value
-        elif "dynamic" in metric:
-            semantic["dynamic_cost"] = value
-        elif "remaining" in metric:
-            semantic["remaining_unpaid"] = value
-        elif "overrun" in metric:
-            semantic["budget_overrun"] = value
-        records.append(semantic_record_from_input(semantic, revision=revision))
+        records.append(_semantic_view_record(cell, revision=revision))
     if not records:
         raise ProducerInputError("cloud_semantic_view_snapshot_empty")
     return records
 
 
-def _semantic_view_footer(cells: list[Mapping[str, Any]]) -> dict[str, Any]:
-    footer: dict[str, Any] = {}
+def _semantic_view_record(
+    cell: Mapping[str, Any],
+    *,
+    revision: int,
+) -> dict[str, Any]:
+    row_id = str(cell.get("row_id") or "").strip()
+    metric = str(cell.get("metric") or "").strip()
+    if not row_id or not metric:
+        raise ProducerInputError("cloud_semantic_view_cell_invalid")
+    value = normalize_display_decimal_text(cell.get("value"))
+    semantic: dict[str, Any] = {
+        "record_identity": f"{row_id}:{metric}",
+        "amount": value,
+    }
+    if "incurred" in metric and "unincurred" not in metric:
+        semantic["incurred_cost"] = value
+    elif "paid" in metric:
+        semantic["paid_amount"] = value
+    elif "pending" in metric or "unincurred" in metric:
+        semantic["pending_cost"] = value
+    elif "dynamic" in metric:
+        semantic["dynamic_cost"] = value
+    elif "remaining" in metric:
+        semantic["remaining_unpaid"] = value
+    elif "overrun" in metric:
+        semantic["budget_overrun"] = value
+    return semantic_record_from_input(semantic, revision=revision)
+
+
+def _semantic_view_footer(
+    cells: list[Mapping[str, Any]],
+    *,
+    revision: int,
+) -> list[dict[str, Any]]:
+    footer: list[dict[str, Any]] = []
+    metrics: set[str] = set()
     for cell in cells:
         if str(cell.get("row_id") or "") != "__totals__":
             continue
         metric = str(cell.get("metric") or "").strip()
-        if not metric or metric in footer:
+        if not metric or metric in metrics:
             raise ProducerInputError("cloud_semantic_view_footer_invalid")
-        footer[metric] = cell.get("value")
+        metrics.add(metric)
+        footer.append(_semantic_view_record(cell, revision=revision))
     if not footer:
         raise ProducerInputError("cloud_semantic_view_footer_missing")
     return footer
@@ -1267,7 +1286,7 @@ def _semantic_cloud_views(
             revision=source_revision,
         )
         summary = {"record_count": len(details)}
-        footer = _semantic_view_footer(cells)
+        footer = _semantic_view_footer(cells, revision=source_revision)
         views[view] = {
             "details": details,
             "footer": footer,
@@ -3207,7 +3226,9 @@ def _pg_readback(
             order by leaf.source_key,leaf.record_key,leaf.sort_order,leaf.row_id""",
             (f"{_SEMANTIC_FIXTURE_SOURCE_PREFIX}%",),
         )
-        raw_projection_rows = [_pg_evidence_row(row) for row in cur.fetchall()]
+        raw_projection_rows = _rebind_ramp_projection_identities(
+            [_pg_evidence_row(row) for row in cur.fetchall()]
+        )
         raw_leaves = [row for row in raw_projection_rows if bool(row.get("is_leaf"))]
         cur.execute(
             """select source_key,record_key,amount,revision,is_deleted
@@ -3270,6 +3291,38 @@ def _pg_readback(
         "ai_writeback": ai_writeback,
         "contract_target": dict(contract_target),
     }
+
+
+def _rebind_ramp_projection_identities(
+    rows: list[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Bind migrated Ramp split-row identities to the canonical record id."""
+
+    rebound: list[dict[str, Any]] = []
+    for raw in rows:
+        row = dict(raw)
+        if str(row.get("source_key") or "") != _RAMP_SOURCE_KEY:
+            rebound.append(row)
+            continue
+        record_id = row.get("record_id")
+        record_key = str(row.get("record_key") or "").strip()
+        if isinstance(record_id, bool) or not isinstance(record_id, int) or record_id < 1:
+            raise ProducerInputError("cloud_ramp_projection_record_identity_invalid")
+        if not record_key:
+            raise ProducerInputError("cloud_ramp_projection_record_identity_invalid")
+        if record_id != record_id_for_key(record_key):
+            raise ProducerInputError("cloud_ramp_projection_record_identity_mismatch")
+        for field in ("row_id", "parent_row_id"):
+            value = row.get(field)
+            if value in (None, "") and field == "parent_row_id":
+                row[field] = None
+                continue
+            prefix, separator, suffix = str(value or "").partition("-")
+            if not separator or not prefix.isdecimal() or not suffix.startswith("L"):
+                raise ProducerInputError("cloud_ramp_projection_row_identity_invalid")
+            row[field] = f"{record_id}-{suffix}"
+        rebound.append(row)
+    return rebound
 
 
 def _json_object(value: Any, *, error_code: str) -> dict[str, Any]:

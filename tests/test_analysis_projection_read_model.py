@@ -737,6 +737,9 @@ def test_cost_code_analysis_projection_is_bounded_revisioned_and_keyset_paginate
 
 def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> None:
     runner = _AnalysisRunner()
+    runner.project_financial_rows["project-1"]["values"]["financial_by_cost_code"][
+        -1
+    ]["cost_code"] = "99-99-9999"
     client = _client(runner)
 
     response = client.get(
@@ -764,7 +767,7 @@ def test_fee_category_analysis_projection_matches_local_no_contract_oracle() -> 
     assert [row["scope_cost_code"] for row in details] == [
         "01-00-0010",
         "01-00-0020",
-        "",
+        "99-99-9999",
     ]
     assert all(row["parent_row_key"].startswith("fee:") for row in details)
     assert FEE_SUBCONTRACTOR not in expected

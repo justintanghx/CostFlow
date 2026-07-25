@@ -1515,11 +1515,14 @@ def _scope_cost_code(
     raw_code: str,
     entries: Mapping[str, Mapping[str, Any]],
 ) -> str:
+    unmatched = ""
     for token in _text(raw_code).split("|"):
         clean = token.strip()
         if clean in entries:
             return clean
-    return "(unrecognized)"
+        if clean and not unmatched:
+            unmatched = clean
+    return unmatched or "(unrecognized)"
 
 
 def _cost_code_sort_key(

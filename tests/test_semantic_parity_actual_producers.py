@@ -49,6 +49,7 @@ from business_api.semantic_parity_producers import (
     tracked_execution_contract,
     validate_operation_inputs,
 )
+from business_api.source_identity import record_id_for_key
 from costflow import __version__
 from costflow.services.off_process_cost import payment_id_for
 
@@ -3397,7 +3398,99 @@ def test_cloud_master_fixtures_remove_run_rows_and_preserve_legacy_shape() -> No
     assert fixtures["import.project_master.v1"][0]["split_result"]["is_sub_row"]
     assert fixtures["import.worker_roster.v1"][0]["split_result"]["recognized_name"] == ""
     assert fixtures["import.worker_roster.v1"][0]["paid_amount"] == "42.5"
-    assert len(fixtures["recognition.vendor.v1"]) == 1
+    vendor_recognition = fixtures["recognition.vendor.v1"]
+    assert len(vendor_recognition) == 1
+    assert vendor_recognition[0]["record_identity"] == "vendor-1"
+    assert vendor_recognition[0]["amount"] == "30"
+
+    scope_key = "project-1"
+    financial_values = {
+        "summary_project_id": scope_key,
+        "summary_budget_amount": 0,
+        "summary_incurred_cost": 0,
+        "summary_paid_amount": 0,
+        "summary_pending_cost": 0,
+        "summary_dynamic_cost": 0,
+        "summary_remaining_payment": 0,
+        "summary_budget_overrun": 0,
+        "summary_budget_surplus": 0,
+    }
+    financial_contract = build_financial_contract(
+        [{"project_id": scope_key, "output_revision": 4, "values": financial_values}],
+        scope_key=scope_key,
+    )
+    preferences = {"view_key": "supplier", "preferences": {}, "revision": 0}
+    preferences["content_hash"] = cloud.canonical_preferences_hash(preferences)
+    supplier_source_row = view_responses["supplier"]["payload"]["rows"][0]
+    payload = {
+        "schema_version": cloud.CLOUD_UI_SNAPSHOT_SCHEMA,
+        "view_key": "supplier",
+        "complete": True,
+        "projection_revision": "supplier:4",
+        "generated_at": "2026-07-19T00:00:00Z",
+        "rows": [
+            {
+                "row_key": supplier_source_row["group_key"],
+                "entity_type": "supplier_rollup",
+                "entity_id": "vendor-1",
+                "row_revision": 4,
+                "values": supplier_source_row["values"],
+                "editable_fields": [],
+                "field_revisions": {},
+                "field_mutations": {},
+                "row_actions": {},
+            }
+        ],
+        "presentation": {
+            "kind": "supplier",
+            "source_schema_version": "supplier_rollup.v1",
+            "metadata": {"financial_contract": financial_contract},
+        },
+        "preferences": preferences,
+    }
+    content_hash = cloud.canonical_snapshot_content_hash(payload)
+    manifest = {
+        "scope_key": scope_key,
+        "revision": "supplier:4",
+        "content_hash": content_hash,
+        "event_sequence": 4,
+        "generated_at": "2026-07-19T00:00:00Z",
+        "projections": [
+            {
+                "view_key": "supplier",
+                "revision": "supplier:4",
+                "content_hash": content_hash,
+                "event_sequence": 4,
+            }
+        ],
+    }
+    snapshot = {
+        "view_key": "supplier",
+        "scope_key": scope_key,
+        "revision": "supplier:4",
+        "content_hash": content_hash,
+        "event_sequence": 4,
+        "generated_at": "2026-07-19T00:00:00Z",
+        "payload": payload,
+    }
+    validated = cloud._validate_runtime_snapshot_pair(
+        manifest,
+        snapshot,
+        view_key="supplier",
+        scope_key=scope_key,
+    )
+    supplier_actual = cloud._view_evidence(
+        validated,
+        manifest_response=manifest,
+        view_key="supplier",
+        scope_key=scope_key,
+    )
+    actual_record = next(
+        row
+        for row in supplier_actual["canonical_surface"]["details"]
+        if row["record_identity"] == "supplier-vendor-1:split_amount"
+    )
+    assert actual_record["amount"] == vendor_recognition[0]["amount"]
 
 
 def test_legacy_supplier_cells_use_exact_presenter_and_keep_zero_amount_masters(
@@ -3816,6 +3909,72 @@ def test_cloud_semantic_view_cells_preserve_amount_metric_meaning() -> None:
     assert details[0]["incurred_cost"] == "8"
     assert details[1]["dynamic_cost"] == "10"
     assert all(set(row) == set(SEMANTIC_COMPARISON_FIELDS) for row in details)
+
+
+def test_cloud_ramp_projection_identity_rebinds_leaf_and_parent_to_record_id() -> None:
+    record_key = "ramp:txn:canonical"
+    record_id = record_id_for_key(record_key)
+    rows = [
+        {
+            "source_key": "ramp",
+            "record_key": record_key,
+            "record_id": record_id,
+            "row_id": "8996688038396347949-L1",
+            "parent_row_id": None,
+        },
+        {
+            "source_key": "ramp",
+            "record_key": record_key,
+            "record_id": record_id,
+            "row_id": "8996688038396347949-L3-1",
+            "parent_row_id": "8996688038396347949-L1",
+        },
+    ]
+
+    rebound = cloud._rebind_ramp_projection_identities(rows)
+
+    assert [row["row_id"] for row in rebound] == [
+        f"{record_id}-L1",
+        f"{record_id}-L3-1",
+    ]
+    assert rebound[1]["parent_row_id"] == f"{record_id}-L1"
+    assert all(row["record_id"] == record_id for row in rebound)
+
+    downstream = cloud._semantic_view_records(
+        [
+            {
+                "row_id": rebound[1]["row_id"],
+                "metric": "split_amount",
+                "value": "90.51",
+            }
+        ],
+        revision=2,
+    )
+    assert downstream[0]["record_identity"] == f"{record_id}-L3-1:split_amount"
+
+    mismatched = [dict(rows[0], record_id=record_id + 1)]
+    with pytest.raises(
+        ProducerInputError,
+        match="cloud_ramp_projection_record_identity_mismatch",
+    ):
+        cloud._rebind_ramp_projection_identities(mismatched)
+
+
+def test_cloud_semantic_view_footer_uses_canonical_semantic_records() -> None:
+    footer = cloud._semantic_view_footer(
+        [
+            {"row_id": "__totals__", "metric": "flow_amount", "value": "4,543,328.62"},
+            {"row_id": "__totals__", "metric": "split_amount", "value": "4,542,043.10"},
+        ],
+        revision=2,
+    )
+
+    assert [row["record_identity"] for row in footer] == [
+        "__totals__:flow_amount",
+        "__totals__:split_amount",
+    ]
+    assert [row["amount"] for row in footer] == ["4543328.62", "4542043.1"]
+    assert all(set(row) == set(SEMANTIC_COMPARISON_FIELDS) for row in footer)
 
 
 def test_cloud_semantic_views_bind_2_2_0_finance_baseline_and_actual_contracts(

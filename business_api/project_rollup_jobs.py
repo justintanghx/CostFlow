@@ -625,6 +625,9 @@ def _apply_p1_cost_code_overrides(
         code: float(_decimal(row.get("budget_amount")))
         for code, row in by_code.items()
     }
+    total_only_budget = bool(facts.budget) and not any(
+        _decimal(row.get("own_budget_amount")) for row in rows
+    )
     pending_overrides: dict[str, object] = {}
     for code, overrides in overrides_by_code.items():
         incurred_override = overrides.get("incurred")
@@ -759,19 +762,31 @@ def _apply_p1_cost_code_overrides(
         footer_surplus_total += footer_surplus
         output_rows.append(row)
 
-    incurred_total = _decimal(footer_incurred_total)
-    pending_total = _decimal(footer_pending_total)
-    dynamic_total = _decimal(incurred_total + pending_total)
-    paid_total = _decimal(facts.paid)
+    if total_only_budget and not overrides_by_code:
+        incurred_total = _decimal(facts.incurred)
+        pending_total = _decimal(facts.pending)
+        dynamic_total = _decimal(facts.dynamic)
+        paid_total = _decimal(facts.paid)
+        remaining_total = _decimal(facts.remaining)
+        overrun_total = _decimal(facts.overrun)
+        surplus_total = _decimal(facts.surplus)
+    else:
+        incurred_total = _decimal(footer_incurred_total)
+        pending_total = _decimal(footer_pending_total)
+        dynamic_total = _decimal(incurred_total + pending_total)
+        paid_total = _decimal(facts.paid)
+        remaining_total = _decimal(max(dynamic_total - paid_total, Decimal("0")))
+        overrun_total = _decimal(footer_overrun_total)
+        surplus_total = _decimal(footer_surplus_total)
     return P1ProjectFinancialFacts(
         budget=_decimal(facts.budget),
         incurred=incurred_total,
         pending=pending_total,
         dynamic=dynamic_total,
         paid=paid_total,
-        remaining=_decimal(max(dynamic_total - paid_total, Decimal("0"))),
-        overrun=_decimal(footer_overrun_total),
-        surplus=_decimal(footer_surplus_total),
+        remaining=remaining_total,
+        overrun=overrun_total,
+        surplus=surplus_total,
         cost_codes=tuple(output_rows),
     )
 

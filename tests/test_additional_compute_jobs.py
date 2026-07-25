@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -36,10 +37,14 @@ from business_api.cost_code_projection_jobs import (
     CostCodeProjectionScanResult,
     scan_cost_code_projection_changes,
 )
-from business_api.financial_authority import FinancialAuthorityError
+from business_api.financial_authority import (
+    FinancialAuthorityError,
+    calculate_p1_project_financial_facts,
+)
 from business_api.flow_projection_jobs import FlowProjectionResult, rebuild_flow_projection
 from business_api.project_rollup_jobs import (
     ProjectRollupResult,
+    _apply_p1_cost_code_overrides,
     rebuild_project_rollup,
 )
 from business_api.vendor_supplier_jobs import (
@@ -74,6 +79,35 @@ class _Cursor:
     async def executemany(self, sql: str, params_seq) -> None:
         for params in params_seq:
             self.calls.append((" ".join(sql.split()), tuple(params)))
+
+
+def test_total_only_budget_survives_cost_code_projection_enrichment() -> None:
+    facts = calculate_p1_project_financial_facts(
+        budget_amount=Decimal("20000"),
+        budget_by_code={},
+        incurred_by_code={
+            "01-10-0010": Decimal("8000"),
+            "02-10-0010": Decimal("6500"),
+            "golden-cost-code": Decimal("3000"),
+        },
+        paid_by_code={
+            "01-10-0010": Decimal("6000"),
+            "02-10-0010": Decimal("6500"),
+            "golden-cost-code": Decimal("1500"),
+        },
+    )
+
+    enriched = _apply_p1_cost_code_overrides(
+        facts,
+        {},
+        parent_codes=set(),
+    )
+
+    assert enriched.incurred == Decimal("17500.00")
+    assert enriched.pending == Decimal("2500.00")
+    assert enriched.dynamic == Decimal("20000.00")
+    assert enriched.remaining == Decimal("6000.00")
+    assert enriched.overrun == Decimal("0.00")
 
 
 class _CursorContext:
