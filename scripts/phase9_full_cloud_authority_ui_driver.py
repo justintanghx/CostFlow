@@ -4509,6 +4509,12 @@ def _run_phase3_projection_delivery(
                 "ramp_projection_recovery_revision_superseded"
             )
 
+    observed_ids: list[str] = []
+    candidate = getattr(
+        observer_desktop.window,
+        "_v2_cloud_snapshot",
+        None,
+    )
     deadline = time.monotonic() + max(
         120.0,
         float(observer_desktop.contract.timeout_seconds),
@@ -4543,7 +4549,48 @@ def _run_phase3_projection_delivery(
             break
         time.sleep(0.002)
     if delivered_snapshot is None:
-        raise RuntimeEvidenceError("ramp_projection_qt_delivery_timeout")
+        timeout_observed_ids = [
+            str((event.get("payload") or {}).get("job_id") or "").strip()
+            for event in observer.projection_events
+        ]
+        timeout_candidate = getattr(
+            observer_desktop.window,
+            "_v2_cloud_snapshot",
+            None,
+        )
+        raise RuntimeEvidenceError(
+            "ramp_projection_qt_delivery_timeout",
+            diagnostic={
+                "item": "phase3:other_ramp:projection_delivery",
+                "field": "qt_projection_delivery_predicates",
+                "expected": {
+                    "observed_projection_job_ids": sorted(expected_ids),
+                    "candidate_revision": expected_final_revision,
+                    "loaded_count_minimum": 1,
+                    "grid_apply_count_minimum": 1,
+                    "paint_count_minimum": 1,
+                },
+                "actual": {
+                    "observed_projection_job_ids": timeout_observed_ids,
+                    "candidate_revision": str(
+                        getattr(timeout_candidate, "revision", "") or ""
+                    ).strip(),
+                    "loaded_count": observer.loaded_count,
+                    "grid_apply_count": observer.grid_apply_count,
+                    "paint_count": observer.paint_count,
+                },
+                "provenance": {
+                    "producer": "_run_phase3_projection_delivery",
+                    "source": "Phase3ProjectionObserver",
+                    "database_jobs": sorted(expected_ids),
+                },
+                "blocked_by": [],
+            },
+            first_failure_code_location=(
+                "scripts/phase9_full_cloud_authority_ui_driver.py:"
+                "_run_phase3_projection_delivery"
+            ),
+        )
 
     # The fixed pre-import database may contain a stale immutable rollup row
     # for a retired project.  The observer therefore starts with one explicit

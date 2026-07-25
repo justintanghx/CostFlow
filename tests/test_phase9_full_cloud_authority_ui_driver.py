@@ -2740,6 +2740,65 @@ def test_phase3_projection_delivery_reads_jobs_sse_and_final_qt_snapshot(
     assert replay_calls[0]["historical_job_ids"] == tuple(sorted(row["job_id"] for row in jobs))
     assert replay_calls[0]["expected_job_ids"] == tuple(sorted(row["job_id"] for row in jobs))
 
+    timeout_observer = SimpleNamespace(
+        projection_events=events[:-1],
+        loaded_count=0,
+        grid_apply_count=0,
+        paint_count=0,
+    )
+    timeout_window = SimpleNamespace(
+        _v2_cloud_snapshot=SimpleNamespace(revision="cost_summary:14"),
+    )
+    timeout_desktop = SimpleNamespace(
+        app=SimpleNamespace(processEvents=lambda: None),
+        contract=SimpleNamespace(timeout_seconds=0.01, project_id="project-1"),
+        window=timeout_window,
+    )
+    monotonic_values = iter((0.0, 121.0))
+    monkeypatch.setattr(mod.time, "monotonic", lambda: next(monotonic_values))
+    with pytest.raises(
+        mod.RuntimeEvidenceError,
+        match="ramp_projection_qt_delivery_timeout",
+    ) as timeout:
+        mod._run_phase3_projection_delivery(
+            host=object(),
+            observer_desktop=timeout_desktop,
+            observer=timeout_observer,
+            baseline_snapshot=baseline,
+            confirm_result={
+                "source_batch_id": "batch-ramp",
+                "ramp_reconciliation": {"source_batch_id": "batch-ramp"},
+                "queued_jobs": [
+                    {
+                        key: value
+                        for key, value in row.items()
+                        if key not in {"audit_id", "operation_id", "diagnostics_id"}
+                    }
+                    for row in jobs
+                ],
+            },
+            continuation_receipt={
+                "no_second_upload": True,
+                "continuation_payload_sha256": "a" * 64,
+            },
+        )
+    assert timeout.value.diagnostic["expected"] == {
+        "observed_projection_job_ids": sorted(row["job_id"] for row in jobs),
+        "candidate_revision": "cost_summary:15",
+        "loaded_count_minimum": 1,
+        "grid_apply_count_minimum": 1,
+        "paint_count_minimum": 1,
+    }
+    assert timeout.value.diagnostic["actual"] == {
+        "observed_projection_job_ids": [
+            row["payload"]["job_id"] for row in events[:-1]
+        ],
+        "candidate_revision": "cost_summary:14",
+        "loaded_count": 0,
+        "grid_apply_count": 0,
+        "paint_count": 0,
+    }
+
     superseded_baseline = SimpleNamespace(
         scope=baseline.scope,
         revision="cost_summary:16",
